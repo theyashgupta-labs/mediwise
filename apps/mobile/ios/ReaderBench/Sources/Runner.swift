@@ -33,6 +33,8 @@ struct BenchError: LocalizedError {
 struct Options {
     let backend: Backend
     let reps: Int
+    let skipGate: Bool
+    let maxTokens: Int
     let samples: [Sample]
 
     init() throws {
@@ -43,6 +45,11 @@ struct Options {
         }
         guard let backend = Backend(rawValue: value("backend", "gpu")),
               let reps = Int(value("reps", "3")), reps > 0 else { throw BenchError("Invalid backend or repetition count.") }
+        guard let maxTokens = Int32(value("max-tokens", "16384")), maxTokens > 0 else {
+            throw BenchError("Enter a positive token limit.")
+        }
+        self.maxTokens = Int(maxTokens)
+        skipGate = args.contains("--bench-skip-gate")
         self.backend = backend
         self.reps = reps
         let all = try Sample.load()
@@ -61,8 +68,10 @@ final class Runner: ObservableObject {
     private let process = ProcessInfo.processInfo
     private let device = UIDevice.current
     private static var measuredModel = false
+    private var enteredBackground = false
 
     func launch() async {
+        device.isBatteryMonitoringEnabled = true
         do {
             try journal.recover()
             if process.arguments.contains("--bench-autorun") { await start() }
@@ -74,10 +83,8 @@ final class Runner: ObservableObject {
         running = true
         results.removeAll()
         UIApplication.shared.isIdleTimerDisabled = true
-        device.isBatteryMonitoringEnabled = true
         defer {
             UIApplication.shared.isIdleTimerDisabled = false
-            device.isBatteryMonitoringEnabled = false
             running = false
         }
         do {
@@ -93,8 +100,8 @@ final class Runner: ObservableObject {
             ExperimentalFlags.enableBenchmark = true
             let run = UUID().uuidString
             for model in models {
-                try await checkStartConditions()
-                var fields = try metadata(model, run, options.backend)
+                if !options.skipGate { try await checkStartConditions() }
+                var fields = try metadata(model, run, options)
                 fields["reps"] = options.reps
                 fields["samples"] = options.samples.map(\.name)
                 fields["firstInProcess"] = !Self.measuredModel && options.backend == .gpu
@@ -104,7 +111,7 @@ final class Runner: ObservableObject {
             }
             if options.samples.contains(where: { $0.name == "sample-2024" }) {
                 for model in models {
-                    var fields = try metadata(model, run, options.backend)
+                    var fields = try metadata(model, run, options)
                     fields["precision"] = "FP32"
                     fields["firstInProcess"] = false
                     try await measure(model, options, fields, fp32: true)
@@ -117,6 +124,10 @@ final class Runner: ObservableObject {
     private func checkStartConditions() async throws {
         #if !targetEnvironment(simulator)
         let deadline = ContinuousClock.now + .seconds(900)
+        for _ in 0..<20 {
+            if device.batteryState != .unknown { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
         while true {
             guard device.batteryState == .unplugged else {
                 throw BenchError("Unplug the phone, then tap Start.")
@@ -134,7 +145,7 @@ final class Runner: ObservableObject {
         #endif
     }
 
-    private func metadata(_ url: URL, _ id: String, _ backend: Backend) throws -> Fields {
+    private func metadata(_ url: URL, _ id: String, _ options: Options) throws -> Fields {
         var size = 0
         sysctlbyname("hw.machine", nil, &size, nil, 0)
         var machine = [CChar](repeating: 0, count: max(size, 1))
@@ -149,7 +160,8 @@ final class Runner: ObservableObject {
         }
         return ["model": url.lastPathComponent, "modelBytes": bytes, "runId": id,
                 "hw.machine": String(cString: machine), "simulator": simulator, "ios": device.systemVersion,
-                "backend": backend.rawValue, "precision": backend == .gpu ? "FP16" : "CPU default"]
+                "skipGate": options.skipGate, "configMaxTokens": options.maxTokens,
+                "backend": options.backend.rawValue, "precision": options.backend == .gpu ? "FP16" : "CPU default"]
     }
 
     private func begin(_ event: String, _ record: inout Fields) throws -> MemorySampler {
@@ -169,12 +181,20 @@ final class Runner: ObservableObject {
         let label = url.deletingPathExtension().lastPathComponent + " " + (fields["precision"] as? String ?? "")
         step = "Loading " + label
         var load = fields
+        let name = url.lastPathComponent
+        load["cacheExisted"] = try FileManager.default.contentsOfDirectory(
+            at: url.deletingLastPathComponent(), includingPropertiesForKeys: [.isRegularFileKey]
+        ).contains { file in
+            let candidate = file.lastPathComponent
+            guard candidate.hasPrefix(name), candidate.count > name.count else { return false }
+            return try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }
         let sampler = try begin("loadStart", &load)
         let start = process.systemUptime
         var initialized: Engine?
         do {
             let config = try EngineConfig(modelPath: url.path, backend: options.backend,
-                                          maxNumTokens: 16384, activationDataType: fp32 ? .float32 : nil)
+                                          maxNumTokens: options.maxTokens, activationDataType: fp32 ? .float32 : nil)
             let engine = Engine(engineConfig: config)
             try await engine.initialize()
             initialized = engine
@@ -192,7 +212,7 @@ final class Runner: ObservableObject {
             results.append(Summary(model: label, sample: sample.name))
             for rep in 1...(fp32 ? 1 : options.reps) {
                 step = "\(label) · \(sample.name) · \(rep)"
-                try await read(engine, sample, rep, fields)
+                try await read(engine, sample, rep, fields, maxTokens: options.maxTokens)
             }
         }
     }
@@ -216,7 +236,14 @@ final class Runner: ObservableObject {
         }
     }
 
-    private func read(_ engine: Engine, _ sample: Sample, _ rep: Int, _ fields: Fields) async throws {
+    private func read(_ engine: Engine, _ sample: Sample, _ rep: Int, _ fields: Fields, maxTokens: Int) async throws {
+        enteredBackground = UIApplication.shared.applicationState == .background
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteredBackground = true }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
         var record = fields
         record["sample"] = sample.name
         record["rep"] = rep
@@ -246,7 +273,7 @@ final class Runner: ObservableObject {
                 record["overContext"] = true
             }
             let stats = try conversation.getBenchmarkInfo()
-            let limit = stats.maxNumTokens > 0 ? stats.maxNumTokens : 16384
+            let limit = stats.maxNumTokens > 0 ? stats.maxNumTokens : maxTokens
             record["maxNumTokens"] = limit
             record["prefillTokens"] = stats.lastPrefillTokenCount
             record["decodeTokens"] = stats.lastDecodeTokenCount
@@ -259,7 +286,7 @@ final class Runner: ObservableObject {
                     record["error"] = "Invalid measurement for " + key
                 }
             }
-            if stats.lastDecodeTokenCount + stats.lastPrefillTokenCount >= limit {
+            if stats.lastDecodeTokenCount + stats.lastPrefillTokenCount >= min(limit, maxTokens) {
                 record["overContext"] = true
             }
         } catch {
@@ -267,6 +294,7 @@ final class Runner: ObservableObject {
         }
         record["wallSeconds"] = wall ?? (process.systemUptime - start)
         record["raw"] = raw
+        record["leftForeground"] = enteredBackground || UIApplication.shared.applicationState == .background
         record["thermalEnd"] = thermal
         record["batteryEnd"] = device.batteryLevel
         record["batteryStateEnd"] = battery

@@ -18,6 +18,10 @@ const lineSchema = z.object({
   peakBytes: z.number().nonnegative().optional(),
   lifetimePeakBytes: z.number().nonnegative().optional(),
   firstInProcess: z.boolean().optional(),
+  skipGate: z.boolean().optional(),
+  cacheExisted: z.boolean().optional(),
+  leftForeground: z.boolean().optional(),
+  configMaxTokens: z.int().positive().optional(),
   lowPowerMode: z.boolean().optional(),
   thermalStart: z.string().optional(),
   ttft: z.number().nonnegative().optional(),
@@ -77,11 +81,12 @@ function batteryDrop(reads: Line[]) {
   return Math.round((reads[0]!.batteryStart! - reads.at(-1)!.batteryEnd!) * 10000) / 100;
 }
 
-type HotRead = { ttft: number; tps: number; tokensPerRow: number };
+type HotRead = { sample: Sample; ttft: number | undefined; tps: number; tokensPerRow: number };
 
 function cap(hot: HotRead[]) {
   if (hot.length !== benchSamples.length) return 0;
-  const ttft = Math.max(...hot.map((r) => r.ttft));
+  const small = hot.filter((r) => r.sample !== "sample-2024");
+  const ttft = Math.max(...small.map((r) => r.ttft ?? Infinity));
   const tps = Math.min(...hot.map((r) => r.tps));
   const tokensPerRow = Math.max(...hot.map((r) => r.tokensPerRow));
   return Math.floor(((60 - ttft) * tps) / tokensPerRow);
@@ -109,6 +114,7 @@ function resultRow(r: Line, result: string, counts?: ReturnType<typeof score>) {
     counts?.valueExact,
     counts?.unit,
     counts?.range,
+    r.cacheExisted,
     r.finish,
     result,
   ]
@@ -125,7 +131,7 @@ async function summarize(
   const { model, runId } = lines[0]!;
   const output = [
     model + " " + runId,
-    "precision sample rep wall_s ttft_s decode_t/s peak_GB limit_GB thermal battery_start/end found missed raw_invented exact_value unit range finish result",
+    "precision sample rep wall_s ttft_s decode_t/s peak_GB limit_GB thermal battery_start/end found missed raw_invented exact_value unit range cacheExisted finish result",
   ];
   const reads: Line[] = [];
   const hot: HotRead[] = [];
@@ -145,10 +151,12 @@ async function summarize(
     if (!r.sample || !r.rep) throw new Error("A read needs a sample and repetition.");
     if (!cache.has(r.sample)) cache.set(r.sample, await inputs(r.sample));
     const counts = await replay(r, cache.get(r.sample)!);
+    const configured = r.configMaxTokens ?? r.maxNumTokens ?? 16384;
+    const limit = Math.min(configured, r.maxNumTokens ?? configured);
     const over =
       r.overContext ||
       /^(length|max[-_ ]?tokens?|over context)$/i.test(r.finish?.trim() ?? "") ||
-      (r.prefillTokens ?? 0) + (r.decodeTokens ?? 0) >= (r.maxNumTokens ?? 16384);
+      (r.prefillTokens ?? 0) + (r.decodeTokens ?? 0) >= limit;
     const tooFew = primary && counts && counts.found < counts.missed;
     const issue = over
       ? "over context"
@@ -162,8 +170,13 @@ async function summarize(
       missed += counts.missed;
       wrong += counts.found - counts.valueExact;
       const rows = counts.found + counts.invented;
-      if (r.rep === 3 && rows && r.decodeTokens && r.decodeTps && r.ttft !== undefined) {
-        hot.push({ ttft: r.ttft, tps: r.decodeTps, tokensPerRow: r.decodeTokens / rows });
+      if (r.rep === 3 && rows && r.decodeTokens && r.decodeTps) {
+        hot.push({
+          sample: r.sample,
+          ttft: r.ttft,
+          tps: r.decodeTps,
+          tokensPerRow: r.decodeTokens / rows,
+        });
       }
     }
   }
@@ -213,17 +226,23 @@ async function summarize(
   );
   for (const name of pending) output.push("RETEST " + name);
   const limit = capped ? cap(hot) : 0;
+  const interrupted = reads.some((r) => r.leftForeground);
   let verdict = "GO";
   if (failed || (capped && limit <= 0)) verdict = "STOP";
-  else if (pending.length) verdict = "RETEST";
+  else if (interrupted || pending.length) verdict = "RETEST";
   else if (capped) verdict += " WITH A ROW CAP " + limit;
   if (battery === undefined) verdict += " (battery not measured)";
   if (invented) verdict += ` (invented bar unproven: ${invented} raw invented rows)`;
   if (missed || wrong) verdict += ` (accuracy: ${missed} missed, ${wrong} wrong values in 9 reads)`;
   const primaryReads = main.filter((r) => r.event === "readStart" || r.event === "readEnd");
   const start = primaryReads[0]?.thermalStart;
-  if ((start !== undefined && start !== "nominal") || primaryReads.some((r) => r.lowPowerMode))
+  if (
+    main.some((r) => r.skipGate) ||
+    (start !== undefined && start !== "nominal") ||
+    primaryReads.some((r) => r.lowPowerMode)
+  )
     verdict += " (start conditions not met)";
+  if (interrupted) verdict += " (app left the foreground, run again)";
   return [...output, `VERDICT ${model}: ${verdict}`].join("\n");
 }
 

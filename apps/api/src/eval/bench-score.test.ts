@@ -213,12 +213,13 @@ test("one read below half fails while exactly half reports the misses and wrong 
   );
 });
 
-test("the cap combines the worst third-read measurements across samples", async () => {
+test("the cap uses only small prompts for TTFT and all three hot reads for decode costs", async () => {
   const reads = matrix();
   Object.assign(reads[0]!, { wallSeconds: 301, ttft: 50, decodeTps: 1 });
-  reads[2]!.ttft = 10;
+  reads[2]!.ttft = 55;
+  reads[5]!.ttft = 10;
   reads[5]!.decodeTps = 15;
-  reads[8]!.decodeTokens = 14 * 50;
+  reads[2]!.decodeTokens = 109 * 50;
   expect(await scoreBench(json(reads))).toContain("GO WITH A ROW CAP 15");
 });
 
@@ -261,4 +262,57 @@ test("only the first primary model uses the process peak and later FP32 lines st
   );
   expect(result.match(/^VERDICT .+$/gm)).toEqual(["VERDICT reader: STOP", "VERDICT second: GO"]);
   expect(result.indexOf("FP32 sample-2024")).toBeLessThan(result.indexOf("VERDICT reader:"));
+});
+
+test("leaving the foreground requires a fresh run even on a retest", async () => {
+  const reads = matrix();
+  Object.assign(reads[4]!, { leftForeground: true });
+  const result = await scoreBench(json(reads), { retest: "memory" });
+  expect(result).toContain("VERDICT reader: RETEST (app left the foreground, run again)");
+  reads[3]!.peakBytes = 7e9;
+  expect(await scoreBench(json(reads))).toContain("STOP (app left the foreground, run again)");
+});
+
+test("an interrupted FP32 read leaves the primary verdict unchanged", async () => {
+  const reads = matrix();
+  const result = await scoreBench(
+    json([...reads, { ...reads[0], precision: "FP32", leftForeground: true }]),
+  );
+  expect(result).toMatch(/VERDICT reader: GO$/);
+});
+
+test("a skipped gate qualifies the verdict and load rows report the cache state", async () => {
+  const reads = matrix();
+  const load = {
+    model: "reader",
+    runId: "test",
+    simulator: false,
+    event: "load",
+    precision: "FP16",
+    skipGate: true,
+  };
+  const result = await scoreBench(
+    json([
+      { ...load, cacheExisted: false },
+      ...reads,
+      { ...load, precision: "FP32", cacheExisted: true },
+    ]),
+  );
+  expect(result).toContain("GO (start conditions not met)");
+  expect(result).toContain("cacheExisted");
+  expect(result).toMatch(/^FP16 load .* false .*ok$/m);
+  expect(result).toMatch(/^FP32 load .* true .*ok$/m);
+});
+
+test("the configured token limit applies when the engine reports a larger context", async () => {
+  const reads = matrix();
+  Object.assign(reads[1]!, {
+    configMaxTokens: 8192,
+    maxNumTokens: 16384,
+    prefillTokens: 4096,
+    decodeTokens: 4096,
+  });
+  const result = await scoreBench(json(reads));
+  expect(result).toContain("over context");
+  expect(result).toContain("VERDICT reader: STOP");
 });
