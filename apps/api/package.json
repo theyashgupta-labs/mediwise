@@ -32,6 +32,8 @@
     "eval:mapping": "tsx --conditions=development src/eval/eval-mapping.ts",
     "eval:extraction": "tsx --conditions=development --env-file-if-exists=.env src/eval/eval-extraction.ts",
     "eval:medgemma": "tsx --conditions=development --env-file-if-exists=.env src/eval/eval-medgemma.ts",
+    "bench:fixtures": "DATA_KEY_V1=dGVzdC1kYXRhLWtleS12MS1ub3QtYS1yZWFsLWtleSE= NODE_ENV=test DATABASE_URL=postgres://unused@localhost/unused SUPABASE_URL=http://localhost SUPABASE_SERVICE_ROLE_KEY=unused tsx --conditions=development src/eval/bench-fixtures.ts",
+    "bench:score": "DATA_KEY_V1=dGVzdC1kYXRhLWtleS12MS1ub3QtYS1yZWFsLWtleSE= NODE_ENV=test DATABASE_URL=postgres://unused@localhost/unused SUPABASE_URL=http://localhost SUPABASE_SERVICE_ROLE_KEY=unused tsx --conditions=development src/eval/bench-score.ts",
     "eval:narrative": "tsx --conditions=development --env-file-if-exists=.env src/eval/eval-narrative.ts",
     "eval:findings": "tsx --conditions=development --env-file-if-exists=.env src/eval/eval-findings.ts",
     "eval:assistant": "tsx --conditions=development --env-file-if-exists=.env src/eval/eval-assistant.ts",

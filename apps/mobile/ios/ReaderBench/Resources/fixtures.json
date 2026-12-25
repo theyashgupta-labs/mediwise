@@ -1,0 +1,352 @@
+{
+  "samples": [
+    {
+      "name": "sample-2024",
+      "system": "You read laboratory reports and record what is printed. Call the record_extraction tool once.\n\n- Extract only. Copy every value exactly as printed. Never compute, convert, round or infer a value.\n- Never interpret a result. Do not judge whether a value is normal or not.\n- The report comes as numbered pages. A text page is the printed text with its column layout. An empty column means the field is not printed. Other pages are images.\n- panels lists the test groups in printed order. name is the main heading of the group, for example \"Complete Blood Count\" or \"Complete Urine Examination\", or null when no heading is printed. Do not use a sub-heading such as \"Microscopic Examination\".\n- Panel headings come in many languages and short forms, for example CBC, FBC, Blutbild, NFS, Hemograma, Emocromo, U&E, BMP, CMP, LFT, Hepatic function panel and Lipid panel. Such a heading is a panel name, never a test name.\n- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 5 items: [name, value, unit, range, page].\n- name is the test name exactly as printed. A name or a value printed over two lines is one name or one value.\n- value is a number only when the printed result is a plain number. Otherwise copy the printed text, for example \"Negative\" or \"<5\".\n- A decimal comma is a decimal point. \"4,5\" is the number 4.5.\n- \"1.234\" or \"1,234\" can be a thousands separator or a decimal mark. Pick the reading that fits the usual range of that test.\n- A flag printed beside the value is not part of the value. For \"115 H\", \"5.2 *\", \"88 L\", \"140 A\" or a value with an arrow, value is the number only.\n- value is always the current result. Some reports print earlier results in another column, for example the French \"Antériorités\" or a history column. Never copy an earlier result.\n- A test printed in two units, for example HbA1c in % and in mmol/mol, gives one row per printed value, each with its own unit.\n- unit is the printed unit, or null. Never convert a unit. When the unit is printed only inside the range, for example \"<5.7 % of total Hgb\", copy it into unit too.\n- range is the printed reference range, verbatim, or null, for example \"> OR = 46\", \"<5.7\" or \"4,5 - 5,9\". Join a range printed over several lines with \", \", for example a Female line and a Male line.\n- Headers can be in two languages, for example Arabic beside English, French (\"Résultats\", \"Valeurs de référence\") or German (\"Befund\", \"Referenzbereich\"). A header is never a test.\n- When a test name is printed in two languages, copy the English name, or the name in Latin letters when no English name is printed.\n- When the report names the eGFR equation, add it to the eGFR name in parentheses, for example \"eGFR (CKD-EPI 2021)\". The equation can be CKD-EPI 2021, CKD-EPI 2009, MDRD or Cockcroft-Gault, and it can be printed on another line.\n- page is the number of the page the result is printed on.\n- A peripheral smear finding keeps the \"Peripheral Smear\" prefix in name, for example \"Peripheral Smear RBC\", also when the line prints only \"RBC\".\n- Reference tables, method names and interpretation text are not results. Skip them.\n- labName is the laboratory that ran the tests, from the letterhead or logo at the top of page 1, for example \"GF Greenfield Health & Diagnostic Centre\". It is never a doctor, a patient or a health check package.\n- A US report can print three header boxes: Patient Information, Specimen Information and Client Information. The Client Information box names the ordering practice, not the lab.\n- A screenshot of a health app, for example an NHS App test results screen, names no lab. Leave out labName then.\n- referredBy is the value after \"Ref. By Doctor\", \"Ref Doctor\", \"Referred By\" or \"Ordering Physician\", for example \"CARE PLUS\".\n- packageName is the health check package printed above the results, for example \"Care Plus (Acme Insure - Package 5)\".\n- collectedAt is the sample collection date, for example \"Collection Time : 01-Feb-2025 09:00 AM\" gives 2025-02-01. Other labels are \"Collected\", \"Date taken\", \"Entnahme\" and \"Prélèvement\".\n- reportedAt is the report date, for example \"Report Print Time : 01-Feb-2025 04:05 PM\" gives 2025-02-01. Another label is \"Reported\". On a US report, \"Received\" is the date the lab got the sample, so it is neither date.\n- Write dates as YYYY-MM-DD. Leave out any field that is not printed.\n- Printed dates can be MM/DD/YYYY (US), DD/MM/YYYY (UK, Europe, Australia, India), DD.MM.YYYY (Germany) or YYYY-MM-DD. Decide the order from the document: its language, the lab, the unit system (mg/dL points to the US, mmol/L to elsewhere) and any printed date whose first or second part is above 12.\n- Set dateAmbiguous to true only when these clues do not decide the order and a date has both parts at 12 or below. Still write the most likely reading.",
+      "user": "<page 1>\nSunrise Diagnostics\n12 Lake Road, Springfield. NABL accredited laboratory.\nLaboratory Investigation Report\n Patient Name : Mr. Arjun Mehta                                       Lab ID : SD24030917\n Age/Gender : 30 Y /M                                                 Collection Date : 09/Mar/2024 09:40AM\n Ref Doctor : Self                                                    Report Status : Final\nVitamins\n Test                                                    Result               Unit               Bio Ref Interval\n 25 Hydroxy, Vitamin D                                   11.8                 ng/mL              30 - 100\n Folate Serum                                            4.9                  ng/mL\n Vitamin B12                                             401.9                pg/mL\nLiver\n Test                                                                   Result           Unit               Bio Ref Interval\n A.G. ratio                                                             1.7              ratio              0.8 - 2.0\n Albumin                                                                5                g/dL               3.5 - 5.2\n Alkaline Phosphatase                                                   66               U/L                40 - 129\n AST/ALT Ratio                                                          0.98             ratio              <1\n Bilirubin (Direct)                                                     0.279            mg/dL              < 0.2\n Bilirubin (Indirect)                                                   0.68             mg/dL              0.0 - 0.8\n Bilirubin (Total)                                                      0.893            mg/dL\n GGTP (Gamma GT), Serum                                                 19               U/L                1 - 60\n Globulin                                                               3                g/dL               2.0 - 3.5\n SGOT- Aspartate Transaminase (AST)                                     24.1             U/L                0 - 40\n SGPT- Alanine Transaminase (ALT)                                       21.7             U/L                0 - 40\n Total Protein                                                          7.76             g/dL               6.4 - 8.2\nBlood count\n Test                                     Result                                                      Unit              Bio Ref Interval\n Absolute Basophil Count                  0.02                                                        10^3/µL           20 - 100\n Absolute Eosinophil Count                0.14                                                        10^3/µL           20 - 500\n Absolute Lymphocyte Count                2.05                                                        10^3/µL           1000 - 3000\n Absolute Monocyte Count                  0.33                                                        10^3/µL           200 - 1200\n Absolute Neutrophil Count                3.32                                                        10^3/µL           2000 - 7000\n Basophils                                0.4                                                         %                 0-2\n Eosinophils                              2.6                                                         %                 2-6\n Haemoglobin                              15                                                          g/dL              13 - 17\n Lymphocytes                              34.5                                                        %                 20 - 40\n MCH                                      29.5                                                        pg                27 - 32\n MCHC                                     33.5                                                        g/dL              31.5 - 34.5\n MCV                                      95.4                                                        fL                81 - 99\n Monocytes                                5.4                                                         %                 2 - 10\n MPV                                      13.1                                                        fL                7 - 12\n Neutrophils                              57.8                                                        %                 40 - 80\n Packed Cell, Volume                      51.5                                                        %                 40 - 50\n Peripheral Smear DLC                     No abnormal cell seen.\n Peripheral Smear Hemoparasite            No hemoparasite seen on thin smear examined.\n Peripheral Smear Platelets               Adequate on smear.\n Peripheral Smear RBC                     Normocytic / Normochromic\n Peripheral Smear WBC                     TLC-Normal\n Platelet Count                           195                                                         x 1000/µL         150 - 400\n RBC Count                                5.72                                                        mill/µL           4.5 - 5.5\n RDW                                      12                                                          %                 11 - 16\n</page>\n<page 2>\n Total Leucocyte Count (TLC)             5.76                                                                    10^3/µL           4000 -10000\nKidney\n Test                                                 Result               Unit                                    Bio Ref Interval\n Albumin, Urine                                       246                  mg/L                                    < 1.9\n Albumin/Creatinine Ratio                             22.8                 mg/g Creatinine                         < 30\n Blood Urea Nitrogen                                  7                    mg/dL                                   7 - 21\n Blood Urea Nitrogen                                  7.51                 mg/dl\n Bun/Creatinine Ratio                                 8.5                  ratio\n Creatinine                                           0.85                 mg/dL                                   0.7 - 1.2\n Creatinine, Urine                                    99.1                 mg/dL\n eGFR by CKD EPI 2021                                 115.43\n eGFR by MDRD                                         111.7                mL/min/1.73m²                           > 90\n Urea                                                 18.6                 mg/dL                                   19.3 - 42.6\nOther\n Test                                           Result                                     Unit                    Bio Ref Interval\n Anti Hbs Titre                                 <2.0                                       mIU/mL\n Creatine Kinase (CPK)                          83                                         U/L                     0 - 190\n HBsAg                                          Non Reactive\n HCV, IgG                                       NON REACTIVE\n LDH                                            200                                        U/L                     135 - 250\nCholesterol and lipids\n Test                                                              Result              Unit                     Bio Ref Interval\n Apo B/ Apo A1 Ratio                                               0.69                ratio\n Apolipoprotein (A)                                                133                 mg/dL\n Apolipoprotein (B)                                                85                  mg/dL                    101 - 215\n Cholesterol                                                       170.7               mg/dL                    0 - 200\n HDL Cholesterol                                                   42                  mg/dL                    > 60\n LDL Cholesterol                                                   136                 mg/dL                    0 - 100\n Non-HDL Cholesterol                                               151.9               mg/dL                    < 130\n Total Cholesterol/HDL Ratio                                       4.5                 ratio                    3.3 - 4.4\n Triglyceride                                                      71.5                mg/dL                    0 - 150\n VLDL Cholesterol                                                  14.5                mg/dL                    0 - 40\nBlood sugar\n Test                                                                                Result             Unit                 Bio Ref Interval\n Average Glucose Value For the Last 3 Months                                         100.96             mg/dL\n Average Glucose Value For the Last 3 Months IFCC                                    6.13               mmol/L\n Glucose (Fasting)                                                                   76.2               mg/dL                60 - 100\n Glycosylated Haemoglobin(Hb A1c)                                                    5.1                %                    0 - 5.7\n Glycosylated Haemoglobin(Hb A1c) IFCC                                               36.15              mmol/mol             < 39.0\nUrine\n Test                                                     Result                                 Unit              Bio Ref Interval\n Bacteria                                                 ABSENT\n Bilirubin                                                ABSENT                                                   <1.2\n Blood                                                    ABSENT                                                   7 - 21\n Cast                                                     ABSENT\n Colour                                                   PALE YELLOW\n Crystals                                                 ABSENT\n Glucose.                                                 ABSENT                                 mg/dl\n Ketones                                                  ABSENT\n Nitrite                                                  NEGATIVE\n PH                                                       6                                      pH                4.5 - 8.0\n Protein                                                  ABSENT\n</page>\n<page 3>\n Red Blood Cells (RBC)                                           ABSENT\n Specific Gravity                                                1.02                                      ratio             1.005 - 1.03\n Squamous Epithelial Cells                                       1-2                                                         1-2\n Urobilinogen                                                    NORMAL\n White Blood Cells                                               1-2                                                         1-2\nElectrolytes\n Test                                          Result                       Unit                           Bio Ref Interval\n Bicarbonate                                   27                           mmol/L                         22 - 29\n Chloride                                      98                           mmol/L                         100 - 105\n Potassium                                     5.9                          mmol/L                         3.8 - 5.2\n Sodium                                        134                          mmol/L                         135 - 148\nInflammation\n Test                                                                               Result                Unit               Bio Ref Interval\n C-Reactive Protein, High Sensitive                                                 1.16                  mg/L               < 5.0\n CRP                                                                                1.1                   mg/L               <5.0\n ESR (Modified Westergren)                                                          3                     mm/hr              0 - 20\n Rheumatoid Factor                                                                  < 10.0                IU/mL              0 - 14\nBone and minerals\n Test                                                                               Result                Unit               Bio Ref Interval\n Calcium (Total)                                                                    9.03                  mg/dL              8.6 - 10.2\n Intact, Parathyroid Hormone (PTH)                                                  46.44                 pg/mL              14-65\n Phosphorus(inorg)                                                                  3.61                  mg/dL              2.5 - 4.5\nHormones\n Test                                                        Result                       Unit                     Bio Ref Interval\n Cortisol (Random)                                           12.9                         µg/dL\nIron\n Test                                                                     Result                  Unit                   Bio Ref Interval\n Ferritin                                                                 88.38                   ng/mL                  17 - 430\n Iron                                                                     162.1                   µg/dL                  49 - 181\n Total Iron Binding Capacity                                              366.4                   µg/dL                  265 - 497\n Transferrin Saturation                                                   40.96                   %                      30 - 50\n UIBC                                                                     228.2                   µg/dL                  125 - 345\nThyroid\n Test                                                                       Result                Unit                     Bio Ref Interval\n Free Thyroxine (FT4)                                                       1.39                  ng/dL                    0.93 - 1.7\n Free Triiodothyronine (FT3)                                                3.74                  pg/mL                    2.0 - 4.4\n Thyroid Stimulating Hormone                                                5.2                   µIU/mL                   0.27 - 4.2\nOther tests\n Test                                     Result                          Unit                        Bio Ref Interval\n HDL/LDL                                  0.32                            Ratio                       0.3 - 0.4\nHeart\n Test                                                                      Result                 Unit                   Bio Ref Interval\n Homocysteine, Quantitative                                                24.2                   µmol/L                 0-15\nUric acid\n Test                                   Result                          Unit                          Bio Ref Interval\n Uric Acid                              4.6                             mg/dL                         3.4 - 7.0\nSample report for MediWise demos and tests. The person is made up and every value is changed from a real report.\n</page>\nRecord every test result printed in this report with the record_extraction tool.\nAnswer with compact JSON on one line.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "labName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "referredBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "packageName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age": {
+            "description": "Patient age exactly as printed, for example 24 Y 8 M 21 D",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "reportedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateAmbiguous": {
+            "description": "true only when the document does not show whether dates are day first or month first",
+            "type": "boolean"
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    ],
+                    "minItems": 5,
+                    "maxItems": 5
+                  },
+                  "description": "[name, value, unit, range, page]"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "panels"
+        ],
+        "additionalProperties": false
+      },
+      "expectedRows": 109
+    },
+    {
+      "name": "intl-uk-nhs-app-style",
+      "system": "You read laboratory reports and record what is printed. Call the record_extraction tool once.\n\n- Extract only. Copy every value exactly as printed. Never compute, convert, round or infer a value.\n- Never interpret a result. Do not judge whether a value is normal or not.\n- The report comes as numbered pages. A text page is the printed text with its column layout. An empty column means the field is not printed. Other pages are images.\n- panels lists the test groups in printed order. name is the main heading of the group, for example \"Complete Blood Count\" or \"Complete Urine Examination\", or null when no heading is printed. Do not use a sub-heading such as \"Microscopic Examination\".\n- Panel headings come in many languages and short forms, for example CBC, FBC, Blutbild, NFS, Hemograma, Emocromo, U&E, BMP, CMP, LFT, Hepatic function panel and Lipid panel. Such a heading is a panel name, never a test name.\n- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 5 items: [name, value, unit, range, page].\n- name is the test name exactly as printed. A name or a value printed over two lines is one name or one value.\n- value is a number only when the printed result is a plain number. Otherwise copy the printed text, for example \"Negative\" or \"<5\".\n- A decimal comma is a decimal point. \"4,5\" is the number 4.5.\n- \"1.234\" or \"1,234\" can be a thousands separator or a decimal mark. Pick the reading that fits the usual range of that test.\n- A flag printed beside the value is not part of the value. For \"115 H\", \"5.2 *\", \"88 L\", \"140 A\" or a value with an arrow, value is the number only.\n- value is always the current result. Some reports print earlier results in another column, for example the French \"Antériorités\" or a history column. Never copy an earlier result.\n- A test printed in two units, for example HbA1c in % and in mmol/mol, gives one row per printed value, each with its own unit.\n- unit is the printed unit, or null. Never convert a unit. When the unit is printed only inside the range, for example \"<5.7 % of total Hgb\", copy it into unit too.\n- range is the printed reference range, verbatim, or null, for example \"> OR = 46\", \"<5.7\" or \"4,5 - 5,9\". Join a range printed over several lines with \", \", for example a Female line and a Male line.\n- Headers can be in two languages, for example Arabic beside English, French (\"Résultats\", \"Valeurs de référence\") or German (\"Befund\", \"Referenzbereich\"). A header is never a test.\n- When a test name is printed in two languages, copy the English name, or the name in Latin letters when no English name is printed.\n- When the report names the eGFR equation, add it to the eGFR name in parentheses, for example \"eGFR (CKD-EPI 2021)\". The equation can be CKD-EPI 2021, CKD-EPI 2009, MDRD or Cockcroft-Gault, and it can be printed on another line.\n- page is the number of the page the result is printed on.\n- A peripheral smear finding keeps the \"Peripheral Smear\" prefix in name, for example \"Peripheral Smear RBC\", also when the line prints only \"RBC\".\n- Reference tables, method names and interpretation text are not results. Skip them.\n- labName is the laboratory that ran the tests, from the letterhead or logo at the top of page 1, for example \"GF Greenfield Health & Diagnostic Centre\". It is never a doctor, a patient or a health check package.\n- A US report can print three header boxes: Patient Information, Specimen Information and Client Information. The Client Information box names the ordering practice, not the lab.\n- A screenshot of a health app, for example an NHS App test results screen, names no lab. Leave out labName then.\n- referredBy is the value after \"Ref. By Doctor\", \"Ref Doctor\", \"Referred By\" or \"Ordering Physician\", for example \"CARE PLUS\".\n- packageName is the health check package printed above the results, for example \"Care Plus (Acme Insure - Package 5)\".\n- collectedAt is the sample collection date, for example \"Collection Time : 01-Feb-2025 09:00 AM\" gives 2025-02-01. Other labels are \"Collected\", \"Date taken\", \"Entnahme\" and \"Prélèvement\".\n- reportedAt is the report date, for example \"Report Print Time : 01-Feb-2025 04:05 PM\" gives 2025-02-01. Another label is \"Reported\". On a US report, \"Received\" is the date the lab got the sample, so it is neither date.\n- Write dates as YYYY-MM-DD. Leave out any field that is not printed.\n- Printed dates can be MM/DD/YYYY (US), DD/MM/YYYY (UK, Europe, Australia, India), DD.MM.YYYY (Germany) or YYYY-MM-DD. Decide the order from the document: its language, the lab, the unit system (mg/dL points to the US, mmol/L to elsewhere) and any printed date whose first or second part is above 12.\n- Set dateAmbiguous to true only when these clues do not decide the order and a date has both parts at 12 or below. Still write the most likely reading.",
+      "user": "<page 1>\nTest results\nGP health record\nHaemoglobin\nYour result\n128 g/L\nNormal range: 115 - 165 g/L\nDate: 14/03/2025\nWhite cell count\nYour result\n6.2 10^9/L\nNormal range: 4.0 - 11.0 10^9/L\nDate: 14/03/2025\nHbA1c\nYour result\n44 mmol/mol\nNormal range: 20 - 41 mmol/mol\nDate: 14/03/2025\nFasting glucose\nYour result\n5.4 mmol/L\nNormal range: 3.0 - 6.0 mmol/L\nDate: 14/03/2025\nSerum sodium\nYour result\n139 mmol/L\nNormal range: 133 - 146 mmol/L\nDate: 14/03/2025\nSerum potassium\nYour result\n4.3 mmol/L\nNormal range: 3.5 - 5.3 mmol/L\nDate: 14/03/2025\nUrea\nYour result\n5.1 mmol/L\nNormal range: 2.5 - 7.8 mmol/L\nDate: 14/03/2025\n</page>\n<page 2>\nTest results\nGP health record\nSerum creatinine\nYour result\n74 umol/L\nNormal range: 45 - 84 umol/L\nDate: 14/03/2025\neGFR (CKD-EPI 2009)\nYour result\n88 mL/min/1.73m2\nNormal range: > 60 mL/min/1.73m2\nDate: 14/03/2025\nTotal cholesterol\nYour result\n5.6 mmol/L\nNormal range: < 5.0 mmol/L\nDate: 14/03/2025\nHDL cholesterol\nYour result\n1.3 mmol/L\nNormal range: > 1.2 mmol/L\nDate: 14/03/2025\nTriglycerides\nYour result\n1.4 mmol/L\nNormal range: < 1.7 mmol/L\nDate: 14/03/2025\nBilirubin\nYour result\n9 umol/L\nNormal range: < 21 umol/L\nDate: 14/03/2025\n</page>\n<page 3>\nTest results\nGP health record\nALT\nYour result\n21 U/L\nNormal range: < 33 U/L\nDate: 14/03/2025\nSerum TSH\nYour result\n1.9 mU/L\nNormal range: 0.27 - 4.2 mU/L\nDate: 14/03/2025\nSerum free T4\nYour result\n15.2 pmol/L\nNormal range: 12 - 22 pmol/L\nDate: 14/03/2025\nSerum ferritin\nYour result\n45 ug/L\nNormal range: 13 - 150 ug/L\nDate: 14/03/2025\nVitamin B12\nYour result\n320 ng/L\nNormal range: 197 - 771 ng/L\nDate: 14/03/2025\nSerum 25-hydroxy vitamin D\nYour result\n62 nmol/L\nNormal range: 50 - 175 nmol/L\nDate: 14/03/2025\n</page>\nRecord every test result printed in this report with the record_extraction tool.\nAnswer with compact JSON on one line.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "labName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "referredBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "packageName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age": {
+            "description": "Patient age exactly as printed, for example 24 Y 8 M 21 D",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "reportedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateAmbiguous": {
+            "description": "true only when the document does not show whether dates are day first or month first",
+            "type": "boolean"
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    ],
+                    "minItems": 5,
+                    "maxItems": 5
+                  },
+                  "description": "[name, value, unit, range, page]"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "panels"
+        ],
+        "additionalProperties": false
+      },
+      "expectedRows": 19
+    },
+    {
+      "name": "intl-au-hba1c-dual",
+      "system": "You read laboratory reports and record what is printed. Call the record_extraction tool once.\n\n- Extract only. Copy every value exactly as printed. Never compute, convert, round or infer a value.\n- Never interpret a result. Do not judge whether a value is normal or not.\n- The report comes as numbered pages. A text page is the printed text with its column layout. An empty column means the field is not printed. Other pages are images.\n- panels lists the test groups in printed order. name is the main heading of the group, for example \"Complete Blood Count\" or \"Complete Urine Examination\", or null when no heading is printed. Do not use a sub-heading such as \"Microscopic Examination\".\n- Panel headings come in many languages and short forms, for example CBC, FBC, Blutbild, NFS, Hemograma, Emocromo, U&E, BMP, CMP, LFT, Hepatic function panel and Lipid panel. Such a heading is a panel name, never a test name.\n- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 5 items: [name, value, unit, range, page].\n- name is the test name exactly as printed. A name or a value printed over two lines is one name or one value.\n- value is a number only when the printed result is a plain number. Otherwise copy the printed text, for example \"Negative\" or \"<5\".\n- A decimal comma is a decimal point. \"4,5\" is the number 4.5.\n- \"1.234\" or \"1,234\" can be a thousands separator or a decimal mark. Pick the reading that fits the usual range of that test.\n- A flag printed beside the value is not part of the value. For \"115 H\", \"5.2 *\", \"88 L\", \"140 A\" or a value with an arrow, value is the number only.\n- value is always the current result. Some reports print earlier results in another column, for example the French \"Antériorités\" or a history column. Never copy an earlier result.\n- A test printed in two units, for example HbA1c in % and in mmol/mol, gives one row per printed value, each with its own unit.\n- unit is the printed unit, or null. Never convert a unit. When the unit is printed only inside the range, for example \"<5.7 % of total Hgb\", copy it into unit too.\n- range is the printed reference range, verbatim, or null, for example \"> OR = 46\", \"<5.7\" or \"4,5 - 5,9\". Join a range printed over several lines with \", \", for example a Female line and a Male line.\n- Headers can be in two languages, for example Arabic beside English, French (\"Résultats\", \"Valeurs de référence\") or German (\"Befund\", \"Referenzbereich\"). A header is never a test.\n- When a test name is printed in two languages, copy the English name, or the name in Latin letters when no English name is printed.\n- When the report names the eGFR equation, add it to the eGFR name in parentheses, for example \"eGFR (CKD-EPI 2021)\". The equation can be CKD-EPI 2021, CKD-EPI 2009, MDRD or Cockcroft-Gault, and it can be printed on another line.\n- page is the number of the page the result is printed on.\n- A peripheral smear finding keeps the \"Peripheral Smear\" prefix in name, for example \"Peripheral Smear RBC\", also when the line prints only \"RBC\".\n- Reference tables, method names and interpretation text are not results. Skip them.\n- labName is the laboratory that ran the tests, from the letterhead or logo at the top of page 1, for example \"GF Greenfield Health & Diagnostic Centre\". It is never a doctor, a patient or a health check package.\n- A US report can print three header boxes: Patient Information, Specimen Information and Client Information. The Client Information box names the ordering practice, not the lab.\n- A screenshot of a health app, for example an NHS App test results screen, names no lab. Leave out labName then.\n- referredBy is the value after \"Ref. By Doctor\", \"Ref Doctor\", \"Referred By\" or \"Ordering Physician\", for example \"CARE PLUS\".\n- packageName is the health check package printed above the results, for example \"Care Plus (Acme Insure - Package 5)\".\n- collectedAt is the sample collection date, for example \"Collection Time : 01-Feb-2025 09:00 AM\" gives 2025-02-01. Other labels are \"Collected\", \"Date taken\", \"Entnahme\" and \"Prélèvement\".\n- reportedAt is the report date, for example \"Report Print Time : 01-Feb-2025 04:05 PM\" gives 2025-02-01. Another label is \"Reported\". On a US report, \"Received\" is the date the lab got the sample, so it is neither date.\n- Write dates as YYYY-MM-DD. Leave out any field that is not printed.\n- Printed dates can be MM/DD/YYYY (US), DD/MM/YYYY (UK, Europe, Australia, India), DD.MM.YYYY (Germany) or YYYY-MM-DD. Decide the order from the document: its language, the lab, the unit system (mg/dL points to the US, mmol/L to elsewhere) and any printed date whose first or second part is above 12.\n- Set dateAmbiguous to true only when these clues do not decide the order and a date has both parts at 12 or below. Still write the most likely reading.",
+      "user": "<page 1>\nWattle Creek Pathology\n Patient:          EXAMPLE, Sam               DOB:           03/11/1972            Sex:        M\n Requested by:     Riverbend Medical Centre   Collected:     14/03/2025 08:05      Reported:   15/03/2025\n Biochemistry\n Test                                                Result               Units                             Reference Interval\n HbA1c                                               6.6 H                %                                 < 6.0\n HbA1c                                               49 H                 mmol/mol                          < 42\n Glucose (fasting)                                   6.4 H                mmol/L                            3.0 - 6.0\n Urea                                                6.2                  mmol/L                            2.5 - 8.0\n Creatinine                                          81                   umol/L                            60 - 110\n eGFR (CKD-EPI 2021)                                 >90                  mL/min/1.73m2                     > 60\n Uric acid                                           0.38                 mmol/L                            0.20 - 0.42\n Calcium                                             2.38                 mmol/L                            2.10 - 2.60\n Cholesterol                                         5.1                  mmol/L                            < 5.5\n HDL cholesterol                                     1.1                  mmol/L                            > 1.0\n LDL cholesterol                                     3.2                  mmol/L                            < 3.5\n Triglycerides                                       1.9 H                mmol/L                            < 1.5\n Haemoglobin                                         152                  g/L                               130 - 180\n Ferritin                                            210                  ug/L                              30 - 500\nHbA1c is reported in both NGSP (%) and IFCC (mmol/mol) units. eGFR uses the CKD-EPI 2021 equation.\n</page>\nRecord every test result printed in this report with the record_extraction tool.\nAnswer with compact JSON on one line.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "labName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "referredBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "packageName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age": {
+            "description": "Patient age exactly as printed, for example 24 Y 8 M 21 D",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "reportedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateAmbiguous": {
+            "description": "true only when the document does not show whether dates are day first or month first",
+            "type": "boolean"
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    ],
+                    "minItems": 5,
+                    "maxItems": 5
+                  },
+                  "description": "[name, value, unit, range, page]"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "panels"
+        ],
+        "additionalProperties": false
+      },
+      "expectedRows": 14
+    }
+  ]
+}

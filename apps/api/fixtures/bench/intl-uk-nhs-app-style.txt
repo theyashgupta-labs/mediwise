@@ -1,0 +1,103 @@
+Test results
+GP health record
+Haemoglobin
+Your result
+128 g/L
+Normal range: 115 - 165 g/L
+Date: 14/03/2025
+White cell count
+Your result
+6.2 10^9/L
+Normal range: 4.0 - 11.0 10^9/L
+Date: 14/03/2025
+HbA1c
+Your result
+44 mmol/mol
+Normal range: 20 - 41 mmol/mol
+Date: 14/03/2025
+Fasting glucose
+Your result
+5.4 mmol/L
+Normal range: 3.0 - 6.0 mmol/L
+Date: 14/03/2025
+Serum sodium
+Your result
+139 mmol/L
+Normal range: 133 - 146 mmol/L
+Date: 14/03/2025
+Serum potassium
+Your result
+4.3 mmol/L
+Normal range: 3.5 - 5.3 mmol/L
+Date: 14/03/2025
+Urea
+Your result
+5.1 mmol/L
+Normal range: 2.5 - 7.8 mmol/L
+Date: 14/03/2025
+
+Test results
+GP health record
+Serum creatinine
+Your result
+74 umol/L
+Normal range: 45 - 84 umol/L
+Date: 14/03/2025
+eGFR (CKD-EPI 2009)
+Your result
+88 mL/min/1.73m2
+Normal range: > 60 mL/min/1.73m2
+Date: 14/03/2025
+Total cholesterol
+Your result
+5.6 mmol/L
+Normal range: < 5.0 mmol/L
+Date: 14/03/2025
+HDL cholesterol
+Your result
+1.3 mmol/L
+Normal range: > 1.2 mmol/L
+Date: 14/03/2025
+Triglycerides
+Your result
+1.4 mmol/L
+Normal range: < 1.7 mmol/L
+Date: 14/03/2025
+Bilirubin
+Your result
+9 umol/L
+Normal range: < 21 umol/L
+Date: 14/03/2025
+
+Test results
+GP health record
+ALT
+Your result
+21 U/L
+Normal range: < 33 U/L
+Date: 14/03/2025
+Serum TSH
+Your result
+1.9 mU/L
+Normal range: 0.27 - 4.2 mU/L
+Date: 14/03/2025
+Serum free T4
+Your result
+15.2 pmol/L
+Normal range: 12 - 22 pmol/L
+Date: 14/03/2025
+Serum ferritin
+Your result
+45 ug/L
+Normal range: 13 - 150 ug/L
+Date: 14/03/2025
+Vitamin B12
+Your result
+320 ng/L
+Normal range: 197 - 771 ng/L
+Date: 14/03/2025
+Serum 25-hydroxy vitamin D
+Your result
+62 nmol/L
+Normal range: 50 - 175 nmol/L
+Date: 14/03/2025
