@@ -60,6 +60,7 @@ final class Runner: ObservableObject {
     private let journal = Journal(directory: .documentsDirectory)
     private let process = ProcessInfo.processInfo
     private let device = UIDevice.current
+    private static var measuredModel = false
 
     func launch() async {
         do {
@@ -91,26 +92,46 @@ final class Runner: ObservableObject {
             ExperimentalFlags.optIntoExperimentalAPIs()
             ExperimentalFlags.enableBenchmark = true
             let run = UUID().uuidString
-            for (index, model) in models.enumerated() {
-                if index > 0 {
-                    step = "Waiting for nominal temperature"
-                    let deadline = ContinuousClock.now + .seconds(900)
-                    while process.thermalState != .nominal && ContinuousClock.now < deadline {
-                        try await Task.sleep(for: .seconds(1))
-                    }
-                }
+            for model in models {
+                try await checkStartConditions()
                 var fields = try metadata(model, run, options.backend)
                 fields["reps"] = options.reps
                 fields["samples"] = options.samples.map(\.name)
+                fields["firstInProcess"] = !Self.measuredModel && options.backend == .gpu
                 try journal.append("run", fields)
+                Self.measuredModel = true
                 try await measure(model, options, fields, fp32: false)
-                if options.samples.contains(where: { $0.name == "sample-2024" }) {
+            }
+            if options.samples.contains(where: { $0.name == "sample-2024" }) {
+                for model in models {
+                    var fields = try metadata(model, run, options.backend)
                     fields["precision"] = "FP32"
+                    fields["firstInProcess"] = false
                     try await measure(model, options, fields, fp32: true)
                 }
             }
             step = "Complete"
         } catch { step = error.localizedDescription }
+    }
+
+    private func checkStartConditions() async throws {
+        #if !targetEnvironment(simulator)
+        let deadline = ContinuousClock.now + .seconds(900)
+        while true {
+            guard device.batteryState == .unplugged else {
+                throw BenchError("Unplug the phone, then tap Start.")
+            }
+            guard !process.isLowPowerModeEnabled else {
+                throw BenchError("Turn off Low Power Mode, then tap Start.")
+            }
+            if process.thermalState == .nominal { return }
+            guard ContinuousClock.now < deadline else {
+                throw BenchError("Let the phone cool, then tap Start.")
+            }
+            step = "Waiting for nominal temperature"
+            try await Task.sleep(until: min(ContinuousClock.now + .seconds(1), deadline), clock: .continuous)
+        }
+        #endif
     }
 
     private func metadata(_ url: URL, _ id: String, _ backend: Backend) throws -> Fields {

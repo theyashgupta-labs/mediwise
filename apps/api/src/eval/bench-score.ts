@@ -16,6 +16,10 @@ const lineSchema = z.object({
   wallSeconds: z.number().nonnegative().optional(),
   minAvailableBytes: z.number().nonnegative().optional(),
   peakBytes: z.number().nonnegative().optional(),
+  lifetimePeakBytes: z.number().nonnegative().optional(),
+  firstInProcess: z.boolean().optional(),
+  lowPowerMode: z.boolean().optional(),
+  thermalStart: z.string().optional(),
   ttft: z.number().nonnegative().optional(),
   decodeTps: z.number().nonnegative().optional(),
   decodeTokens: z.int().nonnegative().optional(),
@@ -73,9 +77,14 @@ function batteryDrop(reads: Line[]) {
   return Math.round((reads[0]!.batteryStart! - reads.at(-1)!.batteryEnd!) * 10000) / 100;
 }
 
-function cap(hot: Line, rows: number) {
-  if (!rows || !hot.decodeTokens || !hot.decodeTps || hot.ttft === undefined) return 0;
-  return Math.floor(((60 - hot.ttft) * hot.decodeTps) / (hot.decodeTokens / rows));
+type HotRead = { ttft: number; tps: number; tokensPerRow: number };
+
+function cap(hot: HotRead[]) {
+  if (hot.length !== benchSamples.length) return 0;
+  const ttft = Math.max(...hot.map((r) => r.ttft));
+  const tps = Math.min(...hot.map((r) => r.tps));
+  const tokensPerRow = Math.max(...hot.map((r) => r.tokensPerRow));
+  return Math.floor(((60 - ttft) * tps) / tokensPerRow);
 }
 
 function resultRow(r: Line, result: string, counts?: ReturnType<typeof score>) {
@@ -107,15 +116,22 @@ function resultRow(r: Line, result: string, counts?: ReturnType<typeof score>) {
     .join(" ");
 }
 
-async function summarize(lines: Line[], cache: Map<Sample, Input>, sim: boolean, retest: boolean) {
+async function summarize(
+  lines: Line[],
+  cache: Map<Sample, Input>,
+  sim: boolean,
+  retest: Set<string>,
+) {
   const { model, runId } = lines[0]!;
   const output = [
     model + " " + runId,
     "precision sample rep wall_s ttft_s decode_t/s peak_GB limit_GB thermal battery_start/end found missed raw_invented exact_value unit range finish result",
   ];
   const reads: Line[] = [];
+  const hot: HotRead[] = [];
   let invented = 0,
-    hotRows = 0;
+    missed = 0,
+    wrong = 0;
   let failed = false;
   const main = lines.filter((r) => r.precision !== "FP32");
   for (const r of lines) {
@@ -133,14 +149,22 @@ async function summarize(lines: Line[], cache: Map<Sample, Input>, sim: boolean,
       r.overContext ||
       /^(length|max[-_ ]?tokens?|over context)$/i.test(r.finish?.trim() ?? "") ||
       (r.prefillTokens ?? 0) + (r.decodeTokens ?? 0) >= (r.maxNumTokens ?? 16384);
-    const issue = over ? "over context" : r.error || (!counts ? "invalid" : undefined);
+    const tooFew = primary && counts && counts.found < counts.missed;
+    const issue = over
+      ? "over context"
+      : r.error || (!counts ? "invalid" : tooFew ? "below half" : undefined);
     output.push(resultRow(r, issue ?? "ok", counts));
     if (!primary) continue;
     reads.push(r);
     if (issue || !r.wallSeconds || !r.peakBytes) failed = true;
     if (counts) {
       invented += counts.invented;
-      if (r.sample === benchSamples[0] && r.rep === 3) hotRows = counts.found + counts.invented;
+      missed += counts.missed;
+      wrong += counts.found - counts.valueExact;
+      const rows = counts.found + counts.invented;
+      if (r.rep === 3 && rows && r.decodeTokens && r.decodeTps && r.ttft !== undefined) {
+        hot.push({ ttft: r.ttft, tps: r.decodeTps, tokensPerRow: r.decodeTokens / rows });
+      }
     }
   }
   if (sim) return [...output, "VERDICT " + model + ": NONE (simulator)"].join("\n");
@@ -159,7 +183,7 @@ async function summarize(lines: Line[], cache: Map<Sample, Input>, sim: boolean,
   let capped = false;
   function bar(name: string, value: number, go: number, stop: number) {
     if (value <= go) return;
-    if (value <= stop && !retest) pending.push(name);
+    if (value <= stop && !retest.has(name)) pending.push(name);
     else if (name === benchSamples[0]) capped = true;
     else failed = true;
   }
@@ -170,7 +194,13 @@ async function summarize(lines: Line[], cache: Map<Sample, Input>, sim: boolean,
     output.push(sample + " slowest s " + (slowest > 0 ? slowest : "-"));
     bar(sample, slowest, ...times[sample]);
   }
-  const peak = Math.max(0, ...main.map((r) => r.peakBytes ?? 0)) / 1e9;
+  const peak =
+    Math.max(
+      0,
+      ...main.map((r) =>
+        Math.max(r.peakBytes ?? 0, r.firstInProcess ? (r.lifetimePeakBytes ?? 0) : 0),
+      ),
+    ) / 1e9;
   bar("memory", peak, 5, 6);
   const thermal = reads.at(-1)?.thermalEnd ?? "unknown";
   const level = ["nominal", "fair", "serious", "critical"].indexOf(thermal);
@@ -182,17 +212,30 @@ async function summarize(lines: Line[], cache: Map<Sample, Input>, sim: boolean,
     `Peak GB ${peak} Thermal ${thermal} Battery ${battery === undefined ? "VOID" : battery + "%"} Raw invented ${invented}`,
   );
   for (const name of pending) output.push("RETEST " + name);
-  const limit = capped && reads[2] ? cap(reads[2], hotRows) : 0;
+  const limit = capped ? cap(hot) : 0;
   let verdict = "GO";
   if (failed || (capped && limit <= 0)) verdict = "STOP";
   else if (pending.length) verdict = "RETEST";
   else if (capped) verdict += " WITH A ROW CAP " + limit;
   if (battery === undefined) verdict += " (battery not measured)";
   if (invented) verdict += ` (invented bar unproven: ${invented} raw invented rows)`;
+  if (missed || wrong) verdict += ` (accuracy: ${missed} missed, ${wrong} wrong values in 9 reads)`;
+  const primaryReads = main.filter((r) => r.event === "readStart" || r.event === "readEnd");
+  const start = primaryReads[0]?.thermalStart;
+  if ((start !== undefined && start !== "nominal") || primaryReads.some((r) => r.lowPowerMode))
+    verdict += " (start conditions not met)";
   return [...output, `VERDICT ${model}: ${verdict}`].join("\n");
 }
 
-export async function scoreBench(jsonl: string, { sim = false, retest = false } = {}) {
+export async function scoreBench(
+  jsonl: string,
+  { sim = false, retest }: { sim?: boolean; retest?: string } = {},
+) {
+  const bars = new Set(retest?.split(","));
+  for (const bar of bars) {
+    if (![...benchSamples, "memory", "thermal", "battery"].includes(bar))
+      throw new Error("Unknown retest bar: " + bar);
+  }
   const lines = jsonl
     .split(/\r?\n/)
     .filter(Boolean)
@@ -207,14 +250,14 @@ export async function scoreBench(jsonl: string, { sim = false, retest = false } 
   }
   const output: string[] = [];
   const cache = new Map<Sample, Input>();
-  for (const group of groups.values()) output.push(await summarize(group, cache, sim, retest));
+  for (const group of groups.values()) output.push(await summarize(group, cache, sim, bars));
   return output.join("\n\n");
 }
 
 if (import.meta.main) {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { sim: { type: "boolean" }, retest: { type: "boolean" } },
+    options: { sim: { type: "boolean" }, retest: { type: "string" } },
   });
   if (positionals.length !== 1) throw new Error("Specify one bench file.");
   process.stdout.write((await scoreBench(await readFile(positionals[0]!, "utf8"), values)) + "\n");

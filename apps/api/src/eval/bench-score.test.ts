@@ -23,12 +23,13 @@ function matrix() {
       rep,
       wallSeconds: [180, 60, 45][i]!,
       peakBytes: 5e9,
+      thermalStart: "nominal",
       thermalEnd: "fair",
       batteryStart: 0.92,
       batteryEnd: 0.8,
       batteryState: "unplugged",
       ttft: 5,
-      decodeTokens: 109 * 40,
+      decodeTokens: answers[i]!.panels[0]!.rows.length * 40,
       decodeTps: 20,
       finish: "stop",
       raw: JSON.stringify(answers[i]),
@@ -56,7 +57,9 @@ test("the scorer reports a missed row and flags one raw invention", async () => 
   const result = await scoreBench(json(reads));
   expect(result).toContain("13 1 0 13");
   expect(result).toContain("14 0 1 14");
-  expect(result).toContain("GO (invented bar unproven: 1 raw invented rows)");
+  expect(result).toContain(
+    "GO (invented bar unproven: 1 raw invented rows) (accuracy: 1 missed, 0 wrong values in 9 reads)",
+  );
 });
 test.each([
   [0, "wallSeconds", 300, 301, "sample-2024", "GO WITH A ROW CAP 27"],
@@ -73,7 +76,7 @@ test.each([
     const result = await scoreBench(json(reads));
     expect(result).toContain("RETEST " + name);
     expect(result).toContain("VERDICT reader: RETEST");
-    expect(await scoreBench(json(reads), { retest: true })).toContain("VERDICT reader: " + verdict);
+    expect(await scoreBench(json(reads), { retest: name })).toContain("VERDICT reader: " + verdict);
     Object.assign(reads[index]!, { [key]: beyond });
     expect(await scoreBench(json(reads))).toContain("VERDICT reader: " + verdict);
   },
@@ -186,4 +189,76 @@ test("the memory limit uses decimal GB and omits zero or unavailable headroom", 
   expect(result).toContain("peak_GB limit_GB");
   expect(result).toContain("5 5.75 fair");
   expect(result.match(/5 - fair/g)).toHaveLength(2);
+});
+
+test("nine empty answers stop the model", async () => {
+  const reads = matrix().map((r) => ({ ...r, raw: '{"panels":[]}' }));
+  const result = await scoreBench(json(reads));
+  expect(result).toContain("STOP (accuracy: 426 missed, 0 wrong values in 9 reads)");
+});
+
+test("one read below half fails while exactly half reports the misses and wrong values", async () => {
+  const reads = matrix();
+  const rows = structuredClone(answers[2]!.panels[0]!.rows.slice(0, 7));
+  rows[0]![1] = 999;
+  const partial = () => JSON.stringify({ panels: [{ name: null, rows }] });
+  reads[6]!.raw = partial();
+  expect(await scoreBench(json(reads))).toContain(
+    "GO (accuracy: 7 missed, 1 wrong values in 9 reads)",
+  );
+  rows.pop();
+  reads[6]!.raw = partial();
+  expect(await scoreBench(json(reads))).toContain(
+    "STOP (accuracy: 8 missed, 1 wrong values in 9 reads)",
+  );
+});
+
+test("the cap combines the worst third-read measurements across samples", async () => {
+  const reads = matrix();
+  Object.assign(reads[0]!, { wallSeconds: 301, ttft: 50, decodeTps: 1 });
+  reads[2]!.ttft = 10;
+  reads[5]!.decodeTps = 15;
+  reads[8]!.decodeTokens = 14 * 50;
+  expect(await scoreBench(json(reads))).toContain("GO WITH A ROW CAP 15");
+});
+
+test.each([
+  [0, { thermalStart: "fair" }],
+  [7, { lowPowerMode: true }],
+] as const)("the verdict flags unmet start conditions at read %i", async (i, change) => {
+  const reads = matrix();
+  Object.assign(reads[i]!, change);
+  expect(await scoreBench(json(reads))).toContain("GO (start conditions not met)");
+});
+
+test("only named bars lose their retest", async () => {
+  const reads = matrix();
+  reads[0]!.wallSeconds = 220;
+  reads[2]!.peakBytes = 5.5e9;
+  reads[8]!.thermalEnd = "serious";
+  const result = await scoreBench(json(reads), { retest: "sample-2024,thermal" });
+  expect(result.match(/^RETEST .+$/gm)).toEqual(["RETEST memory"]);
+  expect(result).toContain("VERDICT reader: STOP");
+  await expect(scoreBench(json(reads), { retest: "memory,heat" })).rejects.toThrow("heat");
+});
+
+test("only the first primary model uses the process peak and later FP32 lines stay grouped", async () => {
+  const reads = matrix();
+  reads[1]!.thermalStart = "fair";
+  const first = reads.map((r) => ({ ...r, firstInProcess: true, lifetimePeakBytes: 6.1e9 }));
+  const second = reads.map((r) => ({
+    ...r,
+    model: "second",
+    firstInProcess: false,
+    lifetimePeakBytes: 6.1e9,
+  }));
+  const result = await scoreBench(
+    json([
+      ...first,
+      ...second,
+      { ...reads[0], precision: "FP32", lowPowerMode: true, raw: '{"panels":[]}' },
+    ]),
+  );
+  expect(result.match(/^VERDICT .+$/gm)).toEqual(["VERDICT reader: STOP", "VERDICT second: GO"]);
+  expect(result.indexOf("FP32 sample-2024")).toBeLessThan(result.indexOf("VERDICT reader:"));
 });

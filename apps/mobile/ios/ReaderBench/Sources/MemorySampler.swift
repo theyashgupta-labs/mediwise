@@ -11,6 +11,7 @@ final class MemorySampler {
     private let snapshot: URL
     private let id: String
     private var peak: UInt64 = 0
+    private var lifetimePeak: Int64 = 0
     private var minimum = UInt64.max
     private var failure: String?
 
@@ -25,10 +26,10 @@ final class MemorySampler {
     }
 
     private var values: Fields {
-        ["peakBytes": peak, "minAvailableBytes": minimum, "readId": id]
+        ["peakBytes": peak, "lifetimePeakBytes": lifetimePeak, "minAvailableBytes": minimum, "readId": id]
     }
 
-    private static func footprint() -> UInt64 {
+    private func sampleFootprint() {
         var info = task_vm_info_data_t()
         let capacity = MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride
         var count = mach_msg_type_number_t(capacity)
@@ -37,13 +38,16 @@ final class MemorySampler {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return status == KERN_SUCCESS ? info.phys_footprint : 0
+        guard status == KERN_SUCCESS, info.phys_footprint > 0 else {
+            failure = "Cannot measure memory."
+            return
+        }
+        peak = max(peak, info.phys_footprint)
+        lifetimePeak = max(lifetimePeak, info.ledger_phys_footprint_peak)
     }
 
     private func sample() {
-        let current = Self.footprint()
-        if current == 0 { failure = "Cannot measure memory." }
-        peak = max(peak, current)
+        sampleFootprint()
         minimum = min(minimum, UInt64(os_proc_available_memory()))
         do {
             try JSONSerialization.data(withJSONObject: values).write(to: snapshot, options: .atomic)
