@@ -1,5 +1,13 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
 import { runQuietLoad } from "@/common/utils/reload-new-build";
@@ -20,6 +28,22 @@ async function loadThread() {
 
 const LazyThread = lazy(loadThread);
 
+/** Pin the thread above Suspense so a later render cannot remount it and erase the draft. */
+function usePinnedThread() {
+  return useState(() => loaded ?? LazyThread)[0];
+}
+
+type PanelThreadProps = ComponentProps<typeof AskThreadContainer> & { fallback: ReactNode };
+
+function PanelThread({ fallback, ...props }: PanelThreadProps) {
+  const Thread = usePinnedThread();
+  return (
+    <Suspense fallback={fallback}>
+      <Thread {...props} />
+    </Suspense>
+  );
+}
+
 type AskWidgetContainerProps = { children: ReactNode };
 
 export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
@@ -31,7 +55,6 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
   /**
    * Opens the widget on the current page.
    *
-   * @remarks
    * It reads the path when called: an identity that changed on navigation re-rendered each `useOpenAsk` page.
    */
   const open = useCallback(
@@ -43,7 +66,6 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
     [],
   );
   const shown = (me.data?.assistant.enabled ?? false) && path !== "/ask";
-  const AskThread = loaded ?? LazyThread;
 
   useEffect(() => {
     if (!shown) return;
@@ -65,21 +87,18 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
           trigger={<AskLauncher />}
           onOpenChange={(next) => (next ? open() : setOpened(null))}
         >
-          <Suspense
+          <PanelThread
+            variant="panel"
+            reportId={opened?.report}
+            prefill={opened?.q}
+            onProfileSwitch={dropReport}
             fallback={
               <>
                 <SheetTitle className="sr-only">{t.title}</SheetTitle>
                 <LoadingState variant="list" />
               </>
             }
-          >
-            <AskThread
-              variant="panel"
-              reportId={opened?.report}
-              prefill={opened?.q}
-              onProfileSwitch={dropReport}
-            />
-          </Suspense>
+          />
         </AskPanel>
       )}
     </OpenAskContext>

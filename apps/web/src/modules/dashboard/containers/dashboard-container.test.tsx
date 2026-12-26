@@ -488,7 +488,15 @@ test("a suggestion opens the chat widget on Home with the question in the input 
     { name: t.assistant.inputLabel },
     { timeout: 10_000 },
   );
-  expect((input as HTMLTextAreaElement).value).toBe(t.dashboard.ask.changed("LDL cholesterol"));
+  const question = t.dashboard.ask.changed("LDL cholesterol");
+  expect((input as HTMLTextAreaElement).value).toBe(question);
+  await userEvent.type(input, " Since August?", { initialSelectionStart: question.length });
+  act(() => {
+    queryClient.setQueryData(["me"], { ...meOn, questionsLeft: 4 });
+  });
+  await within(panel).findByText(t.assistant.left(4));
+  expect(within(panel).getByRole("textbox", { name: t.assistant.inputLabel })).toBe(input);
+  expect((input as HTMLTextAreaElement).value).toBe(`${question} Since August?`);
   expect(window.location.pathname).toBe("/");
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
 });
