@@ -90,7 +90,7 @@ const store = vi.hoisted(() => {
           createdAt: new Date(Date.UTC(2026, 9, 13, 0, rows.length)),
         };
         rows.push(stored);
-        return pick(stored);
+        return { id: stored.id, createdAt: stored.createdAt, flaggedAt: stored.flaggedAt };
       },
       listQuestions: async (userId: string, profileId: string, limit: number) =>
         rows

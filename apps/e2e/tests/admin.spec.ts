@@ -232,3 +232,38 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
   await expect.poll(() => reportStatus(failedReportId), { timeout: 90_000 }).toBe("done");
   expect(await ownerCredits()).toBe(before - 1);
 });
+
+test("the deleted files notice wraps inside the failed read on a phone", async () => {
+  await adminPage.setViewportSize({ width: 320, height: 640 });
+  await adminPage.route("**/admin/failed-reports", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "deleted",
+          createdAt: "2026-10-14T05:00:00.000Z",
+          errorClass: "unexpected",
+          canRetry: false,
+        },
+      ],
+    }),
+  );
+  await adminPage.goto("/admin");
+  const row = adminPage.getByTestId("admin-failed-deleted");
+  const notice = row.getByText("Files deleted. The owner must upload the report again.");
+  await expect(notice).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(0);
+  expect(
+    await notice.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    }),
+  ).toBeGreaterThan(1);
+  expect(
+    await row.evaluate(
+      (element) =>
+        element.scrollWidth <= element.clientWidth &&
+        element.getBoundingClientRect().right <= window.innerWidth,
+    ),
+  ).toBe(true);
+});

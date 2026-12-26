@@ -30,7 +30,7 @@ import {
 import {
   balance,
   canRetryReport,
-  clearDeletedReportText,
+  clearReportText,
   closeReportJobs,
   deletedReportColumns,
   droppedOriginal,
@@ -699,7 +699,7 @@ export async function saveReportResult(
     if (await isAccountDeleted(owner.userId, tx)) return false;
     await lockBirthProfile(tx, owner.profileId, birth);
     const [locked] = await tx
-      .select({ status: reports.status })
+      .select({ status: reports.status, episodeId: reports.episodeId })
       .from(reports)
       .where(eq(reports.id, id))
       .for("no key update");
@@ -724,6 +724,9 @@ export async function saveReportResult(
       await onDuplicate?.(tx, id);
       return "duplicate" as const;
     }
+    await clearReportText(tx, [
+      { profileId: owner.profileId, episodeId: locked.episodeId, affectsText: true },
+    ]);
     await refundCoveredUpload(tx, owner.userId, owner.profileId, id, jobId);
     for (const file of fileLabs) {
       await tx
@@ -918,7 +921,7 @@ async function deleteOwnedReports(
     await lockActiveAccount(tx, ownerUserId);
     const match = and(where, ownedBy(ownerUserId));
     const deleted = await tx.delete(reports).where(match).returning(deletedReportColumns);
-    await clearDeletedReportText(tx, deleted);
+    await clearReportText(tx, deleted);
     const unfinished = deleted.filter(({ status }) => isUnfinished(status)).map(({ id }) => id);
     const completed = deleted.filter(({ status }) => !isUnfinished(status)).map(({ id }) => id);
     await closeReportJobs(tx, completed);

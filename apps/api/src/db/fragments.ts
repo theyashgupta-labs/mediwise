@@ -21,11 +21,11 @@ export const deletedReportColumns = {
   affectsText: sql<boolean>`${reports.status} <> 'draft'`,
 };
 
-export async function clearDeletedReportText(
+export async function clearReportText(
   tx: Tx,
-  deleted: { episodeId: string | null; profileId: string; affectsText: boolean }[],
+  rows: { episodeId: string | null; profileId: string; affectsText: boolean }[],
 ) {
-  const read = deleted.filter(({ affectsText }) => affectsText);
+  const read = rows.filter(({ affectsText }) => affectsText);
   if (!read.length) return;
   const profileIds = read.map(({ profileId }) => profileId);
   const episodeIds = read.flatMap(({ episodeId }) => episodeId ?? []);

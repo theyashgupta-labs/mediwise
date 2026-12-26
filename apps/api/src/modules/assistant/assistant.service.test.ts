@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
 import { Hono } from "hono";
@@ -135,6 +136,10 @@ const {
   withAge,
 } = await import("./assistant.service.js");
 
+function inserted(id: string) {
+  return { id, createdAt: new Date("2026-10-13T10:00:00Z"), flaggedAt: null };
+}
+
 function question(id: string, userId: string, cites: AssistantCite[], extra = {}) {
   return {
     id,
@@ -202,7 +207,7 @@ function storedSnapshot(): StoredSnapshot {
 test("Claude receives the current scan link title and the original body with the catalog note", async () => {
   store.repo.findSnapshot.mockResolvedValueOnce(storedSnapshot());
   store.create.mockRejectedValueOnce(new Error("offline"));
-  store.repo.insertQuestion.mockResolvedValueOnce(question("q1", "alice", []));
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q1"));
 
   await askQuestion("alice", "profile", { question: "What does my report say?" });
 
@@ -251,7 +256,7 @@ test("Claude receives the settlement from a linked report being read again", asy
     reportIds.includes(ids.otherReport) ? new Map([[ids.otherReport, row]]) : new Map(),
   );
   store.create.mockRejectedValueOnce(new Error("offline"));
-  store.repo.insertQuestion.mockResolvedValueOnce(question("q2", "alice", []));
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q2"));
 
   await askQuestion("alice", "profile", { question: "What does my report say?" });
 
@@ -442,9 +447,7 @@ test.each([
 });
 
 test("a gated question skips caps, quota, snapshot and history", async () => {
-  store.repo.insertQuestion.mockResolvedValueOnce(
-    question("gated", "alice", [], { refusalKind: "emergency", answer: { sentences: [] } }),
-  );
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("gated"));
 
   const item = await askQuestion("alice", "profile", { question: "I have chest pain" });
 
@@ -458,7 +461,11 @@ test("a gated question skips caps, quota, snapshot and history", async () => {
 
 function paidQuestions(userId: string, earlier = 0) {
   type Row = Parameters<typeof insertQuestion>[0];
-  const rows = new Map<string, Omit<Row, "userId">>();
+  type Saved = Omit<Row, "userId" | "question" | "answer"> & {
+    question: string | null;
+    answer: Row["answer"] | null;
+  };
+  const rows = new Map<string, Saved>();
   const charges: boolean[] = [];
   const { repo } = store;
   repo.findSnapshot.mockResolvedValue(storedSnapshot());
@@ -468,14 +475,31 @@ function paidQuestions(userId: string, earlier = 0) {
   repo.findQuestionId.mockImplementation(async (id: string) =>
     id === "A" || rows.has(id) ? { id } : undefined,
   );
+  const cleared = () => ({
+    question: null,
+    answer: null,
+    refusalKind: null,
+    focusReportId: null,
+    clearedAt: new Date(),
+  });
+  repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
+    for (const row of rows.values()) {
+      if (owner === userId && profile === row.profileId) Object.assign(row, cleared());
+    }
+  });
   repo.insertQuestion.mockImplementation(
     async (row: Row, charge?: () => boolean, isCleared?: () => boolean) => {
       if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
       charges.push(charge?.() ?? false);
       const { id, question, answer, refusalKind, focusReportId } = row;
-      const item = { id, question, answer, refusalKind, focusReportId, flaggedAt: null };
-      const clearedAt = isCleared?.() ? new Date() : null;
-      rows.set(id, { ...item, profileId: row.profileId, clearedAt });
+      const item = inserted(id);
+      rows.set(id, {
+        ...item,
+        profileId: row.profileId,
+        ...(isCleared?.()
+          ? cleared()
+          : { question, answer, refusalKind, focusReportId, clearedAt: null }),
+      });
       return item;
     },
   );
@@ -483,11 +507,6 @@ function paidQuestions(userId: string, earlier = 0) {
     if (!rows.has(row.id)) charges.push(false);
   });
   repo.countQuestionsToday.mockImplementation(async () => earlier + charges.length);
-  repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
-    for (const row of rows.values()) {
-      if (owner === userId && profile === row.profileId) row.clearedAt = new Date();
-    }
-  });
   store.create.mockResolvedValue({
     usage: { input_tokens: 1, output_tokens: 1 },
     content: [
@@ -653,6 +672,26 @@ test("a charged question covers only one cited retry across chat clears", async 
   await ask("same");
   await clearQuestions(userId, "profile");
   await ask("same");
+  expect(charges).toEqual([true, false, true]);
+});
+
+test("recovering a failed save uses the free retry without another Claude call", async () => {
+  const userId = "retry-save";
+  const { ask, charges } = paidQuestions(userId);
+  await ask("same");
+  await clearQuestions(userId, "profile");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("same")).rejects.toMatchObject({ status: 500 });
+  expect(store.create).toHaveBeenCalledTimes(2);
+
+  const recovered = await ask("same");
+  expect(recovered.sentences[0]?.cites).toHaveLength(1);
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, false]);
+
+  await clearQuestions(userId, "profile");
+  await ask("same");
+  expect(store.create).toHaveBeenCalledTimes(3);
   expect(charges).toEqual([true, false, true]);
 });
 
@@ -875,6 +914,402 @@ test("two paid calls store one answer and block new paid calls at the daily limi
   expect(store.recordUsage).toHaveBeenCalledTimes(1);
 });
 
+test("clearing chat discards a paid answer that failed to save", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-failure");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await clearQuestions("clear-failure", "profile");
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect([...rows.keys()]).toEqual(["retry"]);
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true]);
+});
+
+test("clearing chat after a lost commit reply prevents replay of the saved answer", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-commit");
+  loseCommitReply();
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await clearQuestions("clear-commit", "profile");
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect(rows.get("original")).toMatchObject({ question: null, answer: null });
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, true]);
+});
+
+test.each([
+  { profile: "profile", expected: "retry", calls: 2 },
+  { profile: "other", expected: "original", calls: 1 },
+])("a report purge in $profile keeps the $expected id", async ({ profile, expected, calls }) => {
+  const { ask, charges, rows } = paidQuestions(`delete-report-${profile}`);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  purgePendingSaves(profile === "profile" ? ids.report : ids.otherReport, `reports:${profile}`);
+
+  expect((await ask("retry")).id).toBe(expected);
+  expect([...rows.keys()]).toEqual([expected]);
+  expect(store.create).toHaveBeenCalledTimes(calls);
+  expect(charges).toEqual([true]);
+});
+
+test("a report deleted during a call prevents recovery after the save fails", async () => {
+  const { ask, entered, release } = waitingQuestion("report-during-call");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  const original = ask("original");
+  await entered;
+  purgePendingSaves(ids.report, "reports:profile");
+  release();
+  await expect(original).rejects.toMatchObject({ status: 500 });
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test("a retry during clear chat saves the kept answer once without text", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-retry");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+
+  let start!: () => void;
+  const clearing = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  store.repo.listQuestions.mockImplementationOnce(async () => {
+    await clearing;
+    return [];
+  });
+  const retry = ask("retry");
+  store.repo.clearQuestions.mockImplementationOnce(async () => {
+    start();
+    await retry;
+  });
+  await clearQuestions("clear-retry", "profile");
+
+  expect((await retry).id).toBe("original");
+  expect([...rows.values()]).toMatchObject([
+    { id: "original", question: null, answer: null, clearedAt: expect.any(Date) },
+  ]);
+  expect(charges).toEqual([true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test.each(["during", "after"])(
+  "a kept save %s clear chat at the daily limit delivers both ids and stores no text",
+  async (timing) => {
+    const userId = `clear-kept-${timing}`;
+    const { ask, charges, rows } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    store.repo.countQuestionsToday.mockResolvedValue(questionsPerDay);
+    const insert = store.repo.insertQuestion.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const saving = new Promise<void>((resolve) => {
+      store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+        resolve();
+        await gate;
+        return insert(...args);
+      });
+    });
+    const first = ask("first");
+    await saving;
+    if (timing === "during") {
+      store.repo.clearQuestions.mockImplementationOnce(async () => {
+        release();
+        await first;
+      });
+    }
+    store.repo.findQuestionId.mockImplementationOnce(async () => {
+      await clearing;
+      return undefined;
+    });
+    const second = ask("second");
+    const clearing = clearQuestions(userId, "profile");
+    await clearing;
+    if (timing === "after") release();
+
+    const [item, other] = await Promise.all([first, second]);
+    expect(item.id).toBe("original");
+    expect(item.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+    expect(other).toEqual(item);
+    expect(await ask("first")).toEqual(item);
+    expect(await ask("second")).toEqual(item);
+    await expect(ask("fresh")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
+    expect([...rows.values()]).toMatchObject([
+      { id: "original", question: null, answer: null, clearedAt: expect.any(Date) },
+    ]);
+    expect(charges).toEqual([true]);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["during", "after"])(
+  "deleting a report %s a shared cleared save prevents replay for the waiting id",
+  async (timing) => {
+    const userId = `shared-purge-${timing}`;
+    const { ask } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    const insert = store.repo.insertQuestion.getMockImplementation()!;
+    let second: ReturnType<typeof ask> | undefined;
+    store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+      second = ask("second");
+      await clearQuestions(userId, "profile");
+      if (timing === "during") purgePendingSaves(ids.report, "reports:profile");
+      return insert(...args);
+    });
+
+    const first = await askQuestion(userId, "profile", { question: "When was my report?" });
+    expect(await second).toEqual(first);
+    expect(store.create).toHaveBeenCalledOnce();
+    if (timing === "after") {
+      expect(await ask("second")).toEqual(first);
+      purgePendingSaves(ids.report, "reports:profile");
+    }
+    expect((await ask("second")).id).toBe("second");
+    expect(store.create).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("a kept answer saves when stored questions fill the day", async () => {
+  const { ask, charges } = paidQuestions("full-day", questionsPerDay - 1);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await ask("urgent", "I have chest pain");
+
+  store.repo.findSnapshot.mockResolvedValue({ ...storedSnapshot(), reports: [] });
+  await expect(ask("empty")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
+  store.repo.findSnapshot.mockResolvedValue(storedSnapshot());
+  expect((await ask("retry")).id).toBe("original");
+  expect(charges).toEqual([false, true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+function loseCommitReply() {
+  const insert = store.repo.insertQuestion.getMockImplementation()!;
+  store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+    await insert(...args);
+    throw new Error("Connection closed");
+  });
+}
+
+test("a reload after a new report gets a new answer despite a lost commit reply", async () => {
+  const { ask, rows, charges } = paidQuestions("new-report", questionsPerDay - 2);
+  loseCommitReply();
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  store.repo.listQuestions.mockResolvedValue([...rows.values()]);
+  const snapshot = storedSnapshot();
+  snapshot.reports.push({ ...snapshot.reports[0]!, id: ids.otherReport, date: "2026-08-05" });
+  store.repo.findSnapshot.mockResolvedValue(snapshot);
+
+  expect((await ask("reload")).id).toBe("reload");
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, true]);
+});
+
+test("a reload replays the newer saved answer after history changes", async () => {
+  const { ask, rows, charges } = paidQuestions("new-history");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("first")).rejects.toMatchObject({ status: 500 });
+  const earlier = question("other", "new-history", []);
+  store.repo.listQuestions.mockResolvedValue([earlier]);
+  loseCommitReply();
+  await expect(ask("second")).rejects.toMatchObject({ status: 500 });
+  store.repo.listQuestions.mockResolvedValue([...rows.values(), earlier]);
+
+  expect((await ask("reload")).id).toBe("second");
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true]);
+});
+
+test("a timeout with unknown billing uses a daily slot when the save fails", async () => {
+  const { ask } = paidQuestions("timeout", questionsPerDay - 1);
+  store.create.mockRejectedValueOnce(new Anthropic.APIConnectionTimeoutError());
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await expect(ask("next", "What date is on my report?")).rejects.toMatchObject({
+    status: 429,
+    message: dailyCapCopy,
+  });
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test("a cleared row replaces the daily slot when a kept save loses its profile", async () => {
+  const { ask, charges } = paidQuestions("lost-profile", questionsPerDay - 2);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  const missing = new Error("Missing", { cause: { code: "23503" } });
+  store.repo.insertQuestion.mockRejectedValueOnce(missing);
+  await expect(ask("retry")).rejects.toMatchObject({ status: 404 });
+  await ask("next", "What date is on my report?");
+  expect(charges).toEqual([false, true]);
+});
+
+test("a full day permits replay of a committed answer with matching report data", async () => {
+  const { ask, rows, charges } = paidQuestions("full-reload", questionsPerDay - 1);
+  loseCommitReply();
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  store.repo.listQuestions.mockResolvedValue([...rows.values()]);
+  store.isOverBudget.mockResolvedValue(true);
+  store.assertQuestionLeft.mockRejectedValue(
+    new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+  );
+
+  expect((await ask("reload")).id).toBe("original");
+  await expect(ask("again")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
+  expect(charges).toEqual([true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test("a reload after a lost commit reply replays the row even with new history", async () => {
+  const { ask, rows, charges } = paidQuestions("commit", questionsPerDay - 2);
+  loseCommitReply();
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  store.repo.listQuestions.mockResolvedValue([...rows.values()]);
+
+  store.assertQuestionLeft.mockRejectedValueOnce(
+    new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+  );
+  const item = await ask("reload");
+  expect(item.id).toBe("original");
+  expect(await ask("reload")).toEqual(item);
+  expect((await ask("again")).id).toBe("again");
+  expect(charges).toEqual([true, true]);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test("a paid answer that fails to save uses the last daily slot", async () => {
+  const { ask, charges } = paidQuestions("last-slot", questionsPerDay - 1);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await expect(ask("next", "What date is on my report?")).rejects.toMatchObject({
+    status: 429,
+    message: dailyCapCopy,
+  });
+  expect(charges).toEqual([]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test("saving a kept answer uses only one daily slot", async () => {
+  const { ask, charges } = paidQuestions("one-slot", questionsPerDay - 2);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await ask("retry");
+  await ask("next", "What date is on my report?");
+  expect(charges).toEqual([true, true]);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test("a failed save without tokens leaves the last daily slot available", async () => {
+  const { ask, charges } = paidQuestions("offline", questionsPerDay - 1);
+  const cause = new Error("Offline", { cause: { syscall: "connect" } });
+  store.create.mockRejectedValueOnce(new Anthropic.APIConnectionError({ cause }));
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await ask("next", "What date is on my report?");
+  expect(charges).toEqual([true]);
+});
+
+test("a second tab that starts during a kept save replays it after delivery", async () => {
+  const { ask, rows, charges } = paidQuestions("slow-tab");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+
+  const insert = store.repo.insertQuestion.getMockImplementation()!;
+  let second: ReturnType<typeof ask> | undefined;
+  store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+    const row = await insert(...args);
+    store.repo.listQuestions.mockResolvedValue([...rows.values()]);
+    store.repo.findQuestionId.mockImplementationOnce(async () => {
+      await first;
+      return undefined;
+    });
+    second = ask("second");
+    return row;
+  });
+  const first = ask("first");
+  const item = await first;
+  expect(await second).toEqual(item);
+  expect(charges).toEqual([true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test("a history read that spans a failed save and its retry replays the answer", async () => {
+  const { ask, rows, charges } = paidQuestions("slow-history");
+  store.repo.listQuestions.mockImplementationOnce(async () => {
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    await ask("retry");
+    return [...rows.values()];
+  });
+
+  expect((await ask("waiting")).id).toBe("original");
+  expect(charges).toEqual([true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["answer", "answer", "older", "newer"],
+  ["answer", "answer", "newer", "newer"],
+  ["answer", "timeout", "older", "older"],
+  ["answer", "timeout", "newer", "older"],
+  ["timeout", "answer", "older", "newer"],
+  ["timeout", "answer", "newer", "newer"],
+  ["timeout", "timeout", "older", "newer"],
+  ["timeout", "timeout", "newer", "newer"],
+  ["timeout", "offline", "older", "older"],
+  ["offline", "timeout", "newer", "newer"],
+  ["answer", "answer", "newer after clear", "newer"],
+  ["answer", "timeout", "newer after clear", "newer"],
+])(
+  "an older %s and newer %s with %s failing first replay the %s result",
+  async (older, newer, first, winner) => {
+    const userId = [older, newer, first].join("-");
+    const { ask, charges } = paidQuestions(userId, questionsPerDay - 2);
+    const answer = store.create.getMockImplementation()!;
+    const outcomes = { older, newer };
+    const cleared = first === "newer after clear";
+    const hasAnswer = (!cleared && older === "answer") || newer === "answer";
+    const firstId = first === "older" ? "older" : "newer";
+    let resume!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    for (const [id, outcome] of Object.entries(outcomes)) {
+      store.create.mockImplementationOnce(async (request) => {
+        if (id === "newer") resume();
+        await bothStarted;
+        if (id !== firstId) await firstFailure;
+        if (outcome === "answer") return answer(request);
+        if (outcome === "timeout") throw new Anthropic.APIConnectionTimeoutError();
+        const cause = new Error("Offline", { cause: { syscall: "connect" } });
+        throw new Anthropic.APIConnectionError({ cause });
+      });
+    }
+    const committed = hasAnswer ? 0 : cleared ? 1 : 2;
+    for (let i = 0; i < 2; i++) {
+      if (i < committed) loseCommitReply();
+      else store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    }
+    const earlier = expect(ask("older")).rejects.toMatchObject({ status: 500 });
+    if (cleared) await clearQuestions(userId, "profile");
+    const later = expect(ask("newer")).rejects.toMatchObject({ status: 500 });
+    const firstFailure = firstId === "older" ? earlier : later;
+    await Promise.all([earlier, later]);
+
+    expect((await ask("retry")).id).toBe(winner);
+    await expect(ask("next", "What date is on my report?")).rejects.toMatchObject({
+      status: 429,
+      message: dailyCapCopy,
+    });
+    expect(store.create).toHaveBeenCalledTimes(2);
+    expect(charges).toEqual(hasAnswer ? [true] : Array<boolean>(committed).fill(false));
+  },
+);
+
 function episodeQuestion() {
   const data = storedSnapshot();
   const report = data.reports[0]!;
@@ -913,7 +1348,7 @@ function episodeQuestion() {
   store.listEpisodeReports.mockImplementation(async () =>
     [...reports.values()].filter((row) => row.episodeId === episode.id),
   );
-  store.repo.insertQuestion.mockResolvedValueOnce(question("q1", "owner", []));
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q1"));
   store.create.mockRejectedValue(new Error("offline"));
   return { reports, deleted, episode, edge: store, question: "What was my HbA1c?" };
 }
