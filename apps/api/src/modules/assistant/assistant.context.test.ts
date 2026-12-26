@@ -275,7 +275,7 @@ describe("buildContext", () => {
     expect(settled).toHaveLength(1);
   });
 
-  test("the lower study id decides settlement when two matching studies share a page", () => {
+  test("an alert stays open when another matching study on the same page repeats it", () => {
     const data = snapshot();
     const later = data.studies[1]!;
     data.studies.splice(1, 0, {
@@ -284,7 +284,7 @@ describe("buildContext", () => {
       impression: earlierStudy!.impression,
     });
 
-    expect(buildContext(data).settled).toMatchObject([{ later: "No adnexal mass is seen." }]);
+    expect(buildContext(data).settled).toEqual([]);
   });
 
   test("a repeat in the watch range replaces risk in the finding fact and text", () => {
