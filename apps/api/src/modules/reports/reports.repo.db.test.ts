@@ -250,6 +250,17 @@ test.each([
   },
 );
 
+test("an unknown hash delays a read only for an earlier unfinished job", async () => {
+  const { holder, hashes, id } = await pendingCopy("processing");
+  await db.update(reportFiles).set({ sha256: null }).where(eq(reportFiles.reportId, id));
+  await db.insert(jobs).values({ ...holder, createdAt: new Date("2026-01-03") });
+  expect(await hashes()).toEqual([]);
+  await db.update(jobs).set({ createdAt: holder.createdAt }).where(eq(jobs.id, holder.id));
+  expect(await hashes()).toEqual([null]);
+  await db.update(jobs).set({ status: "done" }).where(eq(jobs.id, holder.id));
+  expect(await hashes()).toEqual([]);
+});
+
 test("only an earlier report job with a kept file can delay another report", async () => {
   const { holder, current, hashes, sha256, profileId, id } = await pendingCopy("processing");
   await db.insert(jobs).values({ ...holder, createdAt: new Date("2026-01-03") });

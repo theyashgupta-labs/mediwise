@@ -138,7 +138,7 @@ async function isDuplicate(report: StoredReport, sha256: string, jobId?: string)
   const pending = jobId ? await repo.listPendingFileHashes(report.profileId, report.id, jobId) : [];
   const stored = await repo.listProfileFileHashes(report.profileId, report.id);
   if (stored.includes(sha256)) return true;
-  if (pending.includes(sha256)) throw new CopyPendingError();
+  if (pending.includes(sha256) || pending.includes(null)) throw new CopyPendingError();
   return false;
 }
 
@@ -158,6 +158,13 @@ async function sortFiles(
   const files = report.files.filter((file) => !file.skipReason);
   const known = new Set<string>();
   for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
+  if (jobId) {
+    for (const file of files) {
+      if (!file.pageClasses && file.sha256 && !known.has(file.sha256)) {
+        await isDuplicate(report, file.sha256, jobId);
+      }
+    }
+  }
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const studyFiles: StudyFile[] = [];
@@ -187,6 +194,10 @@ async function sortFiles(
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
+          if (jobId && file.sha256 === null) {
+            await assertJobClaim("write");
+            await repo.updateReportFile(file.id, { sha256 });
+          }
           if (known.has(sha256) || (await isDuplicate(report, sha256, jobId))) {
             await assertJobClaim("write");
             await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });

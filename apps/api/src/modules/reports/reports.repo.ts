@@ -413,13 +413,12 @@ export async function listPendingFileHashes(profileId: string, reportId: string,
         ne(reports.id, reportId),
         inArray(reports.status, ["queued", "processing", "paused"]),
         isNull(reportFiles.skipReason),
-        isNotNull(reportFiles.sha256),
         eq(jobs.kind, "process_report"),
         unfinishedJob,
         sql`(${jobs.createdAt}, ${jobs.id}) < (${current.createdAt}, ${current.id})`,
       ),
     );
-  return rows.flatMap((row) => row.sha256 ?? []);
+  return rows.map((row) => row.sha256);
 }
 
 /** An unfinished report can still fail and lose its files during cleanup. */

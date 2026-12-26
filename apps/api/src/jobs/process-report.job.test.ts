@@ -104,7 +104,8 @@ const edge = vi.hoisted(() => ({
   objects: new Map<string, Buffer>(),
   files: [] as StoredFile[],
   hashes: [] as string[],
-  pendingHashes: vi.fn<() => Promise<string[]>>(),
+  pendingHashes: vi.fn<() => Promise<(string | null)[]>>(),
+  downloads: 0,
   fileUpdates: [] as unknown[][],
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
@@ -138,6 +139,7 @@ vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
 }));
 vi.mock("../lib/storage.js", () => ({
   download: async (path: string) => {
+    edge.downloads++;
     const data = edge.objects.get(path);
     if (!data) throw new Error(`No object at ${path}`);
     return Buffer.from(data);
@@ -208,9 +210,10 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     edge.queued.push(oldPath);
     return true;
   },
-  updateReportFile: async (id: string, file: { skipReason?: string }) => {
+  updateReportFile: async (id: string, file: Partial<StoredFile>) => {
     edge.fileUpdates.push([id, file]);
     const row = edge.files.find((f) => f.id === id);
+    if (row && file.sha256) row.sha256 = file.sha256;
     if (row && file.skipReason) edge.queued.push(row.storagePath);
     return !!row;
   },
@@ -348,6 +351,7 @@ beforeEach(() => {
   edge.saved.length = 0;
   edge.statuses.length = 0;
   edge.objects.clear();
+  edge.downloads = 0;
   edge.files.length = 0;
   edge.hashes.length = 0;
   edge.pendingHashes.mockReset().mockResolvedValue([]);
@@ -944,11 +948,56 @@ test("a later file is kept when its previous copy is deleted during classificati
 const claim = { id: "waiting-job", attempts: 1 };
 const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
 
+test.each([
+  ["done", "refunded"],
+  ["pending", "held"],
+  ["unknown hash", "held"],
+  ["absent", "charged"],
+] as const)("when the holder is %s the credit is %s", async (holder, outcome) => {
+  const hash = sha256(labPdf);
+  if (holder === "done") edge.hashes.push(hash);
+  if (holder === "pending") edge.pendingHashes.mockResolvedValue([hash]);
+  if (holder === "unknown hash") edge.pendingHashes.mockResolvedValue([null]);
+
+  if (outcome === "charged") {
+    await expectChargedRead(claimedRead);
+  } else if (outcome === "held") {
+    await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+    expect(edge.credits).toEqual({ balance: 0, held: -1 });
+    expect(edge.removed).toEqual([]);
+    expect(edge.create).not.toHaveBeenCalled();
+  } else {
+    const error = await claimedRead().catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 409 });
+    await failProcessReport({ reportId }, error, claim);
+    expect(edge.credits).toEqual({ balance: 1, held: 0 });
+    expect(edge.create).not.toHaveBeenCalled();
+  }
+  expect(edge.fileUpdates[0]).toEqual(["file-0", { sha256: hash }]);
+});
+
+test("a claimed read saves the file hash even if classification fails", async () => {
+  edge.create.mockRejectedValueOnce(new Error("overloaded"));
+  await expect(claimedRead()).rejects.toThrow("overloaded");
+  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
+});
+
+test("a second poll waits without another download or a Claude call", async () => {
+  edge.pendingHashes.mockResolvedValue([sha256(labPdf)]);
+  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+  expect(edge.downloads).toBe(1);
+  edge.status = "processing";
+  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+  expect(edge.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
+});
+
 test("a pending copy holds the credit until a completed duplicate refunds it", async () => {
   edge.pendingHashes.mockResolvedValueOnce([sha256(labPdf)]);
   await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
   expect(edge.removed).toEqual([]);
-  expect(edge.fileUpdates).toEqual([]);
+  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
   expect(edge.statuses).toEqual([[reportId, "processing"]]);
   expect(edge.credits).toEqual({ balance: 0, held: -1 });
   expect(edge.create).not.toHaveBeenCalled();
