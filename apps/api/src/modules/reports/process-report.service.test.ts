@@ -16,6 +16,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
+import { pendingSave } from "../spend/index.js";
 import { processReport, readReport } from "./process-report.service.js";
 import { deleteReport } from "./reports.service.js";
 
@@ -1688,6 +1689,10 @@ test.each(["visit lookup", "marker mapping", "profile edit"])(
     await expect(studyJob(scenario, retryUsage, 2)).resolves.toBe(true);
     const count = scenario === "profile edit" ? 2 : 1;
     expect(calls.filter((name) => name === "record_extraction")).toHaveLength(count);
+    const mappings = calls.filter((name) => name === "map_markers");
+    expect(mappings).toHaveLength(scenario === "marker mapping" ? 2 : count);
+    expect(calls.filter((name) => name === "write_narrative")).toHaveLength(2 * count);
+    expect(files.saveResult.mock.calls[0]![1]).toMatchObject({ narrative: null });
     expect(retryUsage.extract).toMatchObject({ inputTokens: 7 * count, outputTokens: 5 * count });
     expect(files.saveResult.mock.calls[0]![2]).toMatchObject([
       {
@@ -1698,6 +1703,127 @@ test.each(["visit lookup", "marker mapping", "profile edit"])(
         unit: "ng/mL",
       },
     ]);
+  },
+);
+
+test("an undated report keeps the narrative and marker status across a birthday", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1975-03-16", sex: "male", ancestry: "unknown" };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.setSystemTime(new Date("2025-03-15T23:59:59Z"));
+  const text = "Your ESR has watch status.";
+  const calls: string[] = [];
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    const input =
+      name === "record_extraction"
+        ? { panels: [{ name: null, rows: [["ESR", 18, "mm/hr", null, 1]] }] }
+        : { sentences: [{ section: "The headline", text, citedKeys: ["esr"] }] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+  const failure = new Error("Visit lookup failed");
+  files.earlier.mockRejectedValueOnce(failure);
+  const usage = reportUsage();
+  await expect(studyJob("birthday", usage)).rejects.toBe(failure);
+
+  vi.setSystemTime(new Date("2025-03-16T00:00:01Z"));
+  await expect(studyJob("birthday", usage, 2)).resolves.toBe(true);
+  expect(calls).toEqual(["record_extraction", "write_narrative"]);
+  const [, report, markers] = files.saveResult.mock.calls[0]!;
+  expect(report.collectedAt).toBeNull();
+  expect(report.narrative.sections[0].sentences).toEqual([{ text, markerKeys: ["esr"] }]);
+  expect(markers).toMatchObject([{ markerKey: "esr", status: "watch", calibratedHigh: 15 }]);
+});
+
+test.each([
+  ["unchanged inputs", []],
+  ["new visit", ["write_findings"]],
+  ["profile edit", ["map_markers", "write_narrative", "write_findings"]],
+  ["write_narrative", ["write_narrative"]],
+  ["write_findings", ["write_findings"]],
+] as const)(
+  "a retry after save eviction repeats only the necessary calls for %s",
+  async (scenario, expected) => {
+    await photos([1, 2]);
+    files.rows[0]!.pageClasses = ["lab_panel"];
+    files.rows[1]!.pageClasses = ["imaging_report"];
+    files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
+    const study = {
+      ...studyResult(1).studies[0]!,
+      impression: "A mass lesion in the right kidney.",
+      measurements: [],
+    };
+    const body = "The scan report prints this line.";
+    const headline = { section: "The headline", text: "One marker is in range.", citedKeys: [] };
+    const calls: string[] = [];
+    let retry = false;
+    edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+      const { name } = tools[0];
+      calls.push(name);
+      if (!retry && scenario === name) {
+        throw new Error("Provider unavailable");
+      }
+      const inputs: Record<string, object> = {
+        record_studies: { studies: [study] },
+        record_extraction: { panels: [{ name: null, rows: [["Sample A", 5.2, "%", null, 1]] }] },
+        map_markers: { mappings: [{ index: 0, markerKey: "hba1c" }] },
+        write_narrative: { sentences: [headline] },
+        write_findings: {
+          findings: [
+            { number: 1, body, citedKeys: ["study_1"] },
+            { number: 2, body: "HbA1c fell.", citedKeys: ["hba1c"] },
+          ],
+        },
+      };
+      return {
+        content: [{ type: "tool_use", name, input: inputs[name] }],
+        usage: { input_tokens: 7, output_tokens: 5 },
+      };
+    });
+
+    const usage = reportUsage();
+    await expectFailedSave(() => studyJob(scenario, usage));
+    pendingSave("report", scenario, "r").drop();
+    if (scenario === "profile edit") files.person.ancestry = "south_asian";
+    if (scenario === "new visit") {
+      files.earlier.mockResolvedValueOnce([
+        {
+          date: "2024-03-14",
+          labName: null,
+          markers: [{ markerKey: "hba1c", value: 9, unit: "%", status: "risk" }],
+          studies: [],
+        },
+      ]);
+    }
+    const paid = ["map_markers", "write_narrative", "write_findings"];
+    expect(calls.filter((name) => paid.includes(name))).toEqual(paid);
+    calls.length = 0;
+    retry = true;
+    await expect(studyJob(scenario, usage, 2)).resolves.toBe(true);
+    expect(calls.filter((name) => paid.includes(name))).toEqual(expected);
+    const [, report, markers, , , studies, findings] = files.saveResult.mock.calls[2]!;
+    expect(markers[0].markerKey).toBe("hba1c");
+    expect(report.narrativeStatus).toBe("done");
+    expect(report.narrative.sections[0].sentences).toContainEqual({
+      text: headline.text,
+      markerKeys: [],
+    });
+    expect(findings[0]).toMatchObject({
+      body: expect.stringContaining(body),
+      citedStudyIds: [studies[0].study.id],
+    });
+    if (scenario === "new visit") expect(findings[1].kind).toBe("change");
+    if (scenario === "unchanged inputs") {
+      expect(findings).toEqual(files.saveResult.mock.calls[0]![6]);
+    }
   },
 );
 
