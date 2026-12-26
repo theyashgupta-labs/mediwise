@@ -32,6 +32,7 @@ const edge = vi.hoisted(() => {
     translations,
     saveTranslation: vi.fn(async (id: string, value: Translations) => {
       translations.set(id, value);
+      return true;
     }),
     insertLostUsage: vi.fn(),
     jobs: [] as { outputTokens: number }[],
@@ -91,6 +92,7 @@ vi.mock("./reports.repo.js", () => ({
     doctorQuestions: [oldQuestion],
     translations: edge.translations.get(id),
   }),
+  translationStamp: vi.fn(async () => "stamp"),
   saveTranslation: edge.saveTranslation,
   queueDraftReport: vi.fn(),
   requeueFailedReport: vi.fn(),
@@ -267,6 +269,7 @@ test("translation stores Hindi under the hedged finding and question", async () 
     "old",
     { hi: { status: "done", text: hindi } },
     expect.objectContaining({ inputTokens: 400, outputTokens: 80 }),
+    expect.any(Function),
   );
   expect(edge.insertLostUsage).toHaveBeenCalledWith(
     "owner",
@@ -297,8 +300,42 @@ test("a retry saves Hindi with the original usage without calling Claude again",
   const translation = { hi: { status: "done", text: hindi } };
   const usage = expect.objectContaining({ inputTokens: 400, outputTokens: 80 });
   expect(edge.translations.get("old")).toEqual(translation);
-  expect(edge.saveTranslation).toHaveBeenLastCalledWith("old", translation, usage);
+  expect(edge.saveTranslation).toHaveBeenLastCalledWith(
+    "old",
+    translation,
+    usage,
+    expect.any(Function),
+  );
   expect(edge.insertLostUsage).toHaveBeenCalledExactlyOnceWith("owner", usage, "old");
+});
+
+test("a stale Hindi retry returns 409 and drops the kept draft without another call", async () => {
+  edge.create.mockReset();
+  edge.insertLostUsage.mockClear();
+  mockHindiDraft();
+  mockHindiDraft();
+  const translate = () => translateReport("stale-retry", "old");
+  const failure = new Error("Save failed");
+  const save = vi.mocked(repo.saveTranslation);
+  save.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValueOnce(false);
+
+  await expect(translate()).rejects.toBe(failure);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  vi.mocked(repo.translationStamp).mockResolvedValueOnce("retry");
+  await expect(translate()).rejects.toMatchObject({
+    status: 409,
+    message: "The report changed. Try again.",
+  });
+  const skip = save.mock.lastCall![3];
+  expect(skip("retry")).toBe(false);
+  expect(skip("newer")).toBe(true);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.insertLostUsage).toHaveBeenCalledTimes(1);
+  expect(edge.translations.has("old")).toBe(false);
+
+  await expect(translate()).resolves.toEqual({ status: "done" });
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(edge.insertLostUsage).toHaveBeenCalledTimes(2);
 });
 
 test("a queued Hindi request retries the failed save without paying twice", async () => {

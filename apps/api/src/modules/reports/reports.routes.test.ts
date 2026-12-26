@@ -170,9 +170,17 @@ const store = vi.hoisted(() => {
       listReportMarkers: async () => [...markerRows],
       listFollowUps: async () => followUpRows,
       findReportInsights: async () => insights.current,
-      saveTranslation: async (_id: string, translations: object, usage: object) => {
-        insights.current = { ...insights.current, translations };
+      translationStamp: async () => "stamp",
+      saveTranslation: async (
+        _id: string,
+        translations: object,
+        usage: object,
+        skip: (latest: string) => boolean,
+      ) => {
         insights.usage = usage;
+        if (skip("stamp")) return false;
+        insights.current = { ...insights.current, translations };
+        return true;
       },
       listStudies: async () => studyRows,
       findReportProfile: async (owner: string, id: string) =>

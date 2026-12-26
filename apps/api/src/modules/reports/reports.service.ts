@@ -705,6 +705,7 @@ export async function translateReport(userId: string, id: string) {
   return runPaidCall(userId, async () => {
     const current = await getReport(userId, id);
     if (current.status !== "done") throw new AppError(409, unfinished);
+    const stamp = await repo.translationStamp(id);
     const [fresh, storedFindings, rows] = await Promise.all([
       repo.findReportInsights(id),
       listFindings(id),
@@ -745,14 +746,21 @@ export async function translateReport(userId: string, id: string) {
         ? { status: "done" as const, text: Object.fromEntries(draft.hindi) }
         : { status: "failed" as const, text: {} };
       const write = () =>
-        repo.saveTranslation(id, { ...fresh.translations, hi: translation }, draft.usage);
+        repo.saveTranslation(
+          id,
+          { ...fresh.translations, hi: translation },
+          draft.usage,
+          (latest) => latest !== stamp,
+        );
+      let saved: boolean;
       try {
-        await trackClaudeFailures(userId, write().catch(write));
-        pending.drop();
+        saved = await trackClaudeFailures(userId, write().catch(write));
       } catch (error) {
         pending.keep(draft);
         throw error;
       }
+      pending.drop();
+      if (!saved) throw new AppError(409, "The report changed. Try again.");
       return { status: translation.status };
     };
     if (pending.value) return save(pending.value);
