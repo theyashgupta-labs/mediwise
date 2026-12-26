@@ -54,15 +54,19 @@ export function atClaudeFailureLimit(userId: string) {
   return recentFailures(userId, Date.now()).length >= failuresPerHour;
 }
 
+export function recordClaudeFailure(userId: string) {
+  const now = Date.now();
+  const recent = recentFailures(userId, now);
+  failures.delete(userId);
+  failures.set(userId, [...recent, now].slice(-failuresPerHour));
+  if (failures.size > maxUsers) failures.delete(failures.keys().next().value!);
+}
+
 export async function trackClaudeFailures<T>(userId: string, step: Promise<T>) {
   try {
     return await step;
   } catch (error) {
-    const now = Date.now();
-    const recent = recentFailures(userId, now);
-    failures.delete(userId);
-    failures.set(userId, [...recent, now].slice(-failuresPerHour));
-    if (failures.size > maxUsers) failures.delete(failures.keys().next().value!);
+    recordClaudeFailure(userId);
     throw error;
   }
 }

@@ -2,9 +2,12 @@ import { createClient } from "@supabase/supabase-js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, onTestFinished, test, vi } from "vitest";
-import "./supabase.js";
+import { supabase } from "./supabase.js";
 
-vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn() }));
+vi.mock("@supabase/supabase-js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@supabase/supabase-js")>();
+  return { createClient: vi.fn(original.createClient) };
+});
 
 const clientFetch = vi.mocked(createClient).mock.calls[0]![2]?.global?.fetch ?? fetch;
 
@@ -31,6 +34,25 @@ function shortenTimeout() {
   onTestFinished(() => limit.mockRestore());
   return limit;
 }
+
+test("a Supabase storage download aborts at the network after 120 seconds", async () => {
+  const deadline = new AbortController();
+  const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  onTestFinished(() => limit.mockRestore());
+  const aborted = vi.fn();
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    signal?.addEventListener("abort", aborted);
+    deadline.abort();
+    return Promise.resolve(new Response("report"));
+  });
+  onTestFinished(() => network.mockRestore());
+
+  await supabase.storage.from("reports").download("sample.pdf");
+
+  expect(limit).toHaveBeenCalledWith(120_000);
+  expect(aborted).toHaveBeenCalledOnce();
+});
 
 test.each([
   ["GET", "object/report"],

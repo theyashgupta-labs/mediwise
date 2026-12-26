@@ -343,7 +343,9 @@ async function summarizeEpisode(userId: string, id: string) {
           : `The summary does not include the ${dropped} oldest reports.`,
       );
     }
-    await repo.saveSummary(id, { hash, sentences });
+    await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences })).catch((error) =>
+      log.warn("Episode summary save failed", error),
+    );
     return { ...page, summary: sentences ?? engineSummary(page) };
   } catch (error) {
     log.warn("Episode summary failed", error);

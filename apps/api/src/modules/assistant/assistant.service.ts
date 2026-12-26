@@ -5,11 +5,17 @@ import type { AssistantReviewVerdict } from "../../db/schema.js";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
-import { callTool, type StepUsage, stepUsage } from "../extraction/index.js";
+import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { ageOn } from "../reports/index.js";
-import { isOverBudget, stepCostCents } from "../spend/index.js";
+import {
+  atClaudeFailureLimit,
+  isOverBudget,
+  recordClaudeFailure,
+  recordUsage,
+  stepCostCents,
+} from "../spend/index.js";
 import { type AssistantContext, buildContext, nameOf, type Snapshot } from "./assistant.context.js";
 import type { QuestionCounts } from "../../db/fragments.js";
 import { assertQuestionLeft, questionsLeftOf } from "../credits/index.js";
@@ -232,6 +238,10 @@ async function store(
       if (deleted) throw error;
       throw new AppError(404, "We could not find this profile");
     }
+    if (row.usage) {
+      recordClaudeFailure(row.userId);
+      await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    }
     throw new AppError(500, "We could not save this question. Try again.");
   }
 }
@@ -281,7 +291,7 @@ async function assertCanAsk(userId: string) {
       assertQuestionLeft(userId),
     ]);
     if (unwrap(daily) >= questionsPerDay) throw new AppError(429, dailyCapCopy);
-    if (unwrap(budget)) throw new AppError(503, unavailableCopy);
+    if (unwrap(budget) || atClaudeFailureLimit(userId)) throw new AppError(503, unavailableCopy);
     unwrap(quota);
   } catch (error) {
     releaseAsk(userId, at);
