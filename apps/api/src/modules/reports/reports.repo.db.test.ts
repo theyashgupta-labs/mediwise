@@ -621,7 +621,7 @@ test("deleting a stopped re-read clears the profile's year review intro", async 
   expect(profile!.yearReviewIntro).toBeNull();
 });
 
-test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+async function reportWithText() {
   const { userId, profileId, id } = await draft();
   const other = await draft();
   const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
@@ -640,6 +640,41 @@ test("deleting a draft keeps text and deleting a read report clears only its epi
     .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
     .returning();
 
+  return { userId, profileId, id, other, text, source, kept, intro, summary, read };
+}
+
+test("a failed re-read rolls back marker replacement and summary clearing", async () => {
+  const { profileId, text, source, intro, summary, read } = await reportWithText();
+  const reportId = read!.id;
+  const original = await db.insert(reportMarkers).values({ reportId, rawName: "Old" }).returning();
+  const row = { id: randomUUID(), reportId, rawName: "New" };
+
+  await expect(saveReportResult(reportId, {}, [row, row], [], [])).rejects.toThrow();
+
+  const markers = await db.select().from(reportMarkers).where(eq(reportMarkers.reportId, reportId));
+  expect(markers).toEqual(original);
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+});
+
+test("a skipped read keeps text and a saved read clears only its episode and profile", async () => {
+  const { profileId, other, text, source, kept, intro, summary, read } = await reportWithText();
+  const save = (skip: boolean) =>
+    saveReportResult(read!.id, { score: 80 }, [], [], [], [], [], [], () => skip);
+
+  expect(await save(true)).toBe("skipped");
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  expect(await save(false)).toBe(true);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id, other, text, source, kept, intro, summary, read } =
+    await reportWithText();
   await deleteReport(userId, id, () => false);
   expect(await intro(profileId)).toBe(text);
   expect(await summary(source!.id)).toBe(text);

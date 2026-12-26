@@ -30,7 +30,7 @@ import {
 import {
   balance,
   canRetryReport,
-  clearDeletedReportText,
+  clearReportText,
   closeReportJobs,
   deletedReportColumns,
   droppedOriginal,
@@ -718,7 +718,7 @@ export async function saveReportResult(
     if (await isAccountDeleted(owner.userId, tx)) return false;
     await lockBirthProfile(tx, owner.profileId, birth);
     const [locked] = await tx
-      .select({ status: reports.status })
+      .select({ status: reports.status, episodeId: reports.episodeId })
       .from(reports)
       .where(eq(reports.id, id))
       .for("no key update");
@@ -743,6 +743,9 @@ export async function saveReportResult(
       await onDuplicate?.(tx, id);
       return "duplicate" as const;
     }
+    await clearReportText(tx, [
+      { profileId: owner.profileId, episodeId: locked.episodeId, affectsText: true },
+    ]);
     await refundCoveredUpload(tx, owner.userId, owner.profileId, id, jobId);
     for (const { id: fileId, ...patch } of fileUpdates) {
       await tx.update(reportFiles).set(patch).where(eq(reportFiles.id, fileId));
@@ -947,7 +950,7 @@ async function deleteOwnedReports(
           limit 1
         ) = 'failed'`,
       });
-    await clearDeletedReportText(tx, deleted);
+    await clearReportText(tx, deleted);
     const unfinished = deleted
       .filter(({ status, abandoned }) => abandoned || isUnfinished(status))
       .map(({ id }) => id);

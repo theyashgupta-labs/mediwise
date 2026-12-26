@@ -37,16 +37,22 @@ export function FailedReads({ failed, retryingId, onRetry }: FailedReadsProps) {
                   <span className="font-mono">{report.id.slice(0, 8)}</span>
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={retryingId === report.id}
-                onClick={() => onRetry(report.id)}
-                data-testid={`admin-retry-${report.id}`}
-              >
-                <RotateCcw aria-hidden />
-                Re-read
-              </Button>
+              {report.canRetry ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={retryingId === report.id}
+                  onClick={() => onRetry(report.id)}
+                  data-testid={`admin-retry-${report.id}`}
+                >
+                  <RotateCcw aria-hidden />
+                  Re-read
+                </Button>
+              ) : (
+                <p className="min-w-0 text-sm text-muted-foreground">
+                  Files deleted. The owner must upload the report again.
+                </p>
+              )}
             </li>
           ))}
         </ul>

@@ -9,7 +9,7 @@ const note = "Private sample note";
 
 vi.mock("./modules/me/me.repo.js", () => ({
   findSelfName: vi.fn(async () => undefined),
-  exportByOwner: async () => ({ data: { note }, files: [] }),
+  exportByOwner: async () => ({ data: { note, profiles: [], episodes: [] }, files: [] }),
 }));
 vi.mock("./modules/profiles/profiles.repo.js", () => ({
   insertSelfProfileIfMissing: async () => {},

@@ -109,7 +109,7 @@ async function film() {
 }
 
 const deletedMessage =
-  "We could not remove the ID page, so we deleted your file. Upload the report again.";
+  "We could not remove the ID page, so we deleted every file of this report. Upload the report again.";
 
 test.each(["trim", "upload", "untrimmable PDF"])(
   "the last failed %s removes the original PDF and explains why the report failed",

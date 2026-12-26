@@ -1040,7 +1040,8 @@ test("a vanished original fails the read and the worker removes the replacement 
 
   await expect(read()).rejects.toMatchObject({
     status: 422,
-    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    message:
+      "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
   });
 
   const [path] = edge.uploads[0]!;
