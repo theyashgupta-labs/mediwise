@@ -110,6 +110,7 @@ const edge = vi.hoisted(() => ({
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
   queued: [] as string[],
+  reserved: new Set<string>(),
   removed: [] as string[],
   deleted: false,
   status: "queued",
@@ -130,10 +131,11 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   listUserJobsLastDay: async () => [],
 }));
 vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
-  hasQueuedDeletion: async (path: string) => edge.queued.includes(path),
+  hasQueuedDeletion: async (path: string) => edge.reserved.has(path) || edge.queued.includes(path),
   queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
     if (untrimmed) return;
-    if (reserve) return;
+    if (reserve) return edge.reserved.add(path);
+    edge.reserved.delete(path);
     edge.queued.push(path);
   },
   listRemovablePaths: async (after?: string) => (after ? [] : edge.queued.slice(0, 1000)),
@@ -210,6 +212,7 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     if (!row) return false;
     edge.fileUpdates.push([id, file]);
     Object.assign(row, file);
+    edge.reserved.delete(row.storagePath);
     edge.queued.push(oldPath);
     return true;
   },
@@ -369,6 +372,7 @@ beforeEach(() => {
   edge.removed.length = 0;
   edge.deleteDuringUpload = false;
   edge.queued.length = 0;
+  edge.reserved.clear();
   edge.deleted = false;
   edge.status = "queued";
   edge.credits = { balance: 1, held: 0 };

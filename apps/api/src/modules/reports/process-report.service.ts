@@ -274,10 +274,14 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          if (kept.length > 0 && item.wasQueued) {
+          const flagged = kept.length < fresh.length;
+          const queued =
+            item.wasQueued ||
+            (!flagged && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath)));
+          if (kept.length > 0 && queued) {
             throw new AppError(422, trimFailureMessage);
           }
-          if (kept.length < fresh.length) {
+          if (flagged) {
             await assertJobClaim("write");
             if (kept.length === 0) {
               await requireFileWrite(
@@ -354,7 +358,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
       } finally {
         if (pendingPath) {
           try {
-            await queueStorageDeletion(pendingPath);
+            if (await hasQueuedDeletion(pendingPath)) await queueStorageDeletion(pendingPath);
           } catch {
             log.warn("storage deletion queue failed");
           }

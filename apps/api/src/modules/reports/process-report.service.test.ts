@@ -185,6 +185,7 @@ const files = vi.hoisted(() => ({
   reserved: new Set<string>(),
   originals: new Set<string>(),
   markOriginal: vi.fn(),
+  swapResponse: vi.fn(),
   status: "processing",
   updateStatus: vi.fn<typeof updateReportStatus>(),
   queued: new Set<string>(),
@@ -265,6 +266,7 @@ vi.mock("./reports.repo.js", () => ({
     );
     files.queued.add(oldPath);
     files.reserved.delete(row.storagePath);
+    await files.swapResponse();
     return true;
   },
   updateReportFile: async (id: string, row: { skipReason?: string }) => {
@@ -306,7 +308,8 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
-  hasQueuedDeletion: async (path: string) => files.originals.has(path),
+  hasQueuedDeletion: async (path: string) =>
+    files.originals.has(path) || files.reserved.has(path) || files.queued.has(path),
   queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
     if (untrimmed) {
       await files.markOriginal(path);
@@ -351,6 +354,7 @@ beforeEach(() => {
   files.reserved.clear();
   files.originals.clear();
   files.markOriginal.mockReset();
+  files.swapResponse.mockReset();
   files.status = "processing";
   files.updateStatus.mockReset().mockResolvedValue("updated");
   files.queued.clear();
@@ -1036,6 +1040,24 @@ test("a job can read a queued live PDF after a lost swap response", async () => 
   expect(files.remove).not.toHaveBeenCalled();
 });
 
+test("a read stops when another worker flags the original during classification", async () => {
+  await photos([1]);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  const { extracted } = stubClassification(() => {
+    files.originals.add(original.storagePath);
+    return "lab_panel";
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original.pageClasses).toBeNull();
+  expect(extracted).toEqual([]);
+  expect(files.saveResult).not.toHaveBeenCalled();
+});
+
 test("a retry that misses an ID page cannot save classes on the queued original", async () => {
   await distinctPdfs(1);
   const original = files.rows[0]!;
@@ -1142,6 +1164,20 @@ test("account deletion during upload removes the trimmed PDF when the job disapp
   expect(files.raw.size).toBe(0);
   expect(files.reserved.size).toBe(0);
   expect(files.saved).toEqual([]);
+});
+
+test("a lost swap response leaves only the original PDF queued for deletion", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Swap response lost");
+  files.swapResponse.mockRejectedValueOnce(failure);
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  const [path] = files.upload.mock.calls[0]!;
+  expect(files.rows[0]!.storagePath).toBe(path);
+  expect(files.reserved.size).toBe(0);
+  expect([...files.queued]).toEqual(["path-0"]);
+  expect(files.remove).toHaveBeenCalledExactlyOnceWith(["path-0"]);
 });
 
 test("an upload that stores the PDF but loses the response removes only the new object", async () => {
