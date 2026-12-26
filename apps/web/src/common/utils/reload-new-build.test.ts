@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, expect, test, vi } from "vitest";
-import { reloadForNewBuild } from "./reload-new-build";
+import { reloadForNewBuild, runQuietLoad } from "./reload-new-build";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -19,6 +19,29 @@ test("a code file that fails to load reloads the page once for each build", () =
   reloadForNewBuild();
   expect(reload).toHaveBeenCalledTimes(2);
 });
+
+test.each(["resolves", "rejects"])(
+  "a quiet load blocks reloads without spending the reload attempt until it %s",
+  async (outcome) => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    let finish: () => void = () => undefined;
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = outcome === "resolves" ? resolve : () => reject(new Error("offline"));
+    });
+    const load = runQuietLoad(() => pending);
+
+    reloadForNewBuild();
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("mediwise-reload")).toBeNull();
+
+    finish();
+    if (outcome === "rejects") await expect(load).rejects.toThrow("offline");
+    else await load;
+    reloadForNewBuild();
+    expect(reload).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a browser that blocks session storage gets no reload, so it cannot loop", () => {
   const reload = vi.fn();
