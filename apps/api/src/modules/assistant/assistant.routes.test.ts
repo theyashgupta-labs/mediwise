@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import type { Snapshot } from "./assistant.context.js";
 import { refusalCopy, unavailableCopy } from "./assistant.copy.js";
 
@@ -636,6 +637,32 @@ describe("assistant routes", () => {
     },
   );
 
+  test.each(["report", "episode"])(
+    "deleting the %s discards the unsaved answer for its profile",
+    async (kind) => {
+      const user = `answer-${kind}`;
+      const episode = "e3000000-0000-4000-8000-000000000001";
+      store.state.snapshot = {
+        ...snapshot,
+        episodes: [{ id: episode, startedOn: "2026-08-01", endedOn: null, summary: null }],
+      };
+      store.owners[ids.profile] = user;
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Offline"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
+
+      if (kind === "episode") purgePendingSaves(episode);
+      else purgePendingSaves(ids.report, `reports:${ids.profile}`);
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
+
   test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
     onTestFinished,
   }) => {
@@ -656,6 +683,14 @@ describe("assistant routes", () => {
     expect(store.rows).toHaveLength(0);
     expect(store.create).toHaveBeenCalledTimes(1);
 
+    store.owners[ids.bobProfile] = "alice";
+    const intro = pendingSave("intro", ids.bobProfile);
+    intro.keep("paid", "alice", ids.bobProfile, `reports:${ids.bobProfile}`);
+    const clear = await app.request(`/profiles/${ids.bobProfile}/questions`, { method: "DELETE" });
+    expect(clear.status).toBe(204);
+    expect(intro.value).toBe("paid");
+    intro.drop();
+    purgePendingSaves(ids.otherReport, `reports:${ids.bobProfile}`);
     const retry = await ask(body);
 
     expect(store.create).toHaveBeenCalledTimes(1);

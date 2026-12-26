@@ -575,8 +575,9 @@ test("clear chat leaves no question that was awaiting a model answer", async () 
   expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
 });
 
-async function clearWhileWaiting(userId: string) {
+async function clearWhileWaiting(userId: string, snapshot?: StoredSnapshot) {
   const { ask, entered, release } = waitingQuestion(userId);
+  if (snapshot) store.repo.findSnapshot.mockResolvedValueOnce(snapshot);
   const retry = () => ask("same");
   const pending = retry();
   await entered;
@@ -601,6 +602,48 @@ test("purging pending saves removes the cleared answer from retries", async () =
   const first = await pending;
   purgePendingSaves("purged");
   expect((await retry()).id).not.toBe(first.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { event: "report", replay: false },
+  { event: "episode", replay: false },
+  { event: "profile", replay: false },
+  { event: "chat", replay: false },
+  { event: "other report", replay: true },
+  { event: "other chat", replay: true },
+])("deleting $event affects only related replays", async ({ event, replay }) => {
+  const userId = `cleared-${event}`;
+  const snapshot = storedSnapshot();
+  snapshot.episodes.push({
+    id: ids.episode,
+    startedOn: "2026-06-01",
+    endedOn: null,
+    hasSummary: false,
+  });
+  const { pending, retry } = await clearWhileWaiting(userId, snapshot);
+  const first = await pending;
+  if (event === "report") purgePendingSaves(ids.report, "reports:profile");
+  if (event === "episode") purgePendingSaves(ids.episode);
+  if (event === "profile") purgePendingSaves("profile");
+  if (event === "chat") await clearQuestions(userId, "profile");
+  if (event === "other report") purgePendingSaves("other-report", "reports:other");
+  if (event === "other chat") await clearQuestions(userId, "other");
+
+  expect((await retry()).id === first.id).toBe(replay);
+  expect(store.create).toHaveBeenCalledTimes(replay ? 1 : 2);
+});
+
+test("a report deleted while a cleared answer is waiting prevents its replay", async () => {
+  const userId = "waiting-delete";
+  const { ask, entered, release } = waitingQuestion(userId);
+  const pending = ask("same");
+  await entered;
+  purgePendingSaves(ids.report, "reports:profile");
+  await clearQuestions(userId, "profile");
+  release();
+  const first = await pending;
+  expect((await ask("same")).id).not.toBe(first.id);
   expect(store.create).toHaveBeenCalledTimes(2);
 });
 
@@ -780,6 +823,46 @@ test("clearing chat discards a paid answer that failed to save", async () => {
   expect(charges).toEqual([true]);
 });
 
+test("clearing chat after a lost commit reply prevents replay of the saved answer", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-commit");
+  loseCommitReply();
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await clearQuestions("clear-commit", "profile");
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect(rows.get("original")).toMatchObject({ question: null, answer: null });
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, true]);
+});
+
+test.each([
+  { profile: "profile", expected: "retry", calls: 2 },
+  { profile: "other", expected: "original", calls: 1 },
+])("a report purge in $profile keeps the $expected id", async ({ profile, expected, calls }) => {
+  const { ask, charges, rows } = paidQuestions(`delete-report-${profile}`);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  purgePendingSaves(profile === "profile" ? ids.report : ids.otherReport, `reports:${profile}`);
+
+  expect((await ask("retry")).id).toBe(expected);
+  expect([...rows.keys()]).toEqual([expected]);
+  expect(store.create).toHaveBeenCalledTimes(calls);
+  expect(charges).toEqual([true]);
+});
+
+test("a report deleted during a call prevents recovery after the save fails", async () => {
+  const { ask, entered, release } = waitingQuestion("report-during-call");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  const original = ask("original");
+  await entered;
+  purgePendingSaves(ids.report, "reports:profile");
+  release();
+  await expect(original).rejects.toMatchObject({ status: 500 });
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
 test("a retry during clear chat saves the kept answer once without text", async () => {
   const { ask, charges, rows } = paidQuestions("clear-retry");
   store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
@@ -857,6 +940,34 @@ test.each(["during", "after"])(
     ]);
     expect(charges).toEqual([true]);
     expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["during", "after"])(
+  "deleting a report %s a shared cleared save prevents replay for the waiting id",
+  async (timing) => {
+    const userId = `shared-purge-${timing}`;
+    const { ask } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    const insert = store.repo.insertQuestion.getMockImplementation()!;
+    let second: ReturnType<typeof ask> | undefined;
+    store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+      second = ask("second");
+      await clearQuestions(userId, "profile");
+      if (timing === "during") purgePendingSaves(ids.report, "reports:profile");
+      return insert(...args);
+    });
+
+    const first = await askQuestion(userId, "profile", { question: "When was my report?" });
+    expect(await second).toEqual(first);
+    expect(store.create).toHaveBeenCalledOnce();
+    if (timing === "after") {
+      expect(await ask("second")).toEqual(first);
+      purgePendingSaves(ids.report, "reports:profile");
+    }
+    expect((await ask("second")).id).toBe("second");
+    expect(store.create).toHaveBeenCalledTimes(2);
   },
 );
 

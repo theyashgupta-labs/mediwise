@@ -113,7 +113,7 @@ export async function updateEpisode(
 export async function deleteEpisode(userId: string, id: string) {
   if (!(await repo.findOwnedEpisode(userId, id))) throw notFound();
   await repo.deleteEpisode(userId, id);
-  purgePendingSaves(userId);
+  purgePendingSaves(id);
 }
 
 export async function setReportEpisode(userId: string, reportId: string, episodeId: string | null) {
@@ -346,7 +346,13 @@ async function summarizeEpisode(
       );
       pending.drop();
     } catch (error) {
-      pending.keep(sentences, userId);
+      pending.keep(
+        sentences,
+        userId,
+        page.profileId,
+        id,
+        ...current.visits.map((visit) => visit.reportId),
+      );
       log.warn("Episode summary save failed", error);
     }
     return { ...page, summary: sentences ?? engineSummary(page) };

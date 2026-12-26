@@ -403,14 +403,17 @@ async function describeFindings(
   drafts: FindingDraft[],
   current: Visit,
   usage: FindingsUsage,
-  completed?: ReportReads,
+  usesOtherReports: boolean,
+  pending?: PendingJob,
 ) {
   const visits = [current];
-  const input = completed && JSON.stringify([drafts, visits]);
-  if (completed?.findings && completed.findings.input === input) return completed.findings.value;
+  const input = pending && JSON.stringify([drafts, visits]);
+  const kept = pending?.findings.value;
+  if (kept && kept.input === input) return kept.value;
+  pending?.findings.drop();
   try {
     const value = await writeFindings(drafts, visits, usage);
-    if (completed && input) completed.findings = { input, value };
+    if (input) pending?.keepFindings({ input, value }, usesOtherReports);
     return value;
   } catch (error) {
     if (error instanceof ClaimLostError) throw error;
@@ -662,7 +665,11 @@ type ReportReads = {
   fallbackDate?: string;
   mappings?: Awaited<ReturnType<typeof mapMarkers>>;
   narrative?: Awaited<ReturnType<typeof writeNarrative>>;
-  findings?: { input: string; value: Awaited<ReturnType<typeof writeFindings>> };
+};
+
+type PendingFindings = {
+  input: string;
+  value: Awaited<ReturnType<typeof writeFindings>>;
 };
 
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
@@ -749,8 +756,10 @@ type PendingReport = {
 function pendingReport(jobId: string, reportId: string) {
   const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
   const studies = pendingSave<{ profile: string; reads: ReportReads }>("studies", jobId, reportId);
+  const findings = pendingSave<PendingFindings & { profile: string }>("findings", jobId, reportId);
   const missingAge = pendingSave<{ ownerUserId: string; reads: ReportReads }>("studies", reportId);
   function drop() {
+    findings.drop();
     result.drop();
     studies.drop();
   }
@@ -759,7 +768,8 @@ function pendingReport(jobId: string, reportId: string) {
     const profile = JSON.stringify([ownerUserId, profileId, dateOfBirth, sex, ancestry]);
     if (
       (result.value && result.value.profile !== profile) ||
-      (studies.value && studies.value.profile !== profile)
+      (studies.value && studies.value.profile !== profile) ||
+      (findings.value && findings.value.profile !== profile)
     ) {
       drop();
     }
@@ -770,13 +780,29 @@ function pendingReport(jobId: string, reportId: string) {
         return result.value;
       },
       keep(value: PendingReport) {
-        result.keep({ ...value, profile }, ownerUserId);
+        result.keep(
+          { ...value, profile },
+          ownerUserId,
+          reportId,
+          profileId,
+          `reports:${profileId}`,
+        );
+      },
+      findings,
+      keepFindings(value: PendingFindings, usesOtherReports: boolean) {
+        findings.keep(
+          { ...value, profile },
+          ownerUserId,
+          reportId,
+          profileId,
+          ...(usesOtherReports ? [`reports:${profileId}`] : []),
+        );
       },
       onMissingAge() {
         if (!studies.value) return;
         const { reads } = studies.value;
         studies.drop();
-        missingAge.keep({ ownerUserId, reads }, ownerUserId);
+        missingAge.keep({ ownerUserId, reads }, ownerUserId, reportId, profileId);
       },
       reportReads() {
         if (studies.value) return studies.value.reads;
@@ -785,7 +811,7 @@ function pendingReport(jobId: string, reportId: string) {
             ? missingAge.value.reads
             : { studies: new Map(), studyIds: [] };
         missingAge.drop();
-        studies.keep({ reads, profile }, ownerUserId);
+        studies.keep({ reads, profile }, ownerUserId, reportId, profileId);
         return reads;
       },
     };
@@ -1016,12 +1042,24 @@ async function readReportFiles(
   const propose = proposeLinks.bind(null, report.ownerUserId, report.profileId, dated, current);
   await propose();
   const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
+  const patterns = scored?.output.patterns ?? [];
   const {
     findings: drafts,
     doctorQuestions,
     headline,
-  } = buildFindings(current, earlier, scored?.output.patterns ?? [], later, typicalGap);
-  const findings = await describeFindings(reportId, drafts, current, usage.findings, completed);
+  } = buildFindings(current, earlier, patterns, later, typicalGap);
+  const usesOtherReports =
+    pending !== undefined &&
+    (earlier.length > 0 || later.length > 0) &&
+    JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
+  const findings = await describeFindings(
+    reportId,
+    drafts,
+    current,
+    usage.findings,
+    usesOtherReports,
+    pending,
+  );
   step(
     "findings",
     ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,

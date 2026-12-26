@@ -7,7 +7,7 @@ import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { meRoutes } from "../me/index.js";
 import { profilesRoutes } from "../profiles/index.js";
-import { runPaidCall } from "../spend/index.js";
+import { purgePendingSaves, runPaidCall } from "../spend/index.js";
 import { yearReviewRoutes } from "./year-review.routes.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
@@ -510,6 +510,21 @@ describe("cache", () => {
     } finally {
       save.mockRestore();
     }
+  });
+
+  test("deleting a report discards the unsaved intro for its profile", async ({
+    onTestFinished,
+  }) => {
+    const user = "intro-report";
+    store.account.owner = user;
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+    expect((await writeIntro(user)).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    purgePendingSaves("r3", `reports:${profileId}`);
+    expect((await writeIntro(user)).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(2);
   });
 
   test("a retry saves the intro without calling Claude again after a failed save", async ({
