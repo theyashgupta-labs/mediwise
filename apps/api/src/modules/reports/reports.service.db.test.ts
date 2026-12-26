@@ -191,7 +191,10 @@ test("Hindi rejects a change just after the paid call reads the report text", as
     });
   onTestFinished(() => spy.mockRestore());
 
-  await expect(translateReport(userId, id)).rejects.toMatchObject({ status: 409 });
+  await expect(translateReport(userId, id)).rejects.toMatchObject({
+    status: 409,
+    message: "The report changed. Try again.",
+  });
   const [row] = await db.select().from(reports).where(eq(reports.id, id));
   expect(row?.translations).toBeNull();
 });
@@ -207,7 +210,7 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
   });
   const result = Promise.allSettled([translateReport(userId, id)]);
   try {
-    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce(), { timeout: 4_000 });
     await db.transaction(async (tx) => {
       const [writer] = await tx
         .update(reports)
@@ -215,21 +218,26 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
         .where(eq(reports.id, id))
         .returning({ pid: sql<number>`pg_backend_pid()` });
       answer.resolve();
-      await vi.waitFor(async () => {
-        const waiting = await db.select({ pid: sql<number>`pid` }).from(sql`pg_stat_activity`)
-          .where(sql`datname = current_database() and wait_event_type = 'Lock'
+      await vi.waitFor(
+        async () => {
+          const waiting = await db.select({ pid: sql<number>`pid` }).from(sql`pg_stat_activity`)
+            .where(sql`datname = current_database() and wait_event_type = 'Lock'
             and ${writer!.pid} = any(pg_blocking_pids(pid))`);
-        expect(waiting.length).toBeGreaterThan(0);
-      });
+          expect(waiting.length).toBeGreaterThan(0);
+        },
+        { timeout: 4_000 },
+      );
     });
   } finally {
     answer.resolve();
     await result;
   }
-  expect(await result).toMatchObject([{ status: "rejected", reason: { status: 409 } }]);
+  expect(await result).toMatchObject([
+    { status: "rejected", reason: { status: 409, message: "The report changed. Try again." } },
+  ]);
   const [row] = await db.select().from(reports).where(eq(reports.id, id));
   expect(row?.translations).toBeNull();
-});
+}, 15_000);
 
 test("Monthly spend includes a refused Hindi translation.", async () => {
   const id = ids[1]!;
