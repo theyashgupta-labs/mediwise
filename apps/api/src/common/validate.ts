@@ -20,3 +20,5 @@ export function validate<T extends keyof ValidationTargets, S extends z.ZodType>
     return result.data as z.output<S>;
   });
 }
+
+export const uuidSchema = z.uuid().toLowerCase();

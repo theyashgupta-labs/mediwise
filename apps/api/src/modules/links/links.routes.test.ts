@@ -167,3 +167,20 @@ test("a link of another report or another user returns 404, and an unknown state
   ).toBe(400);
   expect(store.links[0]?.state).toBe("proposed");
 });
+
+test("uppercase report and link IDs confirm the link with the earlier role", async () => {
+  store.links.push({
+    id: linkId,
+    earlierReportId: ids.first,
+    laterReportId: ids.second,
+    kind: "repeat",
+    createdBy: "detector",
+    state: "proposed",
+  });
+  const path = `/reports/${ids.first.toUpperCase()}/links/${linkId.toUpperCase()}`;
+
+  const res = await call("PATCH", path, { state: "confirmed" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject([{ id: linkId, state: "confirmed", role: "earlier" }]);
+});
