@@ -178,7 +178,6 @@ function wantedRegions(study: VisitStudy, alerts: string[]) {
   const covered = regions(study);
   const wanted = new Set<string>();
   for (const sentence of alerts) {
-    if (/\b(normal|unremarkable)\b/i.test(sentence)) return [...covered];
     const named = [...regions({ bodyRegion: sentence })].filter((key) => covered.has(key));
     if (!named.length) return [...covered];
     for (const key of named) wanted.add(key);
@@ -195,9 +194,21 @@ function sides(text: string, fallback = ["left", "right"]) {
   return fallback;
 }
 
+function studySides(study: VisitStudy) {
+  const view = /\b(left|right|lt|rt) (lateral|decubitus|oblique|iliac fossa|hypochondrium)\b/g;
+  return sides(printed(study).replace(view, ""));
+}
+
+function alertScope(sentence: string) {
+  return sentence
+    .split(/[,;]|\bbut\b/i)
+    .filter((clause) => !/\b(normal|unremarkable)\b/i.test(clause))
+    .join(" ");
+}
+
 type Scan = { visit: LaterVisit; match: VisitStudy };
 type ScanDay = {
-  confirmed?: Scan & { earlier: string };
+  confirmed?: Scan & { earlier: string; later: string };
   blocksSettlement?: boolean;
   normal?: Scan;
 };
@@ -213,9 +224,11 @@ function settleAlert(
   if (!line) return undefined;
   const keys = alertKeys(texts);
   const rules = [...keys];
-  const wanted = wantedRegions(study, alerts);
-  const studySides = sides(printed(study));
-  const alertSides = [...new Set(alerts.flatMap((sentence) => sides(sentence, studySides)))];
+  const scopes = alerts.map(alertScope);
+  const wanted = wantedRegions(study, scopes);
+  const fallback = studySides(study);
+  const sentenceSides = scopes.map((scope) => sides(scope, fallback));
+  const alertSides = [...new Set(sentenceSides.flat())];
   const type = modality(study);
   const earlierDate = studyDate(current, study);
   const days = new Map<string, ScanDay>();
@@ -225,23 +238,32 @@ function settleAlert(
       const date = studyDate(visit, match);
       if (date < earlierDate || modality(match) !== type) continue;
       if (type === null && match.kind !== study.kind) continue;
-      const text = [match.result, match.impression];
-      if (!sentencesOf(text).length) continue;
+      const sentences = sentencesOf([match.impression, match.result]);
+      if (!sentences.length) continue;
       const covered = regions(match);
-      const scanSides = sides(printed(match));
+      const scanSides = studySides(match);
       const overlaps =
         type === "ecg" ||
         (wanted.some((key) => covered.has(key)) &&
           alertSides.some((side) => scanSides.includes(side)));
-      const found = alertKeys(text);
+      const found = alertKeys(sentences);
       const repeats = rules.some((key) => found.has(key));
       if (!overlaps && !repeats) continue;
       const day: ScanDay = days.get(date) ?? {};
-      if (overlaps && repeats) {
-        const earlier = alerts.find((sentence) =>
-          [...alertKeys([sentence])].some((key) => found.has(key)),
+      const earlier =
+        overlaps &&
+        repeats &&
+        alerts.find(
+          (sentence, index) =>
+            (type === "ecg" || sentenceSides[index]!.some((side) => scanSides.includes(side))) &&
+            [...alertKeys([sentence])].some((key) => found.has(key)),
+        );
+      if (earlier) {
+        const earlierKeys = alertKeys([earlier]);
+        const quote = sentences.find((sentence) =>
+          [...alertKeys([sentence])].some((key) => earlierKeys.has(key)),
         )!;
-        day.confirmed = { visit, match, earlier };
+        day.confirmed = { visit, match, earlier, later: quote };
       } else if (found.size) {
         day.blocksSettlement = true;
       } else if (
@@ -273,7 +295,7 @@ function settleAlert(
       earlierLabName: studyLab(current, study),
       labName: studyLab(visit, match),
       earlier: day.confirmed?.earlier ?? line,
-      later: answerLine(match, keys),
+      later: day.confirmed?.later ?? answerLine(match, keys),
       subject: line,
       alertKeys: rules,
     };

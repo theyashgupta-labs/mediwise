@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import empty from "../fixtures/repeat-study-empty.json";
+import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
@@ -137,6 +138,15 @@ describe("a pelvis study printed differently from an earlier abdomen and pelvis 
 });
 
 describe("linked scans", () => {
+  test.each(quotes)("$name", ({ region, alert: impression, scan, answer, expected }) => {
+    const studies = [{ ...earlierStudy!, bodyRegion: region, impression }];
+    const match = { ...laterStudy!, bodyRegion: scan, impression: answer };
+    const visit = laterWith({ studies: [match] });
+    const result = settleFinding(alert, { ...earlier, studies }, [visit]);
+    if (expected) expect(result).toMatchObject(expected);
+    else expect(result).toBeUndefined();
+  });
+
   const repeat = { ...laterStudy!, ...scans.repeat };
   const normal = { ...laterStudy!, performedAt: repeat.performedAt };
   const abdomen = laterWith({

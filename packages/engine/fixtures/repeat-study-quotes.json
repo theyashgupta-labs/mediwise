@@ -1,0 +1,66 @@
+[
+  {
+    "name": "a left lateral view does not limit a chest scan to the left side",
+    "region": "Chest PA",
+    "alert": "Pleural effusion.",
+    "scan": "Chest PA and left lateral",
+    "answer": "Normal chest.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "an earlier left lateral view does not exclude a right chest effusion",
+    "region": "Chest left lateral",
+    "alert": "Pleural effusion.",
+    "scan": "Right chest",
+    "answer": "Pleural effusion persists.",
+    "expected": { "state": "confirmed" }
+  },
+  {
+    "name": "the right iliac fossa does not limit an abdominal scan to one side",
+    "region": "Abdomen",
+    "alert": "A renal calculus.",
+    "scan": "Abdomen and right iliac fossa",
+    "answer": "Normal abdomen.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "a normal uterus clause does not expand an adnexal alert to the abdomen",
+    "region": "Abdomen and pelvis",
+    "alert": "4 cm mass in the right adnexa, uterus is normal.",
+    "scan": "Pelvis",
+    "answer": "No adnexal mass.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "a normal right breast clause leaves only the left side in scope",
+    "region": "Both breasts",
+    "alert": "Mass in the left breast, right breast is normal.",
+    "scan": "Left breast",
+    "answer": "Normal left breast.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "a right breast mass cannot confirm a left mass through a right nodule",
+    "region": "Both breasts",
+    "alert": "Nodule in the right breast. Mass in the left breast.",
+    "scan": "Right breast",
+    "answer": "A mass.",
+    "expected": null
+  },
+  {
+    "name": "the confirmation quotes the earlier mass on the matching side",
+    "region": "Both breasts",
+    "alert": "Left breast mass. Right breast mass.",
+    "scan": "RT breast",
+    "answer": "A mass persists.",
+    "expected": { "state": "confirmed", "earlier": "Right breast mass." }
+  },
+  {
+    "name": "the confirmation quotes the positive later sentence after a negated lesion",
+    "region": "Abdomen and pelvis",
+    "alert": "A liver lesion. A mass in the right adnexa.",
+    "scan": "Abdomen and pelvis",
+    "answer": "No liver lesion. A mass persists in the right adnexa.",
+    "expected": { "state": "confirmed", "later": "A mass persists in the right adnexa." }
+  }
+]
