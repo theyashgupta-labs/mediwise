@@ -49,8 +49,7 @@ function rememberLocale(locale: Locale) {
  * Keep the visible language unchanged until its catalog is ready.
  *
  * @remarks
- * Invalidation reuses pending first loads and leaves inactive refetches running.
- * Cancel both first so an old response cannot mark text in the previous language as fresh.
+ * Invalidation keeps some requests running, so cancel all first or old-language text can stay fresh.
  * `index.html` sets `lang` from the same storage key before first paint.
  */
 async function applyLocale(requested: Locale) {
