@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { beforeEach, expect, test, vi } from "vitest";
+import { deflateSync, inflateSync } from "node:zlib";
+import sharp from "sharp";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { log } from "../middleware/logger.js";
 import { keepPdfPages } from "./pdf-pages.js";
-import { pdfPageTexts, renderPdfHeader, renderPdfPage, runPdfTool } from "./poppler.js";
+import { pdfPageTexts, renderPdfHeader, renderPdfPage } from "./poppler.js";
 
 const run = vi.hoisted(() => vi.fn());
 
@@ -25,7 +25,6 @@ beforeEach(() => {
   run.mockReset().mockImplementation(async (command: string, args: string[]) => {
     const out = args.at(-1)!;
     if (command === "pdftoppm") await writeFile(`${out}.jpg`, "image");
-    if (command === "pdfunite") await writeFile(out, pdf);
     return { stdout: "scan\f", stderr: "" };
   });
 });
@@ -65,6 +64,10 @@ function makePdf(sharedImage: boolean, appearance = "", lineCount = 1) {
       `<</Type/XObject/Subtype/Form/BBox[0 0 200 100]/Resources<<>>/Length ${appearance.length}>>\nstream\n${appearance}\nendstream`,
     );
   }
+  return assemblePdf(objects);
+}
+
+function assemblePdf(objects: string[]) {
   let data = "%PDF-1.4\n";
   const offsets = objects.map((object, i) => {
     const at = data.length;
@@ -78,11 +81,92 @@ function makePdf(sharedImage: boolean, appearance = "", lineCount = 1) {
   return Buffer.from(data, "latin1");
 }
 
+const markers = ["IMAGE_SAMPLE", "FORM_SAMPLE", "FIELD_ONE", "FIELD_TWO"];
+
+function sharedResourcesPdf(stamped: boolean) {
+  const font = "/Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>";
+  const stream = (body: string, dict = "") =>
+    `<<${dict}/Length ${body.length}>>\nstream\n${body}\nendstream`;
+  const page = (content: number, annotations = "") =>
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources 6 0 R/Contents ${content} 0 R${annotations}>>`;
+  const form = deflateSync("BT /F1 12 Tf 5 5 Td (FORM_SAMPLE) Tj ET").toString("latin1");
+  return assemblePdf([
+    `<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[12 0 R 13 0 R]/DR<<${font}>>/DA(/F1 10 Tf 0 g)>>>>`,
+    "<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>",
+    page(7, stamped ? "/Annots[14 0 R]" : ""),
+    page(8, "/Annots[12 0 R 13 0 R]"),
+    page(9),
+    `<<${font}/XObject<</Im 10 0 R/Fm 11 0 R>>>>`,
+    stream(`BT /F1 8 Tf 30 800 Td (${lines[0]}) Tj ET`),
+    stream("q 100 0 0 100 20 20 cm /Im Do Q /Fm Do".padEnd(8192)),
+    stream(`BT /F1 8 Tf 30 800 Td (${lines[2]}) Tj ET`),
+    stream(
+      "IMAGE_SAMPLE",
+      "/Type/XObject/Subtype/Image/Width 2/Height 2/ColorSpace/DeviceRGB/BitsPerComponent 8",
+    ),
+    stream(
+      form,
+      `/Type/XObject/Subtype/Form/BBox[0 0 150 30]/Resources<<${font}>>/Filter/FlateDecode`,
+    ),
+    "<</Type/Annot/Subtype/Widget/FT/Tx/T(A)/V(FIELD_ONE)/Rect[10 200 150 220]/P 4 0 R>>",
+    "<</Type/Annot/Subtype/Widget/FT/Tx/T(B)/V(FIELD_TWO)/Rect[10 230 150 250]/P 4 0 R>>",
+    "<</Type/Annot/Subtype/Stamp/Rect[100 400 300 500]/AP<</N 15 0 R>>>>",
+    stream(
+      "1 0 0 rg 0 0 200 100 re f",
+      "/Type/XObject/Subtype/Form/BBox[0 0 200 100]/Resources<<>>",
+    ),
+  ]);
+}
+
+function foundMarkers(data: Buffer) {
+  const raw = data.toString("latin1");
+  const contents = [raw];
+  for (const match of raw.matchAll(/\bstream\r?\n([\s\S]*?)endstream/g)) {
+    const dict = raw.slice(raw.lastIndexOf(" obj", match.index), match.index);
+    if (dict.includes("/FlateDecode")) {
+      contents.push(inflateSync(Buffer.from(match[1]!, "latin1")).toString("latin1"));
+    }
+  }
+  return markers.filter((marker) => contents.some((part) => part.includes(marker)));
+}
+
+afterEach(() => {
+  for (const call of run.mock.calls) expect(call[2]).toEqual(limit);
+});
+
 async function usePoppler() {
   const { execFile } =
     await vi.importActual<typeof import("node:child_process")>("node:child_process");
   run.mockImplementation(promisify(execFile));
 }
+
+test.each([false, true])(
+  "trims drop unused objects after page removal (stamp %s)",
+  async (stamp) => {
+    await usePoppler();
+    const input = sharedResourcesPdf(stamp);
+    expect(foundMarkers(input)).toEqual(markers);
+    const output = await keepPdfPages(input, [2, 0]);
+    expect(foundMarkers(output)).toEqual([]);
+    const pages = await pdfPageTexts(output);
+    if (stamp) {
+      expect(pages).toEqual([null, null]);
+      const pixel = async (index: number) =>
+        sharp(await renderPdfPage(output, index))
+          .extract({ left: 350, top: 700, width: 1, height: 1 })
+          .raw()
+          .toBuffer();
+      expect((await pixel(0))[1]).toBeGreaterThan(240);
+      expect((await pixel(1))[1]).toBeLessThan(20);
+      expect(log.warn).toHaveBeenCalledWith(
+        "PDF trim optimization failed reason=visible_annotation",
+      );
+    } else {
+      expect(pages?.map((page) => page?.trim())).toEqual([lines[2], lines[0]]);
+      expect(log.warn).not.toHaveBeenCalled();
+    }
+  },
+);
 
 test("dropping the first page keeps a shared image without increasing the PDF size", async () => {
   await usePoppler();
@@ -96,6 +180,7 @@ test("dropping the first page of a text-heavy PDF keeps the shared image compact
   await usePoppler();
   const input = makePdf(true, "", 40);
   const output = await keepPdfPages(input, [1, 2, 3, 4]);
+  expect(log.warn).not.toHaveBeenCalled();
   expect(output.length).toBeLessThanOrEqual(input.length);
 });
 
@@ -122,26 +207,12 @@ test.each([
   await usePoppler();
   const input = makePdf(true, appearance);
   const output = await keepPdfPages(input, [1, 2, 3, 4]);
-  const dir = await mkdtemp(join(tmpdir(), "mediwise-stamp-"));
-  try {
-    const path = join(dir, "trim.pdf");
-    await writeFile(path, output);
-    const args = ["-r", "36", "-singlefile", "-f", "2", "-l", "2", path];
-    await runPdfTool("pdftoppm", [...args, join(dir, "visible")]);
-    await runPdfTool("pdftoppm", ["-hide-annotations", ...args, join(dir, "hidden")]);
-    const visible = await readFile(join(dir, "visible.ppm"));
-    expect(visible.equals(await readFile(join(dir, "hidden.ppm")))).toBe(false);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a smaller trim without shared resources skips pdftocairo", async () => {
-  await usePoppler();
-  const input = makePdf(false);
-  expect((await keepPdfPages(input, [0, 1])).length).toBeLessThan(input.length);
-  expect(run).not.toHaveBeenCalledWith("pdftocairo", expect.any(Array), expect.anything());
-  expect(log.warn).not.toHaveBeenCalled();
+  const pixels = await sharp(await renderPdfPage(output, 1))
+    .extract({ left: 190, top: 640, width: 360, height: 180 })
+    .raw()
+    .toBuffer();
+  expect(pixels.some((value) => value < 250)).toBe(true);
+  expect(await pdfPageTexts(output)).toEqual([null, null, null, null]);
 });
 
 test("repeated indexes keep each copy of the page", async () => {
@@ -155,32 +226,35 @@ test("repeated indexes keep each copy of the page", async () => {
 });
 
 test.each([
-  ["conversion failure", null, "first result", "error=Error"],
-  ["conversion warning", "A\fB\f", "first result", "reason=warning"],
-  ["equal file sizes", "A\fB\f", "first result", "reason=not_smaller"],
-  ["a visible annotation", "A\fB\f", "first result", "reason=pages_differ"],
-  ["one block just over 24", "A\fB\f", "first result", "reason=pages_differ"],
-  ["one block just under 24", "A\fB\f", "small", null],
-  ["scattered pixel noise", "A\fB\f", "small", null],
-  ["changed dimensions", "A\fB\f", "first result", "reason=pages_differ"],
-  ["missing page", "A\fB\f", "first result", "reason=pages_differ"],
-  ["changed text", "A\fX\f", "first result", "reason=text_differs"],
-  ["moved page break", "AB\f\f", "first result", "reason=text_differs"],
-  ["spacing changes", " A\n\fB \f", "small", null],
-])("trimming selects the correct PDF after %s", async (problem, text, expected, warning) => {
-  let joinedPath = "";
+  ["conversion failure", null, "tool_error"],
+  ["conversion warning", "A\fB\f", "warning"],
+  ["a visible annotation", "A\fB\f", "visible_annotation"],
+  ["one block just over 24", "A\fB\f", "pages_differ"],
+  ["one block just under 24", "A\fB\f", null],
+  ["scattered pixel noise", "A\fB\f", null],
+  ["changed dimensions", "A\fB\f", "pages_differ"],
+  ["missing page", "A\fB\f", "pages_differ"],
+  ["changed text", "A\fX\f", "text_differs"],
+  ["moved page break", "AB\f\f", "text_differs"],
+  ["spacing changes", " A\n\fB \f", null],
+])("trimming selects the correct PDF after %s", async (problem, text, warning) => {
+  const jpeg = await sharp({ create: { width: 2, height: 1, channels: 3, background: "red" } })
+    .jpeg()
+    .toBuffer();
+  let input = "";
   run.mockImplementation(async (command: string, args: string[]) => {
     const out = args.at(-1)!;
-    if (command === "pdfunite") {
-      joinedPath = out;
-      await writeFile(out, "first result");
-    }
     if (command === "pdftocairo") {
       if (text === null) throw new Error("killed");
-      await writeFile(out, problem === "equal file sizes" ? "other result" : "small");
+      input = args.at(-2)!;
+      await writeFile(out, "vector result");
       if (problem === "conversion warning") return { stdout: "", stderr: "decode error" };
     }
-    const first = args.includes(joinedPath);
+    const first = args.includes(input);
+    if (command === "pdftoppm" && args.includes("-jpeg")) {
+      await writeFile(`${out}.jpg`, jpeg);
+      return { stdout: "", stderr: "" };
+    }
     if (command === "pdftoppm") {
       const pixels = Buffer.alloc(3000);
       await writeFile(`${out}-1.ppm`, Buffer.concat([Buffer.from("P6\n50 20\n255\n"), pixels]));
@@ -202,9 +276,14 @@ test.each([
     return { stdout: first ? "A\fB\f" : text, stderr: "" };
   });
   const output = await keepPdfPages(pdf, [0, 1]);
-  expect(output.toString()).toBe(expected);
+  if (warning) {
+    expect(output.includes(jpeg)).toBe(true);
+    expect(output.toString("latin1").match(/\/DCTDecode/g)).toHaveLength(2);
+  } else {
+    expect(output.toString()).toBe("vector result");
+  }
   expect(vi.mocked(log.warn).mock.calls).toEqual(
-    warning ? [[`PDF trim optimization failed ${warning}`]] : [],
+    warning ? [[`PDF trim optimization failed reason=${warning}`]] : [],
   );
   expect(run).toHaveBeenCalledWith("pdftocairo", expect.any(Array), limit);
 });
@@ -220,7 +299,12 @@ test.each(["page", "header"])("rendering a %s kills pdftoppm after 60 seconds", 
   expect(run).toHaveBeenCalledWith("pdftoppm", expect.any(Array), limit);
 });
 
-test.each(["pdfseparate", "pdfunite"])("trimming a PDF kills %s after 60 seconds", async (tool) => {
-  expect(await keepPdfPages(pdf, [0, 2])).toEqual(pdf);
-  expect(run).toHaveBeenCalledWith(tool, expect.any(Array), limit);
+test.each(["timeout", "unreadable JPEG"])("a raster %s rejects the trim", async (failure) => {
+  run.mockRejectedValueOnce(new Error("conversion failed"));
+  if (failure === "timeout") run.mockRejectedValueOnce(new Error("timeout"));
+  await expect(keepPdfPages(pdf, [0])).rejects.toMatchObject({
+    status: 422,
+    message: "We could not remove the ID page from this PDF. Upload the report without that page.",
+  });
+  expect(log.warn).toHaveBeenCalledTimes(1);
 });

@@ -1,39 +1,45 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
+import { AppError } from "../common/errors.js";
 import { log } from "../middleware/logger.js";
 import { runPdfTool } from "./poppler.js";
 
-async function unitePages(pages: string[], output: string) {
-  if (pages.length === 1) return pages[0]!;
-  await runPdfTool("pdfunite", [...pages, output]);
-  return output;
+class PdfWarning extends Error {}
+
+async function checkedTool(...args: Parameters<typeof runPdfTool>) {
+  const { stdout, stderr } = await runPdfTool(...args);
+  if (stderr.length) throw new PdfWarning();
+  return stdout;
 }
 
-async function renderRanges(dir: string, input: string, indexes: number[]) {
-  const ranges: string[] = [];
+function pageRanges(indexes: number[]) {
+  const ranges: string[][] = [];
   let start = 0;
   for (const [i, index] of indexes.entries()) {
     if (indexes[i + 1] === index + 1) continue;
-    const range = join(dir, `range-${i}.pdf`);
-    const { stderr } = await runPdfTool("pdftocairo", [
-      "-pdf",
-      "-f",
-      String(indexes[start]! + 1),
-      "-l",
-      String(index + 1),
-      input,
-      range,
-    ]);
-    if (stderr.length) return;
-    ranges.push(range);
+    ranges.push(["-f", String(indexes[start]! + 1), "-l", String(index + 1)]);
     start = i + 1;
   }
-  return unitePages(ranges, join(dir, "ranges.pdf"));
+  return ranges;
 }
 
-async function pageText(path: string) {
-  const { stdout } = await runPdfTool("pdftotext", ["-layout", "-enc", "UTF-8", path, "-"], {
+async function renderRanges(dir: string, input: string, ranges: string[][]) {
+  const files: string[] = [];
+  for (const [i, range] of ranges.entries()) {
+    const path = join(dir, `range-${i}.pdf`);
+    await checkedTool("pdftocairo", ["-pdf", ...range, input, path]);
+    files.push(path);
+  }
+  if (files.length === 1) return files[0]!;
+  const output = join(dir, "ranges.pdf");
+  await checkedTool("pdfunite", [...files, output]);
+  return output;
+}
+
+async function pageText(path: string, range: string[] = []) {
+  const stdout = await checkedTool("pdftotext", ["-layout", "-enc", "UTF-8", ...range, path, "-"], {
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout.replace(/[ \r\n]/g, "");
@@ -66,43 +72,109 @@ function samePage(first: Buffer, second: Buffer) {
   return true;
 }
 
-async function samePages(dir: string, output: string, rendered: string, count: number) {
-  await runPdfTool("pdftoppm", ["-r", "36", output, join(dir, "first")]);
-  await runPdfTool("pdftoppm", ["-hide-annotations", "-r", "36", output, join(dir, "hidden")]);
-  await runPdfTool("pdftoppm", ["-r", "36", rendered, join(dir, "second")]);
-  const files = await readdir(dir);
-  const first = files.filter((name) => /^first-\d+\.ppm$/.test(name));
-  const second = files.filter((name) => /^second-\d+\.ppm$/.test(name));
-  if (first.length !== count || second.length !== count) return false;
-  for (const name of first) {
-    const a = await readFile(join(dir, name));
-    if (!a.equals(await readFile(join(dir, name.replace("first-", "hidden-"))))) return false;
-    const b = await readFile(join(dir, name.replace("first-", "second-")));
-    if (!samePage(a, b)) return false;
+async function previews(dir: string, path: string, prefix: string, args: string[] = []) {
+  await checkedTool("pdftoppm", ["-r", "36", ...args, path, join(dir, prefix)]);
+  return (await readdir(dir))
+    .filter((name) => name.startsWith(`${prefix}-`) && name.endsWith(".ppm"))
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    .map((name) => join(dir, name));
+}
+
+async function vectorTrim(dir: string, input: string, indexes: number[]) {
+  const ranges = pageRanges(indexes);
+  const rendered = await renderRanges(dir, input, ranges);
+  let text = "";
+  for (const range of ranges) text += await pageText(input, range);
+  if (text !== (await pageText(rendered))) return "text_differs";
+
+  const originals: string[] = [];
+  const hidden: string[] = [];
+  for (const [i, range] of ranges.entries()) {
+    originals.push(...(await previews(dir, input, `original${i}`, range)));
+    hidden.push(...(await previews(dir, input, `hidden${i}`, ["-hide-annotations", ...range])));
   }
-  return true;
-}
-
-function rejectTrim(reason: "warning" | "not_smaller" | "text_differs" | "pages_differ") {
-  log.warn(`PDF trim optimization failed reason=${reason}`);
-  return undefined;
-}
-
-async function smallerTrim(
-  dir: string,
-  input: string,
-  indexes: number[],
-  output: string,
-  originalSize: number,
-) {
-  const originalTrim = await stat(output).catch(() => undefined);
-  if (!originalTrim || originalTrim.size <= originalSize) return;
-  const rendered = await renderRanges(dir, input, indexes);
-  if (!rendered) return rejectTrim("warning");
-  if ((await stat(rendered)).size >= originalTrim.size) return rejectTrim("not_smaller");
-  if ((await pageText(output)) !== (await pageText(rendered))) return rejectTrim("text_differs");
-  if (!(await samePages(dir, output, rendered, indexes.length))) return rejectTrim("pages_differ");
+  const count = indexes.length;
+  if (originals.length !== count || hidden.length !== count) return "pages_differ";
+  const pages = await previews(dir, rendered, "rendered");
+  if (pages.length !== count) return "pages_differ";
+  for (const [i, path] of originals.entries()) {
+    const original = await readFile(path);
+    if (!original.equals(await readFile(hidden[i]!))) return "visible_annotation";
+    if (!samePage(original, await readFile(pages[i]!))) return "pages_differ";
+  }
   return readFile(rendered);
+}
+
+async function pageImage(input: string, index: number, out: string) {
+  const page = String(index + 1);
+  await runPdfTool("pdftoppm", [
+    "-jpeg",
+    "-scale-to",
+    "2000",
+    "-f",
+    page,
+    "-l",
+    page,
+    "-singlefile",
+    input,
+    out,
+  ]);
+  const jpeg = await readFile(`${out}.jpg`);
+  const { format, width, height, channels } = await sharp(jpeg).metadata();
+  const complete = jpeg.readUInt16BE(jpeg.length - 2) === 0xffd9;
+  if (format !== "jpeg" || !width || !height || channels !== 3 || !complete) {
+    throw new Error("Invalid page image");
+  }
+  return { jpeg, width, height };
+}
+
+/** A fresh page tree limits each page to the pixels Poppler painted. */
+async function rasterTrim(dir: string, input: string, indexes: number[]) {
+  const chunks: Buffer[] = [];
+  const offsets: number[] = [];
+  let length = 0;
+  function append(data: string | Buffer) {
+    const bytes = typeof data === "string" ? Buffer.from(data, "latin1") : data;
+    chunks.push(bytes);
+    length += bytes.length;
+  }
+  function object(body: string, stream?: Buffer) {
+    offsets.push(length);
+    append(`${offsets.length} 0 obj\n<<${body}`);
+    if (stream) {
+      append(`/Length ${stream.length}>>\nstream\n`);
+      append(stream);
+      append("\nendstream");
+    } else {
+      append(">>");
+    }
+    append("\nendobj\n");
+  }
+
+  append("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+  object("/Type/Catalog/Pages 2 0 R");
+  const kids = indexes.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
+  object(`/Type/Pages/Kids[${kids}]/Count ${indexes.length}`);
+  for (const [i, index] of indexes.entries()) {
+    const { jpeg, width, height } = await pageImage(input, index, join(dir, `page-${i}`));
+    const w = (842 * width) / Math.max(width, height);
+    const h = (842 * height) / Math.max(width, height);
+    const id = offsets.length + 1;
+    object(
+      `/Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h}]/Resources<</XObject<</Im ${id + 1} 0 R>>>>/Contents ${id + 2} 0 R`,
+    );
+    object(
+      `/Type/XObject/Subtype/Image/Width ${width}/Height ${height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode`,
+      jpeg,
+    );
+    object("", Buffer.from(`q ${w} 0 0 ${h} 0 0 cm /Im Do Q`));
+  }
+  const xref = length;
+  const size = offsets.length + 1;
+  append(`xref\n0 ${size}\n0000000000 65535 f \n`);
+  for (const offset of offsets) append(`${String(offset).padStart(10, "0")} 00000 n \n`);
+  append(`trailer\n<</Size ${size}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.concat(chunks);
 }
 
 export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
@@ -110,17 +182,19 @@ export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
   try {
     const input = join(dir, "in.pdf");
     await writeFile(input, data);
-    await runPdfTool("pdfseparate", [input, join(dir, "page-%d.pdf")]);
-    const pages = pageIndexes.map((index) => join(dir, `page-${index + 1}.pdf`));
-    const output = await unitePages(pages, join(dir, "out.pdf"));
-    const smaller = await smallerTrim(dir, input, pageIndexes, output, data.length).catch(
-      (error: unknown) => {
-        const name = error instanceof Error ? error.name : "unknown";
-        log.warn(`PDF trim optimization failed error=${name}`);
-        return undefined;
-      },
+    const result = await vectorTrim(dir, input, pageIndexes).catch((error: unknown) =>
+      error instanceof PdfWarning ? "warning" : "tool_error",
     );
-    return smaller ?? (await readFile(output));
+    if (Buffer.isBuffer(result)) return result;
+    log.warn(`PDF trim optimization failed reason=${result}`);
+    try {
+      return await rasterTrim(dir, input, pageIndexes);
+    } catch {
+      throw new AppError(
+        422,
+        "We could not remove the ID page from this PDF. Upload the report without that page.",
+      );
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
