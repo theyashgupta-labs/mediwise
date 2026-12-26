@@ -3,7 +3,6 @@ import {
   daysBetween,
   type FindingKind,
   type FindingSeverity,
-  type LaterVisit,
   markerText,
   type PatternMatch,
   patternText,
@@ -17,6 +16,7 @@ import {
 } from "@mediwise/engine";
 import type { AssistantCite } from "@mediwise/shared";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
+import { orderedLaterVisits } from "../links/index.js";
 import { computeChange } from "../trends/index.js";
 
 type Status = "optimal" | "watch" | "risk";
@@ -218,7 +218,12 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
 
 /** Mirror loadLaterVisits in memory with undismissed links and all visits in the next 30 days. */
 function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
-  const visits = new Map(ordered.map((report) => [report.id, visitOf(snapshot, report)]));
+  const visits = new Map(
+    ordered.map((report) => [
+      report.id,
+      { visit: visitOf(snapshot, report), createdAt: report.createdAt },
+    ]),
+  );
   const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
   const settlements = new Map<string, Settlement>();
   for (const report of ordered) {
@@ -231,14 +236,15 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
         )
         .map(({ laterReportId }) => laterReportId),
     );
-    const later: LaterVisit[] = ordered
+    const ids = ordered
       .filter(({ id, date }) => {
         if (id === report.id) return false;
         const days = daysBetween(report.date, date);
         return linked.has(id) || (days >= 0 && days <= repeatMarkerDays);
       })
-      .map(({ id }) => ({ ...visits.get(id)!, reportId: id, linked: linked.has(id) }));
-    const current = visits.get(report.id)!;
+      .map(({ id }) => id);
+    const later = orderedLaterVisits(ids, linked, visits);
+    const current = visits.get(report.id)!.visit;
     for (const finding of findings) {
       const settlement = settleFinding(finding, current, later, gap);
       if (settlement) settlements.set(finding.id, settlement);
