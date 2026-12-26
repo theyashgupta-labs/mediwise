@@ -228,6 +228,10 @@ function studyKey(index: number) {
 
 /** Engine facts exclude private episode names and notes from the prompt. */
 function episodeFacts(episode: Episode, total: number) {
+  const byKey = (a: { markerKey: string }, b: { markerKey: string }) =>
+    a.markerKey.localeCompare(b.markerKey);
+  const repeated = episode.repeated.toSorted(byKey);
+  const outstanding = episode.outstanding.markers.toSorted(byKey);
   const count = episode.timeline.length;
   const reports = count === total ? count : `newest ${count} of ${total}`;
   const status = (value: string | null) => (value ? value : "no status");
@@ -236,12 +240,12 @@ function episodeFacts(episode: Episode, total: number) {
     "",
     "Episode key list. Cite only these keys.",
     "Markers with two values or more (key | name | values in date order with status | direction from first to last):",
-    ...episode.repeated.map(
+    ...repeated.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.points.map((p) => `${p.value}${m.unit ? ` ${m.unit}` : ""} (${status(p.status)})`).join(", ")} | ${m.direction}`,
     ),
     "Markers with one value and watch or risk status (key | name | value | status):",
-    ...episode.outstanding.markers.map(
+    ...outstanding.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.value ?? m.valueText}${m.unit ? ` ${m.unit}` : ""} | ${m.status}`,
     ),
@@ -389,6 +393,18 @@ async function loadEpisode(userId: string, id: string) {
   return episodeWithVisits(stored);
 }
 
+/**
+ * The database returns markers and measurements in no fixed order.
+ *
+ * @remarks
+ * The summary hash covers the result. A changed hash buys the summary again.
+ */
+function byRow(a: object, b: object) {
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 async function episodeWithVisits(
   stored: NonNullable<Awaited<ReturnType<typeof repo.findOwnedEpisode>>>,
 ) {
@@ -396,7 +412,14 @@ async function episodeWithVisits(
   const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
-      return found ? [{ ...found.visit, reportId }] : [];
+      if (!found) return [];
+      const { visit } = found;
+      const markers = visit.markers.toSorted(byRow);
+      const studies = visit.studies.map((study) => ({
+        ...study,
+        measurements: study.measurements.toSorted(byRow),
+      }));
+      return [{ ...visit, reportId, markers, studies }];
     }),
   );
   const visits = foundVisits.flat();

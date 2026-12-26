@@ -85,6 +85,55 @@ test("Claude receives all five workup reports and the summary has no extra sente
   expect(page.summary).toEqual([prose]);
 });
 
+test("Reversing marker and measurement rows keeps the facts, hash and cached summary.", async () => {
+  const measurements = visits[1]!.studies[0]!.measurements;
+  measurements.push(
+    { key: "spleen_length", value: 14, unit: "cm", status: "watch" },
+    { key: "liver_length", value: 18, unit: "cm", status: "risk" },
+  );
+  const hash = await currentEpisodeSummaryHash("user", "episode");
+  await getEpisode("user", "episode");
+  const { facts } = sentPrompt();
+  expect(facts.match(/^\w+(?= \|)/gm)).toEqual([
+    "insulin_fasting",
+    "lh",
+    "testosterone_total",
+    "tsh",
+    "anti_tpo",
+    "hba1c",
+    "liver_length",
+    "spleen_length",
+    "study_a",
+    "study_b",
+    "study_c",
+  ]);
+
+  for (const visit of visits) visit.markers.reverse();
+  measurements.reverse();
+  expect(await currentEpisodeSummaryHash("user", "episode")).toBe(hash);
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toBe(facts);
+});
+
+test("Reversing duplicate markers and measurements reuses one paid summary.", async () => {
+  const markers = visits[0]!.markers;
+  markers.push({ ...markers[0]!, value: 81 });
+  const measurements = visits[1]!.studies[0]!.measurements;
+  measurements.push(
+    { key: "liver_length", value: 18, unit: "cm", status: "risk" },
+    { key: "liver_length", value: 19, unit: "cm", status: "risk" },
+  );
+  await getEpisode("user", "episode");
+  markers.reverse();
+  measurements.reverse();
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+});
+
 test.each([5, 4])(
   "Only the newest three of %i reports fit and the cached summary keeps the notice.",
   async (count) => {
@@ -101,7 +150,9 @@ test.each([5, 4])(
     expect(facts).toContain("study_b | 2025-03-17");
     expect(JSON.stringify(tool)).not.toContain("study_c");
     expect(page.timeline).toHaveLength(count);
-    expect(page.repeated).toEqual(buildEpisode(visits).repeated);
+    const byKey = (a: { markerKey: string }, b: { markerKey: string }) =>
+      a.markerKey.localeCompare(b.markerKey);
+    expect(page.repeated.toSorted(byKey)).toEqual(buildEpisode(visits).repeated.toSorted(byKey));
     const notice =
       count === 5
         ? "The summary does not include the 2 oldest reports."
