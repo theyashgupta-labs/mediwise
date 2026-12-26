@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { messages } from "@/config/messages";
@@ -41,6 +41,54 @@ function network(extra: Parameters<typeof fakeNetwork>[0] = {}) {
 const mascotIn = (element: HTMLElement) => element.querySelector("svg[data-state]");
 
 afterEach(resetApp);
+
+test("after idle time the first tap shows the input immediately without a loading state", async () => {
+  let idle: (() => void) | undefined;
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+    idle = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+  network();
+  await renderApp("/");
+  const launcher = await screen.findByRole("button", { name: t.widget.open });
+  queryClient.setQueryData(["profiles"], [selfProfile]);
+  queryClient.setQueryData(["assistant", selfProfile.id], []);
+  idle?.();
+  await vi.dynamicImportSettled();
+
+  fireEvent.click(launcher);
+  const panel = within(screen.getByRole("dialog"));
+  expect(panel.getByRole("textbox", { name: t.inputLabel })).toBeTruthy();
+  expect(panel.queryByRole("status")).toBeNull();
+});
+
+test("with no questions left the preloaded dialog takes focus and closes on one Escape", async () => {
+  let idle: (() => void) | undefined;
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+    idle = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+  network({
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "buy" },
+    }),
+  });
+  await renderApp("/");
+  const launcher = await screen.findByRole("button", { name: t.widget.open });
+  idle?.();
+  await vi.dynamicImportSettled();
+
+  fireEvent.click(launcher);
+  const panel = screen.getByRole("dialog");
+  expect(within(panel).getByRole("textbox", { name: t.inputLabel })).toBeTruthy();
+  expect(document.activeElement).toBe(panel);
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
 
 describe.each(["en", "hi"] as const)("the chat launcher in %s", (locale) => {
   const text = messages[locale].assistant;
