@@ -25,6 +25,7 @@ import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
+import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
@@ -249,6 +250,11 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             releaseFileBytes(item.raw!);
             item.raw = undefined;
             try {
+              const firstIndex = kept[0]!;
+              const first = pages[firstIndex]!;
+              if (firstIndex > 0 && "text" in first) {
+                first.header = await renderPdfHeader(trimmed);
+              }
               await assertJobClaim("write");
               await upload(file.storagePath, trimmed, file.mime);
               rewritten = true;

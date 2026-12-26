@@ -11,7 +11,7 @@ import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
-import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
+import { pdfPageTexts, renderPdfHeader, runPdfTool } from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
@@ -330,9 +330,11 @@ async function photos(numbers: number[]) {
   }
 }
 
+type ToolBlock = { type: "text"; text: string } | { type: "image"; source: { data: string } };
+
 type ToolRequest = {
   tools: [{ name: string }];
-  messages: [{ content: ({ type: "text" } | { type: "image"; source: { data: string } })[] }];
+  messages: [{ content: ToolBlock[] }];
 };
 
 const extractionError = new Error("Stop at extraction");
@@ -651,6 +653,47 @@ test("trimming a PDF view leaves its shared backing store intact", async () => {
   expect(files.upload).toHaveBeenCalledTimes(1);
   expect(shared[0]).toBe(42);
   expect(shared.subarray(1)).toEqual(pdf);
+});
+
+test("both reads send only the lab letterhead when the identity page comes first", async () => {
+  const url = new URL("../../../fixtures/golden/sample-2024.pdf", import.meta.url);
+  const sample = await readFile(url);
+  const raw = await keepPdfPages(sample, [0, 1]);
+  const pages = ["identity_document", "lab_panel"];
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", raw);
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
+  const reads: ToolBlock[][] = [];
+  edge.create.mockImplementation(async ({ tools, messages }: ToolRequest) => {
+    const { name } = tools[0];
+    if (name === "record_extraction") {
+      reads.push(messages[0].content);
+      throw extractionError;
+    }
+    expect(name).toBe("classify_pages");
+    return {
+      content: [{ type: "tool_use", name, input: { pages } }],
+      usage: { input_tokens: 10, output_tokens: 1 },
+    };
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  const stored = files.raw.get("path-0")!;
+  const header = (await renderPdfHeader(stored)).toString("base64");
+  expect(header).not.toBe((await renderPdfHeader(raw)).toString("base64"));
+  files.rows[0]!.pageClasses = pages;
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(reads).toHaveLength(2);
+  for (const content of reads) {
+    const images = content.flatMap((block) => (block.type === "image" ? [block.source.data] : []));
+    const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+    expect(images).toEqual([header]);
+    expect(text).toContain("Kidney");
+    expect(text).not.toMatch(/Arjun Mehta|SD24030917/);
+  }
 });
 
 test("removing a page downloads the PDF only once", async () => {
