@@ -311,6 +311,38 @@ test("a question pack retry reuses its request id until the purchase succeeds", 
   expect(ids[2]).not.toBe(ids[0]);
 });
 
+test("a pack confirmed by me after a lost response gets a new purchase id once spent", async () => {
+  const ids: string[] = [];
+  let questionsLeft = 0;
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      credits: 2 - ids.length,
+      questionsLeft,
+      assistant: { ...meOn.assistant, outOfQuestions: questionsLeft ? null : "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      questionsLeft = 20;
+      if (ids.length === 1) return problem(500);
+      return { credits: 0, questionsLeft };
+    },
+    [`POST /profiles/${selfProfile.id}/questions`]: () => {
+      questionsLeft = 0;
+      return answered;
+    },
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+  await userEvent.type(screen.getByTestId("assistant-input"), `${answered.question}{Enter}`);
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(ids).toHaveLength(2));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
 test("a retry after reopening reuses its id and leaves a refetched answer in the chat once", async () => {
   const ids: string[] = [];
   const list: Question[] = [];
