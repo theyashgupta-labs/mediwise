@@ -8,7 +8,7 @@ import {
   derived,
   deviation,
   hedgeStoredQuestion,
-  localizeAlertHeadline,
+  localizeAlertText,
   localizeFollowUp,
   localizeVerdict,
   type Marker,
@@ -262,7 +262,7 @@ function withClaudeText<T extends ClaudeText>(
 ): T {
   const stored = locale === "en" ? undefined : translations?.[locale];
   if (stored?.status !== "done") return text;
-  const put = (english: string) => stored.text[english] ?? localizeAlertHeadline(english, locale);
+  const put = (english: string) => stored.text[english] ?? localizeAlertText(english, locale);
   return {
     ...text,
     findings: text.findings.map((finding) => ({
