@@ -8,6 +8,7 @@ import { dayMs } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { currentEpisodeSummary } from "../episodes/index.js";
 import { findVisits } from "../findings/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -21,7 +22,7 @@ import {
   recordUsage,
   stepCostCents,
 } from "../spend/index.js";
-import { type AssistantContext, buildContext, nameOf, type Snapshot } from "./assistant.context.js";
+import { type AssistantContext, buildContext, nameOf } from "./assistant.context.js";
 import type { QuestionCounts } from "../../db/fragments.js";
 import { assertQuestionLeft, questionsLeftOf } from "../credits/index.js";
 import {
@@ -190,7 +191,7 @@ export function askText(
 }
 
 /** Only age reaches the prompt because the encrypted birth date must stay private. */
-export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string): Snapshot {
+export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string) {
   const { dateOfBirth, ...known } = person;
   return {
     ...rest,
@@ -467,6 +468,12 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   const context = buildContext({
     ...snapshot,
+    episodes: await Promise.all(
+      snapshot.episodes.map(async ({ hasSummary, ...episode }) => ({
+        ...episode,
+        summary: hasSummary ? await currentEpisodeSummary(userId, episode.id) : null,
+      })),
+    ),
     linkedVisits: missing.size ? await findVisits([...missing]) : undefined,
     findings: snapshot.findings.map(hedgeStoredFinding),
   });

@@ -6,7 +6,6 @@ import { findQuestionCounts, type QuestionCounts, visitDate } from "../../db/fra
 import {
   type AssistantReviewVerdict,
   assistantQuestions,
-  type CachedSentences,
   assistantReviews,
   clearedQuestion,
   consentRecords,
@@ -24,7 +23,8 @@ import {
 import { type Cipher, cipherFor, cipherForProfile } from "../../db/user-keys.js";
 import type { Snapshot } from "./assistant.context.js";
 
-export type StoredSnapshot = Omit<Snapshot, "person"> & {
+export type StoredSnapshot = Omit<Snapshot, "person" | "episodes"> & {
+  episodes: (Omit<Snapshot["episodes"][number], "summary"> & { hasSummary: boolean })[];
   person: Omit<Snapshot["person"], "ageYears"> & { dateOfBirth: string | null };
 };
 
@@ -155,7 +155,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           id: episodes.id,
           startedOn: episodes.startedOn,
           endedOn: episodes.endedOn,
-          summary: episodes.summary,
+          hasSummary: sql<boolean>`${episodes.summary} is not null`,
         })
         .from(episodes)
         .where(eq(episodes.profileId, profileId)),
@@ -202,10 +202,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
     })),
     followUps: followUpRows,
     links: linkRows,
-    episodes: episodeRows.map((episode) => ({
-      ...episode,
-      summary: cipher.decryptJson<CachedSentences>(episode.summary)?.sentences ?? null,
-    })),
+    episodes: episodeRows,
   };
 }
 

@@ -328,19 +328,23 @@ async function summarizeEpisode(
 ) {
   const current = await loadEpisode(userId, id);
   const { page } = current;
+  const reportIds = current.visits.map(({ reportId }) => reportId);
   const input = summaryInput(current);
   if (!input) {
     if (current.visits.length > 0 && current.summary?.sentences?.length) {
-      await repo.saveSummary(id, { hash: "", sentences: null });
+      await repo.saveSummary(id, { hash: "", sentences: null }, userId, reportIds);
     }
     return { ...page, summary: engineSummary(page) };
   }
   const { facts, keys, tool, dropped, model, hash, cached } = input;
   if (cached) return { ...page, summary: cached };
-  const pending = pendingSave<string[] | null>("summary", userId, id, hash);
+  const pending = pendingSave<string[] | null>("summary", userId, id, hash, reportIds);
   async function save(sentences: string[] | null) {
     try {
-      await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences }));
+      await trackClaudeFailures(
+        userId,
+        repo.saveSummary(id, { hash, sentences }, userId, reportIds),
+      );
       pending.drop();
     } catch (error) {
       pending.keep(sentences, userId);
@@ -377,7 +381,13 @@ async function summarizeEpisode(
 async function loadEpisode(userId: string, id: string) {
   const stored = await repo.findOwnedEpisode(userId, id);
   if (!stored) throw notFound();
-  const rows = await repo.listEpisodeReports(id);
+  return episodeWithVisits(stored);
+}
+
+async function episodeWithVisits(
+  stored: NonNullable<Awaited<ReturnType<typeof repo.findOwnedEpisode>>>,
+) {
+  const rows = await repo.listEpisodeReports(stored.id);
   const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
@@ -394,6 +404,12 @@ async function loadEpisode(userId: string, id: string) {
   }));
   const { summary, ...fields } = stored;
   return { page: { ...fields, ...episode, timeline }, summary, visits };
+}
+
+export async function currentEpisodeSummary(userId: string, id: string) {
+  const stored = await repo.findOwnedEpisode(userId, id);
+  if (!stored?.summary?.sentences) return null;
+  return summaryInput(await episodeWithVisits(stored))?.cached ?? null;
 }
 
 export async function getEpisode(userId: string, id: string) {

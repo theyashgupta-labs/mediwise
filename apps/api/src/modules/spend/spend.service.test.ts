@@ -17,6 +17,18 @@ beforeEach(() => {
   vi.mocked(listUserJobsLastDay).mockReset();
 });
 
+test("a long Haiku call reaches the daily cap after 194 cents of earlier spend", async () => {
+  vi.mocked(listUserJobsLastDay).mockResolvedValue([
+    { usage: null, inputTokens: 970_000, outputTokens: 0 },
+  ]);
+  const usage = reportUsage();
+  usage.extract = { ...stepUsage("claude-haiku-5-5"), inputTokens: 120_000 };
+  await expect(isAtDailyCostLimit("owner", usage)).resolves.toBe(false);
+
+  Object.assign(usage.extract, { longInputTokens: 120_000 });
+  await expect(isAtDailyCostLimit("owner", usage)).resolves.toBe(true);
+});
+
 test.each([
   { inputTokens: 0, limited: false },
   { inputTokens: 1_000_000, limited: true },
