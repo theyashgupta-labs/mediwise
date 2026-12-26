@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -15,6 +15,7 @@ import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import { download } from "../../lib/storage.js";
 import { reportUsage } from "../extraction/index.js";
 import { processReport } from "./process-report.service.js";
+import { swapReportFile } from "./reports.repo.js";
 
 vi.mock("../../lib/storage.js", () => ({ download: vi.fn() }));
 
@@ -23,10 +24,11 @@ async function film() {
   const userId = randomUUID();
   const profileId = randomUUID();
   const reportId = randomUUID();
+  const paths: string[] = [reportId];
   const userIdHash = createHash("sha256").update(userId).digest("hex");
   onTestFinished(async () => {
     await db.delete(profiles).where(eq(profiles.id, profileId));
-    await db.delete(storageDeletions).where(eq(storageDeletions.storagePath, reportId));
+    await db.delete(storageDeletions).where(inArray(storageDeletions.storagePath, paths));
     await db.delete(userKeys).where(eq(userKeys.userId, userId));
     await db.delete(deletionLog).where(eq(deletionLog.userIdHash, userIdHash));
     forgetUserKey(userId);
@@ -63,8 +65,30 @@ async function film() {
     return report;
   };
   vi.mocked(download).mockReset().mockResolvedValue(image);
-  return { reportId, image, markDeleted, read };
+  return { userId, reportId, image, markDeleted, read, paths };
 }
+
+test("a retry downloads the new path after a trim commits", async () => {
+  const { userId, reportId, paths } = await film();
+  const [file] = await db
+    .update(reportFiles)
+    .set({ mime: "application/pdf" })
+    .where(eq(reportFiles.reportId, reportId))
+    .returning();
+  const storagePath = `${randomUUID()}.pdf`;
+  paths.push(storagePath);
+  expect(
+    await swapReportFile(userId, file!.id, reportId, {
+      storagePath,
+      sha256: "original",
+      pageClasses: ["lab_panel", "identity_document"],
+    }),
+  ).toBe(true);
+  const failure = new Error("Download interrupted");
+  vi.mocked(download).mockRejectedValueOnce(failure);
+  await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+  expect(download).toHaveBeenCalledExactlyOnceWith(storagePath);
+});
 
 test("The worker finishes the same film for a live account.", async () => {
   const { reportId, read } = await film();

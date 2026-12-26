@@ -1,11 +1,19 @@
-import { eq } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { eq, inArray } from "drizzle-orm";
+import { randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { findings, profiles, reportFiles, reportMarkers, reports } from "../../db/schema.js";
+import {
+  findings,
+  profiles,
+  reportFiles,
+  reportMarkers,
+  reports,
+  storageDeletions,
+} from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
+import { queueStorageDeletion } from "../storage-deletions/index.js";
 import {
   findReportById,
   findReportInsights,
@@ -16,6 +24,7 @@ import {
   listReportSiblings,
   saveReportResult,
   saveTranslation,
+  swapReportFile,
   translationStamp,
   updateReportNote,
   updateReportStatus,
@@ -85,6 +94,63 @@ test("siblings exclude drafts and other profiles and decrypt only the picker tit
   ]);
   expect(await listReportSiblings(other.userId, profileId, 100)).toEqual([]);
   expect(await listReportSiblings(userId, randomUUID(), 100)).toEqual([]);
+});
+
+test("a trim rolls back if the old path is too large for the deletion queue index", async () => {
+  const { id, userId } = await draft();
+  const oldPath = randomBytes(12_000).toString("hex");
+  const [file] = await db
+    .update(reportFiles)
+    .set({ storagePath: oldPath })
+    .where(eq(reportFiles.reportId, id))
+    .returning();
+  const storagePath = `${randomUUID()}.pdf`;
+  await queueStorageDeletion(storagePath, { reserve: true });
+  await expect(
+    swapReportFile(userId, file!.id, oldPath, {
+      storagePath,
+      sha256: "original",
+      pageClasses: ["identity_document", "lab_panel"],
+    }),
+  ).rejects.toThrow();
+  const [saved] = await db.select().from(reportFiles).where(eq(reportFiles.id, file!.id));
+  expect(saved).toEqual(file);
+  const reserved = await db
+    .select()
+    .from(storageDeletions)
+    .where(eq(storageDeletions.storagePath, storagePath));
+  expect(reserved).toHaveLength(1);
+  await db
+    .update(reportFiles)
+    .set({ storagePath: `${userId}/${id}/0.pdf` })
+    .where(eq(reportFiles.id, file!.id));
+});
+
+test("a trim swaps the file and its deletion entry together and rejects stale or skipped rows", async () => {
+  const { userId, id } = await draft();
+  const [file] = await db.select().from(reportFiles).where(eq(reportFiles.reportId, id));
+  const oldPath = file!.storagePath;
+  const storagePath = `${userId}/${id}/${randomUUID()}.pdf`;
+  await queueStorageDeletion(storagePath, { reserve: true });
+  const update: Parameters<typeof swapReportFile>[3] = {
+    storagePath,
+    sha256: "original",
+    pageClasses: ["identity_document", "lab_panel"],
+  };
+  expect(await swapReportFile(userId, file!.id, oldPath, update)).toBe(true);
+  const queued = await db
+    .select()
+    .from(storageDeletions)
+    .where(inArray(storageDeletions.storagePath, [oldPath, storagePath]));
+  expect(queued.map((row) => row.storagePath)).toEqual([oldPath]);
+  expect(Math.round((queued[0]!.verifyAfter.getTime() - Date.now()) / 60000)).toBe(130);
+
+  const stale = { ...update, storagePath: "other.pdf", sha256: "stale" };
+  expect(await swapReportFile(userId, file!.id, oldPath, stale)).toBe(false);
+  await db.update(reportFiles).set({ skipReason: "identity" }).where(eq(reportFiles.id, file!.id));
+  expect(await swapReportFile(userId, file!.id, storagePath, stale)).toBe(false);
+  const [saved] = await db.select().from(reportFiles).where(eq(reportFiles.id, file!.id));
+  expect(saved).toMatchObject({ ...update, skipReason: "identity" });
 });
 
 test("a draft stores its file names as v1: strings and lists them as uploaded", async () => {
