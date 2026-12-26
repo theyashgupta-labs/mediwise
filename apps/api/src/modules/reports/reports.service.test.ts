@@ -5,7 +5,7 @@ import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
 import * as storage from "../../lib/storage.js";
 import { assertCanRetryReport } from "../credits/index.js";
-import { atClaudeFailureLimit, recordClaudeFailure } from "../spend/index.js";
+import { atClaudeFailureLimit, pendingSave, recordClaudeFailure } from "../spend/index.js";
 import * as repo from "./reports.repo.js";
 import {
   createReport,
@@ -108,7 +108,7 @@ vi.mock("./reports.repo.js", () => ({
       translations: edge.translations.get(id),
     }),
   })),
-  findReportById: edge.findReportById,
+  findReportById: async () => ({ profileId: "profile", ...(await edge.findReportById()) }),
   listReportFiles: edge.listReportFiles,
   listStudies: async (id: string) => (id === "reopened" ? [study] : []),
   listReportMarkers: async () => [],
@@ -478,6 +478,10 @@ test("a retry saves Hindi with the original usage without calling Claude again",
   expect(edge.translations.has("old")).toBe(false);
   expect(edge.create).toHaveBeenCalledTimes(1);
 
+  const intro = pendingSave("intro", "profile");
+  intro.keep("paid", "owner", "profile", "reports:profile");
+  await deleteReport("owner", "other");
+  expect(intro.value).toBeUndefined();
   const retry = await translateReport("owner", "old");
 
   expect(edge.create).toHaveBeenCalledTimes(1);

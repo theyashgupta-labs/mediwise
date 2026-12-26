@@ -713,7 +713,7 @@ export async function deleteReport(userId: string, id: string) {
   if (report.status === "processing") throw new AppError(409, "We are reading this report");
   const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
-  purgePendingSaves(userId);
+  purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();
 }
 
@@ -788,7 +788,7 @@ export async function translateReport(userId: string, id: string) {
       try {
         saved = await trackClaudeFailures(userId, retryAfterPause(write));
       } catch (error) {
-        pending.keep(draft, userId);
+        pending.keep(draft, userId, id, current.profileId);
         throw error;
       }
       pending.drop();

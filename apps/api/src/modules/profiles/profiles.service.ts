@@ -85,7 +85,7 @@ export async function deleteProfile(userId: string, id: string) {
   const profile = await getOwnedProfile(userId, id);
   if (profile.isSelf) throw new AppError(409, "You cannot remove the self profile");
   await repo.deleteProfile(userId, id);
-  purgePendingSaves(userId);
+  purgePendingSaves(id);
   await drainStorageDeletions();
 }
 

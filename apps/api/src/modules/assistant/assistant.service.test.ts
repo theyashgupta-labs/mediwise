@@ -556,8 +556,9 @@ test("clear chat leaves no question that was awaiting a model answer", async () 
   expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
 });
 
-async function clearWhileWaiting(userId: string) {
+async function clearWhileWaiting(userId: string, snapshot?: StoredSnapshot) {
   const { ask, entered, release } = waitingQuestion(userId);
+  if (snapshot) store.repo.findSnapshot.mockResolvedValueOnce(snapshot);
   const retry = () => ask("same");
   const pending = retry();
   await entered;
@@ -582,6 +583,48 @@ test("purging pending saves removes the cleared answer from retries", async () =
   const first = await pending;
   purgePendingSaves("purged");
   expect((await retry()).id).not.toBe(first.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { event: "report", replay: false },
+  { event: "episode", replay: false },
+  { event: "profile", replay: false },
+  { event: "chat", replay: false },
+  { event: "other report", replay: true },
+  { event: "other chat", replay: true },
+])("deleting $event affects only related replays", async ({ event, replay }) => {
+  const userId = `cleared-${event}`;
+  const snapshot = storedSnapshot();
+  snapshot.episodes.push({
+    id: ids.episode,
+    startedOn: "2026-06-01",
+    endedOn: null,
+    hasSummary: false,
+  });
+  const { pending, retry } = await clearWhileWaiting(userId, snapshot);
+  const first = await pending;
+  if (event === "report") purgePendingSaves(ids.report, "reports:profile");
+  if (event === "episode") purgePendingSaves(ids.episode);
+  if (event === "profile") purgePendingSaves("profile");
+  if (event === "chat") await clearQuestions(userId, "profile");
+  if (event === "other report") purgePendingSaves("other-report", "reports:other");
+  if (event === "other chat") await clearQuestions(userId, "other");
+
+  expect((await retry()).id === first.id).toBe(replay);
+  expect(store.create).toHaveBeenCalledTimes(replay ? 1 : 2);
+});
+
+test("a report deleted while a cleared answer is waiting prevents its replay", async () => {
+  const userId = "waiting-delete";
+  const { ask, entered, release } = waitingQuestion(userId);
+  const pending = ask("same");
+  await entered;
+  purgePendingSaves(ids.report, "reports:profile");
+  await clearQuestions(userId, "profile");
+  release();
+  const first = await pending;
+  expect((await ask("same")).id).not.toBe(first.id);
   expect(store.create).toHaveBeenCalledTimes(2);
 });
 
