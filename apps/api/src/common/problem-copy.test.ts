@@ -11,6 +11,14 @@ test("AppError rejects messages without a translation at compile time", () => {
   expect(problemText(error.message, "hi")).toBe(error.message);
 });
 
+test("the Hindi trim failure explains the deletion and asks for another upload", () => {
+  const message =
+    "We could not remove the ID page, so we deleted your file. Upload the report again.";
+  expect(problemText(message, "hi")).toBe(
+    "हम पहचान पत्र वाला पन्ना नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  );
+});
+
 test("the expired upload message tells Hindi readers to upload the report again", () => {
   const message = "This upload is too old. Upload the report again.";
   expect(problemText(message, "hi")).toContain("रिपोर्ट फिर से अपलोड करें");
@@ -30,7 +38,9 @@ test("the Hindi report cost limit tells readers to try again tomorrow", () => {
 
 test("the Hindi read failure asks for clearer photos or a smaller PDF", () => {
   const message = "We could not read this report. Upload clearer photos or a smaller PDF.";
-  expect(problemText(message, "hi")).toBe("हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।");
+  expect(problemText(message, "hi")).toBe(
+    "हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।",
+  );
 });
 
 function missingTranslations(source: string) {

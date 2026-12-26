@@ -15,6 +15,7 @@ vi.mock("./process-report.job.js", () => ({
 }));
 vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
 vi.mock("../modules/retention/retention.repo.js", () => ({
+  dropExpiredOriginals: vi.fn(),
   deleteFinishedJobs: vi.fn(),
   blankJobErrors: vi.fn(),
   deleteClearedQuestions: vi.fn(),

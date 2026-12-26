@@ -21,6 +21,7 @@ import {
   ReadStoppedError,
   ToolRefusalError,
 } from "../../common/errors.js";
+import { trimFailureMessage } from "../../common/problem-copy.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
@@ -141,6 +142,9 @@ const studyClasses = new Set<PageClass>([
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
 async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
+  if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
+    throw new AppError(422, trimFailureMessage);
+  }
   const known = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
   for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
@@ -251,6 +255,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             continue;
           }
           if (kept.length < fresh.length) {
+            await assertJobClaim("write");
+            await queueStorageDeletion(file.storagePath, { untrimmed: true });
             const trimmed = await keepPdfPages(item.raw!, kept);
             releaseFileBytes(item.raw!);
             item.raw = undefined;
@@ -1050,7 +1056,10 @@ export async function failReport(
     [reportId],
     undefined,
     claim,
+    undefined,
+    trimFailureMessage,
   );
+  if (result === "dropped") await drainStorageDeletions();
   if (result === "missing") await refundReport(reportId, claim);
 }
 

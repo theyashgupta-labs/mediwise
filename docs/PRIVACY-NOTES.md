@@ -108,6 +108,7 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 - Deleting or skipping a file queues its storage path in the same transaction. After commit, the API or worker attempts removal. If removal fails, it retries once after one second.
 - Opening a report directly or through a share link triggers a background retry for that report's queued paths only. The worker checks the full queue at startup and hourly. Each pass skips live files and reserved uploads.
 - Trimming identity pages stores the PDF at a new path and queues the old path for deletion. The queue reserves the new path during upload and removes the file if the swap does not happen.
+- Before we remove an ID page, we mark the original PDF. If the last attempt fails, we delete the untrimmed original and ask you to upload the report again. The hourly sweep deletes any original that stays untrimmed for an hour, even if the job pauses. Retries do not restart that hour.
 - Signed uploads can recreate an object for two hours. The queue keeps each path until a removal succeeds in a pass started more than 130 minutes after queueing. Storage failures leave the path queued.
 - The sweep logs counts of jobs, cleared job errors, questions, deletion records, drafts and failed reports. Storage failures log only the batch size.
 

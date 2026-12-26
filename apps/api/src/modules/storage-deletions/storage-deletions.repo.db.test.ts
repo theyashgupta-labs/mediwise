@@ -9,6 +9,22 @@ import {
   queueStorageDeletion,
 } from "./storage-deletions.repo.js";
 
+test("retrying a trim keeps the original one-hour deadline", async () => {
+  const path = `${randomUUID()}/report/0.pdf`;
+  const marker = () =>
+    db.select().from(storageDeletions).where(eq(storageDeletions.storagePath, path));
+  await queueStorageDeletion(path, { untrimmed: true });
+  const [first] = await marker();
+  expect(first!.verifyAfter.getTime() - first!.createdAt.getTime()).toBe(190 * 60_000);
+  const [aged] = await db
+    .update(storageDeletions)
+    .set({ verifyAfter: sql`${storageDeletions.verifyAfter} - interval '30 minutes'` })
+    .where(eq(storageDeletions.storagePath, path))
+    .returning();
+  await queueStorageDeletion(path, { untrimmed: true });
+  expect(await marker()).toEqual([aged]);
+});
+
 test("a reserved upload becomes removable after one hour", async () => {
   const owner = randomUUID();
   const path = `${owner}/report/${randomUUID()}.pdf`;

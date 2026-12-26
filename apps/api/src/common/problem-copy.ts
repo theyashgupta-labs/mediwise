@@ -3,11 +3,16 @@ import { wrongReportType } from "@mediwise/shared";
 
 const review = (text: string) => text;
 
+export const trimFailureMessage =
+  "We could not remove the ID page, so we deleted your file. Upload the report again.";
+
 const hindi = {
   "Not Found": review("नहीं मिला"),
   Unauthorized: review("साइन इन ज़रूरी है।"),
   "Sign in to continue.": review("आगे बढ़ने के लिए साइन इन करें।"),
-  "Your session is not valid. Sign in again.": review("आपका सत्र मान्य नहीं है। फिर से साइन इन करें।"),
+  "Your session is not valid. Sign in again.": review(
+    "आपका सत्र मान्य नहीं है। फिर से साइन इन करें।",
+  ),
   "Service Unavailable": review("सेवा उपलब्ध नहीं है।"),
   "We cannot check your session. Try again later.": review(
     "हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।",
@@ -40,6 +45,9 @@ const hindi = {
     "MediWise अभी रिपोर्ट नहीं पढ़ सकता। बाद में फिर कोशिश करें।",
   ),
   [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
+  [trimFailureMessage]: review(
+    "हम पहचान पत्र वाला पन्ना नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  ),
   "Some files did not finish uploading": review("कुछ फ़ाइलें पूरी तरह अपलोड नहीं हुईं।"),
   "This upload is too old. Upload the report again.": review(
     "यह अपलोड बहुत पुराना है। रिपोर्ट फिर से अपलोड करें।",
@@ -102,7 +110,9 @@ const hindi = {
   ),
   "Select a different report": review("कोई दूसरी रिपोर्ट चुनें।"),
   "Select a report of the same person": review("उसी व्यक्ति की कोई रिपोर्ट चुनें।"),
-  "Wait until we read both reports": review("जब तक हम दोनों रिपोर्ट पढ़ न लें, तब तक इंतज़ार करें।"),
+  "Wait until we read both reports": review(
+    "जब तक हम दोनों रिपोर्ट पढ़ न लें, तब तक इंतज़ार करें।",
+  ),
   "You have no report credits left.": review("आपके पास कोई रिपोर्ट क्रेडिट नहीं बचा।"),
   "You can add 5 reports in one day. Try again tomorrow.": review(
     "आप एक दिन में 5 रिपोर्ट जोड़ सकते हैं। कल फिर कोशिश करें।",
@@ -126,7 +136,9 @@ const hindi = {
   "This pack does not exist.": review("यह पैक मौजूद नहीं है।"),
   "Order not found": review("ऑर्डर नहीं मिला।"),
   "The webhook signature is not valid.": review("वेबहुक का हस्ताक्षर मान्य नहीं है।"),
-  "We could not save this question. Try again.": review("हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।"),
+  "We could not save this question. Try again.": review(
+    "हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।",
+  ),
   "We could not find this question": review("हमें यह सवाल नहीं मिला।"),
   "The assistant is not available now. Try again later.": review(
     "सहायक अभी उपलब्ध नहीं है। बाद में फिर कोशिश करें।",

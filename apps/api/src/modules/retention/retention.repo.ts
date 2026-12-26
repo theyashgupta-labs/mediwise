@@ -6,6 +6,7 @@ import {
   inArray,
   isNotNull,
   lt,
+  lte,
   not,
   notExists,
   or,
@@ -14,15 +15,42 @@ import {
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
+import { storageDeadline, untrimmedOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
   jobs,
   profiles,
+  reportFiles,
   reports,
   reportMarkers,
+  storageDeletions,
   studies,
 } from "../../db/schema.js";
+
+export async function dropExpiredOriginals() {
+  const expired = untrimmedOriginal(db, lte(storageDeletions.verifyAfter, storageDeadline));
+  const owners = await db
+    .selectDistinct({ owner: profiles.ownerUserId })
+    .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(expired);
+  for (const { owner } of owners) {
+    await db.transaction(async (tx) => {
+      await lockUserCredits(tx, owner);
+      const owned = tx
+        .select({ id: reports.id })
+        .from(reports)
+        .innerJoin(profiles, eq(profiles.id, reports.profileId))
+        .where(eq(profiles.ownerUserId, owner));
+      await tx
+        .update(reportFiles)
+        .set({ skipReason: "identity" })
+        .where(and(inArray(reportFiles.reportId, owned), expired));
+    });
+  }
+}
 
 /** Keep current-month jobs because their tokens still count toward the spend cap. */
 export async function deleteFinishedJobs(before: Date) {

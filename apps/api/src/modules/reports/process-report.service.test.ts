@@ -174,6 +174,7 @@ const files = vi.hoisted(() => ({
   saveError: new TypeError("Save failed"),
   known: false,
   reserved: new Set<string>(),
+  markOriginal: vi.fn(),
   queued: new Set<string>(),
   events: [] as string[],
   transfers: [] as string[],
@@ -283,7 +284,11 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string, { reserve = false } = {}) => {
+  queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
+    if (untrimmed) {
+      await files.markOriginal(path);
+      return;
+    }
     if (reserve) return files.reserved.add(path);
     files.reserved.delete(path);
     files.queued.add(path);
@@ -320,6 +325,7 @@ beforeEach(() => {
   files.known = false;
   files.events.length = 0;
   files.reserved.clear();
+  files.markOriginal.mockReset();
   files.queued.clear();
   files.remove.mockReset().mockImplementation(async () => {
     files.events.push("remove");
@@ -745,6 +751,28 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(files.read).toHaveBeenLastCalledWith(storagePath);
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
+});
+
+test("a failed marker write stops the attempt before upload", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Marker unavailable");
+  files.markOriginal.mockRejectedValueOnce(failure);
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect(files.upload).not.toHaveBeenCalled();
+  expect(files.remove).not.toHaveBeenCalled();
+  expect(files.saved).toEqual([]);
+});
+
+test("a deleted original stops the whole report before any download or Claude call", async () => {
+  await photos([1, 2]);
+  Object.assign(files.rows[1]!, { skipReason: "identity", pageClasses: null });
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+  });
+  expect(files.downloads).toBe(0);
+  expect(edge.create).not.toHaveBeenCalled();
 });
 
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {

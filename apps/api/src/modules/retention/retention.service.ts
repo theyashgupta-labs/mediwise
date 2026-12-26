@@ -16,6 +16,7 @@ export async function sweepIfDue() {
   const twoYearsAgo = new Date(now);
   twoYearsAgo.setUTCFullYear(twoYearsAgo.getUTCFullYear() - 2);
   try {
+    await repo.dropExpiredOriginals();
     const jobs = await repo.deleteFinishedJobs(daysAgo(30));
     const errors = await repo.blankJobErrors(daysAgo(7));
     const questions = await repo.deleteClearedQuestions(daysAgo(90));

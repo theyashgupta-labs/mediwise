@@ -6,6 +6,7 @@ import { afterAll, expect, inject, onTestFinished, test, vi } from "vitest";
 import { db } from "../../db/client.js";
 import {
   deletionLog,
+  jobs,
   profiles,
   reportFiles,
   reports,
@@ -13,13 +14,15 @@ import {
   userKeys,
 } from "../../db/schema.js";
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
+import * as pdfPages from "../../lib/pdf-pages.js";
 import { pdfPageTexts } from "../../lib/poppler.js";
 import * as storage from "../../lib/storage.js";
 import * as classification from "../classification/index.js";
 import { reportUsage } from "../extraction/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
-import { processReport } from "./process-report.service.js";
-import { swapReportFile } from "./reports.repo.js";
+import { failReport, processReport } from "./process-report.service.js";
+import { findReportById, listReportFiles, swapReportFile } from "./reports.repo.js";
+import { retryReport } from "./reports.service.js";
 
 vi.hoisted(() => {
   const local = inject("supabase");
@@ -95,7 +98,137 @@ async function film() {
   return { userId, reportId, image, markDeleted, read, paths };
 }
 
-test("trimming removes the original PDF and its signed URL stops working", async () => {
+const deletedMessage =
+  "We could not remove the ID page, so we deleted your file. Upload the report again.";
+
+test.each(["trim", "upload"])(
+  "the last failed %s removes the original PDF and explains why the report failed",
+  async (step) => {
+    const { userId, reportId } = await queuedReport("pdf");
+    const storagePath = `${userId}/${reportId}/0.pdf`;
+    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+    await storage.ensureReportsBucket();
+    await storage.upload(storagePath, pdf, "application/pdf");
+    onTestFinished(async () => {
+      await storage.remove([storagePath]);
+    });
+    await db.insert(reportFiles).values({
+      reportId,
+      storagePath,
+      mime: "application/pdf",
+      size: pdf.length,
+    });
+    const classify = vi
+      .spyOn(classification, "classifyPages")
+      .mockResolvedValue(["raw_image", "identity_document"]);
+    const failure = new Error(step);
+    const failedStep =
+      step === "trim"
+        ? vi.spyOn(pdfPages, "keepPdfPages").mockRejectedValue(failure)
+        : vi.spyOn(storage, "upload").mockRejectedValue(failure);
+    onTestFinished(() => {
+      classify.mockRestore();
+      failedStep.mockRestore();
+    });
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+      if (attempt < 3) expect(await storage.download(storagePath)).toEqual(pdf);
+    }
+    await failReport(reportId, failure);
+    await expect(storage.download(storagePath)).rejects.toBeDefined();
+    expect(await findReportById(userId, reportId)).toMatchObject({
+      status: "failed",
+      error: deletedMessage,
+    });
+    expect(await listReportFiles(reportId)).toMatchObject([
+      { skipReason: "identity", pageClasses: null },
+    ]);
+    await expect(retryReport(userId, reportId)).rejects.toMatchObject({
+      status: 409,
+      message: deletedMessage,
+    });
+    await expect(processReport(reportId, reportUsage())).rejects.toMatchObject({
+      status: 422,
+      message: deletedMessage,
+    });
+  },
+  30_000,
+);
+
+test("a PDF without ID pages keeps its original file after extraction fails", async () => {
+  const { userId, reportId } = await queuedReport("pdf");
+  const storagePath = `${userId}/${reportId}/0.pdf`;
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  await db.insert(reportFiles).values({
+    reportId,
+    storagePath,
+    size: pdf.length,
+    mime: "application/pdf",
+  });
+  const failure = new Error("Extraction interrupted");
+  const download = vi.spyOn(storage, "download").mockResolvedValue(pdf);
+  const classify = vi
+    .spyOn(classification, "classifyPages")
+    .mockResolvedValue(["lab_panel", "raw_image"]);
+  const extraction = await import("../extraction/index.js");
+  const extract = vi.spyOn(extraction, "extractReport").mockRejectedValue(failure);
+  onTestFinished(() => {
+    download.mockRestore();
+    classify.mockRestore();
+    extract.mockRestore();
+  });
+  await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+  await failReport(reportId, failure);
+  const markers = await db
+    .select()
+    .from(storageDeletions)
+    .where(eq(storageDeletions.storagePath, storagePath));
+  expect(markers).toHaveLength(0);
+  expect(await listReportFiles(reportId)).toMatchObject([{ storagePath, skipReason: null }]);
+  expect((await findReportById(userId, reportId))?.error).not.toBe(deletedMessage);
+});
+
+test("only a current claim can discard the original after a worker crash", async () => {
+  const { userId, reportId } = await queuedReport("pdf");
+  const storagePath = `${userId}/${reportId}/0.pdf`;
+  const file = { reportId, size: 1, mime: "application/pdf" };
+  const classified = `${userId}/${reportId}/1.pdf`;
+  await db.insert(reportFiles).values([
+    { ...file, storagePath },
+    { ...file, storagePath: classified, pageClasses: ["lab_panel"], pageIndex: 1 },
+    { ...file, storagePath: `${userId}/${reportId}/2.pdf`, pageIndex: 2 },
+  ]);
+  await queueStorageDeletion(storagePath, { untrimmed: true });
+  await queueStorageDeletion(classified);
+  const crash = new Error("Worker stopped");
+  const id = randomUUID();
+  await db.insert(jobs).values({
+    id,
+    userId,
+    kind: "process_report",
+    payload: { reportId },
+    status: "running",
+    attempts: 4,
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, id));
+  });
+  await failReport(reportId, crash, { id, attempts: 3 });
+  expect((await listReportFiles(reportId))[0]?.skipReason).toBeNull();
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
+  await failReport(reportId, crash, { id, attempts: 4 });
+  expect((await listReportFiles(reportId))[0]?.skipReason).toBeNull();
+  await db.update(reports).set({ status: "processing" }).where(eq(reports.id, reportId));
+  await failReport(reportId, crash, { id, attempts: 4 });
+  expect(await listReportFiles(reportId)).toMatchObject([
+    { skipReason: "identity" },
+    { skipReason: null },
+    { skipReason: null },
+  ]);
+  expect((await findReportById(userId, reportId))?.error).toBe(deletedMessage);
+});
+
+test("a successful retry removes the original PDF and invalidates its signed URL", async () => {
   const { userId, reportId } = await queuedReport("pdf");
   const dir = `${userId}/${reportId}`;
   const oldPath = `${dir}/0.pdf`;
@@ -130,7 +263,13 @@ test("trimming removes the original PDF and its signed URL stops working", async
     classify.mockRestore();
     extract.mockRestore();
   });
+  const failure = new Error("Trim interrupted");
+  const trim = vi.spyOn(pdfPages, "keepPdfPages").mockRejectedValueOnce(failure);
+  onTestFinished(() => trim.mockRestore());
+  await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+  expect(await storage.download(oldPath)).toEqual(pdf);
   expect(await processReport(reportId, reportUsage())).toBe(true);
+  expect((await findReportById(userId, reportId))?.status).toBe("done");
 
   const [file] = await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId));
   expect(file!.storagePath).not.toBe(oldPath);

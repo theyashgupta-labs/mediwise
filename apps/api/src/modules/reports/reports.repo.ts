@@ -12,6 +12,7 @@ import {
   ne,
   not,
   notInArray,
+  or,
   type SQL,
   sql,
 } from "drizzle-orm";
@@ -36,6 +37,7 @@ import {
   reportFileNames,
   retireJobs,
   unfinishedJobsOf,
+  untrimmedOriginal,
   visitDate,
 } from "../../db/fragments.js";
 import {
@@ -393,7 +395,10 @@ export async function updateReportFile(
   id: string,
   file: Pick<typeof reportFiles.$inferInsert, "sha256" | "pageClasses" | "skipReason">,
 ) {
-  const updated = await db.update(reportFiles).set(file).where(eq(reportFiles.id, id));
+  const updated = await db
+    .update(reportFiles)
+    .set(file)
+    .where(and(eq(reportFiles.id, id), isNull(reportFiles.skipReason)));
   return updated.count > 0;
 }
 
@@ -490,6 +495,7 @@ export async function updateReportStatus(
   checkJobs?: (state: Awaited<ReturnType<typeof readJobState>>) => void,
   claim?: JobClaim,
   jobId?: string,
+  trimFailure?: string,
 ) {
   const [owner] = await db
     .select({ userId: profiles.ownerUserId })
@@ -514,8 +520,26 @@ export async function updateReportStatus(
     if (!current) return "skipped" as const;
     checkJobs?.(await readJobState(tx, id));
     await refundHeldCredits(tx, owner.userId, refundIds);
-    await change.write(tx);
-    return "updated" as const;
+    if (!trimFailure) {
+      await change.write(tx);
+      return "updated" as const;
+    }
+    const reportFile = eq(reportFiles.reportId, id);
+    const original = untrimmedOriginal(tx);
+    const dropped = and(eq(reportFiles.skipReason, "identity"), isNull(reportFiles.pageClasses));
+    const affected = await tx
+      .select({ id: reportFiles.id })
+      .from(reportFiles)
+      .where(and(reportFile, or(original, dropped)))
+      .for("update");
+    if (!affected.length) {
+      await change.write(tx);
+      return "updated" as const;
+    }
+    const written = await change.write(tx, trimFailure);
+    if (!written) return "skipped" as const;
+    await tx.update(reportFiles).set({ skipReason: "identity" }).where(and(reportFile, original));
+    return "dropped" as const;
   });
   change.rethrowAfterCommit();
   return result;

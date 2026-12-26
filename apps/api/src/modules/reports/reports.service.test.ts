@@ -187,6 +187,39 @@ test.each(["user", "operator"] as const)("%s retries wake after commit", async (
   expect(commit).toHaveBeenCalledBefore(wake);
 });
 
+test.each(["user", "operator"] as const)("a deleted original blocks a %s retry", async (source) => {
+  edge.findReportById.mockResolvedValueOnce({ status: "failed" });
+  const file = {
+    storagePath: "owner/id/0.pdf",
+    mime: "application/pdf",
+    size: 1,
+    skipReason: "identity",
+    pageClasses: null,
+  };
+  edge.listReportFiles.mockResolvedValueOnce([file]);
+  await expect(retryReport("owner", "id", "en", source)).rejects.toMatchObject({
+    status: 409,
+    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+  });
+  expect(repo.requeueFailedReport).not.toHaveBeenCalled();
+  expect(storage.readFileHeader).not.toHaveBeenCalled();
+});
+
+test("an identity-only file with saved classes still permits a retry", async () => {
+  edge.findReportById
+    .mockResolvedValueOnce({ status: "failed" })
+    .mockResolvedValueOnce({ status: "queued" });
+  const file = {
+    storagePath: "owner/id/0.pdf",
+    mime: "application/pdf",
+    size: 1,
+    skipReason: "identity",
+    pageClasses: ["identity_document"],
+  };
+  edge.listReportFiles.mockResolvedValueOnce([file]);
+  expect((await retryReport("owner", "id")).status).toBe("queued");
+});
+
 test("a failed report is requeued with the owner's daily retry check", async () => {
   edge.findReportById
     .mockResolvedValueOnce({ status: "failed" })

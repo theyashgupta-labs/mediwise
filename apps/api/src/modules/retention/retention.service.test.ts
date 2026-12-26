@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 type Sweep = (before: Date) => Promise<number>;
 
 const repo = vi.hoisted(() => ({
+  dropExpiredOriginals: vi.fn(async () => {
+    pending.add("untrimmed");
+  }),
   deleteOldDrafts: vi.fn<Sweep>(async () => {
     pending.add("draft");
     return 1;
@@ -86,6 +89,7 @@ test("the hourly sweep expires hour-old drafts and empty thirty-day failures the
   await sweepIfDue();
   expect(cutoff(repo.deleteOldDrafts)).toBe("2028-08-31T23:00:00.000Z");
   expect(cutoff(repo.deleteEmptyFailures)).toBe("2028-08-02T00:00:00.000Z");
+  expect(repo.dropExpiredOriginals).toHaveBeenCalledTimes(1);
   expect(pending.size).toBe(0);
 });
 
