@@ -303,9 +303,32 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
   return null;
 }
 
+/**
+ * The database returns rows in no fixed order, and a changed facts hash buys the summary again.
+ *
+ * @remarks
+ * The last row wins, so prefer a row with a status.
+ */
+function byRow(a: { status: string | null }, b: { status: string | null }) {
+  if (a.status === null && b.status !== null) return -1;
+  if (a.status !== null && b.status === null) return 1;
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadEpisode>>) {
   for (let dropped = 0; dropped < visits.length; dropped++) {
-    const episode = dropped === 0 ? page : buildEpisode(visits.slice(dropped));
+    const episode = buildEpisode(
+      visits.slice(dropped).map((visit) => ({
+        ...visit,
+        markers: visit.markers.toSorted(byRow),
+        studies: visit.studies.map((study) => ({
+          ...study,
+          measurements: study.measurements.toSorted(byRow),
+        })),
+      })),
+    );
     const facts = episodeFacts(episode, visits.length);
     const keys = [
       ...episode.repeated.map(({ markerKey }) => markerKey),
@@ -393,18 +416,6 @@ async function loadEpisode(userId: string, id: string) {
   return episodeWithVisits(stored);
 }
 
-/**
- * The database returns markers and measurements in no fixed order.
- *
- * @remarks
- * The summary hash covers the result. A changed hash buys the summary again.
- */
-function byRow(a: object, b: object) {
-  const left = JSON.stringify(a);
-  const right = JSON.stringify(b);
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 async function episodeWithVisits(
   stored: NonNullable<Awaited<ReturnType<typeof repo.findOwnedEpisode>>>,
 ) {
@@ -412,14 +423,7 @@ async function episodeWithVisits(
   const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
-      if (!found) return [];
-      const { visit } = found;
-      const markers = visit.markers.toSorted(byRow);
-      const studies = visit.studies.map((study) => ({
-        ...study,
-        measurements: study.measurements.toSorted(byRow),
-      }));
-      return [{ ...visit, reportId, markers, studies }];
+      return found ? [{ ...found.visit, reportId }] : [];
     }),
   );
   const visits = foundVisits.flat();

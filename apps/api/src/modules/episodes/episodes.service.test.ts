@@ -126,12 +126,22 @@ test("Reversing duplicate markers and measurements reuses one paid summary.", as
   measurements.push(
     { key: "liver_length", value: 18, unit: "cm", status: "risk" },
     { key: "liver_length", value: 19, unit: "cm", status: "risk" },
+    { key: "spleen_length", value: 14, unit: "cm", status: "watch" },
+    { key: "spleen_length", value: 15, unit: "cm", status: null },
   );
-  await getEpisode("user", "episode");
+  const page = await getEpisode("user", "episode");
+  expect(page.repeated).toEqual(buildEpisode(visits).repeated);
+  expect(sentPrompt().facts).toContain("14 cm | watch");
   markers.reverse();
   measurements.reverse();
-  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  const cached = await getEpisode("user", "episode");
+  expect(cached.summary).toEqual([prose]);
+  expect(cached.repeated).toEqual(buildEpisode(visits).repeated);
   expect(create).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toContain("14 cm | watch");
 });
 
 test.each([5, 4])(
@@ -150,9 +160,7 @@ test.each([5, 4])(
     expect(facts).toContain("study_b | 2025-03-17");
     expect(JSON.stringify(tool)).not.toContain("study_c");
     expect(page.timeline).toHaveLength(count);
-    const byKey = (a: { markerKey: string }, b: { markerKey: string }) =>
-      a.markerKey.localeCompare(b.markerKey);
-    expect(page.repeated.toSorted(byKey)).toEqual(buildEpisode(visits).repeated.toSorted(byKey));
+    expect(page.repeated).toEqual(buildEpisode(visits).repeated);
     const notice =
       count === 5
         ? "The summary does not include the 2 oldest reports."
