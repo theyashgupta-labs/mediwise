@@ -249,8 +249,12 @@ function introHash(model: string, facts: string) {
 }
 
 export async function currentYearReviewIntroHash(userId: string, profileId: string) {
-  const { reports, series } = await listSeries(userId, profileId);
-  const review = buildYearReview(reports, series);
+  const loaded = await listSeries(userId, profileId).catch((error: unknown) => {
+    if (error instanceof AppError && error.status === 404) return null;
+    throw error;
+  });
+  if (!loaded) return null;
+  const review = buildYearReview(loaded.reports, loaded.series);
   return review ? introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review)) : null;
 }
 

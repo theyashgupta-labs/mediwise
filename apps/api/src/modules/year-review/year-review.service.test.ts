@@ -1,17 +1,30 @@
 import { expect, test, vi } from "vitest";
+import { AppError } from "../../common/errors.js";
 import { currentYearReviewIntroHash, getYearReview } from "./year-review.service.js";
 
-const { listDoneReports, findIntro } = vi.hoisted(() => ({
+const { findProfileById, listDoneReports, findIntro } = vi.hoisted(() => ({
+  findProfileById: vi.fn().mockResolvedValue({ id: "p" }),
   listDoneReports: vi.fn(),
   findIntro: vi.fn(),
 }));
 
-vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById: async () => ({ id: "p" }) }));
+vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
 vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
 vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows: async () => [] }));
 vi.mock("./year-review.repo.js", () => ({ findIntro }));
 
 const first = { id: "a", collectedAt: "2025-01-01", labNames: [], score: 80 };
+
+test("a profile deleted after the export snapshot has no intro hash", async () => {
+  findProfileById.mockResolvedValueOnce(undefined);
+  await expect(currentYearReviewIntroHash("owner", "p")).resolves.toBeNull();
+});
+
+test("the intro hash propagates other profile lookup errors", async () => {
+  const error = new AppError(503, "We could not find this profile");
+  findProfileById.mockRejectedValueOnce(error);
+  await expect(currentYearReviewIntroHash("owner", "p")).rejects.toBe(error);
+});
 
 test("one visit has no intro hash", async () => {
   listDoneReports.mockResolvedValue([first]);
