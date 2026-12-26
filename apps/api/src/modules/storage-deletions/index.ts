@@ -1,1 +1,5 @@
-export { drainStorageDeletions, queueStorageDeletion } from "./storage-deletions.service.js";
+export {
+  drainStorageDeletions,
+  hasQueuedDeletion,
+  queueStorageDeletion,
+} from "./storage-deletions.service.js";

@@ -10,6 +10,7 @@ const store = vi.hoisted(() => {
   type Report = {
     id: string;
     status: string;
+    canRetry: boolean;
     error: string | null;
     labName: string | null;
     collectedAt: string | null;
@@ -153,6 +154,7 @@ function done(id: string, date: string, score: number) {
   return {
     id,
     status: "done",
+    canRetry: true,
     error: null,
     labName: "Lab",
     collectedAt: date,

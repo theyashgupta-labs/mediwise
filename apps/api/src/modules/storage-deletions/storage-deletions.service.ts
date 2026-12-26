@@ -5,6 +5,10 @@ import * as repo from "./storage-deletions.repo.js";
 
 const drainingPrefixes = new Set<string>();
 
+export function hasQueuedDeletion(storagePath: string) {
+  return repo.hasQueuedDeletion(storagePath);
+}
+
 export function queueStorageDeletion(...args: Parameters<typeof repo.queueStorageDeletion>) {
   return repo.queueStorageDeletion(...args);
 }
