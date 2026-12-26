@@ -743,7 +743,7 @@ test("trimming a PDF view leaves its shared backing store intact", async () => {
   expect(shared.subarray(1)).toEqual(pdf);
 });
 
-test("a PDF with an identity page and a film saves the same film on both reads", async () => {
+test("a trimmed PDF keeps the same film on cached and operator re-reads", async () => {
   const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
   expect(await pdfPageTexts(pdf)).toEqual([expect.any(String), null]);
   files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
@@ -775,6 +775,25 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(files.read).toHaveBeenLastCalledWith(storagePath);
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
+
+  files.read.mockClear();
+  files.upload.mockClear();
+  files.remove.mockClear();
+  edge.create.mockClear().mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input: { pages: ["raw_image"] } }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+
+  await expect(processReport("r", reportUsage(), true, "operator")).resolves.toBe(true);
+  expect(files.read).toHaveBeenCalledExactlyOnceWith(storagePath);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.rows[0]).toMatchObject({ storagePath, pageClasses: input.pages });
+  expect(files.upload).not.toHaveBeenCalled();
+  expect(files.originals.has(storagePath)).toBe(false);
+  expect(files.queued.has(storagePath)).toBe(false);
+  expect(files.remove).not.toHaveBeenCalled();
+  expect(files.saveResult).toHaveBeenCalledTimes(3);
+  expect(files.saveResult.mock.calls[2]!.slice(0, 8)).toEqual(first);
 });
 
 test.each(["swap", "classification", "identity", "duplicate"])(
@@ -957,8 +976,41 @@ test("a retry that misses an ID page cannot save classes on the queued original"
   expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
 });
 
-test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
+test("a retry that flags a different ID page cannot extract the first ID page", async () => {
   await distinctPdfs(1);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubPdfClassification();
+  const failure = new Error("Upload interrupted");
+  files.upload.mockRejectedValueOnce(failure);
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect(files.originals.has("path-0")).toBe(true);
+
+  edge.create.mockResolvedValueOnce({
+    content: [
+      {
+        type: "tool_use",
+        name: "classify_pages",
+        input: { pages: ["identity_document", "lab_panel"] },
+      },
+    ],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(files.upload).toHaveBeenCalledTimes(1);
+  expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
+  expect(files.saveResult).not.toHaveBeenCalled();
+  const requests: ToolRequest[] = edge.create.mock.calls.map(([request]) => request);
+  expect(requests.map(({ tools }) => tools[0].name)).toEqual(["classify_pages", "classify_pages"]);
+});
+
+test.each(["upload", "swap"])("a failed %s blocks a second trim on retry", async (step) => {
+  await distinctPdfs(1);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
   stubPdfClassification();
   const failure = new Error("Interrupted trim");
   if (step === "upload") files.upload.mockRejectedValueOnce(failure);
@@ -966,17 +1018,21 @@ test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", a
 
   await expect(processReport("r", reportUsage())).rejects.toBe(failure);
 
-  expect(files.rows[0]!.storagePath).toBe("path-0");
+  expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
+  expect(files.originals.has("path-0")).toBe(true);
   const [abandoned] = files.upload.mock.calls[0]!;
   expect(files.reserved.size).toBe(0);
   expect(files.remove).toHaveBeenCalledWith([abandoned]);
 
   files.saveErrors.clear();
-  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
-  expect(files.read).toHaveBeenLastCalledWith("path-0");
-  expect(files.upload).toHaveBeenCalledTimes(2);
-  expect(files.rows[0]!.storagePath).not.toBe(abandoned);
-  expect(files.remove).toHaveBeenLastCalledWith([abandoned, "path-0"]);
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(files.upload).toHaveBeenCalledTimes(1);
+  expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
+  expect(files.remove).toHaveBeenCalledExactlyOnceWith([abandoned]);
+  expect(files.saveResult).not.toHaveBeenCalled();
 });
 
 test("account deletion during upload removes the trimmed PDF when the job disappears", async () => {
