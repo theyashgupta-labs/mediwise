@@ -1090,7 +1090,13 @@ test("the worker closes a finished report without replacing newer Hindi counts",
   const { id, reportId, usage } = await filmJob(3);
   await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
   const translate = { ...usage.narrative, outputTokens: 500 };
-  await reportsRepo.saveTranslation(reportId, { hi: { status: "done", text: {} } }, translate);
+  const stamp = await reportsRepo.translationStamp(reportId);
+  await reportsRepo.saveTranslation(
+    reportId,
+    { hi: { status: "done", text: {} } },
+    translate,
+    (current) => current !== stamp,
+  );
 
   await startWorker().stop();
 
@@ -1473,10 +1479,12 @@ test("a lost done reply counts the read once and keeps a newer Hindi translation
   const original = jobsRepo.updateJob;
   const update = vi.spyOn(jobsRepo, "updateJob").mockImplementationOnce(async (...args) => {
     await original(...args);
+    const stamp = await reportsRepo.translationStamp(film.reportId);
     await reportsRepo.saveTranslation(
       film.reportId,
       { hi: { status: "done", text: {} } },
       translate,
+      (current) => current !== stamp,
     );
     await recordUsage(film.userId, { ...reportUsage(), translate }, film.reportId);
     throw new Error("Reply lost");
