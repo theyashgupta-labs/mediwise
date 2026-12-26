@@ -23,14 +23,18 @@ import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
 import {
+  addUnrecordedCall,
   checkedLabName,
   extractReport,
+  isJobAtDailyCostLimit,
   mapMarkers,
   type ReportFileData,
   type ReportPage,
   readPages,
   type ReportUsage,
   type StepUsage,
+  stepUsage,
+  toolRequest,
   withJobRead,
 } from "../extraction/index.js";
 import { refundReport, skipReportJob } from "../credits/index.js";
@@ -42,7 +46,13 @@ import {
 } from "../findings/index.js";
 import { loadLaterVisits, proposeLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
-import { readStudies, type StudyDraft, type StudyPage, vitalValues } from "../studies/index.js";
+import {
+  readStudies,
+  type StudyDraft,
+  type StudyPage,
+  studyRequest,
+  vitalValues,
+} from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
@@ -99,6 +109,7 @@ async function readableFile(mime: string, data: Buffer): Promise<ReportFileData>
   }
 }
 
+type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
 
 const studyClasses = new Set<PageClass>([
@@ -120,7 +131,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
-  const studyFiles: { fileId: string; pages: StudyPage[] }[] = [];
+  const studyFiles: StudyFile[] = [];
   const films: string[] = [];
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
   type PreparedFile = {
@@ -519,18 +530,66 @@ function firstText(pages: ReportPage[]) {
   return pages.flatMap((page) => ("text" in page ? [page.text] : []))[0];
 }
 
-/** Reads the study pages of every file, one Claude call per file, and a file with a scanned page on the scan model. */
-async function readStudyFiles(files: { fileId: string; pages: StudyPage[] }[], usage: ReportUsage) {
+type StudyReads = Map<string, Awaited<ReturnType<typeof readStudies>>>;
+const jobStudies = new Map<string, StudyReads>();
+
+function scheduleStudyExpiry(jobId: string) {
+  setTimeout(() => jobStudies.delete(jobId), 3_600_000).unref();
+}
+
+/** Each model reads its first file alone to warm its prompt cache for later calls. */
+async function readStudyFiles(files: StudyFile[], usage: ReportUsage, jobId?: string) {
+  const completed: StudyReads = (jobId && jobStudies.get(jobId)) || new Map();
+  if (jobId && files.length && !jobStudies.has(jobId)) {
+    jobStudies.set(jobId, completed);
+    scheduleStudyExpiry(jobId);
+    if (jobStudies.size > 20) jobStudies.delete(jobStudies.keys().next().value!);
+  }
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
-  for (const file of files) {
+  const warm = new Set<StepUsage>();
+  const pending = files.filter(({ fileId }) => !completed.has(fileId));
+  const reads = pending.map((file) => {
     const scanned = file.pages.some(({ page }) => !("text" in page));
-    const read = await readStudies(file.pages, scanned ? usage.studyScans : usage.studies);
-    studies.push(...read.studies.map((study) => ({ ...study, reportFileId: file.fileId })));
+    return { ...file, step: scanned ? usage.studyScans : usage.studies };
+  });
+  const readFile = async ({ fileId, pages, step }: (typeof reads)[number]) => {
+    completed.set(fileId, await readStudies(pages, step));
+  };
+  for (let offset = 0; offset < reads.length;) {
+    const { step } = reads[offset]!;
+    let end = offset + 1;
+    if (warm.has(step)) {
+      while (end < reads.length && end - offset < 4 && warm.has(reads[end]!.step)) end++;
+    }
+    const batch = reads.slice(offset, end);
+    offset = end;
+    const planned = () =>
+      batch.flatMap(({ pages, step }) => {
+        const allowance = stepUsage(step.model);
+        addUnrecordedCall(allowance, toolRequest(...studyRequest(pages, step)));
+        return [allowance, allowance];
+      });
+    if (batch.length > 1 && (await isJobAtDailyCostLimit(planned))) {
+      for (const file of batch) await readFile(file);
+      continue;
+    }
+    const results = await Promise.allSettled(batch.map(readFile));
+    const failures = results.filter((result) => result.status === "rejected");
+    const failure =
+      failures.find(({ reason }) => reason instanceof ClaimLostError) ??
+      failures.find(({ reason }) => reason instanceof ReadStoppedError) ??
+      failures[0];
+    if (failure) throw failure.reason;
+    warm.add(step);
+  }
+  for (const { fileId, pages } of files) {
+    const read = completed.get(fileId)!;
+    studies.push(...read.studies.map((study) => ({ ...study, reportFileId: fileId })));
     labs.set(
-      file.fileId,
-      checkedLabName({ labName: read.labName }, firstText(file.pages.map(({ page }) => page))),
+      fileId,
+      checkedLabName({ labName: read.labName }, firstText(pages.map(({ page }) => page))),
     );
     ageYears ??= read.ageYears;
   }
@@ -622,7 +681,7 @@ async function readReportFiles(
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
   );
 
-  const { studies, ageYears, labs: studyLabs } = await readStudyFiles(studyFiles, usage);
+  const { studies, ageYears, labs: studyLabs } = await readStudyFiles(studyFiles, usage, jobId);
   const vitals = vitalValues(studies);
   const performedAt = studies.flatMap((study) => study.performedAt ?? []).sort()[0];
   step("studies", ` studies=${studies.length} vitals=${vitals.length}`);
@@ -787,6 +846,7 @@ async function readReportFiles(
     step("discarded");
     return false;
   }
+  if (jobId) jobStudies.delete(jobId);
   step("save", ` studies=${studyRows.length}`);
   return true;
 }
