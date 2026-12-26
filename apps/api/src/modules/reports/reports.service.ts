@@ -45,6 +45,7 @@ import {
   pendingRequest,
   purgePendingSaves,
   recordUsage,
+  retryAfterPause,
   runPaidCall,
   trackClaudeFailures,
 } from "../spend/index.js";
@@ -762,7 +763,7 @@ export async function translateReport(userId: string, id: string) {
         );
       let saved: boolean;
       try {
-        saved = await trackClaudeFailures(userId, write().catch(write));
+        saved = await trackClaudeFailures(userId, retryAfterPause(write));
       } catch (error) {
         pending.keep(draft, userId);
         throw error;

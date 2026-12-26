@@ -56,7 +56,7 @@ With two reports, you can see how each marker changes from one visit to the next
 
 ### Keep scans and repeat tests in one history
 
-MediWise copies the words from your ultrasound, X-ray and ECG reports. When a line names a mass, a nodule, a stone or a similar finding, MediWise shows that line first. It tells you to ask your doctor. MediWise links two reports when both have the same study within 90 days. When the later study has text and no alert line, the earlier line moves to Settled. MediWise also finds reports that may belong together. Put them in one episode to see them in date order.
+MediWise copies the words from your ultrasound, X-ray and ECG reports. When a line names a mass, a nodule, a stone or a similar finding, MediWise shows that line first. It tells you to ask your doctor. MediWise links two reports when both have the same study within 90 days. MediWise checks linked studies of the same type in scan date order. To move an alert to Settled, one study must cover all affected regions and sides and contain text without alerts. ECGs need no region or side. A confirmation takes priority that day. MediWise cannot confirm a finding from an earlier sentence that also says “normal” or “unremarkable”. Conflicting results can reopen a settled alert. MediWise also finds reports that may belong together. Put them in one episode to see them in date order.
 
 ### Read your report in your language
 

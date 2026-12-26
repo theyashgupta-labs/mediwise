@@ -53,7 +53,7 @@ import {
 } from "../findings/index.js";
 import { loadLaterVisits, proposeLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
-import { pendingSave } from "../spend/index.js";
+import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
   readStudies,
   type StudyDraft,
@@ -697,10 +697,9 @@ export function discardReportSave(jobId: string, reportId: string) {
 async function finishReport(reportId: string, result: PendingReport, pending?: PendingJob) {
   const { save } = result;
   try {
-    const saved = await save().catch((error: unknown) => {
+    const saved = await retryAfterPause(save, (error) => {
       if (error instanceof ClaimLostError) throw error;
       log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
-      return save();
     });
     pending?.drop();
     return saved;

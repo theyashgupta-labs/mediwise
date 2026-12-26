@@ -243,7 +243,7 @@ test("a still-settled alert stays out of the findings and questions", () => {
 });
 
 test.each([
-  { ...studyCase, first: flagged, last: clear, state: "settled" },
+  { ...studyCase, first: flagged, last: clear, state: "confirmed", reportId: "b" },
   { ...studyCase, first: clear, last: flagged, state: "confirmed" },
   {
     current: risk,
