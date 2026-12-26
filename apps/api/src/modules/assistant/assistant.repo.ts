@@ -269,6 +269,7 @@ export async function findQuestion(
 export async function insertQuestion(
   row: QuestionRow,
   canCharge?: (counts: QuestionCounts) => boolean,
+  isCleared = () => false,
 ) {
   const cipher = await cipherFor(row.userId);
   const sealed = {
@@ -281,11 +282,15 @@ export async function insertQuestion(
     const charged = canCharge ? canCharge(await findQuestionCounts(row.userId, tx)) : false;
     const [stored] = await tx
       .insert(assistantQuestions)
-      .values({ ...sealed, charged })
+      .values({ ...sealed, charged, ...(isCleared() ? clearedQuestion : {}) })
       .onConflictDoNothing({ target: assistantQuestions.id })
-      .returning(questionColumns);
+      .returning({
+        id: assistantQuestions.id,
+        createdAt: assistantQuestions.createdAt,
+        flaggedAt: assistantQuestions.flaggedAt,
+      });
     if (!stored) return { conflict: await findQuestion(row.userId, row.id, tx) };
-    return openQuestion(cipher)(stored);
+    return stored;
   });
 }
 
@@ -327,18 +332,21 @@ export async function listQuestions(ownerUserId: string, profileId: string, limi
   return rows.map(openQuestion(cipher));
 }
 
-/** Wipes the text of a profile's questions and keeps the rows, so the quota and the spend still count them. */
+/** The account lock lets us wipe text from inserts still committing and keep rows for quota and spend. */
 export async function clearQuestions(ownerUserId: string, profileId: string) {
-  await db
-    .update(assistantQuestions)
-    .set(clearedQuestion)
-    .where(
-      and(
-        eq(assistantQuestions.userId, ownerUserId),
-        eq(assistantQuestions.profileId, profileId),
-        isNull(assistantQuestions.clearedAt),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    await lockActiveAccount(tx, ownerUserId);
+    await tx
+      .update(assistantQuestions)
+      .set(clearedQuestion)
+      .where(
+        and(
+          eq(assistantQuestions.userId, ownerUserId),
+          eq(assistantQuestions.profileId, profileId),
+          isNull(assistantQuestions.clearedAt),
+        ),
+      );
+  });
 }
 
 export async function flagQuestion(ownerUserId: string, id: string) {
