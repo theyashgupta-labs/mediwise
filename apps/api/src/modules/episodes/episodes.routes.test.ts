@@ -416,9 +416,10 @@ describe("episode page", () => {
     ]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("Episode summary rejected twice", [
-      { message: "It suggests a test.", index: 0 },
-      { rule: "semicolon", message: "It has a semicolon.", index: 0 },
+      "test_advice",
+      "semicolon",
     ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/tsh|ldl_cholesterol/i);
   });
 
   test("the page shows the timeline, the repeated markers with a direction, and the summary", async () => {
