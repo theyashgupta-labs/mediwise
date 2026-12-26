@@ -279,6 +279,15 @@ describe("reopened findings", () => {
     studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
   };
 
+  test("a reopened change keeps the caution about different labs", () => {
+    const caution =
+      "Different labs measured these values, so the method may differ. Compare them with care.";
+    const body = `${repeat} ${caution}`;
+    expect(reopenedAlert({ ...stored, kind: "change", body }, current)?.body).toBe(
+      `${fallback} ${caution}`,
+    );
+  });
+
   test.each<[FindingKind, string, typeof confirmed | undefined, boolean]>([
     ["risk", stored.body, undefined, true],
     ["change", "A report settles this result.", confirmed, true],
@@ -294,11 +303,15 @@ describe("reopened findings", () => {
     ["change", "It was high on 10 Feb 2025 and 11 February 2025.", undefined, true],
     ["link", "The report of March 2025 agrees.", undefined, true],
     ["link", "It decreased 2099 units.", undefined, false],
-    ["link", "The later test agrees.", undefined, true],
-    ["study", "A later scan agrees.", undefined, true],
-    ["study", "The later study agrees.", undefined, true],
-    ["good_news", "The later report agrees.", undefined, true],
-    ["good_news", "It repeats it.", undefined, true],
+    ["risk", "The later test agrees.", undefined, true],
+    ["change", "It repeats it.", undefined, true],
+    ["study_alert", `A later scan agrees. ${note}`, undefined, true],
+    ["link", stored.body, undefined, true],
+    ["link", "The later test agrees.", undefined, false],
+    ["study", "A later scan agrees.", undefined, false],
+    ["study", "The later study agrees.", undefined, false],
+    ["good_news", "The later report agrees.", undefined, false],
+    ["good_news", "It repeats it.", undefined, false],
     ["good_news", "Both results are optimal.", undefined, false],
     ["study_alert", `${repeat} ${note}`, confirmed, false],
     ["study_alert", `${repeat} ${note}`, undefined, true],

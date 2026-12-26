@@ -296,7 +296,9 @@ export function reopenedAlert(
   const stale =
     /\bsettl/i.test(body) ||
     namesStaleDate(body, current.date, settlement?.date) ||
-    (!settlement && /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
+    (!settlement &&
+      (kind === "risk" || kind === "change" || kind === "study_alert") &&
+      /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
   if (kind === "study_alert") {
     const draft = alertFindings(current).find(
       ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
@@ -307,7 +309,8 @@ export function reopenedAlert(
     return stale ? { body: text } : undefined;
   }
   if (!stale) return undefined;
-  return { body: "This report has this result. Ask your doctor about this result." };
+  const fallback = "This report has this result. Ask your doctor about this result.";
+  return { body: body.endsWith(methodNote) ? `${fallback} ${methodNote}` : fallback };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */
