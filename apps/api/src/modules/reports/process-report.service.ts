@@ -354,9 +354,13 @@ async function narrate(
   output: EngineOutput,
   profile: EngineProfile,
   usage: StepUsage,
+  completed?: ReportReads,
 ) {
+  if (completed?.narrative !== undefined) return completed.narrative;
   try {
-    return await writeNarrative(output, profile, usage);
+    const narrative = await writeNarrative(output, profile, usage);
+    if (completed) completed.narrative = narrative;
+    return narrative;
   } catch (error) {
     if (error instanceof ClaimLostError) throw error;
     await assertJobClaim("write");
@@ -372,9 +376,15 @@ async function describeFindings(
   drafts: FindingDraft[],
   current: Visit,
   usage: FindingsUsage,
+  completed?: ReportReads,
 ) {
+  const visits = [current];
+  const input = completed && JSON.stringify([drafts, visits]);
+  if (completed?.findings && completed.findings.input === input) return completed.findings.value;
   try {
-    return await writeFindings(drafts, [current], usage);
+    const value = await writeFindings(drafts, visits, usage);
+    if (completed && input) completed.findings = { input, value };
+    return value;
   } catch (error) {
     if (error instanceof ClaimLostError) throw error;
     await assertJobClaim("write");
@@ -472,7 +482,9 @@ export async function readReport(
     throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
   }
 
-  const labMappings = await mapMarkers(extracted, usage.map);
+  const { completed } = facts;
+  const labMappings = completed?.mappings ?? (await mapMarkers(extracted, usage.map));
+  if (completed) completed.mappings = labMappings;
   const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
   step("map", ` mapped=${mappedCount}/${labMappings.length}`);
 
@@ -511,7 +523,9 @@ export async function readReport(
   const hasLab = extracted.length > 0;
   step("engine", ` patterns=${output.patterns.length}`);
 
-  const narrative = hasLab ? await narrate(reportId, output, profile, usage.narrative) : null;
+  const narrative = hasLab
+    ? await narrate(reportId, output, profile, usage.narrative, completed)
+    : null;
   step("narrative", ` status=${narrative ? "done" : "failed"}`);
 
   const results = new Map(output.markers.map((result) => [result.markerKey, result]));
@@ -607,7 +621,14 @@ function firstText(pages: ReportPage[]) {
 }
 
 type StudyReads = Map<string, Awaited<ReturnType<typeof readStudies>>>;
-type ReportReads = { studies: StudyReads; extraction?: ExtractedReport };
+type ReportReads = {
+  studies: StudyReads;
+  studyIds: string[];
+  extraction?: ExtractedReport;
+  mappings?: Awaited<ReturnType<typeof mapMarkers>>;
+  narrative?: Awaited<ReturnType<typeof writeNarrative>>;
+  findings?: { input: string; value: Awaited<ReturnType<typeof writeFindings>> };
+};
 
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
 async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed: StudyReads) {
@@ -717,7 +738,7 @@ function pendingReport(jobId: string, reportId: string) {
       },
       reportReads() {
         if (studies.value) return studies.value.reads;
-        const reads: ReportReads = { studies: new Map() };
+        const reads: ReportReads = { studies: new Map(), studyIds: [] };
         studies.keep({ reads, profile }, ownerUserId);
         return reads;
       },
@@ -861,7 +882,8 @@ async function readReportFiles(
     read?.profile ??
     engineProfile(report, collectedAt ?? new Date().toISOString().slice(0, 10), ageYears);
   const filmOf = attachFilms(studies, films);
-  const studyRows = studies.map((study) => {
+  const studyIds = completed?.studyIds ?? [];
+  const studyRows = studies.map((study, index) => {
     const statuses = profile
       ? assessMeasurements(
           study.measurements.map((measurement) => ({
@@ -875,7 +897,7 @@ async function readReportFiles(
       : [];
     return {
       study: {
-        id: randomUUID(),
+        id: (studyIds[index] ??= randomUUID()),
         reportId,
         kind: study.kind,
         bodyRegion: study.bodyRegion,
@@ -947,7 +969,7 @@ async function readReportFiles(
     doctorQuestions,
     headline,
   } = buildFindings(current, earlier, scored?.output.patterns ?? [], later, typicalGap);
-  const findings = await describeFindings(reportId, drafts, current, usage.findings);
+  const findings = await describeFindings(reportId, drafts, current, usage.findings, completed);
   step(
     "findings",
     ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
