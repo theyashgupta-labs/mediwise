@@ -27,8 +27,8 @@ export function findVisit(reportId: string) {
   return repo.findVisit(reportId);
 }
 
-export async function listFindings(reportId: string) {
-  const findings = await repo.listFindings(reportId);
+export async function listFindings(reportId: string, verifiedOwnerId?: string) {
+  const findings = await repo.listFindings(reportId, verifiedOwnerId);
   return findings.map(hedgeStoredFinding);
 }
 

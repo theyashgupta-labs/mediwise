@@ -61,10 +61,11 @@ const store = vi.hoisted(() => {
 
 vi.mock("../dashboard/dashboard.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
-vi.mock("../findings/findings.repo.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../findings/findings.repo.js")>()),
-  findVisit: async () => undefined,
+vi.mock("../links/links.repo.js", () => ({
+  listDatedReports: async () => [],
+  listProfileLinks: async () => [],
 }));
+vi.mock("../findings/findings.repo.js", () => ({ findVisits: async () => new Map() }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },

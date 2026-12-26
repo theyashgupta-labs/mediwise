@@ -15,11 +15,13 @@ import {
 } from "@mediwise/engine";
 import type { Narrative, ReportLinkKind } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
-import { findVisit, findVisits } from "../findings/index.js";
+import { dayMs } from "../../config/constants.js";
+import { findVisits } from "../findings/index.js";
 import { withHeadline } from "../narrative/index.js";
 import * as repo from "./links.repo.js";
 
 type Dated = { id: string; date: string; createdAt: Date };
+type Sequence = { current: Visit; later: LaterVisit[]; typicalGap: number | null };
 type StoredFinding = Pick<
   FindingDraft,
   "kind" | "severity" | "title" | "citedKeys" | "citedStudyIds"
@@ -54,19 +56,15 @@ export async function proposeLinks(
   await repo.insertDetectedLinks(userId, rows);
 }
 
-/**
- * Only linked later reports settle studies.
- *
- * @remarks
- * Marker repeats also use unlinked visits within 30 days and the profile's usual testing interval.
- */
+/** Unlinked visits within 30 days settle only marker repeats, by the rules of `repeatsMarker`. */
 export async function loadLaterVisits(
   profileId: string,
   reportId: string,
   date: string,
+  reportLinks = repo.listLinks(reportId),
 ): Promise<{ later: LaterVisit[]; typicalGap: number | null }> {
   const [links, soon, dates] = await Promise.all([
-    repo.listLinks(reportId),
+    reportLinks,
     repo.listReportsAfter(profileId, reportId, date, repeatMarkerDays),
     repo.listVisitDates(profileId),
   ]);
@@ -75,14 +73,77 @@ export async function loadLaterVisits(
   );
   const ids = [...new Set([...linked, ...soon.map(({ id }) => id)])];
   const visits = await findVisits(ids);
-  const later = ids.flatMap((id) => {
-    const found = visits.get(id);
-    return found ? [{ ...found.visit, reportId: id, linked: linked.has(id) }] : [];
-  });
   return {
-    later: later.toSorted((a, b) => a.date.localeCompare(b.date)),
+    later: orderedLaterVisits(ids, linked, visits),
     typicalGap: typicalGapDays([...dates, date]),
   };
+}
+
+function orderedLaterVisits(
+  ids: string[],
+  linked: Set<string>,
+  visits: Awaited<ReturnType<typeof findVisits>>,
+) {
+  const later = ids.flatMap((id) => {
+    const found = visits.get(id);
+    return found ? [{ ...found, reportId: id, linked: linked.has(id) }] : [];
+  });
+  return later
+    .toSorted(
+      (a, b) =>
+        a.visit.date.localeCompare(b.visit.date) ||
+        Number(b.linked) - Number(a.linked) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.reportId.localeCompare(b.reportId),
+    )
+    .map(({ visit, reportId, linked }) => ({ ...visit, reportId, linked }));
+}
+
+/** Overlapping follow-up windows share one visit batch, keeping linked reports first on ties. */
+export async function loadSequences(profileId: string, reportIds: string[]) {
+  const sequences = new Map<string, Sequence>();
+  if (!reportIds.length) return sequences;
+  const [reports, links] = await Promise.all([
+    repo.listDatedReports(profileId),
+    repo.listProfileLinks(profileId),
+  ]);
+  const dates = new Map(reports.map(({ id, date }) => [id, date]));
+  const typicalGap = typicalGapDays([...dates.values()]);
+  const byDay = new Map<number, string[]>();
+  for (const { id, date } of reports) {
+    const day = Date.parse(date);
+    const ids = byDay.get(day) ?? [];
+    ids.push(id);
+    byDay.set(day, ids);
+  }
+  const byEarlier = new Map<string, Set<string>>();
+  for (const { earlierReportId, laterReportId } of links) {
+    const linked = byEarlier.get(earlierReportId) ?? new Set<string>();
+    linked.add(laterReportId);
+    byEarlier.set(earlierReportId, linked);
+  }
+  const windows = reportIds.flatMap((reportId) => {
+    const date = dates.get(reportId);
+    if (!date) return [];
+    const linked = byEarlier.get(reportId) ?? new Set<string>();
+    const ids = new Set(linked);
+    const start = Date.parse(date);
+    for (let offset = 0; offset <= repeatMarkerDays; offset++) {
+      for (const id of byDay.get(start + offset * dayMs) ?? []) {
+        if (id !== reportId) ids.add(id);
+      }
+    }
+    return [{ reportId, linked, ids: [...ids] }];
+  });
+  const visitIds = new Set(windows.flatMap(({ reportId, ids }) => [reportId, ...ids]));
+  const visits = await findVisits([...visitIds]);
+  for (const { reportId, linked, ids } of windows) {
+    const current = visits.get(reportId)?.visit;
+    if (!current) continue;
+    const later = orderedLaterVisits(ids, linked, visits);
+    sequences.set(reportId, { current, later, typicalGap });
+  }
+  return sequences;
 }
 
 function step(reportId: string, date: string, labName: string | null, text: string) {
@@ -92,11 +153,7 @@ function step(reportId: string, date: string, labName: string | null, text: stri
 /** Recompute settlement on load so link edits immediately update findings, questions and headlines. */
 export function settleStored(
   reportId: string,
-  {
-    current,
-    later,
-    typicalGap,
-  }: { current: Visit; later: LaterVisit[]; typicalGap: number | null },
+  { current, later, typicalGap }: Sequence,
   stored: { findings: StoredFinding[]; doctorQuestions: string[]; narrative: Narrative | null },
 ) {
   const states = stored.findings.map((finding) => ({
@@ -146,15 +203,22 @@ export function settleStored(
   };
 }
 
-export async function loadSequence(reportId: string) {
-  const found = await findVisit(reportId);
-  if (!found) return undefined;
-  const { later, typicalGap } = await loadLaterVisits(found.profileId, reportId, found.visit.date);
-  return { current: found.visit, later, typicalGap };
+export async function loadReportLinks(
+  userId: string,
+  profileId: string,
+  reportId: string,
+  date: string,
+) {
+  const stored = repo.listLinks(reportId, userId);
+  const [links, visits] = await Promise.all([
+    listReportLinks(reportId, stored),
+    loadLaterVisits(profileId, reportId, date, stored),
+  ]);
+  return { links, ...visits };
 }
 
-export async function listReportLinks(reportId: string) {
-  const links = await repo.listLinks(reportId);
+export async function listReportLinks(reportId: string, stored = repo.listLinks(reportId)) {
+  const links = await stored;
   return links.map(({ id, kind, state, createdBy, earlierReportId, other }) => ({
     id,
     kind,
