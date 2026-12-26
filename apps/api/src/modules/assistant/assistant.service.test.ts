@@ -72,6 +72,7 @@ const store = vi.hoisted(() => {
       countQuestionsToday: vi.fn(),
       findQuestion: vi.fn(),
       findQuestionId: vi.fn(),
+      isProfileReport: vi.fn(),
       findSnapshot: vi.fn<() => Promise<StoredSnapshot>>(),
       listQuestions: vi.fn(),
       clearQuestions: vi.fn(),
@@ -647,6 +648,30 @@ test("a different question with the same id costs a question after clearing chat
   await clearQuestions("changed", "profile");
   await ask("same", "Which date is on my report?");
   expect(charges).toEqual([true, true]);
+});
+
+test("dropping the requested report costs a question after clearing chat", async () => {
+  const userId = "removed-focus";
+  const { charges } = paidQuestions(userId);
+  const body = { questionId: "same", question: "When was my report?" };
+  store.repo.isProfileReport.mockResolvedValueOnce(true);
+  await askQuestion(userId, "profile", { ...body, reportId: ids.report });
+  await clearQuestions(userId, "profile");
+  await askQuestion(userId, "profile", body);
+  expect(charges).toEqual([true, true]);
+});
+
+test("a retry stays paid when the first insert lost its requested report", async () => {
+  const userId = "lost-focus";
+  const { charges } = paidQuestions(userId);
+  const body = { questionId: "same", question: "When was my report?", reportId: ids.report };
+  store.repo.isProfileReport.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+  store.repo.insertQuestion.mockRejectedValueOnce({ cause: { code: "23503" } });
+  const first = await askQuestion(userId, "profile", body);
+  expect(first.focusReportId).toBeNull();
+  await clearQuestions(userId, "profile");
+  await askQuestion(userId, "profile", body);
+  expect(charges).toEqual([true, false]);
 });
 
 test.each(["fallback", "lost quota"])("a retry costs a question after %s", async (reason) => {

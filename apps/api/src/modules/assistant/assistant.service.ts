@@ -400,6 +400,7 @@ type QuestionTicket = {
   userId: string;
   profileId: string;
   questionId?: string;
+  requestedReportId?: string;
   cleared: boolean;
   saved?: StoredQuestion;
   pendingSave: ReturnType<typeof pendingRequest>;
@@ -419,8 +420,8 @@ function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, questi
  * The charge stays in memory for up to one hour on one API process.
  */
 function paidQuestion(ticket: QuestionTicket, question: string) {
-  const { userId, profileId, questionId, pendingSave } = ticket;
-  return pendingSave<boolean>("paid", userId, profileId, questionId, question);
+  const { userId, profileId, questionId, requestedReportId, pendingSave } = ticket;
+  return pendingSave<boolean>("paid", userId, profileId, questionId, question, requestedReportId);
 }
 
 function keepClearedAnswer(ticket: QuestionTicket) {
@@ -438,6 +439,7 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
     userId,
     profileId,
     questionId: body.questionId,
+    requestedReportId: body.reportId,
     cleared: false,
     pendingSave: pendingRequest(),
     dependencies: [profileId, `reports:${profileId}`],
