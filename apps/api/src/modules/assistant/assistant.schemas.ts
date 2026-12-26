@@ -15,7 +15,7 @@ export const askQuestionSchema = z.object({
           "Remove the hidden characters from the question",
         ),
     ),
-  questionId: z.uuid().optional(),
+  questionId: z.uuid().toLowerCase().optional(),
   reportId: z.uuid().optional(),
 });
 export type AskQuestionInput = z.infer<typeof askQuestionSchema>;

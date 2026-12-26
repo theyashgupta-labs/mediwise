@@ -253,7 +253,9 @@ async function store(
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
-      await repo.insertClearedQuestion(row).catch(() => log.error("assistant usage insert failed"));
+      await repo
+        .insertClearedQuestion(row.usage ? { ...row, id: randomUUID() } : row)
+        .catch(() => log.error("assistant usage insert failed"));
       if (deleted) throw error;
       throw new AppError(404, "We could not find this profile");
     }

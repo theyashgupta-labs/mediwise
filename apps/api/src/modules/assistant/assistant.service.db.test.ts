@@ -619,6 +619,43 @@ test("a parallel burst of 8 questions makes at most 6 Claude calls", async () =>
   expect(edge.create).toHaveBeenCalledTimes(6);
 });
 
+test("deleting an account during two paid calls with one question id preserves both usages", async () => {
+  const { owner, profile } = await newAsker(1);
+  const questionId = randomUUID();
+  let release!: () => void;
+  const bothCalled = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const deleted = bothCalled.then(() =>
+    db.insert(schema.deletionLog).values({
+      userIdHash: sql`encode(sha256(convert_to(${owner}, 'UTF8')), 'hex')`,
+      scope: "account",
+      counts: { profiles: 1, reports: 1, files: 1 },
+    }),
+  );
+  edge.create.mockImplementation(async () => {
+    if (edge.create.mock.calls.length === 2) release();
+    await deleted;
+    return answer(good);
+  });
+  const results = await Promise.allSettled([
+    askQuestion(owner, profile, { questionId, question: "What was my HbA1c?" }),
+    askQuestion(owner, profile, { questionId, question: "When was my HbA1c measured?" }),
+  ]);
+  for (const result of results) {
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
+  }
+  const rows = await db
+    .select()
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.userId, owner));
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row).toMatchObject({ question: null, answer: null, charged: false });
+    expect(row.usage).toMatchObject({ inputTokens: 1, outputTokens: 1 });
+  }
+});
+
 test("a profile deleted while Claude answers keeps the question's usage in a row without text", async () => {
   const { owner, profile } = await newAsker(1);
   edge.create.mockImplementation(async () => {

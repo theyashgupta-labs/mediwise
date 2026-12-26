@@ -3,6 +3,7 @@ import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api
 import type { Question } from "../types";
 
 const pendingIds = new Map<string, string>();
+const inFlight = new Set<string>();
 const questionsKey = (profileId: string) => ["assistant", profileId] as const;
 
 export function useQuestions(profileId: string | undefined, enabled: boolean) {
@@ -27,9 +28,14 @@ export function useAskQuestion(profileId: string) {
       const key = `${profileId}:${JSON.stringify([body.question, body.reportId])}`;
       const questionId = pendingIds.get(key) ?? crypto.randomUUID();
       pendingIds.set(key, questionId);
-      const item = await askQuestion(profileId, { ...body, questionId });
-      if (pendingIds.get(key) === questionId) pendingIds.delete(key);
-      return item;
+      inFlight.add(key);
+      try {
+        const item = await askQuestion(profileId, { ...body, questionId });
+        if (pendingIds.get(key) === questionId) pendingIds.delete(key);
+        return item;
+      } finally {
+        inFlight.delete(key);
+      }
     },
     onSuccess: (item) =>
       queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) =>
@@ -56,7 +62,7 @@ export function useClearQuestions(profileId: string) {
     mutationFn: () => clearQuestions(profileId),
     onSuccess: () => {
       for (const key of pendingIds.keys()) {
-        if (key.startsWith(`${profileId}:`)) pendingIds.delete(key);
+        if (key.startsWith(`${profileId}:`) && !inFlight.has(key)) pendingIds.delete(key);
       }
       queryClient.setQueryData<Question[]>(questionsKey(profileId), []);
     },

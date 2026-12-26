@@ -291,6 +291,22 @@ describe("assistant routes", () => {
     expect(store.create).not.toHaveBeenCalled();
   });
 
+  test("parallel posts with mixed-case profile and question ids share one Claude call", async () => {
+    const questionId = "abcdef01-0000-4000-8000-000000000001";
+    const question = "What was my HbA1c?";
+    store.owners[ids.profile.toUpperCase()] = "alice";
+    store.create.mockResolvedValue(toolUse(good));
+    const responses = await Promise.all([
+      ask({ question, questionId: questionId.toUpperCase() }),
+      ask({ question, questionId }, ids.profile.toUpperCase()),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ id: questionId });
+    }
+    expect(store.create).toHaveBeenCalledTimes(1);
+  });
+
   test("an emergency question returns the fixed copy and makes no Claude call", async () => {
     const response = await ask({ question: "I have chest pain. Is my ECG okay?" });
     expect(response.status).toBe(201);
