@@ -25,7 +25,7 @@ import type {
 } from "./types.js";
 
 const maxFindings = 12;
-const maxDoctorQuestions = 6;
+export const maxDoctorQuestions = 6;
 const minGoodNews = 3;
 const catalog = new Map(
   [...markers, ...derived].map((entry, order) => [entry.key, { entry, order }]),
@@ -244,7 +244,7 @@ function studyFindings(current: Visit): Draft[] {
  * The engine note and the fallback body point to the doctor on every read, so the alert holds even when Claude fails.
  * An examination form is left out, because its verdict is the doctor's own.
  */
-function alertFindings(current: Visit): Draft[] {
+function alertFindings(current: Visit) {
   return current.studies.flatMap((study) => {
     const line =
       study.kind === "examination" ? undefined : alertLine([study.result, study.impression]);
@@ -267,6 +267,24 @@ function alertFindings(current: Visit): Draft[] {
       },
     ];
   });
+}
+
+/**
+ * Gives the engine text for a stored study alert that was saved as settled, else undefined.
+ *
+ * @remarks
+ * Only an alert saved while open ends with the engine note, so no wording match is needed.
+ */
+export function reopenedAlert(
+  finding: Pick<FindingDraft, "kind" | "citedStudyIds"> & { body: string },
+  current: Visit,
+) {
+  if (finding.kind !== "study_alert") return undefined;
+  const draft = alertFindings(current).find(
+    ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
+  );
+  if (!draft || finding.body.endsWith(draft.note)) return undefined;
+  return { body: `${draft.fallback} ${draft.note}`, askDoctor: draft.askDoctor };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */

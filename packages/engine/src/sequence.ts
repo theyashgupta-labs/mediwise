@@ -182,7 +182,7 @@ function settleAlert(
     const match =
       visit.studies.find((other) => sameStudy(study, other)) ??
       (kind.length === 1 ? kind[0] : undefined);
-    if (!match) continue;
+    if (!match || sentencesOf([match.impression, match.result]).length === 0) continue;
     const found = alertKeys([match.result, match.impression]);
     const repeats = [...keys].some((key) => found.has(key));
     if (!repeats && found.size > 0) continue;
@@ -250,9 +250,9 @@ function settleMarker(
  * Tells whether a later report settles or confirms one finding of this visit, or undefined when none speaks to it.
  *
  * @remarks
- * A study alert needs a linked later study of the same modality and region: no alert line there settles it, the same alert rule confirms it,
- * and a different alert leaves it open. A risk or change finding of one marker takes the status of the latest repeat of
- * that marker by `repeatsMarker`, linked or not. `later` must be in date order.
+ * A study alert needs a linked later study of the same modality and region: text with no alert line settles it, the same
+ * alert rule confirms it, and a different alert or no text leaves it open. A risk or change finding of one marker takes the
+ * status of the latest repeat of that marker by `repeatsMarker`, linked or not. `later` must be in date order.
  */
 export function settleFinding(
   finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds">,

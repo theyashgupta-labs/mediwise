@@ -4,7 +4,9 @@ import {
   daysBetween,
   type FindingDraft,
   type LaterVisit,
+  maxDoctorQuestions,
   openQuestions,
+  reopenedAlert,
   repeatMarkerDays,
   repeatGap,
   repeatStudyDays,
@@ -178,27 +180,35 @@ export function settleStored(
     current,
     states.map(({ finding, settlement }) => ({ ...finding, settlement })),
   );
+  const open = states
+    .filter(({ settlement }) => settlement?.state !== "settled")
+    .map(({ finding, settlement }) => ({
+      finding,
+      settlement,
+      reopened: reopenedAlert(finding, current),
+    }));
+  const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
+  const questions = openQuestions(
+    stored.doctorQuestions,
+    settled.map(({ settlement }) => settlement),
+  );
   return {
-    findings: states.flatMap(({ finding, settlement }) =>
-      settlement?.state === "settled"
-        ? []
-        : [
-            {
-              ...finding,
-              severity: settlement?.severity ?? finding.severity,
-              sequence: settlement ? sequence(settlement) : null,
-            },
-          ],
-    ),
+    findings: open
+      .toSorted((a, b) => Number(!a.reopened) - Number(!b.reopened))
+      .map(({ finding, settlement, reopened }) => ({
+        ...finding,
+        body: reopened?.body ?? finding.body,
+        severity: settlement?.severity ?? finding.severity,
+        sequence: settlement ? sequence(settlement) : null,
+      })),
     settled: settled.map(({ finding, settlement }) => ({
       kind: finding.kind,
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: openQuestions(
-      stored.doctorQuestions,
-      settled.map(({ settlement }) => settlement),
-    ),
+    doctorQuestions: restored.length
+      ? [...new Set([...restored, ...questions])].slice(0, maxDoctorQuestions)
+      : questions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }
