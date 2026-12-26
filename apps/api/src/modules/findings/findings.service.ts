@@ -44,7 +44,12 @@ const catalogNames = [...markers, ...derived, ...studyMarkers].flatMap((entry) =
     .map((name) => ({ key: entry.key, name: name.toLowerCase() })),
 );
 
-const derivedNames = catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key));
+const derivedNames = [
+  ...catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key)),
+  ...derived
+    .filter(({ formula }) => formula.kind === "ratio")
+    .flatMap(({ key, aliases }) => aliases.map((name) => ({ key, name: name.toLowerCase() }))),
+];
 const longestFirst = catalogNames.toSorted((a, b) => b.name.length - a.name.length);
 
 function namedIn(text: string, name: string) {

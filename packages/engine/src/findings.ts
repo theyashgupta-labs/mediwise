@@ -280,9 +280,13 @@ function alertFindings(current: Visit) {
 }
 
 function namedDates(body: string) {
-  const printed: string[] = [];
-  const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
-  for (const [, day, name, year] of body.matchAll(dates)) {
+  const iso = /\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g;
+  const printed: string[] = body.match(iso) ?? [];
+  const dates =
+    /\b(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,|(?:(\d{1,2})(?:st|nd|rd|th)?\s+)?([a-z]{3,9})[.,]?)\s+(\d{4})\b/gi;
+  for (const [, firstMonth, after, before, lastMonth, year] of body.matchAll(dates)) {
+    const name = firstMonth ?? lastMonth;
+    const day = before ?? after;
     const names = name?.length === 3 ? months : monthNames;
     const month = names.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
     if (!month) continue;

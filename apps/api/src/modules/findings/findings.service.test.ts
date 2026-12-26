@@ -6,6 +6,7 @@ import {
   findingExamples,
   type FindingsUsage,
   listFindings,
+  statesSettledAsCurrent,
   validateFindingBody,
   writeFindings,
 } from "./findings.service.js";
@@ -257,6 +258,23 @@ describe("validateFindingBody", () => {
     expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
     expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
     expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
+  test.each([
+    ["tc_hdl_ratio", "TC HDL ratio"],
+    ["tc_hdl_ratio", "Chol HDL ratio"],
+    ["tg_hdl_ratio", "TG HDL"],
+    ["ldl_hdl_ratio", "LDL HDL ratio"],
+    ["ast_alt_ratio", "De Ritis ratio"],
+  ])("a settled %s is also checked as %s", (markerKey, name) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(`${name} is high.`, settled)).toBe(true);
+    expect(statesSettledAsCurrent(`The report settles ${name}.`, settled)).toBe(false);
+  });
+
+  test("a list of markers does not state a settled LDL to HDL ratio", () => {
+    const settled = [{ markerKey: "ldl_hdl_ratio", subject: "LDL to HDL ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("LDL, HDL and triglycerides", settled)).toBe(false);
   });
 
   test.each([
