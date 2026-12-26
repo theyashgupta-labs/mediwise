@@ -14,6 +14,7 @@ import {
   deleteReport,
   getMarkerDetail,
   getReportDetail,
+  listReportSiblings,
   translateReport,
 } from "./reports.service.js";
 
@@ -34,6 +35,35 @@ beforeAll(async () => {
 
 beforeEach(() => {
   create.mockReset();
+});
+
+test("the picker gets the newest 100 non-draft reports in descending creation order", async () => {
+  const ownerUserId = randomUUID();
+  const profileId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId,
+    name: (await cipherFor(ownerUserId)).encrypt("Sam"),
+    relation: "self",
+    ancestry: "unknown",
+  });
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    id: randomUUID(),
+    profileId,
+    sourceKind: "pdf" as const,
+    status: "done" as const,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, index)),
+  }));
+  await db
+    .insert(reports)
+    .values([
+      ...rows,
+      { profileId, sourceKind: "pdf", status: "draft", createdAt: new Date("2026-02-01") },
+    ]);
+
+  const { items } = await listReportSiblings(ownerUserId, profileId);
+  const expected = rows.slice(1).reverse();
+  expect(items.map((item) => item.id)).toEqual(expected.map((row) => row.id));
 });
 
 test("audit row 16: on a date with two reports, the marker page history keeps the point of the open report", async () => {

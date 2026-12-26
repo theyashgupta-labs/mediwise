@@ -51,6 +51,7 @@ import * as repo from "./reports.repo.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
 const pageSize = 20;
+const siblingLimit = 100;
 const draftLifetimeMs = 60 * 60 * 1000;
 
 const extensions: Record<ReportMime, string> = {
@@ -116,6 +117,11 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   if (current.status !== "draft") return current;
   if (!complete && !expiredDraft) throw new AppError(409, "Some files did not finish uploading");
   throw new AppError(409, "This upload is too old. Upload the report again.");
+}
+
+export async function listReportSiblings(userId: string, profileId: string) {
+  const items = await repo.listReportSiblings(userId, profileId, siblingLimit);
+  return { items };
 }
 
 export async function listReports(

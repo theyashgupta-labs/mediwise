@@ -5,6 +5,8 @@ export const listReportsQuerySchema = z.object({
   cursor: z.iso.datetime().optional(),
 });
 
+export const siblingsQuerySchema = listReportsQuerySchema.pick({ profileId: true });
+
 export const markerParamsSchema = z.object({
   id: z.uuid(),
   markerKey: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),

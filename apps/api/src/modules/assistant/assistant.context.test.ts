@@ -263,6 +263,29 @@ describe("buildContext", () => {
     expect(settled).toHaveLength(1);
   });
 
+  test("the older unlinked repeat wins over a newer linked repeat on the same day", () => {
+    const data = snapshot();
+    const [unlinked, linked, earlier] = data.reports;
+    const date = "2025-02-17";
+    data.reports = [
+      earlier!,
+      { ...unlinked!, date, createdAt: new Date("2025-02-17T09:00:00Z") },
+      { ...linked!, date, createdAt: new Date("2025-02-17T10:00:00Z") },
+    ];
+    data.markers = [
+      marker(earlierId, "hba1c", 7.1, "risk"),
+      marker(yearlyId, "hba1c", 5.2, "optimal"),
+      marker(laterId, "hba1c", 6.1, "watch"),
+    ];
+    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk" }];
+    data.studies = [];
+    data.followUps = [];
+
+    expect(buildContext(data).settled).toMatchObject([
+      { reportId: yearlyId, later: "5.2 % with optimal status", state: "settled" },
+    ]);
+  });
+
   test("a profile with no read report says so", () => {
     const { text, refs } = buildContext({
       ...snapshot(),

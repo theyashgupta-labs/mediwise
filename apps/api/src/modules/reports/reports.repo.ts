@@ -631,6 +631,23 @@ export async function requeueFailedReport(
   });
 }
 
+export async function listReportSiblings(ownerUserId: string, profileId: string, limit: number) {
+  const query = db
+    .select({
+      id: reports.id,
+      title: reports.title,
+      status: reports.status,
+      collectedAt: reports.collectedAt,
+      createdAt: reports.createdAt,
+    })
+    .from(reports)
+    .where(and(ownedBy(ownerUserId), eq(reports.profileId, profileId), ne(reports.status, "draft")))
+    .orderBy(desc(reports.createdAt))
+    .limit(limit);
+  const [rows, cipher] = await Promise.all([query, cipherFor(ownerUserId)]);
+  return rows.map((row) => ({ ...row, title: cipher.decrypt(row.title) }));
+}
+
 /**
  * Preserve ISO microseconds in cursors because JS Date truncation can skip rows.
  *

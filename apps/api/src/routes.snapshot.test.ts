@@ -86,6 +86,8 @@ test("the app registers routes and middleware in the expected order", () => {
     DELETE /episodes/:id
     GET /reports
     GET /reports
+    GET /reports/siblings
+    GET /reports/siblings
     POST /reports
     POST /reports
     POST /reports/:id/uploaded

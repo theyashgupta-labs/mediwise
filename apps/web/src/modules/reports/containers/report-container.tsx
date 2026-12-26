@@ -24,7 +24,7 @@ import { formatReportDate } from "../config/report";
 import { useReportLinks } from "../hooks/use-report-links";
 import { useReportTranslation } from "../hooks/use-report-translation";
 import { useDeleteReport } from "../hooks/use-delete-report";
-import { useAllReports, useReport } from "../hooks/use-reports";
+import { useReport, useSiblings } from "../hooks/use-reports";
 import { useRetryReport } from "../hooks/use-retry-report";
 import { useUpdateReportNote } from "../hooks/use-update-report-note";
 import { useUpdateReportTitle } from "../hooks/use-update-report-title";
@@ -46,7 +46,7 @@ export function ReportContainer() {
   const saveNote = useUpdateReportNote();
   const saveTitle = useUpdateReportTitle();
   const links = useReportLinks();
-  const peers = useAllReports(report.data?.status === "done" ? report.data.profileId : undefined);
+  const peers = useSiblings(report.data?.status === "done" ? report.data.profileId : undefined);
   const assistantOn = useMe().data?.assistant.enabled ?? false;
   useEntityProfile(report.data?.profileId);
   const translation = useReportTranslation(reportId, report.data?.translation);
