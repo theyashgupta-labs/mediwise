@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { maxFileBytes } from "@mediwise/shared";
 import sharp from "sharp";
 import { AppError } from "../common/errors.js";
 import { pdfTrimFailureMessage } from "../common/problem-copy.js";
@@ -22,7 +23,8 @@ function rethrowSystemError(error: unknown) {
     throw error;
   }
   if ("stderr" in error && typeof error.stderr === "string") {
-    if (/out of disk space|writing to output stream/.test(error.stderr)) throw error;
+    if (/out of disk space|writing to output stream|Couldn't open image file/.test(error.stderr))
+      throw error;
   }
 }
 
@@ -128,15 +130,13 @@ async function vectorTrim(dir: string, input: string, indexes: number[]) {
 
 async function pageImage(input: string, index: number, out: string) {
   const page = String(index + 1);
+  const range = ["-f", page, "-l", page];
   const { stderr } = await runPdfTool("pdftoppm", [
     "-jpeg",
     "-cropbox",
     "-scale-to",
     "1568",
-    "-f",
-    page,
-    "-l",
-    page,
+    ...range,
     "-singlefile",
     input,
     out,
@@ -149,6 +149,21 @@ async function pageImage(input: string, index: number, out: string) {
   const complete = jpeg.readUInt16BE(jpeg.length - 2) === 0xffd9;
   if (format !== "jpeg" || !width || !height || channels !== 3 || !complete) {
     throw new Error("Invalid page image");
+  }
+  const stats = await sharp(jpeg).stats();
+  if (stats.channels.every(({ min }) => min >= 250)) {
+    await runPdfTool("pdfimages", ["-j", "-png", ...range, input, out]);
+    const dir = dirname(out);
+    const prefix = `${basename(out)}-`;
+    for (const file of await readdir(dir)) {
+      if (!file.startsWith(prefix)) continue;
+      try {
+        await sharp(join(dir, file)).stats();
+      } catch (error) {
+        rethrowSystemError(error);
+        throw new Error("Invalid page image", { cause: error });
+      }
+    }
   }
   return { jpeg, width, height };
 }
@@ -206,18 +221,20 @@ export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
   try {
     const input = join(dir, "in.pdf");
     await writeFile(input, data);
-    const result = await vectorTrim(dir, input, pageIndexes).catch((error: unknown) => {
+    let result = await vectorTrim(dir, input, pageIndexes).catch((error: unknown) => {
       rethrowSystemError(error);
       return error instanceof PdfWarning ? "warning" : "tool_error";
     });
-    if (Buffer.isBuffer(result)) return result;
-    log.warn(`PDF trim optimization failed reason=${result}`);
-    try {
-      return await rasterTrim(dir, input, pageIndexes);
-    } catch (error) {
-      rethrowSystemError(error);
-      throw new AppError(422, pdfTrimFailureMessage);
+    if (!Buffer.isBuffer(result)) {
+      log.warn(`PDF trim optimization failed reason=${result}`);
+      try {
+        result = await rasterTrim(dir, input, pageIndexes);
+      } catch (error) {
+        rethrowSystemError(error);
+      }
     }
+    if (Buffer.isBuffer(result) && result.length <= maxFileBytes) return result;
+    throw new AppError(422, pdfTrimFailureMessage);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
