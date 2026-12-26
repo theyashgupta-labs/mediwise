@@ -572,6 +572,35 @@ describe("assistant routes", () => {
     }
   });
 
+  test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
+    onTestFinished,
+  }) => {
+    store.create.mockResolvedValue(toolUse(good));
+    const insert = vi
+      .spyOn(store.repo, "insertQuestion")
+      .mockRejectedValueOnce(new Error("Insert failed"));
+    onTestFinished(() => {
+      insert.mockRestore();
+    });
+    const body = { question: "What was my HbA1c?", reportId: ids.report };
+
+    expect((await ask(body)).status).toBe(500);
+    expect(store.rows).toHaveLength(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const retry = await ask(body);
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(retry.status).toBe(201);
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({
+      answer: { sentences: [{ text: good.sentences[0]!.text }] },
+      usage: { inputTokens: 500, outputTokens: 100 },
+      charged: true,
+    });
+    expect(store.rows[0]?.costCents).toBeGreaterThan(0);
+  });
+
   test("a failed insert answers 500 and logs only the error code, never the question", async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args) => {

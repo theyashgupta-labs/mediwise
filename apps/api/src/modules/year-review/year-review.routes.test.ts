@@ -423,6 +423,27 @@ describe("intro", () => {
 });
 
 describe("cache", () => {
+  test("a retry saves the intro without calling Claude again after a failed save", async ({
+    onTestFinished,
+  }) => {
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Save failed"));
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: engineText } });
+    expect(store.intros.has(profileId)).toBe(false);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const retry = await writeIntro();
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    const sentences = goodIntro.map(({ text }) => text);
+    expect(retry).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(store.intros.get(profileId)?.sentences).toEqual(sentences);
+    expect(store.jobs).toMatchObject([{ outputTokens: 80 }]);
+  });
+
   test("a second write uses the cached intro and makes no Claude call", async () => {
     await writeIntro();
     const { body } = await writeIntro();

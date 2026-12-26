@@ -592,6 +592,32 @@ describe("episode page", () => {
     expect(responses.filter(({ body }) => body.summary[0] === fallback)).toHaveLength(2);
   });
 
+  test("a retry saves the summary without calling Claude again after a failed save", async ({
+    onTestFinished,
+  }) => {
+    const id = await createWorkup();
+    const save = vi
+      .spyOn(store.repo, "saveSummary")
+      .mockRejectedValueOnce(new Error("Save failed"));
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+
+    const first = await call("GET", `/episodes/${id}`);
+    expect(first.status).toBe(200);
+    expect(first.body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+    expect(store.episodes[0]!.summary).toBeNull();
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const retry = await call("GET", `/episodes/${id}`);
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    const sentences = goodSummary.map(({ text }) => text);
+    expect(retry).toMatchObject({ status: 200, body: { summary: sentences } });
+    expect(store.episodes[0]!.summary?.sentences).toEqual(sentences);
+    expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);
+  });
+
   test("a second open with the same facts uses the cached summary and makes no call", async () => {
     const id = await createWorkup();
     await call("GET", `/episodes/${id}`);
