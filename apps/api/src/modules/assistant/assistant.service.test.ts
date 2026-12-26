@@ -89,7 +89,7 @@ vi.mock("../spend/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../spend/index.js")>()),
   isOverBudget: store.isOverBudget,
   recordUsage: store.recordUsage,
-  stepCostCents: () => 0,
+  stepCostCents: () => 1,
 }));
 vi.mock("../credits/index.js", () => ({
   assertQuestionLeft: store.assertQuestionLeft,
@@ -511,7 +511,11 @@ test("two paid calls that reach one answer count twice and charge once", async (
   expect([...rows.keys()]).toEqual([replacement]);
   expect(await count()).toBe(2);
   expect(charges).toEqual([true, false]);
-  expect(store.recordUsage).toHaveBeenCalledTimes(0);
+  expect(store.recordUsage).toHaveBeenCalledTimes(1);
+  expect(store.repo.insertClearedQuestion.mock.calls[0]?.[0]).toMatchObject({
+    usage: null,
+    costCents: 0,
+  });
 });
 
 test("a failed cleared insert records spend once and still returns the winning answer", async () => {
@@ -526,4 +530,8 @@ test("a failed cleared insert records spend once and still returns the winning a
   expect(await count()).toBe(1);
   expect(store.repo.insertClearedQuestion).toHaveBeenCalledTimes(1);
   expect(store.recordUsage).toHaveBeenCalledTimes(1);
+  expect(store.repo.insertClearedQuestion.mock.calls[0]?.[0]).toMatchObject({
+    usage: null,
+    costCents: 0,
+  });
 });

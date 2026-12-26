@@ -260,11 +260,10 @@ async function store(
       return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
     }
     if (row.usage) {
-      try {
-        await repo.insertClearedQuestion({ ...row, id: randomUUID() });
-      } catch {
-        await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
-      }
+      await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+      await repo
+        .insertClearedQuestion({ ...row, id: randomUUID(), usage: null, costCents: 0 })
+        .catch(() => log.error("assistant usage insert failed"));
     }
     return existing;
   } catch (error) {
@@ -380,14 +379,6 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
   const key = JSON.stringify([userId, questionId]);
-  const reply = (row: StoredQuestion) => {
-    if (questionId && row.id !== questionId) {
-      replayIds.delete(key);
-      replayIds.set(key, row.id);
-      if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
-    }
-    return withChip(userId, row);
-  };
   const match = async (id: string) =>
     matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
   const lookup = async (start: string) => {
@@ -403,7 +394,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     }
   };
   let asked = questionId ? await lookup(questionId) : undefined;
-  if (asked?.replay) return reply(asked.replay);
+  if (asked?.replay) return withChip(userId, asked.replay);
   const focusFound = unwrap(report);
   const base = {
     userId,
@@ -425,7 +416,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       refusalKind: gated,
     });
     logQuestion(row.id, `gate:${gated}`, [], null, started);
-    return reply(row);
+    return withChip(userId, row);
   }
   await assertCanAsk(userId);
 
@@ -444,7 +435,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       refusalKind: "not_in_data",
     });
     logQuestion(row.id, "empty:not_in_data", [], null, started);
-    return reply(row);
+    return withChip(userId, row);
   }
   const done = new Set(snapshot.reports.map(({ id }) => id));
   const missing = new Set<string>();
@@ -488,7 +479,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const kept = pending.value;
   if (!kept && asked) {
     asked = await lookup(asked.id);
-    if (asked.replay) return reply(asked.replay);
+    if (asked.replay) return withChip(userId, asked.replay);
   }
   const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
@@ -528,6 +519,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     });
   const row = await (kept ? (kept.saving ??= save()) : save());
   pending.drop();
+  if (kept && questionId && row.id !== questionId) {
+    replayIds.delete(key);
+    replayIds.set(key, row.id);
+    if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
+  }
   const outcome = failure
     ? `error:${failure}`
     : !input
@@ -536,7 +532,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
         ? `refuse:${refusalKind}`
         : "answer";
   logQuestion(row.id, outcome, rules, usage, started);
-  return reply(row);
+  return withChip(userId, row);
 }
 
 export async function listQuestions(userId: string, profileId: string) {

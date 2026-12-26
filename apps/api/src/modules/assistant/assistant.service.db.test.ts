@@ -486,7 +486,7 @@ test("a save on another instance wins the charge and the losing Claude call coun
   expect(await listQuestions(owner, profile)).toEqual([item]);
   expect(await getQuestionsLeft(owner)).toBe(19);
   const usage = await db.select().from(schema.jobs).where(eq(schema.jobs.userId, owner));
-  expect(usage).toEqual([]);
+  expect(usage).toMatchObject([{ kind: "lost_usage", inputTokens: 1, outputTokens: 1 }]);
   expect(await repo.countQuestionsToday(owner)).toBe(2);
   const rows = await db
     .select()
@@ -496,7 +496,8 @@ test("a save on another instance wins the charge and the losing Claude call coun
     question: null,
     answer: null,
     charged: false,
-    usage: { inputTokens: 1, outputTokens: 1 },
+    usage: null,
+    costCents: 0,
   });
 });
 
