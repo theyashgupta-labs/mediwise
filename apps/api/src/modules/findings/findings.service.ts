@@ -5,12 +5,16 @@ import {
   type FindingDraft,
   hedgeStoredFinding,
   markers,
+  openFindingFallback,
   scanClaim,
   type Settlement,
   studyMarkers,
   type Visit,
 } from "@mediwise/engine";
 import { z } from "zod";
+import { ClaimLostError } from "../../common/errors.js";
+import { assertJobClaim } from "../../lib/job-claim.js";
+import { log } from "../../middleware/logger.js";
 import { callTool, type StepUsage } from "../extraction/index.js";
 import { diagnosisWords } from "../narrative/index.js";
 import * as repo from "./findings.repo.js";
@@ -40,6 +44,7 @@ const catalogNames = [...markers, ...derived, ...studyMarkers].flatMap((entry) =
     .map((name) => ({ key: entry.key, name: name.toLowerCase() })),
 );
 
+const derivedNames = catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key));
 const longestFirst = catalogNames.toSorted((a, b) => b.name.length - a.name.length);
 
 function namedIn(text: string, name: string) {
@@ -73,7 +78,9 @@ export function statesSettledAsCurrent(
     settled.some(
       ({ alertKeys: keys, subject, markerKey }) =>
         keys.some((key) => stated.has(key)) ||
-        (markerKey !== undefined && namedIn(lower, subject.toLowerCase())),
+        (markerKey !== undefined &&
+          (namedIn(lower, subject.toLowerCase()) ||
+            derivedNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)))),
     )
   );
 }
@@ -231,7 +238,7 @@ function findingFacts(drafts: FindingDraft[], studyRefs: Map<string, string>) {
  *
  * @remarks
  * A body rejected twice takes the engine fallback body, as for a study alert. With no fallback, drop the
- * finding.
+ * finding, but keep an open one whose body named a settled result.
  */
 export async function writeFindings(
   drafts: FindingDraft[],
@@ -264,12 +271,16 @@ export async function writeFindings(
     reject(["invalid_call"]);
     return [];
   };
+  const settlementRejections = new Set<number>();
   const check = (bodies: Body[], numbers: number[]) =>
     numbers.map((number) => {
       const body = bodies.find((item) => item.number === number);
       const problems: FindingProblem[] = body
         ? validateFindingBody(body, allowed, settled)
         : [{ rule: "missing", message: "You wrote no body for it." }];
+      if (problems.some(({ rule }) => rule === "settled_as_current")) {
+        settlementRejections.add(number);
+      }
       return { number, body, problems };
     });
 
@@ -293,7 +304,13 @@ export async function writeFindings(
               .join(
                 "\n",
               )}\nCall write_findings with only these findings: ${failed.map(({ number }) => number).join(", ")}.`,
-          ),
+          ).catch(async (error: unknown) => {
+            if (error instanceof ClaimLostError) throw error;
+            await assertJobClaim("write");
+            const name = error instanceof Error ? error.name : "unknown";
+            log.error(`writeFindings step=retry error=${name}`);
+            return [];
+          }),
           failed.map(({ number }) => number),
         );
   reject(second.flatMap(({ problems }) => problems.map(({ rule }) => rule)));
@@ -304,8 +321,12 @@ export async function writeFindings(
   );
   usage.dropped = drafts.length - passed.size;
   return drafts.flatMap((draft, index) => {
-    const generated = draft.settlement?.state === "settled" ? undefined : passed.get(index + 1);
-    const body = generated ?? draft.fallback;
+    const open = draft.settlement?.state !== "settled";
+    const generated = open ? passed.get(index + 1) : undefined;
+    const body =
+      generated ??
+      draft.fallback ??
+      (open && settlementRejections.has(index + 1) ? openFindingFallback : undefined);
     return body ? [toFinding(draft, body)] : [];
   });
 }
