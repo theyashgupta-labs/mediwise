@@ -576,6 +576,31 @@ test("a retry after citation lookup fails reuses the cleared answer", async () =
   expect(store.repo.insertQuestion).toHaveBeenCalledTimes(1);
 });
 
+test("a retry replays an answer saved while the database clear was waiting", async () => {
+  const { ask, entered, release } = waitingQuestion("slow-clear");
+  const pending = ask("same");
+  await entered;
+  let releaseClear!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseClear = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    store.repo.clearQuestions.mockImplementationOnce(() => {
+      resolve();
+      return gate;
+    });
+  });
+  const clearing = clearQuestions("slow-clear", "profile");
+  await started;
+  release();
+  const item = await pending;
+  releaseClear();
+  await clearing;
+
+  expect(await ask("same")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+});
+
 test("a retry after clear chat replays the waiting answer without another call", async () => {
   vi.useFakeTimers();
   onTestFinished(() => {

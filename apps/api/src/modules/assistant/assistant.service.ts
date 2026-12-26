@@ -267,7 +267,8 @@ async function store(
     if (!("conflict" in saved)) {
       const item = response(saved);
       if (ticket.cleared && ticket.questionId) {
-        clearedAnswer(ticket, row.question).keep(item, ticket.userId);
+        ticket.saved = item;
+        keepClearedAnswer(ticket);
       }
       return item;
     }
@@ -391,18 +392,18 @@ type QuestionTicket = {
   profileId: string;
   questionId?: string;
   cleared: boolean;
+  saved?: StoredQuestion;
 };
 const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
-/**
- * Retries replay the answer from the pending store because a cleared row holds no text.
- *
- * @remarks
- * Every deletion and chat clear purges the user's entries from this store.
- */
+/** Retries replay the answer from the pending store because a cleared row holds no text. */
 function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
   return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
+}
+
+function keepClearedAnswer(ticket: QuestionTicket) {
+  if (ticket.saved) clearedAnswer(ticket, ticket.saved.question).keep(ticket.saved, ticket.userId);
 }
 
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
@@ -613,11 +614,13 @@ export async function listQuestions(userId: string, profileId: string) {
  */
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
-  for (const ticket of running) {
-    if (ticket.userId === userId && ticket.profileId === profileId) ticket.cleared = true;
-  }
+  const marked = [...running].filter(
+    (ticket) => ticket.userId === userId && ticket.profileId === profileId,
+  );
+  for (const ticket of marked) ticket.cleared = true;
   await repo.clearQuestions(userId, profileId);
   purgePendingSaves(userId);
+  for (const ticket of marked) keepClearedAnswer(ticket);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */
