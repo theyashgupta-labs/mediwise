@@ -176,6 +176,7 @@ const files = vi.hoisted(() => ({
   events: [] as string[],
   transfers: [] as string[],
   saved: [] as string[],
+  updates: new Map<string, { sha256: string; pageClasses?: string[] }>(),
   missing: false,
   downloads: 0,
   spentCents: 0,
@@ -223,11 +224,15 @@ vi.mock("./reports.repo.js", () => ({
   saveReportResult: files.saveResult,
   updateReportStatus: async () => {},
   listProfileFileHashes: async () => (files.known ? ["hash"] : []),
-  updateReportFile: async (id: string, row: { skipReason?: string }) => {
+  updateReportFile: async (
+    id: string,
+    row: { sha256: string; pageClasses?: string[]; skipReason?: string },
+  ) => {
     files.saved.push(id);
     if (files.missing) return false;
     const error = files.saveErrors.get(id);
     if (error) throw error;
+    files.updates.set(id, row);
     if (!row.skipReason) return true;
     files.skipped.set(id, row.skipReason);
     files.events.push(row.skipReason);
@@ -273,6 +278,7 @@ beforeEach(() => {
   files.downloaded.clear();
   files.read.mockReset().mockImplementation((path) => Buffer.from(files.raw.get(path)!));
   files.saved.length = 0;
+  files.updates.clear();
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
@@ -651,6 +657,38 @@ test("trimming a PDF view leaves its shared backing store intact", async () => {
   expect(files.upload).toHaveBeenCalledTimes(1);
   expect(shared[0]).toBe(42);
   expect(shared.subarray(1)).toEqual(pdf);
+});
+
+test("a PDF with an identity page and a film saves the same film on both reads", async () => {
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  expect(await pdfPageTexts(pdf)).toEqual([expect.any(String), null]);
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", pdf);
+  const input = { pages: ["identity_document", "raw_image"] };
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+  const first = files.saveResult.mock.calls[0]!.slice(0, 8);
+  expect(first).toMatchObject(["r", { score: null }, [], [], [], [], [], []]);
+  const stored = files.updates.get("file-0");
+  expect(stored?.pageClasses).toEqual(["identity_document", "raw_image"]);
+  expect(files.upload).toHaveBeenCalledExactlyOnceWith(
+    "path-0",
+    expect.any(Buffer),
+    "application/pdf",
+  );
+  const trimmed: Buffer = files.upload.mock.calls[0]![1];
+  expect(await pdfPageTexts(trimmed)).toEqual([null]);
+
+  Object.assign(files.rows[0]!, stored);
+  files.raw.set("path-0", trimmed);
+  await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+  expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
 });
 
 test("removing a page downloads the PDF only once", async () => {
