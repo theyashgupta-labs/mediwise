@@ -6,18 +6,34 @@ import * as repo from "./spend.repo.js";
 
 export const userDailyCostCapCents = 200;
 
+const maxQueueWaitMs = 10_000;
 const pendingCalls = new Map<string, Promise<void>>();
 
-export function runPaidCall<T>(userId: string, call: () => Promise<T>): Promise<T> {
+export function runPaidCall<T>(
+  userId: string,
+  call: () => Promise<T>,
+  fallback?: () => T | Promise<T>,
+): Promise<T> {
   const previous = pendingCalls.get(userId) ?? Promise.resolve();
-  const result = previous.then(call);
-  const tail = result.then(clear, clear);
-  pendingCalls.set(userId, tail);
-  return result;
+  return new Promise<T>((resolve, reject) => {
+    let skipped = false;
+    const timer = fallback
+      ? setTimeout(() => {
+          skipped = true;
+          resolve(Promise.resolve().then(fallback));
+        }, maxQueueWaitMs)
+      : undefined;
 
-  function clear() {
-    if (pendingCalls.get(userId) === tail) pendingCalls.delete(userId);
-  }
+    const turn = previous.then(async () => {
+      if (skipped) return;
+      clearTimeout(timer);
+      resolve(await call());
+    });
+    const tail = turn.catch(reject).then(() => {
+      if (pendingCalls.get(userId) === tail) pendingCalls.delete(userId);
+    });
+    pendingCalls.set(userId, tail);
+  });
 }
 
 const hourMs = 60 * 60 * 1000;
@@ -57,7 +73,11 @@ export async function userCostCentsLastDay(userId: string, excludeJobId?: string
 }
 
 export async function isAtDailyCostLimit(userId: string, usage: ReportUsage, jobId?: string) {
-  const other = await userCostCentsLastDay(userId, jobId);
+  const read = () => userCostCentsLastDay(userId, jobId);
+  const other = await read().catch(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    return read();
+  });
   const cost = Object.values(usage).reduce((sum, step) => sum + stepCostCents(step), other);
   return cost >= userDailyCostCapCents;
 }

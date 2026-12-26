@@ -1,18 +1,62 @@
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageDifference } from "../extraction/index.js";
-import { insertLostUsage } from "./spend.repo.js";
+import { insertLostUsage, listUserJobsLastDay } from "./spend.repo.js";
 import {
   atClaudeFailureLimit,
+  isAtDailyCostLimit,
   recordUsage,
   runPaidCall,
   trackClaudeFailures,
 } from "./spend.service.js";
 
-vi.mock("./spend.repo.js", () => ({ insertLostUsage: vi.fn() }));
+vi.mock("./spend.repo.js", () => ({ insertLostUsage: vi.fn(), listUserJobsLastDay: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(insertLostUsage).mockClear();
+  vi.mocked(listUserJobsLastDay).mockReset();
+});
+
+test.each([
+  { inputTokens: 0, limited: false },
+  { inputTokens: 1_000_000, limited: true },
+])(
+  "a retried daily cost read returns $limited for $inputTokens input tokens",
+  async ({ inputTokens, limited }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.mocked(listUserJobsLastDay)
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce([{ usage: null, inputTokens, outputTokens: 0 }]);
+
+    const result = isAtDailyCostLimit("owner", reportUsage(), "job");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(listUserJobsLastDay).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.mocked(listUserJobsLastDay).mock.calls).toEqual([
+      ["owner", "job"],
+      ["owner", "job"],
+    ]);
+    await expect(result).resolves.toBe(limited);
+  },
+);
+
+test("the second daily cost read error propagates without a third read", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const error = new Error("Still offline");
+  vi.mocked(listUserJobsLastDay)
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockRejectedValue(error);
+
+  const failed = expect(isAtDailyCostLimit("owner", reportUsage())).rejects.toBe(error);
+  await vi.runAllTimersAsync();
+  await failed;
+  expect(listUserJobsLastDay).toHaveBeenCalledTimes(2);
 });
 
 test("only thrown Claude steps count and each failure expires after one hour", async () => {
@@ -113,4 +157,69 @@ test("another account can finish a paid call while the first account waits", asy
   await expect(second).resolves.toBe("done");
   finish();
   await first;
+});
+
+function holdAccount() {
+  vi.useFakeTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = runPaidCall("alice", () => gate);
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    release();
+    await first;
+  });
+  return release;
+}
+
+test("after ten seconds the caller gets the fallback and its skipped turn never runs", async () => {
+  const release = holdAccount();
+  const skipped = vi.fn(async () => "paid");
+  const received = vi.fn();
+  const result = runPaidCall("alice", skipped, () => "engine").then(received);
+
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(received).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(received).toHaveBeenCalledExactlyOnceWith("engine");
+
+  const later = vi.fn(async () => "later");
+  const next = runPaidCall("alice", later);
+  await vi.advanceTimersByTimeAsync(10_001);
+  expect(later).not.toHaveBeenCalled();
+  release();
+  await Promise.all([result, next]);
+  expect(later).toHaveBeenCalledTimes(1);
+  expect(skipped).not.toHaveBeenCalled();
+});
+
+test("a turn that starts in time can run longer than ten seconds", async () => {
+  const release = holdAccount();
+  const fallback = vi.fn(() => "engine");
+  const result = runPaidCall(
+    "alice",
+    () => new Promise<string>((resolve) => setTimeout(() => resolve("paid"), 11_000)),
+    fallback,
+  );
+
+  await vi.advanceTimersByTimeAsync(9_999);
+  release();
+  await vi.advanceTimersByTimeAsync(11_001);
+  await expect(result).resolves.toBe("paid");
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+test("a turn that starts in time passes its error to the caller", async () => {
+  const release = holdAccount();
+  const result = runPaidCall(
+    "alice",
+    async () => {
+      throw new Error("Call failed");
+    },
+    () => "engine",
+  );
+  release();
+  await expect(result).rejects.toThrow("Call failed");
 });
