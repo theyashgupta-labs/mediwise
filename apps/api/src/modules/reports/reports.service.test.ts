@@ -55,6 +55,21 @@ const oldFinding = Object.freeze({
   citedStudyIds: ["study-1"],
 });
 const oldQuestion = "My scan shows a fatty liver. Which tests should I repeat, and when?";
+const study = {
+  id: "study-2",
+  kind: "ultrasound",
+  impressionText: "A 6 mm nodule.",
+  measurements: [],
+  pageIndex: 0,
+};
+const settledAlert = {
+  kind: "study_alert",
+  severity: "risk",
+  title: `Your ultrasound report says: "${study.impressionText}"`,
+  body: "Settled by the report of 8 Jan 2025.",
+  citedKeys: [],
+  citedStudyIds: [study.id],
+};
 const title = "Scan report mentions a fatty liver";
 const body =
   "Read the results. The scan report mentions a fatty liver. Read the scan report to see what it says.";
@@ -72,7 +87,7 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
-  listFindings: async () => [oldFinding],
+  listFindings: async (id: string) => (id === "reopened" ? [settledAlert] : [oldFinding]),
   findVisits: async () => new Map(),
 }));
 
@@ -87,11 +102,14 @@ vi.mock("./reports.repo.js", () => ({
     report: { id, ...(await edge.findReportById()) },
     hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
-    insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
+    insights: () => ({
+      doctorQuestions: id === "reopened" ? [] : [oldQuestion],
+      translations: edge.translations.get(id),
+    }),
   })),
   findReportById: edge.findReportById,
   listReportFiles: edge.listReportFiles,
-  listStudies: async () => [],
+  listStudies: async (id: string) => (id === "reopened" ? [study] : []),
   listReportMarkers: async () => [],
   listFollowUps: async () => [],
   findReportInsights: async (id: string) => ({
@@ -227,6 +245,31 @@ test("translated detail uses the hedged English keys for Hindi lookup", async ()
   expect(await getReportDetail("owner", "translated", "hi")).toMatchObject({
     findings: [{ title: hindi[title], body: hindi[body] }],
     doctorQuestions: [hindi[question]],
+  });
+});
+
+test("Hindi detail restores a reopened alert body and question without calling Claude", async () => {
+  edge.create.mockClear();
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  const storedTitle = `आपकी अल्ट्रासाउंड रिपोर्ट में लिखा है: "${study.impressionText}"`;
+  edge.translations.set("reopened", {
+    hi: { status: "done", text: { [settledAlert.title]: storedTitle } },
+  });
+
+  const detail = await getReportDetail("owner", "reopened", "hi");
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(detail).toMatchObject({
+    translation: "done",
+    findings: [
+      {
+        title: storedTitle,
+        body: "आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।",
+      },
+    ],
+    doctorQuestions: [
+      `मेरी अल्ट्रासाउंड रिपोर्ट में लिखा है: "${study.impressionText}" मेरे लिए इस लाइन का क्या मतलब है?`,
+    ],
   });
 });
 

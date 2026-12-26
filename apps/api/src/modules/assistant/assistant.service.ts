@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { hedgeStoredFinding, patterns } from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
@@ -49,7 +49,19 @@ const historyRows = 10;
 const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
 
-type StoredQuestion = Awaited<ReturnType<typeof repo.insertQuestion>>;
+type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
+
+function matchingQuestion(
+  existing: Awaited<ReturnType<typeof repo.findQuestion>>,
+  profileId: string | null | undefined,
+  question: string,
+  kept = false,
+) {
+  if (!existing) return;
+  const { profileId: storedProfile, clearedAt, ...row } = existing;
+  if (clearedAt) return kept ? row : undefined;
+  if (storedProfile === profileId && row.question === question) return row;
+}
 
 function toItem({ answer, refusalKind, flaggedAt, ...row }: StoredQuestion) {
   return {
@@ -223,22 +235,43 @@ function toAnswer(input: AnswerInput, context: AssistantContext): AssistantAnswe
   };
 }
 
+function nextQuestionId(userId: string, id: string) {
+  const hash = createHash("sha256").update(`${userId}:${id}`).digest("hex");
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    `8${hash.slice(13, 16)}`,
+    `8${hash.slice(17, 20)}`,
+    hash.slice(20, 32),
+  ].join("-");
+}
+
 /** Log only the database code because Drizzle includes private questions and answers in errors. */
 async function store(
   row: Parameters<typeof repo.insertQuestion>[0],
   canCharge?: Parameters<typeof repo.insertQuestion>[1],
+  kept = false,
 ): Promise<StoredQuestion> {
   try {
-    return await repo.insertQuestion(row, canCharge);
+    const saved = await repo.insertQuestion(row, canCharge);
+    if (!("conflict" in saved)) return saved;
+    const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
+    if (!existing) {
+      return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
+    }
+    if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    return existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store({ ...row, focusReportId: null }, canCharge);
+      return store({ ...row, focusReportId: null }, canCharge, kept);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
-      await repo.insertClearedQuestion(row).catch(() => log.error("assistant usage insert failed"));
+      await repo
+        .insertClearedQuestion(row.usage ? { ...row, id: randomUUID() } : row)
+        .catch(() => log.error("assistant usage insert failed"));
       if (deleted) throw error;
       throw new AppError(404, "We could not find this profile");
     }
@@ -310,13 +343,25 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
   return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
+const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
+
+export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+  if (!body.questionId) return answerQuestion(userId, profileId, body);
+  const key = JSON.stringify([userId, profileId, body.questionId, body.question]);
+  const active = inFlight.get(key);
+  if (active) return active;
+  const request = answerQuestion(userId, profileId, body).finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+
 /**
  * Gate before the focus check, caps and quota, so an emergency always gets its copy.
  *
  * @remarks
  * A gated question still counts toward the per-minute limit and daily cap.
  */
-export async function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+async function answerQuestion(userId: string, profileId: string, body: AskQuestionInput) {
   const pendingSave = pendingRequest();
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
@@ -325,6 +370,16 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     body.reportId ? repo.isProfileReport(profileId, body.reportId) : false,
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
+  const { questionId } = body;
+  const lookup = async (start: string) => {
+    for (let id = start; ; id = nextQuestionId(userId, id)) {
+      const existing = await repo.findQuestion(userId, id);
+      const replay = matchingQuestion(existing, profileId, body.question);
+      if (!existing || replay) return { id, replay };
+    }
+  };
+  let asked = questionId ? await lookup(questionId) : undefined;
+  if (asked?.replay) return withChip(userId, asked.replay);
   const focusFound = unwrap(report);
   const base = {
     userId,
@@ -341,7 +396,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     recordAsk(userId);
     const row = await store({
       ...base,
-      id: randomUUID(),
+      id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: gated,
     });
@@ -360,7 +415,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   if (snapshot.reports.length === 0) {
     const row = await store({
       ...base,
-      id: randomUUID(),
+      id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: "not_in_data",
     });
@@ -391,7 +446,11 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   const ask = askText(body.question, history, focus);
 
   const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
-  const pending = pendingSave<{ id: string; written: Awaited<ReturnType<typeof writeAnswer>> }>(
+  const pending = pendingSave<{
+    id: string;
+    saving?: Promise<StoredQuestion>;
+    written: Awaited<ReturnType<typeof writeAnswer>>;
+  }>(
     "assistant",
     userId,
     profileId,
@@ -403,7 +462,11 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     ask,
   );
   const kept = pending.value;
-  const id = kept?.id ?? randomUUID();
+  if (!kept && asked) {
+    asked = await lookup(asked.id);
+    if (asked.replay) return withChip(userId, asked.replay);
+  }
+  const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {
@@ -419,23 +482,27 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
       ? (input.refuseKind ?? "fallback")
       : null;
   const answer = input ? toAnswer(input, context) : { sentences: [] };
-  const row = await store(
-    {
-      ...base,
-      id,
-      answer,
-      refusalKind,
-      rules,
-      model: usage.model,
-      ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
-    },
-    chargeRule(answer, refusalKind),
-  ).catch((error: unknown) => {
-    if (written && error instanceof AppError && error.status === 500) {
-      pending.keep({ id, written }, userId);
-    } else pending.drop();
-    throw error;
-  });
+  const save = () =>
+    store(
+      {
+        ...base,
+        id,
+        answer,
+        refusalKind,
+        rules,
+        model: usage.model,
+        ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
+      },
+      chargeRule(answer, refusalKind),
+      Boolean(kept),
+    ).catch((error: unknown) => {
+      if (kept) kept.saving = undefined;
+      if (written && error instanceof AppError && error.status === 500) {
+        pending.keep({ id, written }, userId);
+      } else pending.drop();
+      throw error;
+    });
+  const row = await (kept ? (kept.saving ??= save()) : save());
   pending.drop();
   const outcome = failure
     ? `error:${failure}`

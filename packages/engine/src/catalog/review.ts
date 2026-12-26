@@ -1,7 +1,7 @@
 import { patterns } from "../patterns/catalog.js";
 import {
   categoryLabel,
-  localizeAlertHeadline,
+  localizeAlertText,
   localizeFollowUp,
   localizeVerdict,
 } from "../localize.js";
@@ -113,9 +113,20 @@ export function hindiReviewMarkdown(): string {
       out.push(...pair(`${kind}, ${part}`, english[part], hindi[part]));
     }
   }
-  const headline = `${alertHeadlineStart}X-ray and ultrasound reports.`;
-  out.push("### Alert headline", "", "- [ ] Alert headline template", "");
-  out.push(...pair("Alert headline", headline, localizeAlertHeadline(headline, "hi")));
+  for (const [label, english] of [
+    ["Alert headline", `${alertHeadlineStart}X-ray and ultrasound reports.`],
+    [
+      "Alert body",
+      "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+    ],
+    [
+      "Alert question",
+      'My ultrasound report says: "A 6 mm nodule." What does this line mean for me?',
+    ],
+  ] as const) {
+    out.push(`### ${label}`, "", `- [ ] ${label} template`, "");
+    out.push(...pair(label, english, localizeAlertText(english, "hi")));
+  }
   out.push("### Category labels", "", "- [ ] Category labels", "");
   for (const key of categorySchema.options) {
     out.push(`- ${categoryLabel(key, "en")}: ${categoryLabel(key, "hi")}`);
