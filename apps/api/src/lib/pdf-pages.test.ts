@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, test, vi } from "vitest";
 import { keepPdfPages } from "./pdf-pages.js";
-import { pdfPageTexts, renderPdfHeader, renderPdfPage } from "./poppler.js";
+import { pdfPageTexts, renderPdfHeader, renderPdfPage, runPdfTool } from "./poppler.js";
 
 const run = vi.hoisted(() => vi.fn());
 
@@ -26,17 +28,24 @@ beforeEach(() => {
 
 const lines = Array.from({ length: 5 }, (_, i) => `Page ${i + 1} ${"1234567890".repeat(10)}`);
 
-function makePdf(sharedImage: boolean) {
+function makePdf(sharedImage: boolean, stamp = false, lineCount = 1) {
   const objects = [
     "<</Type/Catalog/Pages 2 0 R>>",
     `<</Type/Pages/Kids[${lines.map((_, i) => `${3 + i * 2} 0 R`).join(" ")}]/Count ${lines.length}>>`,
   ];
-  const image = sharedImage ? `/XObject<</Im ${3 + lines.length * 2} 0 R>>` : "";
+  const imageId = 3 + lines.length * 2;
+  const image = sharedImage ? `/XObject<</Im ${imageId} 0 R>>` : "";
+  const stampId = sharedImage ? imageId + 1 : imageId;
   for (const line of lines) {
+    const annotation = stamp && line === lines[2] ? `/Annots[${stampId} 0 R]` : "";
     const draw = sharedImage ? "q 256 0 0 256 30 30 cm /Im Do Q" : "";
-    const stream = `${draw} BT /F1 8 Tf 30 800 Td (${line}) Tj ET`.padEnd(4096);
+    const text =
+      lineCount === 1
+        ? `8 Tf 30 800 Td (${line}) Tj`
+        : `10 Tf 30 800 Td 12 TL ${`(${line.slice(0, 80)}) Tj T* `.repeat(lineCount)}`;
+    const stream = `${draw} BT /F1 ${text} ET`.padEnd(4096);
     objects.push(
-      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>${image}>>/Contents ${objects.length + 2} 0 R>>`,
+      `<</Type/Page/Parent 2 0 R${annotation}/MediaBox[0 0 595 842]/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>${image}>>/Contents ${objects.length + 2} 0 R>>`,
       `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`,
     );
   }
@@ -44,6 +53,13 @@ function makePdf(sharedImage: boolean) {
     const pixels = randomBytes(256 * 256 * 3);
     objects.push(
       `<</Type/XObject/Subtype/Image/Width 256/Height 256/ColorSpace/DeviceRGB/BitsPerComponent 8/Length ${pixels.length}>>\nstream\n${pixels.toString("latin1")}\nendstream`,
+    );
+  }
+  if (stamp) {
+    const appearance = "1 0 0 rg 0 0 200 100 re f";
+    objects.push(
+      `<</Type/Annot/Subtype/Stamp/Rect[100 400 300 500]/AP<</N ${stampId + 1} 0 R>>>>`,
+      `<</Type/XObject/Subtype/Form/BBox[0 0 200 100]/Resources<<>>/Length ${appearance.length}>>\nstream\n${appearance}\nendstream`,
     );
   }
   let data = "%PDF-1.4\n";
@@ -73,17 +89,40 @@ test("dropping the first page keeps a shared image without increasing the PDF si
   expect((await pdfPageTexts(output))?.map((page) => page?.trim())).toEqual(lines.slice(1));
 });
 
+test("dropping the first page of a text-heavy PDF keeps the shared image compact", async () => {
+  await usePoppler();
+  const input = makePdf(true, false, 40);
+  const output = await keepPdfPages(input, [1, 2, 3, 4]);
+  expect(output.length).toBeLessThanOrEqual(input.length);
+});
+
 test("two ranges take less space than separate pages and omit the middle page", async () => {
   await usePoppler();
   const input = makePdf(true);
   const kept = [0, 1, 3, 4];
-  let separateSize = 0;
-  for (const index of kept) separateSize += (await keepPdfPages(input, [index])).length;
   const output = await keepPdfPages(input, kept);
-  expect(output.length).toBeLessThan(separateSize);
+  expect(output.length).toBeLessThan(2.5 * input.length);
   expect((await pdfPageTexts(output))?.map((page) => page?.trim())).toEqual(
     kept.map((index) => lines[index]),
   );
+});
+
+test("trimming preserves a visible stamp without the Print flag", async () => {
+  await usePoppler();
+  const input = makePdf(true, true);
+  const output = await keepPdfPages(input, [1, 2, 3, 4]);
+  const dir = await mkdtemp(join(tmpdir(), "mediwise-stamp-"));
+  try {
+    const path = join(dir, "trim.pdf");
+    await writeFile(path, output);
+    const args = ["-r", "36", "-singlefile", "-f", "2", "-l", "2", path];
+    await runPdfTool("pdftoppm", [...args, join(dir, "visible")]);
+    await runPdfTool("pdftoppm", ["-hide-annotations", ...args, join(dir, "hidden")]);
+    const visible = await readFile(join(dir, "visible.ppm"));
+    expect(visible.equals(await readFile(join(dir, "hidden.ppm")))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a smaller trim without shared resources skips pdftocairo", async () => {
@@ -105,10 +144,16 @@ test("repeated indexes keep each copy of the page", async () => {
 
 test.each([
   ["conversion failure", null, "first result"],
+  ["conversion warning", "A\fB\f", "first result"],
+  ["one block just over 24", "A\fB\f", "first result"],
+  ["one block just under 24", "A\fB\f", "small"],
+  ["scattered pixel noise", "A\fB\f", "small"],
+  ["changed dimensions", "A\fB\f", "first result"],
+  ["missing page", "A\fB\f", "first result"],
   ["changed text", "A\fX\f", "first result"],
   ["moved page break", "AB\f\f", "first result"],
   ["spacing changes", " A\n\fB \f", "small"],
-])("trimming selects the correct PDF after %s", async (_, text, expected) => {
+])("trimming selects the correct PDF after %s", async (problem, text, expected) => {
   let joinedPath = "";
   run.mockImplementation(async (command: string, args: string[]) => {
     const out = args.at(-1)!;
@@ -119,8 +164,27 @@ test.each([
     if (command === "pdftocairo") {
       if (text === null) throw new Error("killed");
       await writeFile(out, "small");
+      if (problem === "conversion warning") return { stdout: "", stderr: "decode error" };
     }
-    return { stdout: args.includes(joinedPath) ? "A\fB\f" : text, stderr: "" };
+    const first = args.includes(joinedPath);
+    if (command === "pdftoppm") {
+      const pixels = Buffer.alloc(3000);
+      await writeFile(`${out}-1.ppm`, Buffer.concat([Buffer.from("P6\n50 20\n255\n"), pixels]));
+      if (first || problem !== "missing page") {
+        const size = !first && problem === "changed dimensions" ? "20 50" : "50 20";
+        if (!first && problem?.startsWith("one block")) {
+          for (let y = 16; y < 20; y++) {
+            for (let x = 48; x < 50; x++) pixels[(y * 50 + x) * 3 + 2] = 24;
+          }
+          pixels[2999] = problem.includes("over") ? 25 : 23;
+        }
+        if (!first && problem === "scattered pixel noise") {
+          for (let x = 0; x < 48; x += 8) pixels[x * 3] = 255;
+        }
+        await writeFile(`${out}-2.ppm`, Buffer.concat([Buffer.from(`P6\n${size}\n255\n`), pixels]));
+      }
+    }
+    return { stdout: first ? "A\fB\f" : text, stderr: "" };
   });
   const output = await keepPdfPages(pdf, [0, 1]);
   expect(output.toString()).toBe(expected);

@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { log } from "../middleware/logger.js";
 import { runPdfTool } from "./poppler.js";
 
 async function unitePages(pages: string[], output: string) {
@@ -15,7 +16,7 @@ async function renderRanges(dir: string, input: string, indexes: number[]) {
   for (const [i, index] of indexes.entries()) {
     if (indexes[i + 1] === index + 1) continue;
     const range = join(dir, `range-${i}.pdf`);
-    await runPdfTool("pdftocairo", [
+    const { stderr } = await runPdfTool("pdftocairo", [
       "-pdf",
       "-f",
       String(indexes[start]! + 1),
@@ -24,6 +25,7 @@ async function renderRanges(dir: string, input: string, indexes: number[]) {
       input,
       range,
     ]);
+    if (stderr.length) return;
     ranges.push(range);
     start = i + 1;
   }
@@ -37,6 +39,48 @@ async function pageText(path: string) {
   return stdout.replace(/[ \r\n]/g, "");
 }
 
+function samePage(first: Buffer, second: Buffer) {
+  if (first.length !== second.length) return false;
+  const header = /^P6\n(\d+) (\d+)\n255\n/.exec(first.toString("latin1", 0, 64));
+  if (!header || second.toString("latin1", 0, header[0].length) !== header[0]) return false;
+  const bytes = first.length - header[0].length;
+  const width = Number(header[1]);
+  const height = Number(header[2]);
+  if (!bytes || bytes !== width * height * 3) return false;
+  for (let y = 0; y < height; y += 8) {
+    const rows = Math.min(8, height - y);
+    for (let x = 0; x < width; x += 8) {
+      const cols = Math.min(8, width - x);
+      for (let channel = 0; channel < 3; channel++) {
+        let difference = 0;
+        for (let row = y; row < y + rows; row++) {
+          const start = header[0].length + (row * width + x) * 3 + channel;
+          for (let i = start; i < start + cols * 3; i += 3) {
+            difference += first[i]! - second[i]!;
+          }
+        }
+        if (Math.abs(difference) > 24 * rows * cols) return false;
+      }
+    }
+  }
+  return true;
+}
+
+async function samePages(dir: string, output: string, rendered: string, count: number) {
+  await runPdfTool("pdftoppm", ["-r", "36", output, join(dir, "first")]);
+  await runPdfTool("pdftoppm", ["-r", "36", rendered, join(dir, "second")]);
+  const files = await readdir(dir);
+  const first = files.filter((name) => /^first-\d+\.ppm$/.test(name));
+  const second = files.filter((name) => /^second-\d+\.ppm$/.test(name));
+  if (first.length !== count || second.length !== count) return false;
+  for (const name of first) {
+    const a = await readFile(join(dir, name));
+    const b = await readFile(join(dir, name.replace("first-", "second-")));
+    if (!samePage(a, b)) return false;
+  }
+  return true;
+}
+
 async function smallerTrim(
   dir: string,
   input: string,
@@ -47,8 +91,9 @@ async function smallerTrim(
   const { size } = await stat(output);
   if (size <= originalSize) return;
   const rendered = await renderRanges(dir, input, indexes);
-  if ((await stat(rendered)).size >= size) return;
+  if (!rendered || (await stat(rendered)).size >= size) return;
   if ((await pageText(output)) !== (await pageText(rendered))) return;
+  if (!(await samePages(dir, output, rendered, indexes.length))) return;
   return readFile(rendered);
 }
 
@@ -61,7 +106,11 @@ export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
     const pages = pageIndexes.map((index) => join(dir, `page-${index + 1}.pdf`));
     const output = await unitePages(pages, join(dir, "out.pdf"));
     const smaller = await smallerTrim(dir, input, pageIndexes, output, data.length).catch(
-      () => undefined,
+      (error: unknown) => {
+        const name = error instanceof Error ? error.name : "unknown";
+        log.warn(`PDF trim optimization failed error=${name}`);
+        return undefined;
+      },
     );
     return smaller ?? (await readFile(output));
   } finally {
