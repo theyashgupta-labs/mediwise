@@ -35,13 +35,15 @@ import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { listFindings } from "../findings/index.js";
 import { loadReportLinks, settleStored } from "../links/index.js";
-import { reportUsage, stepUsage } from "../extraction/index.js";
-import { writeHindi } from "../narrative/index.js";
+import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { hindiSystem, writeHindi } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
   claudeCostCents,
   isOverBudget,
+  pendingRequest,
+  purgePendingSaves,
   recordUsage,
   runPaidCall,
   trackClaudeFailures,
@@ -58,7 +60,6 @@ const extensions: Record<ReportMime, string> = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
   "image/png": "png",
-  "image/heic": "heic",
   "image/webp": "webp",
 };
 
@@ -688,6 +689,7 @@ export async function deleteReport(userId: string, id: string) {
   if (report.status === "processing") throw new AppError(409, "We are reading this report");
   const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(userId);
   await drainStorageDeletions();
 }
 
@@ -700,6 +702,7 @@ async function deleteStaleDrafts(userId: string) {
 }
 
 export async function translateReport(userId: string, id: string) {
+  const pendingSave = pendingRequest();
   const unfinished = "MediWise can write the Hindi text only after it reads the report";
   const report = await getReport(userId, id);
   if (report.status !== "done") throw new AppError(409, unfinished);
@@ -718,9 +721,6 @@ export async function translateReport(userId: string, id: string) {
     ]);
     if (!fresh) throw new AppError(404, "We could not find this report");
     if (fresh.translations?.hi) return { status: fresh.translations.hi.status };
-    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
-      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
-    }
     const english = [
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
@@ -738,22 +738,47 @@ export async function translateReport(userId: string, id: string) {
         }),
       ),
     ];
-    const usage = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
-    try {
-      const hindi = await trackClaudeFailures(userId, writeHindi(english, printedNames, usage));
-      const translation = hindi
-        ? { status: "done" as const, text: Object.fromEntries(hindi) }
+    const model = env.ANTHROPIC_NARRATIVE_MODEL;
+    type Draft = { hindi: Map<string, string> | null; usage: StepUsage };
+    const pending = pendingSave<Draft>(
+      "translation",
+      userId,
+      id,
+      model,
+      hindiSystem,
+      english,
+      printedNames,
+    );
+    const save = async (draft: Draft) => {
+      const translation = draft.hindi
+        ? { status: "done" as const, text: Object.fromEntries(draft.hindi) }
         : { status: "failed" as const, text: {} };
-      const save = () =>
+      const write = () =>
         repo.saveTranslation(
           id,
           { ...fresh.translations, hi: translation },
-          usage,
+          draft.usage,
           (latest) => latest !== stamp,
         );
-      const saved = await trackClaudeFailures(userId, save().catch(save));
+      let saved: boolean;
+      try {
+        saved = await trackClaudeFailures(userId, write().catch(write));
+      } catch (error) {
+        pending.keep(draft, userId);
+        throw error;
+      }
+      pending.drop();
       if (!saved) throw new AppError(409, "The report changed. Try again.");
       return { status: translation.status };
+    };
+    if (pending.value) return save(pending.value);
+    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
+      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
+    }
+    const usage = stepUsage(model);
+    try {
+      const hindi = await trackClaudeFailures(userId, writeHindi(english, printedNames, usage));
+      return await save({ hindi, usage });
     } finally {
       await recordUsage(userId, { ...reportUsage(), translate: usage }, id);
     }

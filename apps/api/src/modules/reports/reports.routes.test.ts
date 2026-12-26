@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
@@ -389,6 +390,17 @@ test("PDFs and photos in one upload become one report with one upload URL per fi
   expect(store.files.map((file) => file.name)).toEqual(["report.pdf", "report.pdf", "page.jpg"]);
 });
 
+test("POST /reports refuses HEIC before creating a report", async () => {
+  const { size } = await stat(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  const { res, body } = await create([{ name: "photo.heic", mime: "image/heic", size }]);
+  expect(res.status).toBe(400);
+  expect(body).toMatchObject({
+    detail: expect.stringContaining("Upload a PDF or photos in JPEG, PNG or WebP"),
+  });
+  expect(store.reports).toEqual([]);
+  expect(store.files).toEqual([]);
+});
+
 test("21 files and a 30 MB file are refused with a 400", async () => {
   expect((await create(Array(21).fill(photo))).res.status).toBe(400);
   expect((await create([{ ...pdf, size: 30 * mb }])).res.status).toBe(400);
@@ -678,7 +690,7 @@ test("an alert that a linked later ultrasound settles leaves the findings, the q
     kind: "study_alert",
     severity: "risk",
     title: `Your ultrasound report says: "${line}"`,
-    body: "Your ultrasound report prints this line.",
+    body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
     citedKeys: [],
     citedStudyIds: ["study-a"],
   };

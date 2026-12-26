@@ -1,5 +1,6 @@
 export {
   ageOn,
+  discardReportSave,
   failReport,
   pauseReport,
   processReport,

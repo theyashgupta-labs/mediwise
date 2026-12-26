@@ -2,7 +2,7 @@ import { settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
-import { listReportLinks, loadLaterVisits, proposeLinks } from "./links.service.js";
+import { listReportLinks, loadLaterVisits, proposeLinks, settleStored } from "./links.service.js";
 
 const store = vi.hoisted(() => {
   type Link = {
@@ -119,6 +119,72 @@ const studyCase = {
 };
 const risk = markerRepeat.earlier as Visit;
 const recheck = { ...(markerRepeat.later as Visit), date: "2025-02-11" };
+
+const storedAlert = {
+  ...studyCase.finding,
+  severity: "risk" as const,
+  title: "Ultrasound finding",
+  body: "Settled by the report of 11 Feb 2025.",
+};
+const question =
+  'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
+
+test("a reopened alert and its missing question come first", () => {
+  const other = {
+    kind: "risk" as const,
+    severity: "risk" as const,
+    title: "TSH",
+    body: "TSH is high.",
+    citedKeys: ["tsh"],
+    citedStudyIds: [],
+  };
+  const questions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+  const result = settleStored(
+    earlierId,
+    { current: earlier, later: [], typicalGap: null },
+    {
+      findings: [
+        other,
+        storedAlert,
+        { ...other, title: "LDL", body: "LDL is high.", citedKeys: ["ldl"] },
+      ],
+      doctorQuestions: questions,
+      narrative: null,
+    },
+  );
+  expect(result.findings.map(({ body }) => body)).toEqual([
+    "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+    other.body,
+    "LDL is high.",
+  ]);
+  expect(result.doctorQuestions).toEqual([question, ...questions.slice(0, 5)]);
+});
+
+test("a confirmed alert moves its question to the front only once", () => {
+  const result = settleStored(
+    earlierId,
+    {
+      current: earlier,
+      later: [{ ...flagged, reportId: laterId, linked: true }],
+      typicalGap: null,
+    },
+    { findings: [storedAlert], doctorQuestions: ["Other?", question], narrative: null },
+  );
+  expect(result.findings[0]?.sequence?.state).toBe("confirmed");
+  expect(result.findings[0]?.body).not.toContain("Settled");
+  expect(result.doctorQuestions).toEqual([question, "Other?"]);
+});
+
+test("a still-settled alert stays out of the findings and questions", () => {
+  const result = settleStored(
+    earlierId,
+    { current: earlier, later: [{ ...clear, reportId: laterId, linked: true }], typicalGap: null },
+    { findings: [storedAlert], doctorQuestions: [], narrative: null },
+  );
+  expect(result.findings).toEqual([]);
+  expect(result.settled).toMatchObject([{ title: storedAlert.title, state: "settled" }]);
+  expect(result.doctorQuestions).toEqual([]);
+});
 
 test.each([
   { ...studyCase, first: flagged, last: clear, state: "confirmed", reportId: "b" },

@@ -1,3 +1,4 @@
+import type { Visit } from "@mediwise/engine";
 import { describe, expect, test } from "vitest";
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import {
@@ -253,6 +254,17 @@ describe("buildContext", () => {
     );
   });
 
+  test("a reopened alert excludes the stored settlement from the fact and its numbers", () => {
+    const data = snapshot();
+    data.links = [];
+    data.findings = [{ ...data.findings[0]!, body: "Settled by the report of 24 Mar 2025." }];
+
+    const { text, refs } = buildContext(data);
+    expect(text).not.toContain("Settled by");
+    expect(refs.get("F1")?.fact).toContain("Ask your doctor about this line of the report.");
+    expect(refs.get("F1")?.numbers).toEqual([]);
+  });
+
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
     const { text, refs, settled } = buildContext(snapshot());
     expect(text).not.toContain("The ultrasound shows a mass");
@@ -261,6 +273,54 @@ describe("buildContext", () => {
     expect(ref?.fact).toContain('Later line as printed: "No adnexal mass is seen."');
     expect(ref?.dates).toEqual(["2025-02-10", "2025-03-24"]);
     expect(settled).toHaveLength(1);
+  });
+
+  test("the lower study id decides settlement when two matching studies share a page", () => {
+    const data = snapshot();
+    const later = data.studies[1]!;
+    data.studies.splice(1, 0, {
+      ...later,
+      id: "ff000000-0000-4000-8000-000000000001",
+      impression: earlierStudy!.impression,
+    });
+
+    expect(buildContext(data).settled).toMatchObject([{ later: "No adnexal mass is seen." }]);
+  });
+
+  test("a repeat in the watch range replaces risk in the finding fact and text", () => {
+    const data = snapshot();
+    data.reports[1]!.date = "2025-02-17";
+    data.markers = [
+      marker(earlierId, "hba1c", 7.1, "risk"),
+      marker(laterId, "hba1c", 6.1, "watch"),
+    ];
+    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk" }];
+
+    const { refs, text } = buildContext(data);
+    const line = "F1 (R1, 10 Feb 2025, watch):";
+    expect(refs.get("F1")?.fact).toContain(line);
+    expect(text).toContain(line);
+  });
+
+  test("a linked report being read again settles an alert without being listed", () => {
+    const data = snapshot();
+    const [later] = data.reports.splice(1, 1);
+    data.markers = data.markers.filter(({ reportId }) => reportId !== laterId);
+    data.studies = data.studies.filter(({ reportId }) => reportId !== laterId);
+    data.linkedVisits = new Map([
+      [laterId, { visit: repeat.later as Visit, createdAt: later!.createdAt }],
+    ]);
+
+    const { refs, text, settled } = buildContext(data);
+    expect(settled).toMatchObject([{ reportId: laterId }]);
+    expect(text).not.toContain("The ultrasound shows a mass");
+    expect(text).toContain("Reports, oldest first (2 in total)");
+    expect([...refs.values()].some(({ cite }) => cite.reportId === laterId)).toBe(false);
+    expect(refs.get("L1")?.settlement?.reportId).toBe(laterId);
+    expect(refs.has("L2")).toBe(false);
+
+    data.links[0]!.state = "dismissed";
+    expect(buildContext(data).settled).toEqual([]);
   });
 
   test("the older unlinked repeat wins over a newer linked repeat on the same day", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
-import { buildFindings } from "./findings.js";
+import { buildFindings, reopenedAlert } from "./findings.js";
 import type { PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
@@ -274,13 +274,33 @@ describe("study alerts", () => {
     studies: [{ ...ultrasound, ...study }],
   });
 
+  const stored = {
+    kind: "study_alert" as const,
+    citedStudyIds: [ultrasound.id],
+    body: "Settled by the report of 12 Apr 2025.",
+  };
+  const current = withStudy({ impression: massImpression });
+  const line = "Heterogenous, solid, round to oval mass lesion in left adnexa.";
+
+  test.each([stored.body, "The report of 12 Apr 2025 found no mass."])(
+    "a reopened alert replaces the stored wording: %s",
+    (body) => {
+      expect(reopenedAlert({ ...stored, body }, current)).toEqual({
+        body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+        askDoctor: `My ultrasound report says: "${line}" What does this line mean for me?`,
+      });
+    },
+  );
+
+  test("an open alert, a marker and a study without an alert keep their stored bodies", () => {
+    const body = "This line is printed. Ask your doctor about this line of the report.";
+    expect(reopenedAlert({ ...stored, body }, current)).toBeUndefined();
+    expect(reopenedAlert({ ...stored, kind: "risk" }, current)).toBeUndefined();
+    expect(reopenedAlert(stored, withStudy({ impression: "No mass." }))).toBeUndefined();
+  });
+
   test("the adnexal mass on a pelvic ultrasound is the first finding, with a doctor question that quotes it", () => {
-    const line = "Heterogenous, solid, round to oval mass lesion in left adnexa.";
-    const { findings, doctorQuestions, headline } = buildFindings(
-      withStudy({ impression: massImpression }),
-      [],
-      [],
-    );
+    const { findings, doctorQuestions, headline } = buildFindings(current, [], []);
     expect(findings[0]).toMatchObject({
       kind: "study_alert",
       severity: "risk",

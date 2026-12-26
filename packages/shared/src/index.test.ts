@@ -85,8 +85,14 @@ test("reportFilesSchema accepts up to 20 PDFs and photos in any mix", () => {
   expect(messages([pdf])).toEqual([]);
   expect(messages([...Array(10).fill(pdf), ...Array(10).fill(photo)])).toEqual([]);
   expect(
-    messages([pdf, { ...photo, mime: "image/heic" }, { ...photo, mime: "image/webp" }]),
+    messages([pdf, { ...photo, mime: "image/png" }, { ...photo, mime: "image/webp" }]),
   ).toEqual([]);
+});
+
+test("reportFilesSchema refuses HEIC photos", () => {
+  expect(messages([{ ...photo, name: "photo.heic", mime: "image/heic" }])).toEqual([
+    "Upload a PDF or photos in JPEG, PNG or WebP",
+  ]);
 });
 
 test("reportFilesSchema refuses 21 files, a 30 MB file, 101 MB in total and a wrong type", () => {
@@ -96,7 +102,7 @@ test("reportFilesSchema refuses 21 files, a 30 MB file, 101 MB in total and a wr
     "These files are larger than 100 MB together",
   ]);
   expect(messages([{ ...photo, mime: "image/gif" }])).toEqual([
-    "Upload a PDF or photos in JPEG, PNG, HEIC or WebP",
+    "Upload a PDF or photos in JPEG, PNG or WebP",
   ]);
   expect(messages([])).toEqual(["Add a PDF or photos of your report"]);
 });
