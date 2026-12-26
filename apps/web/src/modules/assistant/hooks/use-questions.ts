@@ -39,10 +39,12 @@ export function useAskQuestion(profileId: string) {
         else inFlight.delete(key);
       }
     },
-    onSuccess: (item) =>
+    onSuccess: (item) => {
+      if (item.cleared) return;
       queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) =>
         list.some(({ id }) => id === item.id) ? list : [item, ...list],
-      ),
+      );
+    },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["me"] }),
   });
 }

@@ -260,7 +260,7 @@ async function store(
   kept = false,
 ): Promise<StoredQuestion> {
   try {
-    const saved = await repo.insertQuestion(row, canCharge, () => ticket.cleared);
+    const saved = await repo.insertQuestion(row, canCharge, () => ticket.clears.length > 0);
     const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
       ...stored,
       question: row.question,
@@ -270,7 +270,7 @@ async function store(
     });
     if (!("conflict" in saved)) {
       const item = response(saved);
-      if (ticket.cleared && ticket.questionId) {
+      if (ticket.clears.length > 0 && ticket.questionId) {
         ticket.saved = item;
         keepClearedAnswer(ticket);
       }
@@ -284,7 +284,7 @@ async function store(
       recordLostCall(row.userId);
       await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     }
-    return ticket.cleared && saved.conflict?.clearedAt ? response(existing) : existing;
+    return ticket.clears.length > 0 && saved.conflict?.clearedAt ? response(existing) : existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
@@ -395,13 +395,16 @@ type QuestionTicket = {
   userId: string;
   profileId: string;
   questionId?: string;
-  cleared: boolean;
+  clears: Promise<boolean>[];
   saved?: StoredQuestion;
   pendingSave: ReturnType<typeof pendingRequest>;
   dependencies: string[];
 };
 const running = new Set<QuestionTicket>();
-const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
+const inFlight = new Map<
+  string,
+  { ticket: QuestionTicket; request: ReturnType<typeof runQuestion> }
+>();
 
 function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
   return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
@@ -417,22 +420,37 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
   const key =
     body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
   const active = key && inFlight.get(key);
-  if (active) return active;
-  const ticket = {
+  if (active) return responseForCaller(active.ticket, active.request);
+  const ticket: QuestionTicket = {
     userId,
     profileId,
     questionId: body.questionId,
-    cleared: false,
+    clears: [],
     pendingSave: pendingRequest(),
     dependencies: [profileId, `reports:${profileId}`],
   };
+  const request = runQuestion(ticket, body, key);
+  if (key) inFlight.set(key, { ticket, request });
+  return responseForCaller(ticket, request);
+}
+
+async function responseForCaller(ticket: QuestionTicket, request: ReturnType<typeof runQuestion>) {
+  const joinedAt = ticket.clears.length;
+  const item = await request;
+  const cleared =
+    item.refusalKind !== "emergency" &&
+    (await Promise.all(ticket.clears.slice(joinedAt))).includes(true);
+  return { ...item, cleared: cleared || undefined };
+}
+
+async function runQuestion(ticket: QuestionTicket, body: AskQuestionInput, key?: string) {
   running.add(ticket);
-  const request = answerQuestion(ticket, body).finally(() => {
+  try {
+    return await answerQuestion(ticket, body);
+  } finally {
     running.delete(ticket);
     if (key) inFlight.delete(key);
-  });
-  if (key) inFlight.set(key, request);
-  return request;
+  }
 }
 
 /**
@@ -631,8 +649,13 @@ export async function clearQuestions(userId: string, profileId: string) {
   const marked = [...running].filter(
     (ticket) => ticket.userId === userId && ticket.profileId === profileId,
   );
-  for (const ticket of marked) ticket.cleared = true;
-  await repo.clearQuestions(userId, profileId);
+  const clearing = repo.clearQuestions(userId, profileId);
+  const outcome = clearing.then(
+    () => true,
+    () => false,
+  );
+  for (const ticket of marked) ticket.clears.push(outcome);
+  await clearing;
   const replays = marked.filter(
     (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
   );
