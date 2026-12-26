@@ -412,7 +412,7 @@ Do this test on an Android phone after each deploy that changes `sw.js` or the m
 2. Open the Chrome menu. Select "Add to Home screen", then "Install".
 3. If MediWise was installed before the deploy, remove it and install it again. Chrome can keep the old manifest for up to one day.
 4. Open WhatsApp. Open a chat that has a lab PDF. Touch and hold the PDF. Select the share icon, then MediWise.
-5. Make sure that MediWise opens "Upload a report". The prompt shows the PDF name and asks you to add it only if it is yours. The upload list is empty.
+5. Make sure that MediWise opens "Upload a report". The prompt shows the PDF name and asks you to add it only if you shared it. The upload list is empty.
 6. Select "Add". Make sure that the prompt closes and the PDF appears in the list. Make sure that this line shows above the list: "We added 1 file from another app. Check the profile. Then select Read my report."
 7. Make sure that no upload starts. Select the profile, then select "Read my report". The upload uses one credit.
 8. Do steps 4 to 7 again with a JPG photo.

@@ -39,8 +39,8 @@ export const reports: Messages["reports"] = {
     remove: (name: string) => `${name} हटाएँ`,
     sharedPrompt: (count: number) =>
       plural("hi", count, {
-        one: "दूसरे ऐप ने 1 फ़ाइल साझा की है। इसे तभी जोड़ें जब यह आपकी हो।",
-        other: `दूसरे ऐप ने ${formatCount("hi", count)} फ़ाइलें साझा की हैं। इन्हें तभी जोड़ें जब ये आपकी हों।`,
+        one: "दूसरे ऐप ने 1 फ़ाइल साझा की है। इसे तभी जोड़ें जब आपने इसे साझा किया हो।",
+        other: `दूसरे ऐप ने ${formatCount("hi", count)} फ़ाइलें साझा की हैं। इन्हें तभी जोड़ें जब आपने इन्हें साझा किया हो।`,
       }),
     addShared: "जोड़ें",
     removeShared: "हटाएँ",

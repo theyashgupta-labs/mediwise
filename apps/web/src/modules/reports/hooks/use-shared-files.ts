@@ -6,8 +6,8 @@ import { takeSharedFiles } from "../config/shared-files";
  * Holds shared files for confirmation because another person may have signed in.
  *
  * @remarks
- * StrictMode repeats the effect before the cache read finishes. Both runs need the same read.
- * Only the active run can change the URL so a late read cannot reopen the upload page.
+ * StrictMode runs the effect twice. The first read clears the cache, so the second run
+ * must reuse that read to avoid losing the shared files.
  */
 export function useSharedFiles(add: (files: File[]) => void) {
   const { shared } = useSearch({ from: "/_app/reports/upload" });

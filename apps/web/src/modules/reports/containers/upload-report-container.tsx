@@ -122,7 +122,11 @@ export function UploadReportContainer() {
               credits={me.data?.credits}
               uploading={uploading}
               disabled={
-                !profile || selected.files.length === 0 || selected.errors.length > 0 || uploading
+                !profile ||
+                shared.pending.length > 0 ||
+                selected.files.length === 0 ||
+                selected.errors.length > 0 ||
+                uploading
               }
               onSubmit={submit}
             />

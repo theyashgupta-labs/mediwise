@@ -3,7 +3,7 @@ import { policyVersion } from "@mediwise/shared";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/config/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { familyNetwork, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 const upload = messages.en.reports.upload;
 
@@ -21,6 +21,8 @@ async function sharePhoto(type: string) {
     delete: async () => true,
   });
   await renderApp("/reports/upload?shared=1");
+  const switcher = await screen.findByTestId("profile-switcher-inline");
+  await within(switcher).findByText(selfProfile.name);
 }
 
 function pickPdf() {
@@ -37,6 +39,7 @@ test("a shared JPEG joins the selected files only after Add", async () => {
   expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
 
   pickPdf();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
   const selected = within(screen.getByRole("region", { name: upload.selected }));
   expect(selected.queryByText("photo.jpeg")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: upload.addShared }));
@@ -44,16 +47,19 @@ test("a shared JPEG joins the selected files only after Add", async () => {
   expect(selected.getByText("photo.jpeg")).toBeTruthy();
   expect(screen.getByText(upload.shared(1))).toBeTruthy();
   expect(screen.queryByText(upload.sharedPrompt(1))).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(false);
 });
 
 test("Remove discards the share and keeps files picked by hand", async () => {
   await sharePhoto("jpeg");
   const remove = await screen.findByRole("button", { name: upload.removeShared });
   pickPdf();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
   fireEvent.click(remove);
   expect(screen.getByText("manual.pdf")).toBeTruthy();
   expect(screen.queryByText("photo.jpeg")).toBeNull();
   expect(screen.queryByText(upload.sharedPrompt(1))).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(false);
   expect(screen.queryByText(upload.shared(1))).toBeNull();
 });
 

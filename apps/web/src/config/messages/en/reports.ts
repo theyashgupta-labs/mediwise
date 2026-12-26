@@ -36,8 +36,8 @@ export const reports = {
     remove: (name: string) => `Remove ${name}`,
     sharedPrompt: (count: number) =>
       plural("en", count, {
-        one: "Another app shared 1 file. Add it only if it is yours.",
-        other: `Another app shared ${formatCount("en", count)} files. Add them only if they are yours.`,
+        one: "Another app shared 1 file. Add it only if you shared it.",
+        other: `Another app shared ${formatCount("en", count)} files. Add them only if you shared them.`,
       }),
     addShared: "Add",
     removeShared: "Remove",
