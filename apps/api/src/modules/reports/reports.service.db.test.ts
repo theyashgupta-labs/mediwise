@@ -79,8 +79,8 @@ test("the monthly cap blocks new Hindi text without caching a failure and keeps 
   expect(create).not.toHaveBeenCalled();
 });
 
-async function prepareTranslation(id: string) {
-  const cipher = await cipherFor(userId);
+async function prepareTranslation(id: string, owner = userId) {
+  const cipher = await cipherFor(owner);
   await db
     .update(reports)
     .set({ doctorQuestions: cipher.encryptJson(["When should I repeat the test?"]) })
@@ -241,6 +241,36 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
   const [row] = await db.select().from(reports).where(eq(reports.id, id));
   expect(row?.translations).toBeNull();
 }, 15_000);
+
+test("five stale Hindi saves do not count toward the Claude failure limit", async () => {
+  const owner = randomUUID();
+  const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 1));
+  const id = reportIds[0]!;
+  onTestFinished(async () => {
+    create.mockReset();
+    forgetUserKey(owner);
+    await db.delete(jobs).where(eq(jobs.userId, owner));
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(userKeys).where(eq(userKeys.userId, owner));
+  });
+  const cipher = await cipherFor(owner);
+  await prepareTranslation(id, owner);
+
+  for (let i = 0; i < 5; i++) {
+    create.mockImplementationOnce(async () => {
+      await db
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["When should I repeat the test?"]) })
+        .where(eq(reports.id, id));
+      return hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?");
+    });
+    await expect(translateReport(owner, id)).rejects.toMatchObject({
+      status: 409,
+      message: "The report changed. Try again.",
+    });
+  }
+  await expect(translateReport(owner, id)).resolves.toEqual({ status: "done" });
+});
 
 test("Monthly spend includes a refused Hindi translation.", async () => {
   const id = ids[1]!;
