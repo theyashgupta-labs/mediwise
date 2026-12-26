@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import {
@@ -136,8 +137,8 @@ export async function recordUsage(
   try {
     const translationOf = typeof source === "string" ? source : undefined;
     const draft = typeof source === "object" ? source : undefined;
-    const tokens = { usage: usageDifference(usage, null), ...totals, ...draft };
-    await repo.insertLostUsage(ownerUserId, tokens, translationOf);
+    const tokens = { id: randomUUID(), usage: usageDifference(usage, null), ...totals, ...draft };
+    await retryAfterPause(() => repo.insertLostUsage(ownerUserId, tokens, translationOf));
   } catch (error) {
     log.error(
       `${context} step=lost_usage input_tokens=${totals.inputTokens} output_tokens=${totals.outputTokens} unrecorded_calls=${unrecordedCalls} error=${errorMessage(error)}`,

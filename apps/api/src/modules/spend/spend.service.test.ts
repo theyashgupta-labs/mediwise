@@ -13,7 +13,7 @@ import {
 vi.mock("./spend.repo.js", () => ({ insertLostUsage: vi.fn(), listUserJobsLastDay: vi.fn() }));
 
 beforeEach(() => {
-  vi.mocked(insertLostUsage).mockClear();
+  vi.mocked(insertLostUsage).mockReset();
   vi.mocked(listUserJobsLastDay).mockReset();
 });
 
@@ -105,7 +105,7 @@ test("a translation with only an unrecorded call writes a usage row with zero to
 
   expect(insertLostUsage).toHaveBeenCalledExactlyOnceWith(
     "owner",
-    { usage, inputTokens: 0, outputTokens: 0 },
+    { id: expect.any(String), usage, inputTokens: 0, outputTokens: 0 },
     "report",
   );
 });
@@ -122,23 +122,68 @@ test("a stale attempt saves only its own unrecorded calls even without tokens", 
   Object.assign(expected.extract, { unrecordedCalls: 2 });
   expect(insertLostUsage).toHaveBeenCalledExactlyOnceWith(
     "owner",
-    { usage: expected, inputTokens: 0, outputTokens: 0 },
+    { id: expect.any(String), usage: expected, inputTokens: 0, outputTokens: 0 },
     undefined,
   );
 });
 
-test("a failed usage write logs unrecorded calls across all steps", async () => {
+function failFirstUsageWrite() {
+  vi.useFakeTimers();
   const error = vi.spyOn(log, "error").mockImplementation(() => {});
-  onTestFinished(() => error.mockRestore());
+  onTestFinished(() => {
+    error.mockRestore();
+    vi.useRealTimers();
+  });
   vi.mocked(insertLostUsage).mockRejectedValueOnce(new Error("Offline"));
+  return error;
+}
+
+test("a failed usage write retries with the same id after one second without logging", async () => {
+  const error = failFirstUsageWrite();
+  vi.mocked(insertLostUsage).mockResolvedValueOnce(undefined);
+  const usage = reportUsage();
+  usage.narrative.outputTokens = 90;
+
+  const result = recordUsage("owner", usage, { draft: true });
+  await vi.advanceTimersByTimeAsync(999);
+  expect(insertLostUsage).toHaveBeenCalledTimes(1);
+  const { id } = vi.mocked(insertLostUsage).mock.calls[0]![1];
+  expect(id).toEqual(expect.any(String));
+  await vi.advanceTimersByTimeAsync(1);
+  const tokens = { id, usage, inputTokens: 0, outputTokens: 90, draft: true };
+  expect(vi.mocked(insertLostUsage).mock.calls).toEqual([
+    ["owner", tokens, undefined],
+    ["owner", tokens, undefined],
+  ]);
+  await expect(result).resolves.toBeUndefined();
+  expect(error).not.toHaveBeenCalled();
+});
+
+test("separate usage writes get different ids even when the usage is identical", async () => {
+  const usage = reportUsage();
+  usage.narrative.outputTokens = 90;
+  await recordUsage("owner", usage);
+  await recordUsage("owner", usage);
+
+  const ids = vi.mocked(insertLostUsage).mock.calls.map(([, tokens]) => tokens.id);
+  expect(ids).toEqual([expect.any(String), expect.any(String)]);
+  expect(ids[0]).not.toBe(ids[1]);
+});
+
+test("two failed usage writes log unrecorded calls across all steps once and resolve", async () => {
+  const error = failFirstUsageWrite();
+  vi.mocked(insertLostUsage).mockRejectedValueOnce(new Error("Still offline"));
   const usage = reportUsage();
   usage.classify.unrecordedCalls = 1;
   usage.extract.unrecordedCalls = 2;
 
-  await recordUsage("owner", usage);
+  const result = recordUsage("owner", usage);
+  await vi.runAllTimersAsync();
+  await expect(result).resolves.toBeUndefined();
 
-  expect(error).toHaveBeenCalledWith(
-    "spend step=lost_usage input_tokens=0 output_tokens=0 unrecorded_calls=3 error=Offline",
+  expect(insertLostUsage).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    "spend step=lost_usage input_tokens=0 output_tokens=0 unrecorded_calls=3 error=Still offline",
   );
 });
 
