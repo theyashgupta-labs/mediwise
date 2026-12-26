@@ -276,25 +276,65 @@ test.each([
   ]);
 });
 
-test("a deleted comparison leaves the current vital risk and its question", async () => {
-  const pressure = (row: Visit, value: number) => ({
-    ...row,
-    markers: [{ ...row.markers[0]!, markerKey: "systolic_bp", unit: "mmHg", value }],
-  });
-  const previous = pressure(a, 132);
-  const current = pressure(b, 165);
-  visits.set("A", previous);
-  visits.set("B", current);
-  const draft = buildFindings(current, [previous], []).findings[0]!;
-  expect(draft).toMatchObject({ kind: "change", severity: "risk" });
-  stored[0]!.findings = [{ ...draft, body: "It rose from 132." }];
-  await deleteReport("owner", "A");
-  expect(stored[0]!.findings).toMatchObject([
-    { kind: "risk", title: expect.stringContaining("165 mmHg"), body: openFindingFallback },
-  ]);
-  expect(stored[0]!.doctorQuestions).toContainEqual(expect.stringContaining("165 mmHg"));
-  expect(JSON.stringify(stored)).not.toMatch(/132|2024/);
-});
+test.each([
+  ["stored risk change", "risk", null, true],
+  ["watch after confirmation", "risk", "watch", true],
+  ["question without a finding", "risk", null, false],
+  ["current watch despite a risk confirmation", "watch", "risk", true],
+] as const)(
+  "deleting a comparison uses the current vital status for %s",
+  async (_, status, confirmation, keepBody) => {
+    const pressure = (date: string, value: number, status: "watch" | "risk"): Visit => ({
+      date,
+      labName: "Sample Lab",
+      markers: [
+        {
+          markerKey: "systolic_bp",
+          unit: "mmHg",
+          value,
+          valueText: null,
+          status,
+          calibratedLow: null,
+          calibratedHigh: 119,
+        },
+      ],
+      studies: [],
+    });
+    const previous = pressure(a.date, 132, "watch");
+    const current = pressure(b.date, status === "risk" ? 165 : 138, status);
+    visits.set("A", previous);
+    visits.set("B", current);
+    const later = confirmation
+      ? [pressure("2025-02-11", confirmation === "watch" ? 135 : 161, confirmation)]
+      : [];
+    for (const repeat of later) visits.set("C", repeat);
+    const { findings, doctorQuestions } = buildFindings(
+      current,
+      [previous],
+      [],
+      later.map((repeat) => ({ ...repeat, reportId: "C", linked: false })),
+    );
+    expect(findings[0]).toMatchObject({ kind: "change", severity: confirmation ?? status });
+    expect(doctorQuestions.join(" ")).toContain("went from 132 mmHg");
+    stored[0] = {
+      id: "B",
+      findings: keepBody ? [{ ...findings[0]!, body: "It rose from 132." }] : [],
+      doctorQuestions,
+    };
+    await deleteReport("owner", "A");
+    expect(JSON.stringify(stored)).not.toMatch(/132|2024/);
+    if (status === "watch") {
+      expect(stored[0]).toEqual({ id: "B", findings: [], doctorQuestions: [] });
+      return;
+    }
+    expect(stored[0]!.findings).toMatchObject([
+      { kind: "risk", title: expect.stringContaining("165 mmHg"), body: openFindingFallback },
+    ]);
+    expect(stored[0]!.doctorQuestions).toEqual([
+      "My Systolic blood pressure is 165 mmHg. Should we retest or investigate?",
+    ]);
+  },
+);
 
 test("a change past the finding cap still leaves its current risk and question", async () => {
   const studies = Array.from({ length: 12 }, (_, index) => ({

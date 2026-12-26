@@ -103,12 +103,22 @@ export function rewriteHistory(
     });
     const later = orderedLaterVisits(laterIds, linked, history);
     const gap = typicalGapDays([...dates, visit.date]);
-    const rebuilt = restoreMissingRisks(
-      visit,
-      findings,
-      buildFindings(visit, earlier, patterns, later, gap),
-    );
+    const built = buildFindings(visit, earlier, patterns, later, gap);
+    const rebuilt = restoreMissingRisks(visit, findings, built, {
+      keys,
+      questions: doctorQuestions.filter((question) => !built.doctorQuestions.includes(question)),
+    });
     if (!rewriteFindings) {
+      const added = rebuilt.findings
+        .slice(built.findings.length)
+        .filter((risk) => !findings.some((row) => row.citedKeys.includes(risk.citedKeys[0]!)));
+      if (added.length) {
+        const rank = Math.max(-1, ...findings.map((row) => row.rank)) + 1;
+        const risks = engineFindings(added).map((row, index) => ({ ...row, rank: rank + index }));
+        return [
+          { id, findings: [...findings, ...risks], doctorQuestions: rebuilt.doctorQuestions },
+        ];
+      }
       return isDeepStrictEqual(doctorQuestions, rebuilt.doctorQuestions)
         ? []
         : [{ id, doctorQuestions: rebuilt.doctorQuestions }];

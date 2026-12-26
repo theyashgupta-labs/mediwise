@@ -2164,7 +2164,11 @@ test("a delete during a read rebuilds the saved comparison without another extra
   files.later.mockResolvedValueOnce([{ id: "later" }]);
   const visit = { date: "2025-02-11", labName: null, markers: [], studies: [] };
   files.visits.mockResolvedValueOnce(new Map([["later", { visit }]]));
-  files.saveResult.mockResolvedValueOnce("stale");
+  let callsAtFirstSave = 0;
+  files.saveResult.mockImplementationOnce(async () => {
+    callsAtFirstSave = calls.length;
+    return "stale";
+  });
   await expect(studyJob("history")).resolves.toBe(true);
   const [before, after] = files.saveResult.mock.calls;
   expect(before![10]).toEqual(["gone", "later"]);
@@ -2175,7 +2179,8 @@ test("a delete during a read rebuilds the saved comparison without another extra
     expect.objectContaining({ kind: "risk", citedKeys: ["hba1c"], body: "Ask about HbA1c." }),
   );
   expect(after![6]).toContainEqual(expect.objectContaining({ kind: "risk", citedKeys: ["tsh"] }));
-  expect(calls.filter((name) => name === "write_findings")).toHaveLength(1);
+  expect(calls).toContain("write_findings");
+  expect(calls).toHaveLength(callsAtFirstSave);
   expect(JSON.stringify(after![6])).not.toContain("5.41");
   expect(calls.filter((name) => name === "record_extraction")).toHaveLength(1);
 });

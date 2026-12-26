@@ -136,8 +136,12 @@ function statusText(status: VisitMarker["status"]) {
   return status ? `${status} status` : "no status";
 }
 
+function changeQuestionStart(name: string) {
+  return `My ${name} went from `;
+}
+
 function changeQuestion(name: string, a: string, b: string) {
-  return `My ${name} went from ${a} to ${b}. What could explain this change?`;
+  return `${changeQuestionStart(name)}${a} to ${b}. What could explain this change?`;
 }
 
 /**
@@ -437,16 +441,25 @@ function riskFinding({ entry, row, value }: Picked): Draft {
 
 export function restoreMissingRisks(
   current: Visit,
-  previous: Pick<FindingDraft, "kind" | "severity" | "citedKeys">[],
+  previous: Pick<FindingDraft, "kind" | "citedKeys">[],
   rebuilt: ReturnType<typeof buildFindings>,
+  dropped?: { keys: ReadonlySet<string>; questions: string[] },
 ) {
   const missing = new Set(
-    previous.flatMap(({ kind, severity, citedKeys }) =>
-      (kind === "change" || kind === "risk") && severity === "risk" ? citedKeys : [],
+    previous.flatMap(({ kind, citedKeys }) =>
+      kind === "change" || kind === "risk" ? citedKeys : [],
     ),
   );
-  for (const finding of rebuilt.findings) {
-    for (const key of finding.citedKeys) missing.delete(key);
+  const cited = new Set(rebuilt.findings.flatMap(({ citedKeys }) => citedKeys));
+  for (const key of cited) missing.delete(key);
+  if (dropped?.questions.length) {
+    for (const key of dropped.keys) {
+      if (previous.some((finding) => finding.citedKeys.includes(key))) continue;
+      const name = catalog.get(key)?.entry.name;
+      if (name && dropped.questions.some((q) => q.startsWith(changeQuestionStart(name)))) {
+        missing.add(key);
+      }
+    }
   }
   if (!missing.size) return rebuilt;
   const picked = pickMarkers(current);
@@ -459,7 +472,9 @@ export function restoreMissingRisks(
     ...rebuilt,
     findings: [
       ...rebuilt.findings,
-      ...risks.map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
+      ...risks
+        .filter((risk) => !cited.has(risk.citedKeys[0]!))
+        .map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
     ],
     doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
       0,
