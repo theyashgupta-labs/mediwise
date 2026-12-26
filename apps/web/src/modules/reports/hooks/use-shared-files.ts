@@ -3,27 +3,40 @@ import { useEffect, useRef, useState } from "react";
 import { takeSharedFiles } from "../config/shared-files";
 
 /**
- * Adds the files another app shared to MediWise, once, and removes `shared` from the URL.
+ * Holds shared files for confirmation because another person may have signed in.
  *
  * @remarks
- * The ref stops the StrictMode second effect from reading the cache again before the first read deletes it.
- * Returns how many files the share added.
+ * StrictMode repeats the effect before the cache read finishes. Both runs need the same read.
+ * Only the active run can change the URL so a late read cannot reopen the upload page.
  */
 export function useSharedFiles(add: (files: File[]) => void) {
   const { shared } = useSearch({ from: "/_app/reports/upload" });
   const navigate = useNavigate();
+  const [pending, setPending] = useState<File[]>([]);
   const [count, setCount] = useState(0);
-  const taken = useRef(false);
+  const read = useRef<Promise<File[]> | null>(null);
 
   useEffect(() => {
-    if (!shared || taken.current) return;
-    taken.current = true;
-    void takeSharedFiles().then((files) => {
-      add(files);
-      setCount(files.length);
+    if (!shared) return;
+    let active = true;
+    read.current ??= takeSharedFiles();
+    void read.current.then((files) => {
+      if (!active) return;
+      read.current = null;
+      setPending(files);
+      setCount(0);
       void navigate({ to: "/reports/upload", search: {}, replace: true });
     });
-  }, [shared, add, navigate]);
+    return () => {
+      active = false;
+    };
+  }, [shared, navigate]);
 
-  return count;
+  function confirm() {
+    add(pending);
+    setCount(pending.length);
+    setPending([]);
+  }
+
+  return { pending, count, confirm, discard: () => setPending([]) };
 }

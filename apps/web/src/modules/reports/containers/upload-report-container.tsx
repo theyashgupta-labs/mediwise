@@ -9,6 +9,7 @@ import { ConsentGateContainer, useMe, useRefreshConsents } from "@/modules/me";
 import { ProfileSwitcherContainer, useActiveProfile } from "@/modules/profiles";
 import { DropZone } from "../components/drop-zone";
 import { FilePreviewList } from "../components/file-preview-list";
+import { SharedFilesPrompt } from "../components/shared-files-prompt";
 import { UploadActions } from "../components/upload-actions";
 import { sharedFilesLine } from "../config/shared-files";
 import { usePhotoFlags } from "../hooks/use-photo-flags";
@@ -25,7 +26,7 @@ export function UploadReportContainer() {
   const refreshConsents = useRefreshConsents();
   const selected = useSelectedFiles();
   const photoFlags = usePhotoFlags(selected.files);
-  const sharedCount = useSharedFiles(selected.add);
+  const shared = useSharedFiles(selected.add);
   const { upload, progress } = useUploadReport();
   const uploading = upload.isPending;
   const messages = upload.error ? [...selected.errors, upload.error.message] : selected.errors;
@@ -66,6 +67,15 @@ export function UploadReportContainer() {
           }}
         >
           <div className="grid max-w-2xl gap-4 lg:max-w-none lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-x-10 lg:[&>*]:col-start-1">
+            <SharedFilesPrompt
+              files={shared.pending}
+              uploading={uploading}
+              onAdd={() => {
+                upload.reset();
+                shared.confirm();
+              }}
+              onRemove={shared.discard}
+            />
             <DropZone
               disabled={uploading}
               onFiles={(files) => {
@@ -77,9 +87,9 @@ export function UploadReportContainer() {
               <Camera className="mt-0.5 size-4 shrink-0" aria-hidden />
               {t.reports.upload.tips.join(" ")}
             </p>
-            {sharedCount > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
+            {shared.count > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
               <p role="status" className="text-sm">
-                {sharedFilesLine(sharedCount)}
+                {sharedFilesLine(shared.count)}
               </p>
             )}
             {selected.files.length > 0 && (

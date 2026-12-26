@@ -37,6 +37,13 @@ export const reports: Messages["reports"] = {
     uploadingFile: (name: string) => `${name} अपलोड हो रही है`,
     uploaded: "अपलोड हो गई",
     remove: (name: string) => `${name} हटाएँ`,
+    sharedPrompt: (count: number) =>
+      plural("hi", count, {
+        one: "दूसरे ऐप ने 1 फ़ाइल साझा की है। इसे तभी जोड़ें जब यह आपकी हो।",
+        other: `दूसरे ऐप ने ${formatCount("hi", count)} फ़ाइलें साझा की हैं। इन्हें तभी जोड़ें जब ये आपकी हों।`,
+      }),
+    addShared: "जोड़ें",
+    removeShared: "हटाएँ",
     shared: (count: number) =>
       `${plural("hi", count, { one: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइल जोड़ी।`, other: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइलें जोड़ीं।` })} प्रोफ़ाइल जाँचें। फिर “मेरी रिपोर्ट पढ़ें” चुनें।`,
     photo: {

@@ -34,6 +34,13 @@ export const reports = {
     uploadingFile: (name: string) => `Uploading ${name}`,
     uploaded: "Uploaded",
     remove: (name: string) => `Remove ${name}`,
+    sharedPrompt: (count: number) =>
+      plural("en", count, {
+        one: "Another app shared 1 file. Add it only if it is yours.",
+        other: `Another app shared ${formatCount("en", count)} files. Add them only if they are yours.`,
+      }),
+    addShared: "Add",
+    removeShared: "Remove",
     shared: (count: number) =>
       `We added ${plural("en", count, { one: `${formatCount("en", count)} file`, other: `${formatCount("en", count)} files` })} from another app. Check the profile. Then select Read my report.`,
     photo: {
