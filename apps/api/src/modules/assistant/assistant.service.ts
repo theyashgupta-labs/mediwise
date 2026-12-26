@@ -400,7 +400,6 @@ type QuestionTicket = {
 const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
-/** Retries replay the answer from the pending store because a cleared row holds no text. */
 function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
   return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
 }
@@ -609,13 +608,6 @@ export async function listQuestions(userId: string, profileId: string) {
   return withChips(userId, (await repo.listQuestions(userId, profileId, chatLimit)).map(toItem));
 }
 
-/**
- * Mark running tickets before the database clear so late answers cannot restore chat text.
- *
- * @remarks
- * The update misses questions that have no row yet, so their inserts must see the mark.
- * Only restore replays still present after the update because a deletion may have purged them.
- */
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   const marked = [...running].filter(

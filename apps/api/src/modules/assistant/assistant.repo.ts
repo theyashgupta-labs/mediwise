@@ -335,13 +335,7 @@ export async function listQuestions(ownerUserId: string, profileId: string, limi
   return rows.map(openQuestion(cipher));
 }
 
-/**
- * Keep cleared rows so questions still count toward quota and spend.
- *
- * @remarks
- * The account lock makes the update wait for any insert that already checked its ticket,
- * so the update sees and clears the committed row.
- */
+/** The account lock lets us wipe text from inserts still committing and keep rows for quota and spend. */
 export async function clearQuestions(ownerUserId: string, profileId: string) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
