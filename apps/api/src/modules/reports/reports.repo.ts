@@ -386,7 +386,6 @@ export async function updateReportFile(
   return updated.count > 0;
 }
 
-/** Switch paths atomically so retries cannot read identity pages from the CDN cache. */
 export async function swapReportFile(
   ownerUserId: string,
   id: string,
