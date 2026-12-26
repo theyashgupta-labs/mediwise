@@ -178,6 +178,7 @@ function wantedRegions(study: VisitStudy, alerts: string[]) {
   const covered = regions(study);
   const wanted = new Set<string>();
   for (const sentence of alerts) {
+    if (mixed.test(sentence)) return [...covered];
     const named = [...regions({ bodyRegion: sentence })].filter((key) => covered.has(key));
     if (!named.length) return [...covered];
     for (const key of named) wanted.add(key);
@@ -195,16 +196,12 @@ function sides(text: string, fallback = ["left", "right"]) {
 }
 
 function studySides(study: VisitStudy) {
-  const view = /\b(left|right|lt|rt) (lateral|decubitus|oblique|iliac fossa|hypochondrium)\b/g;
-  return sides(printed(study).replace(view, ""));
+  const name = printed(study);
+  if (!regions(study).has("chest")) return sides(name);
+  return sides(name.replace(/\b(left|right|lt|rt) (lateral|decubitus)\b/g, ""));
 }
 
-function alertScope(sentence: string) {
-  return sentence
-    .split(/[,;]|\bbut\b/i)
-    .filter((clause) => !/\b(normal|unremarkable)\b/i.test(clause))
-    .join(" ");
-}
+const mixed = /\b(normal|unremarkable)\b/i;
 
 type Scan = { visit: LaterVisit; match: VisitStudy };
 type ScanDay = {
@@ -224,10 +221,9 @@ function settleAlert(
   if (!line) return undefined;
   const keys = alertKeys(texts);
   const rules = [...keys];
-  const scopes = alerts.map(alertScope);
-  const wanted = wantedRegions(study, scopes);
+  const wanted = wantedRegions(study, alerts);
   const fallback = studySides(study);
-  const sentenceSides = scopes.map((scope) => sides(scope, fallback));
+  const sentenceSides = alerts.map((text) => (mixed.test(text) ? fallback : sides(text, fallback)));
   const alertSides = [...new Set(sentenceSides.flat())];
   const type = modality(study);
   const earlierDate = studyDate(current, study);
@@ -255,6 +251,7 @@ function settleAlert(
         repeats &&
         alerts.find(
           (sentence, index) =>
+            !mixed.test(sentence) &&
             (type === "ecg" || sentenceSides[index]!.some((side) => scanSides.includes(side))) &&
             [...alertKeys([sentence])].some((key) => found.has(key)),
         );
