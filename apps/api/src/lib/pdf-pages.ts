@@ -152,7 +152,6 @@ async function pageImage(input: string, index: number, out: string) {
   return { jpeg, width, height };
 }
 
-/** A fresh page tree limits each page to the pixels Poppler painted. */
 async function rasterTrim(dir: string, input: string, indexes: number[]) {
   const chunks: Buffer[] = [];
   const offsets: number[] = [];
