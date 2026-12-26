@@ -1680,6 +1680,43 @@ test.each(["visit lookup", "marker mapping", "profile edit"])(
   },
 );
 
+test("an undated report keeps the narrative and marker status across a birthday", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1975-03-16", sex: "male", ancestry: "unknown" };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.setSystemTime(new Date("2025-03-15T23:59:59Z"));
+  const text = "Your ESR has watch status.";
+  const calls: string[] = [];
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    const input =
+      name === "record_extraction"
+        ? { panels: [{ name: null, rows: [["ESR", 18, "mm/hr", null, 1]] }] }
+        : { sentences: [{ section: "The headline", text, citedKeys: ["esr"] }] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+  const failure = new Error("Visit lookup failed");
+  files.earlier.mockRejectedValueOnce(failure);
+  const usage = reportUsage();
+  await expect(studyJob("birthday", usage)).rejects.toBe(failure);
+
+  vi.setSystemTime(new Date("2025-03-16T00:00:01Z"));
+  await expect(studyJob("birthday", usage, 2)).resolves.toBe(true);
+  expect(calls).toEqual(["record_extraction", "write_narrative"]);
+  const [, report, markers] = files.saveResult.mock.calls[0]!;
+  expect(report.collectedAt).toBeNull();
+  expect(report.narrative.sections[0].sentences).toEqual([{ text, markerKeys: ["esr"] }]);
+  expect(markers).toMatchObject([{ markerKey: "esr", status: "watch", calibratedHigh: 15 }]);
+});
+
 test.each([
   ["unchanged inputs", []],
   ["new visit", ["write_findings"]],

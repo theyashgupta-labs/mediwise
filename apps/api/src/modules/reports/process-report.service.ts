@@ -488,8 +488,11 @@ export async function readReport(
   const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
   step("map", ` mapped=${mappedCount}/${labMappings.length}`);
 
-  const collectedAt =
-    extraction.collectedAt ?? facts.performedAt ?? new Date().toISOString().slice(0, 10);
+  let collectedAt = extraction.collectedAt ?? facts.performedAt;
+  if (!collectedAt) {
+    collectedAt = completed?.fallbackDate ?? new Date().toISOString().slice(0, 10);
+    if (completed) completed.fallbackDate = collectedAt;
+  }
   const birth =
     !person.dateOfBirth && extraction.collectedAt && extraction.patient
       ? birthFromAge(extraction.collectedAt, extraction.patient)
@@ -625,6 +628,7 @@ type ReportReads = {
   studies: StudyReads;
   studyIds: string[];
   extraction?: ExtractedReport;
+  fallbackDate?: string;
   mappings?: Awaited<ReturnType<typeof mapMarkers>>;
   narrative?: Awaited<ReturnType<typeof writeNarrative>>;
   findings?: { input: string; value: Awaited<ReturnType<typeof writeFindings>> };
