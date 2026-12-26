@@ -278,6 +278,29 @@ describe("validateFindingBody", () => {
     expect(statesSettledAsCurrent(`The report settles ${name}.`, settled)).toBe(false);
   });
 
+  test.each<[string, string, boolean]>([
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "LDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Total cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Chol HDL ratio is high.", true],
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio and Chol HDL ratio are high.", true],
+    ["bun_creatinine_ratio", "BUN/creatinine are optimal.", false],
+    ["urea_creatinine_ratio", "Urea/creatinine are optimal.", false],
+    ["ast_alt_ratio", "SGOT/SGPT are optimal.", false],
+    ["ast_alt_ratio", "SGOT:SGPT are optimal.", false],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio is high.", true],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio is high.", true],
+    ["ast_alt_ratio", "SGOT:SGPT ratio is high.", true],
+  ])("a settled %s matches %s only when expected (%s)", (markerKey, body, matches) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(body, settled)).toBe(matches);
+  });
+
   test("a g/dL unit does not state a settled albumin to globulin ratio", () => {
     const markerKey = "albumin_globulin_ratio";
     const settled = [{ markerKey, subject: "Albumin to globulin ratio", alertKeys: [] }];
