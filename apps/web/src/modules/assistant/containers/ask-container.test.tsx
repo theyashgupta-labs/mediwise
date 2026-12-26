@@ -264,7 +264,11 @@ test("a question goes out with the open report, and its answer joins the end of 
 
   expect(await screen.findByText("What was my LDL?", { selector: "article p" })).toBeTruthy();
   const posted = requests.find(({ method }) => method === "POST");
-  expect(posted?.body).toEqual({ question: "What was my LDL?", reportId });
+  expect(posted?.body).toEqual({
+    question: "What was my LDL?",
+    reportId,
+    questionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
   const items = screen.getAllByRole("article");
   expect(within(items.at(-1)!).getByText("What was my LDL?")).toBeTruthy();
   expect((input as HTMLTextAreaElement).value).toBe("");
@@ -272,6 +276,116 @@ test("a question goes out with the open report, and its answer joins the end of 
   await waitFor(() =>
     expect(requests.filter(({ path }) => path === "/me").length).toBeGreaterThan(1),
   );
+});
+
+test("a retry after reopening reuses its id and leaves a refetched answer in the chat once", async () => {
+  const ids: string[] = [];
+  const list: Question[] = [];
+  const handlers = {
+    [`POST /profiles/${selfProfile.id}/questions`]: ({ body }: { body: unknown }) => {
+      const { questionId } = body as { questionId: string };
+      ids.push(questionId);
+      const item = { ...answered, id: questionId };
+      if (ids.length === 1) {
+        list.push(item);
+        return problem(500);
+      }
+      return item;
+    },
+  };
+  network([], handlers);
+  await renderApp("/ask");
+  const send = async () => {
+    const input = await screen.findByTestId("assistant-input");
+    await userEvent.type(input, `${answered.question}{Enter}`);
+    return input as HTMLTextAreaElement;
+  };
+  await send();
+  await screen.findByTestId("assistant-error");
+  resetApp();
+  network(list, handlers);
+  await renderApp("/ask");
+  await screen.findByRole("article");
+  const input = await send();
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  await send();
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
+test.each([
+  { first: "before", retry: "none", same: false },
+  { first: "after", retry: "none", same: true },
+  { first: "during", retry: "none", same: true },
+  { first: "before", retry: "after", same: true },
+  { first: "before", retry: "during", same: true },
+  { first: "after", retry: "remount", same: true },
+])("clear chat handles failures ($first, $retry)", async ({ first, retry, same }) => {
+  const t = messages.en.assistant;
+  const ids: string[] = [];
+  let finishAsk!: (response: Response | Question) => void;
+  let finishClear!: () => void;
+  const requests = network([answered], {
+    [`POST /profiles/${selfProfile.id}/questions`]: ({ body }) => {
+      ids.push((body as { questionId: string }).questionId);
+      return new Promise<Response | Question>((resolve) => {
+        finishAsk = resolve;
+      });
+    },
+    [`DELETE /profiles/${selfProfile.id}/questions`]: () =>
+      new Promise<Response>((resolve) => {
+        finishClear = () => resolve(new Response(null, { status: 204 }));
+      }),
+  });
+  const send = async () => {
+    const count = ids.length;
+    await userEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(ids).toHaveLength(count + 1));
+  };
+  const failAsk = async () => {
+    finishAsk(problem(500));
+    await screen.findByTestId("assistant-error");
+  };
+
+  const view = await renderApp("/ask");
+  await screen.findByRole("article");
+  await userEvent.type(screen.getByTestId("assistant-input"), "Which report?");
+  await send();
+  if (retry === "remount") {
+    const finishFirst = finishAsk;
+    view.unmount();
+    await renderApp("/ask");
+    await userEvent.type(await screen.findByTestId("assistant-input"), "Which report?");
+    await send();
+    expect(ids[1]).toBe(ids[0]);
+    const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+    const before = meRequests();
+    finishFirst(problem(500));
+    await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  }
+  if (first === "before") await failAsk();
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
+  await waitFor(() => expect(finishClear).toBeDefined());
+  if (retry === "during" || retry === "after") {
+    await userEvent.click(screen.getByRole("button", { name: t.clearDialog.cancel }));
+    await send();
+    expect(ids[1]).toBe(ids[0]);
+  }
+  if (first === "during" || retry === "during") await failAsk();
+  finishClear();
+  await waitFor(() => expect(screen.queryByText(answered.question)).toBeNull());
+  if (first === "after" || retry === "after") await failAsk();
+  await send();
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids.at(-1) === ids[0]).toBe(same);
+  finishAsk(answered);
+  await screen.findByText(answered.question);
 });
 
 test("a double click on Send and two Enter presses send one question", async () => {
@@ -548,6 +662,7 @@ test("an open report that is not a uuid is dropped, and a question over 500 char
   await waitFor(() =>
     expect(requests.find(({ method }) => method === "POST")?.body).toEqual({
       question: "a".repeat(500),
+      questionId: expect.any(String),
     }),
   );
 });

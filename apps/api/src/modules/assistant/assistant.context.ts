@@ -248,7 +248,7 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
       const settlement = settleFinding(finding, current, later, gap);
       if (settlement) settlements.set(finding.id, settlement);
       if (settlement?.state === "settled") continue;
-      const reopened = reopenedAlert(finding, current);
+      const reopened = reopenedAlert(finding, current, settlement);
       if (reopened) reopenedBodies.set(finding.id, reopened.body);
     }
   }

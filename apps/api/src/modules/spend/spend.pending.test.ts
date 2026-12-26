@@ -49,6 +49,21 @@ test("the fifth pending report evicts the oldest report only", () => {
   kept.drop();
 });
 
+test("the oldest of 21 pending study jobs stays until the 101st job evicts it", () => {
+  const studies = (job: number) => pendingSave<number>("studies", job, "report");
+  for (let i = 1; i <= 21; i++) studies(i).keep(i, "alice");
+  expect(studies(1).value).toBe(1);
+
+  for (let i = 22; i <= 100; i++) studies(i).keep(i, "alice");
+  expect(studies(1).value).toBe(1);
+  studies(101).keep(101, "alice");
+  expect(studies(1).value).toBeUndefined();
+  for (let i = 2; i <= 101; i++) {
+    expect(studies(i).value).toBe(i);
+    studies(i).drop();
+  }
+});
+
 test("a purge removes only the owner's entries and blocks their unfinished saves", () => {
   const answer = (userId: string) => pendingSave<string>("assistant", userId, "question");
   const unfinished = pendingSave<string>("report", "job", "report");

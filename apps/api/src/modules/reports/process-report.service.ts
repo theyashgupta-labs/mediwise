@@ -26,6 +26,7 @@ import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
+import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
@@ -282,6 +283,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
             continue;
           }
+          const index = kept[0]!;
+          const first = pages[index]!;
+          if (index > 0 && fresh[index] === "lab_panel" && "text" in first) {
+            const stored = await download(file.storagePath);
+            try {
+              first.header = await renderPdfHeader(stored);
+            } finally {
+              releaseFileBytes(stored);
+            }
+          }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);
         }
@@ -419,6 +430,7 @@ type StudyFacts = {
   performedAt?: string;
   hasStudies: boolean;
   pageFiles?: string[];
+  completed?: ReportReads;
 };
 
 /** Claude may cite a nonexistent page, but a sole lab file remains unambiguous. */
@@ -447,8 +459,11 @@ export async function readReport(
   facts: StudyFacts = { vitals: [], hasStudies: false },
 ) {
   const step = stepLogger(reportId);
-  const extraction: ExtractedReport =
-    pages.length > 0 ? await extractReport(pages, usage.extract) : { markers: [] };
+  let extraction: ExtractedReport = { markers: [] };
+  if (pages.length > 0) {
+    extraction = facts.completed?.extraction ?? (await extractReport(pages, usage.extract));
+    if (facts.completed) facts.completed.extraction = extraction;
+  }
   const extracted = joinWrappedNames(
     extraction.markers.filter((marker) => !isPopulationRow(marker.rawName)),
     pages.flatMap((page) => ("text" in page ? [page.text] : [])),
@@ -593,6 +608,7 @@ function firstText(pages: ReportPage[]) {
 }
 
 type StudyReads = Map<string, Awaited<ReturnType<typeof readStudies>>>;
+type ReportReads = { studies: StudyReads; extraction?: ExtractedReport };
 
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
 async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed: StudyReads) {
@@ -677,7 +693,7 @@ type PendingReport = {
 
 function pendingReport(jobId: string, reportId: string) {
   const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
-  const studies = pendingSave<{ profile: string; reads: StudyReads }>("studies", jobId, reportId);
+  const studies = pendingSave<{ profile: string; reads: ReportReads }>("studies", jobId, reportId);
   function drop() {
     result.drop();
     studies.drop();
@@ -700,9 +716,9 @@ function pendingReport(jobId: string, reportId: string) {
       keep(value: PendingReport) {
         result.keep({ ...value, profile }, ownerUserId);
       },
-      studyReads() {
+      reportReads() {
         if (studies.value) return studies.value.reads;
-        const reads: StudyReads = new Map();
+        const reads: ReportReads = { studies: new Map() };
         studies.keep({ reads, profile }, ownerUserId);
         return reads;
       },
@@ -775,9 +791,8 @@ export async function processReport(
       }
       await assertJobClaim("write");
       const { propose } = kept;
-      await propose().catch((error: unknown) => {
+      await retryAfterPause(propose, (error) => {
         if (error instanceof ClaimLostError) throw error;
-        return propose();
       });
       const saved = await finishReport(reportId, kept, pending);
       if (saved === true) {
@@ -821,8 +836,12 @@ async function readReportFiles(
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
   );
 
-  const completed: StudyReads = studyFiles.length && pending ? pending.studyReads() : new Map();
-  const { studies, ageYears, labs: studyLabs } = await readStudyFiles(studyFiles, usage, completed);
+  const completed = studyFiles.length || lab.length ? pending?.reportReads() : undefined;
+  const {
+    studies,
+    ageYears,
+    labs: studyLabs,
+  } = await readStudyFiles(studyFiles, usage, completed?.studies ?? new Map());
   const vitals = vitalValues(studies);
   const performedAt = studies.flatMap((study) => study.performedAt ?? []).sort()[0];
   step("studies", ` studies=${studies.length} vitals=${vitals.length}`);
@@ -835,6 +854,7 @@ async function readReportFiles(
           performedAt,
           hasStudies: studies.length + films.length > 0,
           pageFiles: labFiles,
+          completed,
         })
       : undefined;
   const collectedAt = read?.extraction.collectedAt ?? performedAt ?? null;

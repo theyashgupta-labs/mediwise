@@ -32,7 +32,11 @@ const catalog = new Map(
 );
 const studyNames = new Map(studyMarkers.map((entry) => [entry.key, entry.name]));
 const core = new Set(coreMarkerKeys);
-const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const monthNames =
+  "January February March April May June July August September October November December".split(
+    " ",
+  );
+const months = monthNames.map((name) => name.slice(0, 3));
 const severityOrder: Record<FindingSeverity, number> = { risk: 0, watch: 1, optimal: 2 };
 const kindOrder: Record<FindingKind, number> = {
   study_alert: -1,
@@ -269,22 +273,44 @@ function alertFindings(current: Visit) {
   });
 }
 
-/**
- * Gives the engine text for a stored study alert that was saved as settled, else undefined.
- *
- * @remarks
- * Only an alert saved while open ends with the engine note, so no wording match is needed.
- */
+function namesStaleDate(body: string, date: string, confirmed?: string) {
+  const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
+  for (const [, day, name, year] of body.matchAll(dates)) {
+    const names = name?.length === 3 ? months : monthNames;
+    const month = names.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
+    if (!month) continue;
+    const period = `${year}-${String(month).padStart(2, "0")}`;
+    const printed = day ? `${period}-${day.padStart(2, "0")}` : period;
+    if (printed > date && printed !== confirmed?.slice(0, printed.length)) return true;
+  }
+  return false;
+}
+
+/** A stored body can still refer to a later report that no longer settles the finding. */
 export function reopenedAlert(
   finding: Pick<FindingDraft, "kind" | "citedStudyIds"> & { body: string },
   current: Visit,
+  settlement?: Pick<Settlement, "state" | "date">,
 ) {
-  if (finding.kind !== "study_alert") return undefined;
-  const draft = alertFindings(current).find(
-    ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
-  );
-  if (!draft || finding.body.endsWith(draft.note)) return undefined;
-  return { body: `${draft.fallback} ${draft.note}`, askDoctor: draft.askDoctor };
+  const { kind, body } = finding;
+  const stale =
+    /\bsettl/i.test(body) ||
+    namesStaleDate(body, current.date, settlement?.date) ||
+    (!settlement &&
+      (kind === "risk" || kind === "change" || kind === "study_alert") &&
+      /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
+  if (kind === "study_alert") {
+    const draft = alertFindings(current).find(
+      ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
+    );
+    if (!draft) return undefined;
+    const text = `${draft.fallback} ${draft.note}`;
+    if (!body.endsWith(draft.note)) return { body: text, askDoctor: draft.askDoctor };
+    return stale ? { body: text } : undefined;
+  }
+  if (!stale) return undefined;
+  const fallback = "This report has this result. Ask your doctor about this result.";
+  return { body: body.endsWith(methodNote) ? `${fallback} ${methodNote}` : fallback };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */

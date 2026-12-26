@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
 import { buildFindings, reopenedAlert } from "./findings.js";
-import type { PatternMatch, Visit, VisitMarker } from "./types.js";
+import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
 const current = fixture.current as Visit;
@@ -262,6 +262,70 @@ describe("buildFindings rules", () => {
   });
 });
 
+describe("reopened findings", () => {
+  const current = visit("2025-02-10", [marker("tsh", 6.1, "µIU/mL", "risk")]);
+  const stored = {
+    citedKeys: ["tsh"],
+    citedStudyIds: [],
+    body: "Settled by the report of 11 Feb 2025.",
+  };
+  const fallback = "This report has this result. Ask your doctor about this result.";
+  const note = "Ask your doctor about this line of the report.";
+  const repeat = "The report of 11 Feb 2025 repeats it.";
+  const confirmed = { state: "confirmed" as const, date: "2025-02-11" };
+  const april = { ...confirmed, date: "2025-04-15" };
+  const visitWithAlert = {
+    ...current,
+    studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
+  };
+
+  test("a reopened change keeps the caution about different labs", () => {
+    const caution =
+      "Different labs measured these values, so the method may differ. Compare them with care.";
+    const body = `${repeat} ${caution}`;
+    expect(reopenedAlert({ ...stored, kind: "change", body }, current)?.body).toBe(
+      `${fallback} ${caution}`,
+    );
+  });
+
+  test.each<[FindingKind, string, typeof confirmed | undefined, boolean]>([
+    ["risk", stored.body, undefined, true],
+    ["change", "A report settles this result.", confirmed, true],
+    ["change", "TSH rose from 2 Jan 2025 to 10 Feb 2025.", undefined, false],
+    ["change", "TSH rose from Dec 2024 to Feb 2025.", undefined, false],
+    ["risk", repeat, confirmed, false],
+    ["risk", repeat, april, true],
+    ["change", "The report of March 2025 repeats it.", april, true],
+    ["risk", "The report of April 2025 repeats it.", april, false],
+    ["risk", "The report of 1 Apr 2025 repeats it.", april, true],
+    ["risk", repeat, undefined, true],
+    ["risk", "The report of 12 Feb 2025 repeats it.", confirmed, true],
+    ["change", "It was high on 10 Feb 2025 and 11 February 2025.", undefined, true],
+    ["link", "The report of March 2025 agrees.", undefined, true],
+    ["link", "It decreased 2099 units.", undefined, false],
+    ["risk", "The later test agrees.", undefined, true],
+    ["change", "It repeats it.", undefined, true],
+    ["study_alert", `A later scan agrees. ${note}`, undefined, true],
+    ["link", stored.body, undefined, true],
+    ["link", "The later test agrees.", undefined, false],
+    ["study", "A later scan agrees.", undefined, false],
+    ["study", "The later study agrees.", undefined, false],
+    ["good_news", "The later report agrees.", undefined, false],
+    ["good_news", "It repeats it.", undefined, false],
+    ["good_news", "Both results are optimal.", undefined, false],
+    ["study_alert", `${repeat} ${note}`, confirmed, false],
+    ["study_alert", `${repeat} ${note}`, undefined, true],
+    ["study_alert", `The report settles it. ${note}`, confirmed, true],
+    ["study_alert", "This report prints this line.", undefined, true],
+  ])("%s with body %s and settlement %j has stale status %s", (kind, body, settlement, stale) => {
+    const finding = { ...stored, kind, body, citedStudyIds: [ultrasound.id] };
+    const result = reopenedAlert(finding, visitWithAlert, settlement);
+    const text =
+      kind === "study_alert" ? `Your ultrasound report prints this line. ${note}` : fallback;
+    expect(result?.body).toBe(stale ? text : undefined);
+  });
+});
+
 describe("study alerts", () => {
   const massImpression = [
     "Grade I fatty liver.",
@@ -292,10 +356,9 @@ describe("study alerts", () => {
     },
   );
 
-  test("an open alert, a marker and a study without an alert keep their stored bodies", () => {
+  test("an open alert and a study without an alert keep their stored bodies", () => {
     const body = "This line is printed. Ask your doctor about this line of the report.";
     expect(reopenedAlert({ ...stored, body }, current)).toBeUndefined();
-    expect(reopenedAlert({ ...stored, kind: "risk" }, current)).toBeUndefined();
     expect(reopenedAlert(stored, withStudy({ impression: "No mass." }))).toBeUndefined();
   });
 

@@ -362,7 +362,7 @@ describe("writeFindings", () => {
     expect(usage.rejections).toEqual(["missing"]);
   });
 
-  test("a settled finding reaches the prompt as settled, and a body that calls it current is retried", async () => {
+  test("a settled finding stores the fallback even after a valid retry", async () => {
     const current = {
       number: 3,
       body: "The report mentions a mass in the right adnexa.",
@@ -386,7 +386,7 @@ describe("writeFindings", () => {
       "A finding marked settled is not a current result.",
     );
     expect(usage.rejections).toEqual(["settled_as_current"]);
-    expect(findings.at(-1)?.body).toBe(fixed.body);
+    expect(findings.at(-1)?.body).toBe(settledAlert.fallback);
   });
 
   test("no drafts make no call", async () => {

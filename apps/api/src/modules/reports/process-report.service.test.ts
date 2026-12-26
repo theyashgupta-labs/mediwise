@@ -11,7 +11,7 @@ import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
-import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
+import { pdfPageTexts, renderPdfHeader, runPdfTool } from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
@@ -185,6 +185,7 @@ const files = vi.hoisted(() => ({
   person: {} as { dateOfBirth?: string; sex?: string; ancestry?: string },
   deleted: vi.fn(),
   near: vi.fn(),
+  earlier: vi.fn(),
   visits: vi.fn(),
   links: vi.fn(),
   drains: 0,
@@ -194,7 +195,7 @@ const files = vi.hoisted(() => ({
 
 vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: files.deleted }));
 vi.mock("../findings/findings.repo.js", () => ({
-  findEarlierVisits: async () => [],
+  findEarlierVisits: files.earlier,
   findVisits: files.visits,
 }));
 vi.mock("../links/links.repo.js", () => ({
@@ -302,6 +303,7 @@ beforeEach(() => {
   files.transfers.length = 0;
   files.deleted.mockReset().mockResolvedValue(false);
   files.near.mockReset().mockResolvedValue([]);
+  files.earlier.mockReset().mockResolvedValue([]);
   files.visits.mockReset().mockResolvedValue(new Map());
   files.links.mockClear();
   files.drains = 0;
@@ -352,9 +354,11 @@ async function photos(numbers: number[]) {
   }
 }
 
+type ToolBlock = { type: "text"; text: string } | { type: "image"; source: { data: string } };
+
 type ToolRequest = {
   tools: [{ name: string }];
-  messages: [{ content: ({ type: "text" } | { type: "image"; source: { data: string } })[] }];
+  messages: [{ content: ToolBlock[] }];
 };
 
 const extractionError = new Error("Stop at extraction");
@@ -775,6 +779,81 @@ test("an upload that stores the PDF but loses the response removes only the new 
   expect(files.saved).toEqual([]);
 });
 
+test("both reads send only the lab letterhead when the identity page comes first", async () => {
+  const url = new URL("../../../fixtures/golden/sample-2024.pdf", import.meta.url);
+  const sample = await readFile(url);
+  const raw = await keepPdfPages(sample, [0, 1]);
+  const pages = ["identity_document", "lab_panel"];
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", raw);
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
+  const reads: ToolBlock[][] = [];
+  edge.create.mockImplementation(async ({ tools, messages }: ToolRequest) => {
+    const { name } = tools[0];
+    if (name === "record_extraction") {
+      reads.push(messages[0].content);
+      throw extractionError;
+    }
+    expect(name).toBe("classify_pages");
+    return {
+      content: [{ type: "tool_use", name, input: { pages } }],
+      usage: { input_tokens: 10, output_tokens: 1 },
+    };
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  const { storagePath, pageClasses } = files.rows[0]!;
+  expect(storagePath).not.toBe("path-0");
+  expect(pageClasses).toEqual(pages);
+  const stored = files.raw.get(storagePath)!;
+  const header = (await renderPdfHeader(stored)).toString("base64");
+  expect(header).not.toBe((await renderPdfHeader(raw)).toString("base64"));
+  files.read.mockClear();
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(files.read).toHaveBeenCalledWith(storagePath);
+  expect(reads).toHaveLength(2);
+  for (const content of reads) {
+    const images = content.flatMap((block) => (block.type === "image" ? [block.source.data] : []));
+    const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+    expect(images).toEqual([header]);
+    expect(text).toContain("Kidney");
+    expect(text).not.toMatch(/Arjun Mehta|SD24030917/);
+  }
+});
+
+test("a failed letterhead render leaves the trimmed PDF and page classes saved", async () => {
+  const url = new URL("../../../fixtures/golden/sample-2024.pdf", import.meta.url);
+  const raw = await keepPdfPages(await readFile(url), [0, 1]);
+  const pages = ["identity_document", "lab_panel"];
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", raw);
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  const poppler = await import("../../lib/poppler.js");
+  const error = new Error("Letterhead render failed");
+  const render = renderPdfHeader;
+  const header = vi.spyOn(poppler, "renderPdfHeader");
+  onTestFinished(() => header.mockRestore());
+  header.mockImplementationOnce(render).mockRejectedValueOnce(error);
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(error);
+
+  const { storagePath, pageClasses } = files.rows[0]!;
+  expect(storagePath).not.toBe("path-0");
+  expect(pageClasses).toEqual(pages);
+  const stored = await pdfPageTexts(files.raw.get(storagePath)!);
+  expect(stored).toEqual([expect.stringContaining("Kidney")]);
+  expect(stored![0]).not.toMatch(/Arjun Mehta|SD24030917/);
+});
+
 test("removing a page downloads the PDF only once", async () => {
   await pdfWithIdentityPage();
   const renew = async () => files.upload.mock.calls.length === 0;
@@ -1048,7 +1127,9 @@ test("a retry after a link lookup error proposes a new match before saving", asy
 
   const failure = new Error("Lookup failed");
   files.near.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
-  await expect(run(2)).rejects.toBe(failure);
+  const rejected = expect(run(2)).rejects.toBe(failure);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
   expect(files.saveResult).toHaveBeenCalledTimes(2);
 
   const date = "2026-01-02";
@@ -1524,6 +1605,54 @@ test("a retry reads only missing studies and saves all studies in file order wit
   });
 });
 
+test.each(["visit lookup", "marker mapping", "profile edit"])(
+  "a lab retry after a %s repeats extraction only if the profile changed",
+  async (scenario) => {
+    await photos([1]);
+    files.rows[0]!.pageClasses = ["lab_panel"];
+    files.person = { dateOfBirth: "1988-01-01", ancestry: "unknown" };
+    const failure = new Error("Read failed");
+    let failMapping = scenario === "marker mapping";
+    if (!failMapping) files.earlier.mockRejectedValueOnce(failure);
+    const calls: string[] = [];
+    edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+      const { name } = tools[0];
+      calls.push(name);
+      if (name === "map_markers" && failMapping) {
+        failMapping = false;
+        throw failure;
+      }
+      const input =
+        name === "record_extraction"
+          ? { panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }] }
+          : { mappings: [{ index: 0, markerKey: "ferritin" }] };
+      return {
+        content: [{ type: "tool_use", name, input }],
+        usage: { input_tokens: 7, output_tokens: 5 },
+      };
+    });
+
+    const usage = reportUsage();
+    await expect(studyJob(scenario, usage)).rejects.toBe(failure);
+    expect(usage.extract).toMatchObject({ inputTokens: 7, outputTokens: 5 });
+    if (scenario === "profile edit") files.person.ancestry = "south_asian";
+    const retryUsage = structuredClone(usage);
+    await expect(studyJob(scenario, retryUsage, 2)).resolves.toBe(true);
+    const count = scenario === "profile edit" ? 2 : 1;
+    expect(calls.filter((name) => name === "record_extraction")).toHaveLength(count);
+    expect(retryUsage.extract).toMatchObject({ inputTokens: 7 * count, outputTokens: 5 * count });
+    expect(files.saveResult.mock.calls[0]![2]).toMatchObject([
+      {
+        reportFileId: "file-0",
+        rawName: "Sample A",
+        markerKey: "ferritin",
+        value: 65,
+        unit: "ng/mL",
+      },
+    ]);
+  },
+);
+
 test("a profile edit discards partial study reads before the same job retries", async () => {
   await photos([1, 2, 3]);
   files.person = { ancestry: "unknown" };
@@ -1617,7 +1746,11 @@ test("the last attempt retries a link lookup and saves without another Claude ca
   edge.create.mockClear();
   files.near.mockClear().mockRejectedValueOnce(new Error("Lookup failed"));
 
-  await expect(studyJob("replay", usage, 3)).resolves.toBe(true);
+  const retry = studyJob("replay", usage, 3);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(files.near).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(retry).resolves.toBe(true);
   expect(files.near).toHaveBeenCalledTimes(2);
   expect(files.saveResult).toHaveBeenCalledTimes(3);
   expect(files.downloads).toBe(1);
@@ -1625,6 +1758,20 @@ test("the last attempt retries a link lookup and saves without another Claude ca
 
   await expect(studyJob("replay")).resolves.toBe(true);
   expect(reads.scan).toHaveLength(2);
+});
+
+test("claim loss on a kept link lookup rejects immediately without a retry", async () => {
+  await photos([1]);
+  stubStudies(async (photo) => studyResult(photo));
+  await expectFailedSave(() => studyJob("lost-link-claim"));
+  const error = new ClaimLostError();
+  files.near.mockClear().mockRejectedValueOnce(error);
+  const retry = studyJob("lost-link-claim", reportUsage(), 2).catch((reason: unknown) => reason);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await Promise.race([retry, "pending"])).toBe(error);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(files.near).toHaveBeenCalledTimes(1);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
 });
 
 test("a successful job drops its saved study results", async () => {
