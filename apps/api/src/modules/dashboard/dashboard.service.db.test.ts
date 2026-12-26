@@ -1,6 +1,8 @@
 import { daysBetween } from "@mediwise/engine";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
+import { db } from "../../db/client.js";
+import { reportFiles, reports } from "../../db/schema.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import { getDashboard, getFamily } from "./dashboard.service.js";
 
@@ -77,4 +79,30 @@ test("Home attention reads every report: B12 at risk on the full panel stays, Hb
     reportId: reportIds[dense.findIndex((report) => report.labName === "Moon Labs")],
     date: "2026-09-15",
   });
+});
+
+test("Home blocks retry only for the report with a dropped original", async () => {
+  const { userId, profileId } = await seedWithoutLastReport();
+  const dropped = randomUUID();
+  const retryable = randomUUID();
+  const report = { profileId, status: "failed", sourceKind: "pdf" } as const;
+  await db.insert(reports).values([
+    { ...report, id: dropped, collectedAt: "2026-12-02" },
+    { ...report, id: retryable, collectedAt: "2026-12-01" },
+  ]);
+  const file = { mime: "application/pdf", size: 1, skipReason: "identity" } as const;
+  await db.insert(reportFiles).values([
+    { ...file, reportId: dropped, storagePath: `${userId}/${dropped}/0.pdf` },
+    {
+      ...file,
+      reportId: retryable,
+      storagePath: `${userId}/${retryable}/0.pdf`,
+      pageClasses: ["identity_document"],
+    },
+  ]);
+  const { recent } = await getDashboard(userId, profileId);
+  expect(recent.slice(0, 2)).toMatchObject([
+    { id: dropped, canRetry: false },
+    { id: retryable, canRetry: true },
+  ]);
 });

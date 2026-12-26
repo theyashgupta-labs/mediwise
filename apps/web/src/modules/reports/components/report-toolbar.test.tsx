@@ -28,6 +28,7 @@ const detail: ReportDetail = {
   id: "report-1",
   profileId: "profile-1",
   status: "failed",
+  canRetry: true,
   error: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   header: {

@@ -98,6 +98,19 @@ export const balance = sql<number>`coalesce(sum(${creditsLedger.delta}), 0)::int
 
 export const storageDeadline = sql`now() + interval '130 minutes'`;
 
+export const droppedOriginal = and(
+  eq(reportFiles.skipReason, "identity"),
+  isNull(reportFiles.pageClasses),
+);
+
+export function canRetryReport(executor: Pick<Tx, "select">) {
+  const dropped = executor
+    .select({ id: reportFiles.id })
+    .from(reportFiles)
+    .where(and(eq(reportFiles.reportId, reports.id), droppedOriginal));
+  return sql<boolean>`not exists ${dropped}`;
+}
+
 export function untrimmedOriginal(executor: Pick<Tx, "select">, due?: SQL) {
   return and(
     isNull(reportFiles.skipReason),

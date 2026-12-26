@@ -6,6 +6,7 @@ const repo = vi.hoisted(() => ({
   listExpiredReports: vi.fn(async () => [{ id: "queued", owner: "owner", status: "queued" }]),
   dropExpiredOriginals: vi.fn(async () => {
     pending.add("untrimmed");
+    pending.add("other-file");
   }),
   deleteOldDrafts: vi.fn<Sweep>(async () => {
     pending.add("draft");
