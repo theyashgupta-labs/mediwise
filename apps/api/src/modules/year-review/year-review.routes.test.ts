@@ -339,12 +339,16 @@ describe("intro", () => {
     onTestFinished(() => save.mockRestore());
 
     const paid = goodIntro.map(({ text }) => text);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 6; i++) {
       const { status, body } = await writeIntro(store.account.owner);
       expect(status).toBe(200);
-      expect.soft(body.intro).toEqual(i < 5 ? paid : engineText);
+      expect(body.intro).toEqual(paid);
     }
-    expect(store.create).toHaveBeenCalledTimes(5);
+    store.reports[3]!.score = 87;
+    const changed = await writeIntro(store.account.owner);
+    expect(changed.body.intro).toContain("Your score went from 80 to 87.");
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(store.jobs).toHaveLength(1);
   });
 
   test("two rejected intros log both problems in order and return the engine text", async ({
@@ -431,17 +435,59 @@ describe("cache", () => {
       save.mockRestore();
     });
 
-    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: engineText } });
+    const sentences = goodIntro.map(({ text }) => text);
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
     expect(store.intros.has(profileId)).toBe(false);
     expect(store.create).toHaveBeenCalledTimes(1);
 
     const retry = await writeIntro();
 
     expect(store.create).toHaveBeenCalledTimes(1);
-    const sentences = goodIntro.map(({ text }) => text);
     expect(retry).toMatchObject({ status: 200, body: { intro: sentences } });
     expect(store.intros.get(profileId)?.sentences).toEqual(sentences);
     expect(store.jobs).toMatchObject([{ outputTokens: 80 }]);
+  });
+
+  test("the monthly cap still permits a retry to save a paid rejection", async ({
+    onTestFinished,
+  }) => {
+    store.account.owner = "rejected";
+    store.create.mockResolvedValue(intro([{ text: "Bad; sentence.", citedKeys: [] }]));
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+
+    await writeIntro(store.account.owner);
+    expect(store.intros.size).toBe(0);
+    store.jobs.push({ outputTokens: env.CLAUDE_MONTHLY_CAP_CENTS * 1000 });
+    expect((await writeIntro(store.account.owner)).body.intro).toEqual(engineText);
+    expect(store.intros.get(profileId)?.sentences).toBeNull();
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
+  test("changed facts need a new call after an intro save fails", async ({ onTestFinished }) => {
+    store.account.owner = "changed";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+
+    await writeIntro(store.account.owner);
+    store.reports[3]!.score = 87;
+    await writeIntro(store.account.owner);
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
+  test("an unsaved intro expires after an hour", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    store.account.owner = "expired";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => {
+      save.mockRestore();
+      vi.useRealTimers();
+    });
+
+    await writeIntro(store.account.owner);
+    vi.advanceTimersByTime(3_600_000);
+    await writeIntro(store.account.owner);
+    expect(store.create).toHaveBeenCalledTimes(2);
   });
 
   test("a second write uses the cached intro and makes no Claude call", async () => {

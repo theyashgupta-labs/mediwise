@@ -277,6 +277,28 @@ test("a lost save reply skips the committed report without another paid read", a
   expect(job).toMatchObject({ status: "done", attempts: 1 });
 });
 
+test("a job retry saves the paid report with one debit and one classification", async () => {
+  const film = await unclassifiedFilm();
+  const save = vi
+    .spyOn(reportsRepo, "saveReportResult")
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockRejectedValueOnce(new Error("Offline"));
+  onTestFinished(() => save.mockRestore());
+
+  await startWorker().stop();
+  await expectSingleDebit(film);
+  await prioritizeQueuedReport(film.userId);
+  await startWorker().stop();
+
+  expect(film.download).toHaveBeenCalledTimes(1);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledTimes(3);
+  expect(await reportsRepo.findReportStatus(film.reportId)).toBe("done");
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, film.id));
+  expect(job).toMatchObject({ status: "done", attempts: 2, inputTokens: 12, outputTokens: 5 });
+  await expectSingleDebit(film);
+});
+
 test("a persistent error gets two saves per attempt and stops after three attempts", async () => {
   const { id, reportId, userId } = await unclassifiedFilm();
   const save = vi.spyOn(reportsRepo, "saveReportResult").mockRejectedValue(new Error("Offline"));
@@ -294,7 +316,8 @@ test("a persistent error gets two saves per attempt and stops after three attemp
     const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
     expect(job).toMatchObject({ attempts: attempt, status: attempt < 3 ? "queued" : "failed" });
     expect.soft(save).toHaveBeenCalledTimes(attempt * 2);
-    expect(create).toHaveBeenCalledTimes(attempt);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(job).toMatchObject({ inputTokens: 12, outputTokens: 5 });
   }
   expect(await reportsRepo.findReportStatus(reportId)).toBe("failed");
   expect(await findBalance(userId)).toBe(1);

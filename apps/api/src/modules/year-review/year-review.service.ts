@@ -11,6 +11,7 @@ import { type NarrativeProblem, validateNarrative } from "../narrative/index.js"
 import {
   atClaudeFailureLimit,
   isOverBudget,
+  pendingSave,
   recordUsage,
   runPaidCall,
   stepCostCents,
@@ -285,6 +286,19 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     const hash = introHash(model, facts);
     const stored = await cachedIntro(profileId, review, hash);
     if (stored) return { ...review, intro: stored };
+    const pending = pendingSave<string[] | null>("intro", userId, profileId, hash);
+    async function save(sentences: string[] | null) {
+      try {
+        await trackClaudeFailures(userId, repo.saveIntro(profileId, { hash, sentences }));
+        pending.drop();
+      } catch (error) {
+        pending.keep(sentences);
+        log.warn("Year review intro save failed", error);
+      }
+      return { ...review, intro: sentences ?? engineIntro(review) };
+    }
+
+    if (pending.value !== undefined) return save(pending.value);
     if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
       return { ...review, intro: engineIntro(review) };
     }
@@ -294,10 +308,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     const usage = stepUsage(model);
     try {
       const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
-      await trackClaudeFailures(userId, repo.saveIntro(profileId, { hash, sentences })).catch(
-        (error) => log.warn("Year review intro save failed", error),
-      );
-      return { ...review, intro: sentences ?? engineIntro(review) };
+      return await save(sentences);
     } catch (error) {
       log.warn("Year review intro failed", error);
       return { ...review, intro: engineIntro(review) };

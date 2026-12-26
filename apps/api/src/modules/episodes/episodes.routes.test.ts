@@ -376,13 +376,16 @@ describe("episode page", () => {
     onTestFinished(() => save.mockRestore());
 
     const paid = goodSummary.map(({ text }) => text);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 6; i++) {
       const { status, body } = await call("GET", `/episodes/${id}`, undefined, user);
       expect(status).toBe(200);
-      if (i < 5) expect.soft(body.summary).toEqual(paid);
-      else expect.soft(body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+      expect(body.summary).toEqual(paid);
     }
-    expect(store.create).toHaveBeenCalledTimes(5);
+    store.markers.get(ids.reports[0]!)![0]!.value += 1;
+    const { body } = await call("GET", `/episodes/${id}`, undefined, user);
+    expect(body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(store.jobs).toHaveLength(1);
   });
 
   test("two rejected summaries log both problems in order and return the engine summary", async ({
@@ -605,14 +608,14 @@ describe("episode page", () => {
 
     const first = await call("GET", `/episodes/${id}`);
     expect(first.status).toBe(200);
-    expect(first.body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+    const sentences = goodSummary.map(({ text }) => text);
+    expect(first.body.summary).toEqual(sentences);
     expect(store.episodes[0]!.summary).toBeNull();
     expect(store.create).toHaveBeenCalledTimes(1);
 
     const retry = await call("GET", `/episodes/${id}`);
 
     expect(store.create).toHaveBeenCalledTimes(1);
-    const sentences = goodSummary.map(({ text }) => text);
     expect(retry).toMatchObject({ status: 200, body: { summary: sentences } });
     expect(store.episodes[0]!.summary?.sentences).toEqual(sentences);
     expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);

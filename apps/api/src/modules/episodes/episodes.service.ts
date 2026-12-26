@@ -20,6 +20,7 @@ import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
   isOverBudget,
+  pendingSave,
   recordUsage,
   runPaidCall,
   stepCostCents,
@@ -308,6 +309,19 @@ async function summarizeEpisode(userId: string, id: string) {
   if (page.timeline.length === 0) return { ...page, summary: engineSummary(page) };
   const { facts, model, hash, cached } = summaryInput(current);
   if (cached) return { ...page, summary: cached };
+  const pending = pendingSave<string[] | null>("summary", userId, id, hash);
+  async function save(sentences: string[] | null) {
+    try {
+      await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences }));
+      pending.drop();
+    } catch (error) {
+      pending.keep(sentences);
+      log.warn("Episode summary save failed", error);
+    }
+    return { ...page, summary: sentences ?? engineSummary(page) };
+  }
+
+  if (pending.value !== undefined) return save(pending.value);
   if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
     return { ...page, summary: engineSummary(page) };
   }
@@ -320,10 +334,7 @@ async function summarizeEpisode(userId: string, id: string) {
   const usage = stepUsage(model);
   try {
     const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, usage));
-    await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences })).catch((error) =>
-      log.warn("Episode summary save failed", error),
-    );
-    return { ...page, summary: sentences ?? engineSummary(page) };
+    return await save(sentences);
   } catch (error) {
     log.warn("Episode summary failed", error);
     return { ...page, summary: engineSummary(page) };

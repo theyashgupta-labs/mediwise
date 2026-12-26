@@ -35,13 +35,14 @@ import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { listFindings } from "../findings/index.js";
 import { listReportLinks, loadSequence, settleStored } from "../links/index.js";
-import { reportUsage, stepUsage } from "../extraction/index.js";
-import { writeHindi } from "../narrative/index.js";
+import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { hindiSystem, writeHindi } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
   claudeCostCents,
   isOverBudget,
+  pendingSave,
   recordUsage,
   runPaidCall,
   trackClaudeFailures,
@@ -693,9 +694,6 @@ export async function translateReport(userId: string, id: string) {
     ]);
     if (!fresh) throw new AppError(404, "We could not find this report");
     if (fresh.translations?.hi) return { status: fresh.translations.hi.status };
-    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
-      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
-    }
     const english = [
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
@@ -713,16 +711,40 @@ export async function translateReport(userId: string, id: string) {
         }),
       ),
     ];
-    const usage = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
+    const model = env.ANTHROPIC_NARRATIVE_MODEL;
+    type Draft = { hindi: Map<string, string> | null; usage: StepUsage };
+    const pending = pendingSave<Draft>(
+      "translation",
+      userId,
+      id,
+      model,
+      hindiSystem,
+      english,
+      printedNames,
+    );
+    const save = async (draft: Draft) => {
+      const translation = draft.hindi
+        ? { status: "done" as const, text: Object.fromEntries(draft.hindi) }
+        : { status: "failed" as const, text: {} };
+      const write = () =>
+        repo.saveTranslation(id, { ...fresh.translations, hi: translation }, draft.usage);
+      try {
+        await trackClaudeFailures(userId, write().catch(write));
+        pending.drop();
+      } catch (error) {
+        pending.keep(draft);
+        throw error;
+      }
+      return { status: translation.status };
+    };
+    if (pending.value) return save(pending.value);
+    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
+      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
+    }
+    const usage = stepUsage(model);
     try {
       const hindi = await trackClaudeFailures(userId, writeHindi(english, printedNames, usage));
-      const translation = hindi
-        ? { status: "done" as const, text: Object.fromEntries(hindi) }
-        : { status: "failed" as const, text: {} };
-      const save = () =>
-        repo.saveTranslation(id, { ...fresh.translations, hi: translation }, usage);
-      await trackClaudeFailures(userId, save().catch(save));
-      return { status: translation.status };
+      return await save({ hindi, usage });
     } finally {
       await recordUsage(userId, { ...reportUsage(), translate: usage }, id);
     }

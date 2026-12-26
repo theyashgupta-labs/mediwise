@@ -42,6 +42,7 @@ import {
 } from "../findings/index.js";
 import { loadLaterVisits, proposeLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
+import { pendingSave } from "../spend/index.js";
 import { readStudies, type StudyDraft, type StudyPage, vitalValues } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
@@ -560,6 +561,33 @@ function checkRereadJobs(state: { latest: string; hasUnfinished: boolean } | und
   if (state && state.latest !== "done") throw new Error("The latest job for this report failed.");
 }
 
+type SaveReport = () => ReturnType<typeof repo.saveReportResult>;
+
+function pendingReport(jobId: string, reportId: string) {
+  return pendingSave<SaveReport>("report", jobId, reportId);
+}
+
+export function discardReportSave(jobId: string, reportId: string) {
+  pendingReport(jobId, reportId).drop();
+}
+
+async function finishReport(reportId: string, save: SaveReport, jobId?: string) {
+  const pending = jobId ? pendingReport(jobId, reportId) : undefined;
+  try {
+    const saved = await save().catch((error: unknown) => {
+      if (error instanceof ClaimLostError) throw error;
+      log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
+      return save();
+    });
+    pending?.drop();
+    return saved;
+  } catch (error) {
+    if (error instanceof ClaimLostError) pending?.drop();
+    else pending?.keep(save);
+    throw error;
+  }
+}
+
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
 export async function processReport(
   reportId: string,
@@ -570,7 +598,9 @@ export async function processReport(
   claim?: { id: string; attempts: number },
   saveUsage?: () => Promise<void>,
 ) {
+  const pending = claim && pendingReport(claim.id, reportId);
   const report = await repo.findReportForProcessing(reportId);
+  if (!report) pending?.drop();
   if (report === null) return false;
   if (!report && source === "job") return false;
   if (!report) throw new Error(`Report ${reportId} not found`);
@@ -585,10 +615,20 @@ export async function processReport(
     claim,
     claim?.id,
   );
-  if (started === "missing") return false;
-  if (started === "skipped") return true;
+  if (started === "missing" || started === "skipped") {
+    pending?.drop();
+    return started === "skipped";
+  }
   const read = () => readReportFiles(report, usage, reclassify, skip, claim?.id);
   try {
+    if (pending?.value) {
+      if (await isAccountDeleted(report.ownerUserId)) {
+        pending.drop();
+        return false;
+      }
+      await assertJobClaim("write");
+      return Boolean(await finishReport(reportId, pending.value, claim?.id));
+    }
     return await claudeUser.run(report.ownerUserId, () =>
       source === "job"
         ? withJobRead(report.ownerUserId, usage, read, {
@@ -599,7 +639,10 @@ export async function processReport(
         : read(),
     );
   } catch (error) {
-    if (error instanceof ClaimLostError && error.reportStatus === "missing") return false;
+    if (error instanceof ClaimLostError) {
+      pending?.drop();
+      if (error.reportStatus === "missing") return false;
+    }
     throw error;
   }
 }
@@ -778,10 +821,7 @@ async function readReportFiles(
       skip,
       jobId,
     );
-  const saved = await save().catch((error: unknown) => {
-    log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
-    return save();
-  });
+  const saved = await finishReport(reportId, save, jobId);
   if (saved === "skipped") return true;
   if (!saved) {
     step("discarded");
@@ -799,6 +839,7 @@ export async function failReport(
   error: unknown,
   claim?: { id: string; attempts: number },
 ) {
+  if (claim) discardReportSave(claim.id, reportId);
   const message =
     error instanceof AppError || error instanceof ReadStoppedError
       ? error.message

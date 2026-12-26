@@ -164,15 +164,31 @@ const files = vi.hoisted(() => ({
   saved: [] as string[],
   missing: false,
   downloads: 0,
+  saveResult: vi.fn(),
+  deleted: false,
   drains: 0,
   upload: vi.fn(),
   remove: vi.fn(),
 }));
 
+vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => files.deleted }));
+vi.mock("../spend/spend.repo.js", () => ({ listUserJobsLastDay: async () => [] }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findEarlierVisits: async () => [],
+  findVisits: async () => new Map(),
+}));
+vi.mock("../links/links.repo.js", () => ({
+  listLinks: async () => [],
+  listReportsAfter: async () => [],
+  listVisitDates: async () => [],
+}));
+
 vi.mock("./reports.repo.js", () => ({
+  saveReportResult: files.saveResult,
   findReportForProcessing: async () => ({
     id: "r",
     ownerUserId: "owner",
+    createdAt: new Date("2026-01-01"),
     profileId: "p",
     files: files.rows,
   }),
@@ -218,6 +234,8 @@ beforeEach(() => {
   files.saved.length = 0;
   files.missing = false;
   files.downloads = 0;
+  files.saveResult.mockReset();
+  files.deleted = false;
   files.drains = 0;
   files.upload.mockReset();
   files.skipped.clear();
@@ -602,6 +620,64 @@ test.each([
     expect(errors).toHaveBeenCalledWith("process_report report=r step=sort error=TypeError");
   }
 });
+
+test("a job retries the final save without downloading or classifying the file again", async () => {
+  await photos([1]);
+  const { calls } = stubClassification(() => "raw_image");
+  const usage = reportUsage();
+  const run = (attempts: number) =>
+    processReport("r", usage, false, "job", false, { id: "job", attempts });
+  files.saveResult
+    .mockRejectedValueOnce(files.saveError)
+    .mockRejectedValueOnce(files.saveError)
+    .mockResolvedValueOnce(true);
+
+  await expect(run(1)).rejects.toBe(files.saveError);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+  expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
+  const paid = structuredClone(usage);
+
+  await expect(run(2)).resolves.toBe(true);
+  expect(files.downloads).toBe(1);
+  expect(calls).toEqual([1]);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.saveResult).toHaveBeenCalledTimes(3);
+  expect(files.saveResult.mock.calls[2]).toEqual(files.saveResult.mock.calls[0]);
+  expect(usage).toEqual(paid);
+});
+
+test.each(["lost claim", "deleted account", "missing report"])(
+  "a %s discards the pending report save",
+  async (reason) => {
+    await photos([1]);
+    stubClassification(() => "raw_image");
+    const usage = reportUsage();
+    const run = (attempts: number) =>
+      processReport("r", usage, false, "job", false, { id: reason, attempts });
+    files.saveResult
+      .mockRejectedValueOnce(files.saveError)
+      .mockRejectedValueOnce(files.saveError)
+      .mockResolvedValue(true);
+    await expect(run(1)).rejects.toBe(files.saveError);
+
+    if (reason === "lost claim") {
+      const retry = jobClaim.run(
+        async () => false,
+        () => run(2),
+      );
+      await expect(retry).rejects.toBeInstanceOf(ClaimLostError);
+    } else {
+      files.deleted = reason === "deleted account";
+      if (!files.deleted) files.saveResult.mockResolvedValueOnce(false);
+      await expect(run(2)).resolves.toBe(false);
+    }
+    expect(files.downloads).toBe(1);
+
+    files.deleted = false;
+    await expect(run(3)).resolves.toBe(true);
+    expect(files.downloads).toBe(2);
+  },
+);
 
 test("two failed saves log both error names without their messages", async () => {
   await photos([1, 2, 3]);
