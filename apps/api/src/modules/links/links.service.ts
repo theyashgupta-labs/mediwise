@@ -56,7 +56,7 @@ export async function proposeLinks(
   await repo.insertDetectedLinks(userId, rows);
 }
 
-/** Only marker repeats can use unlinked visits within 30 days, subject to the usual testing interval. */
+/** Unlinked visits within 30 days settle only marker repeats, by the rules of `repeatsMarker`. */
 export async function loadLaterVisits(
   profileId: string,
   reportId: string,

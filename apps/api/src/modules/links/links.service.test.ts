@@ -1,6 +1,7 @@
 import { settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
+import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
 import { listReportLinks, loadLaterVisits, proposeLinks } from "./links.service.js";
 
 const store = vi.hoisted(() => {
@@ -108,31 +109,45 @@ test("a pelvis ultrasound 100 days later does not link", async () => {
 const originalStudy = earlier.studies[0]!;
 const repeat = later.studies[1]!;
 
+const clear = { ...later, studies: [repeat] };
+const flagged = { ...later, studies: [{ ...repeat, impression: originalStudy.impression }] };
+const studyCase = {
+  current: earlier,
+  finding: { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [originalStudy.id] },
+  linked: ["a", "b"],
+  reportId: "a",
+};
+const risk = markerRepeat.earlier as Visit;
+const recheck = { ...(markerRepeat.later as Visit), date: "2025-02-11" };
+
 test.each([
-  { first: originalStudy.impression, last: repeat.impression, state: "settled" },
-  { first: repeat.impression, last: originalStudy.impression, state: "confirmed" },
-])("the later same-day upload leaves the alert $state", async ({ first, last, state }) => {
-  store.near = [];
-  const followUp = (impression: typeof repeat.impression) => ({
-    ...later,
-    studies: [{ ...repeat, impression }],
-  });
-  store.visits.set("b", { visit: followUp(first), createdAt: new Date("2026-10-13T09:00:00Z") });
-  store.visits.set("a", { visit: followUp(last), createdAt: new Date("2026-10-13T10:00:00Z") });
+  { ...studyCase, first: flagged, last: clear, state: "settled" },
+  { ...studyCase, first: clear, last: flagged, state: "confirmed" },
+  {
+    current: risk,
+    finding: { kind: "risk" as const, citedKeys: ["tsh"], citedStudyIds: [] },
+    linked: ["a"],
+    first: recheck,
+    last: { ...recheck, markers: risk.markers },
+    state: "settled",
+    reportId: "b",
+  },
+])("same-day $finding.kind follow-ups leave the finding $state via $reportId", async (row) => {
+  const { current, finding, first, last, linked, state, reportId } = row;
+  const createdAt = new Date("2026-10-13T09:00:00Z");
+  store.near = [{ id: "b", date: first.date, createdAt }];
+  store.visits.set("b", { visit: first, createdAt });
+  store.visits.set("a", { visit: last, createdAt: new Date("2026-10-13T10:00:00Z") });
   await store.insertDetectedLinks(
     "owner",
-    ["a", "b"].map((laterReportId) => ({
+    linked.map((laterReportId) => ({
       earlierReportId: earlierId,
       laterReportId,
       kind: "repeat",
     })),
   );
 
-  const visits = await loadLaterVisits("p1", earlierId, earlier.date);
-  const settlement = settleFinding(
-    { kind: "study_alert", citedKeys: [], citedStudyIds: [originalStudy.id] },
-    earlier,
-    visits.later,
-  );
-  expect(settlement).toMatchObject({ state, reportId: "a" });
+  const visits = await loadLaterVisits("p1", earlierId, current.date);
+  const settlement = settleFinding(finding, current, visits.later, visits.typicalGap);
+  expect(settlement).toMatchObject({ state, reportId });
 });
