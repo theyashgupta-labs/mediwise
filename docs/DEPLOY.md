@@ -750,7 +750,7 @@ The command retries reports in `processing` with saved results. It skips a repor
 
 The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
 
-A re-read fails if Claude identifies a page as an identity document. It also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
+A re-read fails if Claude identifies a page as an identity document. One such flag blocks every later re-read of that report, even without `--reclassify`. A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
 
 Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
 

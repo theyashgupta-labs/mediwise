@@ -25,7 +25,12 @@ import { episodesRoutes } from "../episodes/index.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave, purgePendingSaves } from "../spend/index.js";
-import { failReport, processReport, readReport } from "./process-report.service.js";
+import {
+  failReport,
+  processReport,
+  readFailureMessage,
+  readReport,
+} from "./process-report.service.js";
 import type { updateReportStatus } from "./reports.repo.js";
 import { deleteReport, getReport, retryReport } from "./reports.service.js";
 
@@ -1044,7 +1049,7 @@ test.each([
     });
     await expect(processReport("r", reportUsage(), reclassify)).rejects.toMatchObject({
       status: 422,
-      message: trimFailureMessage,
+      message: readFailureMessage,
     });
     expect(edge.create).not.toHaveBeenCalled();
     expect(files.upload).toHaveBeenCalledTimes(1);
@@ -1578,11 +1583,14 @@ test("a stopped reread protects a flagged page when the next reread misses it", 
   expect(files.originals.has(original.storagePath)).toBe(true);
   expect(files.status).toBe("processing");
 
+  const warn = vi.spyOn(log, "warn");
+  onTestFinished(() => warn.mockRestore());
   const { calls, extracted } = stubClassification(() => "lab_panel");
   await expect(processReport("r", reportUsage(), true, "operator")).rejects.toMatchObject({
     status: 422,
-    message: trimFailureMessage,
+    message: readFailureMessage,
   });
+  expect(warn).toHaveBeenCalledExactlyOnceWith("reread report=r file=file-0 step=identity_check");
   expect(calls).toEqual([]);
   expect(extracted).toEqual([]);
   expect(original.pageClasses).toEqual(["lab_panel"]);

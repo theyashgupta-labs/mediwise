@@ -197,7 +197,8 @@ async function sortFiles(
         const wasQueued =
           (file.pageClasses === null || reread) && (await hasQueuedDeletion(file.storagePath));
         if (wasQueued && file.pageClasses !== null) {
-          throw new AppError(422, trimFailureMessage);
+          log.warn(`reread report=${report.id} file=${file.id} step=identity_check`);
+          throw new AppError(422, readFailureMessage);
         }
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
