@@ -36,7 +36,7 @@ test("an episode's name, note and summary are stored as v1: strings and read bac
     { profileId, name: "Fever in May", note: "Started after travel", startedOn: "2025-05-01" },
     [],
   );
-  await saveSummary(id, { hash: "h", sentences: ["The fever settled."] });
+  await saveSummary(id, { hash: "h", sentences: ["The fever settled."] }, userId, []);
 
   const raw = await rawEpisode(id);
   for (const column of [raw.name, raw.note, raw.summary]) expect(column).toMatch(/^v1:/);
@@ -130,4 +130,25 @@ test("an episode report counts its markers like its title: a repeat print once, 
     ]);
 
   expect(await listEpisodeReports(episodeId)).toMatchObject([{ id: report!.id, markerCount: 4 }]);
+});
+
+test.each(["move", "delete"])("a late summary cannot undo a report %s", async (change) => {
+  const { userId, profileId } = await ownedProfile();
+  const row = { profileId, name: "May", note: null, startedOn: "2025-05-01" };
+  const { id } = await insertEpisode(row, []);
+  const ids = [randomUUID(), randomUUID()];
+  await db.insert(reports).values(
+    ids.map((reportId) => ({
+      id: reportId,
+      profileId,
+      episodeId: id,
+      sourceKind: "pdf" as const,
+      status: "done" as const,
+    })),
+  );
+  if (change === "move") await insertEpisode(row, [ids[0]!]);
+  else await db.delete(reports).where(eq(reports.id, ids[0]!));
+
+  await saveSummary(id, { hash: "old", sentences: ["Two reports."] }, userId, ids);
+  expect((await rawEpisode(id)).summary).toBeNull();
 });

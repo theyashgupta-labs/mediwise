@@ -29,8 +29,10 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  clearDeletedReportText,
   clearReportJobErrors,
   closeReportJobs,
+  deletedReportColumns,
   expiredDraft,
   expiredOriginal,
   findCreditUsage,
@@ -1007,10 +1009,8 @@ async function deleteOwnedReports(
       await tx.delete(findings).where(eq(findings.reportId, id));
       if (rows.length) await tx.insert(findings).values(rows);
     }
-    const deleted = await tx
-      .delete(reports)
-      .where(match)
-      .returning({ id: reports.id, status: reports.status });
+    const deleted = await tx.delete(reports).where(match).returning(deletedReportColumns);
+    await clearDeletedReportText(tx, deleted);
     const unfinished = deleted.filter(({ status }) => isUnfinished(status)).map(({ id }) => id);
     const completed = deleted.filter(({ status }) => !isUnfinished(status)).map(({ id }) => id);
     await closeReportJobs(tx, completed);

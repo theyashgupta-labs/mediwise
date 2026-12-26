@@ -6,6 +6,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
   creditsLedger,
+  episodes,
   findings,
   jobs,
   profiles,
@@ -780,4 +781,33 @@ test("unreadable sibling text does not block deletion or a dismissed link cleanu
   expect(await deleteReportById(userId, id)).toEqual({ deletedCount: 1 });
   expect(await rawReport(broken)).toEqual(before);
   expect(await listFindings(other)).toMatchObject([{ body: openFindingFallback }]);
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id } = await draft();
+  const other = await draft();
+  const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+  const row = { profileId, name: "May", startedOn: "2025-05-01", summary: text };
+  const [source, kept] = await db.insert(episodes).values([row, row]).returning();
+  await db
+    .update(profiles)
+    .set({ yearReviewIntro: text })
+    .where(inArray(profiles.id, [profileId, other.profileId]));
+  const intro = async (key: string) =>
+    (await db.select().from(profiles).where(eq(profiles.id, key)))[0]!.yearReviewIntro;
+  const summary = async (key: string) =>
+    (await db.select().from(episodes).where(eq(episodes.id, key)))[0]!.summary;
+  const [read] = await db
+    .insert(reports)
+    .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
+    .returning();
+
+  await deleteReportById(userId, id);
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  await deleteReportById(userId, read!.id);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
 });

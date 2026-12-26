@@ -91,6 +91,8 @@ test.each([5, 4])(
     expect(saveSummary).toHaveBeenCalledWith(
       "episode",
       expect.objectContaining({ sentences: page.summary }),
+      "user",
+      visits.map(({ reportId }) => reportId),
     );
 
     const cached = await getEpisode("user", "episode");
@@ -116,7 +118,12 @@ test("An oversized newest report clears the stored summary only once.", async ()
 
   const page = await getEpisode("user", "episode");
   expect(page.summary[0]).toBe("This episode has 5 reports over 42 days.");
-  expect(saveSummary).toHaveBeenLastCalledWith("episode", { hash: "", sentences: null });
+  expect(saveSummary).toHaveBeenLastCalledWith(
+    "episode",
+    { hash: "", sentences: null },
+    "user",
+    visits.map(({ reportId }) => reportId),
+  );
 
   const second = await getEpisode("user", "episode");
   expect(second.summary).toEqual(page.summary);

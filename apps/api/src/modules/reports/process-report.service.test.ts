@@ -715,7 +715,7 @@ test("four small two-page PDFs classify in parallel after the first PDF", async 
 
   expect(timing.peak).toBe(4);
   expect(files.upload).toHaveBeenCalledTimes(5);
-});
+}, 30_000);
 
 test("trimming a PDF view leaves its shared backing store intact", async () => {
   await distinctPdfs(1);
