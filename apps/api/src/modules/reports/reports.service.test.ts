@@ -201,6 +201,26 @@ test("five failed translations pause new calls for one user but keep stored Hind
   expect(edge.create).toHaveBeenCalledTimes(7);
 });
 
+test("five failed Hindi saves retain usage and pause further calls", async ({ onTestFinished }) => {
+  const failure = new Error("Save failed");
+  edge.saveTranslation.mockRejectedValue(failure);
+  edge.insertLostUsage.mockClear();
+  edge.create.mockReset();
+  onTestFinished(() => {
+    edge.saveTranslation.mockReset();
+    edge.create.mockReset();
+  });
+
+  for (let i = 0; i < 10; i++) {
+    mockHindiDraft();
+    const result = translateReport("translation-save", "old");
+    if (i < 5) await expect(result).rejects.toBe(failure);
+    else await expect.soft(result).rejects.toMatchObject({ status: 503 });
+  }
+  expect(edge.create).toHaveBeenCalledTimes(5);
+  expect(edge.insertLostUsage).toHaveBeenCalledTimes(5);
+});
+
 test("translation stores Hindi under the hedged finding and question", async () => {
   mockHindiDraft();
   expect(await translateReport("owner", "old")).toEqual({ status: "done" });

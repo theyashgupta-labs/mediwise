@@ -743,36 +743,42 @@ async function readReportFiles(
     step("discarded");
     return false;
   }
-  const saved = await repo.saveReportResult(
-    reportId,
-    {
-      title,
-      birth: read?.birth,
-      labName: read?.extraction.lab?.name ?? null,
-      collectedAt,
-      reportedAt: read?.extraction.reportedAt ?? null,
-      dateAmbiguous: Boolean(
-        read?.extraction.dateAmbiguous &&
-        (read.extraction.collectedAt || read.extraction.reportedAt),
-      ),
-      score: scored ? Math.round(scored.output.score.overall) : null,
-      tier: scored ? scored.output.score.tier : null,
-      coverage: scored ? Math.round(scored.output.score.coverage.pct) : null,
-      verdict: scored ? scored.output.verdict : null,
-      patterns: scored ? scored.output.patterns : [],
-      doctorQuestions,
-      narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
-      narrativeStatus: scored ? (scored.narrative ? "done" : "failed") : null,
-    },
-    read ? [...read.markerRows, ...read.derivedRows] : [],
-    read?.suggestions ?? [],
-    read?.followUpRows ?? [],
-    studyRows,
-    findings.map((finding) => ({ ...finding, reportId })),
-    labs,
-    skip,
-    jobId,
-  );
+  const save = () =>
+    repo.saveReportResult(
+      reportId,
+      {
+        title,
+        birth: read?.birth,
+        labName: read?.extraction.lab?.name ?? null,
+        collectedAt,
+        reportedAt: read?.extraction.reportedAt ?? null,
+        dateAmbiguous: Boolean(
+          read?.extraction.dateAmbiguous &&
+          (read.extraction.collectedAt || read.extraction.reportedAt),
+        ),
+        score: scored ? Math.round(scored.output.score.overall) : null,
+        tier: scored ? scored.output.score.tier : null,
+        coverage: scored ? Math.round(scored.output.score.coverage.pct) : null,
+        verdict: scored ? scored.output.verdict : null,
+        patterns: scored ? scored.output.patterns : [],
+        doctorQuestions,
+        narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
+        narrativeStatus: scored ? (scored.narrative ? "done" : "failed") : null,
+      },
+      read ? [...read.markerRows, ...read.derivedRows] : [],
+      read?.suggestions ?? [],
+      read?.followUpRows ?? [],
+      studyRows,
+      findings.map((finding) => ({ ...finding, reportId })),
+      labs,
+      skip,
+      jobId,
+    );
+  const saved = await save().catch((error: unknown) => {
+    const name = error instanceof Error ? error.name : "Unknown";
+    log.error(`process_report report=${reportId} step=save_retry error=${name}`);
+    return save();
+  });
   if (saved === "skipped") return true;
   if (!saved) {
     step("discarded");

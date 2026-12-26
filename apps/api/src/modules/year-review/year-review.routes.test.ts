@@ -28,7 +28,8 @@ const store = vi.hoisted(() => {
   const rows: Row[] = [];
   const intros = new Map<string, { hash: string; sentences: string[] | null }>();
   const profiles = new Set<string>();
-  const owned = (owner: string, id: string) => owner === "alice" && profiles.has(id);
+  const account = { owner: "alice" };
+  const owned = (owner: string, id: string) => owner === account.owner && profiles.has(id);
   const done = (owner: string, id: string) =>
     owned(owner, id) ? [...reports].sort((a, b) => a.collectedAt.localeCompare(b.collectedAt)) : [];
   return {
@@ -36,6 +37,7 @@ const store = vi.hoisted(() => {
     rows,
     intros,
     profiles,
+    account,
     jobs: [] as { outputTokens: number }[],
     create: vi.fn(),
     profilesRepo: {
@@ -158,6 +160,7 @@ beforeEach(() => {
   store.rows.splice(0);
   store.intros.clear();
   store.profiles.clear();
+  store.account.owner = "alice";
   store.profiles.add(profileId);
   store.jobs.length = 0;
   store.create.mockReset();
@@ -326,6 +329,22 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test("five failed saves keep the paid intros and pause further calls", async ({
+    onTestFinished,
+  }) => {
+    store.account.owner = "intro-save";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValue(new Error("Save failed"));
+    onTestFinished(() => save.mockRestore());
+
+    const paid = goodIntro.map(({ text }) => text);
+    for (let i = 0; i < 10; i++) {
+      const { status, body } = await writeIntro(store.account.owner);
+      expect(status).toBe(200);
+      expect.soft(body.intro).toEqual(i < 5 ? paid : engineText);
+    }
+    expect(store.create).toHaveBeenCalledTimes(5);
+  });
+
   test("two rejected intros log both problems in order and return the engine text", async ({
     onTestFinished,
   }) => {

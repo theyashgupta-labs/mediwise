@@ -712,7 +712,10 @@ export async function translateReport(userId: string, id: string) {
       const translation = hindi
         ? { status: "done" as const, text: Object.fromEntries(hindi) }
         : { status: "failed" as const, text: {} };
-      await repo.saveTranslation(id, { ...fresh.translations, hi: translation }, usage);
+      await trackClaudeFailures(
+        userId,
+        repo.saveTranslation(id, { ...fresh.translations, hi: translation }, usage),
+      );
       return { status: translation.status };
     } finally {
       await recordUsage(userId, { ...reportUsage(), translate: usage }, id);

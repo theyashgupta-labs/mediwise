@@ -293,7 +293,9 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     const usage = stepUsage(model);
     try {
       const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
-      await repo.saveIntro(profileId, { hash, sentences });
+      await trackClaudeFailures(userId, repo.saveIntro(profileId, { hash, sentences })).catch(
+        (error) => log.warn("Year review intro save failed", error),
+      );
       return { ...review, intro: sentences ?? engineIntro(review) };
     } catch (error) {
       log.warn("Year review intro failed", error);
