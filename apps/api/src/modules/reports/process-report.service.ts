@@ -295,7 +295,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const labPages = sorted.filter(({ pageClass }) => pageClass === "lab_panel");
         const first = labPages[0];
         if (lab.length === 0 && first && "text" in first.page && !first.page.header) {
-          const stored = await download(file.storagePath);
+          const stored = item.raw ?? (await download(file.storagePath));
           try {
             first.page.header = await renderPdfHeader(stored, sorted.indexOf(first));
           } finally {

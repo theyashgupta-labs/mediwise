@@ -820,6 +820,7 @@ test.each([
   });
 
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  if (!separate && !pages.includes("identity_document")) expect(files.downloads).toBe(1);
   const { storagePath, pageClasses } = files.rows.at(-1)!;
   if (pages.includes("identity_document")) expect(storagePath).not.toBe("path-0");
   expect(pageClasses).toEqual(pages);
