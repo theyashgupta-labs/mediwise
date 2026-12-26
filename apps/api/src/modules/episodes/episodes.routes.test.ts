@@ -368,6 +368,23 @@ async function queueBehindIntro(id: string) {
 }
 
 describe("episode page", () => {
+  test("five failed saves keep the paid summaries and pause further calls", async () => {
+    const id = await createWorkup();
+    const user = "summary-save";
+    store.owners[ids.profile] = user;
+    const save = vi.spyOn(store.repo, "saveSummary").mockRejectedValue(new Error("Save failed"));
+    onTestFinished(() => save.mockRestore());
+
+    const paid = goodSummary.map(({ text }) => text);
+    for (let i = 0; i < 10; i++) {
+      const { status, body } = await call("GET", `/episodes/${id}`, undefined, user);
+      expect(status).toBe(200);
+      if (i < 5) expect.soft(body.summary).toEqual(paid);
+      else expect.soft(body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+    }
+    expect(store.create).toHaveBeenCalledTimes(5);
+  });
+
   test("two rejected summaries log both problems in order and return the engine summary", async ({
     onTestFinished,
   }) => {

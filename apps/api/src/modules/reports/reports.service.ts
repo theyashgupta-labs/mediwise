@@ -720,12 +720,14 @@ export async function translateReport(userId: string, id: string) {
       const translation = hindi
         ? { status: "done" as const, text: Object.fromEntries(hindi) }
         : { status: "failed" as const, text: {} };
-      const saved = await repo.saveTranslation(
-        id,
-        { ...fresh.translations, hi: translation },
-        usage,
-        (latest) => latest !== stamp,
-      );
+      const save = () =>
+        repo.saveTranslation(
+          id,
+          { ...fresh.translations, hi: translation },
+          usage,
+          (latest) => latest !== stamp,
+        );
+      const saved = await trackClaudeFailures(userId, save().catch(save));
       if (!saved) throw new AppError(409, "The report changed. Try again.");
       return { status: translation.status };
     } finally {
