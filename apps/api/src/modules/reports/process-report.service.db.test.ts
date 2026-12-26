@@ -356,7 +356,10 @@ test.each(["empty study", "lab and study without markers", "missing studies", "f
     const hadNarrative = scenario === "failed narrative";
     const [file] = await db
       .update(reportFiles)
-      .set({ mime: mixed ? "application/pdf" : "image/jpeg", pageClasses: ["other"] })
+      .set({
+        mime: mixed ? "application/pdf" : "image/jpeg",
+        pageClasses: mixed ? ["other", "other"] : ["other"],
+      })
       .where(eq(reportFiles.reportId, reportId))
       .returning();
     if (mixed) {
