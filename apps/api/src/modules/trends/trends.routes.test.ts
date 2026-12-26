@@ -407,6 +407,18 @@ test("another user's profile returns 404 for trends", async () => {
   expect((await json(`/trends?profileId=${ids.profile}`, "bob")).status).toBe(404);
 });
 
+test("compare returns both reports for upper-case report ids", async () => {
+  const { status, body } = await json(
+    `/compare?a=${ids.first.toUpperCase()}&b=${ids.second.toUpperCase()}`,
+  );
+  expect(status).toBe(200);
+  expect(body).toMatchObject({
+    a: { id: ids.first },
+    b: { id: ids.second },
+    summary: { improved: 1, worsened: 1 },
+  });
+});
+
 test("compare gives a verdict per marker and counts them", async () => {
   const { status, body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
   expect(status).toBe(200);
@@ -598,6 +610,14 @@ test("an earlier value skips a report of the same date, keeps a text result and 
     ]),
   );
   expect(values).toEqual({ ldl_cholesterol: 160, urine_protein: "Negative", glucose_fasting: 90 });
+});
+
+test("an upper-case report id returns earlier marker values", async () => {
+  const { status, body } = await json(`/compare/earlier?reportId=${ids.second.toUpperCase()}`);
+  expect(status).toBe(200);
+  expect(body).toContainEqual(
+    expect.objectContaining({ markerKey: "ldl_cholesterol", value: 160, reportId: ids.first }),
+  );
 });
 
 test("earlier values return 404 for a report of another owner", async () => {

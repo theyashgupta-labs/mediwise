@@ -8,6 +8,7 @@ import { lockUserCredits } from "../../db/deleted-accounts.js";
 import * as schema from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import * as repo from "./assistant.repo.js";
+import { askQuestionSchema } from "./assistant.schemas.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn(), overBudget: false }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -230,6 +231,20 @@ test("the stored answer holds report ids, the focus report, the model and charge
   });
 });
 
+test("an upper-case report id tells Claude which report is open", async () => {
+  const { owner, profile, report } = await newAsker(1);
+  edge.create.mockResolvedValue(answer(good));
+  const body = askQuestionSchema.parse({
+    question: "What was my HbA1c?",
+    reportId: report.toUpperCase(),
+  });
+  await askQuestion(owner, profile, body);
+
+  const request = edge.create.mock.calls[0]![0] as Anthropic.MessageCreateParamsNonStreaming;
+  const [, tail] = request.messages[0]!.content as Anthropic.TextBlockParam[];
+  expect(tail!.text).toContain("The person has R1 open.");
+});
+
 test("a focus report of another profile answers 404 and stores nothing", async () => {
   await expect(
     askQuestion(userId, profileId, { question: "What was my HbA1c?", reportId: otherReportId }),
@@ -377,6 +392,32 @@ test.each([false, true])("a lost save response charges once (id cleared: %s)", a
   expect(await listQuestions(owner, profile)).toEqual([retry]);
   expect(await getQuestionsLeft(owner)).toBe(left - 1);
   expect(edge.create).toHaveBeenCalledTimes(cleared ? 2 : 1);
+});
+
+test("a retry with an upper-case report id reuses the paid answer after a failed save", async () => {
+  const { owner, profile, report } = await newAsker(1);
+  const left = await getQuestionsLeft(owner);
+  const questionId = randomUUID();
+  const ask = (reportId: string) =>
+    askQuestion(
+      owner,
+      profile,
+      askQuestionSchema.parse({ questionId, question: "What was my HbA1c?", reportId }),
+    );
+  edge.create.mockResolvedValue(answer(good));
+  const insert = vi.spyOn(repo, "insertQuestion").mockRejectedValueOnce(new Error("Save failed"));
+  onTestFinished(() => insert.mockRestore());
+  await expect(ask(report)).rejects.toMatchObject({ status: 500 });
+
+  await ask(report.toUpperCase());
+
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  const rows = await db
+    .select()
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.userId, owner));
+  expect(rows).toMatchObject([{ id: questionId, focusReportId: report, charged: true }]);
+  expect(await getQuestionsLeft(owner)).toBe(left - 1);
 });
 
 test("a retry with a new id keeps the paid answer's original id after a failed save", async () => {
