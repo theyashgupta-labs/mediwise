@@ -456,9 +456,17 @@ test("the first classification ends before the second one starts", async () => {
 test("extraction keeps upload order when later photos finish classification first", async () => {
   await photos([1, 2, 3]);
   const finished: number[] = [];
+  let release!: () => void;
+  const photo3Finished = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const { extracted } = stubClassification(async (photo) => {
-    if (photo === 2) await delay(50);
+    if (photo === 2) {
+      await photo3Finished;
+      await setImmediate();
+    }
     finished.push(photo);
+    if (photo === 3) release();
     return "lab_panel";
   });
   const usage = reportUsage();
