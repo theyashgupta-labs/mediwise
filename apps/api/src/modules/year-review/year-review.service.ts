@@ -11,7 +11,7 @@ import { type NarrativeProblem, validateNarrative } from "../narrative/index.js"
 import {
   atClaudeFailureLimit,
   isOverBudget,
-  pendingSave,
+  pendingRequest,
   recordUsage,
   runPaidCall,
   stepCostCents,
@@ -274,6 +274,7 @@ export async function getYearReview(userId: string, profileId: string) {
 
 /** Cache rejected intros as null to avoid repeat charges, but leave over-budget fallbacks uncached for later generation. */
 export async function writeYearReviewIntro(userId: string, profileId: string) {
+  const pendingSave = pendingRequest();
   const initial = await loadReview(userId, profileId);
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
   const initialHash = introHash(model, reviewFacts(initial));
@@ -292,7 +293,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         await trackClaudeFailures(userId, repo.saveIntro(profileId, { hash, sentences }));
         pending.drop();
       } catch (error) {
-        pending.keep(sentences);
+        pending.keep(sentences, userId);
         log.warn("Year review intro save failed", error);
       }
       return { ...review, intro: sentences ?? engineIntro(review) };

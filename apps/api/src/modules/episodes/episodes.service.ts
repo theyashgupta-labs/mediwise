@@ -22,7 +22,8 @@ import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
   isOverBudget,
-  pendingSave,
+  pendingRequest,
+  purgePendingSaves,
   recordUsage,
   runPaidCall,
   stepCostCents,
@@ -113,6 +114,7 @@ export async function updateEpisode(
 export async function deleteEpisode(userId: string, id: string) {
   if (!(await repo.findOwnedEpisode(userId, id))) throw notFound();
   await repo.deleteEpisode(userId, id);
+  purgePendingSaves(userId);
 }
 
 export async function setReportEpisode(userId: string, reportId: string, episodeId: string | null) {
@@ -318,7 +320,11 @@ function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadE
 }
 
 /** Cache rejections as null to avoid paying twice. */
-async function summarizeEpisode(userId: string, id: string) {
+async function summarizeEpisode(
+  userId: string,
+  id: string,
+  pendingSave: ReturnType<typeof pendingRequest>,
+) {
   const current = await loadEpisode(userId, id);
   const { page } = current;
   const input = summaryInput(current);
@@ -336,7 +342,7 @@ async function summarizeEpisode(userId: string, id: string) {
       await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences }));
       pending.drop();
     } catch (error) {
-      pending.keep(sentences);
+      pending.keep(sentences, userId);
       log.warn("Episode summary save failed", error);
     }
     return { ...page, summary: sentences ?? engineSummary(page) };
@@ -390,6 +396,7 @@ async function loadEpisode(userId: string, id: string) {
 }
 
 export async function getEpisode(userId: string, id: string) {
+  const pendingSave = pendingRequest();
   const initial = await loadEpisode(userId, id);
   const { page } = initial;
   if (page.timeline.length === 0) return { ...page, summary: engineSummary(page) };
@@ -399,7 +406,7 @@ export async function getEpisode(userId: string, id: string) {
   }
   return runPaidCall(
     userId,
-    () => summarizeEpisode(userId, id),
+    () => summarizeEpisode(userId, id, pendingSave),
     async () => {
       const current = await loadEpisode(userId, id);
       const cached = summaryInput(current)?.cached;

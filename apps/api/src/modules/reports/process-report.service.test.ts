@@ -1104,6 +1104,21 @@ test("a retry reads only missing studies and saves all studies in file order wit
   });
 });
 
+test("a profile edit discards partial study reads before the same job retries", async () => {
+  await photos([1, 2, 3]);
+  files.person = { ancestry: "unknown" };
+  stubStudies(async (photo) => {
+    if (photo === 2) throw new Error("Connection lost");
+    return studyResult(photo);
+  });
+  await expect(studyJob("edited")).rejects.toThrow("Connection lost");
+
+  files.person = { ancestry: "south_asian" };
+  const reads = stubStudies();
+  await expect(studyJob("edited", reportUsage(), 2)).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(3);
+});
+
 test("a different job reads every study again after a failed job", async () => {
   await photos([1, 2, 3]);
   stubStudies(async (photo) => {

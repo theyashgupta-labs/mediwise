@@ -42,7 +42,8 @@ import {
   atClaudeFailureLimit,
   claudeCostCents,
   isOverBudget,
-  pendingSave,
+  pendingRequest,
+  purgePendingSaves,
   recordUsage,
   runPaidCall,
   trackClaudeFailures,
@@ -683,6 +684,7 @@ export async function deleteReport(userId: string, id: string) {
   if (report.status === "processing") throw new AppError(409, "We are reading this report");
   const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(userId);
   await drainStorageDeletions();
 }
 
@@ -695,6 +697,7 @@ async function deleteStaleDrafts(userId: string) {
 }
 
 export async function translateReport(userId: string, id: string) {
+  const pendingSave = pendingRequest();
   const unfinished = "MediWise can write the Hindi text only after it reads the report";
   const report = await getReport(userId, id);
   if (report.status !== "done") throw new AppError(409, unfinished);
@@ -756,7 +759,7 @@ export async function translateReport(userId: string, id: string) {
       try {
         saved = await trackClaudeFailures(userId, write().catch(write));
       } catch (error) {
-        pending.keep(draft);
+        pending.keep(draft, userId);
         throw error;
       }
       pending.drop();

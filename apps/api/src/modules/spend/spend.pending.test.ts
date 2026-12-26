@@ -1,9 +1,9 @@
 import { expect, onTestFinished, test, vi } from "vitest";
-import { pendingSave } from "./spend.pending.js";
+import { pendingSave, purgePendingSaves } from "./spend.pending.js";
 
 test("a paid rejection belongs to one step, owner and input until saved", () => {
   const intro = () => pendingSave<string[] | null>("intro", "alice", "profile", "hash");
-  intro().keep(null);
+  intro().keep(null, "alice");
 
   expect(intro().value).toBeNull();
   expect(pendingSave("summary", "alice", "profile", "hash").value).toBeUndefined();
@@ -19,15 +19,15 @@ test("another failed save does not extend the hour or remove a newer result", ()
     vi.useRealTimers();
   });
   const answer = () => pendingSave<string>("assistant", "alice", "question");
-  answer().keep("first");
+  answer().keep("first", "alice");
   vi.advanceTimersByTime(3_599_999);
   const retry = answer();
   expect(retry.value).toBe("first");
-  retry.keep("first");
+  retry.keep("first", "alice");
   vi.advanceTimersByTime(1);
   expect(answer().value).toBeUndefined();
 
-  answer().keep("second");
+  answer().keep("second", "alice");
   retry.drop();
   expect(answer().value).toBe("second");
   answer().drop();
@@ -36,8 +36,8 @@ test("another failed save does not extend the hour or remove a newer result", ()
 test("the fifth pending report evicts the oldest report only", () => {
   const report = (job: number) => pendingSave<number>("report", job, "report");
   const intro = pendingSave<string>("intro", "alice", "other");
-  intro.keep("paid");
-  for (let i = 1; i <= 5; i++) report(i).keep(i);
+  intro.keep("paid", "alice");
+  for (let i = 1; i <= 5; i++) report(i).keep(i, "alice");
 
   expect(report(1).value).toBeUndefined();
   for (let i = 2; i <= 5; i++) {
@@ -47,4 +47,32 @@ test("the fifth pending report evicts the oldest report only", () => {
   const kept = pendingSave<string>("intro", "alice", "other");
   expect(kept.value).toBe("paid");
   kept.drop();
+});
+
+test("a purge removes only the owner's entries and blocks their unfinished saves", () => {
+  const answer = (userId: string) => pendingSave<string>("assistant", userId, "question");
+  const unfinished = pendingSave<string>("report", "job", "report");
+  answer("alice").keep("old", "alice");
+  answer("bob").keep("other", "bob");
+
+  purgePendingSaves("alice");
+  unfinished.keep("late", "alice");
+  expect(answer("alice").value).toBeUndefined();
+  expect(pendingSave("report", "job", "report").value).toBeUndefined();
+  expect(answer("bob").value).toBe("other");
+
+  answer("alice").keep("new", "alice");
+  expect(answer("alice").value).toBe("new");
+  answer("alice").drop();
+  answer("bob").drop();
+});
+
+test("forgetting an old purge cannot allow an earlier save to survive", () => {
+  const answer = () => pendingSave<string>("assistant", "alice", "old question");
+  const unfinished = answer();
+  purgePendingSaves("alice");
+  for (let i = 0; i < 1024; i++) purgePendingSaves(String(i));
+
+  unfinished.keep("late", "alice");
+  expect(answer().value).toBeUndefined();
 });

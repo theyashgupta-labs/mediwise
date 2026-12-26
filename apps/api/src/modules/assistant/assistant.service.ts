@@ -12,7 +12,8 @@ import { ageOn } from "../reports/index.js";
 import {
   atClaudeFailureLimit,
   isOverBudget,
-  pendingSave,
+  pendingRequest,
+  purgePendingSaves,
   recordClaudeFailure,
   recordUsage,
   stepCostCents,
@@ -314,6 +315,7 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
  * A gated question still counts toward the per-minute limit and daily cap.
  */
 export async function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+  const pendingSave = pendingRequest();
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
   const [consent, report] = await Promise.allSettled([
@@ -406,7 +408,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     },
     chargeRule(answer, refusalKind),
   ).catch((error: unknown) => {
-    if (written && error instanceof AppError && error.status === 500) pending.keep(written);
+    if (written && error instanceof AppError && error.status === 500) pending.keep(written, userId);
     else pending.drop();
     throw error;
   });
@@ -430,6 +432,7 @@ export async function listQuestions(userId: string, profileId: string) {
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   await repo.clearQuestions(userId, profileId);
+  purgePendingSaves(userId);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */
