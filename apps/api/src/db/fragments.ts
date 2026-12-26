@@ -180,7 +180,12 @@ export const packCount = sql<number>`(
 export const chargedQuestionsOf = (userId: string) =>
   and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.charged, true));
 
-/** A held debit already reduces the balance. Draft age uses the statement clock because callers can wait on the account lock. */
+/**
+ * A held debit already reduces the balance, so the report must not reserve another credit.
+ *
+ * @remarks
+ * Draft age uses the statement clock because callers can wait on the account lock.
+ */
 export function waitingReportsOf(userId: string) {
   return and(
     eq(profiles.ownerUserId, userId),

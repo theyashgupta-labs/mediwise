@@ -56,12 +56,7 @@ export async function proposeLinks(
   await repo.insertDetectedLinks(userId, rows);
 }
 
-/**
- * Only linked later reports settle studies.
- *
- * @remarks
- * Marker repeats also use unlinked visits within 30 days and the profile's usual testing interval.
- */
+/** Only marker repeats can use unlinked visits within 30 days, subject to the usual testing interval. */
 export async function loadLaterVisits(
   profileId: string,
   reportId: string,
@@ -91,14 +86,17 @@ function orderedLaterVisits(
 ) {
   const later = ids.flatMap((id) => {
     const found = visits.get(id);
-    return found ? [{ ...found.visit, reportId: id, linked: linked.has(id) }] : [];
+    return found ? [{ ...found, reportId: id, linked: linked.has(id) }] : [];
   });
-  return later.toSorted(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      Number(b.linked) - Number(a.linked) ||
-      a.reportId.localeCompare(b.reportId),
-  );
+  return later
+    .toSorted(
+      (a, b) =>
+        a.visit.date.localeCompare(b.visit.date) ||
+        Number(b.linked) - Number(a.linked) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.reportId.localeCompare(b.reportId),
+    )
+    .map(({ visit, reportId, linked }) => ({ ...visit, reportId, linked }));
 }
 
 /** Overlapping follow-up windows share one visit batch, keeping linked reports first on ties. */

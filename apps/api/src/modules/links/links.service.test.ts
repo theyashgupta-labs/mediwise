@@ -1,4 +1,4 @@
-import type { Visit } from "@mediwise/engine";
+import { settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import { listReportLinks, loadLaterVisits, proposeLinks } from "./links.service.js";
@@ -12,7 +12,7 @@ const store = vi.hoisted(() => {
     createdBy: string;
     state: string;
   };
-  const visits = new Map<string, { date: string; labName: string | null }>();
+  const visits = new Map<string, { visit: Visit; createdAt: Date }>();
   const links: Link[] = [];
   return {
     visits,
@@ -44,13 +44,13 @@ vi.mock("./links.repo.js", () => ({
       .filter((link) => link.earlierReportId === reportId || link.laterReportId === reportId)
       .map((link) => {
         const id = link.earlierReportId === reportId ? link.laterReportId : link.earlierReportId;
-        return { ...link, other: { id, ...store.visits.get(id)! } };
+        const { date, labName } = store.visits.get(id)!.visit;
+        return { ...link, other: { id, date, labName } };
       }),
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
-  findVisits: async (ids: string[]) =>
-    new Map(ids.map((id) => [id, { visit: id === earlierId ? earlier : later }])),
+  findVisits: async (ids: string[]) => new Map(ids.map((id) => [id, store.visits.get(id)!])),
 }));
 
 const earlierId = "2c7d9e10-4a5b-4c6d-8e7f-0a1b2c3d4e01";
@@ -60,9 +60,11 @@ const later = split.later as Visit;
 
 beforeEach(() => {
   store.links.length = 0;
-  store.visits.set(earlierId, { date: earlier.date, labName: earlier.labName });
-  store.visits.set(laterId, { date: later.date, labName: later.labName });
-  store.near = [{ id: earlierId, date: earlier.date, createdAt: new Date("2026-10-12T10:00:00Z") }];
+  store.visits.clear();
+  const createdAt = new Date("2026-10-12T10:00:00Z");
+  store.visits.set(earlierId, { visit: earlier, createdAt });
+  store.visits.set(laterId, { visit: later, createdAt: uploaded.createdAt });
+  store.near = [{ id: earlierId, date: earlier.date, createdAt }];
 });
 
 const uploaded = { id: laterId, date: later.date, createdAt: new Date("2026-10-13T10:00:00Z") };
@@ -103,11 +105,23 @@ test("a pelvis ultrasound 100 days later does not link", async () => {
   expect(store.links).toEqual([]);
 });
 
-test("same-day visits put linked reports first and sort each group by report ID", async () => {
-  store.near = ["d", "c", "b", "a"].map((id) => ({ ...uploaded, id }));
+const originalStudy = earlier.studies[0]!;
+const repeat = later.studies[1]!;
+
+test.each([
+  { first: originalStudy.impression, last: repeat.impression, state: "settled" },
+  { first: repeat.impression, last: originalStudy.impression, state: "confirmed" },
+])("the later same-day upload leaves the alert $state", async ({ first, last, state }) => {
+  store.near = [];
+  const followUp = (impression: typeof repeat.impression) => ({
+    ...later,
+    studies: [{ ...repeat, impression }],
+  });
+  store.visits.set("b", { visit: followUp(first), createdAt: new Date("2026-10-13T09:00:00Z") });
+  store.visits.set("a", { visit: followUp(last), createdAt: new Date("2026-10-13T10:00:00Z") });
   await store.insertDetectedLinks(
     "owner",
-    ["d", "b"].map((laterReportId) => ({
+    ["a", "b"].map((laterReportId) => ({
       earlierReportId: earlierId,
       laterReportId,
       kind: "repeat",
@@ -115,10 +129,10 @@ test("same-day visits put linked reports first and sort each group by report ID"
   );
 
   const visits = await loadLaterVisits("p1", earlierId, earlier.date);
-  expect(visits.later.map(({ reportId, linked }) => [reportId, linked])).toEqual([
-    ["b", true],
-    ["d", true],
-    ["a", false],
-    ["c", false],
-  ]);
+  const settlement = settleFinding(
+    { kind: "study_alert", citedKeys: [], citedStudyIds: [originalStudy.id] },
+    earlier,
+    visits.later,
+  );
+  expect(settlement).toMatchObject({ state, reportId: "a" });
 });

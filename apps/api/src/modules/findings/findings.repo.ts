@@ -25,7 +25,10 @@ function groupRows<T>(rows: { parentId: string; data: T }[]) {
 }
 
 export async function findVisits(reportIds: string[]) {
-  const visits = new Map<string, { profileId: string; patterns: PatternMatch[]; visit: Visit }>();
+  const visits = new Map<
+    string,
+    { profileId: string; createdAt: Date; patterns: PatternMatch[]; visit: Visit }
+  >();
   if (!reportIds.length) return visits;
   const [reportRows, markerRows, studyRows, measurementRows] = await Promise.all([
     db
@@ -33,6 +36,7 @@ export async function findVisits(reportIds: string[]) {
         id: reports.id,
         profileId: reports.profileId,
         date: visitDate,
+        createdAt: reports.createdAt,
         labName: reports.labName,
         patterns: reports.patterns,
       })
@@ -87,7 +91,7 @@ export async function findVisits(reportIds: string[]) {
   const markersByReport = groupRows(markerRows);
   const studiesByReport = groupRows(studyRows);
   const measurementsByStudy = groupRows(measurementRows);
-  for (const { id, profileId, patterns, date, labName } of reportRows) {
+  for (const { id, profileId, createdAt, patterns, date, labName } of reportRows) {
     const visit: Visit = {
       date,
       labName,
@@ -99,7 +103,7 @@ export async function findVisits(reportIds: string[]) {
         measurements: measurementsByStudy.get(study.id) ?? [],
       })),
     };
-    visits.set(id, { profileId, patterns: patterns ?? [], visit });
+    visits.set(id, { profileId, createdAt, patterns: patterns ?? [], visit });
   }
   return visits;
 }
