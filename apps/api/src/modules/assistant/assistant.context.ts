@@ -108,6 +108,7 @@ export type Snapshot = {
   findings: SnapshotFinding[];
   followUps: SnapshotFollowUp[];
   links: SnapshotLink[];
+  linkedVisits?: ReadonlyMap<string, { visit: Visit; createdAt: Date }>;
   episodes: SnapshotEpisode[];
 };
 
@@ -197,7 +198,7 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
     ),
     studies: snapshot.studies
       .filter(({ reportId }) => reportId === report.id)
-      .toSorted((a, b) => a.pageIndex - b.pageIndex)
+      .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
       .map(({ id, kind, bodyRegion, performedAt, labName, impression, result, measurements }) => ({
         id,
         kind,
@@ -216,14 +217,12 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
   };
 }
 
-/** Mirror loadLaterVisits in memory with undismissed links and all visits in the next 30 days. */
+/** Reports being read again count only for their links, never for the typical gap. */
 function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
-  const visits = new Map(
-    ordered.map((report) => [
-      report.id,
-      { visit: visitOf(snapshot, report), createdAt: report.createdAt },
-    ]),
-  );
+  const visits = new Map(snapshot.linkedVisits);
+  for (const report of ordered) {
+    visits.set(report.id, { visit: visitOf(snapshot, report), createdAt: report.createdAt });
+  }
   const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
   const settlements = new Map<string, Settlement>();
   for (const report of ordered) {
@@ -236,14 +235,12 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
         )
         .map(({ laterReportId }) => laterReportId),
     );
-    const ids = ordered
-      .filter(({ id, date }) => {
-        if (id === report.id) return false;
-        const days = daysBetween(report.date, date);
-        return linked.has(id) || (days >= 0 && days <= repeatMarkerDays);
-      })
-      .map(({ id }) => id);
-    const later = orderedLaterVisits(ids, linked, visits);
+    const ids = new Set(linked);
+    for (const { id, date } of ordered) {
+      const days = daysBetween(report.date, date);
+      if (id !== report.id && days >= 0 && days <= repeatMarkerDays) ids.add(id);
+    }
+    const later = orderedLaterVisits([...ids], linked, visits);
     const current = visits.get(report.id)!.visit;
     for (const finding of findings) {
       const settlement = settleFinding(finding, current, later, gap);
@@ -479,7 +476,8 @@ function render(
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
       : "";
-    const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${finding.severity}): ${finding.title}. ${finding.body}${later} Cites: ${cites.join(", ") || "none"}.`;
+    const severity = confirmed?.severity ?? finding.severity;
+    const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${severity}): ${finding.title}. ${finding.body}${later} Cites: ${cites.join(", ") || "none"}.`;
     lines.push(fact);
     add(id, {
       cite: { kind: "finding", reportId: finding.reportId, target: finding.id },
