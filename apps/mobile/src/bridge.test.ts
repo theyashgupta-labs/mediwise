@@ -253,11 +253,16 @@ test("the upload page receives failed and readable files in order through the wo
       .mockImplementation(async (url: string) => new Response(url)),
   );
   const photo = { uri: "two", name: "photo.png", mimeType: "image/png" };
+  const started = Date.now();
   await share([pdf, photo, pdf, ...Array(21).fill(photo)]);
   expect(caches.open).toHaveBeenCalledWith(worker.match(/const shareCache = "([^"]+)"/)?.[1]);
   const [key, response] = put.mock.calls[0]!;
   expect(key).toBe(worker.match(/const shareKey = "([^"]+)"/)?.[1]);
   const form: FormData = await response.formData();
+  const sharedAt = form.get("sharedAt");
+  expect(sharedAt).toBeTypeOf("string");
+  expect(Number(sharedAt)).toBeGreaterThanOrEqual(started);
+  expect(Number(sharedAt)).toBeLessThanOrEqual(Date.now());
   const files = form.getAll("files") as File[];
   expect(files).toHaveLength(24);
   expect(files[0]).toMatchObject({ name: pdf.name, type: "application/octet-stream", size: 0 });

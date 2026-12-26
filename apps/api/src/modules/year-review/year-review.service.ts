@@ -215,7 +215,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
   const tool = introTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the intro for this year in review with the write_intro tool.";
-  const rejected: NarrativeProblem[] = [];
+  const rejected: NarrativeProblem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = introSchema.safeParse(input);
@@ -232,7 +232,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
         input === undefined ? "No write_intro call was made." : z.prettifyError(parsed.error);
       problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );
@@ -255,7 +255,10 @@ async function loadReview(userId: string, profileId: string) {
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  return review;
+  const reportIds = reports
+    .filter((report) => visitDate(report) >= review.from)
+    .map(({ id }) => id);
+  return { review, reportIds };
 }
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
@@ -267,7 +270,7 @@ async function cachedIntro(profileId: string, review: YearReview, hash: string) 
 
 /** Home loads on every visit, so defer paid generation until explicitly requested. */
 export async function getYearReview(userId: string, profileId: string) {
-  const review = await loadReview(userId, profileId);
+  const { review } = await loadReview(userId, profileId);
   const hash = introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
   return { ...review, intro: await cachedIntro(profileId, review, hash) };
 }
@@ -275,22 +278,25 @@ export async function getYearReview(userId: string, profileId: string) {
 /** Cache rejected intros as null to avoid repeat charges, but leave over-budget fallbacks uncached for later generation. */
 export async function writeYearReviewIntro(userId: string, profileId: string) {
   const pendingSave = pendingRequest();
-  const initial = await loadReview(userId, profileId);
+  const { review: initial } = await loadReview(userId, profileId);
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
   const initialHash = introHash(model, reviewFacts(initial));
   const cached = await cachedIntro(profileId, initial, initialHash);
   if (cached) return { ...initial, intro: cached };
 
   return runPaidCall(userId, async () => {
-    const review = await loadReview(userId, profileId);
+    const { review, reportIds } = await loadReview(userId, profileId);
     const facts = reviewFacts(review);
     const hash = introHash(model, facts);
     const stored = await cachedIntro(profileId, review, hash);
     if (stored) return { ...review, intro: stored };
-    const pending = pendingSave<string[] | null>("intro", userId, profileId, hash);
+    const pending = pendingSave<string[] | null>("intro", userId, profileId, hash, reportIds);
     async function save(sentences: string[] | null) {
       try {
-        await trackClaudeFailures(userId, repo.saveIntro(profileId, { hash, sentences }));
+        await trackClaudeFailures(
+          userId,
+          repo.saveIntro(profileId, { hash, sentences }, userId, reportIds),
+        );
         pending.drop();
       } catch (error) {
         pending.keep(sentences, userId);

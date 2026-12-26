@@ -342,6 +342,16 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test("the intro save checks only the report IDs in the review window", async () => {
+    const save = vi.spyOn(store.repo, "saveIntro");
+    try {
+      await writeIntro();
+      expect(save).toHaveBeenCalledWith(profileId, expect.anything(), "alice", ["r1", "r2", "r3"]);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   test("five failed saves keep the paid intros and pause further calls", async ({
     onTestFinished,
   }) => {
@@ -390,9 +400,10 @@ describe("intro", () => {
     expect(body.intro).toEqual(engineText);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("Year review intro rejected twice", [
-      { rule: "unknown_key", message: 'It cites "tsh", which is not in this report.', index: 0 },
-      { rule: "semicolon", message: "It has a semicolon.", index: 0 },
+      "unknown_key",
+      "semicolon",
     ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/tsh|ldl_cholesterol/i);
   });
 
   test("an intro that passes the validator is returned and cites only review markers", async () => {
