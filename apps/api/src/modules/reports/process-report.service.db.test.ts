@@ -17,6 +17,7 @@ import { pdfPageTexts } from "../../lib/poppler.js";
 import * as storage from "../../lib/storage.js";
 import * as classification from "../classification/index.js";
 import { reportUsage } from "../extraction/index.js";
+import { queueStorageDeletion } from "../storage-deletions/index.js";
 import { processReport } from "./process-report.service.js";
 import { swapReportFile } from "./reports.repo.js";
 
@@ -153,11 +154,13 @@ test("a retry downloads the new path after a trim commits", async () => {
   const storagePath = `${randomUUID()}.pdf`;
   paths.push(storagePath);
   expect(
-    await swapReportFile(userId, file!.id, reportId, {
-      storagePath,
-      sha256: "original",
-      pageClasses: ["lab_panel", "identity_document"],
-    }),
+    await swapReportFile(
+      userId,
+      file!.id,
+      reportId,
+      { storagePath, sha256: "original", pageClasses: ["lab_panel", "identity_document"] },
+      queueStorageDeletion,
+    ),
   ).toBe(true);
   const failure = new Error("Download interrupted");
   vi.mocked(storage.download).mockRejectedValueOnce(failure);

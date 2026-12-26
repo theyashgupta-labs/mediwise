@@ -56,7 +56,6 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForReport } from "../../db/user-keys.js";
 import type { StepUsage } from "../extraction/index.js";
-import { queueStorageDeletion } from "../storage-deletions/index.js";
 
 const ownedBy = (ownerUserId: string) =>
   inArray(
@@ -393,6 +392,7 @@ export async function swapReportFile(
   id: string,
   oldPath: string,
   file: { storagePath: string; sha256: string; pageClasses: PageClass[] },
+  queueStorageDeletion: (path: string, options: { tx: Tx }) => Promise<void>,
 ) {
   return db.transaction(async (tx) => {
     await lockUserCredits(tx, ownerUserId);

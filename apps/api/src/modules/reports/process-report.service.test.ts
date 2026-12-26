@@ -689,15 +689,56 @@ test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", a
 
   expect(files.rows[0]!.storagePath).toBe("path-0");
   const [abandoned] = files.upload.mock.calls[0]!;
-  expect(files.reserved).toEqual(new Set([abandoned]));
-  expect(files.remove).not.toHaveBeenCalled();
+  expect(files.reserved.size).toBe(0);
+  expect(files.remove).toHaveBeenCalledWith([abandoned]);
 
   files.saveErrors.clear();
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
   expect(files.read).toHaveBeenLastCalledWith("path-0");
   expect(files.upload).toHaveBeenCalledTimes(2);
   expect(files.rows[0]!.storagePath).not.toBe(abandoned);
-  expect(files.remove).toHaveBeenCalledWith(["path-0"]);
+  expect(files.remove).toHaveBeenLastCalledWith([abandoned, "path-0"]);
+});
+
+test("account deletion during upload removes the trimmed PDF when the job disappears", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+    files.deleted.mockResolvedValue(true);
+    files.rows.length = 0;
+    files.raw.delete("path-0");
+  });
+  files.remove.mockImplementationOnce(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+  const renew = async () => {
+    if (await files.deleted()) throw new ClaimLostError("missing");
+    return true;
+  };
+
+  await expect(jobClaim.run(renew, () => processReport("r", reportUsage()))).resolves.toBe(false);
+  expect(files.raw.size).toBe(0);
+  expect(files.reserved.size).toBe(0);
+  expect(files.saved).toEqual([]);
+});
+
+test("an upload that stores the PDF but loses the response removes only the new object", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Response lost");
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+    throw failure;
+  });
+  files.remove.mockImplementationOnce(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect([...files.raw.keys()]).toEqual(["path-0"]);
+  expect(files.reserved.size).toBe(0);
+  expect(files.saved).toEqual([]);
 });
 
 test("removing a page downloads the PDF only once", async () => {
@@ -726,11 +767,12 @@ test.each(["reservation", "upload", "page classes", "deletion"])(
 
     await expect(read).rejects.toBeInstanceOf(ClaimLostError);
     const uploaded = step === "page classes" || step === "deletion";
-    expect(files.reserved.size).toBe(step === "reservation" ? 0 : 1);
+    expect(files.reserved.size).toBe(step === "upload" ? 1 : 0);
     expect(files.upload).toHaveBeenCalledTimes(uploaded ? 1 : 0);
     expect(files.saved).toEqual(step === "deletion" ? ["file-0"] : []);
-    expect(files.queued.size).toBe(0);
-    expect(files.remove).not.toHaveBeenCalled();
+    expect(files.queued.size).toBe(uploaded ? 1 : 0);
+    if (uploaded) expect(files.remove).toHaveBeenCalledWith([files.upload.mock.calls[0]![0]]);
+    else expect(files.remove).not.toHaveBeenCalled();
     expect(files.drains).toBe(uploaded ? 1 : 0);
   },
 );

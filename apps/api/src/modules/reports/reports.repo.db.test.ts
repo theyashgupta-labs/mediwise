@@ -107,11 +107,13 @@ test("a trim rolls back if the old path is too large for the deletion queue inde
   const storagePath = `${randomUUID()}.pdf`;
   await queueStorageDeletion(storagePath, { reserve: true });
   await expect(
-    swapReportFile(userId, file!.id, oldPath, {
-      storagePath,
-      sha256: "original",
-      pageClasses: ["identity_document", "lab_panel"],
-    }),
+    swapReportFile(
+      userId,
+      file!.id,
+      oldPath,
+      { storagePath, sha256: "original", pageClasses: ["identity_document", "lab_panel"] },
+      queueStorageDeletion,
+    ),
   ).rejects.toThrow();
   const [saved] = await db.select().from(reportFiles).where(eq(reportFiles.id, file!.id));
   expect(saved).toEqual(file);
@@ -137,7 +139,7 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
     sha256: "original",
     pageClasses: ["identity_document", "lab_panel"],
   };
-  expect(await swapReportFile(userId, file!.id, oldPath, update)).toBe(true);
+  expect(await swapReportFile(userId, file!.id, oldPath, update, queueStorageDeletion)).toBe(true);
   const queued = await db
     .select()
     .from(storageDeletions)
@@ -146,9 +148,11 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
   expect(Math.round((queued[0]!.verifyAfter.getTime() - Date.now()) / 60000)).toBe(130);
 
   const stale = { ...update, storagePath: "other.pdf", sha256: "stale" };
-  expect(await swapReportFile(userId, file!.id, oldPath, stale)).toBe(false);
+  expect(await swapReportFile(userId, file!.id, oldPath, stale, queueStorageDeletion)).toBe(false);
   await db.update(reportFiles).set({ skipReason: "identity" }).where(eq(reportFiles.id, file!.id));
-  expect(await swapReportFile(userId, file!.id, storagePath, stale)).toBe(false);
+  expect(await swapReportFile(userId, file!.id, storagePath, stale, queueStorageDeletion)).toBe(
+    false,
+  );
   const [saved] = await db.select().from(reportFiles).where(eq(reportFiles.id, file!.id));
   expect(saved).toMatchObject({ ...update, skipReason: "identity" });
 });
