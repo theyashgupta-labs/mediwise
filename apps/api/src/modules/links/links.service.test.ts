@@ -203,6 +203,20 @@ test("live risk comes before reopened watch and optimal changes", () => {
   expect(result.findings.map(({ severity }) => severity)).toEqual(["risk", "watch", "optimal"]);
 });
 
+test("a change uses the current marker status or its stored severity if missing", () => {
+  const change = {
+    ...storedRisk.findings[0]!,
+    kind: "change" as const,
+    severity: "watch" as const,
+  };
+  const stored = { ...storedRisk, findings: [change] };
+  const sequence = { current: risk, later: [], typicalGap: null };
+  expect(settleStored(earlierId, sequence, stored).findings[0]?.severity).toBe("risk");
+  const current = { ...risk, markers: [{ ...risk.markers[0]!, status: null }] };
+  const result = settleStored(earlierId, { ...sequence, current }, stored);
+  expect(result.findings[0]?.severity).toBe("watch");
+});
+
 test("a live repeat keeps its wording and takes its severity from the repeat", () => {
   const body = "The report of 11 Feb 2025 repeats it.";
   const watch = { ...optimal, markers: [{ ...optimal.markers[0]!, status: "watch" as const }] };
@@ -214,19 +228,25 @@ test("a live repeat keeps its wording and takes its severity from the repeat", (
   expect(result.findings).toMatchObject([{ body, severity: "watch" }]);
 });
 
-test("restored alert questions precede stored questions and marker questions come last", () => {
+test("restored marker questions follow alert questions before the six-question limit", () => {
   const sequence = { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null };
+  const markerQuestion =
+    "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?";
   const findings = [...storedRisk.findings, storedAlert];
   const stored = { findings, doctorQuestions: ["Other?"], narrative: null };
   expect(settleStored(earlierId, sequence, stored).doctorQuestions).toEqual([
     question,
+    markerQuestion,
     "Other?",
-    "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
   ]);
-  const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", question];
+  const doctorQuestions = [question, "One?", "Two?", "Three?", "Four?", "Five?"];
   const alert = { ...storedAlert, body: "Ask your doctor about this line of the report." };
   const full = { ...stored, findings: [...storedRisk.findings, alert], doctorQuestions };
-  expect(settleStored(earlierId, sequence, full).doctorQuestions).toEqual(doctorQuestions);
+  expect(settleStored(earlierId, sequence, full).doctorQuestions).toEqual([
+    question,
+    markerQuestion,
+    ...doctorQuestions.slice(1, 5),
+  ]);
 });
 
 test("a reopened alert and its missing question come first", () => {

@@ -3,6 +3,7 @@ import {
   alertHeadlineStart,
   daysBetween,
   type FindingDraft,
+  findingSeverity,
   type LaterVisit,
   maxDoctorQuestions,
   openQuestions,
@@ -186,12 +187,14 @@ export function settleStored(
       finding,
       settlement,
       reopened: reopenedAlert(finding, current, settlement),
-      severity: settlement?.severity ?? (finding.kind === "risk" ? "risk" : finding.severity),
+      severity: findingSeverity(finding, current, settlement),
     }));
   const severityOrder = { risk: 0, watch: 1, optimal: 2 };
+  let storedAlerts = 0;
   const alertQuestions: string[] = [];
   const markerQuestions: string[] = [];
   for (const { finding, reopened } of open) {
+    if (finding.kind === "study_alert" && !reopened) storedAlerts++;
     if (!reopened?.askDoctor) continue;
     const target = finding.kind === "study_alert" ? alertQuestions : markerQuestions;
     target.push(reopened.askDoctor);
@@ -200,6 +203,7 @@ export function settleStored(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
+  questions.splice(storedAlerts, 0, ...markerQuestions);
   return {
     findings: open
       .toSorted(
@@ -219,10 +223,7 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: [...new Set([...alertQuestions, ...questions, ...markerQuestions])].slice(
-      0,
-      maxDoctorQuestions,
-    ),
+    doctorQuestions: [...new Set([...alertQuestions, ...questions])].slice(0, maxDoctorQuestions),
     narrative: narrative && withHeadline(narrative, headline),
   };
 }

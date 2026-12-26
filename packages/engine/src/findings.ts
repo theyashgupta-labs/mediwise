@@ -273,14 +273,27 @@ function alertFindings(current: Visit) {
   });
 }
 
-function namesLaterDate(body: string, date: string) {
+export function findingSeverity(
+  finding: Pick<FindingDraft, "kind" | "citedKeys" | "severity">,
+  current: Visit,
+  settlement?: Settlement,
+) {
+  if (settlement) return settlement.severity ?? finding.severity;
+  if (finding.kind !== "risk" && finding.kind !== "change") return finding.severity;
+  const key = finding.citedKeys[0];
+  const marker = current.markers.find((row) => row.markerKey === key && row.status !== null);
+  return marker?.status ?? finding.severity;
+}
+
+function namesStaleDate(body: string, date: string, confirmed?: string) {
   const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
-  for (const [, day = "1", name, year] of body.matchAll(dates)) {
+  for (const [, day, name, year] of body.matchAll(dates)) {
     const names = name?.length === 3 ? months : monthNames;
     const month = names.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
     if (!month) continue;
-    const printed = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
-    if (printed > date) return true;
+    const period = `${year}-${String(month).padStart(2, "0")}`;
+    const printed = day ? `${period}-${day.padStart(2, "0")}` : period;
+    if (printed > date && printed !== confirmed?.slice(0, printed.length)) return true;
   }
   return false;
 }
@@ -294,7 +307,7 @@ export function reopenedAlert(
   const { kind, body } = finding;
   const stale =
     /\bsettl/i.test(body) ||
-    namesLaterDate(body, settlement?.date ?? current.date) ||
+    namesStaleDate(body, current.date, settlement?.date) ||
     (!settlement && /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
   if (kind === "study_alert") {
     const draft = alertFindings(current).find(

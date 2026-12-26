@@ -273,6 +273,7 @@ describe("reopened findings", () => {
   const note = "Ask your doctor about this line of the report.";
   const repeat = "The report of 11 Feb 2025 repeats it.";
   const confirmed = { state: "confirmed" as const, date: "2025-02-11" };
+  const april = { ...confirmed, date: "2025-04-15" };
   const visitWithAlert = {
     ...current,
     studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
@@ -284,6 +285,10 @@ describe("reopened findings", () => {
     ["change", "TSH rose from 2 Jan 2025 to 10 Feb 2025.", undefined, false],
     ["change", "TSH rose from Dec 2024 to Feb 2025.", undefined, false],
     ["risk", repeat, confirmed, false],
+    ["risk", repeat, april, true],
+    ["change", "The report of March 2025 repeats it.", april, true],
+    ["risk", "The report of April 2025 repeats it.", april, false],
+    ["risk", "The report of 1 Apr 2025 repeats it.", april, true],
     ["risk", repeat, undefined, true],
     ["risk", "The report of 12 Feb 2025 repeats it.", confirmed, true],
     ["change", "It was high on 10 Feb 2025 and 11 February 2025.", undefined, true],

@@ -268,12 +268,12 @@ describe("buildContext", () => {
   test("a reopened risk excludes the stale date and value from the fact and its numbers", () => {
     const data = snapshot();
     const body = "The report of 24 Sep 2025 settles it with a value of 5.2%.";
-    data.findings = [{ ...data.findings[1]!, body }];
+    data.findings = [{ ...data.findings[1]!, severity: "risk", body }];
 
     const { text, refs } = buildContext(data);
     expect(text).not.toContain(body);
     expect(refs.get("F1")?.fact).toContain("This report has this result.");
-    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
+    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, watch");
     expect(refs.get("F1")?.numbers).toEqual([]);
   });
 
