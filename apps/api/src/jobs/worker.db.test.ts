@@ -23,7 +23,7 @@ import * as storage from "../lib/storage.js";
 import { log } from "../middleware/logger.js";
 import { retryFailedReport } from "../modules/admin/admin.service.js";
 import { giveConsents } from "../modules/consents/index.js";
-import { findBalance } from "../modules/credits/credits.repo.js";
+import { findCreditSummary } from "../modules/credits/credits.repo.js";
 import { assertCanRetryReport } from "../modules/credits/index.js";
 import { reportUsage, usageTotals } from "../modules/extraction/index.js";
 import { listFindings } from "../modules/findings/index.js";
@@ -159,7 +159,7 @@ async function expectStoppedRead({ id, reportId, userId }: FilmJob, error: strin
     status: "failed",
     error,
   });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -320,7 +320,7 @@ test("a persistent error gets two saves per attempt and stops after three attemp
     expect(job).toMatchObject({ inputTokens: 12, outputTokens: 5 });
   }
   expect(await reportsRepo.findReportStatus(reportId)).toBe("failed");
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test("a usage save failure logs the step and lets the read finish", async () => {
@@ -548,7 +548,7 @@ test("an operator retry at the limit survives a budget pause and a worker retry"
     status: "failed",
     error: "You reached your limit for reading reports today. Try again tomorrow.",
   });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test.each(["refusal", "max_tokens"])(
@@ -567,7 +567,7 @@ test.each(["refusal", "max_tokens"])(
       status: "failed",
       error: "We could not read this report. Upload clearer photos or a smaller PDF.",
     });
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     await retryReport(userId, reportId);
     await prioritizeQueuedReport(userId);
     await startWorker().stop();
@@ -576,7 +576,7 @@ test.each(["refusal", "max_tokens"])(
       status: "failed",
       error: "You reached your limit for reading reports today. Try again tomorrow.",
     });
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
   },
 );
 
@@ -662,7 +662,7 @@ test.each(
       status: "failed",
       error: "We could not read this report. Upload clearer photos or a smaller PDF.",
     });
-    expect(await findBalance(film.userId)).toBe(1);
+    expect((await findCreditSummary(film.userId)).balance).toBe(1);
     const entries = await db
       .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
       .from(creditsLedger)
@@ -849,7 +849,7 @@ test("profile deletion during extraction stops mapping and refunds exactly once"
   await film.finish();
 
   expect(create).toHaveBeenCalledTimes(1);
-  expect(await findBalance(film.userId)).toBe(1);
+  expect((await findCreditSummary(film.userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -984,7 +984,7 @@ test("an unreadable image fails on the first attempt and refunds the credit once
   expect(report?.status).toBe("failed");
   expect(report?.error).toBe("We could not open the photos. Upload JPEG or PNG photos.");
   expect(update.mock.calls.filter(([, status]) => status === "failed")).toHaveLength(1);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1025,7 +1025,7 @@ test("reclaim retries the failed status write without reading the image again", 
   expect(download).toHaveBeenCalledTimes(1);
   expect(job).toMatchObject({ status: "failed", attempts: 4 });
   expect(report?.status).toBe("failed");
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1047,7 +1047,7 @@ test.each([402, 409] as const)("AppError %i fails on the first attempt", async (
 
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
   expect(job).toMatchObject({ status: "failed", attempts: 1 });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test.each([
@@ -1065,7 +1065,7 @@ test.each([
   const [report] = await db.select().from(reports).where(eq(reports.id, reportId));
   expect(job).toMatchObject({ status: "queued", attempts: 1 });
   expect(job?.runAfter.getTime()).toBeGreaterThan(started);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
   expect(report?.status).toBe("processing");
 });
 
@@ -1086,7 +1086,7 @@ test("a failed job update on attempt three preserves the completed read and job"
   expect(warnings).toHaveBeenCalledWith(
     `worker job=${id} kind=process_report attempt=3 report=done error=Write failed`,
   );
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
 });
 
 test.each([false, true])(
@@ -1104,7 +1104,7 @@ test.each([false, true])(
     expect(job).toMatchObject({ attempts: 4, status: "done", error: null });
     expect(report?.status).toBe("done");
     expect(download).not.toHaveBeenCalled();
-    expect(await findBalance(userId)).toBe(0);
+    expect((await findCreditSummary(userId)).balance).toBe(0);
     expect(await db.$count(creditsLedger, eq(creditsLedger.reportId, reportId))).toBe(1);
   },
 );
@@ -1128,7 +1128,7 @@ test("a report completed during download keeps the other worker's result and deb
   const read = () => db.select().from(reports).where(eq(reports.id, reportId));
   let completed: Awaited<ReturnType<typeof read>> | undefined;
   download.mockImplementationOnce(async () => {
-    expect(await findBalance(userId)).toBe(0);
+    expect((await findCreditSummary(userId)).balance).toBe(0);
     await db
       .update(reports)
       .set({ status: "done", labName: "Sample Lab", score: 84 })
@@ -1143,7 +1143,7 @@ test("a report completed during download keeps the other worker's result and deb
   expect(job?.status).toBe("done");
   expect(download).toHaveBeenCalledTimes(1);
   expect(await read()).toEqual(completed);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
 });
 
 type FilmJob = Awaited<ReturnType<typeof filmJob>>;
@@ -1239,7 +1239,7 @@ async function expectCompletedRead({ id, reportId, userId }: FilmJob) {
 }
 
 async function expectSingleDebit({ reportId, userId }: Pick<FilmJob, "reportId" | "userId">) {
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1305,7 +1305,7 @@ test("deleting a profile during a running read refunds the credit exactly once",
   await deleteProfile(film.userId, film.profileId);
   await finish(film.image);
 
-  expect(await findBalance(film.userId)).toBe(1);
+  expect((await findCreditSummary(film.userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1369,7 +1369,7 @@ test("a stale attempt of a failed job cannot refund a deleted successful retry",
   await startWorker().stop();
   const [failed] = await db.select().from(jobs).where(eq(jobs.id, film.id));
   expect(failed).toMatchObject({ status: "failed", attempts: 2 });
-  expect(await findBalance(film.userId)).toBe(1);
+  expect((await findCreditSummary(film.userId)).balance).toBe(1);
 
   await reportsRepo.requeueFailedReport(film.userId, film.reportId, assertCanRetryReport);
   await db
@@ -1393,7 +1393,7 @@ test("a stale attempt of a failed job cannot refund a deleted successful retry",
     { reason: "refund", delta: 1 },
     { reason: "upload", delta: -1 },
   ]);
-  expect(await findBalance(film.userId)).toBe(0);
+  expect((await findCreditSummary(film.userId)).balance).toBe(0);
 });
 
 test("a refunded attempt cannot complete a replacement read without a debit", async () => {
@@ -1401,7 +1401,7 @@ test("a refunded attempt cannot complete a replacement read without a debit", as
   film.download.mockResolvedValueOnce(Buffer.from("invalid image"));
   await startWorker().stop();
   expect(await reportsRepo.findReportStatus(film.reportId)).toBe("failed");
-  expect(await findBalance(film.userId)).toBe(1);
+  expect((await findCreditSummary(film.userId)).balance).toBe(1);
 
   await reportsRepo.requeueFailedReport(film.userId, film.reportId, () => {});
   await film.finishFirst(film.image);
@@ -1413,7 +1413,7 @@ test("a refunded attempt cannot complete a replacement read without a debit", as
   await startWorker().stop();
 
   expect(await reportsRepo.findReportStatus(film.reportId)).toBe("done");
-  expect(await findBalance(film.userId)).toBe(0);
+  expect((await findCreditSummary(film.userId)).balance).toBe(0);
   const entries = await db
     .select({ delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1459,7 +1459,7 @@ test.each(["parked", "resumed"])(
     await deleteReport(userId, reportId);
 
     expect((await getSpendSummary()).costCents).toBe(paid.costCents);
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     const rows = await db.select().from(jobs).where(eq(jobs.userId, userId));
     expect(rows).toMatchObject([
       { status: "failed", usage, inputTokens: 100_000, error: null, updatedAt: before?.updatedAt },
@@ -1788,7 +1788,7 @@ test("a stale job cannot refund a completed report during an operator reread", a
     .from(creditsLedger)
     .where(eq(creditsLedger.reportId, reportId));
   expect(entries).toEqual([{ reason: "upload", delta: -1 }]);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
   expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
   expect(reread).toMatchObject({ status: "rejected", reason: expect.any(Error) });
 });
@@ -1816,7 +1816,7 @@ test.each([
     expect(download).not.toHaveBeenCalled();
   }
   expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
   expect(await db.$count(creditsLedger, eq(creditsLedger.reportId, reportId))).toBe(1);
 });
 
@@ -1856,7 +1856,7 @@ test("A job refunds the credit and stays running for reclaim when the failed sta
     usage,
     status: "running",
   });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   const entries = await db
     .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
     .from(creditsLedger)
@@ -1882,7 +1882,7 @@ test("A job refunds the credit and stays running for reclaim when the failed sta
     usage,
     status: "failed",
   });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test.each([9, 10])(
@@ -1903,7 +1903,7 @@ test.each([9, 10])(
       inputTokens: 12,
       usage,
     });
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     const lines = errors.mock.calls.flat().filter((line) => String(line).includes(id));
     expect(lines).toEqual([expect.stringContaining("status=abandoned error=Read failed")]);
     if (attempt === 9) expect(lines[0]).toContain("master key");

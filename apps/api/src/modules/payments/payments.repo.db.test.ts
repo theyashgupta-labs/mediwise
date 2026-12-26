@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { creditsLedger } from "../../db/schema.js";
-import { getCreditBalance } from "../credits/index.js";
+import { getCreditSummary } from "../credits/index.js";
 import { findOrderById, insertOrder, recordPurchase } from "./payments.repo.js";
 
 async function newOrder() {
@@ -29,7 +29,7 @@ test("two webhooks for one order with different payment ids insert one purchase"
   expect(await recordPurchase(order, `pay_${randomUUID()}`)).toBe(false);
 
   expect(await purchaseRows(order.id)).toHaveLength(1);
-  expect(await getCreditBalance(order.userId)).toBe(5);
+  expect((await getCreditSummary(order.userId, false)).credits).toBe(5);
   expect(await findOrderById(order.id)).toMatchObject({ status: "paid" });
 });
 
@@ -46,6 +46,6 @@ test("two concurrent deliveries of one webhook credit once without a deadlock", 
   for (const [index, order] of orders.entries()) {
     expect(results[index]!.toSorted()).toEqual([false, true]);
     expect(await purchaseRows(order.id)).toHaveLength(1);
-    expect(await getCreditBalance(order.userId)).toBe(5);
+    expect((await getCreditSummary(order.userId, false)).credits).toBe(5);
   }
 });

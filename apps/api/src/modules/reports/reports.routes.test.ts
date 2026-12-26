@@ -105,10 +105,6 @@ const store = vi.hoisted(() => {
             return visit ? [[id, { profileId: aliceProfile, patterns: [], visit }] as const] : [];
           }),
         ),
-      findVisit: async (id: string) => {
-        const visit = visits.get(id);
-        return visit && { profileId: aliceProfile, patterns: [], visit };
-      },
     },
     linksRepo: {
       listLinks: async () => links,
@@ -128,6 +124,15 @@ const store = vi.hoisted(() => {
       remove: async (paths: string[]) => paths.forEach((path) => objects.delete(path)),
     },
     repo: {
+      findDetailById: async (owner: string, id: string) => {
+        const report = find(owner, id);
+        if (!report) return undefined;
+        return {
+          report: { ...view(report), labName: null },
+          date: report.createdAt.toISOString().slice(0, 10),
+          insights: () => insights.current,
+        };
+      },
       findReportById: async (owner: string, id: string) => {
         const report = find(owner, id);
         return report && view(report);
@@ -614,12 +619,8 @@ test("an alert that a linked later ultrasound settles leaves the findings, the q
   if (report) report.status = "done";
   const line = "A 4.2 x 3.1 cm complex mass in the right adnexa.";
   const ultrasound = { kind: "ultrasound", bodyRegion: "Pelvis", result: null, measurements: [] };
-  store.visits.set(body.id, {
-    date: "2025-02-10",
-    labName: null,
-    markers: [],
-    studies: [{ ...ultrasound, id: "study-a", impression: line }],
-  });
+  if (report) report.createdAt = new Date("2025-02-10T00:00:00Z");
+  store.studyRows.push({ ...ultrasound, id: "study-a", impressionText: line, pageIndex: 0 });
   store.visits.set("report-b", {
     date: "2025-03-24",
     labName: null,

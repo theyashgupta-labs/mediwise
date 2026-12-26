@@ -1,9 +1,9 @@
 export { linksRoutes } from "./links.routes.js";
 export {
   listLinkedPairs,
-  listReportLinks,
   loadLaterVisits,
-  loadSequence,
+  loadReportLinks,
+  loadSequences,
   proposeLinks,
   settleStored,
 } from "./links.service.js";

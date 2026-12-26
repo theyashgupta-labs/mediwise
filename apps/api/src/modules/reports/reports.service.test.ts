@@ -68,13 +68,6 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 vi.mock("../findings/findings.repo.js", () => ({
   listFindings: async () => [oldFinding],
   findVisits: async () => new Map(),
-  findVisit: async (id: string) =>
-    id === "translated"
-      ? undefined
-      : {
-          profileId: "profile",
-          visit: { date: "2025-01-01", labName: null, markers: [], studies: [] },
-        },
 }));
 
 vi.mock("../links/links.repo.js", () => ({
@@ -84,6 +77,11 @@ vi.mock("../links/links.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
+  findDetailById: async (_owner: string, id: string) => ({
+    report: await edge.findReportById(),
+    date: "2025-01-01",
+    insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
+  }),
   findReportById: edge.findReportById,
   listReportFiles: edge.listReportFiles,
   listStudies: async () => [],
@@ -175,7 +173,7 @@ test("report detail hedges the stored link and doctor question with a visit sequ
   });
 });
 
-test("detail without a visit uses the hedged English keys for Hindi lookup", async () => {
+test("translated detail uses the hedged English keys for Hindi lookup", async () => {
   edge.findReportById.mockResolvedValueOnce({ status: "done" });
   edge.listReportFiles.mockResolvedValueOnce([]);
   expect(await getReportDetail("owner", "translated", "hi")).toMatchObject({

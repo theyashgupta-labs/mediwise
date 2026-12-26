@@ -1,11 +1,18 @@
 import type { ProfileInput, ProfileUpdate } from "@mediwise/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downloadFile } from "@/common/utils/download";
+import { ensureLoaderQuery } from "@/config/query-client";
 import { createProfile, deleteProfile, exportProfileCsv, getProfiles, updateProfile } from "../api";
 import type { Profile } from "../types";
 
+const profilesQuery = queryOptions({ queryKey: ["profiles"], queryFn: getProfiles });
+
+export function ensureProfiles() {
+  return ensureLoaderQuery(profilesQuery);
+}
+
 export function useProfiles() {
-  return useQuery({ queryKey: ["profiles"], queryFn: getProfiles });
+  return useQuery(profilesQuery);
 }
 
 /**

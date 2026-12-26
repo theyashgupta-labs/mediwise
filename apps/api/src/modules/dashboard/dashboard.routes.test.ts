@@ -125,11 +125,15 @@ const claude = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("../links/links.repo.js", () => ({
+  listDatedReports: async () => [],
+  listProfileLinks: async () => [],
+}));
 vi.mock("./dashboard.repo.js", () => store.repo);
 vi.mock("../findings/findings.repo.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../findings/findings.repo.js")>()),
   listFindings: async (reportId: string) => findings.get(reportId) ?? [],
-  findVisit: async () => undefined,
+  findVisits: async () => new Map(),
 }));
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({

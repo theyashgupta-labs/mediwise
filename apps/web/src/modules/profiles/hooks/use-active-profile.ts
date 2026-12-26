@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { useProfiles } from "./use-profiles";
+import type { Profile } from "../types";
+import { ensureProfiles, useProfiles } from "./use-profiles";
 import { tryStorage } from "@/common/utils/try-storage";
 
 const storageKey = "activeProfileId";
@@ -26,6 +27,15 @@ export function setActiveProfileId(id: string) {
   listeners.forEach((listener) => listener());
 }
 
+function activeProfile(list: Profile[], storedId: string | null) {
+  return list.find((p) => p.id === storedId) ?? list.find((p) => p.isSelf);
+}
+
+export async function loadActiveProfile() {
+  const list = await ensureProfiles();
+  return activeProfile(list, readStoredId());
+}
+
 /**
  * Returns the profile every feature is scoped to, and a setter shared by every caller.
  *
@@ -39,6 +49,6 @@ export function useActiveProfile() {
     return () => listeners.delete(listener);
   }, readStoredId);
   const list = profiles.data ?? [];
-  const profile = list.find((p) => p.id === storedId) ?? list.find((p) => p.isSelf);
+  const profile = activeProfile(list, storedId);
   return { profile, profiles: list, setActiveProfileId };
 }

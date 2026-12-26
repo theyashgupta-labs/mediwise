@@ -83,6 +83,26 @@ function network(assistantMe: object) {
 
 afterEach(resetApp);
 
+test("a failed report skips the list of reports to link", async () => {
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  await screen.findByRole("button", { name: messages.en.report.readAgain }, { timeout: 10_000 });
+  expect(requests.some(({ path }) => path.startsWith("/reports?"))).toBe(false);
+});
+
+test("a processing report skips the list of reports to link", async () => {
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "processing" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  await screen.findByText(messages.en.report.reading, {}, { timeout: 10_000 });
+  expect(requests.some(({ path }) => path.split("?")[0] === "/reports")).toBe(false);
+});
+
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
   const t = messages[locale].assistant;
 

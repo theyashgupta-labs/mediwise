@@ -68,6 +68,13 @@ export async function listReportsAfter(
     );
 }
 
+export async function listDatedReports(profileId: string) {
+  return db
+    .select({ id: reports.id, date: visitDate })
+    .from(reports)
+    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")));
+}
+
 export async function listVisitDates(profileId: string) {
   const rows = await db
     .selectDistinct({ date: visitDate })
@@ -167,10 +174,10 @@ async function loadLinkedReports(reportId: string) {
   return { links, others, rows };
 }
 
-export async function listLinks(reportId: string) {
+export async function listLinks(reportId: string, verifiedOwnerId?: string) {
   const [{ links, others, rows }, cipher] = await Promise.all([
     loadLinkedReports(reportId),
-    cipherForReport(reportId),
+    cipherForReport(reportId, verifiedOwnerId),
   ]);
   return links.flatMap((link, index) => {
     const other = rows.find(({ id }) => id === others[index]);

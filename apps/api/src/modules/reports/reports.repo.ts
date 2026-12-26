@@ -36,6 +36,7 @@ import {
   reportFileNames,
   retireJobs,
   unfinishedJobsOf,
+  visitDate,
 } from "../../db/fragments.js";
 import {
   creditsLedger,
@@ -52,7 +53,7 @@ import {
   studies,
   studyMeasurements,
 } from "../../db/schema.js";
-import { cipherFor, cipherForReport } from "../../db/user-keys.js";
+import { type Cipher, cipherFor, cipherForReport } from "../../db/user-keys.js";
 import type { StepUsage } from "../extraction/index.js";
 
 const ownedBy = (ownerUserId: string) =>
@@ -132,7 +133,7 @@ export async function saveRuleTitle(id: string, title: string) {
     .where(and(eq(reports.id, id), eq(reports.titleEdited, false)));
 }
 
-export async function listReportFiles(reportId: string) {
+export async function listReportFiles(reportId: string, verifiedOwnerId?: string) {
   const query = db
     .select({
       id: reportFiles.id,
@@ -145,7 +146,7 @@ export async function listReportFiles(reportId: string) {
     .from(reportFiles)
     .where(eq(reportFiles.reportId, reportId))
     .orderBy(reportFiles.pageIndex);
-  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId)]);
+  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId, verifiedOwnerId)]);
   return cipher ? rows.map((row) => ({ ...row, name: cipher.decrypt(row.name) })) : [];
 }
 
@@ -174,7 +175,7 @@ export async function listReportMarkers(reportId: string) {
     .where(eq(reportMarkers.reportId, reportId));
 }
 
-export async function listStudies(reportId: string) {
+export async function listStudies(reportId: string, verifiedOwnerId?: string) {
   const film = alias(reportFiles, "film");
   const rows = await db
     .select({
@@ -201,7 +202,7 @@ export async function listStudies(reportId: string) {
     .where(eq(studies.reportId, reportId))
     .orderBy(reportFiles.pageIndex, studies.pageIndex);
   if (rows.length === 0) return [];
-  const cipher = await cipherForReport(reportId);
+  const cipher = await cipherForReport(reportId, verifiedOwnerId);
   if (!cipher) return [];
   const measurements = await db
     .select({
@@ -228,28 +229,45 @@ export async function listStudies(reportId: string) {
   }));
 }
 
+const insightColumns = {
+  patterns: reports.patterns,
+  doctorQuestions: reports.doctorQuestions,
+  narrative: reports.narrative,
+  translations: reports.translations,
+};
+
+function openInsights(
+  row: Pick<typeof reports.$inferSelect, keyof typeof insightColumns>,
+  cipher: Cipher,
+) {
+  return {
+    patterns: row.patterns,
+    doctorQuestions: cipher.decryptJson<string[]>(row.doctorQuestions),
+    narrative: cipher.decryptJson<Narrative>(row.narrative),
+    translations: cipher.decryptJson<ReportTranslations>(row.translations),
+  };
+}
+
+export async function findDetailById(ownerUserId: string, id: string) {
+  const [row] = await db
+    .select({ report: reportColumns, date: visitDate, insights: insightColumns })
+    .from(reports)
+    .where(and(eq(reports.id, id), ownedBy(ownerUserId)));
+  if (!row) return undefined;
+  const cipher = await cipherFor(ownerUserId);
+  return {
+    report: openReport(cipher)(row.report),
+    date: row.date,
+    insights: () => openInsights(row.insights, cipher),
+  };
+}
+
 export async function findReportInsights(reportId: string) {
   const [[row], cipher] = await Promise.all([
-    db
-      .select({
-        patterns: reports.patterns,
-        doctorQuestions: reports.doctorQuestions,
-        narrative: reports.narrative,
-        translations: reports.translations,
-      })
-      .from(reports)
-      .where(eq(reports.id, reportId)),
+    db.select(insightColumns).from(reports).where(eq(reports.id, reportId)),
     cipherForReport(reportId),
   ]);
-  return (
-    row &&
-    cipher && {
-      patterns: row.patterns,
-      doctorQuestions: cipher.decryptJson<string[]>(row.doctorQuestions),
-      narrative: cipher.decryptJson<Narrative>(row.narrative),
-      translations: cipher.decryptJson<ReportTranslations>(row.translations),
-    }
-  );
+  return row && cipher && openInsights(row, cipher);
 }
 
 export async function findReportProfile(ownerUserId: string, reportId: string) {
