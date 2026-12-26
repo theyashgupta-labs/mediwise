@@ -187,22 +187,17 @@ export function settleStored(
       settlement,
       reopened: reopenedAlert(finding, current, settlement),
     }));
-  const restoredAlert = ({ finding, reopened }: (typeof open)[number]) =>
-    finding.kind === "study_alert" && !!reopened?.askDoctor;
-  const alerts: string[] = [];
-  const markers: string[] = [];
-  for (const item of open) {
-    if (!item.reopened?.askDoctor) continue;
-    const target = restoredAlert(item) ? alerts : markers;
-    target.push(item.reopened.askDoctor);
-  }
+  const restored = ({ finding, reopened }: (typeof open)[number], studyAlert: boolean) =>
+    (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
+  const alerts = open.flatMap((item) => restored(item, true) ?? []);
+  const markers = open.flatMap((item) => restored(item, false) ?? []);
   const questions = openQuestions(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
   return {
     findings: open
-      .toSorted((a, b) => Number(restoredAlert(b)) - Number(restoredAlert(a)))
+      .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
       .map(({ finding, settlement, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,

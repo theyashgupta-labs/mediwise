@@ -300,6 +300,21 @@ describe("reopened findings", () => {
     expect(reopenedAlert(saved, report)?.askDoctor).toBe(open.doctorQuestions[0]);
   });
 
+  test("a reopened worsening ratio restores both values without a printed unit", () => {
+    const ratio = marker("ldl_hdl_ratio", 2.2, "ratio", "optimal");
+    const earlier = [visit("2025-01-10", [ratio])];
+    const report = visit(current.date, [marker("ldl_hdl_ratio", 4.1, "ratio", "risk")]);
+    const open = buildFindings(report, earlier, []);
+    const settled = buildFindings(report, earlier, [], [{ ...later, markers: [ratio] }]);
+    const finding = settled.findings[0]!;
+    expect(finding.settlement?.state).toBe("settled");
+    expect(settled.doctorQuestions).toEqual([]);
+    expect(open.doctorQuestions[0]).toContain("went from 2.2 to 4.1.");
+    const { kind, title, citedKeys, citedStudyIds, fallback } = finding;
+    const saved = { kind, title, citedKeys, citedStudyIds, body: fallback! };
+    expect(reopenedAlert(saved, report)?.askDoctor).toBe(open.doctorQuestions[0]);
+  });
+
   test.each([
     "Thyroid stimulating hormone improving: 8 µIU/mL in Jan 2025, 6.1 µIU/mL in Feb 2025",
     "Thyroid stimulating hormone worsening: 6.1 µIU/mL",

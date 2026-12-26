@@ -308,26 +308,20 @@ function namesStaleDate(
 }
 
 type StoredFinding = Pick<FindingDraft, "kind" | "citedStudyIds"> &
-  Partial<Pick<FindingDraft, "citedKeys" | "title" | "direction">> & { body: string };
+  Partial<Pick<FindingDraft, "citedKeys" | "title">> & { body: string };
 
-function markerQuestion({ kind, citedKeys, title, direction }: StoredFinding, current: Visit) {
+function markerQuestion({ kind, citedKeys, title }: StoredFinding, current: Visit) {
   if (kind !== "risk" && kind !== "change") return undefined;
   const marker = pickMarkers(current).get(citedKeys?.[0] ?? "");
   if (!marker) return undefined;
   if (kind === "risk") return riskFinding(marker).askDoctor;
 
-  const { name, unit } = marker.entry;
+  const { name } = marker.entry;
   const prefix = `${name} worsening: `;
-  if (!title?.startsWith(prefix) || (direction && direction !== "worsening")) return undefined;
-  const parts = title.slice(prefix.length).split(", ");
-  if (parts.length !== 2) return undefined;
-  const [a, b] = parts.map((part) => {
-    const match = /^(.+) (?:in|on \d{1,2}) ([A-Z][a-z]{2}) \d{4}$/.exec(part);
-    const value = match?.[1];
-    if (!value || !months.includes(match?.[2] ?? "")) return undefined;
-    const number = Number.parseFloat(value);
-    return Number.isFinite(number) && withUnit(number, unit) === value ? value : undefined;
-  });
+  if (!title?.startsWith(prefix)) return undefined;
+  const values =
+    /^(-?\d[^,]*) (?:in|on \d{1,2}) [A-Z][a-z]{2} \d{4}, (-?\d[^,]*) (?:in|on \d{1,2}) [A-Z][a-z]{2} \d{4}$/;
+  const [, a, b] = values.exec(title.slice(prefix.length)) ?? [];
   return a && b ? changeQuestion(name, a, b) : undefined;
 }
 
