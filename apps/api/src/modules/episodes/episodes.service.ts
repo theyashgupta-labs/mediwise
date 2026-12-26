@@ -17,7 +17,7 @@ import { log } from "../../middleware/logger.js";
 import { estimateTokens } from "../assistant/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
-import { validateNarrative } from "../narrative/index.js";
+import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
@@ -255,7 +255,7 @@ function episodeFacts(episode: Episode, total: number) {
   return lines.join("\n");
 }
 
-type Problem = { message: string; index?: number };
+type Problem = { rule: NarrativeRule | "test_advice"; message: string; index?: number };
 
 function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[] {
   const problems: Problem[] = validateNarrative(
@@ -263,7 +263,8 @@ function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[]
     allowed,
   );
   sentences.forEach(({ text }, index) => {
-    if (testAdvice.test(text)) problems.push({ message: "It suggests a test.", index });
+    if (testAdvice.test(text))
+      problems.push({ rule: "test_advice", message: "It suggests a test.", index });
   });
   return problems;
 }
@@ -272,7 +273,7 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
   const allowed = new Set(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the summary for this episode with the write_summary tool.";
-  const rejected: Problem[] = [];
+  const rejected: Problem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = summarySchema.safeParse(input);
@@ -284,9 +285,9 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
     } else {
       const message =
         input === undefined ? "No write_summary call was made." : z.prettifyError(parsed.error);
-      problems = [{ message }];
+      problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );
