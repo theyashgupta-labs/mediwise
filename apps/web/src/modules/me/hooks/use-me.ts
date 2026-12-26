@@ -1,9 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downloadFile } from "@/common/utils/download";
 import { deleteMe, exportMe, getMe, updateMe } from "../api";
 
+export const meQuery = queryOptions({ queryKey: ["me"], queryFn: getMe });
+
 export function useMe() {
-  return useQuery({ queryKey: ["me"], queryFn: getMe });
+  return useQuery(meQuery);
 }
 
 /**

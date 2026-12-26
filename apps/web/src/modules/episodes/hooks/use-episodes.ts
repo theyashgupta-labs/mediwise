@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createEpisode,
   deleteEpisode,
@@ -9,12 +9,16 @@ import {
   updateEpisode,
 } from "../api";
 
-export function useEpisodes(profileId: string | undefined) {
-  return useQuery({
+export function episodesQuery(profileId: string | undefined) {
+  return queryOptions({
     queryKey: ["episodes", "profile", profileId],
     queryFn: () => getEpisodes(profileId ?? ""),
     enabled: Boolean(profileId),
   });
+}
+
+export function useEpisodes(profileId: string | undefined) {
+  return useQuery(episodesQuery(profileId));
 }
 
 export function useEpisode(id: string) {
