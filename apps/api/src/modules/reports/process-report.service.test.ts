@@ -165,6 +165,7 @@ const files = vi.hoisted(() => ({
   saved: [] as string[],
   missing: false,
   downloads: 0,
+  spentCents: 0,
   saveResult: vi.fn(),
   upload: vi.fn(),
   remove: vi.fn(),
@@ -195,6 +196,11 @@ vi.mock("./reports.repo.js", () => ({
 }));
 
 vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => false }));
+vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLastDay: async () => [
+    { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
+  ],
+}));
 vi.mock("../findings/findings.repo.js", () => ({
   findEarlierVisits: async () => [],
   findVisits: async () => new Map(),
@@ -230,6 +236,7 @@ beforeEach(() => {
   files.saved.length = 0;
   files.missing = false;
   files.downloads = 0;
+  files.spentCents = 0;
   files.saveResult.mockReset().mockResolvedValue(true);
   files.upload.mockReset();
   files.skipped.clear();
@@ -693,29 +700,33 @@ test("study reads for ten photos peak at four concurrent calls", async () => {
   expect(Math.max(...overlaps.scan)).toBe(4);
 });
 
+function studyResult(photo: number) {
+  return {
+    ageYears: [undefined, 42, 12][photo - 1],
+    labName: `Fern Lab ${photo}`,
+    studies: [
+      {
+        page: 1,
+        kind: "ultrasound",
+        bodyRegion: `Region ${photo}`,
+        performedAt: "2025-03-14",
+        signedBy: null,
+        findings: null,
+        impression: null,
+        familyHistory: null,
+        measurements: [["liver_length", 13, "cm", null]],
+      },
+    ],
+  };
+}
+
 test("studies and labs keep file order and the first printed age wins when a later file finishes first", async () => {
   await photos([1, 2, 3]);
   const finished: number[] = [];
   stubStudies(async (photo) => {
     if (photo === 2) await delay(50);
     finished.push(photo);
-    return {
-      ageYears: [undefined, 42, 12][photo - 1],
-      labName: `Fern Lab ${photo}`,
-      studies: [
-        {
-          page: 1,
-          kind: "ultrasound",
-          bodyRegion: `Region ${photo}`,
-          performedAt: "2025-03-14",
-          signedBy: null,
-          findings: null,
-          impression: null,
-          familyHistory: null,
-          measurements: [["liver_length", 13, "cm", null]],
-        },
-      ],
-    };
+    return studyResult(photo);
   });
   await processReport("r", reportUsage());
   const [, , , , , studies, , labs] = files.saveResult.mock.calls[0]!;
@@ -780,3 +791,106 @@ test.each([
     await expect(processReport("r", reportUsage())).rejects.toBe(later);
   },
 );
+
+function studyJob(id: string, usage = reportUsage(), attempts = 1, operatorRetry = false) {
+  return processReport("r", usage, false, "job", operatorRetry, { id, attempts });
+}
+
+test("near the daily limit a job reads studies one at a time and stops before the next paid call", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  files.spentCents = 199.9;
+  const usage = reportUsage();
+  usage.studyScans.model = "claude-sonnet-5-5";
+  const overlaps = stubStudies();
+  await expect(studyJob("near-limit", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(overlaps.scan).toEqual([1, 1, 1]);
+  expect(usage.studyScans.outputTokens).toBe(6);
+});
+
+test.each([
+  { rule: "a job far below the daily limit reads four studies in parallel", cents: 0, peak: 4 },
+  { rule: "a job allows for a validation retry on every study in the group", cents: 70, peak: 1 },
+  {
+    rule: "an operator retry near the daily limit reads four studies in parallel",
+    cents: 199.9,
+    peak: 4,
+    retry: true,
+  },
+])("$rule", async ({ cents, peak, retry }) => {
+  await photos([1, 2, 3, 4, 5]);
+  files.spentCents = cents;
+  const usage = reportUsage();
+  usage.studyScans.model = "claude-sonnet-5-5";
+  const overlaps = stubStudies();
+  await expect(studyJob(`spend-${cents}`, usage, 1, retry)).resolves.toBe(true);
+  expect(Math.max(...overlaps.scan)).toBe(peak);
+});
+
+test("a retry reads only missing studies and saves all studies in file order without counting usage twice", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  const usage = reportUsage();
+  const failure = new Error("Connection lost");
+  stubStudies(async (photo) => {
+    if (photo === 2) throw failure;
+    return studyResult(photo);
+  });
+  await expect(studyJob("retry", usage)).rejects.toBe(failure);
+
+  const calls: number[] = [];
+  stubStudies(async (photo) => {
+    calls.push(photo);
+    return studyResult(photo);
+  });
+  const retryUsage = structuredClone(usage);
+  await expect(studyJob("retry", retryUsage, 2)).resolves.toBe(true);
+  expect(calls.sort()).toEqual([2, 6]);
+  expect(files.saveResult.mock.calls[0]![5]).toMatchObject(
+    files.rows.map(({ id }, i) => ({ study: { reportFileId: id, bodyRegion: `Region ${i + 1}` } })),
+  );
+  expect(retryUsage.studyScans).toMatchObject({
+    inputTokens: 2100,
+    cachedInputTokens: 210,
+    cacheWriteTokens: 42,
+    outputTokens: 21,
+    unrecordedCalls: 1,
+  });
+});
+
+test("a different job reads every study again after a failed job", async () => {
+  await photos([1, 2, 3]);
+  stubStudies(async (photo) => {
+    if (photo === 2) throw new Error("Connection lost");
+    return studyResult(photo);
+  });
+  await expect(studyJob("failed")).rejects.toThrow("Connection lost");
+  const overlaps = stubStudies();
+  await expect(studyJob("different")).resolves.toBe(true);
+  expect(overlaps.scan).toHaveLength(3);
+});
+
+test("a retry after one hour reads every study again", async () => {
+  await photos([1, 2, 3]);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  stubStudies(async (photo) => {
+    if (photo === 2) throw new Error("Connection lost");
+    return studyResult(photo);
+  });
+  await expect(studyJob("expired")).rejects.toThrow("Connection lost");
+  vi.advanceTimersByTime(3_600_000);
+  const overlaps = stubStudies();
+  await expect(studyJob("expired", reportUsage(), 2)).resolves.toBe(true);
+  expect(overlaps.scan).toHaveLength(3);
+});
+
+test("a successful job drops its saved study results", async () => {
+  await photos([1, 2, 3]);
+  const overlaps = stubStudies(async (photo) => studyResult(photo));
+  await expect(studyJob("completed")).resolves.toBe(true);
+  await expect(studyJob("completed", reportUsage(), 2)).resolves.toBe(true);
+  expect(overlaps.scan).toHaveLength(6);
+});

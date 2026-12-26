@@ -170,15 +170,19 @@ function toMeasurement(
   };
 }
 
+const studyPrompt = "Record every study on these pages with the record_studies tool.";
+
+export function studyRequest(pages: StudyPage[], usage: StepUsage, text = studyPrompt) {
+  const content = [...pageBlocks(pages), { type: "text" as const, text }];
+  return [studiesTool, studiesSystem, content, usage] as const;
+}
+
 /** Retry validation once with feedback and let lab results survive unreadable studies. */
 export async function readStudies(pages: StudyPage[], usage: StepUsage) {
   const none = { studies: [] as StudyDraft[], ageYears: undefined, labName: undefined };
   if (pages.length === 0) return none;
-  const blocks = pageBlocks(pages);
-  const ask = "Record every study on these pages with the record_studies tool.";
   const draft = async (text: string) => {
-    const content = [...blocks, { type: "text" as const, text }];
-    const input = await callTool(studiesTool, studiesSystem, content, usage);
+    const input = await callTool(...studyRequest(pages, usage, text));
     const parsed = studiesSchema.safeParse(input);
     if (parsed.success) {
       const studies = parsed.data.studies.map((study): StudyDraft => {
@@ -209,7 +213,7 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
       input === undefined ? "No record_studies call was made." : z.prettifyError(parsed.error);
     return { feedback: `Your previous call failed validation:\n${errors}` };
   };
-  return (await redraft(2, ask, draft)) ?? none;
+  return (await redraft(2, studyPrompt, draft)) ?? none;
 }
 
 export function isVital(key: string) {

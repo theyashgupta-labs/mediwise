@@ -165,18 +165,13 @@ function thinkingOff(model: string): Anthropic.ThinkingConfigParam {
  * @remarks
  * Strict mode returned no markers on a 25-page report, so Zod validates the input.
  */
-export async function callTool(
+export function toolRequest(
   tool: Anthropic.Tool,
   system: string,
   content: Anthropic.ContentBlockParam[],
   usage: StepUsage,
-) {
-  await assertJobClaim("paid");
-  const job = jobRead.getStore();
-  if (job && !job.operatorRetry && (await isAtDailyCostLimit(job.userId, job.usage, job.jobId))) {
-    throw new ReadStoppedError("daily_limit");
-  }
-  const body: Anthropic.MessageCreateParamsNonStreaming = {
+): Anthropic.MessageCreateParamsNonStreaming {
+  return {
     model: usage.model,
     max_tokens: maxTokens,
     thinking: thinkingOff(usage.model),
@@ -186,6 +181,24 @@ export async function callTool(
     messages: [{ role: "user", content }],
     metadata: claudeMetadata(),
   };
+}
+
+export function isJobAtDailyCostLimit(planned?: () => StepUsage[]) {
+  const job = jobRead.getStore();
+  if (!job || job.operatorRetry) return false;
+  return isAtDailyCostLimit(job.userId, job.usage, job.jobId, planned?.());
+}
+
+export async function callTool(
+  tool: Anthropic.Tool,
+  system: string,
+  content: Anthropic.ContentBlockParam[],
+  usage: StepUsage,
+) {
+  await assertJobClaim("paid");
+  if (await isJobAtDailyCostLimit()) throw new ReadStoppedError("daily_limit");
+  const job = jobRead.getStore();
+  const body = toolRequest(tool, system, content, usage);
   const response = await anthropic.messages.create(body).catch(async (error: unknown) => {
     if (mayHaveBeenBilled(error)) {
       addUnrecordedCall(usage, body);
