@@ -1,3 +1,4 @@
+import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -55,6 +56,7 @@ const store = vi.hoisted(() => {
     day: [] as Record<string, unknown>[],
     facts: [] as Record<string, unknown>[],
     reviews: [] as { questionId: string; verdict: string }[],
+    findVisits: vi.fn(),
     isOverBudget: vi.fn(),
     assertQuestionLeft: vi.fn(),
     repo: {
@@ -75,6 +77,7 @@ const store = vi.hoisted(() => {
 });
 
 vi.mock("./assistant.repo.js", () => store.repo);
+vi.mock("../findings/findings.repo.js", () => ({ findVisits: store.findVisits }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },
@@ -118,8 +121,8 @@ beforeEach(() => {
   store.repo.listQuestions.mockResolvedValue([]);
 });
 
-test("Claude receives the current scan link title and the original body with the catalog note", async () => {
-  store.repo.findSnapshot.mockResolvedValueOnce({
+function storedSnapshot(): StoredSnapshot {
+  return {
     person: { dateOfBirth: null, sex: "female", ancestry: "south_asian" },
     reports: [
       {
@@ -153,7 +156,11 @@ test("Claude receives the current scan link title and the original body with the
     followUps: [],
     links: [],
     episodes: [],
-  });
+  };
+}
+
+test("Claude receives the current scan link title and the original body with the catalog note", async () => {
+  store.repo.findSnapshot.mockResolvedValueOnce(storedSnapshot());
   store.create.mockRejectedValueOnce(new Error("offline"));
   store.repo.insertQuestion.mockResolvedValueOnce(question("q1", "alice", []));
 
@@ -165,6 +172,52 @@ test("Claude receives the current scan link title and the original body with the
       "The scan report mentions a fatty liver. Read the scan report to see what it says.",
   );
   expect(context).not.toContain("Fatty liver on the scan");
+});
+
+test("Claude receives the settlement from a linked report being read again", async () => {
+  const data = storedSnapshot();
+  const study = repeat.earlier.studies[0]!;
+  data.studies = [
+    {
+      ...study,
+      reportId: ids.report,
+      pageIndex: 0,
+      performedAt: repeat.earlier.date,
+      labName: repeat.earlier.labName,
+      findingsText: null,
+    },
+  ];
+  data.reports[0]!.date = repeat.earlier.date;
+  data.findings = [
+    {
+      ...data.findings[0]!,
+      kind: "study_alert",
+      title: "The ultrasound shows a mass",
+      citedStudyIds: [study.id],
+    },
+  ];
+  data.links = [
+    {
+      id: ids.scanLink,
+      earlierReportId: ids.report,
+      laterReportId: ids.otherReport,
+      kind: "repeat",
+      state: "confirmed",
+    },
+  ];
+  store.repo.findSnapshot.mockResolvedValueOnce(data);
+  const row = { profileId: "profile", createdAt: new Date(repeat.later.date), visit: repeat.later };
+  store.findVisits.mockImplementationOnce(async (reportIds: string[]) =>
+    reportIds.includes(ids.otherReport) ? new Map([[ids.otherReport, row]]) : new Map(),
+  );
+  store.create.mockRejectedValueOnce(new Error("offline"));
+  store.repo.insertQuestion.mockResolvedValueOnce(question("q2", "alice", []));
+
+  await askQuestion("alice", "profile", { question: "What does my report say?" });
+
+  const context = store.create.mock.calls[0]?.[0].messages[0]?.content[0]?.text;
+  expect(context).toContain('Later line as printed: "No adnexal mass is seen."');
+  expect(context).not.toContain("The ultrasound shows a mass");
 });
 
 test("a citation to an old scan link displays the current title", async () => {

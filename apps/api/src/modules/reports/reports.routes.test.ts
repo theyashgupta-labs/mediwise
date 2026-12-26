@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
@@ -387,6 +388,17 @@ test("PDFs and photos in one upload become one report with one upload URL per fi
     `https://storage/alice/${body.id}/2.jpg`,
   ]);
   expect(store.files.map((file) => file.name)).toEqual(["report.pdf", "report.pdf", "page.jpg"]);
+});
+
+test("POST /reports refuses HEIC before creating a report", async () => {
+  const { size } = await stat(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  const { res, body } = await create([{ name: "photo.heic", mime: "image/heic", size }]);
+  expect(res.status).toBe(400);
+  expect(body).toMatchObject({
+    detail: expect.stringContaining("Upload a PDF or photos in JPEG, PNG or WebP"),
+  });
+  expect(store.reports).toEqual([]);
+  expect(store.files).toEqual([]);
 });
 
 test("21 files and a 30 MB file are refused with a 400", async () => {
