@@ -1,13 +1,5 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
 import { runQuietLoad } from "@/common/utils/reload-new-build";
@@ -18,31 +10,28 @@ import { AskPanel } from "../components/ask-panel";
 import { OpenAskContext, type AskPrefill } from "../hooks/use-open-ask";
 import type { AskThreadContainer } from "./ask-thread-container";
 
-let loaded: typeof AskThreadContainer | undefined;
+type ThreadModule = { default: typeof AskThreadContainer };
+
+let loaded: ThreadModule | undefined;
 
 async function loadThread() {
   const module = await import("./ask-thread-container");
-  loaded = module.AskThreadContainer;
-  return { default: loaded };
+  loaded = { default: module.AskThreadContainer };
+  return loaded;
 }
 
-const LazyThread = lazy(loadThread);
-
-/** Pin the thread above Suspense so a later render cannot remount it and erase the draft. */
-function usePinnedThread() {
-  return useState(() => loaded ?? LazyThread)[0];
+/** Resolve a preloaded thread synchronously so React skips the Suspense fallback on first open. */
+function threadModule(): Promise<ThreadModule> {
+  const module = loaded;
+  if (!module) return loadThread();
+  return {
+    then(resolve: (value: ThreadModule) => void) {
+      resolve(module);
+    },
+  } as unknown as Promise<ThreadModule>;
 }
 
-type PanelThreadProps = ComponentProps<typeof AskThreadContainer> & { fallback: ReactNode };
-
-function PanelThread({ fallback, ...props }: PanelThreadProps) {
-  const Thread = usePinnedThread();
-  return (
-    <Suspense fallback={fallback}>
-      <Thread {...props} />
-    </Suspense>
-  );
-}
+const LazyThread = lazy(threadModule);
 
 type AskWidgetContainerProps = { children: ReactNode };
 
@@ -87,18 +76,21 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
           trigger={<AskLauncher />}
           onOpenChange={(next) => (next ? open() : setOpened(null))}
         >
-          <PanelThread
-            variant="panel"
-            reportId={opened?.report}
-            prefill={opened?.q}
-            onProfileSwitch={dropReport}
+          <Suspense
             fallback={
               <>
                 <SheetTitle className="sr-only">{t.title}</SheetTitle>
                 <LoadingState variant="list" />
               </>
             }
-          />
+          >
+            <LazyThread
+              variant="panel"
+              reportId={opened?.report}
+              prefill={opened?.q}
+              onProfileSwitch={dropReport}
+            />
+          </Suspense>
         </AskPanel>
       )}
     </OpenAskContext>
