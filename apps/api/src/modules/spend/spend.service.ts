@@ -1,6 +1,11 @@
 import { env } from "../../config/env.js";
 import { errorMessage, log } from "../../middleware/logger.js";
-import { type ReportUsage, usageDifference, usageTotals } from "../extraction/index.js";
+import {
+  type ReportUsage,
+  type StepUsage,
+  usageDifference,
+  usageTotals,
+} from "../extraction/index.js";
 import { claudeCostCents, stepCostCents } from "./spend.cost.js";
 import * as repo from "./spend.repo.js";
 
@@ -76,13 +81,21 @@ export async function userCostCentsLastDay(userId: string, excludeJobId?: string
   return jobs.reduce((sum, job) => sum + claudeCostCents(job), 0);
 }
 
-export async function isAtDailyCostLimit(userId: string, usage: ReportUsage, jobId?: string) {
+export async function isAtDailyCostLimit(
+  userId: string,
+  usage: ReportUsage,
+  jobId?: string,
+  planned: StepUsage[] = [],
+) {
   const read = () => userCostCentsLastDay(userId, jobId);
   const other = await read().catch(async () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     return read();
   });
-  const cost = Object.values(usage).reduce((sum, step) => sum + stepCostCents(step), other);
+  const cost = [...Object.values(usage), ...planned].reduce(
+    (sum, step) => sum + stepCostCents(step),
+    other,
+  );
   return cost >= userDailyCostCapCents;
 }
 

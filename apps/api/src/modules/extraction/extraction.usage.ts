@@ -53,7 +53,7 @@ export function addUsage(step: StepUsage, usage: Anthropic.Usage) {
 
 const charsPerToken = 3.5;
 const tokensPerImage = 4_800;
-const maxUnrecordedInputTokens = 100_000;
+export const maxUnrecordedInputTokens = 100_000;
 const maxUnrecordedOutputTokens = 16_000;
 
 export function addUnrecordedCall(
