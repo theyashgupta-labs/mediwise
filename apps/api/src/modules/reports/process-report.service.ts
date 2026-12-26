@@ -26,6 +26,7 @@ import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
+import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
@@ -281,6 +282,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             await drainStorageDeletions();
           } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
             continue;
+          }
+          const index = kept[0]!;
+          const first = pages[index]!;
+          if (index > 0 && fresh[index] === "lab_panel" && "text" in first) {
+            const stored = await download(file.storagePath);
+            try {
+              first.header = await renderPdfHeader(stored);
+            } finally {
+              releaseFileBytes(stored);
+            }
           }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);
