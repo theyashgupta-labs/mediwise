@@ -272,7 +272,8 @@ describe("buildContext", () => {
 
     const { text, refs } = buildContext(data);
     expect(text).not.toContain(body);
-    expect(refs.get("F1")?.fact).toContain("Your report prints this result.");
+    expect(refs.get("F1")?.fact).toContain("This report has this result.");
+    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
     expect(refs.get("F1")?.numbers).toEqual([]);
   });
 
@@ -305,9 +306,11 @@ describe("buildContext", () => {
       marker(earlierId, "hba1c", 7.1, "risk"),
       marker(laterId, "hba1c", 6.1, "watch"),
     ];
-    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk" }];
+    const body = "The report of 17 Feb 2025 repeats it.";
+    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk", body }];
 
     const { refs, text } = buildContext(data);
+    expect(refs.get("F1")?.fact).toContain(body);
     const line = "F1 (R1, 10 Feb 2025, watch):";
     expect(refs.get("F1")?.fact).toContain(line);
     expect(text).toContain(line);

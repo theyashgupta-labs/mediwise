@@ -185,22 +185,33 @@ export function settleStored(
     .map(({ finding, settlement }) => ({
       finding,
       settlement,
-      reopened: reopenedAlert(finding, current),
+      reopened: reopenedAlert(finding, current, settlement),
+      severity: settlement?.severity ?? (finding.kind === "risk" ? "risk" : finding.severity),
     }));
-  const priority = ({ finding, reopened }: (typeof open)[number]) =>
-    finding.kind === "study_alert" ? 0 : reopened ? 1 : 2;
-  const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
+  const severityOrder = { risk: 0, watch: 1, optimal: 2 };
+  const alertQuestions: string[] = [];
+  const markerQuestions: string[] = [];
+  for (const { finding, reopened } of open) {
+    if (!reopened?.askDoctor) continue;
+    const target = finding.kind === "study_alert" ? alertQuestions : markerQuestions;
+    target.push(reopened.askDoctor);
+  }
   const questions = openQuestions(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
   return {
     findings: open
-      .toSorted((a, b) => priority(a) - priority(b))
-      .map(({ finding, settlement, reopened }) => ({
+      .toSorted(
+        (a, b) =>
+          Number(b.finding.kind === "study_alert") - Number(a.finding.kind === "study_alert") ||
+          severityOrder[a.severity] - severityOrder[b.severity] ||
+          Number(!a.reopened) - Number(!b.reopened),
+      )
+      .map(({ finding, settlement, reopened, severity }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,
-        severity: settlement?.severity ?? finding.severity,
+        severity,
         sequence: settlement ? sequence(settlement) : null,
       })),
     settled: settled.map(({ finding, settlement }) => ({
@@ -208,9 +219,10 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: restored.length
-      ? [...new Set([...restored, ...questions])].slice(0, maxDoctorQuestions)
-      : questions,
+    doctorQuestions: [...new Set([...alertQuestions, ...questions, ...markerQuestions])].slice(
+      0,
+      maxDoctorQuestions,
+    ),
     narrative: narrative && withHeadline(narrative, headline),
   };
 }

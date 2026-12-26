@@ -32,7 +32,11 @@ const catalog = new Map(
 );
 const studyNames = new Map(studyMarkers.map((entry) => [entry.key, entry.name]));
 const core = new Set(coreMarkerKeys);
-const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const monthNames =
+  "January February March April May June July August September October November December".split(
+    " ",
+  );
+const months = monthNames.map((name) => name.slice(0, 3));
 const severityOrder: Record<FindingSeverity, number> = { risk: 0, watch: 1, optimal: 2 };
 const kindOrder: Record<FindingKind, number> = {
   study_alert: -1,
@@ -270,9 +274,10 @@ function alertFindings(current: Visit) {
 }
 
 function namesLaterDate(body: string, date: string) {
-  const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3})\s+(\d{4})\b/gi;
+  const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
   for (const [, day = "1", name, year] of body.matchAll(dates)) {
-    const month = months.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
+    const names = name?.length === 3 ? months : monthNames;
+    const month = names.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
     if (!month) continue;
     const printed = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
     if (printed > date) return true;
@@ -284,24 +289,28 @@ function namesLaterDate(body: string, date: string) {
 export function reopenedAlert(
   finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds"> & { body: string },
   current: Visit,
+  settlement?: Pick<Settlement, "state" | "date">,
 ) {
-  if (finding.kind === "risk" || finding.kind === "change") {
-    if (!/\bsettl/i.test(finding.body) && !namesLaterDate(finding.body, current.date)) {
-      return undefined;
-    }
-    const key = finding.citedKeys[0];
-    const marker = finding.kind === "risk" && key ? pickMarkers(current).get(key) : undefined;
-    return {
-      body: "Your report prints this result. Ask your doctor about this result.",
-      askDoctor: marker ? riskFinding(marker).askDoctor : undefined,
-    };
+  const { kind, body } = finding;
+  const stale =
+    /\bsettl/i.test(body) ||
+    namesLaterDate(body, settlement?.date ?? current.date) ||
+    (!settlement && /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
+  if (kind === "study_alert") {
+    const draft = alertFindings(current).find(
+      ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
+    );
+    if (!draft || (!stale && body.endsWith(draft.note))) return undefined;
+    return { body: `${draft.fallback} ${draft.note}`, askDoctor: draft.askDoctor };
   }
-  if (finding.kind !== "study_alert") return undefined;
-  const draft = alertFindings(current).find(
-    ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
-  );
-  if (!draft || finding.body.endsWith(draft.note)) return undefined;
-  return { body: `${draft.fallback} ${draft.note}`, askDoctor: draft.askDoctor };
+  if (!stale) return undefined;
+  const key = finding.citedKeys[0];
+  const marker =
+    (kind === "risk" || kind === "change") && key ? pickMarkers(current).get(key) : undefined;
+  return {
+    body: "This report has this result. Ask your doctor about this result.",
+    askDoctor: marker?.row.status === "risk" ? riskFinding(marker).askDoctor : undefined,
+  };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */

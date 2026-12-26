@@ -304,7 +304,8 @@ export async function writeFindings(
   );
   usage.dropped = drafts.length - passed.size;
   return drafts.flatMap((draft, index) => {
-    const body = passed.get(index + 1) ?? draft.fallback;
+    const generated = draft.settlement?.state === "settled" ? undefined : passed.get(index + 1);
+    const body = generated ?? draft.fallback;
     return body ? [toFinding(draft, body)] : [];
   });
 }

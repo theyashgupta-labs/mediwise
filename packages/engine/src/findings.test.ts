@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
 import { buildFindings, reopenedAlert } from "./findings.js";
-import type { PatternMatch, Visit, VisitMarker } from "./types.js";
+import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
 const current = fixture.current as Visit;
@@ -262,47 +262,64 @@ describe("buildFindings rules", () => {
   });
 });
 
-describe("reopened marker findings", () => {
+describe("reopened findings", () => {
   const current = visit("2025-02-10", [marker("tsh", 6.1, "µIU/mL", "risk")]);
   const stored = {
     citedKeys: ["tsh"],
     citedStudyIds: [],
     body: "Settled by the report of 11 Feb 2025.",
   };
-  const fallback = "Your report prints this result. Ask your doctor about this result.";
+  const fallback = "This report has this result. Ask your doctor about this result.";
+  const note = "Ask your doctor about this line of the report.";
+  const repeat = "The report of 11 Feb 2025 repeats it.";
+  const confirmed = { state: "confirmed" as const, date: "2025-02-11" };
+  const visitWithAlert = {
+    ...current,
+    studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
+  };
 
-  test("a reopened risk restores the question for the current marker", () => {
-    expect(reopenedAlert({ ...stored, kind: "risk" }, current)).toEqual({
-      body: fallback,
-      askDoctor: "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
-    });
+  test.each<[FindingKind, string, typeof confirmed | undefined, boolean]>([
+    ["risk", stored.body, undefined, true],
+    ["change", "A report settles this result.", confirmed, true],
+    ["change", "TSH rose from 2 Jan 2025 to 10 Feb 2025.", undefined, false],
+    ["change", "TSH rose from Dec 2024 to Feb 2025.", undefined, false],
+    ["risk", repeat, confirmed, false],
+    ["risk", repeat, undefined, true],
+    ["risk", "The report of 12 Feb 2025 repeats it.", confirmed, true],
+    ["change", "It was high on 10 Feb 2025 and 11 February 2025.", undefined, true],
+    ["link", "The report of March 2025 agrees.", undefined, true],
+    ["link", "It decreased 2099 units.", undefined, false],
+    ["link", "The later test agrees.", undefined, true],
+    ["study", "A later scan agrees.", undefined, true],
+    ["study", "The later study agrees.", undefined, true],
+    ["good_news", "The later report agrees.", undefined, true],
+    ["good_news", "It repeats it.", undefined, true],
+    ["good_news", "Both results are optimal.", undefined, false],
+    ["study_alert", `${repeat} ${note}`, confirmed, false],
+    ["study_alert", `${repeat} ${note}`, undefined, true],
+    ["study_alert", `The report settles it. ${note}`, confirmed, true],
+    ["study_alert", "This report prints this line.", undefined, true],
+  ])("%s with body %s and settlement %j has stale status %s", (kind, body, settlement, stale) => {
+    const finding = { ...stored, kind, body, citedStudyIds: [ultrasound.id] };
+    const result = reopenedAlert(finding, visitWithAlert, settlement);
+    const text =
+      kind === "study_alert" ? `Your ultrasound report prints this line. ${note}` : fallback;
+    expect(result?.body).toBe(stale ? text : undefined);
+  });
+
+  test.each(["risk", "change"] as const)("a reopened %s asks only about a current risk", (kind) => {
+    expect(reopenedAlert({ ...stored, kind }, current)?.askDoctor).toBe(
+      "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
+    );
+    const watch = visit(current.date, [marker("tsh", 3, "µIU/mL", "watch")]);
+    expect(reopenedAlert({ ...stored, kind }, watch)?.askDoctor).toBeUndefined();
   });
 
   test("a missing marker still gets safe text without a doctor question", () => {
     expect(reopenedAlert({ ...stored, kind: "risk" }, visit(current.date, []))).toEqual({
       body: fallback,
+      askDoctor: undefined,
     });
-  });
-
-  test.each([
-    stored.body,
-    "A later report settles this result.",
-    "TSH was high on 10 Feb 2025. The report of 11 Feb 2025 repeats it.",
-    "The report of Mar 2025 repeats it.",
-  ])("a reopened change replaces %s without a question", (body) => {
-    expect(reopenedAlert({ ...stored, kind: "change", body }, current)).toEqual({ body: fallback });
-  });
-
-  test.each(["TSH rose from 2 Jan 2025 to 10 Feb 2025.", "TSH rose from Dec 2024 to Feb 2025."])(
-    "an open change keeps its history in %s",
-    (body) => {
-      expect(reopenedAlert({ ...stored, kind: "change", body }, current)).toBeUndefined();
-    },
-  );
-
-  test("good news and links keep their stored wording", () => {
-    expect(reopenedAlert({ ...stored, kind: "good_news" }, current)).toBeUndefined();
-    expect(reopenedAlert({ ...stored, kind: "link" }, current)).toBeUndefined();
   });
 });
 
