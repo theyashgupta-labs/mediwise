@@ -7,9 +7,11 @@ import { createSignedDownloadUrls } from "../../lib/storage.js";
 import { isReviewRequired } from "../assistant/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getCreditSummary } from "../credits/index.js";
+import { currentEpisodeSummaryHash } from "../episodes/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
+import { currentYearReviewIntroHash } from "../year-review/index.js";
 import * as repo from "./me.repo.js";
 
 export async function getMe(userId: string, email: string, googleName?: string) {
@@ -78,6 +80,18 @@ async function signFiles(
 
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
+  for (const episode of data.episodes) {
+    const { id, summary } = episode;
+    if (!summary?.sentences || summary.hash !== (await currentEpisodeSummaryHash(userId, id))) {
+      episode.summary = null;
+    }
+  }
+  for (const profile of data.profiles) {
+    const { id, yearReviewIntro: intro } = profile;
+    if (!intro?.sentences || intro.hash !== (await currentYearReviewIntroHash(userId, id))) {
+      profile.yearReviewIntro = null;
+    }
+  }
   const files = withFiles ? await signFiles(userId, rows) : undefined;
   return { exportedAt: new Date().toISOString(), ...data, ...(files && { files }) };
 }

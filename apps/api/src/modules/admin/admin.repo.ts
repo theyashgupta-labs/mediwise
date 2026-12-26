@@ -1,7 +1,7 @@
 import { type Column, type SQL, and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
-import { prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
+import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
 import {
   assistantQuestions,
   creditReason,
@@ -84,6 +84,7 @@ export async function listFailedReports(limit: number) {
     .select({
       id: reports.id,
       createdAt: reports.createdAt,
+      canRetry: canRetryReport(db),
       reportError: reports.error,
       jobError: sql<string | null>`(${lastJobError})`,
       ownerUserId: profiles.ownerUserId,

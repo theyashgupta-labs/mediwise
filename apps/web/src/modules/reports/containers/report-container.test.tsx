@@ -22,6 +22,7 @@ const report = {
   id: "00000000-0000-4000-8000-0000000000c1",
   profileId: "00000000-0000-4000-8000-0000000000b2",
   status: "done",
+  canRetry: true,
   error: null,
   createdAt: "2026-10-13T20:41:52.055Z",
   header: {
@@ -84,6 +85,17 @@ function network(assistantMe: object) {
 
 afterEach(resetApp);
 
+test("a dropped original leaves the failure message without a retry button", async () => {
+  const error = "The sample report could not be read.";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed", canRetry: false, error }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  await screen.findByText(error);
+  expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
+});
+
 test("a failed report skips the list of reports to link", async () => {
   const requests = familyNetwork({
     [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed" }),
@@ -104,6 +116,27 @@ test("a processing report skips the list of reports to link", async () => {
   await screen.findByText(messages.en.report.reading, {}, { timeout: 10_000 });
   expect(requests.some(({ path }) => path.split("?")[0] === "/reports")).toBe(false);
   expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
+});
+
+test("the delete dialog shows the conflict when a read is still active", async () => {
+  const title = "We are reading this report";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "processing" }),
+    [`DELETE /reports/${report.id}`]: () =>
+      new Response(JSON.stringify({ title }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  const text = messages.en;
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: text.report.deleteDialog.confirm }),
+  );
+  expect(await screen.findByText(title)).toBeTruthy();
 });
 
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {

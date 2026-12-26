@@ -21,11 +21,11 @@ export const deletedReportColumns = {
   affectsText: sql<boolean>`${reports.status} <> 'draft'`,
 };
 
-export async function clearDeletedReportText(
+export async function clearReportText(
   tx: Tx,
-  deleted: { episodeId: string | null; profileId: string; affectsText: boolean }[],
+  rows: { episodeId: string | null; profileId: string; affectsText: boolean }[],
 ) {
-  const read = deleted.filter(({ affectsText }) => affectsText);
+  const read = rows.filter(({ affectsText }) => affectsText);
   if (!read.length) return;
   const profileIds = read.map(({ profileId }) => profileId);
   const episodeIds = read.flatMap(({ episodeId }) => episodeId ?? []);
@@ -97,6 +97,19 @@ export const isSelfOf = (ownerUserId: string) =>
 export const balance = sql<number>`coalesce(sum(${creditsLedger.delta}), 0)::int`;
 
 export const storageDeadline = sql`now() + interval '130 minutes'`;
+
+export const droppedOriginal = and(
+  eq(reportFiles.skipReason, "identity"),
+  isNull(reportFiles.pageClasses),
+);
+
+export function canRetryReport(executor: Pick<Tx, "select">) {
+  const dropped = executor
+    .select({ id: reportFiles.id })
+    .from(reportFiles)
+    .where(and(eq(reportFiles.reportId, reports.id), droppedOriginal));
+  return sql<boolean>`not exists ${dropped}`;
+}
 
 export function untrimmedOriginal(executor: Pick<Tx, "select">, due?: SQL) {
   return and(

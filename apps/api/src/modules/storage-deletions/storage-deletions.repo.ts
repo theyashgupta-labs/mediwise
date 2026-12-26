@@ -7,6 +7,11 @@ import { reportFiles, storageDeletions } from "../../db/schema.js";
 
 const path = storageDeletions.storagePath;
 
+export async function hasQueuedDeletion(storagePath: string) {
+  const [row] = await db.select({ path }).from(storageDeletions).where(eq(path, storagePath));
+  return Boolean(row);
+}
+
 export async function listRemovablePaths(after?: string, prefix?: string) {
   const live = db
     .select({ id: reportFiles.id })

@@ -482,6 +482,24 @@ test("a note and a title the user writes are stored encrypted and read back type
   expect(listed).toMatchObject({ title: "March blood test", fileNames: ["asha-cbc.pdf"] });
 });
 
+test("page classes commit with the result and preserve a lab omitted from the update", async () => {
+  const { id } = await draft();
+  const [file] = await db
+    .update(reportFiles)
+    .set({ labName: "Sample Lab", sha256: "old", pageClasses: ["other"] })
+    .where(eq(reportFiles.reportId, id))
+    .returning();
+  const read = () => db.select().from(reportFiles).where(eq(reportFiles.reportId, id));
+  const updates: Parameters<typeof saveReportResult>[7] = [
+    { id: file!.id, sha256: "new", pageClasses: ["raw_image"] },
+  ];
+  const row = { id: randomUUID(), reportId: id, rawName: "Sample" };
+  await expect(saveReportResult(id, {}, [row, row], [], [], [], [], updates)).rejects.toThrow();
+  expect(await read()).toEqual([file]);
+  expect(await saveReportResult(id, {}, [], [], [], [], [], updates)).toBe(true);
+  expect(await read()).toEqual([{ ...file, ...updates[0] }]);
+});
+
 test("a worker result stores title, narrative, doctor questions and findings encrypted and keeps a user title", async () => {
   const { userId, id, profileId } = await draft();
   await updateReportTitle(userId, id, "My own title", true);
@@ -617,7 +635,7 @@ async function comparisonReports() {
     );
     return reportId;
   }
-  return { userId, id, addComparison };
+  return { userId, profileId, id, addComparison };
 }
 
 test("deleting a visit replaces encrypted comparisons and clears translations and job errors", async () => {
@@ -783,7 +801,34 @@ test("unreadable sibling text does not block deletion or a dismissed link cleanu
   expect(await listFindings(other)).toMatchObject([{ body: openFindingFallback }]);
 });
 
-test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+test("deleting a stopped re-read clears the year review intro and rewrites comparisons", async () => {
+  const { userId, profileId, id, addComparison } = await comparisonReports();
+  const other = await addComparison("2025-02-10", 10.23);
+  const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+  await db.update(profiles).set({ yearReviewIntro: text }).where(eq(profiles.id, profileId));
+  await db.update(reports).set({ status: "processing", patterns: [] }).where(eq(reports.id, id));
+  const jobId = randomUUID();
+  await db.insert(jobs).values({
+    id: jobId,
+    userId,
+    kind: "process_report",
+    payload: { reportId: id, userId },
+    status: "done",
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, jobId));
+  });
+
+  expect(await deleteReportById(userId, id)).toEqual({ deletedCount: 1 });
+  expect(await listFindings(other)).toMatchObject([{ kind: "risk", citedKeys: ["tsh"] }]);
+  expect((await findReportInsights(other))?.doctorQuestions).toEqual([
+    expect.stringContaining("is 10.23"),
+  ]);
+  const [profile] = await db.select().from(profiles).where(eq(profiles.id, profileId));
+  expect(profile!.yearReviewIntro).toBeNull();
+});
+
+async function reportWithText() {
   const { userId, profileId, id } = await draft();
   const other = await draft();
   const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
@@ -802,6 +847,41 @@ test("deleting a draft keeps text and deleting a read report clears only its epi
     .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
     .returning();
 
+  return { userId, profileId, id, other, text, source, kept, intro, summary, read };
+}
+
+test("a failed re-read rolls back marker replacement and summary clearing", async () => {
+  const { profileId, text, source, intro, summary, read } = await reportWithText();
+  const reportId = read!.id;
+  const original = await db.insert(reportMarkers).values({ reportId, rawName: "Old" }).returning();
+  const row = { id: randomUUID(), reportId, rawName: "New" };
+
+  await expect(saveReportResult(reportId, {}, [row, row], [], [])).rejects.toThrow();
+
+  const markers = await db.select().from(reportMarkers).where(eq(reportMarkers.reportId, reportId));
+  expect(markers).toEqual(original);
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+});
+
+test("a skipped read keeps text and a saved read clears only its episode and profile", async () => {
+  const { profileId, other, text, source, kept, intro, summary, read } = await reportWithText();
+  const save = (skip: boolean) =>
+    saveReportResult(read!.id, { score: 80 }, [], [], [], [], [], [], () => skip);
+
+  expect(await save(true)).toBe("skipped");
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  expect(await save(false)).toBe(true);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id, other, text, source, kept, intro, summary, read } =
+    await reportWithText();
   await deleteReportById(userId, id);
   expect(await intro(profileId)).toBe(text);
   expect(await summary(source!.id)).toBe(text);
