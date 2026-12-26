@@ -8,6 +8,13 @@ export class ClaimLostError extends Error {
   }
 }
 
+export class ToolRefusalError extends Error {
+  constructor(toolName: string) {
+    super(`Claude declined the ${toolName} call`);
+    this.name = "ToolRefusalError";
+  }
+}
+
 export class ReadStoppedError extends Error {
   constructor(reason: "daily_limit" | "refusal" | "max_tokens") {
     const message: ProblemText =

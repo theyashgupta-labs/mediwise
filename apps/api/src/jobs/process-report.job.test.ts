@@ -137,12 +137,12 @@ vi.mock("../lib/storage.js", () => ({
   download: async (path: string) => {
     const data = edge.objects.get(path);
     if (!data) throw new Error(`No object at ${path}`);
-    return data;
+    return Buffer.from(data);
   },
   upload: async (path: string, data: Buffer) => {
     if (edge.deleteDuringUpload) edge.files.length = 0;
-    edge.uploads.push([path, data]);
-    edge.objects.set(path, data);
+    edge.uploads.push([path, Buffer.from(data)]);
+    edge.objects.set(path, Buffer.from(data));
   },
   remove: async (paths: string[]) => {
     edge.removed.push(...paths);

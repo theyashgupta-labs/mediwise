@@ -3,6 +3,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 const edge = vi.hoisted(() => ({
   existing: null as { name: string } | null,
   error: null as Error | null,
+  streamError: null as Error | null,
+  chunks: [] as Uint8Array[],
   calls: [] as unknown[][],
 }));
 
@@ -26,8 +28,25 @@ vi.mock("./supabase.js", () => {
           ]),
           list: answer(`${bucket}.list`, [{ name: "a.pdf" }]),
           remove: answer(`${bucket}.remove`, []),
-          upload: answer(`${bucket}.upload`, { path: "a.pdf" }),
-          download: answer(`${bucket}.download`, new Blob(["%PDF"])),
+          upload: async (path: string, body: ReadableStream<Uint8Array>, options: unknown) => {
+            expect(body).toBeInstanceOf(ReadableStream);
+            const bytes = Buffer.from(await new Response(body).arrayBuffer());
+            return answer(`${bucket}.upload`, { path: "a.pdf" })(path, bytes, options);
+          },
+          download: (path: string) => ({
+            asStream() {
+              let index = 0;
+              const stream = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                  const chunk = edge.chunks[index++];
+                  if (chunk) controller.enqueue(chunk);
+                  else if (edge.streamError) controller.error(edge.streamError);
+                  else controller.close();
+                },
+              });
+              return answer(`${bucket}.download`, stream)(path);
+            },
+          }),
         }),
       },
     },
@@ -39,6 +58,8 @@ const storage = await import("./storage.js");
 beforeEach(() => {
   edge.existing = null;
   edge.error = null;
+  edge.streamError = null;
+  edge.chunks = ["%P", "DF"].map((text) => new TextEncoder().encode(text));
   edge.calls = [];
 });
 
@@ -63,8 +84,47 @@ test("each call goes to the reports bucket and returns its data", async () => {
     "reports.upload",
     "a.pdf",
     Buffer.from("x"),
-    { contentType: "application/pdf", upsert: true },
+    {
+      contentType: "application/pdf",
+      upsert: true,
+      duplex: "half",
+      headers: { "content-length": "1" },
+    },
   ]);
+  expect(edge.calls).toContainEqual(["reports.download", "a.pdf"]);
+});
+
+test("download releases whole chunks and leaves shared views intact", async () => {
+  const shared = new Uint8Array([0, 255, 128, 0]);
+  edge.chunks.push(shared.subarray(1, 3));
+  const data = await storage.download("a.pdf");
+  expect(data).toEqual(Buffer.from("%PDF\xff\x80", "latin1"));
+  expect(edge.chunks.map((chunk) => chunk.byteLength)).toEqual([0, 0, 2]);
+  expect(shared).toEqual(new Uint8Array([0, 255, 128, 0]));
+});
+
+test("a streamed upload sends only the bytes in the supplied view", async () => {
+  const data = Buffer.from([42, 0, 255, 128, 42]);
+  await storage.upload("a.pdf", data.subarray(1, 4), "application/pdf");
+  expect(edge.calls).toEqual([
+    [
+      "reports.upload",
+      "a.pdf",
+      Buffer.from([0, 255, 128]),
+      {
+        contentType: "application/pdf",
+        upsert: true,
+        duplex: "half",
+        headers: { "content-length": "3" },
+      },
+    ],
+  ]);
+});
+
+test("download rejects when the stream fails before the file is complete", async () => {
+  edge.streamError = new Error("interrupted");
+  await expect(storage.download("a.pdf")).rejects.toBe(edge.streamError);
+  expect(edge.chunks.map((chunk) => chunk.byteLength)).toEqual([0, 0]);
 });
 
 test("download URLs last 5 minutes, carry the file name and skip a file that storage does not have", async () => {
@@ -92,4 +152,8 @@ test("a storage error is thrown, never returned as data", async () => {
   edge.error = new Error("bucket not found");
 
   await expect(storage.list("user/")).rejects.toThrow("bucket not found");
+  await expect(storage.download("a.pdf")).rejects.toBe(edge.error);
+  await expect(storage.upload("a.pdf", Buffer.from("x"), "application/pdf")).rejects.toBe(
+    edge.error,
+  );
 });
