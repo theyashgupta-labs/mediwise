@@ -31,6 +31,10 @@ export async function getReports(profileId: string, cursor?: string) {
   return request(api.reports.$get({ query: { profileId, cursor } }));
 }
 
+export async function getReportSiblings(profileId: string) {
+  return request(api.reports.siblings.$get({ query: { profileId } }));
+}
+
 export async function getSharedReport(token: string) {
   return request(api.share[":token"].$get({ param: { token } }));
 }

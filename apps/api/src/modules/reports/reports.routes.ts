@@ -3,13 +3,18 @@ import { Hono } from "hono";
 import { requestLocale } from "../../common/locale.js";
 import { idParamsSchema, validate } from "../../common/validate.js";
 import type { AuthEnv } from "../../middleware/auth.js";
-import { listReportsQuerySchema, markerParamsSchema } from "./reports.schemas.js";
+import {
+  listReportsQuerySchema,
+  markerParamsSchema,
+  siblingsQuerySchema,
+} from "./reports.schemas.js";
 import {
   createReport,
   deleteReport,
   getMarkerDetail,
   getReportDetail,
   listReports,
+  listReportSiblings,
   markReportUploaded,
   retryReport,
   setReportNote,
@@ -22,6 +27,9 @@ export const reportsRoutes = new Hono<AuthEnv>()
     const { profileId, cursor } = c.req.valid("query");
     return c.json(await listReports(c.var.userId, profileId, cursor, requestLocale(c)));
   })
+  .get("/siblings", validate("query", siblingsQuerySchema), async (c) =>
+    c.json(await listReportSiblings(c.var.userId, c.req.valid("query").profileId)),
+  )
   .post("/", validate("json", createReportSchema), async (c) =>
     c.json(await createReport(c.var.userId, c.req.valid("json")), 201),
   )
