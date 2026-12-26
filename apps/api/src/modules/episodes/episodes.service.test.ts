@@ -15,6 +15,7 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   anthropic: { messages: { create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
+  countDraftsLastDay: async () => 0,
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
   insertLostUsage,

@@ -20,8 +20,7 @@ import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
-  atClaudeFailureLimit,
-  isOverBudget,
+  isDraftLimited,
   pendingRequest,
   purgePendingSaves,
   recordUsage,
@@ -354,7 +353,7 @@ async function summarizeEpisode(
   }
 
   if (pending.value !== undefined) return save(pending.value);
-  if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
+  if (await isDraftLimited(userId)) {
     return { ...page, summary: engineSummary(page) };
   }
 
@@ -374,7 +373,7 @@ async function summarizeEpisode(
     return { ...page, summary: engineSummary(page) };
   } finally {
     log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-    await recordUsage(userId, { ...reportUsage(), narrative: usage });
+    await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
   }
 }
 
