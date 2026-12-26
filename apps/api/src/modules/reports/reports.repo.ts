@@ -1,6 +1,7 @@
 import type { Narrative, PageClass, ReportStatus } from "@mediwise/shared";
 import {
   and,
+  arrayOverlaps,
   asc,
   desc,
   eq,
@@ -59,6 +60,7 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForReport } from "../../db/user-keys.js";
 import type { StepUsage } from "../extraction/index.js";
+import { readableClasses } from "./reports.pages.js";
 
 const ownedBy = (ownerUserId: string) =>
   inArray(
@@ -562,7 +564,7 @@ async function lockBirthProfile(tx: Tx, profileId: string, birth: ReportResult["
     .for("no key update");
 }
 
-function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL) {
+function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL, required?: SQL) {
   const copies = storedFileHashes(profileId, ne(storedReport.id, id), alsoInclude);
   return db
     .select({ id: reportFiles.id })
@@ -571,6 +573,7 @@ function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL) {
       and(
         eq(reportFiles.reportId, id),
         isNull(reportFiles.skipReason),
+        required,
         or(isNull(reportFiles.sha256), notInArray(reportFiles.sha256, copies)),
       ),
     );
@@ -590,24 +593,34 @@ async function refundCoveredUpload(
     .from(reportFiles)
     .where(and(kept, isNotNull(reportFiles.sha256)));
   const extra = alias(reportFiles, "extra");
+  const held = and(eq(extra.reportId, storedReport.id), isNull(extra.skipReason));
+  const classified = tx
+    .select({ id: extra.id })
+    .from(extra)
+    .where(and(held, isNotNull(extra.pageClasses)));
   const additionalFiles = tx
     .select({ id: extra.id })
     .from(extra)
     .where(
       and(
-        eq(extra.reportId, storedReport.id),
-        isNull(extra.skipReason),
+        held,
+        or(isNull(extra.pageClasses), arrayOverlaps(extra.pageClasses, readableClasses)),
         or(isNull(extra.sha256), notInArray(extra.sha256, hashes)),
       ),
     );
   const unfinished = and(
     inArray(storedReport.status, ["queued", "processing", "paused"]),
+    exists(classified),
     exists(additionalFiles),
+  );
+  const required = or(
+    isNull(reportFiles.pageClasses),
+    arrayOverlaps(reportFiles.pageClasses, readableClasses),
   );
   const rows = await tx
     .select({ id: reportFiles.id })
     .from(reportFiles)
-    .where(and(kept, notExists(uncoveredFiles(id, profileId, unfinished))))
+    .where(and(kept, notExists(uncoveredFiles(id, profileId, unfinished, required))))
     .limit(1);
   if (rows.length) await refundHeldCredits(tx, userId, [id]);
 }

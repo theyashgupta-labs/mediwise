@@ -1,4 +1,4 @@
-import { reportStatuses } from "@mediwise/shared";
+import { type PageClass, reportStatuses } from "@mediwise/shared";
 import { eq, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
@@ -218,7 +218,9 @@ async function processingUpload(
   userId: string,
   profileId: string,
   hashes: readonly (string | null)[],
-  createdAt = new Date(),
+  classes: (PageClass[] | null)[] = hashes.map<PageClass[]>((hash) =>
+    hash === "bill" ? ["other"] : ["lab_panel"],
+  ),
 ) {
   const id = randomUUID();
   const jobId = randomUUID();
@@ -226,9 +228,7 @@ async function processingUpload(
     await db.delete(jobs).where(eq(jobs.id, jobId));
     await db.delete(creditsLedger).where(eq(creditsLedger.reportId, id));
   });
-  await db
-    .insert(reports)
-    .values({ id, profileId, createdAt, sourceKind: "pdf", status: "processing" });
+  await db.insert(reports).values({ id, profileId, sourceKind: "pdf", status: "processing" });
   await db.insert(reportFiles).values(
     hashes.map((sha256, pageIndex) => ({
       reportId: id,
@@ -237,6 +237,7 @@ async function processingUpload(
       size: 1,
       pageIndex,
       sha256,
+      pageClasses: classes[pageIndex] ?? null,
     })),
   );
   await db.insert(creditsLedger).values({ userId, reportId: id, reason: "upload", delta: -1 });
@@ -263,25 +264,21 @@ async function processingUpload(
 }
 
 test.each([
-  ["same files, older first", ["a", "b"], ["a", "b"], -1, 0],
-  ["same files, newer first", ["a", "b"], ["a", "b"], -1, 0],
+  ["same files", ["a", "b"], ["a", "b"], -1, "duplicate"],
+  ["bill second", ["a"], ["a", "bill"], -1, 0],
+  ["bill first", ["a", "bill"], ["a"], -1, "duplicate"],
   ["subset first", ["a"], ["a", "b"], 0, -1],
-  ["superset first", ["a", "b"], ["a"], -1, 0],
+  ["superset first", ["a", "b"], ["a"], -1, "duplicate"],
   ["partial overlap", ["a", "b"], ["b", "c"], -1, -1],
   ["unknown extra file", ["a"], ["a", null], 0, -1],
   ["failed holder", ["a", "b"], ["a"], 0, -1],
   ["operator save", ["a", "b"], ["a"], -1, -1],
 ] as const)(
   "the ledger records the expected charge for each report with %s",
-  async (scenario, firstFiles, secondFiles, firstBalance, secondBalance) => {
+  async (scenario, firstFiles, secondFiles, firstBalance, secondOutcome) => {
     const { userId, profileId } = await draft();
-    const newerFirst = scenario === "same files, newer first";
-    const older = new Date("2026-01-01");
-    const newer = new Date("2026-01-02");
-    const firstDate = newerFirst ? newer : older;
-    const secondDate = newerFirst ? older : newer;
-    const first = await processingUpload(userId, profileId, firstFiles, firstDate);
-    const second = await processingUpload(userId, profileId, secondFiles, secondDate);
+    const first = await processingUpload(userId, profileId, firstFiles);
+    const second = await processingUpload(userId, profileId, secondFiles);
 
     if (scenario === "failed holder") await first.fail();
     else expect(await first.save()).toBe(true);
@@ -290,7 +287,7 @@ test.each([
     expect(await first.reasons()).toEqual(firstFiles.map(() => null));
 
     const result = await second.save(scenario !== "operator save");
-    if (secondBalance === 0) {
+    if (secondOutcome === "duplicate") {
       expect(result).toBe("duplicate");
       expect(await second.balance()).toBe(-1);
       expect(await second.save()).toBe("duplicate");
@@ -303,9 +300,33 @@ test.each([
       expect(await rawReport(second.id)).toMatchObject({ status: "done", score: 80 });
     }
     expect(await first.balance()).toBe(firstBalance);
-    expect(await second.balance()).toBe(secondBalance);
+    expect(await second.balance()).toBe(secondOutcome === "duplicate" ? 0 : secondOutcome);
   },
 );
+
+test("a queued upload with no classified files cannot refund a read", async () => {
+  const { userId, profileId } = await draft();
+  const read = await processingUpload(userId, profileId, ["x"]);
+  const unread = await processingUpload(userId, profileId, ["x", null], [null, null]);
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, unread.id));
+
+  expect(await read.save()).toBe(true);
+  expect(await read.balance()).toBe(-1);
+  await unread.fail();
+  expect(await unread.balance()).toBe(0);
+  expect(await read.balance()).toBe(-1);
+});
+
+test("a partly read superset refunds the subset before the extra file is classified", async () => {
+  const { userId, profileId } = await draft();
+  const subset = await processingUpload(userId, profileId, ["x"]);
+  const larger = await processingUpload(userId, profileId, ["x", null], [["lab_panel"], null]);
+
+  expect(await subset.save()).toBe(true);
+  expect(await subset.balance()).toBe(0);
+  expect(await subset.reasons()).toEqual([null]);
+  expect(await larger.balance()).toBe(-1);
+});
 
 test("a done report and a larger unfinished report can cover different files", async () => {
   const { userId, profileId } = await draft();

@@ -64,6 +64,7 @@ import {
   vitalValues,
 } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
+import { studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
@@ -125,13 +126,6 @@ async function readableFile(mime: string, data: Buffer): Promise<ReportFileData>
 
 type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
-
-const studyClasses = new Set<PageClass>([
-  "imaging_report",
-  "ecg_printout",
-  "examination_form",
-  "pathology_report",
-]);
 
 const duplicateMessage =
   "This file was already in your reports. If you deleted that report, upload the file again.";
