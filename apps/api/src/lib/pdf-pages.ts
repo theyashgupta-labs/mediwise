@@ -10,7 +10,7 @@ class PdfWarning extends Error {}
 
 function rethrowSystemError(error: unknown) {
   if (!error || typeof error !== "object") return;
-  const codes = ["ENOSPC", "ENOMEM", "EAGAIN", "EMFILE", "ENOENT"];
+  const codes = ["ENOSPC", "ENOMEM", "EAGAIN", "EMFILE", "ENOENT", "ENFILE", "EIO", "EDQUOT"];
   if ("code" in error && typeof error.code === "string" && codes.includes(error.code)) throw error;
   if (
     "signal" in error &&
