@@ -50,7 +50,7 @@ export async function getOrder(userId: string, id: string) {
 
 /** Acknowledge unrelated events to stop provider retries. */
 export async function handleWebhook(rawBody: string, header: (name: string) => string | undefined) {
-  if (!provider.verifyWebhook(rawBody, header)) {
+  if (!(await provider.verifyWebhook(rawBody, header))) {
     throw new AppError(400, "The webhook signature is not valid.");
   }
   const event = provider.parseEvent(rawBody);
