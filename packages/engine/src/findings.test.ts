@@ -279,6 +279,57 @@ describe("reopened findings", () => {
     studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
   };
 
+  const optimal = marker("tsh", 2.1, "µIU/mL", "optimal", [0.5, 2.5]);
+  const later = { ...visit("2025-02-11", [optimal]), reportId: "repeat", linked: false };
+
+  test.each([
+    { kind: "risk", earlier: [] },
+    { kind: "change", earlier: [visit("2025-01-10", [optimal])] },
+    { kind: "change", earlier: [visit("2025-02-03", [optimal])] },
+  ])("a reopened $kind restores its original question (case %#)", ({ kind, earlier }) => {
+    const report = visit(current.date, [marker("tsh", 6.1, "mIU/L", "risk")]);
+    const open = buildFindings(report, earlier, []);
+    const settled = buildFindings(report, earlier, [], [later]);
+    const finding = settled.findings[0]!;
+    expect(finding.kind).toBe(kind);
+    expect(finding.settlement?.state).toBe("settled");
+    expect(settled.doctorQuestions).toEqual([]);
+    expect(open.doctorQuestions[0]).toContain("6.1 µIU/mL");
+    const saved = { ...finding, body: finding.fallback! };
+    expect(reopenedAlert(saved, report, finding.settlement)?.askDoctor).toBeUndefined();
+    expect(reopenedAlert(saved, report)?.askDoctor).toBe(open.doctorQuestions[0]);
+  });
+
+  test("a reopened worsening ratio restores both values without a printed unit", () => {
+    const ratio = marker("ldl_hdl_ratio", 2.2, "ratio", "optimal");
+    const earlier = [visit("2025-01-10", [ratio])];
+    const report = visit(current.date, [marker("ldl_hdl_ratio", 4.1, "ratio", "risk")]);
+    const open = buildFindings(report, earlier, []);
+    const settled = buildFindings(report, earlier, [], [{ ...later, markers: [ratio] }]);
+    const finding = settled.findings[0]!;
+    expect(finding.settlement?.state).toBe("settled");
+    expect(settled.doctorQuestions).toEqual([]);
+    expect(open.doctorQuestions[0]).toContain("went from 2.2 to 4.1.");
+    const { kind, title, citedKeys, citedStudyIds, fallback } = finding;
+    const saved = { kind, title, citedKeys, citedStudyIds, body: fallback! };
+    expect(reopenedAlert(saved, report)?.askDoctor).toBe(open.doctorQuestions[0]);
+  });
+
+  test.each([
+    "Thyroid stimulating hormone improving: 8 µIU/mL in Jan 2025, 6.1 µIU/mL in Feb 2025",
+    "Thyroid stimulating hormone worsening: 6.1 µIU/mL",
+  ])("a reopened change gives no question for %s", (title) => {
+    expect(reopenedAlert({ ...stored, kind: "change", title }, current)?.askDoctor).toBeUndefined();
+  });
+
+  test("a missing marker gives no risk or change question", () => {
+    const empty = visit(current.date, []);
+    const title =
+      "Thyroid stimulating hormone worsening: 2 µIU/mL in Jan 2025, 6 µIU/mL in Feb 2025";
+    expect(reopenedAlert({ ...stored, kind: "risk" }, empty)?.askDoctor).toBeUndefined();
+    expect(reopenedAlert({ ...stored, kind: "change", title }, empty)?.askDoctor).toBeUndefined();
+  });
+
   test.each<[string, boolean]>([
     ["8 Feb 2025", true],
     ["January 2025", true],

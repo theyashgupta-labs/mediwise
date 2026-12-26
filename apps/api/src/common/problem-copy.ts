@@ -56,6 +56,9 @@ const hindi = {
   "We could not open the photos. Upload JPEG or PNG photos.": review(
     "हम फ़ोटो नहीं खोल सके। JPEG या PNG फ़ोटो अपलोड करें।",
   ),
+  "We could not remove the ID page from this PDF. Upload the report without that page.": review(
+    "हम इस PDF से पहचान पत्र वाला पेज नहीं हटा सके। उस पेज के बिना रिपोर्ट अपलोड करें।",
+  ),
   "This file is already in your reports.": review("यह फ़ाइल पहले से आपकी रिपोर्ट में है।"),
   "We found no lab values in this file. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",

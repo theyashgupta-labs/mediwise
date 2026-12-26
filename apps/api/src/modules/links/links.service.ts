@@ -187,14 +187,17 @@ export function settleStored(
       settlement,
       reopened: reopenedAlert(finding, current, settlement),
     }));
-  const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
+  const restored = ({ finding, reopened }: (typeof open)[number], studyAlert: boolean) =>
+    (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
+  const alerts = open.flatMap((item) => restored(item, true) ?? []);
+  const markers = open.flatMap((item) => restored(item, false) ?? []);
   const questions = openQuestions(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
   return {
     findings: open
-      .toSorted((a, b) => Number(!a.reopened?.askDoctor) - Number(!b.reopened?.askDoctor))
+      .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
       .map(({ finding, settlement, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,
@@ -206,9 +209,10 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: restored.length
-      ? [...new Set([...restored, ...questions])].slice(0, maxDoctorQuestions)
-      : questions,
+    doctorQuestions:
+      alerts.length || markers.length
+        ? [...new Set([...alerts, ...questions, ...markers])].slice(0, maxDoctorQuestions)
+        : questions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }
