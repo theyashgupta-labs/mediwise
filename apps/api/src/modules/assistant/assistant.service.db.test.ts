@@ -395,12 +395,17 @@ test.each([
   { initial: "A", left: "A", right: "B" },
   { initial: "A", left: undefined, right: "B" },
   { initial: undefined, left: undefined, right: undefined },
-] as const)("concurrent retries $left and $right charge a kept answer once", async (pair) => {
+  { initial: "A", left: "B", right: "C", clear: "between saves" },
+  { initial: "A", left: "A", right: "B", clear: "before failure" },
+] as const)("concurrent retries charge a kept answer once (%j)", async (pair) => {
   const { owner, profile } = await newAsker(1);
   const ids = { A: randomUUID(), B: randomUUID(), C: randomUUID() };
   const ask = (id?: keyof typeof ids) =>
     askQuestion(owner, profile, { question: "What was my HbA1c?", questionId: id && ids[id] });
   edge.create.mockResolvedValue(answer(good));
+  const clear = "clear" in pair ? pair.clear : undefined;
+  const prior = clear === "before failure" ? await ask("A") : undefined;
+  if (prior) await clearQuestions(owner, profile);
   const constraint = sql.identifier(`reject_question_${owner}`);
   const rejectInsert = sql`
     alter table assistant_questions add constraint ${constraint}
@@ -412,35 +417,48 @@ test.each([
   } finally {
     await db.execute(sql`alter table assistant_questions drop constraint ${constraint}`);
   }
-  expect(edge.create).toHaveBeenCalledTimes(1);
+  const calls = prior ? 2 : 1;
+  expect(edge.create).toHaveBeenCalledTimes(calls);
 
+  const snapshot = vi.spyOn(repo, "findSnapshot");
+  const history = vi.spyOn(repo, "listQuestions");
+  const save = repo.insertQuestion;
+  const insert = vi.spyOn(repo, "insertQuestion");
+  onTestFinished(() => {
+    snapshot.mockRestore();
+    history.mockRestore();
+    insert.mockRestore();
+  });
   const { retries } = await db.transaction(async (tx) => {
     await lockUserCredits(tx, owner);
-    const retries = Promise.all([ask(pair.left), ask(pair.right)]);
-    await vi.waitFor(
-      async () => {
-        const waiting = await tx.execute(sql`
-          select pid from pg_locks
-          where locktype = 'advisory' and not granted
-            and pg_backend_pid() = any(pg_blocking_pids(pid))
-        `);
-        expect(waiting).toHaveLength(2);
-      },
-      { interval: 10, timeout: 2000 },
-    );
+    const left = ask(pair.left);
+    await vi.waitFor(() => expect(insert).toHaveBeenCalledOnce());
+    const cleared =
+      clear === "between saves" ? left.then(() => clearQuestions(owner, profile)) : null;
+    if (cleared) {
+      insert.mockImplementationOnce(async (...args) => {
+        await cleared;
+        return save(...args);
+      });
+    }
+    const retries = Promise.all([left, ask(pair.right), cleared]);
+    await vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+    const reads = [...snapshot.mock.results, ...history.mock.results];
+    await Promise.all(reads.map(({ value }) => value));
     return { retries };
   });
   const [first, second] = await retries;
-  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.create).toHaveBeenCalledTimes(calls);
   expect(second).toEqual(first);
   const rows = await db
     .select({ id: schema.assistantQuestions.id, charged: schema.assistantQuestions.charged })
     .from(schema.assistantQuestions)
     .where(eq(schema.assistantQuestions.userId, owner));
-  expect(rows).toEqual([{ id: first.id, charged: true }]);
+  expect(rows.filter(({ id }) => id !== prior?.id)).toEqual([{ id: first.id, charged: true }]);
+  if (clear === "between saves") expect(await listQuestions(owner, profile)).toEqual([]);
   const usage = await db.select().from(schema.jobs).where(eq(schema.jobs.userId, owner));
   expect(usage).toMatchObject([{ kind: "lost_usage" }]);
-  expect(await getQuestionsLeft(owner)).toBe(19);
+  expect(await getQuestionsLeft(owner)).toBe(20 - calls);
 });
 
 test("saving the same cleared question twice keeps one uncharged row", async () => {

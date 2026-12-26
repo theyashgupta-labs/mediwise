@@ -429,7 +429,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
   const pending = pendingSave<{
     id: string;
-    rowId?: string;
+    saving?: Promise<StoredQuestion>;
     written: Awaited<ReturnType<typeof writeAnswer>>;
   }>(
     "assistant",
@@ -443,12 +443,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     ask,
   );
   const kept = pending.value;
-  if (kept) kept.rowId ??= questionId ?? kept.id;
-  else if (questionId) {
+  if (!kept && questionId) {
     const existing = await lookup(questionId);
     if (existing) return withChip(userId, existing);
   }
-  const id = kept?.rowId ?? questionId ?? randomUUID();
+  const id = questionId ?? kept?.id ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {
@@ -464,23 +463,26 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       ? (input.refuseKind ?? "fallback")
       : null;
   const answer = input ? toAnswer(input, context) : { sentences: [] };
-  const row = await store(
-    {
-      ...base,
-      id,
-      answer,
-      refusalKind,
-      rules,
-      model: usage.model,
-      ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
-    },
-    chargeRule(answer, refusalKind),
-  ).catch((error: unknown) => {
-    if (written && error instanceof AppError && error.status === 500) {
-      pending.keep({ id, written }, userId);
-    } else pending.drop();
-    throw error;
-  });
+  const save = () =>
+    store(
+      {
+        ...base,
+        id,
+        answer,
+        refusalKind,
+        rules,
+        model: usage.model,
+        ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
+      },
+      chargeRule(answer, refusalKind),
+    ).catch((error: unknown) => {
+      if (kept) kept.saving = undefined;
+      if (written && error instanceof AppError && error.status === 500) {
+        pending.keep({ id, written }, userId);
+      } else pending.drop();
+      throw error;
+    });
+  const row = await (kept ? (kept.saving ??= save()) : save());
   pending.drop();
   const outcome = failure
     ? `error:${failure}`
