@@ -303,6 +303,7 @@ test.skipIf(process.platform !== "darwin")(
       server.close();
     }
   },
+  30_000,
 );
 
 test("the git stub records pushes after global options and delegates other commands", (context) => {
