@@ -306,7 +306,7 @@ test.each(["purchase", "refund"])(
 
     const paymentRef = randomUUID();
     if (reason === "purchase") await recordPurchase(order, paymentRef);
-    else await recordRefund(order, paymentRef, 2);
+    else await recordRefund(order, paymentRef, 3960, () => 2);
 
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ userId: null, reason, paymentRef }]);
@@ -393,7 +393,7 @@ test.each(["report debit", "report refund", "question pack"] as const)(
     await race(userId, async () => {
       if (kind === "report debit") return debitReportCredit(reportId);
       if (kind === "report refund") return refundReportCredit(reportId);
-      return debitQuestionPack(userId, "Test", () => true);
+      return debitQuestionPack(userId, "Test", () => true, randomUUID());
     });
     expect(await ledger()).toEqual(before);
   },

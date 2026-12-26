@@ -1,6 +1,6 @@
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
@@ -21,6 +21,7 @@ const store = vi.hoisted(() => {
     credits: 3,
     freeCredits: 3,
     packs: 0,
+    purchases: new Set<string>(),
     charged: 2,
   };
   return {
@@ -155,15 +156,19 @@ vi.mock("../credits/credits.repo.js", () => ({
     charged: store.state.charged,
   }),
   debitQuestionPack: async (
-    _userId: string,
+    userId: string,
     _note: string,
     canDebit: (usage: { balance: number; waiting: number }) => boolean,
+    requestId: string,
   ) => {
+    const key = `${userId}:${requestId}`;
+    if (store.state.purchases.has(key)) return store.state.credits;
     const usage = {
       balance: store.state.credits,
       waiting: store.state.credits - store.state.freeCredits,
     };
     if (!canDebit(usage)) return undefined;
+    if (requestId) store.state.purchases.add(key);
     store.state.freeCredits -= 1;
     store.state.packs += 1;
     return --store.state.credits;
@@ -196,6 +201,7 @@ function call(method: string, path: string, body?: object, user = "alice", name?
 }
 
 beforeEach(() => {
+  store.state.purchases.clear();
   store.state.names.clear();
   store.state.paths.clear();
   store.state.queued.length = 0;
@@ -261,15 +267,53 @@ test("GET /me while the assistant is off says so and names no next step", async 
   });
 });
 
+function buyPack(requestId = randomUUID()) {
+  return call("POST", "/me/question-packs", { requestId });
+}
+
+test.each([undefined, {}, { requestId: "invalid" }])(
+  "POST /me/question-packs rejects %j without spending a credit",
+  async (body) => {
+    const res = await call("POST", "/me/question-packs", body);
+    expect(res.status).toBe(400);
+    expect(store.state.credits).toBe(3);
+    expect(store.state.packs).toBe(0);
+  },
+);
+
+test("a replay buys one pack and a different request buys a second pack", async () => {
+  const requestId = randomUUID();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await buyPack(requestId);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ credits: 2, questionsLeft: 23 });
+  }
+  expect(store.state.packs).toBe(1);
+  const second = await buyPack();
+  expect(second.status).toBe(201);
+  expect(await second.json()).toEqual({ credits: 1, questionsLeft: 43 });
+  expect(store.state.packs).toBe(2);
+});
+
+test("a replay after spending the last credit still answers 201", async () => {
+  Object.assign(store.state, { credits: 1, freeCredits: 1 });
+  const requestId = randomUUID();
+  expect((await buyPack(requestId)).status).toBe(201);
+  const replay = await buyPack(requestId);
+  expect(replay.status).toBe(201);
+  expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 23 });
+  expect(store.state.packs).toBe(1);
+});
+
 test("POST /me/question-packs spends 1 credit for 20 questions", async () => {
-  const res = await call("POST", "/me/question-packs");
+  const res = await buyPack();
   expect(res.status).toBe(201);
   expect(await res.json()).toEqual({ credits: 2, questionsLeft: 23 });
 });
 
 test("POST /me/question-packs with no free credit answers 402 with the no-free-credit copy while payments are off", async () => {
   store.state.freeCredits = 0;
-  const res = await call("POST", "/me/question-packs");
+  const res = await buyPack();
   expect(res.status).toBe(402);
   expect(await res.json()).toMatchObject({ title: "You have no free credits." });
   expect(store.state.packs).toBe(0);
@@ -278,14 +322,14 @@ test("POST /me/question-packs with no free credit answers 402 with the no-free-c
 test("POST /me/question-packs with no free credit answers 402 with the buy copy while payments are on", async () => {
   store.state.freeCredits = 0;
   env.PAYMENTS_ENABLED = true;
-  expect(await (await call("POST", "/me/question-packs")).json()).toMatchObject({
+  expect(await (await buyPack()).json()).toMatchObject({
     title: "You have no free credits. Buy credits to get more questions.",
   });
 });
 
 test("POST /me/question-packs answers 404 and spends nothing while the assistant is off", async () => {
   env.ASSISTANT_ENABLED = false;
-  expect((await call("POST", "/me/question-packs")).status).toBe(404);
+  expect((await buyPack()).status).toBe(404);
   expect(store.state.packs).toBe(0);
 });
 

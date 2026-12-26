@@ -104,11 +104,12 @@ export async function assertQuestionLeft(userId: string) {
   if (nextStep) throw new AppError(402, noQuestionsMessage[nextStep]);
 }
 
-export async function takeQuestionPack(userId: string) {
+export async function takeQuestionPack(userId: string, requestId: string) {
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
     hasFreeCredit,
+    requestId,
   );
   if (credits === undefined) {
     throw new AppError(

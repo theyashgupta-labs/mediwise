@@ -35,6 +35,7 @@ test("the app registers routes and middleware in the expected order", () => {
     DELETE /me
     POST /me/question-packs
     POST /me/question-packs
+    POST /me/question-packs
     GET /me/consents
     POST /me/consents
     POST /me/consents

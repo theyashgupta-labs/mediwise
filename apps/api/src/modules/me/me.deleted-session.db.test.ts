@@ -109,7 +109,7 @@ const routes: [string, string, object?][] = [
     },
   ],
   ["POST", "/me/consents", { kinds: ["terms", "health_data"] }],
-  ["POST", "/me/question-packs"],
+  ["POST", "/me/question-packs", { requestId: randomUUID() }],
   ["GET", `/profiles/${id}/episodes`],
   ["POST", `/profiles/${id}/episodes`, { name: "Test", reportIds: [randomUUID()] }],
   ["POST", `/profiles/${id}/questions`, { question: "What is glucose?" }],

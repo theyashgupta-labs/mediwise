@@ -46,7 +46,7 @@ export function AskThreadContainer({
   const ask = useAskQuestion(profile?.id ?? "");
   const flag = useFlagQuestion(profile?.id ?? "");
   const clear = useClearQuestions(profile?.id ?? "");
-  const pack = useQuestionPack();
+  const pack = useQuestionPack(me.data?.userId ?? "");
   const consent = useReviewConsent();
   const locale = useLocale();
   const [clearing, setClearing] = useState(false);
