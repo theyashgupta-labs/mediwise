@@ -10,7 +10,6 @@ export const suggestionsRoutes = new Hono<AuthEnv>().get(
   etag(),
   validate("param", idParamsSchema),
   async (c) => {
-    c.header("Cache-Control", "private, no-cache");
     c.header("Vary", "Accept-Language", { append: true });
     return c.json(await getSuggestions(c.var.userId, c.req.valid("param").id, requestLocale(c)));
   },

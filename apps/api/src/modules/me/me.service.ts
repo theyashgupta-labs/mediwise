@@ -36,12 +36,12 @@ export async function updateMe(userId: string, email: string, input: UpdateMeInp
   return { userId, email, name: (await repo.updateSelfName(userId, input.name)) ?? input.name };
 }
 
-/** Commit retry records before storage cleanup and remove auth last so database failures leave sign-in available. */
+/** Revoke sign-in after the database commits so a stalled storage drain cannot leave it active. */
 export async function deleteMe(userId: string) {
   await repo.deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
   purgePendingSaves(userId);
-  await drainStorageDeletions();
   const error = await deleteSignIn(userId);
+  await drainStorageDeletions();
   if (error) throw new AppError(502, "We deleted your data but not your sign-in. Try again.");
 }
 

@@ -12,3 +12,19 @@ export async function findUserIdByEmail(email: string) {
     if (data.users.length < usersPerPage) throw new Error(`No account has the email ${email}`);
   }
 }
+
+export async function findSignInEmail(userId: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), 6000);
+    });
+    const result = await Promise.race([supabase.auth.admin.getUserById(userId), timeout]);
+    if (!result || result.error) return;
+    return result.data.user?.email;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}

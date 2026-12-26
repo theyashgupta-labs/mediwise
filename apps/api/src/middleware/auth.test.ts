@@ -13,6 +13,10 @@ afterAll(() => {
 
 const app = new Hono()
   .use(auth)
+  .get("/cache", (c) => {
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.text("private");
+  })
   .delete("/me", (c) => c.body(null, 204))
   .delete("/profiles/:id", (c) => c.body(null, 204))
   .get("/", (c) => c.json({ userId: c.var.userId, email: c.var.email, name: c.var.name }));
@@ -39,12 +43,19 @@ function call(token?: string) {
 test("a request without a token returns a 401 problem", async () => {
   const res = await call();
   expect(res.status).toBe(401);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("Content-Type")).toBe("application/problem+json");
   expect(await res.json()).toMatchObject({
     type: "about:blank",
     title: "Unauthorized",
     status: 401,
   });
+});
+
+test("a private route cannot override the storage policy", async () => {
+  const res = await app.request("/cache", { headers: { Authorization: `Bearer ${await sign()}` } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
 });
 
 test("a valid Supabase token sets the user id and email", async () => {
