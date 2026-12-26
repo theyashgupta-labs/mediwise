@@ -100,6 +100,7 @@ vi.mock("../episodes/episodes.repo.js", () => ({
 vi.mock("../spend/spend.repo.js", () => ({
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
+  countDraftsLastDay: async () => 0,
   insertLostUsage: async () => {},
 }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
