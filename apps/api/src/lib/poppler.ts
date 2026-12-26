@@ -63,8 +63,9 @@ export async function renderPdfPage(data: Buffer, pageIndex: number) {
 }
 
 /** The 800 × 200 header crop exposes logo letterheads missing from the text layer. */
-export async function renderPdfHeader(data: Buffer) {
+export async function renderPdfHeader(data: Buffer, pageIndex = 0) {
   return withPdf(data, async (path, dir) => {
+    const page = String(pageIndex + 1);
     const out = join(dir, "header");
     await runPdfTool("pdftoppm", [
       "-jpeg",
@@ -77,9 +78,9 @@ export async function renderPdfHeader(data: Buffer) {
       "-H",
       "200",
       "-f",
-      "1",
+      page,
       "-l",
-      "1",
+      page,
       "-singlefile",
       path,
       out,
