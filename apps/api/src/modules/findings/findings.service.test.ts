@@ -266,10 +266,22 @@ describe("validateFindingBody", () => {
     ["tg_hdl_ratio", "TG HDL"],
     ["ldl_hdl_ratio", "LDL HDL ratio"],
     ["ast_alt_ratio", "De Ritis ratio"],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio"],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio"],
+    ["ast_alt_ratio", "SGOT/SGPT ratio"],
+    ["albumin_globulin_ratio", "Albumin/globulin ratio"],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio"],
+    ["tc_hdl_ratio", "Cholesterol:HDL ratio"],
   ])("a settled %s is also checked as %s", (markerKey, name) => {
     const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
     expect(statesSettledAsCurrent(`${name} is high.`, settled)).toBe(true);
     expect(statesSettledAsCurrent(`The report settles ${name}.`, settled)).toBe(false);
+  });
+
+  test("a g/dL unit does not state a settled albumin to globulin ratio", () => {
+    const markerKey = "albumin_globulin_ratio";
+    const settled = [{ markerKey, subject: "Albumin to globulin ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("Hemoglobin has a g/dL unit.", settled)).toBe(false);
   });
 
   test("a list of markers does not state a settled LDL to HDL ratio", () => {

@@ -283,7 +283,7 @@ function namedDates(body: string) {
   const iso = /\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g;
   const printed: string[] = body.match(iso) ?? [];
   const dates =
-    /\b(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,|(?:(\d{1,2})(?:st|nd|rd|th)?\s+)?([a-z]{3,9})[.,]?)\s+(\d{4})\b/gi;
+    /\b(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,(?=\s+(?:19|20)\d{2}\b(?!-\d))|(?:(\d{1,2})(?:st|nd|rd|th)?\s+)?([a-z]{3,9})(?:[.,](?=\s+(?:19|20)\d{2}\b(?!-\d)))?)\s+(\d{4})\b/gi;
   for (const [, firstMonth, after, before, lastMonth, year] of body.matchAll(dates)) {
     const name = firstMonth ?? lastMonth;
     const day = before ?? after;

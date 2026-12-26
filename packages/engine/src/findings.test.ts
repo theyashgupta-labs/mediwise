@@ -441,6 +441,11 @@ describe("reopened findings", () => {
   test.each<[FindingKind, string, typeof confirmed | undefined, boolean]>([
     ["change", "TSH was 5.2 and the later test is 6.1 µIU/mL.", confirmed, false],
     ["risk", "TSH is 6.1 µIU/mL (range 0.4-4.0).", undefined, false],
+    ["risk", "Vitamin B12 was 150 in Jan, 2400 pg/mL now.", undefined, false],
+    ["risk", "in Jan. 2300 pg/mL", undefined, false],
+    ["risk", "Mar 12, 2500 IU", undefined, false],
+    ["risk", "TSH was high in Dec. 2025-02-10 shows a lower value.", undefined, false],
+    ["risk", "in Jan 2400 pg/mL", undefined, true],
     ["risk", "2026-00-08, 2026-13-08, 2026-02-00 and 2026-02-32.", undefined, false],
     ["risk", stored.body, undefined, true],
     ["change", "A report settles this result.", confirmed, true],

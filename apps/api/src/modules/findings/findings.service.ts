@@ -44,11 +44,13 @@ const catalogNames = [...markers, ...derived, ...studyMarkers].flatMap((entry) =
     .map((name) => ({ key: entry.key, name: name.toLowerCase() })),
 );
 
+const ratios = derived.filter(({ formula }) => formula.kind === "ratio");
+const ratioKeys = new Set(ratios.map(({ key }) => key));
 const derivedNames = [
   ...catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key)),
-  ...derived
-    .filter(({ formula }) => formula.kind === "ratio")
-    .flatMap(({ key, aliases }) => aliases.map((name) => ({ key, name: name.toLowerCase() }))),
+  ...ratios.flatMap(({ key, aliases }) =>
+    aliases.filter((name) => name !== "a g").map((name) => ({ key, name: name.toLowerCase() })),
+  ),
 ];
 const longestFirst = catalogNames.toSorted((a, b) => b.name.length - a.name.length);
 
@@ -78,6 +80,7 @@ export function statesSettledAsCurrent(
 ) {
   const stated = alertKeys([sentence]);
   const lower = sentence.toLowerCase();
+  const spaced = lower.replaceAll(/[/:]/g, " ");
   return (
     !/\bsettle/i.test(sentence) &&
     settled.some(
@@ -85,7 +88,11 @@ export function statesSettledAsCurrent(
         keys.some((key) => stated.has(key)) ||
         (markerKey !== undefined &&
           (namedIn(lower, subject.toLowerCase()) ||
-            derivedNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)))),
+            derivedNames.some(
+              ({ key, name }) =>
+                key === markerKey &&
+                (namedIn(lower, name) || (ratioKeys.has(key) && namedIn(spaced, name))),
+            ))),
     )
   );
 }
