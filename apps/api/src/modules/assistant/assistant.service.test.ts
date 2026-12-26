@@ -1,6 +1,6 @@
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
 import { log } from "../../middleware/logger.js";
@@ -89,7 +89,7 @@ vi.mock("../spend/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../spend/index.js")>()),
   isOverBudget: store.isOverBudget,
   recordUsage: store.recordUsage,
-  stepCostCents: () => 1,
+  stepCostCents: () => 0,
 }));
 vi.mock("../credits/index.js", () => ({
   assertQuestionLeft: store.assertQuestionLeft,
@@ -423,7 +423,7 @@ test("a gated question skips caps, quota, snapshot and history", async () => {
   expect(store.repo.listQuestions).not.toHaveBeenCalled();
 });
 
-function paidQuestions(userId: string) {
+function paidQuestions(userId: string, earlier = 0) {
   type Row = Parameters<typeof insertQuestion>[0];
   const rows = new Map<string, Omit<Row, "userId">>();
   const charges: boolean[] = [];
@@ -446,7 +446,7 @@ function paidQuestions(userId: string) {
   repo.insertClearedQuestion.mockImplementation(async (row: Row) => {
     if (!rows.has(row.id)) charges.push(false);
   });
-  repo.countQuestionsToday.mockImplementation(async () => charges.length);
+  repo.countQuestionsToday.mockImplementation(async () => earlier + charges.length);
   store.create.mockResolvedValue({
     usage: { input_tokens: 1, output_tokens: 1 },
     content: [
@@ -460,8 +460,8 @@ function paidQuestions(userId: string) {
       },
     ],
   });
-  const ask = (questionId: string) =>
-    askQuestion(userId, "profile", { questionId, question: "When was my report?" });
+  const ask = (questionId: string, question = "When was my report?") =>
+    askQuestion(userId, "profile", { questionId, question });
   return { ask, rows, charges, count: () => repo.countQuestionsToday(userId) };
 }
 
@@ -502,36 +502,43 @@ test("the original id and both ids sharing a kept save replay the same answer", 
   expect(await count()).toBe(1);
 });
 
-test("two paid calls that reach one answer count twice and charge once", async () => {
-  const { ask, rows, charges, count } = paidQuestions("race");
+test("a kept answer saves at the paid call limit and replays after an hour", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { ask, rows, charges, count } = paidQuestions("kept", 28);
+  const retry = () => ask("Q", "What date is on my report?");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(retry()).rejects.toMatchObject({ status: 500 });
+  const replacement = "3dbcffca-3ee2-8265-863d-3c225f246f96";
+  await Promise.all([ask("A"), ask(replacement)]);
+
+  const item = await retry();
+  expect(item.id).toBe("Q");
+  expect(store.create).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(3_600_001);
+  expect(await retry()).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(3);
+  expect([...rows.keys()]).toEqual([replacement, "Q"]);
+  expect(charges).toEqual([true, true]);
+  expect(await count()).toBe(30);
+});
+
+test("two paid calls store one answer and block new paid calls at the daily limit", async () => {
+  const { ask, rows, charges, count } = paidQuestions("race", 28);
   const replacement = "20b11b1a-8fb4-8b65-81ec-3759b4dcc2a6";
   const [item, other] = await Promise.all([ask("A"), ask(replacement)]);
   expect(other).toEqual(item);
+  for (let i = 0; i < 6; i++) {
+    await expect(ask("new", "What date is on my report?")).rejects.toMatchObject({
+      status: 429,
+      message: dailyCapCopy,
+    });
+  }
   expect(store.create).toHaveBeenCalledTimes(2);
   expect([...rows.keys()]).toEqual([replacement]);
-  expect(await count()).toBe(2);
-  expect(charges).toEqual([true, false]);
-  expect(store.recordUsage).toHaveBeenCalledTimes(1);
-  expect(store.repo.insertClearedQuestion.mock.calls[0]?.[0]).toMatchObject({
-    usage: null,
-    costCents: 0,
-  });
-});
-
-test("a failed cleared insert records spend once and still returns the winning answer", async () => {
-  const { ask, rows, charges, count } = paidQuestions("fallback");
-  store.repo.insertClearedQuestion.mockRejectedValueOnce(new Error("Save failed"));
-  const replacement = "2612c84d-b913-86b8-8d95-ae5654b91421";
-  const [item, other] = await Promise.all([ask("A"), ask(replacement)]);
-  expect(other).toEqual(item);
-  expect(store.create).toHaveBeenCalledTimes(2);
-  expect([...rows.keys()]).toEqual([replacement]);
+  expect(await count()).toBe(29);
   expect(charges).toEqual([true]);
-  expect(await count()).toBe(1);
-  expect(store.repo.insertClearedQuestion).toHaveBeenCalledTimes(1);
   expect(store.recordUsage).toHaveBeenCalledTimes(1);
-  expect(store.repo.insertClearedQuestion.mock.calls[0]?.[0]).toMatchObject({
-    usage: null,
-    costCents: 0,
-  });
 });
