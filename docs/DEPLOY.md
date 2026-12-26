@@ -161,7 +161,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `PAYMENTS_WEBHOOK_URL` | no | `<API URL>/payments/webhook`. Sent with each order as `notify_url`, so payment webhooks arrive even before the dashboard webhook is set. Refund webhooks still need the dashboard webhook. |
 | `PORT` | no | Render sets it. Do not set it. |
 | `NODE_ENV`, `NO_COLOR` | no | The Dockerfile sets `production` and `1`. |
-| `MALLOC_ARENA_MAX` | no | The Dockerfile sets this to `2`. This limits glibc memory arenas so reading a large report uses less memory. |
+| `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
 | `DEV_USER_ID` | no | Used only when `NODE_ENV=test`. Do not set it. |
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)
