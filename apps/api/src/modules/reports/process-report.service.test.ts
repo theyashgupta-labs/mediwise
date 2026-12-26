@@ -841,6 +841,61 @@ test.each([
   }
 });
 
+function failFirstSave(error: Error) {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  return new Promise<void>((resolve) => {
+    files.saveResult.mockImplementationOnce(async () => {
+      resolve();
+      throw error;
+    });
+  });
+}
+
+async function expectFailedSave(run: () => Promise<boolean>) {
+  const firstSave = failFirstSave(files.saveError);
+  files.saveResult.mockRejectedValueOnce(files.saveError);
+  const rejected = expect(run()).rejects.toBe(files.saveError);
+  await Promise.race([firstSave, rejected]);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
+}
+
+test("a report saves again after one second without another Claude call", async () => {
+  await photos([1]);
+  stubClassification(() => "raw_image");
+  const firstSave = failFirstSave(files.saveError);
+  const recovery = Date.now() + 1000;
+  files.saveResult.mockImplementation(async () => {
+    if (Date.now() < recovery) throw files.saveError;
+    return true;
+  });
+
+  const result = Promise.allSettled([studyJob("save-outage")]);
+  await firstSave;
+  await vi.advanceTimersByTimeAsync(999);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+  expect(await result).toEqual([{ status: "fulfilled", value: true }]);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("losing the claim on the first report save rejects immediately without a retry", async () => {
+  await photos([1]);
+  stubClassification(() => "raw_image");
+  const error = new ClaimLostError();
+  const firstSave = failFirstSave(error);
+  const result = studyJob("lost-save-claim").catch((reason: unknown) => reason);
+  await firstSave;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await Promise.race([result, "pending"])).toBe(error);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+});
+
 test("a retry after a link lookup error proposes a new match before saving", async () => {
   await photos([1]);
   files.rows[0]!.pageClasses = ["imaging_report"];
@@ -862,11 +917,7 @@ test("a retry after a link lookup error proposes a new match before saving", asy
   const usage = reportUsage();
   const run = (attempts: number) =>
     processReport("r", usage, false, "job", false, { id: "links", attempts });
-  files.saveResult
-    .mockRejectedValueOnce(files.saveError)
-    .mockRejectedValueOnce(files.saveError)
-    .mockResolvedValueOnce(true);
-  await expect(run(1)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => run(1));
   expect(files.near).toHaveBeenCalledTimes(1);
 
   const failure = new Error("Lookup failed");
@@ -921,8 +972,7 @@ test.each([
     };
   });
   const usage = reportUsage();
-  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
-  await expect(studyJob(field, usage)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => studyJob(field, usage));
   expect(extract).toHaveBeenCalledTimes(1);
 
   files.person = { ...files.person, ...change };
@@ -937,12 +987,7 @@ test("a job retries the final save without downloading or classifying the file a
   const usage = reportUsage();
   const run = (attempts: number) =>
     processReport("r", usage, false, "job", false, { id: "job", attempts });
-  files.saveResult
-    .mockRejectedValueOnce(files.saveError)
-    .mockRejectedValueOnce(files.saveError)
-    .mockResolvedValueOnce(true);
-
-  await expect(run(1)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => run(1));
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
   const paid = structuredClone(usage);
@@ -967,11 +1012,7 @@ test.each(["lost claim", "deleted account", "missing report"])(
     const usage = reportUsage();
     const run = (attempts: number) =>
       processReport("r", usage, false, "job", false, { id: reason, attempts });
-    files.saveResult
-      .mockRejectedValueOnce(files.saveError)
-      .mockRejectedValueOnce(files.saveError)
-      .mockResolvedValue(true);
-    await expect(run(1)).rejects.toBe(files.saveError);
+    await expectFailedSave(() => run(1));
 
     if (reason === "lost claim") {
       const retry = jobClaim.run(
@@ -1405,8 +1446,7 @@ test("deleting a report discards its study reads and pending save", async () => 
   await photos([1]);
   const reads = stubStudies(async (photo) => studyResult(photo));
   const usage = reportUsage();
-  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
-  await expect(studyJob("deleted-report", usage)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => studyJob("deleted-report", usage));
   expect(reads.scan).toHaveLength(1);
 
   await deleteReport("owner", "r");
@@ -1434,8 +1474,7 @@ test("profile deletion during a read discards the study and pending save", async
     return studyResult(photo);
   });
   const usage = reportUsage();
-  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
-  await expect(studyJob("deleted-profile", usage)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => studyJob("deleted-profile", usage));
   expect(deleted).toBe(true);
   expect(reads.scan).toHaveLength(1);
 
@@ -1448,8 +1487,7 @@ test("the last attempt retries a link lookup and saves without another Claude ca
   await photos([1]);
   const reads = stubStudies(async (photo) => studyResult(photo));
   const usage = reportUsage();
-  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
-  await expect(studyJob("replay", usage, 2)).rejects.toBe(files.saveError);
+  await expectFailedSave(() => studyJob("replay", usage, 2));
   edge.create.mockClear();
   files.near.mockClear().mockRejectedValueOnce(new Error("Lookup failed"));
 
