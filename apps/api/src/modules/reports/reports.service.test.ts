@@ -31,6 +31,7 @@ const edge = vi.hoisted(() => {
     translations,
     saveTranslation: vi.fn(async (id: string, value: Translations) => {
       translations.set(id, value);
+      return true;
     }),
     insertLostUsage: vi.fn(),
     jobs: [] as { outputTokens: number }[],
@@ -92,6 +93,7 @@ vi.mock("./reports.repo.js", () => ({
     doctorQuestions: [oldQuestion],
     translations: edge.translations.get(id),
   }),
+  translationStamp: async () => "stamp",
   saveTranslation: edge.saveTranslation,
   queueDraftReport: vi.fn(),
   requeueFailedReport: vi.fn(),
@@ -235,6 +237,7 @@ test("translation stores Hindi under the hedged finding and question", async () 
     "old",
     { hi: { status: "done", text: hindi } },
     expect.objectContaining({ inputTokens: 400, outputTokens: 80 }),
+    expect.any(Function),
   );
   expect(edge.insertLostUsage).toHaveBeenCalledWith(
     "owner",

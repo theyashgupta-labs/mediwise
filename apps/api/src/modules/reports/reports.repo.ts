@@ -735,18 +735,37 @@ export async function deleteDraftsCreatedBefore(
   );
 }
 
+export async function translationStamp(reportId: string, executor: Tx | typeof db = db) {
+  const rows = await executor
+    .select({
+      narrative: reports.narrative,
+      doctorQuestions: reports.doctorQuestions,
+      title: findings.title,
+      body: findings.body,
+    })
+    .from(reports)
+    .leftJoin(findings, eq(findings.reportId, reports.id))
+    .where(eq(reports.id, reportId))
+    .orderBy(asc(findings.rank));
+  return JSON.stringify(rows);
+}
+
 export async function saveTranslation(
   reportId: string,
   translations: ReportTranslations,
   usage: StepUsage,
+  skip: (current: string) => boolean,
 ) {
   const cipher = await cipherForReport(reportId);
-  if (!cipher) return;
-  await db.transaction(async (tx) => {
-    await tx
-      .update(reports)
-      .set({ translations: cipher.encryptJson(translations) })
-      .where(eq(reports.id, reportId));
+  if (!cipher) return false;
+  return db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: reports.id })
+      .from(reports)
+      .where(eq(reports.id, reportId))
+      .for("no key update");
+    if (!locked) return false;
+    const stamp = await translationStamp(reportId, tx);
     const latest = tx
       .select({ id: readUsage.id })
       .from(readUsage)
@@ -758,6 +777,12 @@ export async function saveTranslation(
       .update(readUsage)
       .set({ usage: sql`${readUsage.usage} || public.read_usage_numbers(${translation}::jsonb)` })
       .where(inArray(readUsage.id, latest));
+    if (skip(stamp)) return false;
+    await tx
+      .update(reports)
+      .set({ translations: cipher.encryptJson(translations) })
+      .where(eq(reports.id, reportId));
+    return true;
   });
 }
 
