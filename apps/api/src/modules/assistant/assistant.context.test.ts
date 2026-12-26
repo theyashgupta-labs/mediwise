@@ -265,6 +265,18 @@ describe("buildContext", () => {
     expect(refs.get("F1")?.numbers).toEqual([]);
   });
 
+  test("a reopened risk excludes the stale date and value from the fact and its numbers", () => {
+    const data = snapshot();
+    const body = "The report of 24 Sep 2025 settles it with a value of 5.2%.";
+    data.findings = [{ ...data.findings[1]!, severity: "risk", body }];
+
+    const { text, refs } = buildContext(data);
+    expect(text).not.toContain(body);
+    expect(refs.get("F1")?.fact).toContain("This report has this result.");
+    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
+    expect(refs.get("F1")?.numbers).toEqual([]);
+  });
+
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
     const { text, refs, settled } = buildContext(snapshot());
     expect(text).not.toContain("The ultrasound shows a mass");
@@ -294,9 +306,11 @@ describe("buildContext", () => {
       marker(earlierId, "hba1c", 7.1, "risk"),
       marker(laterId, "hba1c", 6.1, "watch"),
     ];
-    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk" }];
+    const body = "The report of 17 Feb 2025 repeats it.";
+    data.findings = [{ ...data.findings[1]!, reportId: earlierId, severity: "risk", body }];
 
     const { refs, text } = buildContext(data);
+    expect(refs.get("F1")?.fact).toContain(body);
     const line = "F1 (R1, 10 Feb 2025, watch):";
     expect(refs.get("F1")?.fact).toContain(line);
     expect(text).toContain(line);

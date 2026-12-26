@@ -120,6 +120,44 @@ const studyCase = {
 const risk = markerRepeat.earlier as Visit;
 const recheck = { ...(markerRepeat.later as Visit), date: "2025-02-11" };
 
+const storedRisk = {
+  findings: [
+    {
+      kind: "risk" as const,
+      severity: "risk" as const,
+      title: "TSH",
+      body: "Settled by the report of 11 Feb 2025.",
+      citedKeys: ["tsh"],
+      citedStudyIds: [],
+    },
+  ],
+  doctorQuestions: [],
+  narrative: null,
+};
+const optimal = { ...recheck, reportId: laterId, linked: false };
+const newerRisk = { ...optimal, reportId: "newer", date: "2025-02-12", markers: risk.markers };
+
+test.each([
+  { later: [], state: undefined },
+  { later: [optimal, newerRisk], state: "confirmed" },
+])("an open risk replaces settled wording when the repeat state is $state", ({ later, state }) => {
+  const result = settleStored(earlierId, { current: risk, later, typicalGap: null }, storedRisk);
+  expect(result.findings[0]?.sequence?.state).toBe(state);
+  expect(result.findings[0]?.body).not.toContain("Settled");
+  expect(result.doctorQuestions).toEqual([]);
+});
+
+test("an optimal repeat keeps the risk in settled without a question", () => {
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [optimal], typicalGap: null },
+    storedRisk,
+  );
+  expect(result.findings).toEqual([]);
+  expect(result.settled).toMatchObject([{ title: "TSH", state: "settled" }]);
+  expect(result.doctorQuestions).toEqual([]);
+});
+
 const storedAlert = {
   ...studyCase.finding,
   severity: "risk" as const,
@@ -128,6 +166,58 @@ const storedAlert = {
 };
 const question =
   'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
+
+const reopenedChange = {
+  ...storedRisk.findings[0]!,
+  kind: "change" as const,
+  severity: "watch" as const,
+};
+const confirmedAlert = {
+  ...storedAlert,
+  body: "A later scan repeats it. Ask your doctor about this line of the report.",
+};
+const unlinked = { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null };
+
+test("a reopened risk and change keep all six stored questions", () => {
+  const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+  const findings = [...storedRisk.findings, reopenedChange];
+  const result = settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null });
+  expect(result.doctorQuestions).toEqual(doctorQuestions);
+});
+
+test("reopened markers and an unlinked repeat alert keep their stored order and severity", () => {
+  const findings = [reopenedChange, ...storedRisk.findings, confirmedAlert];
+  const result = settleStored(earlierId, unlinked, { ...storedRisk, findings });
+  expect(result.findings.map(({ kind, severity }) => [kind, severity])).toEqual([
+    ["change", "watch"],
+    ["risk", "risk"],
+    ["study_alert", "risk"],
+  ]);
+});
+
+test("an unlinked repeat alert with its note replaces only the body", () => {
+  const doctorQuestions = ["Other?", question];
+  const result = settleStored(earlierId, unlinked, {
+    findings: [confirmedAlert],
+    doctorQuestions,
+    narrative: null,
+  });
+  expect(result.findings[0]?.body).toBe(
+    "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+  );
+  expect(result.doctorQuestions).toEqual(doctorQuestions);
+});
+
+test("a live repeat keeps its wording and takes its severity from the repeat", () => {
+  const body = "The report of 11 Feb 2025 repeats it.";
+  const watch = { ...optimal, markers: [{ ...optimal.markers[0]!, status: "watch" as const }] };
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [watch], typicalGap: null },
+    { ...storedRisk, findings: [{ ...storedRisk.findings[0]!, body }] },
+  );
+  expect(result.findings).toMatchObject([{ body, severity: "watch" }]);
+});
 
 test("a reopened alert and its missing question come first", () => {
   const other = {

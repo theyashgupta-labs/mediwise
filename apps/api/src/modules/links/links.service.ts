@@ -185,7 +185,7 @@ export function settleStored(
     .map(({ finding, settlement }) => ({
       finding,
       settlement,
-      reopened: reopenedAlert(finding, current),
+      reopened: reopenedAlert(finding, current, settlement),
     }));
   const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
   const questions = openQuestions(
@@ -194,7 +194,7 @@ export function settleStored(
   );
   return {
     findings: open
-      .toSorted((a, b) => Number(!a.reopened) - Number(!b.reopened))
+      .toSorted((a, b) => Number(!a.reopened?.askDoctor) - Number(!b.reopened?.askDoctor))
       .map(({ finding, settlement, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,

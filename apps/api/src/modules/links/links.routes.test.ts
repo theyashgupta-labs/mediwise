@@ -126,6 +126,13 @@ test("a link to another user's report returns 404, to another person or an unrea
   expect(store.links).toEqual([]);
 });
 
+test("a report cannot link to itself when both ids are uppercase", async () => {
+  const reportId = ids.first.toUpperCase();
+  const res = await call("POST", `/reports/${reportId}/links`, { reportId, kind: "repeat" });
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({ title: "Select a different report" });
+});
+
 test("a proposed link is confirmed, then dismissed, and leaves the report's link list", async () => {
   store.links.push({
     id: linkId,
