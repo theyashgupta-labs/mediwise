@@ -10,6 +10,24 @@ test("a problem body becomes its title and detail", async () => {
   expect(error.message).toBe("Conflict. Try again.");
 });
 
+test.each([
+  { reason: "a null body", body: null },
+  { reason: "an array", body: [] },
+  { reason: "an array with a title", body: Object.assign([], { title: "Conflict" }) },
+  { reason: "a missing title", body: { detail: "Try again." } },
+  { reason: "a numeric title", body: { title: 409 } },
+  { reason: "a null detail", body: { title: "Conflict", detail: null } },
+  { reason: "a numeric detail", body: { title: "Conflict", detail: 42 } },
+])("the HTTP fallback handles $reason", async ({ body }) => {
+  const error = await problemError(response(409, body));
+  expect(error.message).toBe("Something went wrong (HTTP 409)");
+});
+
+test("a problem accepts extra keys and an undefined detail", async () => {
+  const body = { title: "Conflict", detail: undefined, status: 409, errors: [] };
+  expect((await problemError(response(409, body))).message).toBe("Conflict");
+});
+
 test("a Hindi title and detail have only a space after the danda", async () => {
   const error = await problemError(
     response(401, { title: "साइन इन ज़रूरी है।", detail: "आगे बढ़ने के लिए साइन इन करें।" }),

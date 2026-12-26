@@ -1,9 +1,11 @@
 import {
   type InfiniteData,
   type QueryClient,
+  queryOptions,
   useInfiniteQuery,
   useQuery,
 } from "@tanstack/react-query";
+import { ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports } from "../api";
 import { inProgress } from "../config/status";
 import type { ReportSummary } from "../types";
@@ -96,8 +98,8 @@ export function useAllReports(profileId: string | undefined) {
 
 const waitStart = new WeakMap<object, number>();
 
-export function useReport(id: string) {
-  return useQuery({
+function reportQuery(id: string) {
+  return queryOptions({
     queryKey: ["reports", id],
     queryFn: async ({ client, queryKey }) => {
       const report = await getReport(id);
@@ -116,4 +118,12 @@ export function useReport(id: string) {
       return dataUpdateCount - (waitStart.get(query) ?? 0) < 10 ? 500 : 3_000;
     },
   });
+}
+
+export function loadReport({ params }: { params: { reportId: string } }) {
+  void ensureLoaderQuery(reportQuery(params.reportId)).catch(() => undefined);
+}
+
+export function useReport(id: string) {
+  return useQuery(reportQuery(id));
 }
