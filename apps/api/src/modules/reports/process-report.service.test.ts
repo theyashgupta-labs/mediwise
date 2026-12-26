@@ -903,6 +903,23 @@ test.each([
   await expect(retryReport("owner", "r")).rejects.toMatchObject({ status: 409 });
 });
 
+test("a failed identity-only skip protects the original when a retry misses the ID", async () => {
+  await photos([1]);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubClassification(() => "identity_document");
+  files.saveErrors.set(original.id, files.saveError);
+  await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
+
+  files.saveErrors.clear();
+  stubClassification(() => "lab_panel");
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original.pageClasses).toBeNull();
+});
+
 test("a retry that misses an ID page cannot save classes on the queued original", async () => {
   await distinctPdfs(1);
   const original = files.rows[0]!;

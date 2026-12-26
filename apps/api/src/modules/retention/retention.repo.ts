@@ -5,6 +5,7 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   ne,
   not,
@@ -53,10 +54,18 @@ export async function dropExpiredOriginals(owner: string, id: string) {
       )
       .for("no key update", { of: reports });
     if (!report) return;
+    const reportFile = eq(reportFiles.reportId, id);
+    const [expired] = await tx
+      .select({ id: reportFiles.id })
+      .from(reportFiles)
+      .where(and(reportFile, expiredOriginal(tx)))
+      .limit(1)
+      .for("update");
+    if (!expired) return;
     await tx
       .update(reportFiles)
       .set({ skipReason: "identity" })
-      .where(and(eq(reportFiles.reportId, id), expiredOriginal(tx)));
+      .where(and(reportFile, isNull(reportFiles.skipReason)));
   });
 }
 

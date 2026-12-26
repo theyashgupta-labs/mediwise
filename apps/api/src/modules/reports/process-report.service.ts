@@ -266,17 +266,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          if (kept.length === 0) {
-            await assertJobClaim("write");
-            await requireFileWrite(
-              repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
-            );
-            await drainStorageDeletions();
-            continue;
-          }
           if (kept.length < fresh.length) {
             await assertJobClaim("write");
             await queueStorageDeletion(file.storagePath, { untrimmed: true });
+            if (kept.length === 0) {
+              await requireFileWrite(
+                repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
+              );
+              await drainStorageDeletions();
+              continue;
+            }
             const trimmed = await keepPdfPages(item.raw!, kept);
             releaseFileBytes(item.raw!);
             item.raw = undefined;
