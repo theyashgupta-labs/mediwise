@@ -462,6 +462,7 @@ type StudyFacts = {
   hasStudies: boolean;
   pageFiles?: string[];
   completed?: ReportReads;
+  onMissingAge?: () => void;
 };
 
 /** Claude may cite a nonexistent page, but a sole lab file remains unambiguous. */
@@ -505,16 +506,9 @@ export async function readReport(
   }
 
   const { completed } = facts;
-  const labMappings = completed?.mappings ?? (await mapMarkers(extracted, usage.map));
-  if (completed) completed.mappings = labMappings;
-  const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
-  step("map", ` mapped=${mappedCount}/${labMappings.length}`);
-
-  let collectedAt = extraction.collectedAt ?? facts.performedAt;
-  if (!collectedAt) {
-    collectedAt = completed?.fallbackDate ?? new Date().toISOString().slice(0, 10);
-    if (completed) completed.fallbackDate = collectedAt;
-  }
+  const printedDate = extraction.collectedAt ?? facts.performedAt;
+  const collectedAt =
+    printedDate ?? completed?.fallbackDate ?? new Date().toISOString().slice(0, 10);
   const birth =
     !person.dateOfBirth && extraction.collectedAt && extraction.patient
       ? birthFromAge(extraction.collectedAt, extraction.patient)
@@ -525,8 +519,18 @@ export async function readReport(
     extraction.patient?.ageYears ?? facts.ageYears,
   );
   if (!profile) {
+    facts.onMissingAge?.();
     throw new AppError(422, "Add a date of birth to this profile. Then try again.");
   }
+
+  const labMappings = completed?.mappings ?? (await mapMarkers(extracted, usage.map));
+  if (completed) {
+    completed.mappings = labMappings;
+    if (!printedDate) completed.fallbackDate = collectedAt;
+  }
+  const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
+  step("map", ` mapped=${mappedCount}/${labMappings.length}`);
+
   const rows: ExtractedMarker[] = [
     ...extracted,
     ...facts.vitals.map(({ rawName, value, unit }) => ({ rawName, value, unit, pageIndex: 0 })),
@@ -740,6 +744,7 @@ type PendingReport = {
 function pendingReport(jobId: string, reportId: string) {
   const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
   const studies = pendingSave<{ profile: string; reads: ReportReads }>("studies", jobId, reportId);
+  const missingAge = pendingSave<{ ownerUserId: string; reads: ReportReads }>("studies", reportId);
   function drop() {
     result.drop();
     studies.drop();
@@ -762,9 +767,19 @@ function pendingReport(jobId: string, reportId: string) {
       keep(value: PendingReport) {
         result.keep({ ...value, profile }, ownerUserId);
       },
+      onMissingAge() {
+        if (!studies.value) return;
+        const { reads } = studies.value;
+        studies.drop();
+        missingAge.keep({ ownerUserId, reads }, ownerUserId);
+      },
       reportReads() {
         if (studies.value) return studies.value.reads;
-        const reads: ReportReads = { studies: new Map(), studyIds: [] };
+        const reads: ReportReads =
+          missingAge.value?.ownerUserId === ownerUserId
+            ? missingAge.value.reads
+            : { studies: new Map(), studyIds: [] };
+        missingAge.drop();
         studies.keep({ reads, profile }, ownerUserId);
         return reads;
       },
@@ -906,6 +921,7 @@ async function readReportFiles(
           hasStudies: studies.length + films.length > 0,
           pageFiles: labFiles,
           completed,
+          onMissingAge: pending?.onMissingAge,
         })
       : undefined;
   const collectedAt = read?.extraction.collectedAt ?? performedAt ?? null;
