@@ -141,6 +141,9 @@ test.each([
       unrecordedCalls: count,
       unrecordedInputTokens: input * count,
       unrecordedOutputTokens: 16_000 * count,
+      ...(block.type === "image"
+        ? {}
+        : { longInputTokens: 100_000 * count, longOutputTokens: 16_000 * count }),
     });
   }
 });
