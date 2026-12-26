@@ -26,6 +26,9 @@ const edge = vi.hoisted(() => {
   };
   return {
     queued,
+    listRemovablePaths: vi.fn(async (after?: string, prefix = "") =>
+      after ? [] : [...queued].filter((path) => path.startsWith(prefix)),
+    ),
     drop,
     remove: vi.fn(),
     create: vi.fn(),
@@ -95,14 +98,15 @@ vi.mock("../links/links.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
-  findDetailById: async (_owner: string, id: string) => ({
-    report: await edge.findReportById(),
+  findDetailById: vi.fn(async (_owner: string, id: string) => ({
+    report: { id, ...(await edge.findReportById()) },
+    hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
     insights: () => ({
       doctorQuestions: id === "reopened" ? [] : [oldQuestion],
       translations: edge.translations.get(id),
     }),
-  }),
+  })),
   findReportById: edge.findReportById,
   listReportFiles: edge.listReportFiles,
   listStudies: async (id: string) => (id === "reopened" ? [study] : []),
@@ -136,7 +140,7 @@ vi.mock("../spend/spend.repo.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
-  listRemovablePaths: async (after?: string) => (after ? [] : [...edge.queued]),
+  listRemovablePaths: edge.listRemovablePaths,
   finishDeletions: async () => {},
 }));
 
@@ -148,6 +152,9 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 beforeEach(() => {
+  edge.queued.clear();
+  edge.remove.mockReset();
+  edge.listRemovablePaths.mockClear();
   vi.mocked(storage.readFileHeader).mockClear();
   edge.findReportById.mockReset();
   vi.mocked(repo.requeueFailedReport).mockClear();
@@ -186,6 +193,41 @@ test("a failed report is requeued with the owner's daily retry check", async () 
     .mockResolvedValueOnce({ status: "queued" });
   await retryReport("owner", "id");
   expect(repo.requeueFailedReport).toHaveBeenCalledWith("owner", "id", assertCanRetryReport);
+});
+
+test("report detail skips the drain when no paths are queued", async () => {
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  await getReportDetail("owner", "id");
+  expect(edge.listRemovablePaths).not.toHaveBeenCalled();
+});
+
+test("report detail returns while only its own queued files are being removed", async () => {
+  edge.queued.add("owner/id/original.pdf");
+  edge.queued.add("owner/id2/original.pdf");
+  edge.queued.add("other/id/original.pdf");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  edge.remove.mockReturnValueOnce(held);
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  expect(await getReportDetail("owner", "id")).toMatchObject({ status: "draft" });
+  expect(edge.remove).toHaveBeenCalledExactlyOnceWith(["owner/id/original.pdf"]);
+  release();
+});
+
+test("a failed deletion queue lookup leaves report detail available", async () => {
+  edge.queued.add("owner/id/original.pdf");
+  edge.listRemovablePaths.mockRejectedValueOnce(new Error("offline"));
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  expect(await getReportDetail("owner", "id")).toMatchObject({ status: "draft" });
+  expect(edge.listRemovablePaths).toHaveBeenCalledOnce();
+});
+
+test("an unknown report returns 404 without reading the deletion queue", async () => {
+  vi.mocked(repo.findDetailById).mockResolvedValueOnce(undefined);
+  await expect(getReportDetail("owner", "missing")).rejects.toMatchObject({ status: 404 });
+  expect(edge.listRemovablePaths).not.toHaveBeenCalled();
 });
 
 test("report detail hedges the stored link and doctor question with a visit sequence", async () => {
@@ -551,9 +593,9 @@ test("failed draft cleanup logs only the report id and error name and preserves 
 test.each(["report", "stale draft"])(
   "%s deletion survives a storage outage and the next drain retries",
   async (kind) => {
-    edge.queued.clear();
     const objects = new Set(["file"]);
     edge.remove
+      .mockRejectedValueOnce(new Error("offline"))
       .mockRejectedValueOnce(new Error("offline"))
       .mockImplementation(async (paths: string[]) => paths.forEach((p) => objects.delete(p)));
     if (kind === "report") await deleteReport("owner", "id");
