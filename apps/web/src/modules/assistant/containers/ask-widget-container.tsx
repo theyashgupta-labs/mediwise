@@ -55,7 +55,7 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
   /**
    * Opens the widget on the current page.
    *
-   * It reads the path when called: an identity that changed on navigation re-rendered each `useOpenAsk` page.
+   * @remarks It reads the path when called: an identity that changed on navigation re-rendered each `useOpenAsk` page.
    */
   const open = useCallback(
     (prefill: AskPrefill = {}) => setOpened({ ...prefill, path: router.state.location.pathname }),

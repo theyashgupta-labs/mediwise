@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/config/messages";
@@ -113,6 +113,11 @@ function network(assistantMe: object, home: object = dashboard) {
     [`GET /profiles/${selfProfile.id}/questions`]: () => [],
   });
 }
+
+beforeEach(() => {
+  vi.stubGlobal("requestIdleCallback", () => 1);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+});
 
 afterEach(() => {
   resetApp();
@@ -468,8 +473,6 @@ describe.each(["en", "hi"] as const)("the ask item on Home in %s", (locale) => {
 
 test("a suggestion opens the chat widget on Home with the question in the input and sends nothing", async () => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-  vi.stubGlobal("requestIdleCallback", () => 1);
-  vi.stubGlobal("cancelIdleCallback", vi.fn());
   const requests = network(meOn);
   await renderApp("/");
   const t = messages.en;
