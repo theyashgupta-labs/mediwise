@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ReportUsage } from "../modules/extraction/index.js";
 import { chargeReport, refundReport } from "../modules/credits/index.js";
 import {
+  discardReportSave,
   failReport,
   pauseReport,
   processReport,
@@ -20,6 +21,7 @@ export async function handleProcessReport(
 ) {
   const { reportId, operatorRetry } = payloadSchema.parse(payload);
   const charged = await chargeReport(reportId, "job");
+  if (claim && charged !== true) discardReportSave(claim.id, reportId);
   if (charged === "skipped") return;
   if (
     !charged ||

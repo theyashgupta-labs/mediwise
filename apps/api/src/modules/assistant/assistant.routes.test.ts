@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
@@ -514,7 +514,7 @@ describe("assistant routes", () => {
     expect(store.create).not.toHaveBeenCalled();
   });
 
-  test("five failed answer saves record usage once each and pause paid questions", async ({
+  test("five failed answer saves record usage once and pause paid questions", async ({
     onTestFinished,
   }) => {
     const user = "answer-save";
@@ -529,15 +529,15 @@ describe("assistant routes", () => {
     for (let i = 0; i < 5; i++) {
       const response = await request();
       expect(response.status).toBe(500);
-      expect.soft(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(i + 1);
+      expect.soft(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(1);
     }
     for (let i = 0; i < 11; i++) {
       const response = await request();
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ title: unavailableCopy });
     }
-    expect(store.create).toHaveBeenCalledTimes(5);
-    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(5);
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(1);
     for (const [owner, tokens] of store.spendRepo.insertLostUsage.mock.calls) {
       expect(owner).toBe(user);
       expect(tokens).toMatchObject({ inputTokens: 2500, outputTokens: 100 });
@@ -546,7 +546,7 @@ describe("assistant routes", () => {
     insert.mockRestore();
     const emergency = await ask({ question: "I have chest pain" }, ids.profile, user);
     expect(await emergency.json()).toMatchObject({ refusalKind: "emergency" });
-    expect(store.create).toHaveBeenCalledTimes(5);
+    expect(store.create).toHaveBeenCalledTimes(1);
   });
 
   test("Deletion during a Claude call retains its usage and returns 401 without a chat entry.", async () => {
@@ -566,11 +566,108 @@ describe("assistant routes", () => {
           costCents: expect.any(Number),
         }),
       );
+      store.create.mockResolvedValueOnce(toolUse(good));
+      expect((await ask({ question: "What was my HbA1c?" })).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
     } finally {
       insert.mockRestore();
       cleared.mockRestore();
     }
   });
+
+  test.each(["after the failed insert", "during the Claude call"])(
+    "clearing chat %s prevents reuse of the answer",
+    async (timing) => {
+      const user = timing === "during the Claude call" ? "clear-during" : "clear-after";
+      store.owners[ids.profile] = user;
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      const clear = () =>
+        app.request(`/profiles/${ids.profile}/questions`, {
+          method: "DELETE",
+          headers: { "x-user": user },
+        });
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Insert failed"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      let cleared: Response | undefined;
+      if (timing === "during the Claude call") {
+        store.create.mockImplementationOnce(async () => {
+          cleared = await clear();
+          return toolUse(good);
+        });
+      }
+
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
+      if (timing === "after the failed insert") cleared = await clear();
+      expect(cleared?.status).toBe(204);
+
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
+    onTestFinished,
+  }) => {
+    store.create.mockResolvedValue(toolUse(good));
+    const insert = vi
+      .spyOn(store.repo, "insertQuestion")
+      .mockRejectedValueOnce(new Error("Insert failed"));
+    onTestFinished(() => {
+      insert.mockRestore();
+    });
+    const body = { question: "What was my HbA1c?", reportId: ids.report };
+
+    expect((await ask(body)).status).toBe(500);
+    expect(store.rows).toHaveLength(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const retry = await ask(body);
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(retry.status).toBe(201);
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({
+      answer: { sentences: [{ text: good.sentences[0]!.text }] },
+      costCents: 0,
+      charged: true,
+    });
+    expect(store.rows[0]).not.toHaveProperty("usage");
+    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledExactlyOnceWith(
+      "alice",
+      expect.objectContaining({ inputTokens: 2500, outputTokens: 100 }),
+      undefined,
+    );
+  });
+
+  test.each(["rejected", "thrown"])(
+    "a failed insert reuses a paid fallback only when the call returned (%s)",
+    async (outcome) => {
+      store.owners[ids.profile] = outcome;
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Insert failed"));
+      onTestFinished(() => insert.mockRestore());
+      if (outcome === "rejected") {
+        store.create
+          .mockResolvedValueOnce(toolUse(invented))
+          .mockResolvedValueOnce(toolUse(invented));
+      } else {
+        store.create.mockRejectedValueOnce(new Error("Network down"));
+      }
+      store.create.mockResolvedValue(toolUse(good));
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, outcome);
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(outcome === "rejected" ? 2 : 1);
+
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+      expect(store.rows[0]?.refusalKind).toBe(outcome === "rejected" ? "fallback" : null);
+    },
+  );
 
   test("a failed insert answers 500 and logs only the error code, never the question", async () => {
     const lines: string[] = [];
