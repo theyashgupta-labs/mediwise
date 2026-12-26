@@ -795,7 +795,8 @@ test.each(["swap", "classification", "identity", "duplicate"])(
     files.raw.set("film.jpg", film);
     await expect(processReport("r", reportUsage())).rejects.toMatchObject({
       status: 422,
-      message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+      message:
+        "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
     });
     expect(files.saveResult).not.toHaveBeenCalled();
   },
@@ -832,7 +833,8 @@ test("a deleted original stops the whole report before any download or Claude ca
   Object.assign(files.rows[1]!, { skipReason: "identity", pageClasses: null });
   await expect(processReport("r", reportUsage())).rejects.toMatchObject({
     status: 422,
-    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    message:
+      "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
   });
   expect(files.downloads).toBe(0);
   expect(edge.create).not.toHaveBeenCalled();

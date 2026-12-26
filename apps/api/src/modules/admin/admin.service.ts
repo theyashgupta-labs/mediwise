@@ -119,6 +119,7 @@ export async function listFailedReads() {
   return failed.map((report) => ({
     id: report.id,
     createdAt: report.createdAt.toISOString(),
+    canRetry: report.canRetry,
     errorClass: errorClass(report.reportError, report.jobError),
   }));
 }

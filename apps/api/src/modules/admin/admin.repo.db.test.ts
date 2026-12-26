@@ -1,9 +1,59 @@
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
-import { jobs, profiles, reports } from "../../db/schema.js";
-import { listAbandonedReportIds } from "./admin.repo.js";
+import {
+  jobs,
+  profiles,
+  reportFiles,
+  reports,
+  storageDeletions,
+  userKeys,
+} from "../../db/schema.js";
+import { forgetUserKey } from "../../db/user-keys.js";
+import { listAbandonedReportIds, listFailedReports } from "./admin.repo.js";
+
+test("only a failed report with a dropped original cannot be retried", async () => {
+  const userId = randomUUID();
+  const profileId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Test profile",
+    relation: "self",
+    ancestry: "south_asian",
+  });
+  onTestFinished(async () => {
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(storageDeletions).where(like(storageDeletions.storagePath, `${userId}/%`));
+    await db.delete(userKeys).where(eq(userKeys.userId, userId));
+    forgetUserKey(userId);
+  });
+  const dropped = randomUUID();
+  const retryable = randomUUID();
+  const report = { profileId, sourceKind: "pdf", status: "failed" } as const;
+  await db.insert(reports).values([
+    { ...report, id: dropped },
+    { ...report, id: retryable },
+  ]);
+  const file = { mime: "application/pdf", size: 100 };
+  await db.insert(reportFiles).values([
+    { ...file, reportId: dropped, storagePath: `${userId}/0.pdf`, skipReason: "identity" },
+    { ...file, reportId: retryable, storagePath: `${userId}/1.pdf` },
+    {
+      ...file,
+      reportId: retryable,
+      storagePath: `${userId}/2.pdf`,
+      pageIndex: 1,
+      skipReason: "identity",
+      pageClasses: ["identity_document"],
+    },
+  ]);
+
+  const failed = await listFailedReports(50);
+  expect(failed.find(({ id }) => id === dropped)?.canRetry).toBe(false);
+  expect(failed.find(({ id }) => id === retryable)?.canRetry).toBe(true);
+});
 
 test("only unfinished reports whose newest read job failed are abandoned", async () => {
   const userId = randomUUID();

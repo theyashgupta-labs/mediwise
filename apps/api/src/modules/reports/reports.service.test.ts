@@ -200,7 +200,8 @@ test.each(["user", "operator"] as const)("a deleted original blocks a %s retry",
   edge.listReportFiles.mockResolvedValueOnce([file]);
   await expect(retryReport("owner", "id", "en", source)).rejects.toMatchObject({
     status: 409,
-    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    message:
+      "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
   });
   expect(repo.requeueFailedReport).not.toHaveBeenCalled();
   expect(storage.readFileHeader).not.toHaveBeenCalled();
