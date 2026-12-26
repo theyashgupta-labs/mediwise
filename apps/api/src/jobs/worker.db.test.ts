@@ -297,7 +297,7 @@ test("a persistent error gets two saves per attempt and stops after three attemp
     expect(create).toHaveBeenCalledTimes(attempt);
   }
   expect(await reportsRepo.findReportStatus(reportId)).toBe("failed");
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test("a usage save failure logs the step and lets the read finish", async () => {
