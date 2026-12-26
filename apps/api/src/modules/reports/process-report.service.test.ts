@@ -1,10 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ClaimLostError, ReadStoppedError } from "../../common/errors.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
+import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { processReport, readReport } from "./process-report.service.js";
@@ -156,12 +160,15 @@ const files = vi.hoisted(() => ({
     pageClasses?: string[];
   }[],
   raw: new Map<string, Buffer>(),
+  downloaded: new Map<string, Buffer>(),
+  read: vi.fn<(path: string) => Buffer>(),
   skipped: new Map<string, string>(),
   saveErrors: new Map<string, Error>(),
   saveError: new TypeError("Save failed"),
   known: false,
   queued: new Set<string>(),
   events: [] as string[],
+  transfers: [] as string[],
   saved: [] as string[],
   missing: false,
   downloads: 0,
@@ -217,9 +224,13 @@ vi.mock("../links/links.repo.js", () => ({
 vi.mock("../../lib/storage.js", () => ({
   download: async (path: string) => {
     files.downloads++;
-    return files.raw.get(path);
+    files.transfers.push(`download ${path}`);
+    const data = files.read(path);
+    files.downloaded.set(path, data);
+    return data;
   },
-  upload: files.upload,
+  upload: async (path: string, data: Buffer, mime: string) =>
+    files.upload(path, Buffer.from(data), mime),
   remove: files.remove,
 }));
 
@@ -238,11 +249,14 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 beforeEach(() => {
   files.rows.length = 0;
   files.raw.clear();
+  files.downloaded.clear();
+  files.read.mockReset().mockImplementation((path) => Buffer.from(files.raw.get(path)!));
   files.saved.length = 0;
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
   files.saveResult.mockReset().mockResolvedValue(true);
+  files.transfers.length = 0;
   files.drains = 0;
   files.upload.mockReset();
   files.skipped.clear();
@@ -443,6 +457,103 @@ async function pdfWithIdentityPage() {
   });
   files.missing = true;
 }
+
+async function distinctPdfs(count: number) {
+  const template = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const offset = template.indexOf("13.5");
+  expect(offset).toBeGreaterThan(0);
+  for (let index = 0; index < count; index++) {
+    const storagePath = `path-${index}`;
+    const pdf = Buffer.from(template);
+    pdf.write(`13.${index}`, offset);
+    files.rows.push({ id: `file-${index}`, storagePath, mime: "application/pdf" });
+    files.raw.set(storagePath, pdf);
+  }
+}
+
+function stubPdfClassification() {
+  let active = 0;
+  const timing = { peak: 0 };
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    if (name === "record_extraction") throw extractionError;
+    expect(name).toBe("classify_pages");
+    active++;
+    timing.peak = Math.max(timing.peak, active);
+    await delay(100);
+    active--;
+    const input = { pages: ["lab_panel", "identity_document"] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 10, output_tokens: 1 },
+    };
+  });
+  return timing;
+}
+
+test("each large PDF is trimmed and uploaded before the next download", async () => {
+  await distinctPdfs(4);
+  const dir = await mkdtemp(join(tmpdir(), "mediwise-trim-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const filler = join(dir, "filler.bin");
+  const input = join(dir, "input.pdf");
+  const retainedPages = new Map<string, string>();
+  await writeFile(filler, randomBytes(11 * 1024 * 1024));
+  for (const [path, pdf] of files.raw) {
+    const pages = await pdfPageTexts(pdf);
+    expect(pages).toEqual([expect.any(String), null]);
+    retainedPages.set(path, pages![0]!);
+    const output = join(dir, `${path}.pdf`);
+    await writeFile(input, pdf);
+    await runPdfTool("pdfattach", [input, filler, output]);
+    const large = await readFile(output);
+    expect(large.length).toBeGreaterThan(10 * 1024 * 1024);
+    files.raw.set(path, large);
+  }
+  stubPdfClassification();
+  files.upload.mockImplementation(async (path: string) => {
+    expect(files.downloaded.get(path)?.byteLength).toBe(0);
+    expect(files.raw.get(path)!.byteLength).toBeGreaterThan(10 * 1024 * 1024);
+    files.transfers.push(`upload ${path}`);
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(files.transfers).toEqual(
+    files.rows.flatMap(({ storagePath }) => [`download ${storagePath}`, `upload ${storagePath}`]),
+  );
+  for (const [index, { storagePath }] of files.rows.entries()) {
+    const [path, data, mime] = files.upload.mock.calls[index]!;
+    expect(path).toBe(storagePath);
+    expect(mime).toBe("application/pdf");
+    expect(await pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
+  }
+}, 30_000);
+
+test("four small two-page PDFs classify in parallel after the first PDF", async () => {
+  await distinctPdfs(5);
+  const timing = stubPdfClassification();
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(timing.peak).toBe(4);
+  expect(files.upload).toHaveBeenCalledTimes(5);
+});
+
+test("trimming a PDF view leaves its shared backing store intact", async () => {
+  await distinctPdfs(1);
+  const pdf = files.raw.get("path-0")!;
+  const shared = Buffer.alloc(pdf.length + 1, 42);
+  pdf.copy(shared, 1);
+  files.read.mockReturnValueOnce(shared.subarray(1));
+  stubPdfClassification();
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(files.upload).toHaveBeenCalledTimes(1);
+  expect(shared[0]).toBe(42);
+  expect(shared.subarray(1)).toEqual(pdf);
+});
 
 test("removing a page downloads the PDF only once", async () => {
   await pdfWithIdentityPage();

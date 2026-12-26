@@ -17,6 +17,7 @@ import sharp from "sharp";
 import { AppError, ClaimLostError, ReadStoppedError } from "../../common/errors.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
+import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { download, upload } from "../../lib/storage.js";
@@ -58,6 +59,7 @@ import * as repo from "./reports.repo.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
 const maxPagesBytes = 40 * 1024 * 1024;
+const batchRawByteLimit = 10 * 1024 * 1024;
 const photoPixels = 1568;
 const derivedNames = new Map(derived.map((entry) => [entry.key, entry.name]));
 
@@ -136,7 +138,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
   type PreparedFile = {
     file: StoredReport["files"][number];
-    raw: Buffer;
+    raw: Buffer | undefined;
     sha256: string;
     pages: ReportPage[];
   };
@@ -145,11 +147,12 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   let batchSize = 1;
   for (let offset = 0; offset < files.length;) {
     const batch = files.slice(offset, offset + batchSize);
-    offset += batch.length;
+    let retainedBytes = 0;
     const prepared: PreparedFile[] = [];
     let preparationFailure: { error: unknown } | undefined;
     try {
       for (const file of batch) {
+        offset++;
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
@@ -163,7 +166,10 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           known.add(sha256);
         }
         const pages = await readPages(await readableFile(file.mime, raw));
-        prepared.push({ file, raw, sha256, pages });
+        const canTrim = file.mime === "application/pdf" && pages.length > 1;
+        prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
+        if (canTrim) retainedBytes += raw.length;
+        if (retainedBytes >= batchRawByteLimit) break;
       }
     } catch (error) {
       if (error instanceof ClaimLostError) throw error;
@@ -190,7 +196,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
       }
       let rewritten = false;
       try {
-        const { file, raw, sha256, pages } = prepared[i]!;
+        const item = prepared[i]!;
+        const { file, sha256, pages } = item;
         let classes: PageClass[] | undefined = file.pageClasses?.filter(
           (pageClass) => pageClass !== "identity_document",
         );
@@ -215,10 +222,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             continue;
           }
           if (kept.length < fresh.length) {
-            const trimmed = await keepPdfPages(raw, kept);
-            await assertJobClaim("write");
-            await upload(file.storagePath, trimmed, file.mime);
-            rewritten = true;
+            const trimmed = await keepPdfPages(item.raw!, kept);
+            releaseFileBytes(item.raw!);
+            item.raw = undefined;
+            try {
+              await assertJobClaim("write");
+              await upload(file.storagePath, trimmed, file.mime);
+              rewritten = true;
+            } finally {
+              releaseFileBytes(trimmed);
+            }
           }
           await assertJobClaim("write");
           const updated = await repo.updateReportFile(file.id, { sha256, pageClasses });
