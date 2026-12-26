@@ -627,7 +627,10 @@ test.each([false, true])("a retry after deletion is free (empty quota %s)", asyn
   await clearQuestions(userId, "profile");
   release();
   const first = await pending;
-  if (empty) store.assertQuestionLeft.mockRejectedValue(new AppError(402, "No questions left"));
+  if (empty)
+    store.assertQuestionLeft.mockRejectedValue(
+      new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+    );
   expect((await ask("same")).id).not.toBe(first.id);
   expect(store.create).toHaveBeenCalledTimes(2);
   expect(charges).toEqual([true, false]);
