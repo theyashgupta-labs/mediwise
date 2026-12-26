@@ -475,9 +475,11 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   const pendingSave = pendingRequest();
   const pending = (save = pendingSave) =>
     save<Recovery>("assistant", userId, profileId, body.reportId ?? null, body.question);
+  let clearing: ReturnType<typeof pending> | undefined;
   let waiting: { contextKey: string; saving: SharedSave } | undefined;
   ticket.onClear = () => {
-    const entry = pending().value;
+    clearing = pending();
+    const entry = clearing.value;
     if (entry?.saving) waiting = { contextKey: entry.contextKey, saving: entry.saving };
   };
   const requestOrder = ++sequence;
@@ -632,6 +634,11 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   for (;;) {
     if (ticket.cleared) {
       if (waiting?.contextKey === contextKey) return join(waiting.saving);
+      const entry = clearing?.value;
+      if (entry?.contextKey === contextKey) {
+        if (entry.saving) return join(entry.saving, entry);
+        if (entry.promptKey === promptKey && entry.written) kept = entry;
+      }
       break;
     }
     const entry = pending().value;

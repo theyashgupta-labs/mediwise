@@ -779,6 +779,34 @@ test("clearing chat discards a paid answer that failed to save", async () => {
   expect(charges).toEqual([true]);
 });
 
+test("a retry during clear chat saves the kept answer once without text", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-retry");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+
+  let start!: () => void;
+  const clearing = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  store.repo.listQuestions.mockImplementationOnce(async () => {
+    await clearing;
+    return [];
+  });
+  const retry = ask("retry");
+  store.repo.clearQuestions.mockImplementationOnce(async () => {
+    start();
+    await retry;
+  });
+  await clearQuestions("clear-retry", "profile");
+
+  expect((await retry).id).toBe("original");
+  expect([...rows.values()]).toMatchObject([
+    { id: "original", question: null, answer: null, clearedAt: expect.any(Date) },
+  ]);
+  expect(charges).toEqual([true]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
 test.each(["during", "after"])(
   "a kept save %s clear chat at the daily limit delivers both ids and stores no text",
   async (timing) => {
