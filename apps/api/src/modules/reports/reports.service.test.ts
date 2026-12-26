@@ -232,21 +232,50 @@ test("five failed translations pause new calls for one user but keep stored Hind
   expect(edge.create).toHaveBeenCalledTimes(7);
 });
 
-test("a second Hindi save succeeds without another paid call or a counted failure", async () => {
+function useSaveClock() {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+async function expectFailedTranslation(translation: Promise<unknown>, failure: Error) {
+  const rejected = expect(translation).rejects.toBe(failure);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
+}
+
+test("Hindi saves again after one second without another Claude call", async () => {
+  useSaveClock();
   const user = "translation-retry";
   for (let i = 0; i < 4; i++) recordClaudeFailure(user);
   edge.create.mockClear();
-  edge.saveTranslation.mockClear().mockRejectedValueOnce(new Error("Save failed"));
+  const recovery = Date.now() + 1000;
+  edge.saveTranslation.mockClear().mockImplementation(async (id, value) => {
+    if (Date.now() < recovery) throw new Error("Offline");
+    edge.translations.set(id, value);
+    return true;
+  });
+  onTestFinished(() => {
+    edge.saveTranslation.mockReset();
+  });
   mockHindiDraft();
 
-  expect(await translateReport(user, "old")).toEqual({ status: "done" });
-  expect(edge.create).toHaveBeenCalledTimes(1);
+  const result = Promise.allSettled([translateReport(user, "old")]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(edge.saveTranslation).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(edge.saveTranslation).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
   expect(edge.saveTranslation).toHaveBeenCalledTimes(2);
+  expect(await result).toEqual([{ status: "fulfilled", value: { status: "done" } }]);
+  expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.translations.get("old")?.hi).toEqual({ status: "done", text: hindi });
   expect(atClaudeFailureLimit(user)).toBe(false);
 });
 
 test("five failed Hindi saves retain usage and pause further calls", async ({ onTestFinished }) => {
+  useSaveClock();
   const failure = new Error("Save failed");
   edge.saveTranslation.mockRejectedValue(failure);
   edge.insertLostUsage.mockClear();
@@ -258,7 +287,7 @@ test("five failed Hindi saves retain usage and pause further calls", async ({ on
 
   for (let i = 0; i < 6; i++) {
     mockHindiDraft();
-    await expect(translateReport("translation-save", "old")).rejects.toBe(failure);
+    await expectFailedTranslation(translateReport("translation-save", "old"), failure);
   }
   mockHindiDraft();
   await expect(translateReport("translation-save", "other")).rejects.toMatchObject({ status: 503 });
@@ -283,6 +312,7 @@ test("translation stores Hindi under the hedged finding and question", async () 
 });
 
 test("a retry saves Hindi with the original usage without calling Claude again", async () => {
+  useSaveClock();
   edge.create.mockClear();
   edge.insertLostUsage.mockClear();
   onTestFinished(() => {
@@ -293,7 +323,7 @@ test("a retry saves Hindi with the original usage without calling Claude again",
   const failure = new Error("Save failed");
   edge.saveTranslation.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
 
-  await expect(translateReport("owner", "old")).rejects.toBe(failure);
+  await expectFailedTranslation(translateReport("owner", "old"), failure);
   expect(edge.translations.has("old")).toBe(false);
   expect(edge.create).toHaveBeenCalledTimes(1);
 
@@ -314,6 +344,7 @@ test("a retry saves Hindi with the original usage without calling Claude again",
 });
 
 test("deleting a report discards its unsaved Hindi translation", async () => {
+  useSaveClock();
   edge.create.mockReset();
   edge.queued.clear();
   onTestFinished(() => {
@@ -325,7 +356,7 @@ test("deleting a report discards its unsaved Hindi translation", async () => {
   const failure = new Error("Save failed");
   edge.saveTranslation.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
   const translate = () => translateReport("delete-report", "old");
-  await expect(translate()).rejects.toBe(failure);
+  await expectFailedTranslation(translate(), failure);
   expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.translations.has("old")).toBe(false);
 
@@ -335,6 +366,7 @@ test("deleting a report discards its unsaved Hindi translation", async () => {
 });
 
 test("a stale Hindi retry returns 409 and drops the kept draft without another call", async () => {
+  useSaveClock();
   edge.create.mockReset();
   edge.insertLostUsage.mockClear();
   mockHindiDraft();
@@ -344,7 +376,7 @@ test("a stale Hindi retry returns 409 and drops the kept draft without another c
   const save = vi.mocked(repo.saveTranslation);
   save.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValueOnce(false);
 
-  await expect(translate()).rejects.toBe(failure);
+  await expectFailedTranslation(translate(), failure);
   expect(edge.create).toHaveBeenCalledTimes(1);
   vi.mocked(repo.translationStamp).mockResolvedValueOnce("retry");
   await expect(translate()).rejects.toMatchObject({
@@ -364,6 +396,7 @@ test("a stale Hindi retry returns 409 and drops the kept draft without another c
 });
 
 test("a queued Hindi request retries the failed save without paying twice", async () => {
+  useSaveClock();
   edge.create.mockClear();
   onTestFinished(() => {
     edge.create.mockReset();
@@ -374,11 +407,13 @@ test("a queued Hindi request retries the failed save without paying twice", asyn
   const failure = new Error("Save failed");
   edge.saveTranslation.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
 
-  const results = await Promise.allSettled([
+  const queued = Promise.allSettled([
     translateReport("owner", "old"),
     translateReport("owner", "old"),
   ]);
 
+  await vi.advanceTimersByTimeAsync(1000);
+  const results = await queued;
   expect(results).toContainEqual({ status: "rejected", reason: failure });
   expect(results).toContainEqual({ status: "fulfilled", value: { status: "done" } });
   expect(edge.create).toHaveBeenCalledTimes(1);

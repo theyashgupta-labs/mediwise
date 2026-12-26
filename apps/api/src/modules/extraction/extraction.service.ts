@@ -14,9 +14,9 @@ import {
 } from "@mediwise/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import { AppError, ReadStoppedError } from "../../common/errors.js";
+import { AppError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { anthropic, mayHaveBeenBilled } from "../../lib/anthropic.js";
+import { anthropic, isClaudeConnectionError, mayHaveBeenBilled } from "../../lib/anthropic.js";
 import { claudeMetadata } from "../../lib/claude-user.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import {
@@ -34,6 +34,8 @@ import {
   type ReportUsage,
   type StepUsage,
 } from "./extraction.usage.js";
+
+export { isClaudeConnectionError };
 
 export type ReportFileData = { mime: string; data: Buffer };
 export type ReportPage = { text: string; header?: Buffer } | { mime: string; image: Buffer };
@@ -214,7 +216,7 @@ export async function callTool(
   if (job && (response.stop_reason === "refusal" || response.stop_reason === "max_tokens")) {
     throw new ReadStoppedError(response.stop_reason);
   }
-  if (response.stop_reason === "refusal") throw new Error(`Claude declined the ${tool.name} call`);
+  if (response.stop_reason === "refusal") throw new ToolRefusalError(tool.name);
   if (response.stop_reason === "max_tokens") {
     throw new Error(`The ${tool.name} call ran past ${maxTokens} output tokens`);
   }

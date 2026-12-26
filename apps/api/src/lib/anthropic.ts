@@ -62,9 +62,13 @@ class ClaudeFetchFailed extends Error {
   }
 }
 
+export function isClaudeConnectionError(error: unknown) {
+  return error instanceof Anthropic.APIConnectionError;
+}
+
 export function mayHaveBeenBilled(error: unknown) {
   if (error instanceof ClaudeConnectTimeout) return false;
-  if (error instanceof Anthropic.APIConnectionError) return !neverSent(error.cause);
+  if (isClaudeConnectionError(error)) return !neverSent(error.cause);
   if (error instanceof Anthropic.APIError) {
     return error.status !== undefined && isUncertainStatus(error.status);
   }

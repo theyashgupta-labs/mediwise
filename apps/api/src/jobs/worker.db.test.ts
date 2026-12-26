@@ -245,14 +245,40 @@ test("a classification timeout saves its allowance while the job is still runnin
   expect(saved?.usage?.classify.unrecordedInputTokens).toBeGreaterThan(4_800);
 });
 
-test("a second save keeps the paid read within the first job attempt", async () => {
-  const { id, reportId } = await unclassifiedFilm();
-  const save = vi
-    .spyOn(reportsRepo, "saveReportResult")
-    .mockRejectedValueOnce(new Error("Offline"));
+function mockWorkerSaveFailure() {
+  const original = reportsRepo.saveReportResult;
+  const save = vi.spyOn(reportsRepo, "saveReportResult");
   onTestFinished(() => save.mockRestore());
 
-  await startWorker().stop();
+  async function run(failure: "offline" | "reply lost" | "both saves") {
+    const failed = new Promise<void>((resolve) => {
+      save.mockImplementationOnce(async (...args) => {
+        if (failure === "reply lost") await original(...args);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        resolve();
+        throw new Error(failure === "reply lost" ? "Reply lost" : "Offline");
+      });
+    });
+    if (failure === "both saves") save.mockRejectedValueOnce(new Error("Offline"));
+
+    const stopped = startWorker().stop();
+    try {
+      await Promise.race([failed, stopped]);
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await stopped;
+  }
+
+  return { save, run };
+}
+
+test("a second save keeps the paid read within the first job attempt", async () => {
+  const { id, reportId } = await unclassifiedFilm();
+  const { run } = mockWorkerSaveFailure();
+
+  await run("offline");
 
   expect(create).toHaveBeenCalledTimes(1);
   expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
@@ -262,14 +288,9 @@ test("a second save keeps the paid read within the first job attempt", async () 
 
 test("a lost save reply skips the committed report without another paid read", async () => {
   const { id, reportId } = await unclassifiedFilm();
-  const originalSave = reportsRepo.saveReportResult;
-  const save = vi.spyOn(reportsRepo, "saveReportResult").mockImplementationOnce(async (...args) => {
-    await originalSave(...args);
-    throw new Error("Reply lost");
-  });
-  onTestFinished(() => save.mockRestore());
+  const { save, run } = mockWorkerSaveFailure();
 
-  await startWorker().stop();
+  await run("reply lost");
 
   expect(create).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledTimes(2);
@@ -281,13 +302,9 @@ test("a lost save reply skips the committed report without another paid read", a
 
 test("a job retry saves the paid report with one debit and one classification", async () => {
   const film = await unclassifiedFilm();
-  const save = vi
-    .spyOn(reportsRepo, "saveReportResult")
-    .mockRejectedValueOnce(new Error("Offline"))
-    .mockRejectedValueOnce(new Error("Offline"));
-  onTestFinished(() => save.mockRestore());
+  const { save, run } = mockWorkerSaveFailure();
 
-  await startWorker().stop();
+  await run("both saves");
   await expectSingleDebit(film);
   await prioritizeQueuedReport(film.userId);
   await startWorker().stop();
@@ -303,8 +320,8 @@ test("a job retry saves the paid report with one debit and one classification", 
 
 test("a persistent error gets two saves per attempt and stops after three attempts", async () => {
   const { id, reportId, userId } = await unclassifiedFilm();
-  const save = vi.spyOn(reportsRepo, "saveReportResult").mockRejectedValue(new Error("Offline"));
-  onTestFinished(() => save.mockRestore());
+  const { save, run } = mockWorkerSaveFailure();
+  save.mockRejectedValue(new Error("Offline"));
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (attempt > 1) {
@@ -314,7 +331,7 @@ test("a persistent error gets two saves per attempt and stops after three attemp
         .where(eq(reportFiles.reportId, reportId));
     }
     await prioritizeQueuedReport(userId);
-    await startWorker().stop();
+    await run("both saves");
     const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
     expect(job).toMatchObject({ attempts: attempt, status: attempt < 3 ? "queued" : "failed" });
     expect.soft(save).toHaveBeenCalledTimes(attempt * 2);

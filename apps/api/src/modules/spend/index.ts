@@ -7,6 +7,7 @@ export {
   recordClaudeFailure,
   recordUsage,
   resumeParkedJobs,
+  retryAfterPause,
   runPaidCall,
   trackClaudeFailures,
   userCostCentsLastDay,

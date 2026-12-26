@@ -1,3 +1,4 @@
+import { releaseFileBytes } from "./file-bytes.js";
 import { supabase } from "./supabase.js";
 
 export const reportsBucket = "reports";
@@ -49,11 +50,36 @@ export async function remove(paths: string[]) {
 }
 
 export async function upload(path: string, data: Buffer, contentType: string) {
-  return unwrap(await bucket().upload(path, data, { contentType, upsert: true }));
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(data);
+      controller.close();
+    },
+  });
+  return unwrap(
+    await bucket().upload(path, body, {
+      contentType,
+      upsert: true,
+      duplex: "half",
+      headers: { "content-length": String(data.byteLength) },
+    }),
+  );
 }
 
 export async function download(path: string) {
-  return Buffer.from(await unwrap(await bucket().download(path)).arrayBuffer());
+  const stream: ReadableStream<Uint8Array> = unwrap(await bucket().download(path).asStream());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks);
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+    for (const chunk of chunks) releaseFileBytes(chunk);
+  }
 }
 
 export async function readFileHeader(path: string) {
