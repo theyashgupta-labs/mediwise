@@ -19,6 +19,7 @@ export function useQuestionPack(userId: string, questionsLeft: number) {
       if (pendingIds.get(userId) === requestId) pendingIds.delete(userId);
       return result;
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["me"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["me"] }),
+    onError: () => void queryClient.invalidateQueries({ queryKey: ["me"] }),
   });
 }
