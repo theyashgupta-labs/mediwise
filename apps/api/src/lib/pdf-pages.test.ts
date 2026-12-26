@@ -569,6 +569,7 @@ test.each([
   { details: { signal: "SIGKILL", killed: false }, retry: true },
   { details: { stderr: "Error: out of disk space" }, retry: true },
   { details: { stderr: "Error writing to output stream" }, retry: true },
+  { details: { stderr: "Couldn't open image file" }, retry: true },
   { details: { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, retry: false },
   { details: { code: 1 }, retry: false },
   { details: { signal: "SIGKILL", killed: true }, retry: false },

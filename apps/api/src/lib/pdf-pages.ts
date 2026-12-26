@@ -23,7 +23,8 @@ function rethrowSystemError(error: unknown) {
     throw error;
   }
   if ("stderr" in error && typeof error.stderr === "string") {
-    if (/out of disk space|writing to output stream/.test(error.stderr)) throw error;
+    if (/out of disk space|writing to output stream|Couldn't open image file/.test(error.stderr))
+      throw error;
   }
 }
 
