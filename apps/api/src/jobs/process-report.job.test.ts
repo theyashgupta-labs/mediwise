@@ -966,6 +966,24 @@ test("a later file is kept when its previous copy is deleted during classificati
 const claim = { id: "save-job", attempts: 1 };
 const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
 
+test.each([
+  ["folded", 1, []],
+  ["empty", 0, ["file-1"]],
+  ["unknown page", 9, []],
+] as const)("the second lab is checked before folding (%s)", async (_, pageIndex, ids) => {
+  addFile(1, textPdf([[...labPage, "Second panel"]]));
+  const markers = [extraction.markers[0]!, { ...extraction.markers[5]!, pageIndex }];
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact({ ...extraction, markers })));
+
+  await claimedRead();
+
+  expect(edge.saved[0]?.[2]).toMatchObject([{ reportFileId: "file-0", note: "13.47 g/dL" }]);
+  expect(edge.saved[0]?.[11]).toEqual(ids);
+});
+
 test("a second upload is read immediately while the other report is unfinished", async () => {
   edge.holders.push({ sha256: sha256(labPdf), status: "processing" });
   edge.create

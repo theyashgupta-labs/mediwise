@@ -159,6 +159,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
+  const labOnly: string[] = [];
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
@@ -314,6 +315,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           return pageClass && pageIndex !== undefined ? [{ page, pageClass, pageIndex }] : [];
         });
         const labPages = sorted.filter(({ pageClass }) => pageClass === "lab_panel");
+        if (labPages.length && labPages.length === sorted.length) labOnly.push(file.id);
         const first = labPages[0];
         if (lab.length === 0 && first && "text" in first.page && !first.page.header) {
           const stored = item.raw ?? (await download(file.storagePath));
@@ -367,7 +369,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films };
+  return { lab, labFiles, labOnly, studyFiles, films };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -584,6 +586,7 @@ export async function readReport(
       note: null as string | null,
     };
   });
+  const markerFiles = new Set(printedRows.slice(0, extracted.length).map((r) => r.reportFileId));
   const markerRows = foldRepeats(printedRows);
   const derivedRows = output.derived.map((result) => ({
     reportId,
@@ -629,6 +632,7 @@ export async function readReport(
     profile,
     output,
     narrative,
+    markerFiles,
     markerRows,
     derivedRows,
     suggestions,
@@ -896,7 +900,11 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films } = await sortFiles(report, usage.classify, reclassify);
+  const { lab, labFiles, labOnly, studyFiles, films } = await sortFiles(
+    report,
+    usage.classify,
+    reclassify,
+  );
   step(
     "sort",
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
@@ -1028,6 +1036,8 @@ async function readReportFiles(
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
+  const emptyLabs =
+    read && !read.markerFiles.has(null) ? labOnly.filter((id) => !read.markerFiles.has(id)) : [];
   const save = () =>
     repo.saveReportResult(
       reportId,
@@ -1059,6 +1069,7 @@ async function readReportFiles(
       skip,
       pending?.jobId,
       removeDetectedLinks,
+      emptyLabs,
     );
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;
