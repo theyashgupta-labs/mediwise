@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { AppError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { anthropic, mayHaveBeenBilled } from "../../lib/anthropic.js";
+import { anthropic, isClaudeConnectionError, mayHaveBeenBilled } from "../../lib/anthropic.js";
 import { claudeMetadata } from "../../lib/claude-user.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import {
@@ -34,6 +34,8 @@ import {
   type ReportUsage,
   type StepUsage,
 } from "./extraction.usage.js";
+
+export { isClaudeConnectionError };
 
 export type ReportFileData = { mime: string; data: Buffer };
 export type ReportPage = { text: string; header?: Buffer } | { mime: string; image: Buffer };

@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { ClaimLostError, ReadStoppedError } from "../../common/errors.js";
+import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
@@ -828,6 +829,65 @@ test("two failed saves log both error names without their messages", async () =>
     ["process_report report=r step=sort error=TypeError"],
     ["process_report report=r step=sort error=RangeError"],
   ]);
+});
+
+test("two initial connection failures stop classification before the third file", async () => {
+  await photos([1, 2, 3]);
+  const first = new Anthropic.APIConnectionTimeoutError();
+  const { calls } = stubClassification((photo) => {
+    if (photo === 1) throw first;
+    throw new Anthropic.APIConnectionError({ cause: new Error("Offline") });
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(first);
+  expect(calls).toEqual([1, 2]);
+  expect(files.downloads).toBe(2);
+});
+
+test("a successful classification between timeouts lets the next window run", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  const first = new Anthropic.APIConnectionTimeoutError();
+  stubClassification((photo) => {
+    if (photo === 2) throw first;
+    if (photo === 4) throw new Anthropic.APIConnectionTimeoutError();
+    if (photo === 5) throw new Error("Other failure");
+    return photo === 6 ? "identity_document" : "lab_panel";
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(first);
+  expect(files.skipped.get("file-5")).toBe("identity");
+});
+
+test.each(["daily limit", "operator refusal", "outage"])(
+  "a later %s finishes its window and preserves the earlier failure",
+  async (stop) => {
+    await photos([1, 2, 3, 4, 5, 6]);
+    files.saveErrors.set("file-0", files.saveError);
+    stubClassification((photo) => {
+      if (photo === 2 && stop === "daily limit") throw new ReadStoppedError("daily_limit");
+      if (photo === 2 && stop === "operator refusal") return "refusal";
+      if (stop === "outage" && (photo === 2 || photo === 3)) {
+        throw new Anthropic.APIConnectionTimeoutError();
+      }
+      return photo === 5 ? "identity_document" : "lab_panel";
+    });
+
+    await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
+    expect(files.skipped.get("file-4")).toBe("identity");
+    expect(files.downloads).toBe(5);
+    expect(edge.create).toHaveBeenCalledTimes(5);
+  },
+);
+
+test("an operator refusal stops after its window with a tool refusal error", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  stubClassification((photo) => (photo === 2 ? "refusal" : "lab_panel"));
+
+  await expect(processReport("r", reportUsage(), false, "operator")).rejects.toBeInstanceOf(
+    ToolRefusalError,
+  );
+  expect(files.saved).toEqual(["file-0", "file-2", "file-3", "file-4"]);
+  expect(files.downloads).toBe(5);
 });
 
 test("a refusal preserves usage from slower siblings and stops the next batch", async () => {

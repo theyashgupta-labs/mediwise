@@ -32,6 +32,7 @@ import {
   addUnrecordedCall,
   checkedLabName,
   extractReport,
+  isClaudeConnectionError,
   isJobAtDailyCostLimit,
   mapMarkers,
   type ReportFileData,
@@ -152,6 +153,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   let batchSize = 1;
   let windowEnd = 0;
   let firstFailure: { error: unknown } | undefined;
+  let windowFailure: { error: unknown } | undefined;
+  let connectionFailures = 0;
+  let outage = false;
   let stopped: ReadStoppedError | ToolRefusalError | undefined;
   for (let offset = 0; offset < files.length;) {
     if (offset === windowEnd) windowEnd = Math.min(offset + batchSize, files.length);
@@ -198,15 +202,18 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     for (const [i, result] of results.entries()) {
       const item = prepared[i]!;
       if ("error" in item) {
-        firstFailure ??= item;
+        windowFailure ??= item;
         continue;
       }
       if (result.status === "rejected") {
         const error: unknown = result.reason;
         if (error instanceof ReadStoppedError || error instanceof ToolRefusalError) {
           stopped ??= error;
+        } else if (isClaudeConnectionError(error)) {
+          connectionFailures++;
+          if (connectionFailures >= 2) outage = true;
         }
-        firstFailure ??= { error };
+        windowFailure ??= { error };
         continue;
       }
       let rewritten = false;
@@ -220,6 +227,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         );
         const fresh = result.value;
         if (fresh) {
+          connectionFailures = 0;
           batchSize = 4;
           let next = 0;
           const pageClasses =
@@ -278,12 +286,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           if (rewritten) await drainStorageDeletions();
           throw error;
         }
-        firstFailure ??= { error };
+        windowFailure ??= { error };
         const name = error instanceof Error ? error.name : "unknown";
         log.error(`process_report report=${report.id} step=sort error=${name}`);
       }
     }
-    if (stopped && offset === windowEnd) throw stopped;
+    if (offset === windowEnd) {
+      firstFailure ??= stopped ? { error: stopped } : windowFailure;
+      if (stopped || outage) break;
+      windowFailure = undefined;
+    }
   }
   if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
