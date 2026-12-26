@@ -515,20 +515,45 @@ function firstText(pages: ReportPage[]) {
   return pages.flatMap((page) => ("text" in page ? [page.text] : []))[0];
 }
 
-/** Reads the study pages of every file, one Claude call per file, and a file with a scanned page on the scan model. */
+/** Each model reads its first file alone to warm its prompt cache for later calls. */
 async function readStudyFiles(files: { fileId: string; pages: StudyPage[] }[], usage: ReportUsage) {
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
-  for (const file of files) {
+  const warm = new Set<StepUsage>();
+  const reads = files.map((file) => {
     const scanned = file.pages.some(({ page }) => !("text" in page));
-    const read = await readStudies(file.pages, scanned ? usage.studyScans : usage.studies);
-    studies.push(...read.studies.map((study) => ({ ...study, reportFileId: file.fileId })));
-    labs.set(
-      file.fileId,
-      checkedLabName({ labName: read.labName }, firstText(file.pages.map(({ page }) => page))),
+    return { ...file, step: scanned ? usage.studyScans : usage.studies };
+  });
+  for (let offset = 0; offset < reads.length;) {
+    const { step } = reads[offset]!;
+    let end = offset + 1;
+    if (warm.has(step)) {
+      while (end < reads.length && end - offset < 4 && warm.has(reads[end]!.step)) end++;
+    }
+    const batch = reads.slice(offset, end);
+    offset = end;
+    const results = await Promise.allSettled(
+      batch.map(({ pages, step }) => readStudies(pages, step)),
     );
-    ageYears ??= read.ageYears;
+    const failures = results.filter((result) => result.status === "rejected");
+    const failure =
+      failures.find(({ reason }) => reason instanceof ClaimLostError) ??
+      failures.find(({ reason }) => reason instanceof ReadStoppedError) ??
+      failures[0];
+    if (failure) throw failure.reason;
+    warm.add(step);
+    for (const [i, result] of results.entries()) {
+      if (result.status !== "fulfilled") continue;
+      const { fileId, pages } = batch[i]!;
+      const read = result.value;
+      studies.push(...read.studies.map((study) => ({ ...study, reportFileId: fileId })));
+      labs.set(
+        fileId,
+        checkedLabName({ labName: read.labName }, firstText(pages.map(({ page }) => page))),
+      );
+      ageYears ??= read.ageYears;
+    }
   }
   return { studies, ageYears, labs };
 }

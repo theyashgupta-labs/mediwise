@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ClaimLostError, ReadStoppedError } from "../../common/errors.js";
 import { jobClaim } from "../../lib/job-claim.js";
+import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { processReport, readReport } from "./process-report.service.js";
@@ -164,6 +165,7 @@ const files = vi.hoisted(() => ({
   saved: [] as string[],
   missing: false,
   downloads: 0,
+  saveResult: vi.fn(),
   upload: vi.fn(),
   remove: vi.fn(),
 }));
@@ -173,8 +175,10 @@ vi.mock("./reports.repo.js", () => ({
     id: "r",
     ownerUserId: "owner",
     profileId: "p",
+    createdAt: new Date("2025-03-15"),
     files: files.rows,
   }),
+  saveReportResult: files.saveResult,
   updateReportStatus: async () => {},
   listProfileFileHashes: async () => (files.known ? ["hash"] : []),
   updateReportFile: async (id: string, row: { skipReason?: string }) => {
@@ -188,6 +192,19 @@ vi.mock("./reports.repo.js", () => ({
     files.queued.add(files.rows.find((file) => file.id === id)!.storagePath);
     return true;
   },
+}));
+
+vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => false }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findEarlierVisits: async () => [],
+  findVisits: async () => new Map(),
+}));
+vi.mock("../links/links.repo.js", () => ({
+  listNearReports: async () => [],
+  insertDetectedLinks: async () => {},
+  listLinks: async () => [],
+  listReportsAfter: async () => [],
+  listVisitDates: async () => [],
 }));
 
 vi.mock("../../lib/storage.js", () => ({
@@ -213,6 +230,7 @@ beforeEach(() => {
   files.saved.length = 0;
   files.missing = false;
   files.downloads = 0;
+  files.saveResult.mockReset().mockResolvedValue(true);
   files.upload.mockReset();
   files.skipped.clear();
   files.saveErrors.clear();
@@ -268,6 +286,11 @@ const extractionError = new Error("Stop at extraction");
 
 type Classify = (photo: number) => string | Promise<string>;
 
+async function photoNumber(data: string) {
+  const pixels = await sharp(Buffer.from(data, "base64")).raw().toBuffer();
+  return Math.round(pixels[0]! / 20);
+}
+
 function stubClassification(answer: Classify = () => "lab_panel") {
   const calls: number[] = [];
   const extracted: number[] = [];
@@ -283,8 +306,7 @@ function stubClassification(answer: Classify = () => "lab_panel") {
     const images: number[] = [];
     for (const block of messages[0].content) {
       if (block.type !== "image") continue;
-      const pixels = await sharp(Buffer.from(block.source.data, "base64")).raw().toBuffer();
-      images.push(Math.round(pixels[0]! / 20));
+      images.push(await photoNumber(block.source.data));
     }
     if (name === "record_extraction") {
       extracted.push(...images);
@@ -606,3 +628,155 @@ test("an identity photo is marked before the next damaged photo causes a 422", a
   expect(files.skipped.get("file-1")).toBe("identity");
   expect(calls).toEqual([1, 2]);
 });
+
+function stubStudies(answer: (photo: number) => Promise<object> = async () => ({ studies: [] })) {
+  for (const file of files.rows) file.pageClasses = ["imaging_report"];
+  const active = { scan: 0, text: 0 };
+  const overlaps = { scan: [] as number[], text: [] as number[] };
+  edge.create.mockImplementation(async ({ tools, messages }: ToolRequest) => {
+    const { name } = tools[0];
+    if (name === "write_findings") {
+      return {
+        content: [{ type: "tool_use", name, input: { findings: [] } }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    }
+    expect(name).toBe("record_studies");
+    const image = messages[0].content.find((block) => block.type === "image");
+    const kind = image ? "scan" : "text";
+    overlaps[kind].push(++active[kind]);
+    try {
+      const number = image ? await photoNumber(image.source.data) : 1;
+      const input = await answer(number);
+      return {
+        content: [{ type: "tool_use", name, input }],
+        stop_reason: "tool_use",
+        usage: {
+          input_tokens: 100 * number,
+          cache_read_input_tokens: 10 * number,
+          cache_creation_input_tokens: 2 * number,
+          output_tokens: number,
+        },
+      };
+    } finally {
+      active[kind]--;
+    }
+  });
+  return overlaps;
+}
+
+test("each study model finishes its first call before running its remaining calls in parallel", async () => {
+  await photos([1, 2, 3]);
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const text = await keepPdfPages(pdf, [0]);
+  for (const id of ["text-a", "text-b", "text-c"]) {
+    files.rows.push({ id, storagePath: id, mime: "application/pdf" });
+    files.raw.set(id, text);
+  }
+  const overlaps = stubStudies(async () => {
+    await delay(10);
+    return { studies: [] };
+  });
+  const usage = reportUsage();
+  await processReport("r", usage);
+  expect(usage.studyScans.outputTokens).toBe(6);
+  expect(usage.studies.outputTokens).toBe(3);
+  expect(overlaps.scan).toEqual([1, 1, 2]);
+  expect(overlaps.text).toEqual([1, 1, 2]);
+});
+
+test("study reads for ten photos peak at four concurrent calls", async () => {
+  await photos(tenPhotos);
+  const overlaps = stubStudies();
+  await processReport("r", reportUsage());
+  expect(overlaps.scan).toHaveLength(10);
+  expect(Math.max(...overlaps.scan)).toBe(4);
+});
+
+test("studies and labs keep file order and the first printed age wins when a later file finishes first", async () => {
+  await photos([1, 2, 3]);
+  const finished: number[] = [];
+  stubStudies(async (photo) => {
+    if (photo === 2) await delay(50);
+    finished.push(photo);
+    return {
+      ageYears: [undefined, 42, 12][photo - 1],
+      labName: `Fern Lab ${photo}`,
+      studies: [
+        {
+          page: 1,
+          kind: "ultrasound",
+          bodyRegion: `Region ${photo}`,
+          performedAt: "2025-03-14",
+          signedBy: null,
+          findings: null,
+          impression: null,
+          familyHistory: null,
+          measurements: [["liver_length", 13, "cm", null]],
+        },
+      ],
+    };
+  });
+  await processReport("r", reportUsage());
+  const [, , , , , studies, , labs] = files.saveResult.mock.calls[0]!;
+  expect(studies).toMatchObject(
+    files.rows.map(({ id }, index) => ({
+      study: { reportFileId: id, bodyRegion: `Region ${index + 1}` },
+      measurements: [{ key: "liver_length", status: "optimal" }],
+    })),
+  );
+  expect(labs).toEqual(files.rows.map(({ id }, i) => ({ id, labName: `Fern Lab ${i + 1}` })));
+  expect(finished).toEqual([1, 3, 2]);
+});
+
+test("study usage sums all four token counts just as sequential reads do", async () => {
+  await photos(tenPhotos);
+  stubStudies();
+  const usage = reportUsage();
+  await processReport("r", usage);
+  expect(usage.studyScans).toMatchObject({
+    inputTokens: 5500,
+    cachedInputTokens: 550,
+    cacheWriteTokens: 110,
+    outputTokens: 55,
+  });
+});
+
+test("a failed study waits for sibling usage before rejecting and stops the next batch", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  const failure = new Error("Connection lost");
+  const overlaps = stubStudies(async (photo) => {
+    if (photo === 2) throw failure;
+    if (photo === 5) await delay(50);
+    return { studies: [] };
+  });
+  const usage = reportUsage();
+  await expect(processReport("r", usage)).rejects.toBe(failure);
+  expect(usage.studyScans).toMatchObject({
+    inputTokens: 1300,
+    cachedInputTokens: 130,
+    cacheWriteTokens: 26,
+    outputTokens: 13,
+  });
+  expect(overlaps.scan).toHaveLength(5);
+});
+
+test.each([
+  { earlier: new Error("Connection lost"), later: new ReadStoppedError("refusal") },
+  { earlier: new Error("Connection lost"), later: new ClaimLostError() },
+  { earlier: new ReadStoppedError("refusal"), later: new ClaimLostError() },
+])(
+  "a later study's $later.name takes precedence over an earlier $earlier.name",
+  async ({ earlier, later }) => {
+    await photos([1, 2, 3]);
+    stubStudies(async (photo) => {
+      if (photo === 2) throw earlier;
+      if (photo === 3) {
+        await delay(10);
+        throw later;
+      }
+      return { studies: [] };
+    });
+    await expect(processReport("r", reportUsage())).rejects.toBe(later);
+  },
+);
