@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api";
 import type { Question } from "../types";
 
-const pendingIds = new Map<string, string>();
+const pendingIds = new Map<string, { id: string }>();
 const inFlight = new Set<string>();
 const questionsKey = (profileId: string) => ["assistant", profileId] as const;
 
@@ -26,12 +26,12 @@ export function useAskQuestion(profileId: string) {
   return useMutation({
     mutationFn: async (body: Parameters<typeof askQuestion>[1]) => {
       const key = `${profileId}:${JSON.stringify([body.question, body.reportId])}`;
-      const questionId = pendingIds.get(key) ?? crypto.randomUUID();
-      pendingIds.set(key, questionId);
+      const questionId = pendingIds.get(key)?.id ?? crypto.randomUUID();
+      pendingIds.set(key, { id: questionId });
       inFlight.add(key);
       try {
         const item = await askQuestion(profileId, { ...body, questionId });
-        if (pendingIds.get(key) === questionId) pendingIds.delete(key);
+        if (pendingIds.get(key)?.id === questionId) pendingIds.delete(key);
         return item;
       } finally {
         inFlight.delete(key);
@@ -61,9 +61,11 @@ export function useClearQuestions(profileId: string) {
   return useMutation({
     mutationFn: () => clearQuestions(profileId),
     onMutate: () =>
-      [...pendingIds.keys()].filter((key) => key.startsWith(`${profileId}:`) && !inFlight.has(key)),
-    onSuccess: (_, __, keys) => {
-      for (const key of keys) pendingIds.delete(key);
+      [...pendingIds].filter(([key]) => key.startsWith(`${profileId}:`) && !inFlight.has(key)),
+    onSuccess: (_, __, attempts) => {
+      for (const [key, attempt] of attempts) {
+        if (pendingIds.get(key) === attempt) pendingIds.delete(key);
+      }
       queryClient.setQueryData<Question[]>(questionsKey(profileId), []);
     },
   });

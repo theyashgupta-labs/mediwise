@@ -317,88 +317,62 @@ test("a retry after reopening reuses its id and leaves a refetched answer in the
   expect(ids[2]).not.toBe(ids[0]);
 });
 
-test("clearing the chat discards the id of a failed question", async () => {
+test.each([
+  { first: "before", retry: "none", same: false },
+  { first: "after", retry: "none", same: true },
+  { first: "during", retry: "none", same: true },
+  { first: "before", retry: "after", same: true },
+  { first: "before", retry: "during", same: true },
+])("clear chat handles failures ($first, $retry)", async ({ first, retry, same }) => {
   const t = messages.en.assistant;
-  const requests = network([answered], {
-    [`POST /profiles/${selfProfile.id}/questions`]: () => problem(500),
-    [`DELETE /profiles/${selfProfile.id}/questions`]: () => new Response(null, { status: 204 }),
-  });
-  await renderApp("/ask");
-  await screen.findByRole("article");
-  await userEvent.type(screen.getByTestId("assistant-input"), "Which date?{Enter}");
-  await screen.findByTestId("assistant-error");
-  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
-  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
-  await screen.findByText(t.empty.title);
-  await userEvent.click(screen.getByTestId("assistant-send"));
-  const posts = () => requests.filter(({ method }) => method === "POST");
-  await waitFor(() => expect(posts()).toHaveLength(2));
-  const ids = posts().map(({ body }) => (body as { questionId: string }).questionId);
-  expect(ids[1]).not.toBe(ids[0]);
-});
-
-test("clearing the chat during a pending ask keeps its id when the response fails", async () => {
-  const t = messages.en.assistant;
-  let fail!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    fail = resolve;
-  });
-  const requests = network([answered], {
-    [`POST /profiles/${selfProfile.id}/questions`]: () => pending.then(() => problem(500)),
-    [`DELETE /profiles/${selfProfile.id}/questions`]: () => new Response(null, { status: 204 }),
-  });
-  await renderApp("/ask");
-  await screen.findByRole("article");
-  await userEvent.type(screen.getByTestId("assistant-input"), "Which report?{Enter}");
-  const posts = () => requests.filter(({ method }) => method === "POST");
-  await waitFor(() => expect(posts()).toHaveLength(1));
-  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
-  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
-  await waitFor(() => expect(screen.queryByText(answered.question)).toBeNull());
-  fail();
-  await screen.findByTestId("assistant-error");
-  await userEvent.click(screen.getByTestId("assistant-send"));
-  await waitFor(() => expect(posts()).toHaveLength(2));
-  const ids = posts().map(({ body }) => (body as { questionId: string }).questionId);
-  expect(ids[0]).toEqual(expect.any(String));
-  expect(ids[1]).toBe(ids[0]);
-});
-
-test("an ask that fails before clearing finishes keeps its id on resend", async () => {
-  const t = messages.en.assistant;
-  let fail!: () => void;
+  const ids: string[] = [];
+  let finishAsk!: (response: Response | Question) => void;
   let finishClear!: () => void;
-  const ask = new Promise<void>((resolve) => {
-    fail = resolve;
-  });
-  const clear = new Promise<void>((resolve) => {
-    finishClear = resolve;
-  });
-  const requests = network([answered], {
-    [`POST /profiles/${selfProfile.id}/questions`]: () => ask.then(() => problem(500)),
+  network([answered], {
+    [`POST /profiles/${selfProfile.id}/questions`]: ({ body }) => {
+      ids.push((body as { questionId: string }).questionId);
+      return new Promise<Response | Question>((resolve) => {
+        finishAsk = resolve;
+      });
+    },
     [`DELETE /profiles/${selfProfile.id}/questions`]: () =>
-      clear.then(() => new Response(null, { status: 204 })),
+      new Promise<Response>((resolve) => {
+        finishClear = () => resolve(new Response(null, { status: 204 }));
+      }),
   });
+  const send = async () => {
+    const count = ids.length;
+    await userEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(ids).toHaveLength(count + 1));
+  };
+  const failAsk = async () => {
+    finishAsk(problem(500));
+    await screen.findByTestId("assistant-error");
+  };
+
   await renderApp("/ask");
   await screen.findByRole("article");
-  await userEvent.type(screen.getByTestId("assistant-input"), "Which date was it?{Enter}");
-  const posts = () => requests.filter(({ method }) => method === "POST");
-  await waitFor(() => expect(posts()).toHaveLength(1));
+  await userEvent.type(screen.getByTestId("assistant-input"), "Which report?");
+  await send();
+  if (first === "before") await failAsk();
   await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
   await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
   await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
-  await waitFor(() => expect(requests.some(({ method }) => method === "DELETE")).toBe(true));
-  fail();
-  await screen.findByTestId("assistant-error");
+  await waitFor(() => expect(finishClear).toBeDefined());
+  if (retry !== "none") {
+    await userEvent.click(screen.getByRole("button", { name: t.clearDialog.cancel }));
+    await send();
+    expect(ids[1]).toBe(ids[0]);
+  }
+  if (first === "during" || retry === "during") await failAsk();
   finishClear();
-  await screen.findByText(t.empty.title);
-  await userEvent.click(screen.getByTestId("assistant-send"));
-  await waitFor(() => expect(posts()).toHaveLength(2));
-  const ids = posts().map(({ body }) => (body as { questionId: string }).questionId);
+  await waitFor(() => expect(screen.queryByText(answered.question)).toBeNull());
+  if (first === "after" || retry === "after") await failAsk();
+  await send();
   expect(ids[0]).toEqual(expect.any(String));
-  expect(ids[1]).toBe(ids[0]);
+  expect(ids.at(-1) === ids[0]).toBe(same);
+  finishAsk(answered);
+  await screen.findByText(answered.question);
 });
 
 test("a double click on Send and two Enter presses send one question", async () => {
