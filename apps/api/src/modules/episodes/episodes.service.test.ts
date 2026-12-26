@@ -2,7 +2,7 @@ import { buildEpisode, type EpisodeVisit } from "@mediwise/engine";
 import fixture from "@mediwise/engine/fixtures/episode-workup.json" with { type: "json" };
 import { beforeEach, expect, test, vi } from "vitest";
 import { estimateTokens } from "../assistant/index.js";
-import { getEpisode } from "./episodes.service.js";
+import { currentEpisodeSummaryHash, getEpisode } from "./episodes.service.js";
 
 const { create, insertLostUsage, saveSummary } = vi.hoisted(() => ({
   create: vi.fn(),
@@ -24,7 +24,8 @@ vi.mock("../findings/findings.repo.js", () => ({
   findVisit: async (id: string) => ({ visit: visits.find(({ reportId }) => reportId === id) }),
 }));
 vi.mock("./episodes.repo.js", () => ({
-  findOwnedEpisode: async () => ({ id: "episode", summary: saveSummary.mock.calls.at(-1)?.[1] }),
+  findOwnedEpisode: async (_owner: string, id: string) =>
+    id === "episode" ? { id, summary: saveSummary.mock.calls.at(-1)?.[1] } : undefined,
   listEpisodeReports: async () => visits.map(({ reportId }) => ({ id: reportId })),
   saveSummary,
 }));
@@ -41,6 +42,23 @@ beforeEach(() => {
     stop_reason: "tool_use",
     usage: { input_tokens: 1200, output_tokens: 90 },
   });
+});
+
+test("the read-only summary hash matches generation and changes with the visits", async () => {
+  const hash = await currentEpisodeSummaryHash("user", "episode");
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(create).not.toHaveBeenCalled();
+  expect(saveSummary).not.toHaveBeenCalled();
+  await getEpisode("user", "episode");
+  expect(saveSummary.mock.calls[0]![1]).toMatchObject({ hash });
+  visits.shift();
+  expect(await currentEpisodeSummaryHash("user", "episode")).not.toBe(hash);
+});
+
+test("a missing episode or one without prompt input has no summary hash", async () => {
+  expect(await currentEpisodeSummaryHash("user", "gone")).toBeNull();
+  visits = [];
+  expect(await currentEpisodeSummaryHash("user", "episode")).toBeNull();
 });
 
 function sentPrompt() {
