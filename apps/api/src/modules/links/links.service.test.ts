@@ -134,6 +134,8 @@ const storedRisk = {
   doctorQuestions: [],
   narrative: null,
 };
+const riskQuestion =
+  "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?";
 const optimal = { ...recheck, reportId: laterId, linked: false };
 const newerRisk = { ...optimal, reportId: "newer", date: "2025-02-12", markers: risk.markers };
 
@@ -144,7 +146,7 @@ test.each([
   const result = settleStored(earlierId, { current: risk, later, typicalGap: null }, storedRisk);
   expect(result.findings[0]?.sequence?.state).toBe(state);
   expect(result.findings[0]?.body).not.toContain("Settled");
-  expect(result.doctorQuestions).toEqual([]);
+  expect(result.doctorQuestions).toEqual([riskQuestion]);
 });
 
 test("an optimal repeat keeps the risk in settled without a question", () => {
@@ -170,6 +172,7 @@ const question =
 const reopenedChange = {
   ...storedRisk.findings[0]!,
   kind: "change" as const,
+  title: "Thyroid stimulating hormone worsening: 2 µIU/mL in Jan 2025, 6.1 µIU/mL in Feb 2025",
   severity: "watch" as const,
 };
 const confirmedAlert = {
@@ -177,6 +180,17 @@ const confirmedAlert = {
   body: "A later scan repeats it. Ask your doctor about this line of the report.",
 };
 const unlinked = { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null };
+
+test("restored marker questions follow open questions without moving their findings", () => {
+  const findings = [confirmedAlert, ...storedRisk.findings, reopenedChange];
+  const doctorQuestions = ["Other?", riskQuestion];
+  const result = settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null });
+  expect(result.findings.map(({ title }) => title)).toEqual(findings.map(({ title }) => title));
+  expect(result.doctorQuestions).toEqual([
+    ...doctorQuestions,
+    "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?",
+  ]);
+});
 
 test("a reopened risk and change keep all six stored questions", () => {
   const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];

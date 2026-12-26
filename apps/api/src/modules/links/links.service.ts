@@ -187,14 +187,22 @@ export function settleStored(
       settlement,
       reopened: reopenedAlert(finding, current, settlement),
     }));
-  const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
+  const restoredAlert = ({ finding, reopened }: (typeof open)[number]) =>
+    finding.kind === "study_alert" && !!reopened?.askDoctor;
+  const alerts: string[] = [];
+  const markers: string[] = [];
+  for (const item of open) {
+    if (!item.reopened?.askDoctor) continue;
+    const target = restoredAlert(item) ? alerts : markers;
+    target.push(item.reopened.askDoctor);
+  }
   const questions = openQuestions(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
   return {
     findings: open
-      .toSorted((a, b) => Number(!a.reopened?.askDoctor) - Number(!b.reopened?.askDoctor))
+      .toSorted((a, b) => Number(restoredAlert(b)) - Number(restoredAlert(a)))
       .map(({ finding, settlement, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,
@@ -206,9 +214,10 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: restored.length
-      ? [...new Set([...restored, ...questions])].slice(0, maxDoctorQuestions)
-      : questions,
+    doctorQuestions:
+      alerts.length || markers.length
+        ? [...new Set([...alerts, ...questions, ...markers])].slice(0, maxDoctorQuestions)
+        : questions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }

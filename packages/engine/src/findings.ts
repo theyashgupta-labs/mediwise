@@ -136,6 +136,10 @@ function statusText(status: VisitMarker["status"]) {
   return status ? `${status} status` : "no status";
 }
 
+function changeQuestion(name: string, a: string, b: string) {
+  return `My ${name} went from ${a} to ${b}. What could explain this change?`;
+}
+
 /**
  * Builds a change finding for a marker that moved status, or that got worse while out of the optimal range.
  *
@@ -183,7 +187,7 @@ function changeFinding(
     ],
     ...(differentLabs(previous.labName, current.labName) && { note: methodNote }),
     ...(direction === "worsening" && {
-      askDoctor: `My ${entry.name} went from ${a} to ${b}. What could explain this change?`,
+      askDoctor: changeQuestion(entry.name, a, b),
     }),
   };
 }
@@ -303,9 +307,33 @@ function namesStaleDate(
   return dates.some((printed) => !sources.some((source) => source.startsWith(printed)));
 }
 
+type StoredFinding = Pick<FindingDraft, "kind" | "citedStudyIds"> &
+  Partial<Pick<FindingDraft, "citedKeys" | "title" | "direction">> & { body: string };
+
+function markerQuestion({ kind, citedKeys, title, direction }: StoredFinding, current: Visit) {
+  if (kind !== "risk" && kind !== "change") return undefined;
+  const marker = pickMarkers(current).get(citedKeys?.[0] ?? "");
+  if (!marker) return undefined;
+  if (kind === "risk") return riskFinding(marker).askDoctor;
+
+  const { name, unit } = marker.entry;
+  const prefix = `${name} worsening: `;
+  if (!title?.startsWith(prefix) || (direction && direction !== "worsening")) return undefined;
+  const parts = title.slice(prefix.length).split(", ");
+  if (parts.length !== 2) return undefined;
+  const [a, b] = parts.map((part) => {
+    const match = /^(.+) (?:in|on \d{1,2}) ([A-Z][a-z]{2}) \d{4}$/.exec(part);
+    const value = match?.[1];
+    if (!value || !months.includes(match?.[2] ?? "")) return undefined;
+    const number = Number.parseFloat(value);
+    return Number.isFinite(number) && withUnit(number, unit) === value ? value : undefined;
+  });
+  return a && b ? changeQuestion(name, a, b) : undefined;
+}
+
 /** A stored body can still refer to a later report that no longer settles the finding. */
 export function reopenedAlert(
-  finding: Pick<FindingDraft, "kind" | "citedStudyIds"> & { body: string },
+  finding: StoredFinding,
   current: Visit,
   settlement?: Pick<Settlement, "state" | "date">,
 ) {
@@ -330,7 +358,9 @@ export function reopenedAlert(
     return stale ? { body: text } : undefined;
   }
   if (!stale) return undefined;
+  const askDoctor = settlement?.state === "settled" ? undefined : markerQuestion(finding, current);
   return {
+    ...(askDoctor && { askDoctor }),
     body: body.endsWith(methodNote) ? `${openFindingFallback} ${methodNote}` : openFindingFallback,
   };
 }
