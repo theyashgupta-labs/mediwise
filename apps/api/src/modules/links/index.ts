@@ -3,7 +3,6 @@ export {
   listLinkedPairs,
   loadLaterVisits,
   loadReportLinks,
-  loadSequence,
   loadSequences,
   proposeLinks,
   settleStored,

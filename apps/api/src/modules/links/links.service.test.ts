@@ -1,7 +1,7 @@
 import type { Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
-import { listReportLinks, proposeLinks } from "./links.service.js";
+import { listReportLinks, loadLaterVisits, proposeLinks } from "./links.service.js";
 
 const store = vi.hoisted(() => {
   type Link = {
@@ -35,6 +35,8 @@ const store = vi.hoisted(() => {
 });
 
 vi.mock("./links.repo.js", () => ({
+  listReportsAfter: async () => store.near,
+  listVisitDates: async () => store.near.map(({ date }) => date),
   listNearReports: async () => store.near,
   insertDetectedLinks: store.insertDetectedLinks,
   listLinks: async (reportId: string) =>
@@ -46,9 +48,9 @@ vi.mock("./links.repo.js", () => ({
       }),
 }));
 
-vi.mock("../findings/index.js", () => ({
+vi.mock("../findings/findings.repo.js", () => ({
   findVisits: async (ids: string[]) =>
-    new Map(ids.includes(earlierId) ? [[earlierId, { visit: earlier }]] : []),
+    new Map(ids.map((id) => [id, { visit: id === earlierId ? earlier : later }])),
 }));
 
 const earlierId = "2c7d9e10-4a5b-4c6d-8e7f-0a1b2c3d4e01";
@@ -99,4 +101,24 @@ test("a pelvis ultrasound 100 days later does not link", async () => {
     { date: "2025-05-12", studies },
   );
   expect(store.links).toEqual([]);
+});
+
+test("same-day visits put linked reports first and sort each group by report ID", async () => {
+  store.near = ["d", "c", "b", "a"].map((id) => ({ ...uploaded, id }));
+  await store.insertDetectedLinks(
+    "owner",
+    ["d", "b"].map((laterReportId) => ({
+      earlierReportId: earlierId,
+      laterReportId,
+      kind: "repeat",
+    })),
+  );
+
+  const visits = await loadLaterVisits("p1", earlierId, earlier.date);
+  expect(visits.later.map(({ reportId, linked }) => [reportId, linked])).toEqual([
+    ["b", true],
+    ["d", true],
+    ["a", false],
+    ["c", false],
+  ]);
 });

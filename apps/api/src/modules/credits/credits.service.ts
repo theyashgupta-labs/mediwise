@@ -12,10 +12,6 @@ const dailyReadLimitForRetry = 10;
 const questionsPerRead = 5;
 const questionsPerPack = 20;
 
-export async function getCreditBalance(userId: string) {
-  return repo.findBalance(userId);
-}
-
 /** Reserve credit while a report waits for its job to debit. */
 function hasFreeCredit(usage: Pick<CreditUsage, "balance" | "waiting">) {
   return usage.balance - usage.waiting >= 1;

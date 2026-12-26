@@ -16,11 +16,12 @@ import {
 import type { Narrative, ReportLinkKind } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { dayMs } from "../../config/constants.js";
-import { findVisit, findVisits } from "../findings/index.js";
+import { findVisits } from "../findings/index.js";
 import { withHeadline } from "../narrative/index.js";
 import * as repo from "./links.repo.js";
 
 type Dated = { id: string; date: string; createdAt: Date };
+type Sequence = { current: Visit; later: LaterVisit[]; typicalGap: number | null };
 type StoredFinding = Pick<
   FindingDraft,
   "kind" | "severity" | "title" | "citedKeys" | "citedStudyIds"
@@ -92,12 +93,17 @@ function orderedLaterVisits(
     const found = visits.get(id);
     return found ? [{ ...found.visit, reportId: id, linked: linked.has(id) }] : [];
   });
-  return later.toSorted((a, b) => a.date.localeCompare(b.date));
+  return later.toSorted(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(b.linked) - Number(a.linked) ||
+      a.reportId.localeCompare(b.reportId),
+  );
 }
 
 /** Overlapping follow-up windows share one visit batch, keeping linked reports first on ties. */
 export async function loadSequences(profileId: string, reportIds: string[]) {
-  const sequences = new Map<string, NonNullable<Awaited<ReturnType<typeof loadSequence>>>>();
+  const sequences = new Map<string, Sequence>();
   if (!reportIds.length) return sequences;
   const [reports, links] = await Promise.all([
     repo.listDatedReports(profileId),
@@ -149,11 +155,7 @@ function step(reportId: string, date: string, labName: string | null, text: stri
 /** Recompute settlement on load so link edits immediately update findings, questions and headlines. */
 export function settleStored(
   reportId: string,
-  {
-    current,
-    later,
-    typicalGap,
-  }: { current: Visit; later: LaterVisit[]; typicalGap: number | null },
+  { current, later, typicalGap }: Sequence,
   stored: { findings: StoredFinding[]; doctorQuestions: string[]; narrative: Narrative | null },
 ) {
   const states = stored.findings.map((finding) => ({
@@ -201,13 +203,6 @@ export function settleStored(
     ),
     narrative: narrative && withHeadline(narrative, headline),
   };
-}
-
-export async function loadSequence(reportId: string) {
-  const found = await findVisit(reportId);
-  if (!found) return undefined;
-  const { later, typicalGap } = await loadLaterVisits(found.profileId, reportId, found.visit.date);
-  return { current: found.visit, later, typicalGap };
 }
 
 export async function loadReportLinks(

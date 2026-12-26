@@ -159,7 +159,7 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
       repo.listReportFiles(id, userId),
       done ? repo.listStudies(id, userId) : [],
       done ? listFindings(id, userId) : [],
-      done && row.date ? loadReportLinks(userId, report.profileId, id, row.date) : undefined,
+      done ? loadReportLinks(userId, report.profileId, id, row.date) : undefined,
       done ? repo.listReportMarkers(id) : [],
       done ? repo.listFollowUps(id) : [],
       env.ADMIN_USER_ID && userId === env.ADMIN_USER_ID ? reportCostCents(id) : undefined,

@@ -9,12 +9,7 @@ import { askQuestion } from "../modules/assistant/assistant.service.js";
 import { getDashboard } from "../modules/dashboard/dashboard.service.js";
 import { dashboardRoutes } from "../modules/dashboard/index.js";
 import { findEarlierVisits, findVisits } from "../modules/findings/index.js";
-import {
-  listLinkedPairs,
-  loadSequence,
-  loadSequences,
-  proposeLinks,
-} from "../modules/links/index.js";
+import { listLinkedPairs, loadSequences, proposeLinks } from "../modules/links/index.js";
 import { meRoutes } from "../modules/me/index.js";
 import { getReportDetail, reportsRoutes } from "../modules/reports/index.js";
 import {
@@ -202,6 +197,7 @@ async function checkQueries(path: string, queries: number) {
     process.stdout.write(`${path} queries=${count} depth=${depth} peak=${peak}\n`);
     expect(response.status).toBe(200);
     expect(proxy.flushes).toBe(0);
+    return response.json();
   } finally {
     expect(proxy.stop()).toEqual({ queries, pipelined: [] });
   }
@@ -320,7 +316,7 @@ async function measure<T>(path: string, run: () => Promise<T>, minPeak = 1) {
   }
 }
 
-async function seedStudies(reportIds: string[]) {
+async function seedStudies(reportIds: string[], impressions: string[] = []) {
   const files = reportIds.map((reportId) => ({
     id: randomUUID(),
     reportId,
@@ -328,12 +324,13 @@ async function seedStudies(reportIds: string[]) {
     mime: "application/pdf",
     size: 1000,
   }));
-  const rows = files.map(({ id, reportId }) => ({
+  const rows = files.map(({ id, reportId }, index) => ({
     id: randomUUID(),
     reportId,
     reportFileId: id,
     kind: "ecg" as const,
     bodyRegion: "Heart",
+    impressionText: impressions[index] ?? null,
     pageIndex: 0,
   }));
   await db.insert(reportFiles).values(files);
@@ -348,38 +345,88 @@ async function seedStudies(reportIds: string[]) {
   return rows;
 }
 
+async function seedRepeats(earlierIds: string[], laterReportId: string) {
+  const rows = await seedStudies(
+    earlierIds,
+    earlierIds.map(() => "ST elevation."),
+  );
+  await seedStudies([laterReportId], ["No ST elevation."]);
+  await db.insert(reportLinks).values(
+    earlierIds.map((earlierReportId) => ({
+      earlierReportId,
+      laterReportId,
+      kind: "repeat" as const,
+      state: "confirmed" as const,
+      createdBy: "user" as const,
+    })),
+  );
+  for (const study of rows) await seedAlert(study, "Review ST elevation");
+}
+
+async function seedAlert(study: { id: string; reportId: string }, title: string) {
+  const cipher = await cipherFor(userId);
+  await db.insert(findings).values({
+    reportId: study.reportId,
+    kind: "study_alert",
+    severity: "watch",
+    title: cipher.encrypt(title),
+    body: cipher.encrypt("Ask about the ECG."),
+    citedKeys: [],
+    citedStudyIds: [study.id],
+    rank: 0,
+  });
+}
+
 test("GET /reports/:id reads a linked report with studies in 15 queries", async () => {
   const history = denseHistoryReports("2026-10-13").slice(-2);
   const { reportIds } = await insertDenseHistory(userId, history);
-  await seedStudies(reportIds);
-  await db.insert(reportLinks).values({
-    earlierReportId: reportIds[0]!,
-    laterReportId: reportIds[1]!,
-    kind: "repeat",
-    state: "confirmed",
-    createdBy: "user",
+  const earlier = reportIds[0]!;
+  const later = reportIds[1]!;
+  await seedRepeats([earlier], later);
+
+  expect(await checkQueries(`/reports/${earlier}`, 15)).toMatchObject({
+    id: earlier,
+    studies: [{ kind: "ecg", measurements: [{ key: "heart_rate", value: 72 }] }],
+    links: [{ role: "earlier", kind: "repeat", state: "confirmed", other: { id: later } }],
+    findings: [],
+    settled: [
+      {
+        kind: "study_alert",
+        title: "Review ST elevation",
+        state: "settled",
+        earlier: { reportId: earlier, date: "2026-10-06", text: "ST elevation." },
+        later: { reportId: later, date: "2026-10-13", text: "No ST elevation." },
+      },
+    ],
   });
-  await checkQueries(`/reports/${reportIds[0]}`, 15);
 }, 30_000);
 
 test("GET /dashboard shares visits across alerts and findings in 19 queries", async () => {
   const history = denseHistoryReports("2026-10-13");
   const { profileId, reportIds } = await insertDenseHistory(userId, history);
-  const rows = await seedStudies(reportIds.slice(-6));
-  const cipher = await cipherFor(userId);
-  await db.insert(findings).values(
-    rows.map(({ id, reportId }) => ({
-      reportId,
-      kind: "study_alert" as const,
-      severity: "watch" as const,
-      title: cipher.encrypt("Review the ECG"),
-      body: cipher.encrypt("Ask about the ECG."),
-      citedKeys: [],
-      citedStudyIds: [id],
-      rank: 0,
-    })),
-  );
-  await checkQueries(`/dashboard?profileId=${profileId}`, 19);
+  const panel = reportIds.at(-6)!;
+  const newest = reportIds.at(-1)!;
+  await seedRepeats(reportIds.slice(-7, -2), reportIds.at(-2)!);
+  const [study] = await seedStudies([newest], ["Atrial flutter."]);
+  await seedAlert(study!, "Review atrial flutter");
+
+  const body = await checkQueries(`/dashboard?profileId=${profileId}`, 19);
+  const open = { reportId: newest, title: "Review atrial flutter" };
+  expect(body).toMatchObject({
+    latest: { id: panel },
+    newSince: [
+      { id: newest, date: "2026-10-13" },
+      { id: reportIds.at(-2), date: "2026-10-06" },
+      { id: reportIds.at(-3), date: "2026-09-29" },
+    ],
+    newestFinding: open,
+    attention: expect.arrayContaining([expect.objectContaining({ kind: "alert", ...open })]),
+  });
+  expect(body).toMatchObject({
+    attention: expect.not.arrayContaining([
+      expect.objectContaining({ kind: "alert", title: "Review ST elevation" }),
+    ]),
+  });
 }, 60_000);
 
 test("report and assistant reads run without pipelining", async () => {
@@ -400,8 +447,11 @@ test("report and assistant reads run without pipelining", async () => {
   expect(report.studies[0]?.measurements[0]?.key).toBe("heart_rate");
   await measure("getReportDetail x3", () => Promise.all([detail(), detail(), detail()]));
 
-  const sequence = await measure("loadSequence", () => loadSequence(reportId));
-  expect(sequence!.later.length).toBeGreaterThan(1);
+  const sequences = await measure("loadSequences", () => loadSequences(profileId, [reportId]));
+  const sequence = sequences.get(reportId)!;
+  expect(sequence.later.map(({ reportId, linked }) => [reportId, linked])).toEqual(
+    reportIds.slice(panel + 1).map((id) => [id, false]),
+  );
   const earlier = await measure("findEarlierVisits", () =>
     findEarlierVisits(profileId, newest, history.at(-1)!.collectedAt),
   );
@@ -429,14 +479,26 @@ test("report and assistant reads run without pipelining", async () => {
   await measure("askQuestion (before Claude)", ask);
   expect(beforeClaude).toBeDefined();
 
-  const current = sequence!.current;
+  const current = sequence.current;
   const dated = { id: reportId, date: current.date, createdAt: history[panel]!.createdAt };
   await measure("proposeLinks", () => proposeLinks(userId, profileId, dated, current));
   expect((await listLinkedPairs(profileId)).length).toBeGreaterThan(1);
   const batch = await loadSequences(profileId, [reportId, newest]);
-  for (const id of [reportId, newest]) {
-    expect(batch.get(id)).toEqual(await loadSequence(id));
-  }
+  expect(batch.get(reportId)).toMatchObject({
+    current: { date: "2026-09-15", labName: "Moon Labs" },
+    later: reportIds.slice(panel + 1).map((id, index) => ({
+      reportId: id,
+      date: history[panel + 1 + index]!.collectedAt,
+      linked: true,
+      studies: [{ kind: "ecg", measurements: [{ key: "heart_rate", value: 72 }] }],
+    })),
+    typicalGap: 7,
+  });
+  expect(batch.get(newest)).toMatchObject({
+    current: { date: "2026-10-13", labName: "Lakeview Lab" },
+    later: [],
+    typicalGap: 7,
+  });
 
   proxy.start();
   await Promise.all([ask(), detail(), detail(), detail()]);

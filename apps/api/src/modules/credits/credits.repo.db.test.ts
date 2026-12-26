@@ -9,7 +9,6 @@ import { findCreditUsage, insertGrant } from "./credits.repo.js";
 import {
   assertCanAddReport,
   chargeReport,
-  getCreditBalance,
   getCreditSummary,
   getQuestionsLeft,
   getQuestionState,
@@ -71,8 +70,7 @@ test("credit summaries match separate reads across billing events", async () => 
     await db.delete(creditsLedger).where(eq(creditsLedger.userId, userId));
     await db.delete(profiles).where(eq(profiles.ownerUserId, userId));
   });
-  const compare = async () => {
-    const credits = await getCreditBalance(userId);
+  const compare = async (credits: number) => {
     const state = await getQuestionState(userId);
     expect(await getCreditSummary(userId, true)).toEqual({ credits, ...state });
     expect(await getCreditSummary(userId, false)).toEqual({
@@ -81,7 +79,7 @@ test("credit summaries match separate reads across billing events", async () => 
       nextStep: null,
     });
   };
-  await compare();
+  await compare(0);
   await db.insert(assistantQuestions).values({ userId, charged: false });
   await db.insert(creditsLedger).values({
     userId,
@@ -89,17 +87,17 @@ test("credit summaries match separate reads across billing events", async () => 
     delta: 1,
     createdAt: new Date("2020-01-01T00:00:00Z"),
   });
-  await compare();
+  await compare(1);
   const draft = await newReport(userId, "draft");
-  await compare();
+  await compare(1);
   await db
     .update(reports)
     .set({ createdAt: sql`now() - interval '2 hours'` })
     .where(eq(reports.id, draft));
-  await compare();
+  await compare(1);
   const reportId = await newReport(userId);
   await chargeReport(reportId);
-  await compare();
+  await compare(0);
   await db
     .update(creditsLedger)
     .set({ createdAt: new Date("2025-01-31T23:59:59Z") })
@@ -109,18 +107,18 @@ test("credit summaries match separate reads across billing events", async () => 
     .update(assistantQuestions)
     .set({ createdAt: new Date("2025-02-01T00:00:00Z") })
     .where(eq(assistantQuestions.userId, userId));
-  await compare();
+  await compare(0);
   await chargedQuestions(userId, 1);
-  await compare();
+  await compare(0);
   await insertGrant(userId, 1, "spare credit");
   await db.update(reports).set({ status: "paused" }).where(eq(reports.id, reportId));
-  await compare();
+  await compare(1);
   await refundReport(reportId);
-  await compare();
+  await compare(2);
   await takeQuestionPack(userId);
-  await compare();
+  await compare(1);
   await db.insert(creditsLedger).values({ userId, reason: "refund", delta: -1 });
-  await compare();
+  await compare(0);
 });
 
 test("a grant and a spend update the balance and the ledger rows", async () => {
@@ -131,7 +129,7 @@ test("a grant and a spend update the balance and the ledger rows", async () => {
   await chargeReport(reportId);
   await chargeReport(reportId);
 
-  expect(await getCreditBalance(userId)).toBe(1);
+  expect((await getCreditSummary(userId, false)).credits).toBe(1);
   expect(await ledgerOf(userId)).toEqual([
     { delta: -1, reason: "upload", reportId },
     { delta: 2, reason: "grant", reportId: null },
@@ -147,7 +145,7 @@ test("a spend past zero is refused and writes no ledger row", async () => {
 
   await expect(chargeReport(second)).rejects.toMatchObject({ status: 402 });
 
-  expect(await getCreditBalance(userId)).toBe(0);
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
   expect((await ledgerOf(userId)).map((row) => row.reportId)).not.toContain(second);
 });
 
@@ -159,7 +157,7 @@ test("two parallel spends of the last credit debit it once", async () => {
   const results = await Promise.allSettled(reportIds.map((id) => chargeReport(id)));
 
   expect(results.map((result) => result.status).toSorted()).toEqual(["fulfilled", "rejected"]);
-  expect(await getCreditBalance(userId)).toBe(0);
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
 });
 
 test("two parallel question packs with a balance of 1 debit one credit", async () => {
@@ -171,7 +169,7 @@ test("two parallel question packs with a balance of 1 debit one credit", async (
     reason: { status: 402 },
   });
   expect(await packRows(userId)).toEqual([{ delta: -1, note: "20 questions" }]);
-  expect(await getCreditBalance(userId)).toBe(0);
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
   expect(await getQuestionsLeft(userId)).toBe(20);
 });
 
@@ -181,7 +179,7 @@ test("a queued report keeps its credit when the user takes a question pack", asy
   await newReport(userId, "queued");
   await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
   expect(await packRows(userId)).toEqual([]);
-  expect(await getCreditBalance(userId)).toBe(1);
+  expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
 
 test("a user can spend the last credit on a question pack after a charged report pauses", async () => {
@@ -219,7 +217,7 @@ async function failedReport() {
   });
   await chargeReport(reportId, "job");
   await failReport(reportId, new Error("Read failed"));
-  expect(await getCreditBalance(userId)).toBe(6);
+  expect((await getCreditSummary(userId, false)).credits).toBe(6);
   return { userId, reportId };
 }
 
@@ -231,7 +229,7 @@ test("a refunded failure still uses one daily place before retry", async () => {
 test("a requeued report reserves one credit and uses one daily place", async () => {
   const { userId, reportId } = await failedReport();
   await retryReport(userId, reportId);
-  expect(await getCreditBalance(userId)).toBe(6);
+  expect((await getCreditSummary(userId, false)).credits).toBe(6);
   await expectDailyPlaces(userId, 1, 1);
 });
 
@@ -249,7 +247,7 @@ test("charging a retried report again uses one credit and one daily place", asyn
   const { userId, reportId } = await failedReport();
   await retryReport(userId, reportId);
   await chargeReport(reportId, "job");
-  expect(await getCreditBalance(userId)).toBe(5);
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
   await expectDailyPlaces(userId, 1, 0);
 });
 
@@ -259,7 +257,7 @@ test("two failures and retries of one report use one daily place", async () => {
   await chargeReport(reportId, "job");
   await failReport(reportId, new Error("Read failed again"));
   await retryReport(userId, reportId);
-  expect(await getCreditBalance(userId)).toBe(6);
+  expect((await getCreditSummary(userId, false)).credits).toBe(6);
   await expectDailyPlaces(userId, 1, 1);
 });
 
@@ -320,7 +318,7 @@ test("a report paused before the charge reserves the last credit", async () => {
   await pauseReport(reportId);
 
   await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
-  expect(await getCreditBalance(userId)).toBe(1);
+  expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
 
 test("a report paused after a refund reserves the last credit", async () => {
@@ -332,7 +330,7 @@ test("a report paused after a refund reserves the last credit", async () => {
   await pauseReport(reportId);
 
   await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
-  expect(await getCreditBalance(userId)).toBe(1);
+  expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
 
 test("a report charged again after a refund leaves the last credit free when paused", async () => {

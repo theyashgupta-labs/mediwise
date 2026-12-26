@@ -45,11 +45,6 @@ export async function findCreditSummary(userId: string) {
   return row!;
 }
 
-export async function findBalance(userId: string) {
-  const [row] = await db.select({ balance }).from(creditsLedger).where(ledgerOf(userId));
-  return row?.balance ?? 0;
-}
-
 export function findCreditUsage(userId: string) {
   return db.transaction((tx) => readCreditUsage(userId, tx), {
     isolationLevel: "repeatable read",

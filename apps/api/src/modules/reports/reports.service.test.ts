@@ -77,7 +77,7 @@ vi.mock("../links/links.repo.js", () => ({
 vi.mock("./reports.repo.js", () => ({
   findDetailById: async (_owner: string, id: string) => ({
     report: await edge.findReportById(),
-    date: id === "translated" ? undefined : "2025-01-01",
+    date: "2025-01-01",
     insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
   }),
   findReportById: edge.findReportById,
@@ -144,7 +144,7 @@ test("report detail hedges the stored link and doctor question with a visit sequ
   });
 });
 
-test("detail without a visit uses the hedged English keys for Hindi lookup", async () => {
+test("translated detail uses the hedged English keys for Hindi lookup", async () => {
   edge.findReportById.mockResolvedValueOnce({ status: "done" });
   edge.listReportFiles.mockResolvedValueOnce([]);
   expect(await getReportDetail("owner", "translated", "hi")).toMatchObject({

@@ -17,7 +17,7 @@ import { forgetUserKey } from "../db/user-keys.js";
 import * as storage from "../lib/storage.js";
 import type { AuthEnv } from "../middleware/auth.js";
 import { giveConsents } from "../modules/consents/index.js";
-import { findBalance } from "../modules/credits/credits.repo.js";
+import { findCreditSummary } from "../modules/credits/credits.repo.js";
 import { assertCanRetryReport } from "../modules/credits/index.js";
 import { reportUsage } from "../modules/extraction/index.js";
 import { reportsRoutes } from "../modules/reports/index.js";
@@ -156,7 +156,7 @@ test("retry eleven returns 429 without a job or another read after ten refunds",
     await account.runQueuedReads();
   }
   expect(createMessage).toHaveBeenCalledTimes(10);
-  expect(await findBalance(account.userId)).toBe(1);
+  expect((await findCreditSummary(account.userId)).balance).toBe(1);
   const uploads = await db
     .select({ id: creditsLedger.id })
     .from(creditsLedger)

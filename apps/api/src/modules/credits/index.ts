@@ -3,7 +3,6 @@ export {
   assertCanRetryReport,
   assertQuestionLeft,
   chargeReport,
-  getCreditBalance,
   getCreditSummary,
   getQuestionsLeft,
   grantCredits,
