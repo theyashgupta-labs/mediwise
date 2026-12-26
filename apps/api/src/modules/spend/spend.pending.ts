@@ -37,7 +37,7 @@ export function pendingRequest() {
       .update(JSON.stringify([step, ...inputs]))
       .digest("hex");
     const entries = step === "report" ? reports : step === "studies" ? studies : results;
-    const limit = step === "report" ? 4 : step === "studies" ? 20 : 100;
+    const limit = step === "report" ? 4 : 100;
     let entry = entries.get(key);
     return {
       get value() {
