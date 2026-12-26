@@ -51,7 +51,10 @@ const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
 const lostCalls = new Map<string, number[]>();
 
-type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
+type StoredQuestion = Omit<
+  Awaited<ReturnType<typeof repo.listQuestions>>[number],
+  "question" | "answer"
+> & { question: string; answer: AssistantAnswer };
 
 function matchingQuestion(
   existing: Awaited<ReturnType<typeof repo.findQuestion>>,
