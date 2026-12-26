@@ -283,16 +283,6 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
             continue;
           }
-          const index = kept[0]!;
-          const first = pages[index]!;
-          if (index > 0 && fresh[index] === "lab_panel" && "text" in first) {
-            const stored = await download(file.storagePath);
-            try {
-              first.header = await renderPdfHeader(stored);
-            } finally {
-              releaseFileBytes(stored);
-            }
-          }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);
         }
@@ -303,6 +293,15 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           return pageClass && pageIndex !== undefined ? [{ page, pageClass, pageIndex }] : [];
         });
         const labPages = sorted.filter(({ pageClass }) => pageClass === "lab_panel");
+        const first = labPages[0];
+        if (lab.length === 0 && first && "text" in first.page && !first.page.header) {
+          const stored = item.raw ?? (await download(file.storagePath));
+          try {
+            first.page.header = await renderPdfHeader(stored, sorted.indexOf(first));
+          } finally {
+            releaseFileBytes(stored);
+          }
+        }
         lab.push(...labPages.map(({ page }) => page));
         labFiles.push(...labPages.map(() => file.id));
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));

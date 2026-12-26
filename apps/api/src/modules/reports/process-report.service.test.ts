@@ -248,7 +248,13 @@ vi.mock("./reports.repo.js", () => ({
     if (files.missing) return false;
     const error = files.saveErrors.get(id);
     if (error) throw error;
-    if (!row.skipReason) return true;
+    if (!row.skipReason) {
+      Object.assign(
+        files.rows.find((file) => file.id === id)!,
+        row,
+      );
+      return true;
+    }
     files.skipped.set(id, row.skipReason);
     files.events.push(row.skipReason);
     files.queued.add(files.rows.find((file) => file.id === id)!.storagePath);
@@ -777,17 +783,27 @@ test("an upload that stores the PDF but loses the response removes only the new 
   expect(files.saved).toEqual([]);
 });
 
-test("both reads send only the lab letterhead when the identity page comes first", async () => {
+test.each([
+  { before: "an identity page", indexes: [0, 1], separate: false },
+  { before: "a cover page", indexes: [2, 1], separate: false },
+  { before: "an identity page and a cover page", indexes: [0, 2, 1], separate: false },
+  { before: "a separate file and a cover page", indexes: [2, 1], separate: true },
+])("both reads send only the lab letterhead after $before", async ({ indexes, separate }) => {
   const url = new URL("../../../fixtures/golden/sample-2024.pdf", import.meta.url);
   const sample = await readFile(url);
-  const raw = await keepPdfPages(sample, [0, 1]);
-  const pages = ["identity_document", "lab_panel"];
+  const raw = await keepPdfPages(sample, indexes);
+  const pages = indexes.map((index) => ["identity_document", "lab_panel", "other"][index]!);
+  if (separate) {
+    files.rows.push({ id: "cover", storagePath: "cover", mime: "application/pdf" });
+    files.raw.set("cover", await keepPdfPages(sample, [0]));
+  }
   files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
   files.raw.set("path-0", raw);
   files.upload.mockImplementation(async (path: string, data: Buffer) => {
     files.raw.set(path, data);
   });
   const reads: ToolBlock[][] = [];
+  const classifications = separate ? [["other"], pages] : [pages];
   edge.create.mockImplementation(async ({ tools, messages }: ToolRequest) => {
     const { name } = tools[0];
     if (name === "record_extraction") {
@@ -796,18 +812,26 @@ test("both reads send only the lab letterhead when the identity page comes first
     }
     expect(name).toBe("classify_pages");
     return {
-      content: [{ type: "tool_use", name, input: { pages } }],
+      content: [{ type: "tool_use", name, input: { pages: classifications.shift() } }],
       usage: { input_tokens: 10, output_tokens: 1 },
     };
   });
 
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
-  const { storagePath, pageClasses } = files.rows[0]!;
-  expect(storagePath).not.toBe("path-0");
+  if (!separate && !pages.includes("identity_document")) expect(files.downloads).toBe(1);
+  const { storagePath, pageClasses } = files.rows.at(-1)!;
+  if (pages.includes("identity_document")) expect(storagePath).not.toBe("path-0");
   expect(pageClasses).toEqual(pages);
   const stored = files.raw.get(storagePath)!;
-  const header = (await renderPdfHeader(stored)).toString("base64");
-  expect(header).not.toBe((await renderPdfHeader(raw)).toString("base64"));
+  const labIndex = pages.includes("other") ? 1 : 0;
+  const header = (await renderPdfHeader(stored, labIndex)).toString("base64");
+  if (pages.includes("identity_document")) {
+    expect(header).not.toBe((await renderPdfHeader(raw)).toString("base64"));
+  }
+  if (labIndex) expect(header).not.toBe((await renderPdfHeader(stored)).toString("base64"));
+  if (separate) {
+    expect(header).not.toBe((await renderPdfHeader(files.raw.get("cover")!)).toString("base64"));
+  }
   files.read.mockClear();
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
 
