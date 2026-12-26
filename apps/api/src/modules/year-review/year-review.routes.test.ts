@@ -342,6 +342,16 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test("the intro save checks only the report IDs in the review window", async () => {
+    const save = vi.spyOn(store.repo, "saveIntro");
+    try {
+      await writeIntro();
+      expect(save).toHaveBeenCalledWith(profileId, expect.anything(), "alice", ["r1", "r2", "r3"]);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   test("five failed saves keep the paid intros and pause further calls", async ({
     onTestFinished,
   }) => {

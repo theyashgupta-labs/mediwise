@@ -29,7 +29,9 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  clearDeletedReportText,
   closeReportJobs,
+  deletedReportColumns,
   expiredDraft,
   expiredOriginal,
   findCreditUsage,
@@ -911,10 +913,8 @@ async function deleteOwnedReports(
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
     const match = and(where, ownedBy(ownerUserId));
-    const deleted = await tx
-      .delete(reports)
-      .where(match)
-      .returning({ id: reports.id, status: reports.status });
+    const deleted = await tx.delete(reports).where(match).returning(deletedReportColumns);
+    await clearDeletedReportText(tx, deleted);
     const unfinished = deleted.filter(({ status }) => isUnfinished(status)).map(({ id }) => id);
     const completed = deleted.filter(({ status }) => !isUnfinished(status)).map(({ id }) => id);
     await closeReportJobs(tx, completed);

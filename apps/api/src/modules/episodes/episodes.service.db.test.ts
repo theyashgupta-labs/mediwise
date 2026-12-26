@@ -11,6 +11,7 @@ import { insertEpisode } from "./episodes.repo.js";
 import { createEpisodeSchema, reportEpisodeSchema } from "./episodes.schemas.js";
 import {
   createEpisode,
+  deleteEpisode,
   getEpisode,
   listEpisodes,
   setReportEpisode,
@@ -178,3 +179,40 @@ test("The user's spend over the last day includes both rejected episode drafts."
   const after = await userCostCentsLastDay(userId);
   expect(after - before).toBeCloseTo(cost, 6);
 });
+
+test.each(["detach", "transfer", "create", "delete"])(
+  "only the episode left and its profile lose text on %s",
+  async (change) => {
+    const userId = randomUUID();
+    const history = denseHistoryReports("2026-10-13").slice(0, 3);
+    const { profileId, reportIds } = await insertDenseHistory(userId, history);
+    const [first, second, third] = reportIds;
+    const make = (id: string) => createEpisode(userId, profileId, { name: "May", reportIds: [id] });
+    const source = await make(first!);
+    const other = await make(second!);
+    const kept = await make(third!);
+    const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+    await db.update(episodes).set({ summary: text }).where(eq(episodes.profileId, profileId));
+    await db.update(profiles).set({ yearReviewIntro: text }).where(eq(profiles.id, profileId));
+    const intro = async () =>
+      (await db.select().from(profiles).where(eq(profiles.id, profileId)))[0]!.yearReviewIntro;
+    const summary = async (id: string) =>
+      (await db.select().from(episodes).where(eq(episodes.id, id)))[0]?.summary;
+
+    await setReportEpisode(userId, first!, source.id);
+    expect(await intro()).toBe(text);
+    expect(await summary(source.id)).toBe(text);
+
+    if (change === "create") {
+      await createEpisode(userId, profileId, { name: "Both", reportIds: [first!, second!] });
+    } else if (change === "delete") {
+      await deleteEpisode(userId, source.id);
+    } else {
+      await setReportEpisode(userId, first!, change === "transfer" ? other.id : null);
+    }
+    expect(await intro()).toBeNull();
+    expect(await summary(source.id)).toBe(change === "delete" ? undefined : null);
+    expect(await summary(other.id)).toBe(change === "create" ? null : text);
+    expect(await summary(kept.id)).toBe(text);
+  },
+);
