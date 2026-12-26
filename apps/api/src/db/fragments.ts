@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, not, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, not, type SQL, sql } from "drizzle-orm";
 import { lockActiveAccount, type Tx } from "./deleted-accounts.js";
 import {
   assistantQuestions,
@@ -8,6 +8,7 @@ import {
   reportFiles,
   reportMarkers,
   reports,
+  storageDeletions,
 } from "./schema.js";
 import type { Cipher } from "./user-keys.js";
 
@@ -72,6 +73,23 @@ export const isSelfOf = (ownerUserId: string) =>
 
 export const balance = sql<number>`coalesce(sum(${creditsLedger.delta}), 0)::int`;
 
+export const storageDeadline = sql`now() + interval '130 minutes'`;
+
+export function untrimmedOriginal(executor: Pick<Tx, "select">, due?: SQL) {
+  return and(
+    isNull(reportFiles.skipReason),
+    isNull(reportFiles.pageClasses),
+    inArray(
+      reportFiles.storagePath,
+      executor.select({ path: storageDeletions.storagePath }).from(storageDeletions).where(due),
+    ),
+  );
+}
+
+export function expiredOriginal(executor: Pick<Tx, "select">) {
+  return untrimmedOriginal(executor, lte(storageDeletions.verifyAfter, storageDeadline));
+}
+
 export async function prepareReportStatus(
   key: Promise<Cipher>,
   id: string,
@@ -79,22 +97,23 @@ export async function prepareReportStatus(
   message: string | null,
 ) {
   const encrypt = await key.then(
-    (cipher) => () => cipher.encrypt(message),
+    (cipher) => (text: string | null) => cipher.encrypt(text),
     (cause: unknown) => () => {
       throw cause;
     },
   );
   let failure: { cause: unknown } | undefined;
   return {
-    async write(tx: Tx) {
+    async write(tx: Tx, text = message) {
       try {
-        const error = encrypt();
+        const error = encrypt(text);
         await tx.transaction(async (savepoint) => {
           await savepoint.update(reports).set({ status, error }).where(eq(reports.id, id));
         });
       } catch (cause) {
         failure = { cause };
       }
+      return !failure;
     },
     rethrowAfterCommit() {
       if (!failure) return;

@@ -3,12 +3,26 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import { AppError } from "./errors.js";
-import { problemText } from "./problem-copy.js";
+import { pdfTrimFailureMessage, problemText } from "./problem-copy.js";
 
 test("AppError rejects messages without a translation at compile time", () => {
   // @ts-expect-error the sentence has no translation
   const error = new AppError(404, "Not in the catalog");
   expect(problemText(error.message, "hi")).toBe(error.message);
+});
+
+test("the Hindi trim failure explains the deletion and asks for another upload", () => {
+  const message =
+    "We could not remove the ID page, so we deleted your file. Upload the report again.";
+  expect(problemText(message, "hi")).toBe(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  );
+});
+
+test("the Hindi PDF trim error asks for the report without the ID page", () => {
+  expect(problemText(pdfTrimFailureMessage, "hi")).toBe(
+    "हम इस PDF से पहचान पत्र वाला पेज नहीं हटा सके। उस पेज के बिना रिपोर्ट अपलोड करें।",
+  );
 });
 
 test("the expired upload message tells Hindi readers to upload the report again", () => {
