@@ -253,6 +253,17 @@ describe("buildContext", () => {
     );
   });
 
+  test("a reopened alert excludes the stored settlement from the fact and its numbers", () => {
+    const data = snapshot();
+    data.links = [];
+    data.findings = [{ ...data.findings[0]!, body: "Settled by the report of 24 Mar 2025." }];
+
+    const { text, refs } = buildContext(data);
+    expect(text).not.toContain("Settled by");
+    expect(refs.get("F1")?.fact).toContain("Ask your doctor about this line of the report.");
+    expect(refs.get("F1")?.numbers).toEqual([]);
+  });
+
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
     const { text, refs, settled } = buildContext(snapshot());
     expect(text).not.toContain("The ultrasound shows a mass");

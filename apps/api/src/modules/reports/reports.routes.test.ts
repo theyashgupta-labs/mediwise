@@ -678,7 +678,7 @@ test("an alert that a linked later ultrasound settles leaves the findings, the q
     kind: "study_alert",
     severity: "risk",
     title: `Your ultrasound report says: "${line}"`,
-    body: "Your ultrasound report prints this line.",
+    body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
     citedKeys: [],
     citedStudyIds: ["study-a"],
   };
