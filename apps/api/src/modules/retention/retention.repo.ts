@@ -13,6 +13,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
+import { clearDeletedReportText, deletedReportColumns } from "../../db/fragments.js";
 import { db } from "../../db/client.js";
 import {
   assistantQuestions,
@@ -97,8 +98,10 @@ async function deleteReportsByOwner(predicate: SQL) {
         .where(eq(profiles.ownerUserId, owner));
       const deleted = await tx
         .delete(reports)
-        .where(and(inArray(reports.profileId, owned), predicate));
-      return deleted.count;
+        .where(and(inArray(reports.profileId, owned), predicate))
+        .returning(deletedReportColumns);
+      await clearDeletedReportText(tx, deleted);
+      return deleted.length;
     });
   }
   return count;

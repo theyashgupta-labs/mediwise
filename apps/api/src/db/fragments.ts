@@ -3,6 +3,7 @@ import { lockActiveAccount, type Tx } from "./deleted-accounts.js";
 import {
   assistantQuestions,
   creditsLedger,
+  episodes,
   jobs,
   profiles,
   reportFiles,
@@ -10,6 +11,28 @@ import {
   reports,
 } from "./schema.js";
 import type { Cipher } from "./user-keys.js";
+
+export const deletedReportColumns = {
+  id: reports.id,
+  status: reports.status,
+  episodeId: reports.episodeId,
+  profileId: reports.profileId,
+  affectsText: sql<boolean>`${reports.status} <> 'draft'`,
+};
+
+export async function clearDeletedReportText(
+  tx: Tx,
+  deleted: { episodeId: string | null; profileId: string; affectsText: boolean }[],
+) {
+  const read = deleted.filter(({ affectsText }) => affectsText);
+  if (!read.length) return;
+  const profileIds = read.map(({ profileId }) => profileId);
+  const episodeIds = read.flatMap(({ episodeId }) => episodeId ?? []);
+  await tx.update(profiles).set({ yearReviewIntro: null }).where(inArray(profiles.id, profileIds));
+  if (episodeIds.length) {
+    await tx.update(episodes).set({ summary: null }).where(inArray(episodes.id, episodeIds));
+  }
+}
 
 export const reportColumns = {
   id: reports.id,

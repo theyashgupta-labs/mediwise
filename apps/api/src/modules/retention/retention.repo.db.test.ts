@@ -159,6 +159,8 @@ test("all owners lose expired drafts and empty failures while markers or studies
       })),
     )
     .returning();
+  const ownerIds = owners.map(({ id }) => id);
+  await db.update(profiles).set({ yearReviewIntro: "intro" }).where(inArray(profiles.id, ownerIds));
   const old = {
     profileId: owners[0]!.id,
     sourceKind: "pdf" as const,
@@ -190,6 +192,9 @@ test("all owners lose expired drafts and empty failures while markers or studies
     .values({ reportId, reportFileId: file!.id, kind: "other", pageIndex: 0 });
   await deleteOldDrafts(daysAgo(1 / 24));
   await deleteEmptyFailures(daysAgo(30));
+  const saved = await db.select().from(profiles).where(inArray(profiles.id, ownerIds));
+  expect(saved.find(({ id }) => id === old.profileId)?.yearReviewIntro).toBeNull();
+  expect(saved.find(({ id }) => id === owners[1]!.id)?.yearReviewIntro).toBe("intro");
   const ids = rows.map((r) => r.id);
   const kept = await db.select({ id: reports.id }).from(reports).where(inArray(reports.id, ids));
   expect(kept.map((r) => r.id).sort()).toEqual(ids.slice(3).sort());
