@@ -1,4 +1,3 @@
-import { wrongReportType } from "@mediwise/shared";
 import { plural } from "../plural";
 import { formatCount } from "../locales";
 
@@ -46,7 +45,7 @@ export const reports = {
       tooMany: (max: number) => `Upload up to ${max} files`,
       tooLarge: (name: string, max: number) => `${name} is larger than ${max} MB`,
       tooLargeTogether: (max: number) => `These files are larger than ${max} MB together`,
-      wrongType: wrongReportType,
+      wrongType: "Upload a PDF or photos in JPEG, PNG or WebP",
       longName: "Rename the file to 255 characters or fewer",
       failed: "The upload failed. Try again.",
       notUploaded: (name: string) => `${name} did not upload`,
