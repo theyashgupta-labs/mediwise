@@ -3,6 +3,11 @@ import { wrongReportType } from "@mediwise/shared";
 
 const review = (text: string) => text;
 
+export const trimFailureMessage =
+  "We could not remove the ID page, so we deleted your file. Upload the report again.";
+export const pdfTrimFailureMessage =
+  "We could not remove the ID page from this PDF. Upload the report without that page.";
+
 const hindi = {
   "Not Found": review("नहीं मिला"),
   Unauthorized: review("साइन इन ज़रूरी है।"),
@@ -40,6 +45,9 @@ const hindi = {
     "MediWise अभी रिपोर्ट नहीं पढ़ सकता। बाद में फिर कोशिश करें।",
   ),
   [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
+  [trimFailureMessage]: review(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  ),
   "Some files did not finish uploading": review("कुछ फ़ाइलें पूरी तरह अपलोड नहीं हुईं।"),
   "This upload is too old. Upload the report again.": review(
     "यह अपलोड बहुत पुराना है। रिपोर्ट फिर से अपलोड करें।",
@@ -50,7 +58,7 @@ const hindi = {
   "We could not open the photos. Upload JPEG or PNG photos.": review(
     "हम फ़ोटो नहीं खोल सके। JPEG या PNG फ़ोटो अपलोड करें।",
   ),
-  "We could not remove the ID page from this PDF. Upload the report without that page.": review(
+  [pdfTrimFailureMessage]: review(
     "हम इस PDF से पहचान पत्र वाला पेज नहीं हटा सके। उस पेज के बिना रिपोर्ट अपलोड करें।",
   ),
   "This file is already in your reports.": review("यह फ़ाइल पहले से आपकी रिपोर्ट में है।"),

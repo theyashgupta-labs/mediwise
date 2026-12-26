@@ -3,6 +3,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 type Sweep = (before: Date) => Promise<number>;
 
 const repo = vi.hoisted(() => ({
+  listExpiredReports: vi.fn(async () => [{ id: "queued", owner: "owner", status: "queued" }]),
+  dropExpiredOriginals: vi.fn(async () => {
+    pending.add("untrimmed");
+  }),
   deleteOldDrafts: vi.fn<Sweep>(async () => {
     pending.add("draft");
     return 1;
@@ -19,12 +23,18 @@ const repo = vi.hoisted(() => ({
 
 vi.mock("./retention.repo.js", () => repo);
 
+const reports = vi.hoisted(() => ({
+  updateReportStatus: vi.fn<(id: string) => Promise<string>>(async () => "dropped"),
+}));
+vi.mock("../reports/reports.repo.js", () => reports);
+
 const { sweepIfDue } = await import("./retention.service.js");
 
 const minute = 60 * 1000;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  reports.updateReportStatus.mockClear();
   for (const fn of Object.values(repo)) fn.mockClear();
 });
 
@@ -86,6 +96,7 @@ test("the hourly sweep expires hour-old drafts and empty thirty-day failures the
   await sweepIfDue();
   expect(cutoff(repo.deleteOldDrafts)).toBe("2028-08-31T23:00:00.000Z");
   expect(cutoff(repo.deleteEmptyFailures)).toBe("2028-08-02T00:00:00.000Z");
+  expect(repo.dropExpiredOriginals).toHaveBeenCalledTimes(1);
   expect(pending.size).toBe(0);
 });
 
@@ -96,5 +107,19 @@ test("a failed sweep drains pending files and propagates the original error", as
   repo.deleteFinishedJobs.mockRejectedValueOnce(error);
 
   await expect(sweepIfDue()).rejects.toBe(error);
+  expect(pending.size).toBe(0);
+});
+
+test("a failed paused report does not stop the sweep from handling other reports", async () => {
+  vi.setSystemTime(new Date("2028-11-01T00:00:00Z"));
+  repo.listExpiredReports.mockResolvedValueOnce([
+    { id: "first", owner: "owner", status: "paused" },
+    { id: "second", owner: "owner", status: "paused" },
+    { id: "third", owner: "owner", status: "processing" },
+  ]);
+  reports.updateReportStatus.mockRejectedValueOnce(new Error("Write failed"));
+  await sweepIfDue();
+  expect(reports.updateReportStatus.mock.calls.map(([id]) => id)).toEqual(["first", "second"]);
+  expect(repo.dropExpiredOriginals).toHaveBeenCalledWith("owner", "third");
   expect(pending.size).toBe(0);
 });

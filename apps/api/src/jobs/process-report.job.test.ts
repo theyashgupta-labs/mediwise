@@ -4,6 +4,7 @@ import type { ExtractedReport } from "@mediwise/shared";
 import { createHash, createHmac } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, expect, test, vi } from "vitest";
+import { trimFailureMessage } from "../common/problem-copy.js";
 import { env } from "../config/env.js";
 import { pdfPageTexts } from "../lib/poppler.js";
 import { reportUsage } from "../modules/extraction/index.js";
@@ -129,7 +130,8 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   listUserJobsLastDay: async () => [],
 }));
 vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string, { reserve = false } = {}) => {
+  queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
+    if (untrimmed) return;
     if (reserve) return;
     edge.queued.push(path);
   },
@@ -376,6 +378,16 @@ beforeEach(() => {
   edge.near.length = 0;
   edge.links.length = 0;
   addFile(0, labPdf);
+});
+
+test("parking a refunded job again keeps the report failed with its original error", async () => {
+  edge.status = "failed";
+  edge.statuses.push([reportId, "failed", trimFailureMessage]);
+
+  await pauseProcessReport({ reportId }, { id: "job-1", attempts: 2 });
+
+  expect(edge.statuses.at(-1)).toEqual([reportId, "failed", trimFailureMessage]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
 test("pausing an existing report keeps its credit held", async () => {
@@ -1016,13 +1028,16 @@ test("a file already in another report of the profile fails with the duplicate m
   expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
-test("a mixed PDF rewrite whose row vanished is queued, removed and skipped", async () => {
+test("a vanished original fails the read and the worker removes the replacement PDF", async () => {
   edge.files.length = 0;
   const { storagePath } = addFile(0, textPdf([labPage, idPage]));
   edge.deleteDuringUpload = true;
   edge.create.mockResolvedValueOnce(classified("lab_panel", "identity_document"));
 
-  await expect(read()).rejects.toMatchObject({ status: 422 });
+  await expect(read()).rejects.toMatchObject({
+    status: 422,
+    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+  });
 
   const [path] = edge.uploads[0]!;
   expect(path).not.toBe(storagePath);
