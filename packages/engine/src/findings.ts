@@ -450,11 +450,15 @@ export function restoreMissingRisks(
       kind === "change" || kind === "risk" ? citedKeys : [],
     ),
   );
-  const cited = new Set(rebuilt.findings.flatMap(({ citedKeys }) => citedKeys));
+  const cited = new Set(
+    rebuilt.findings.flatMap(({ kind, settlement, citedKeys }) =>
+      kind === "link" && settlement?.state !== "settled" ? [] : citedKeys,
+    ),
+  );
   for (const key of cited) missing.delete(key);
   if (dropped?.questions.length) {
     for (const key of dropped.keys) {
-      if (cited.has(key) || previous.some((finding) => finding.citedKeys.includes(key))) continue;
+      if (cited.has(key)) continue;
       const name = catalog.get(key)?.entry.name;
       if (name && dropped.questions.some((q) => q.startsWith(changeQuestionStart(name)))) {
         missing.add(key);

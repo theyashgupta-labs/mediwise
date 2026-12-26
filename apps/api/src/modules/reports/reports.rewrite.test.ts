@@ -356,6 +356,50 @@ test.each([
   },
 );
 
+test.each(["none", "change", "link"])(
+  "a scan link preserves the ALT risk question after deletion (stored finding: %s)",
+  async (saved) => {
+    const alt = {
+      markerKey: "alt",
+      unit: "U/L",
+      valueText: null,
+      calibratedLow: null,
+      calibratedHigh: 33,
+    };
+    const previous: Visit = { ...a, markers: [{ ...alt, value: 23, status: "optimal" }] };
+    const current: Visit = {
+      ...b,
+      markers: [{ ...alt, value: 80, status: "risk" }],
+      studies: [
+        {
+          id: "scan",
+          kind: "ultrasound",
+          bodyRegion: null,
+          impression: "Grade I fatty liver.",
+          measurements: [],
+        },
+      ],
+    };
+    visits.set("A", previous);
+    visits.set("B", current);
+    const { findings, doctorQuestions } = buildFindings(current, [previous], []);
+    expect(findings.find((row) => row.kind === "link")?.citedKeys).toContain("alt");
+    expect(doctorQuestions.join(" ")).toContain("My ALT (SGPT) went from 23 U/L");
+    stored[0] = {
+      id: "B",
+      findings: findings
+        .filter((row) => row.kind === saved)
+        .map((row) => ({ ...row, body: saved === "link" ? "Review scan." : "It rose from 23." })),
+      doctorQuestions,
+    };
+    await deleteReport("owner", "A");
+    expect(stored[0]!.doctorQuestions.join(" ")).not.toMatch(/23|2024|went from/);
+    expect(stored[0]!.doctorQuestions).toContain(
+      "My ALT (SGPT) is 80 U/L. Should we retest or investigate?",
+    );
+  },
+);
+
 test("a change past the finding cap still leaves its current risk and question", async () => {
   const studies = Array.from({ length: 12 }, (_, index) => ({
     id: String(index),
