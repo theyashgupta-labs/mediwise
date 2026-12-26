@@ -250,11 +250,6 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             releaseFileBytes(item.raw!);
             item.raw = undefined;
             try {
-              const firstIndex = kept[0]!;
-              const first = pages[firstIndex]!;
-              if (firstIndex > 0 && "text" in first) {
-                first.header = await renderPdfHeader(trimmed);
-              }
               await assertJobClaim("write");
               await upload(file.storagePath, trimmed, file.mime);
               rewritten = true;
@@ -271,6 +266,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
               await drainStorageDeletions();
             }
             continue;
+          }
+          const index = kept[0]!;
+          const first = pages[index]!;
+          if (rewritten && index > 0 && fresh[index] === "lab_panel" && "text" in first) {
+            const stored = await download(file.storagePath);
+            try {
+              first.header = await renderPdfHeader(stored);
+            } finally {
+              releaseFileBytes(stored);
+            }
           }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);

@@ -11,12 +11,13 @@ import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
-import { pdfPageTexts, renderPdfHeader, runPdfTool } from "../../lib/poppler.js";
+import * as poppler from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { processReport, readReport } from "./process-report.service.js";
+import * as repo from "./reports.repo.js";
 import { deleteReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
@@ -538,12 +539,12 @@ async function largePdfs(count: number) {
   const retainedPages = new Map<string, string>();
   await writeFile(filler, randomBytes(11 * 1024 * 1024));
   for (const [path, pdf] of files.raw) {
-    const pages = await pdfPageTexts(pdf);
+    const pages = await poppler.pdfPageTexts(pdf);
     expect(pages).toEqual([expect.any(String), null]);
     retainedPages.set(path, pages![0]!);
     const output = join(dir, `${path}.pdf`);
     await writeFile(input, pdf);
-    await runPdfTool("pdfattach", [input, filler, output]);
+    await poppler.runPdfTool("pdfattach", [input, filler, output]);
     const large = await readFile(output);
     expect(large.length).toBeGreaterThan(10 * 1024 * 1024);
     files.raw.set(path, large);
@@ -569,7 +570,7 @@ test("each large PDF is trimmed and uploaded before the next download", async ()
     const [path, data, mime] = files.upload.mock.calls[index]!;
     expect(path).toBe(storagePath);
     expect(mime).toBe("application/pdf");
-    expect(await pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
+    expect(await poppler.pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
   }
 }, 30_000);
 
@@ -583,7 +584,7 @@ function trackTrimmedUploads(retainedPages: Map<string, string>, uploadError?: E
     expect(uploaded.map(([path]) => path)).toEqual(indexes.map((index) => `path-${index}`));
     expect(files.saved).toEqual(indexes.map((index) => `file-${index}`));
     for (const [path, data] of uploaded) {
-      expect(await pdfPageTexts(data)).toEqual([retainedPages.get(path)]);
+      expect(await poppler.pdfPageTexts(data)).toEqual([retainedPages.get(path)]);
     }
   };
 }
@@ -681,8 +682,8 @@ test("both reads send only the lab letterhead when the identity page comes first
 
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
   const stored = files.raw.get("path-0")!;
-  const header = (await renderPdfHeader(stored)).toString("base64");
-  expect(header).not.toBe((await renderPdfHeader(raw)).toString("base64"));
+  const header = (await poppler.renderPdfHeader(stored)).toString("base64");
+  expect(header).not.toBe((await poppler.renderPdfHeader(raw)).toString("base64"));
   files.rows[0]!.pageClasses = pages;
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
 
@@ -694,6 +695,35 @@ test("both reads send only the lab letterhead when the identity page comes first
     expect(text).toContain("Kidney");
     expect(text).not.toMatch(/Arjun Mehta|SD24030917/);
   }
+});
+
+test("a failed letterhead render leaves the trimmed PDF and page classes saved", async () => {
+  const url = new URL("../../../fixtures/golden/sample-2024.pdf", import.meta.url);
+  const raw = await keepPdfPages(await readFile(url), [0, 1]);
+  const pages = ["identity_document", "lab_panel"];
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", raw);
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  const update = vi.spyOn(repo, "updateReportFile");
+  onTestFinished(() => update.mockRestore());
+  const error = new Error("Letterhead render failed");
+  const render = poppler.renderPdfHeader;
+  const header = vi.spyOn(poppler, "renderPdfHeader");
+  onTestFinished(() => header.mockRestore());
+  header.mockImplementationOnce(render).mockRejectedValueOnce(error);
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(error);
+
+  const stored = await poppler.pdfPageTexts(files.raw.get("path-0")!);
+  expect(stored).toEqual([expect.stringContaining("Kidney")]);
+  expect(stored![0]).not.toMatch(/Arjun Mehta|SD24030917/);
+  expect(update).toHaveBeenCalledWith("file-0", expect.objectContaining({ pageClasses: pages }));
 });
 
 test("removing a page downloads the PDF only once", async () => {
