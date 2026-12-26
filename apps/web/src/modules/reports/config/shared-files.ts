@@ -1,5 +1,6 @@
 import { getT } from "@/common/hooks/use-locale";
 
+const maxShareAgeMs = 10 * 60 * 1000;
 const shareCache = "mediwise-share";
 const shareKey = "/share-target/files";
 
@@ -8,19 +9,35 @@ export function validateUploadSearch(search: Record<string, unknown>): { shared?
   return search.shared === 1 || search.shared === "1" ? { shared: 1 } : {};
 }
 
+async function freshShare(response: Response) {
+  const form = await response.formData().catch(() => null);
+  const age = Date.now() - Number(form?.get("sharedAt"));
+  return age >= 0 && age <= maxShareAgeMs ? form : null;
+}
+
+export async function clearSharedFiles() {
+  if ("caches" in globalThis) await caches.delete(shareCache);
+}
+
+export async function clearExpiredShare() {
+  if (!("caches" in globalThis)) return;
+  const response = await caches.match(shareKey, { cacheName: shareCache });
+  if (response && !(await freshShare(response))) await clearSharedFiles();
+}
+
 /**
- * Reads the files that `sw.js` kept from a share, then deletes them from Cache Storage.
+ * Removes the cached share and returns only files shared in the last ten minutes.
  *
  * @remarks
- * The cache name and key must match `public/sw.js`. After this call the files live only in page memory.
+ * A share with no valid `sharedAt` counts as expired. Both share writers must use the same cache name, key and field.
  */
 export async function takeSharedFiles(): Promise<File[]> {
-  if (!("caches" in window)) return [];
+  if (!("caches" in globalThis)) return [];
   const response = await caches.match(shareKey, { cacheName: shareCache });
-  await caches.delete(shareCache);
+  await clearSharedFiles();
   if (!response) return [];
-  const form = await response.formData();
-  return form.getAll("files").filter((file) => file instanceof File);
+  const form = await freshShare(response);
+  return form?.getAll("files").filter((file) => file instanceof File) ?? [];
 }
 
 /** Tells the user how many shared files we added and what to do next. */

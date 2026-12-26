@@ -147,7 +147,10 @@ const store = vi.hoisted(() => {
             .filter((r) => r.episodeId === id)
             .map((r) => r.date)
             .sort()[0];
-        if (leftEpisode(left?.id) && left) left.startedOn = oldest(left.id) ?? left.startedOn;
+        if (leftEpisode(left?.id) && left) {
+          left.summary = null;
+          left.startedOn = oldest(left.id) ?? left.startedOn;
+        }
         const target = episodes.find((row) => row.id === episode?.id);
         if (target && episode && episode.date < target.startedOn) target.startedOn = episode.date;
       },
@@ -373,7 +376,7 @@ async function queueBehindIntro(id: string) {
 }
 
 describe("episode page", () => {
-  test("cycling report membership stops at 20 paid summaries and keeps the last cache", async () => {
+  test("cycling report membership stops at 20 paid summaries", async () => {
     const id = await createWorkup();
     const open = () => call("GET", `/episodes/${id}`);
     const change = (episodeId: string | null) =>
@@ -395,7 +398,12 @@ describe("episode page", () => {
     ]);
     expect(store.episodes[0]!.summary).toBe(saved);
     await change(null);
-    expect((await open()).body.summary).toEqual(paid);
+    expect((await open()).body.summary).toEqual([
+      "This episode has 4 reports over 28 days.",
+      "1 marker has more than one value.",
+      "1 of them is improving.",
+    ]);
+    expect(store.episodes[0]!.summary).toBeNull();
     expect(store.create).toHaveBeenCalledTimes(20);
     expect(store.jobs).toHaveLength(20);
   });
@@ -488,9 +496,10 @@ describe("episode page", () => {
     ]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("Episode summary rejected twice", [
-      { message: "It suggests a test.", index: 0 },
-      { rule: "semicolon", message: "It has a semicolon.", index: 0 },
+      "test_advice",
+      "semicolon",
     ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/tsh|ldl_cholesterol/i);
   });
 
   test("the page shows the timeline, the repeated markers with a direction, and the summary", async () => {

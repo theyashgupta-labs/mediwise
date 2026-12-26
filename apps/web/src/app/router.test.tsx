@@ -1,9 +1,14 @@
+/** @vitest-environment jsdom */
+import { cleanup, renderHook } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { router } from "./router";
 import { routeTree } from "@/routeTree.gen";
 
 const token = "a".repeat(43);
@@ -38,6 +43,7 @@ async function renderSharePage(seed: (client: QueryClient) => void) {
   seed(queryClient);
   const router = createRouter({
     routeTree,
+    isServer: true,
     history: createMemoryHistory({ initialEntries: [`/share/${token}`] }),
   });
   await router.load();
@@ -68,4 +74,114 @@ test("the shared page renders the export without a session", async () => {
   expect(html).not.toContain("<nav");
   expect(html).toContain('data-testid="export-download-pdf"');
   expect(html).toContain("Download PDF");
+});
+
+const auth = vi.hoisted(() => {
+  type Session = { user: { id: string; user_metadata: { locale: string } } } | null;
+  let session: Session = null;
+  const listeners = new Set<(event: string, session: Session) => void>();
+  return {
+    getSession: async () => ({ data: { session } }),
+    onAuthStateChange(listener: (event: string, session: Session) => void) {
+      listeners.add(listener);
+      return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } };
+    },
+    reset() {
+      session = null;
+    },
+    enter(id: string | null, event = id ? "SIGNED_IN" : "SIGNED_OUT") {
+      session = id ? { user: { id, user_metadata: { locale: "en" } } } : null;
+      for (const listener of listeners) listener(event, session);
+    },
+  };
+});
+
+vi.mock("@/lib/supabase", () => ({ supabase: { auth } }));
+
+afterEach(() => {
+  cleanup();
+  auth.reset();
+  vi.unstubAllGlobals();
+  queryClient.clear();
+});
+
+async function signOut() {
+  queryClient.setQueryData(["owner"], "A");
+  expect(queryClient.getQueryData(["owner"])).toBe("A");
+  auth.enter(null);
+  await vi.waitFor(() => expect(queryClient.getQueryData(["owner"])).toBeUndefined(), {
+    timeout: 4000,
+  });
+  expect(router.state.location.pathname).toBe("/login");
+  expect((await auth.getSession()).data.session).toBeNull();
+}
+
+function shareStorage() {
+  const forms = new Map<string, FormData>();
+  vi.stubGlobal("caches", {
+    match: async (key: string, options: { cacheName: string }) => {
+      const form = forms.get(options.cacheName);
+      if (key === "/share-target/files" && form) return { formData: async () => form };
+    },
+    delete: async (name: string) => forms.delete(name),
+  });
+  return {
+    share(name: string, sharedAt?: number) {
+      const form = new FormData();
+      if (sharedAt !== undefined) form.set("sharedAt", String(sharedAt));
+      form.append("files", new File(["Sample panel"], name, { type: "application/pdf" }));
+      forms.set("mediwise-share", form);
+    },
+    names: () => [...forms.keys()],
+  };
+}
+
+test("sign-out removes the pending report from the share cache", async () => {
+  const storage = shareStorage();
+  auth.enter("A");
+  storage.share("A-private-panel.pdf", Date.now());
+  expect(storage.names()).toEqual(["mediwise-share"]);
+  await signOut();
+  expect(storage.names(), "A-private-panel.pdf remains in Cache Storage").toEqual([]);
+}, 10000);
+
+test("the next account cannot take an unstamped report shared while signed out", async () => {
+  const storage = shareStorage();
+  auth.enter("A");
+  await signOut();
+  storage.share("signed-out-panel.pdf");
+  expect(storage.names()).toEqual(["mediwise-share"]);
+  auth.enter("B");
+  expect((await auth.getSession()).data.session?.user.id).toBe("B");
+  await vi.waitFor(() => expect(storage.names()).toEqual([]));
+}, 10000);
+
+test("sign-out removes the previous account's report title from breadcrumbs", async () => {
+  const path = "/reports/owner-a";
+  const title = "A private thyroid panel";
+  auth.enter("A");
+  const page = renderHook(() => useCrumbLabel(path, title));
+  page.unmount();
+  const before = renderHook(useCrumbLabels);
+  expect(before.result.current.get(path)).toBe(title);
+  before.unmount();
+  await signOut();
+  const after = renderHook(useCrumbLabels);
+  expect(after.result.current.get(path)).toBeUndefined();
+}, 10000);
+
+test("a fresh share survives the initial session and sign-in", async () => {
+  const storage = shareStorage();
+  storage.share("fresh.pdf", Date.now());
+  auth.enter(null, "INITIAL_SESSION");
+  auth.enter("B");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(storage.names()).toEqual(["mediwise-share"]);
+});
+
+test.each(["INITIAL_SESSION", "SIGNED_IN"])("%s removes an expired share", async (event) => {
+  const storage = shareStorage();
+  storage.share("expired.pdf", Date.now() - 600_001);
+  auth.enter(event === "SIGNED_IN" ? "B" : null, event);
+  await vi.waitFor(() => expect(storage.names()).toEqual([]));
 });

@@ -1,8 +1,11 @@
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
+import { Hono } from "hono";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
+import { handleError } from "../../common/problem.js";
+import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { dailyCapCopy, questionsPerDay, unavailableCopy } from "./assistant.copy.js";
 import type { insertQuestion, StoredSnapshot } from "./assistant.repo.js";
@@ -14,7 +17,7 @@ const ids = vi.hoisted(() => ({
   finding: "f1000000-0000-4000-8000-000000000001",
   scanLink: "f1000000-0000-4000-8000-000000000002",
   followUp: "f2000000-0000-4000-8000-000000000001",
-  episode: "ep000000-0000-4000-8000-000000000001",
+  episode: "e2000000-0000-4000-8000-000000000001",
 }));
 
 const store = vi.hoisted(() => {
@@ -57,6 +60,9 @@ const store = vi.hoisted(() => {
     facts: [] as Record<string, unknown>[],
     reviews: [] as { questionId: string; verdict: string }[],
     findVisits: vi.fn(),
+    findOwnedEpisode: vi.fn(),
+    listEpisodeReports: vi.fn(),
+    saveSummary: vi.fn(),
     isOverBudget: vi.fn(),
     recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
@@ -80,7 +86,21 @@ const store = vi.hoisted(() => {
 });
 
 vi.mock("./assistant.repo.js", () => store.repo);
-vi.mock("../findings/findings.repo.js", () => ({ findVisits: store.findVisits }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findVisits: store.findVisits,
+  findVisit: async () => ({ visit: repeat.earlier }),
+}));
+vi.mock("../episodes/episodes.repo.js", () => ({
+  findOwnedEpisode: store.findOwnedEpisode,
+  listEpisodeReports: store.listEpisodeReports,
+  saveSummary: store.saveSummary,
+}));
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+  countDraftsLastDay: async () => 0,
+  insertLostUsage: async () => {},
+}));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },
@@ -541,4 +561,115 @@ test("two paid calls store one answer and block new paid calls at the daily limi
   expect(await count()).toBe(29);
   expect(charges).toEqual([true]);
   expect(store.recordUsage).toHaveBeenCalledTimes(1);
+});
+
+function episodeQuestion() {
+  const data = storedSnapshot();
+  const report = data.reports[0]!;
+  const reports = new Map([[report.id, report]]);
+  const episode = {
+    id: ids.episode,
+    startedOn: "2026-06-01",
+    endedOn: null,
+    hasSummary: true,
+    summary: ["HbA1c was 9.1"],
+  };
+  const deleted = { ...report, id: "deleted", date: "2026-06-02", episodeId: episode.id };
+  store.repo.findSnapshot.mockImplementationOnce(async () => ({
+    ...data,
+    reports: [...reports.values()],
+    findings: [],
+    episodes: [episode],
+    markers: [...reports.keys()].map((reportId) => ({
+      reportId,
+      markerKey: "hba1c",
+      rawName: "HbA1c",
+      unit: "%",
+      value: reportId === deleted.id ? 9.1 : 5.9,
+      valueText: null,
+      labRangeLow: 4,
+      labRangeHigh: 5.6,
+      calibratedLow: 4,
+      calibratedHigh: 5.6,
+      status: "watch" as const,
+    })),
+  }));
+  store.findOwnedEpisode.mockResolvedValue({
+    id: episode.id,
+    summary: { hash: "old", sentences: episode.summary },
+  });
+  store.listEpisodeReports.mockImplementation(async () =>
+    [...reports.values()].filter((row) => row.episodeId === episode.id),
+  );
+  store.repo.insertQuestion.mockResolvedValueOnce(question("q1", "owner", []));
+  store.create.mockRejectedValue(new Error("offline"));
+  return { reports, deleted, episode, edge: store, question: "What was my HbA1c?" };
+}
+
+test("the model context excludes an episode summary from a deleted report", async () => {
+  const { reports, deleted, episode, edge, question } = episodeQuestion();
+  reports.set(deleted.id, deleted);
+  expect(reports.get(deleted.id)?.episodeId).toBe(episode.id);
+  expect(reports.delete(deleted.id)).toBe(true);
+  await askQuestion("owner", "profile", { question });
+  const context: string = edge.create.mock.calls[0]![0].messages[0]!.content[0]!.text;
+  expect(context).toContain("5.9");
+  expect(context).toContain("Reports, oldest first (1 in total)");
+  expect(context).toContain("Reports: none.");
+  expect(context.split("\n").filter((line) => line.includes("9.1"))).toEqual([]);
+});
+
+test("a stale summary stays out of the model context even when the episode has reports", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  await askQuestion("owner", "profile", { question });
+  expect(store.create.mock.calls[0]![0].messages[0]!.content[0]!.text).not.toContain("9.1");
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.saveSummary).not.toHaveBeenCalled();
+});
+
+test("an episode citation cannot support a number from a stale summary", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  const input = { kind: "answer", sentences: [{ text: "The value was 9.1.", cites: ["E1"] }] };
+  store.create.mockResolvedValue({
+    content: [{ type: "tool_use", name: "answer_question", input }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 20 },
+  });
+
+  await askQuestion("owner", "profile", { question });
+  expect(store.repo.insertQuestion.mock.calls[0]![0]).toMatchObject({
+    refusalKind: "fallback",
+    rules: expect.arrayContaining(["number_not_in_fact"]),
+  });
+});
+
+test("the model context includes a current episode summary without regenerating it", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  const { episodesRoutes } = await import("../episodes/index.js");
+  const app = new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", "owner");
+      await next();
+    })
+    .route("/episodes", episodesRoutes)
+    .onError(handleError);
+  const text = "This episode covers one visit.";
+  const input = { sentences: [{ text, citedKeys: [] }] };
+  store.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "write_summary", input }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 20 },
+  });
+  expect((await app.request(`/episodes/${episode.id}`)).status).toBe(200);
+  const summary = store.saveSummary.mock.calls[0]![1];
+  store.findOwnedEpisode.mockResolvedValue({ id: episode.id, summary });
+  vi.clearAllMocks();
+
+  await askQuestion("owner", "profile", { question });
+  expect(store.create.mock.calls[0]![0].messages[0]!.content[0]!.text).toContain(text);
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.saveSummary).not.toHaveBeenCalled();
 });
