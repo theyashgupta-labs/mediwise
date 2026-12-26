@@ -4,6 +4,7 @@ export {
   isAtDailyCostLimit,
   isOverBudget,
   parkJob,
+  recordClaudeFailure,
   recordUsage,
   resumeParkedJobs,
   runPaidCall,
