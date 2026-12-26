@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { openReport, reportFileNames } from "../../db/fragments.js";
+import { canRetryReport, openReport, reportFileNames } from "../../db/fragments.js";
 import { findings, profiles, reportMarkers, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 
@@ -16,6 +16,7 @@ export async function listRecentReports(ownerUserId: string, profileId: string, 
     .select({
       id: reports.id,
       status: reports.status,
+      canRetry: canRetryReport(db),
       error: reports.error,
       labName: reports.labName,
       title: reports.title,

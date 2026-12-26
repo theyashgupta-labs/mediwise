@@ -300,6 +300,7 @@ describe("returning Home within 30 seconds", () => {
     initialStatus: "failed" | "processing",
     destination: "list" | "detail",
     retry?: Promise<void>,
+    canRetry = true,
   ) {
     queryClient.setDefaultOptions({
       ...defaults,
@@ -310,6 +311,7 @@ describe("returning Home within 30 seconds", () => {
       id: reportId,
       profileId: selfProfile.id,
       status: initialStatus,
+      canRetry,
       title: "Sample panel",
       date: "2026-08-04",
       fileNames: [],
@@ -350,6 +352,12 @@ describe("returning Home within 30 seconds", () => {
     expect(dashboardCount(requests)).toBe(1);
     return { report, requests };
   }
+
+  test("Home keeps the failure message without a retry button for a dropped original", async () => {
+    await renderHome("failed", "detail", undefined, false);
+    await screen.findByText(failure);
+    expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
+  });
 
   test("retrying a failed report on Home reloads the dashboard exactly once", async () => {
     const { requests } = await renderHome("failed", "detail");
@@ -601,6 +609,7 @@ const overview = {
     {
       id: reportId,
       status: "done",
+      canRetry: true,
       error: null,
       labName: "Made-up Labs B",
       title: "Blood panel",

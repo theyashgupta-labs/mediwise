@@ -499,6 +499,7 @@ function buildReportDetail(
     id: report.id,
     profileId: report.profileId,
     status: report.status,
+    canRetry: report.canRetry,
     error: report.error,
     createdAt: report.createdAt,
     header: {

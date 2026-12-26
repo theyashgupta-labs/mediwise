@@ -127,7 +127,7 @@ export function ReportContainer() {
           message={report.data.error ?? t.report.readError}
           retrying={retry.isPending}
           retryError={retry.error?.message}
-          onRetry={() => retry.mutate(reportId)}
+          onRetry={report.data.canRetry ? () => retry.mutate(reportId) : undefined}
         />
       )}
       {status === "done" && (

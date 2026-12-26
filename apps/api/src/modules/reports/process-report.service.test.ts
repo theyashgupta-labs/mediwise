@@ -172,7 +172,7 @@ const files = vi.hoisted(() => ({
     storagePath: string;
     mime: string;
     sha256?: string;
-    pageClasses?: string[];
+    pageClasses?: string[] | null;
   }[],
   raw: new Map<string, Buffer>(),
   downloaded: new Map<string, Buffer>(),
@@ -182,6 +182,7 @@ const files = vi.hoisted(() => ({
   saveError: new TypeError("Save failed"),
   known: false,
   reserved: new Set<string>(),
+  originals: new Set<string>(),
   markOriginal: vi.fn(),
   updateStatus: vi.fn<typeof updateReportStatus>(),
   queued: new Set<string>(),
@@ -294,9 +295,11 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  hasQueuedDeletion: async (path: string) => files.originals.has(path),
   queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
     if (untrimmed) {
       await files.markOriginal(path);
+      files.originals.add(path);
       return;
     }
     if (reserve) return files.reserved.add(path);
@@ -335,6 +338,7 @@ beforeEach(() => {
   files.known = false;
   files.events.length = 0;
   files.reserved.clear();
+  files.originals.clear();
   files.markOriginal.mockReset();
   files.updateStatus.mockReset().mockResolvedValue("updated");
   files.queued.clear();
@@ -869,8 +873,6 @@ test.each([
   await distinctPdfs(1);
   stubPdfClassification();
   const original = files.rows[0]!;
-  const marked = new Set<string>();
-  files.markOriginal.mockImplementation((path: string) => marked.add(path));
   files.remove.mockImplementation(async (paths: string[]) => {
     for (const path of paths) files.raw.delete(path);
   });
@@ -884,11 +886,11 @@ test.each([
   }
   const error = await processReport("r", reportUsage()).catch((caught: unknown) => caught);
   expect(error).toBe(failure);
-  expect(marked.has(original.storagePath)).toBe(true);
+  expect(files.originals.has(original.storagePath)).toBe(true);
   const stored = { status: "processing", error: "" };
   files.updateStatus.mockImplementationOnce(async (...args) => {
     const trimFailure = args[8];
-    if (!trimFailure || !marked.has(original.storagePath)) return "updated" as const;
+    if (!trimFailure || !files.originals.has(original.storagePath)) return "updated" as const;
     stored.status = args[1];
     stored.error = trimFailure.message;
     Object.assign(original, { skipReason: "identity", pageClasses: null });
@@ -899,6 +901,49 @@ test.each([
   expect(stored).toEqual({ status: "failed", error: expected });
   expect(files.raw.has(original.storagePath)).toBe(false);
   await expect(retryReport("owner", "r")).rejects.toMatchObject({ status: 409 });
+});
+
+test("a failed identity-only skip protects the original when a retry misses the ID", async () => {
+  await photos([1]);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubClassification(() => "identity_document");
+  files.saveErrors.set(original.id, files.saveError);
+  await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
+
+  files.saveErrors.clear();
+  stubClassification(() => "lab_panel");
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original.pageClasses).toBeNull();
+});
+
+test("a retry that misses an ID page cannot save classes on the queued original", async () => {
+  await distinctPdfs(1);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubPdfClassification();
+  const failure = new Error("Upload interrupted");
+  files.upload.mockRejectedValueOnce(failure);
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+
+  edge.create.mockResolvedValueOnce({
+    content: [
+      {
+        type: "tool_use",
+        name: "classify_pages",
+        input: { pages: ["lab_panel", "raw_image"] },
+      },
+    ],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
 });
 
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
