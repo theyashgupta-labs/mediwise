@@ -5,6 +5,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
   creditsLedger,
+  episodes,
   findings,
   jobs,
   profiles,
@@ -596,4 +597,55 @@ test("the marker count lists a repeat print once and counts calculated rows and 
 
   expect((await findReportById(userId, id))?.markerCount).toBe(4);
   expect((await findTitleFacts(id))?.markerKeys).toHaveLength(6);
+});
+
+test("deleting a stopped re-read clears the profile's year review intro", async () => {
+  const { userId, profileId, id } = await draft();
+  const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+  await db.update(profiles).set({ yearReviewIntro: text }).where(eq(profiles.id, profileId));
+  await db.update(reports).set({ status: "processing", patterns: [] }).where(eq(reports.id, id));
+  const jobId = randomUUID();
+  await db.insert(jobs).values({
+    id: jobId,
+    userId,
+    kind: "process_report",
+    payload: { reportId: id, userId },
+    status: "done",
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, jobId));
+  });
+
+  expect(await deleteReport(userId, id, () => false)).toEqual({ deletedCount: 1 });
+  const [profile] = await db.select().from(profiles).where(eq(profiles.id, profileId));
+  expect(profile!.yearReviewIntro).toBeNull();
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id } = await draft();
+  const other = await draft();
+  const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+  const row = { profileId, name: "May", startedOn: "2025-05-01", summary: text };
+  const [source, kept] = await db.insert(episodes).values([row, row]).returning();
+  await db
+    .update(profiles)
+    .set({ yearReviewIntro: text })
+    .where(inArray(profiles.id, [profileId, other.profileId]));
+  const intro = async (key: string) =>
+    (await db.select().from(profiles).where(eq(profiles.id, key)))[0]!.yearReviewIntro;
+  const summary = async (key: string) =>
+    (await db.select().from(episodes).where(eq(episodes.id, key)))[0]!.summary;
+  const [read] = await db
+    .insert(reports)
+    .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
+    .returning();
+
+  await deleteReport(userId, id, () => false);
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  await deleteReport(userId, read!.id, () => false);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
 });

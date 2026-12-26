@@ -29,7 +29,9 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  clearDeletedReportText,
   closeReportJobs,
+  deletedReportColumns,
   expiredDraft,
   expiredOriginal,
   findCreditUsage,
@@ -931,8 +933,7 @@ async function deleteOwnedReports(
       .delete(reports)
       .where(match)
       .returning({
-        id: reports.id,
-        status: reports.status,
+        ...deletedReportColumns,
         abandoned: sql<boolean | null>`${reports.status} = 'processing' and (
           select ${jobs.status} from ${jobs}
           where ${jobs.userId} = ${ownerUserId}
@@ -942,6 +943,7 @@ async function deleteOwnedReports(
           limit 1
         ) = 'failed'`,
       });
+    await clearDeletedReportText(tx, deleted);
     const unfinished = deleted
       .filter(({ status, abandoned }) => abandoned || isUnfinished(status))
       .map(({ id }) => id);

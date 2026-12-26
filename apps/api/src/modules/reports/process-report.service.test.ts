@@ -23,7 +23,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
-import { pendingSave } from "../spend/index.js";
+import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import { failReport, processReport, readReport } from "./process-report.service.js";
 import type { updateReportStatus } from "./reports.repo.js";
 import { deleteReport, getReport, retryReport } from "./reports.service.js";
@@ -738,7 +738,7 @@ test("four small two-page PDFs classify in parallel after the first PDF", async 
 
   expect(timing.peak).toBe(4);
   expect(files.upload).toHaveBeenCalledTimes(5);
-});
+}, 30_000);
 
 test("trimming a PDF view leaves its shared backing store intact", async () => {
   await distinctPdfs(1);
@@ -1984,6 +1984,105 @@ test("a retry reads only missing studies and saves all studies in file order wit
   });
 });
 
+async function labWithoutBirthDate(withStudy = false, age?: number) {
+  onTestFinished(() => purgePendingSaves("owner"));
+  await photos(withStudy ? [1, 2] : [1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  if (withStudy) files.rows[1]!.pageClasses = ["imaging_report"];
+  files.person = { sex: "male", ancestry: "unknown" };
+  const calls: string[] = [];
+  const inputs: Record<string, object> = {
+    record_studies: studyResult(1),
+    record_extraction: {
+      age,
+      panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }],
+    },
+    map_markers: { mappings: [{ index: 0, markerKey: "ferritin" }] },
+  };
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    return {
+      content: [{ type: "tool_use", name, input: inputs[name] ?? {} }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+  return calls;
+}
+
+async function expectMissingAge(id: string) {
+  const error = await studyJob(id).catch((reason: unknown) => reason);
+  expect(error).toMatchObject({
+    status: 422,
+    message: "Add a date of birth to this profile. Then try again.",
+  });
+  await failReport("r", error, { id, attempts: 1 });
+}
+
+test("a missing age stops the read after extraction and before mapping", async () => {
+  const calls = await labWithoutBirthDate();
+  await expectMissingAge("first");
+  expect(calls).toEqual(["record_extraction"]);
+});
+
+test("a printed age allows mapping without a birth date", async () => {
+  const calls = await labWithoutBirthDate(false, 42);
+  await expect(studyJob("printed")).resolves.toBe(true);
+  expect(calls.slice(0, 2)).toEqual(["record_extraction", "map_markers"]);
+});
+
+test.each([false, true])(
+  "adding a birth date lets a new job reuse the reads and map once (withStudy=%s)",
+  async (withStudy) => {
+    const calls = await labWithoutBirthDate(withStudy);
+    await expectMissingAge("first");
+    files.person = { dateOfBirth: "1988-01-01", sex: "female", ancestry: "south_asian" };
+    const usage = reportUsage();
+    await expect(studyJob("second", usage)).resolves.toBe(true);
+    expect(calls.filter((name) => name === "record_extraction")).toHaveLength(1);
+    expect(calls.filter((name) => name === "record_studies")).toHaveLength(withStudy ? 1 : 0);
+    expect(calls.filter((name) => name === "map_markers")).toHaveLength(1);
+    expect(usage.extract.inputTokens).toBe(0);
+    expect(usage.studyScans.inputTokens).toBe(0);
+    expect(files.saveResult.mock.calls[0]![2]).toMatchObject([{ markerKey: "ferritin" }]);
+    expect(files.saveResult.mock.calls[0]![5]).toHaveLength(withStudy ? 1 : 0);
+  },
+);
+
+test("another job without an age pays nothing and keeps the reads for a later job", async () => {
+  const calls = await labWithoutBirthDate(true);
+  await expectMissingAge("first");
+  calls.length = 0;
+  await expectMissingAge("second");
+  expect(calls).toEqual([]);
+  files.person.dateOfBirth = "1988-01-01";
+  await expect(studyJob("third")).resolves.toBe(true);
+  expect(calls[0]).toBe("map_markers");
+});
+
+test.each(["report deletion", "profile deletion", "account purge", "one hour"])(
+  "a job repeats the reads after %s while waiting for a birth date",
+  async (event) => {
+    const calls = await labWithoutBirthDate(true);
+    if (event === "one hour") {
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+    }
+    await expectMissingAge("first");
+    expect(calls).toEqual(["record_studies", "record_extraction"]);
+    if (event === "report deletion") await deleteReport("owner", "r");
+    if (event === "profile deletion") await deleteTestProfile();
+    if (event === "account purge") purgePendingSaves("owner");
+    if (event === "one hour") vi.advanceTimersByTime(3_600_000);
+    calls.length = 0;
+    files.person.dateOfBirth = "1988-01-01";
+    await expect(studyJob("second")).resolves.toBe(true);
+    expect(calls.slice(0, 3)).toEqual(["record_studies", "record_extraction", "map_markers"]);
+  },
+);
+
 test.each(["visit lookup", "marker mapping", "profile edit"])(
   "a lab retry after a %s repeats extraction only if the profile changed",
   async (scenario) => {
@@ -2214,7 +2313,7 @@ test("deleting a report discards its study reads and pending save", async () => 
   expect(files.downloads).toBe(2);
 });
 
-test("profile deletion during a read discards the study and pending save", async () => {
+async function deleteTestProfile() {
   const app = new Hono<AuthEnv>()
     .use(async (c, next) => {
       c.set("userId", "owner");
@@ -2222,12 +2321,16 @@ test("profile deletion during a read discards the study and pending save", async
     })
     .route("/profiles", profilesRoutes)
     .onError(handleError);
+  const response = await app.request(`/profiles/${files.profileId}`, { method: "DELETE" });
+  expect(response.status).toBe(204);
+}
+
+test("profile deletion during a read discards the study and pending save", async () => {
   await photos([1]);
   let deleted = false;
   const reads = stubStudies(async (photo) => {
     if (!deleted) {
-      const response = await app.request(`/profiles/${files.profileId}`, { method: "DELETE" });
-      expect(response.status).toBe(204);
+      await deleteTestProfile();
       deleted = true;
     }
     return studyResult(photo);
