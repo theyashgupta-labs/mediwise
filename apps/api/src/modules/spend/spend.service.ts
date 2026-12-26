@@ -83,7 +83,11 @@ export async function isAtDailyCostLimit(
   jobId?: string,
   planned: StepUsage[] = [],
 ) {
-  const other = await userCostCentsLastDay(userId, jobId);
+  const read = () => userCostCentsLastDay(userId, jobId);
+  const other = await read().catch(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    return read();
+  });
   const cost = [...Object.values(usage), ...planned].reduce(
     (sum, step) => sum + stepCostCents(step),
     other,

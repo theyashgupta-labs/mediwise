@@ -167,6 +167,7 @@ const files = vi.hoisted(() => ({
   downloads: 0,
   spentCents: 0,
   saveResult: vi.fn(),
+  drains: 0,
   upload: vi.fn(),
   remove: vi.fn(),
 }));
@@ -226,7 +227,11 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
   queueStorageDeletion: async (path: string) => {
     files.queued.add(path);
   },
-  listRemovablePaths: async (after?: string) => (after ? [] : [...files.queued]),
+  listRemovablePaths: async (after?: string) => {
+    if (after) return [];
+    files.drains++;
+    return [...files.queued];
+  },
   finishDeletions: async () => {},
 }));
 
@@ -238,6 +243,7 @@ beforeEach(() => {
   files.downloads = 0;
   files.spentCents = 0;
   files.saveResult.mockReset().mockResolvedValue(true);
+  files.drains = 0;
   files.upload.mockReset();
   files.skipped.clear();
   files.saveErrors.clear();
@@ -383,6 +389,7 @@ test.each(["duplicate", "identity", "page classes"])(
     expect(files.saved).toEqual([]);
     expect(files.queued.size).toBe(0);
     expect(files.remove).not.toHaveBeenCalled();
+    expect(files.drains).toBe(0);
   },
 );
 
@@ -393,37 +400,67 @@ test("a renewal error after classification blocks the file write", async () => {
     classified = true;
     return "identity_document";
   });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let fail!: () => void;
+  const failed = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
   const renew = async () => {
-    if (classified) throw new Error("Renewal unavailable");
+    if (classified) {
+      fail();
+      throw new Error("Renewal unavailable");
+    }
     return true;
   };
 
-  await expect(jobClaim.run(renew, () => processReport("r", reportUsage()))).rejects.toThrow();
+  const read = jobClaim.run(renew, () => processReport("r", reportUsage()));
+  const stopped = expect(read).rejects.toThrow();
+  await failed;
+  await vi.runAllTimersAsync();
+  await stopped;
   expect(classified).toBe(true);
   expect(files.saved).toEqual([]);
   expect(files.queued.size).toBe(0);
   expect(files.remove).not.toHaveBeenCalled();
 });
 
+async function pdfWithIdentityPage() {
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", pdf);
+  edge.create.mockResolvedValue({
+    content: [
+      {
+        type: "tool_use",
+        name: "classify_pages",
+        input: { pages: ["lab_panel", "identity_document"] },
+      },
+    ],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  files.missing = true;
+}
+
+test("removing a page downloads the PDF only once", async () => {
+  await pdfWithIdentityPage();
+  const renew = async () => files.upload.mock.calls.length === 0;
+
+  const read = jobClaim.run(renew, () => processReport("r", reportUsage()));
+
+  await expect(read).rejects.toBeInstanceOf(ClaimLostError);
+  expect(files.upload).toHaveBeenCalledTimes(1);
+  expect(files.downloads).toBe(1);
+});
+
 test.each(["upload", "page classes", "deletion"])(
   "a claim lost before %s stops changes to a trimmed PDF",
   async (step) => {
-    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
-    files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
-    files.raw.set("path-0", pdf);
-    edge.create.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "classify_pages",
-          input: { pages: ["lab_panel", "identity_document"] },
-        },
-      ],
-      usage: { input_tokens: 10, output_tokens: 1 },
-    });
-    files.missing = true;
-    const renew = async () => {
-      if (step === "upload") return files.downloads < 2;
+    await pdfWithIdentityPage();
+    const renew = async (purpose: "paid" | "write") => {
+      if (step === "upload") return purpose !== "write";
       if (step === "page classes") return files.upload.mock.calls.length === 0;
       return files.saved.length === 0;
     };
@@ -435,6 +472,7 @@ test.each(["upload", "page classes", "deletion"])(
     expect(files.saved).toEqual(step === "deletion" ? ["file-0"] : []);
     expect(files.queued.size).toBe(0);
     expect(files.remove).not.toHaveBeenCalled();
+    expect(files.drains).toBe(step === "upload" ? 0 : 1);
   },
 );
 
