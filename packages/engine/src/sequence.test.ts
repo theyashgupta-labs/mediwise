@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import empty from "../fixtures/repeat-study-empty.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
@@ -9,6 +10,13 @@ const earlier = fixture.earlier as Visit;
 const later = fixture.later as LaterVisit;
 const [earlierStudy] = earlier.studies;
 const [laterStudy] = later.studies;
+const emptyStudy = { ...laterStudy!, ...empty.study };
+const emptyVisit = laterWith({
+  reportId: empty.reportId,
+  date: empty.date,
+  markers: [],
+  studies: [emptyStudy],
+});
 const alert = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [earlierStudy!.id] };
 
 function laterWith(changes: Partial<LaterVisit>, impression?: string): LaterVisit {
@@ -128,6 +136,51 @@ describe("a pelvis study printed differently from an earlier abdomen and pelvis 
 });
 
 describe("settleFinding", () => {
+  test("a linked study with null impression and result leaves the alert open", () => {
+    expect(settleFinding(alert, earlier, [emptyVisit])).toBeUndefined();
+  });
+
+  test("a linked study with no impression or result fields leaves the alert open", () => {
+    const { id, kind, bodyRegion, measurements } = emptyStudy;
+    const study = { id, kind, bodyRegion, measurements } as VisitStudy;
+    expect(settleFinding(alert, earlier, [{ ...emptyVisit, studies: [study] }])).toBeUndefined();
+  });
+
+  test.each(["", " \n\t "])("a study with %j in both fields leaves the alert open", (text) => {
+    const studies = [{ ...emptyStudy, impression: text, result: text }];
+    expect(settleFinding(alert, earlier, [{ ...emptyVisit, studies }])).toBeUndefined();
+  });
+
+  test("a linked study with only measurements leaves the alert open", () => {
+    const measurements = [{ key: "uterus_length", value: 7, unit: "cm", status: null }];
+    const studies = [{ ...emptyStudy, measurements }];
+    expect(settleFinding(alert, earlier, [{ ...emptyVisit, studies }])).toBeUndefined();
+  });
+
+  test("an empty third study preserves the confirmation from the second report", () => {
+    const repeat = laterWith({}, "A 4.0 x 3.0 cm mass in the right adnexa persists.");
+    expect(settleFinding(alert, earlier, [repeat, emptyVisit])).toMatchObject({
+      state: "confirmed",
+      reportId: repeat.reportId,
+    });
+  });
+
+  test("an empty third study preserves the settlement from the second report", () => {
+    expect(settleFinding(alert, earlier, [later, emptyVisit])).toMatchObject({
+      state: "settled",
+      reportId: later.reportId,
+    });
+  });
+
+  test("a negative result alone settles the alert", () => {
+    const result = "No adnexal mass is seen.";
+    const studies = [{ ...emptyStudy, result }];
+    expect(settleFinding(alert, earlier, [{ ...emptyVisit, studies }])).toMatchObject({
+      state: "settled",
+      later: result,
+    });
+  });
+
   test("a linked later study with a normal impression settles the alert", () => {
     expect(settleFinding(alert, earlier, [later])).toMatchObject({
       state: "settled",
@@ -192,6 +245,15 @@ describe("settleFinding", () => {
 });
 
 describe("buildFindings with a later report", () => {
+  test("an empty linked study keeps the alert first with its headline and doctor question", () => {
+    const open = buildFindings(earlier, [], []);
+    const { findings, headline, doctorQuestions } = buildFindings(earlier, [], [], [emptyVisit]);
+    expect(findings[0]).toMatchObject({ kind: "study_alert", rank: 0 });
+    expect(findings[0]?.settlement).toBeUndefined();
+    expect(headline).toBe(open.headline);
+    expect(doctorQuestions).toContain(open.findings[0]?.askDoctor);
+  });
+
   test("the settled alert leaves the top findings, the headline and the questions", () => {
     const open = buildFindings(earlier, [], []);
     expect(open.findings[0]).toMatchObject({ kind: "study_alert", rank: 0 });
