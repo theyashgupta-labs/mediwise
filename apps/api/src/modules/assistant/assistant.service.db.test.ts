@@ -303,7 +303,43 @@ test("a retry that reads history before the kept answer is saved finds it after 
   expect(await getQuestionsLeft(owner)).toBe(19);
 });
 
-test("a retry with a new id saves the paid answer under that id after a failed save", async () => {
+test.each([false, true])("a lost save response charges once (id cleared: %s)", async (cleared) => {
+  const { owner, profile } = await newAsker(1);
+  const id = randomUUID();
+  const ask = (questionId: string) =>
+    askQuestion(owner, profile, { questionId, question: "What was my HbA1c?" });
+  edge.create.mockResolvedValue(answer(good));
+  if (cleared) {
+    await ask(id);
+    await clearQuestions(owner, profile);
+  }
+  const left = await getQuestionsLeft(owner);
+  const save = repo.insertQuestion;
+  const insert = vi.spyOn(repo, "insertQuestion").mockRejectedValueOnce(new Error("Save failed"));
+  onTestFinished(() => insert.mockRestore());
+  await expect(ask(id)).rejects.toMatchObject({ status: 500 });
+
+  if (cleared) insert.mockImplementationOnce(save);
+  insert.mockImplementationOnce(async (...args) => {
+    await save(...args);
+    throw new Error("Response lost after commit");
+  });
+  const list = repo.listQuestions;
+  const history = vi.spyOn(repo, "listQuestions").mockImplementationOnce(async (...args) => {
+    const earlier = await list(...args);
+    await expect(ask(id)).rejects.toMatchObject({ status: 500 });
+    expect(await list(...args)).toHaveLength(1);
+    return earlier;
+  });
+  onTestFinished(() => history.mockRestore());
+
+  const retry = await ask(randomUUID());
+  expect(await listQuestions(owner, profile)).toEqual([retry]);
+  expect(await getQuestionsLeft(owner)).toBe(left - 1);
+  expect(edge.create).toHaveBeenCalledTimes(cleared ? 2 : 1);
+});
+
+test("a retry with a new id keeps the paid answer's original id after a failed save", async () => {
   const { owner, profile } = await newAsker(1);
   const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
   edge.create.mockResolvedValue(answer(good));
@@ -314,7 +350,7 @@ test("a retry with a new id saves the paid answer under that id after a failed s
   const questionId = randomUUID();
   const retry = await askQuestion(owner, profile, { ...body, questionId });
   expect(edge.create).toHaveBeenCalledTimes(1);
-  expect(retry.id).toBe(questionId);
+  expect(retry.id).toBe(body.questionId);
   expect(await listQuestions(owner, profile)).toEqual([retry]);
 });
 

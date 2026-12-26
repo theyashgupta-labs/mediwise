@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { hedgeStoredFinding, patterns } from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
@@ -233,6 +233,17 @@ function toAnswer(input: AnswerInput, context: AssistantContext): AssistantAnswe
   };
 }
 
+function nextQuestionId(userId: string, id: string) {
+  const hash = createHash("sha256").update(`${userId}:${id}`).digest("hex");
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    `8${hash.slice(13, 16)}`,
+    `8${hash.slice(17, 20)}`,
+    hash.slice(20, 32),
+  ].join("-");
+}
+
 /** Log only the database code because Drizzle includes private questions and answers in errors. */
 async function store(
   row: Parameters<typeof repo.insertQuestion>[0],
@@ -242,7 +253,7 @@ async function store(
     const saved = await repo.insertQuestion(row, canCharge);
     if (!("conflict" in saved)) return saved;
     const existing = matchingQuestion(saved.conflict, row.profileId, row.question);
-    if (!existing) return store({ ...row, id: randomUUID() }, canCharge);
+    if (!existing) return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge);
     if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     return existing;
   } catch (error) {
@@ -447,7 +458,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     const existing = await lookup(questionId);
     if (existing) return withChip(userId, existing);
   }
-  const id = questionId ?? kept?.id ?? randomUUID();
+  const id = kept?.id ?? questionId ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {
