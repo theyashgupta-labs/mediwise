@@ -88,6 +88,7 @@ export type ProfileInput = z.infer<typeof profileInputSchema>;
 export const profileUpdateSchema = profileFieldsSchema.partial();
 export type ProfileUpdate = z.infer<typeof profileUpdateSchema>;
 
+export const wrongReportType = "Upload a PDF or photos in JPEG, PNG or WebP";
 export const reportMimes = ["application/pdf", "image/jpeg", "image/png", "image/webp"] as const;
 export type ReportMime = (typeof reportMimes)[number];
 export const maxFileBytes = 25 * 1024 * 1024;
@@ -174,7 +175,7 @@ export type ReportStatus = (typeof reportStatuses)[number];
 
 const reportFileSchema = z.object({
   name: z.string().min(1).max(255),
-  mime: z.enum(reportMimes, "Upload a PDF or photos in JPEG, PNG or WebP"),
+  mime: z.enum(reportMimes, wrongReportType),
   size: z.number().int().positive(),
 });
 

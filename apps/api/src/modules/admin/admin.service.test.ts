@@ -74,8 +74,12 @@ const requeueFailedReport = vi.hoisted(() =>
 );
 vi.mock("../reports/reports.repo.js", () => ({
   findReportById: async () => ({ status: "failed" }),
+  listReportFiles: async () => [{ storagePath: "r1/0.jpg", mime: "image/jpeg" }],
   requeueFailedReport,
 }));
+
+const readFileHeader = vi.hoisted(() => vi.fn(async () => Buffer.from([0xff, 0xd8, 0xff])));
+vi.mock("../../lib/storage.js", () => ({ readFileHeader }));
 
 const listJobsThisMonth = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("../spend/spend.repo.js", () => ({
@@ -214,4 +218,11 @@ test("an operator can retry a failed report at the owner's daily limit", async (
 
 test("a retry of a report that does not exist is a 404", async () => {
   await expect(retryFailedReport("missing")).rejects.toMatchObject({ status: 404 });
+});
+
+test("an operator cannot retry a HEIC renamed to JPEG", async () => {
+  requeueFailedReport.mockClear();
+  readFileHeader.mockResolvedValueOnce(Buffer.from("000000246674797068656963", "hex"));
+  await expect(retryFailedReport("r1")).rejects.toMatchObject({ status: 422 });
+  expect(requeueFailedReport).not.toHaveBeenCalled();
 });

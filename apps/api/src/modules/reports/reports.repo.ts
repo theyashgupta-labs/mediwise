@@ -1,4 +1,4 @@
-import type { Narrative, ReportStatus } from "@mediwise/shared";
+import type { Narrative, PageClass, ReportStatus } from "@mediwise/shared";
 import {
   and,
   asc,
@@ -50,6 +50,7 @@ import {
   reportFiles,
   reportMarkers,
   reports,
+  storageDeletions,
   studies,
   studyMeasurements,
 } from "../../db/schema.js";
@@ -138,6 +139,7 @@ export async function listReportFiles(reportId: string, verifiedOwnerId?: string
     .select({
       id: reportFiles.id,
       storagePath: reportFiles.storagePath,
+      mime: reportFiles.mime,
       size: reportFiles.size,
       name: reportFiles.name,
       pageClasses: reportFiles.pageClasses,
@@ -383,6 +385,34 @@ export async function updateReportFile(
 ) {
   const updated = await db.update(reportFiles).set(file).where(eq(reportFiles.id, id));
   return updated.count > 0;
+}
+
+export async function swapReportFile(
+  ownerUserId: string,
+  id: string,
+  oldPath: string,
+  file: { storagePath: string; sha256: string; pageClasses: PageClass[] },
+  queueStorageDeletion: (path: string, options: { tx: Tx }) => Promise<void>,
+) {
+  return db.transaction(async (tx) => {
+    await lockUserCredits(tx, ownerUserId);
+    if (await isAccountDeleted(ownerUserId, tx)) return false;
+    const [updated] = await tx
+      .update(reportFiles)
+      .set(file)
+      .where(
+        and(
+          eq(reportFiles.id, id),
+          eq(reportFiles.storagePath, oldPath),
+          isNull(reportFiles.skipReason),
+        ),
+      )
+      .returning({ id: reportFiles.id });
+    if (!updated) return false;
+    await queueStorageDeletion(oldPath, { tx });
+    await tx.delete(storageDeletions).where(eq(storageDeletions.storagePath, file.storagePath));
+    return true;
+  });
 }
 
 export async function findReportStatus(id: string) {
