@@ -21,7 +21,8 @@ async function sharePhoto(type: string) {
     delete: async () => true,
   });
   await renderApp("/reports/upload?shared=1");
-  const switcher = await screen.findByTestId("profile-switcher-inline");
+  const main = await screen.findByRole("main");
+  const switcher = await within(main).findByTestId("profile-switcher-inline");
   await within(switcher).findByText(selfProfile.name);
 }
 
