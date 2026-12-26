@@ -1,6 +1,6 @@
 import { buildFindings, openFindingFallback, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
-import { createShare, getSharedExport } from "../shares/shares.service.js";
+import { createShare, getSharedExport } from "../shares/index.js";
 import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
 import { deleteReport, getReport, getReportDetail } from "./reports.service.js";
 
