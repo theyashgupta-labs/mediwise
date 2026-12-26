@@ -330,6 +330,56 @@ describe("reopened findings", () => {
     expect(reopenedAlert({ ...stored, kind: "change", title }, empty)?.askDoctor).toBeUndefined();
   });
 
+  test.each([
+    ["Feb 8, 2025", "2025-02-08"],
+    ["February 11, 2025", "2025-02-11"],
+    ["Feb. 8, 2025", "2025-02-08"],
+    ["February 8th, 2025", "2025-02-08"],
+    ["2025-02-08", "2025-02-08"],
+    ["1st Feb 2025", "2025-02-01"],
+    ["2nd Feb 2025", "2025-02-02"],
+    ["3rd FEB 2025", "2025-02-03"],
+    ["8th Feb 2025", "2025-02-08"],
+    ["8 Feb 2025", "2025-02-08"],
+    ["Feb 2025", "2025-02-08"],
+    ["Feb. 2025", "2025-02-08"],
+    ["Feb, 2025", "2025-02-08"],
+    ["February 2025", "2025-02-08"],
+  ])("a finding keeps %s only when its date is supported", (printed, date) => {
+    const body = `The scan of ${printed} also reports a mass. ${note}`;
+    const finding = { kind: "study_alert" as const, citedStudyIds: [ultrasound.id], body };
+    const scan = { ...visitWithAlert.studies[0]!, performedAt: "2025-01-30" };
+    const report = { ...current, date: "2025-03-02", studies: [scan] };
+    const earlier = { ...current, date: "2025-01-31" };
+    const scanned = { ...report, studies: [{ ...scan, performedAt: date }] };
+    const cited = { ...scan, performedAt: "2025-03-01", result: printed };
+    expect(reopenedAlert({ ...stored, kind: "risk", body }, earlier)?.body).toBe(fallback);
+    expect(reopenedAlert(finding, report)).toBeDefined();
+    expect(reopenedAlert(finding, { ...report, date })).toBeUndefined();
+    expect(reopenedAlert(finding, scanned)).toBeUndefined();
+    expect(reopenedAlert(finding, report, { ...confirmed, date })).toBeUndefined();
+    expect(reopenedAlert(finding, { ...report, studies: [cited] })).toBeUndefined();
+  });
+
+  test.each(["Feb 8, 2025", "2025-02-08", "8th Feb 2025"])(
+    "a scan that prints %s supports 8 Feb 2025 but not another day",
+    (printed) => {
+      const scan = {
+        ...ultrasound,
+        performedAt: "2025-02-09",
+        impression: `A complex mass in the left adnexa. Comparison with ${printed}.`,
+      };
+      const report = { ...current, studies: [scan] };
+      const finding = { kind: "study_alert" as const, citedStudyIds: [scan.id] };
+      const body = `The scan of 8 Feb 2025 also reports a mass. ${note}`;
+      expect(reopenedAlert({ ...finding, body }, report)).toBeUndefined();
+      const other = body.replace("8 Feb", "7 Feb");
+      expect(reopenedAlert({ ...finding, body: other }, report)).toBeDefined();
+      const unsupported = body.replace("8 Feb 2025", printed);
+      expect(reopenedAlert({ ...finding, body: unsupported }, visitWithAlert)).toBeDefined();
+    },
+  );
+
   test.each<[string, boolean]>([
     ["8 Feb 2025", true],
     ["January 2025", true],
@@ -389,10 +439,19 @@ describe("reopened findings", () => {
   });
 
   test.each<[FindingKind, string, typeof confirmed | undefined, boolean]>([
+    ["change", "TSH was 5.2 and the later test is 6.1 µIU/mL.", confirmed, false],
+    ["risk", "TSH is 6.1 µIU/mL (range 0.4-4.0).", undefined, false],
+    ["risk", "Vitamin B12 was 150 in Jan, 2400 pg/mL now.", undefined, false],
+    ["risk", "in Jan. 2300 pg/mL", undefined, false],
+    ["risk", "Mar 12, 2500 IU", undefined, false],
+    ["risk", "TSH was high in Dec. 2025-02-10 shows a lower value.", undefined, false],
+    ["risk", "in Jan 2400 pg/mL", undefined, true],
+    ["risk", "2026-00-08, 2026-13-08, 2026-02-00 and 2026-02-32.", undefined, false],
     ["risk", stored.body, undefined, true],
     ["change", "A report settles this result.", confirmed, true],
     ["change", "TSH rose from 2 Jan 2025 to 10 Feb 2025.", undefined, false],
     ["change", "TSH rose from Dec 2024 to Feb 2025.", undefined, false],
+    ["risk", "The report from 2025-02-11 agrees.", undefined, true],
     ["risk", repeat, confirmed, false],
     ["risk", repeat, april, true],
     ["change", "The report of March 2025 repeats it.", april, true],

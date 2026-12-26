@@ -152,6 +152,7 @@ test("a retry reads only files that were not skipped", async () => {
     size: 3,
     pageIndex: 1,
     skipReason: "identity",
+    pageClasses: ["identity_document"],
   });
   const res = await upload.app.request(`/reports/${upload.id}/retry`, { method: "POST" });
   expect(res.status).toBe(200);

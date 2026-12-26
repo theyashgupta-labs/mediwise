@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { deflateSync, inflateSync } from "node:zlib";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { pdfTrimFailureMessage } from "../common/problem-copy.js";
 import { log } from "../middleware/logger.js";
 import { keepPdfPages } from "./pdf-pages.js";
 import { pdfPageTexts, renderPdfHeader, renderPdfPage } from "./poppler.js";
@@ -406,7 +407,7 @@ test.each(["timeout", "unreadable JPEG"])("a raster %s rejects the trim", async 
   if (failure === "timeout") run.mockRejectedValueOnce(new Error("timeout"));
   await expect(keepPdfPages(pdf, [0])).rejects.toMatchObject({
     status: 422,
-    message: "We could not remove the ID page from this PDF. Upload the report without that page.",
+    message: pdfTrimFailureMessage,
   });
   expect(log.warn).toHaveBeenCalledTimes(1);
 });

@@ -11,6 +11,7 @@ import {
   reports,
   reportFiles,
   reportMarkers,
+  storageDeletions,
   studies,
 } from "../../db/schema.js";
 import {
@@ -20,6 +21,8 @@ import {
   deleteFinishedJobs,
   deleteEmptyFailures,
   deleteOldDrafts,
+  dropExpiredOriginals,
+  listExpiredReports,
 } from "./retention.repo.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -145,6 +148,53 @@ test("the sweep deletes cleared questions after 90 days but keeps a charged one 
   expect(
     await db.select().from(assistantQuestions).where(eq(assistantQuestions.userId, deleted)),
   ).toEqual([]);
+});
+
+test("the sweep rechecks report status and drops only expired untrimmed originals", async () => {
+  const ownerUserId = randomUUID();
+  const [profile] = await db
+    .insert(profiles)
+    .values({ ownerUserId, name: "Test", relation: "self", ancestry: "unknown" })
+    .returning();
+  const [report] = await db
+    .insert(reports)
+    .values({ profileId: profile!.id, sourceKind: "pdf", status: "paused" })
+    .returning();
+  const reportId = report!.id;
+  const file = { reportId, size: 1, mime: "application/pdf" };
+  const old = randomUUID();
+  const young = randomUUID();
+  const classified = randomUUID();
+  await db.insert(reportFiles).values([
+    { ...file, storagePath: old },
+    { ...file, storagePath: young },
+    { ...file, storagePath: classified, pageClasses: ["lab_panel"] },
+    { ...file, storagePath: randomUUID() },
+  ]);
+  const expired = sql`now() + interval '129 minutes'`;
+  await db.insert(storageDeletions).values([
+    { storagePath: old, verifyAfter: expired },
+    { storagePath: young, verifyAfter: sql`now() + interval '131 minutes'` },
+    { storagePath: classified, verifyAfter: expired },
+  ]);
+  expect(await listExpiredReports()).toContainEqual({
+    id: reportId,
+    owner: ownerUserId,
+    status: "paused",
+  });
+  await dropExpiredOriginals(ownerUserId, reportId);
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
+  expect((await listExpiredReports()).map((row) => row.id)).not.toContain(reportId);
+  await dropExpiredOriginals(ownerUserId, reportId);
+  const [original] = await db.select().from(reportFiles).where(eq(reportFiles.storagePath, old));
+  expect(original?.skipReason).toBeNull();
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, reportId));
+  await dropExpiredOriginals(ownerUserId, reportId);
+  const files = await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId));
+  expect(files).toHaveLength(4);
+  expect(files.filter((row) => row.skipReason)).toMatchObject([
+    { storagePath: old, skipReason: "identity", pageClasses: null },
+  ]);
 });
 
 test("all owners lose expired drafts and empty failures while markers or studies protect failed reads", async () => {
