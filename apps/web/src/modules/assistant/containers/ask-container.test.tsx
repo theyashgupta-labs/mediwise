@@ -323,12 +323,13 @@ test.each([
   { first: "during", retry: "none", same: true },
   { first: "before", retry: "after", same: true },
   { first: "before", retry: "during", same: true },
+  { first: "after", retry: "remount", same: true },
 ])("clear chat handles failures ($first, $retry)", async ({ first, retry, same }) => {
   const t = messages.en.assistant;
   const ids: string[] = [];
   let finishAsk!: (response: Response | Question) => void;
   let finishClear!: () => void;
-  network([answered], {
+  const requests = network([answered], {
     [`POST /profiles/${selfProfile.id}/questions`]: ({ body }) => {
       ids.push((body as { questionId: string }).questionId);
       return new Promise<Response | Question>((resolve) => {
@@ -350,16 +351,28 @@ test.each([
     await screen.findByTestId("assistant-error");
   };
 
-  await renderApp("/ask");
+  const view = await renderApp("/ask");
   await screen.findByRole("article");
   await userEvent.type(screen.getByTestId("assistant-input"), "Which report?");
   await send();
+  if (retry === "remount") {
+    const finishFirst = finishAsk;
+    view.unmount();
+    await renderApp("/ask");
+    await userEvent.type(await screen.findByTestId("assistant-input"), "Which report?");
+    await send();
+    expect(ids[1]).toBe(ids[0]);
+    const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+    const before = meRequests();
+    finishFirst(problem(500));
+    await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  }
   if (first === "before") await failAsk();
   await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
   await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
   await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
   await waitFor(() => expect(finishClear).toBeDefined());
-  if (retry !== "none") {
+  if (retry === "during" || retry === "after") {
     await userEvent.click(screen.getByRole("button", { name: t.clearDialog.cancel }));
     await send();
     expect(ids[1]).toBe(ids[0]);

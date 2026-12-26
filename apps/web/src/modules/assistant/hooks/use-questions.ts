@@ -3,7 +3,7 @@ import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api
 import type { Question } from "../types";
 
 const pendingIds = new Map<string, { id: string }>();
-const inFlight = new Set<string>();
+const inFlight = new Map<string, number>();
 const questionsKey = (profileId: string) => ["assistant", profileId] as const;
 
 export function useQuestions(profileId: string | undefined, enabled: boolean) {
@@ -28,13 +28,15 @@ export function useAskQuestion(profileId: string) {
       const key = `${profileId}:${JSON.stringify([body.question, body.reportId])}`;
       const questionId = pendingIds.get(key)?.id ?? crypto.randomUUID();
       pendingIds.set(key, { id: questionId });
-      inFlight.add(key);
+      inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
       try {
         const item = await askQuestion(profileId, { ...body, questionId });
         if (pendingIds.get(key)?.id === questionId) pendingIds.delete(key);
         return item;
       } finally {
-        inFlight.delete(key);
+        const remaining = (inFlight.get(key) ?? 1) - 1;
+        if (remaining) inFlight.set(key, remaining);
+        else inFlight.delete(key);
       }
     },
     onSuccess: (item) =>
