@@ -38,9 +38,7 @@ test("the Hindi report cost limit tells readers to try again tomorrow", () => {
 
 test("the Hindi read failure asks for clearer photos or a smaller PDF", () => {
   const message = "We could not read this report. Upload clearer photos or a smaller PDF.";
-  expect(problemText(message, "hi")).toBe(
-    "हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।",
-  );
+  expect(problemText(message, "hi")).toBe("हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।");
 });
 
 function missingTranslations(source: string) {
