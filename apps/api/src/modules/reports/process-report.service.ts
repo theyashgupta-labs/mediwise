@@ -1083,6 +1083,6 @@ export async function reportReadState(reportId: string): Promise<"missing" | "do
 }
 
 export async function pauseReport(reportId: string, claim?: { id: string; attempts: number }) {
-  const result = await repo.updateReportStatus(reportId, "paused", null, isDone);
+  const result = await repo.updateReportStatus(reportId, "paused", null, skipReportJob);
   if (result === "missing") await refundReport(reportId, claim);
 }
