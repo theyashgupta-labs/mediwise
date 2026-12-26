@@ -311,21 +311,6 @@ describe("reopened findings", () => {
       kind === "study_alert" ? `Your ultrasound report prints this line. ${note}` : fallback;
     expect(result?.body).toBe(stale ? text : undefined);
   });
-
-  test.each(["risk", "change"] as const)("a reopened %s asks only about a current risk", (kind) => {
-    expect(reopenedAlert({ ...stored, kind }, current)?.askDoctor).toBe(
-      "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
-    );
-    const watch = visit(current.date, [marker("tsh", 3, "µIU/mL", "watch")]);
-    expect(reopenedAlert({ ...stored, kind }, watch)?.askDoctor).toBeUndefined();
-  });
-
-  test("a missing marker still gets safe text without a doctor question", () => {
-    expect(reopenedAlert({ ...stored, kind: "risk" }, visit(current.date, []))).toEqual({
-      body: fallback,
-      askDoctor: undefined,
-    });
-  });
 });
 
 describe("study alerts", () => {
@@ -342,7 +327,6 @@ describe("study alerts", () => {
 
   const stored = {
     kind: "study_alert" as const,
-    citedKeys: [],
     citedStudyIds: [ultrasound.id],
     body: "Settled by the report of 12 Apr 2025.",
   };

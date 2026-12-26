@@ -2,7 +2,6 @@ import {
   catalogWithStudiesByKey,
   daysBetween,
   type FindingKind,
-  findingSeverity,
   type FindingSeverity,
   markerText,
   type PatternMatch,
@@ -227,7 +226,7 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
   }
   const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
   const settlements = new Map<string, Settlement>();
-  const open = new Map<string, { body: string; severity: FindingSeverity }>();
+  const reopenedBodies = new Map<string, string>();
   for (const report of ordered) {
     const findings = snapshot.findings.filter(({ reportId }) => reportId === report.id);
     if (findings.length === 0) continue;
@@ -250,13 +249,10 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
       if (settlement) settlements.set(finding.id, settlement);
       if (settlement?.state === "settled") continue;
       const reopened = reopenedAlert(finding, current, settlement);
-      open.set(finding.id, {
-        body: reopened?.body ?? finding.body,
-        severity: findingSeverity(finding, current, settlement),
-      });
+      if (reopened) reopenedBodies.set(finding.id, reopened.body);
     }
   }
-  return { settlements, open };
+  return { settlements, reopenedBodies };
 }
 
 function quoted(text: string | null) {
@@ -270,7 +266,7 @@ function quoted(text: string | null) {
 function render(
   snapshot: Snapshot,
   cuts: string[],
-  { settlements, open }: ReturnType<typeof settle>,
+  { settlements, reopenedBodies }: ReturnType<typeof settle>,
 ): AssistantContext {
   const refs = new Map<string, ContextRef>();
   const lines: string[] = [];
@@ -485,7 +481,8 @@ function render(
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
       : "";
-    const { body, severity } = open.get(finding.id) ?? finding;
+    const body = reopenedBodies.get(finding.id) ?? finding.body;
+    const severity = confirmed?.severity ?? finding.severity;
     const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${severity}): ${finding.title}. ${body}${later} Cites: ${cites.join(", ") || "none"}.`;
     lines.push(fact);
     add(id, {

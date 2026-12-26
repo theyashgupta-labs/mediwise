@@ -273,7 +273,7 @@ describe("buildContext", () => {
     const { text, refs } = buildContext(data);
     expect(text).not.toContain(body);
     expect(refs.get("F1")?.fact).toContain("This report has this result.");
-    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, watch");
+    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
     expect(refs.get("F1")?.numbers).toEqual([]);
   });
 

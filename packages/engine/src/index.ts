@@ -79,7 +79,6 @@ export {
   alertHeadline,
   alertHeadlineStart,
   buildFindings,
-  findingSeverity,
   maxDoctorQuestions,
   reopenedAlert,
 } from "./findings.js";

@@ -140,13 +140,11 @@ const newerRisk = { ...optimal, reportId: "newer", date: "2025-02-12", markers: 
 test.each([
   { later: [], state: undefined },
   { later: [optimal, newerRisk], state: "confirmed" },
-])("an open risk restores its question when the repeat state is $state", ({ later, state }) => {
+])("an open risk replaces settled wording when the repeat state is $state", ({ later, state }) => {
   const result = settleStored(earlierId, { current: risk, later, typicalGap: null }, storedRisk);
   expect(result.findings[0]?.sequence?.state).toBe(state);
   expect(result.findings[0]?.body).not.toContain("Settled");
-  expect(result.doctorQuestions).toEqual([
-    "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
-  ]);
+  expect(result.doctorQuestions).toEqual([]);
 });
 
 test("an optimal repeat keeps the risk in settled without a question", () => {
@@ -169,52 +167,45 @@ const storedAlert = {
 const question =
   'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
 
-test("an open study alert stays ahead of a reopened risk and the remaining findings", () => {
-  const alert = { ...storedAlert, body: "Ask your doctor about this line of the report." };
-  const other = {
-    ...storedRisk.findings[0]!,
-    title: "LDL",
-    body: "LDL is high.",
-    citedKeys: ["ldl"],
-  };
-  const result = settleStored(
-    earlierId,
-    { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null },
-    { ...storedRisk, findings: [alert, other, ...storedRisk.findings] },
-  );
-  expect(result.findings.map(({ title }) => title)).toEqual([alert.title, "TSH", "LDL"]);
+const reopenedChange = {
+  ...storedRisk.findings[0]!,
+  kind: "change" as const,
+  severity: "watch" as const,
+};
+const confirmedAlert = {
+  ...storedAlert,
+  body: "A later scan repeats it. Ask your doctor about this line of the report.",
+};
+const unlinked = { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null };
+
+test("a reopened risk and change keep all six stored questions", () => {
+  const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+  const findings = [...storedRisk.findings, reopenedChange];
+  const result = settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null });
+  expect(result.doctorQuestions).toEqual(doctorQuestions);
 });
 
-test("live risk comes before reopened watch and optimal changes", () => {
-  const marker = storedRisk.findings[0]!;
-  const change = { ...marker, kind: "change" as const };
-  const result = settleStored(
-    earlierId,
-    { current: risk, later: [], typicalGap: null },
-    {
-      ...storedRisk,
-      findings: [
-        { ...change, severity: "optimal", title: "HDL", citedKeys: ["hdl_cholesterol"] },
-        { ...change, severity: "watch", title: "LDL", citedKeys: ["ldl_cholesterol"] },
-        { ...marker, severity: "watch", body: "TSH is high." },
-      ],
-    },
-  );
-  expect(result.findings.map(({ severity }) => severity)).toEqual(["risk", "watch", "optimal"]);
+test("reopened markers and an unlinked repeat alert keep their stored order and severity", () => {
+  const findings = [reopenedChange, ...storedRisk.findings, confirmedAlert];
+  const result = settleStored(earlierId, unlinked, { ...storedRisk, findings });
+  expect(result.findings.map(({ kind, severity }) => [kind, severity])).toEqual([
+    ["change", "watch"],
+    ["risk", "risk"],
+    ["study_alert", "risk"],
+  ]);
 });
 
-test("a change uses the current marker status or its stored severity if missing", () => {
-  const change = {
-    ...storedRisk.findings[0]!,
-    kind: "change" as const,
-    severity: "watch" as const,
-  };
-  const stored = { ...storedRisk, findings: [change] };
-  const sequence = { current: risk, later: [], typicalGap: null };
-  expect(settleStored(earlierId, sequence, stored).findings[0]?.severity).toBe("risk");
-  const current = { ...risk, markers: [{ ...risk.markers[0]!, status: null }] };
-  const result = settleStored(earlierId, { ...sequence, current }, stored);
-  expect(result.findings[0]?.severity).toBe("watch");
+test("an unlinked repeat alert with its note replaces only the body", () => {
+  const doctorQuestions = ["Other?", question];
+  const result = settleStored(earlierId, unlinked, {
+    findings: [confirmedAlert],
+    doctorQuestions,
+    narrative: null,
+  });
+  expect(result.findings[0]?.body).toBe(
+    "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+  );
+  expect(result.doctorQuestions).toEqual(doctorQuestions);
 });
 
 test("a live repeat keeps its wording and takes its severity from the repeat", () => {
@@ -226,27 +217,6 @@ test("a live repeat keeps its wording and takes its severity from the repeat", (
     { ...storedRisk, findings: [{ ...storedRisk.findings[0]!, body }] },
   );
   expect(result.findings).toMatchObject([{ body, severity: "watch" }]);
-});
-
-test("restored marker questions follow alert questions before the six-question limit", () => {
-  const sequence = { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null };
-  const markerQuestion =
-    "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?";
-  const findings = [...storedRisk.findings, storedAlert];
-  const stored = { findings, doctorQuestions: ["Other?"], narrative: null };
-  expect(settleStored(earlierId, sequence, stored).doctorQuestions).toEqual([
-    question,
-    markerQuestion,
-    "Other?",
-  ]);
-  const doctorQuestions = [question, "One?", "Two?", "Three?", "Four?", "Five?"];
-  const alert = { ...storedAlert, body: "Ask your doctor about this line of the report." };
-  const full = { ...stored, findings: [...storedRisk.findings, alert], doctorQuestions };
-  expect(settleStored(earlierId, sequence, full).doctorQuestions).toEqual([
-    question,
-    markerQuestion,
-    ...doctorQuestions.slice(1, 5),
-  ]);
 });
 
 test("a reopened alert and its missing question come first", () => {

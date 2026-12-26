@@ -273,18 +273,6 @@ function alertFindings(current: Visit) {
   });
 }
 
-export function findingSeverity(
-  finding: Pick<FindingDraft, "kind" | "citedKeys" | "severity">,
-  current: Visit,
-  settlement?: Settlement,
-) {
-  if (settlement) return settlement.severity ?? finding.severity;
-  if (finding.kind !== "risk" && finding.kind !== "change") return finding.severity;
-  const key = finding.citedKeys[0];
-  const marker = current.markers.find((row) => row.markerKey === key && row.status !== null);
-  return marker?.status ?? finding.severity;
-}
-
 function namesStaleDate(body: string, date: string, confirmed?: string) {
   const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
   for (const [, day, name, year] of body.matchAll(dates)) {
@@ -300,7 +288,7 @@ function namesStaleDate(body: string, date: string, confirmed?: string) {
 
 /** A stored body can still refer to a later report that no longer settles the finding. */
 export function reopenedAlert(
-  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds"> & { body: string },
+  finding: Pick<FindingDraft, "kind" | "citedStudyIds"> & { body: string },
   current: Visit,
   settlement?: Pick<Settlement, "state" | "date">,
 ) {
@@ -313,17 +301,13 @@ export function reopenedAlert(
     const draft = alertFindings(current).find(
       ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
     );
-    if (!draft || (!stale && body.endsWith(draft.note))) return undefined;
-    return { body: `${draft.fallback} ${draft.note}`, askDoctor: draft.askDoctor };
+    if (!draft) return undefined;
+    const text = `${draft.fallback} ${draft.note}`;
+    if (!body.endsWith(draft.note)) return { body: text, askDoctor: draft.askDoctor };
+    return stale ? { body: text } : undefined;
   }
   if (!stale) return undefined;
-  const key = finding.citedKeys[0];
-  const marker =
-    (kind === "risk" || kind === "change") && key ? pickMarkers(current).get(key) : undefined;
-  return {
-    body: "This report has this result. Ask your doctor about this result.",
-    askDoctor: marker?.row.status === "risk" ? riskFinding(marker).askDoctor : undefined,
-  };
+  return { body: "This report has this result. Ask your doctor about this result." };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */
