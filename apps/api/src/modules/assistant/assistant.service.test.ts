@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
 import { Hono } from "hono";
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
@@ -162,6 +163,7 @@ beforeEach(() => {
   store.isOverBudget.mockResolvedValue(false);
   store.assertQuestionLeft.mockResolvedValue(undefined);
   store.repo.listQuestions.mockResolvedValue([]);
+  store.repo.clearQuestions.mockResolvedValue(undefined);
 });
 
 function storedSnapshot(): StoredSnapshot {
@@ -523,7 +525,15 @@ function paidQuestions(userId: string, earlier = 0) {
   return { ask, rows, charges, count: () => repo.countQuestionsToday(userId) };
 }
 
-function waitingQuestion(userId: string) {
+function emergencyReply() {
+  const input = { kind: "refuse", refuseKind: "emergency", sentences: [] };
+  return {
+    usage: { input_tokens: 1, output_tokens: 1 },
+    content: [{ type: "tool_use", name: "answer_question", input }],
+  };
+}
+
+function waitingQuestion(userId: string, emergency = false) {
   const paid = paidQuestions(userId);
   const { rows } = paid;
   store.repo.listQuestions.mockImplementation(async () =>
@@ -541,7 +551,7 @@ function waitingQuestion(userId: string) {
   store.create.mockImplementationOnce(async (request) => {
     start();
     await gate;
-    return answer(request);
+    return emergency ? emergencyReply() : answer(request);
   });
   return { ...paid, entered, release };
 }
@@ -565,14 +575,51 @@ test("clear chat leaves no question that was awaiting a model answer", async () 
   expect(await chat()).toEqual([]);
   release();
   const saved = await pending;
+  expect(saved.cleared).toBe(true);
   expect(saved.question).toBe(question);
   expect(saved.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
   expect(rows.get(saved.id)?.id).toBe(saved.id);
   expect((await chat()).map((row) => row.question)).toEqual([]);
 
   const next = await ask("next", "Which date is on my report?");
+  expect(next.cleared).toBeUndefined();
   expect((await chat()).map((row) => row.question)).toEqual([next.question]);
   expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
+});
+
+test.each(["first", "second"])(
+  "only callers waiting at the %s clear get the clear mark on a shared answer",
+  async (clear) => {
+    const userId = `joined-${clear}`;
+    const { ask, entered, release } = waitingQuestion(userId);
+    const first = ask("same");
+    await entered;
+    if (clear === "second") await clearQuestions(userId, "profile");
+    const before = ask("same");
+    await clearQuestions(userId, "profile");
+    const after = ask("same");
+    release();
+
+    const item = await first;
+    expect(item.cleared).toBe(true);
+    expect(await before).toEqual(item);
+    expect(await after).toEqual({ ...item, cleared: undefined });
+    expect(store.create).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("clear chat leaves a model emergency refusal visible", async () => {
+  const { ask, rows } = paidQuestions("emergency");
+  store.create.mockImplementationOnce(async () => {
+    await clearQuestions("emergency", "profile");
+    return emergencyReply();
+  });
+
+  const item = await ask("same");
+  expect(rows.get(item.id)?.clearedAt).toBeInstanceOf(Date);
+  expect(item.refusalKind).toBe("emergency");
+  expect(item.copy).toContain("112");
+  expect(item.cleared).toBeUndefined();
 });
 
 async function clearWhileWaiting(userId: string, snapshot?: StoredSnapshot) {
@@ -647,6 +694,21 @@ test("a report deleted while a cleared answer is waiting prevents its replay", a
   expect(store.create).toHaveBeenCalledTimes(2);
 });
 
+test("deleting a report after clear chat while Claude answers prevents replay", async () => {
+  const userId = "delete-after";
+  const { ask, entered, release } = waitingQuestion(userId);
+  const pending = ask("same");
+  await entered;
+  await clearQuestions(userId, "profile");
+  purgePendingSaves(ids.report, "reports:profile");
+  release();
+  const first = await pending;
+  const retry = await ask("same");
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(retry.id).not.toBe(first.id);
+  expect(retry.cleared).toBeUndefined();
+});
+
 test("a retry after citation lookup fails reuses the cleared answer", async () => {
   store.repo.findCiteRows.mockRejectedValueOnce(new Error("Citation lookup failed"));
   const { pending, retry } = await clearWhileWaiting("chips");
@@ -658,19 +720,28 @@ test("a retry after citation lookup fails reuses the cleared answer", async () =
   expect(store.repo.insertQuestion).toHaveBeenCalledTimes(1);
 });
 
-test.each([
-  { saved: "during", purged: false },
-  { saved: "during", purged: true },
-  { saved: "after", purged: false },
-  { saved: "after", purged: true },
-])("a cleared answer replays until a deletion purges it (%j)", async ({ saved, purged }) => {
-  const userId = `clear-${saved}-${purged}`;
-  const { ask, entered, release } = waitingQuestion(userId);
+test("a failed clear leaves the answer visible when Claude replies later", async () => {
+  const userId = "failed-clear";
+  const { ask, entered, release, rows } = waitingQuestion(userId);
   const pending = ask("same");
   await entered;
-  let releaseClear!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    releaseClear = resolve;
+  store.repo.clearQuestions.mockRejectedValueOnce(new Error("Clear failed"));
+  await expect(clearQuestions(userId, "profile")).rejects.toThrow("Clear failed");
+  release();
+
+  const item = await pending;
+  expect(item.cleared).toBeUndefined();
+  expect(rows.get(item.id)?.clearedAt).toBeInstanceOf(Date);
+  expect(await ask("same")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+});
+
+function delayedClear(userId: string) {
+  let release!: () => void;
+  let fail!: (error: Error) => void;
+  const gate = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    fail = reject;
   });
   const started = new Promise<void>((resolve) => {
     store.repo.clearQuestions.mockImplementationOnce(() => {
@@ -679,23 +750,102 @@ test.each([
     });
   });
   const clearing = clearQuestions(userId, "profile");
-  await started;
-  if (saved === "after") {
-    releaseClear();
-    await clearing;
-  }
+  const finish = async (success = true) => {
+    if (success) {
+      release();
+      await clearing;
+    } else {
+      fail(new Error("Clear failed"));
+      await expect(clearing).rejects.toThrow("Clear failed");
+    }
+  };
+  return { started, finish };
+}
+
+test.each([
+  { kind: "normal", joined: "before", state: "finished", success: true, cleared: true },
+  { kind: "normal", joined: "before", state: "finished", success: false, cleared: undefined },
+  { kind: "normal", joined: "before", state: "pending", success: true, cleared: true },
+  { kind: "normal", joined: "before", state: "pending", success: false, cleared: undefined },
+  { kind: "normal", joined: "after", state: "finished", success: true, cleared: undefined },
+  { kind: "normal", joined: "after", state: "pending", success: true, cleared: undefined },
+  { kind: "emergency", joined: "before", state: "finished", success: true, cleared: undefined },
+  { kind: "emergency", joined: "before", state: "pending", success: true, cleared: undefined },
+  { kind: "emergency", joined: "before", state: "pending", success: false, cleared: undefined },
+])(
+  "the $kind response has cleared=$cleared when joined $joined the $state clear (success=$success)",
+  async ({ kind, joined, state, success, cleared }) => {
+    const userId = `${kind}-${joined}-${state}-${success}`;
+    const { ask, entered, release } = waitingQuestion(userId, kind === "emergency");
+    const first = ask("same");
+    await entered;
+    const before = joined === "before" ? ask("same") : undefined;
+    const clear = delayedClear(userId);
+    await clear.started;
+    if (state === "finished") await clear.finish(success);
+    const caller = before ?? ask("same");
+    release();
+    if (state === "pending") {
+      const early = await Promise.race([caller, setImmediate()]);
+      await clear.finish(success);
+      if (kind === "emergency" || joined === "after") expect(early).toBeDefined();
+      else expect(early).toBeUndefined();
+    }
+    const item = await caller;
+    expect(item.id).toBe((await first).id);
+    expect(item.cleared).toBe(cleared);
+    if (kind === "emergency") expect(item.copy).toContain("112");
+    expect(store.create).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["succeeds", "fails"])(
+  "a ready answer waits until clear chat %s before it returns",
+  async (outcome) => {
+    const userId = `pending-clear-${outcome}`;
+    const { ask, entered, release, rows } = waitingQuestion(userId);
+    const pending = ask("same");
+    await entered;
+    const clear = delayedClear(userId);
+    await clear.started;
+    release();
+    const early = await Promise.race([pending, setImmediate()]);
+    expect(rows.get("same")?.clearedAt).toBeInstanceOf(Date);
+    await clear.finish(outcome === "succeeds");
+    expect(early).toBeUndefined();
+    expect((await pending).cleared).toBe(outcome === "succeeds" ? true : undefined);
+  },
+);
+
+test.each([
+  { saved: "during", purged: false },
+  { saved: "during", purged: true },
+  { saved: "after", purged: false },
+  { saved: "after", purged: true },
+])("a cleared answer replays until a deletion purges it (%j)", async ({ saved, purged }) => {
+  const userId = `clear-${saved}-${purged}`;
+  const { ask, entered, release, rows } = waitingQuestion(userId);
+  const pending = ask("same");
+  await entered;
+  const clear = delayedClear(userId);
+  await clear.started;
+  if (saved === "after") await clear.finish();
   release();
-  const item = await pending;
-  if (purged) purgePendingSaves(userId);
   if (saved === "during") {
-    releaseClear();
-    await clearing;
+    await setImmediate();
+    expect(rows.get("same")?.clearedAt).toBeInstanceOf(Date);
+    if (purged) purgePendingSaves(userId);
+    await clear.finish();
   }
+  const item = await pending;
+  if (saved === "after" && purged) purgePendingSaves(userId);
 
   const retry = await ask("same");
+  expect(item.cleared).toBe(true);
+  expect(retry.cleared).toBeUndefined();
   expect(store.create).toHaveBeenCalledTimes(purged ? 2 : 1);
   if (purged) expect(retry.id).not.toBe(item.id);
-  else expect(retry).toEqual(item);
+  else expect(retry).toEqual({ ...item, cleared: undefined });
 });
 
 test("a retry after clear chat replays the waiting answer without another call", async () => {
@@ -710,7 +860,8 @@ test("a retry after clear chat replays the waiting answer without another call",
   release();
   const item = await pending;
   vi.advanceTimersByTime(3_599_999);
-  expect(await ask("same")).toEqual(item);
+  expect(item.cleared).toBe(true);
+  expect(await ask("same")).toEqual({ ...item, cleared: undefined });
   expect(store.create).toHaveBeenCalledTimes(1);
   expect(charges).toEqual([true]);
   expect(await listQuestions("retry", "profile")).toEqual([]);
@@ -730,6 +881,7 @@ test.each([
   await clearQuestions(owner, profile);
   release();
   const item = await pending;
+  expect(item.cleared).toBeUndefined();
   expect((await listQuestions("family", "profile")).map((row) => row.id)).toEqual([item.id]);
 });
 
@@ -879,7 +1031,8 @@ test("a retry during clear chat saves the kept answer once without text", async 
   const retry = ask("retry");
   store.repo.clearQuestions.mockImplementationOnce(async () => {
     start();
-    await retry;
+    await setImmediate();
+    expect(rows.has("original")).toBe(true);
   });
   await clearQuestions("clear-retry", "profile");
 
@@ -916,7 +1069,8 @@ test.each(["during", "after"])(
     if (timing === "during") {
       store.repo.clearQuestions.mockImplementationOnce(async () => {
         release();
-        await first;
+        await setImmediate();
+        expect(rows.has("original")).toBe(true);
       });
     }
     store.repo.findQuestionId.mockImplementationOnce(async () => {
@@ -932,8 +1086,9 @@ test.each(["during", "after"])(
     expect(item.id).toBe("original");
     expect(item.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
     expect(other).toEqual(item);
-    expect(await ask("first")).toEqual(item);
-    expect(await ask("second")).toEqual(item);
+    expect(item.cleared).toBe(true);
+    expect(await ask("first")).toEqual({ ...item, cleared: undefined });
+    expect(await ask("second")).toEqual({ ...item, cleared: undefined });
     await expect(ask("fresh")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
     expect([...rows.values()]).toMatchObject([
       { id: "original", question: null, answer: null, clearedAt: expect.any(Date) },
@@ -963,7 +1118,8 @@ test.each(["during", "after"])(
     expect(await second).toEqual(first);
     expect(store.create).toHaveBeenCalledOnce();
     if (timing === "after") {
-      expect(await ask("second")).toEqual(first);
+      expect(first.cleared).toBe(true);
+      expect(await ask("second")).toEqual({ ...first, cleared: undefined });
       purgePendingSaves(ids.report, "reports:profile");
     }
     expect((await ask("second")).id).toBe("second");

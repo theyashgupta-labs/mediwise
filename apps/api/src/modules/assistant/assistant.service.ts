@@ -261,7 +261,7 @@ async function store(
   onFailure?: (id: string, cleared: boolean) => void,
 ): Promise<StoredQuestion> {
   try {
-    const saved = await repo.insertQuestion(row, canCharge, () => ticket.cleared);
+    const saved = await repo.insertQuestion(row, canCharge, () => ticket.clears.length > 0);
     const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
       ...stored,
       question: row.question,
@@ -271,7 +271,7 @@ async function store(
     });
     if (!("conflict" in saved)) {
       const item = response(saved);
-      if (ticket.cleared && ticket.questionId) {
+      if (ticket.clears.length > 0 && ticket.questionId) {
         ticket.saved = item;
         keepClearedAnswer(ticket);
       }
@@ -291,7 +291,7 @@ async function store(
       recordLostCall(row.userId);
       await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     }
-    return ticket.cleared && saved.conflict?.clearedAt ? response(existing) : existing;
+    return ticket.clears.length > 0 && saved.conflict?.clearedAt ? response(existing) : existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
@@ -430,14 +430,17 @@ type QuestionTicket = {
   userId: string;
   profileId: string;
   questionId?: string;
-  cleared: boolean;
+  clears: Promise<boolean>[];
   onClear?: () => void;
   saved?: StoredQuestion;
   pendingSave: ReturnType<typeof pendingRequest>;
   dependencies: string[];
 };
 const running = new Set<QuestionTicket>();
-const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
+const inFlight = new Map<
+  string,
+  { ticket: QuestionTicket; request: ReturnType<typeof runQuestion> }
+>();
 
 function clearedAnswer(
   { userId, profileId, questionId, pendingSave }: QuestionTicket,
@@ -458,22 +461,37 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
   const key =
     body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
   const active = key && inFlight.get(key);
-  if (active) return active;
-  const ticket = {
+  if (active) return responseForCaller(active.ticket, active.request);
+  const ticket: QuestionTicket = {
     userId,
     profileId,
     questionId: body.questionId,
-    cleared: false,
+    clears: [],
     pendingSave: pendingRequest(),
     dependencies: [profileId, `reports:${profileId}`],
   };
+  const request = runQuestion(ticket, body, key);
+  if (key) inFlight.set(key, { ticket, request });
+  return responseForCaller(ticket, request);
+}
+
+async function responseForCaller(ticket: QuestionTicket, request: ReturnType<typeof runQuestion>) {
+  const joinedAt = ticket.clears.length;
+  const item = await request;
+  const cleared =
+    item.refusalKind !== "emergency" &&
+    (await Promise.all(ticket.clears.slice(joinedAt))).includes(true);
+  return { ...item, cleared: cleared || undefined };
+}
+
+async function runQuestion(ticket: QuestionTicket, body: AskQuestionInput, key?: string) {
   running.add(ticket);
-  const request = answerQuestion(ticket, body).finally(() => {
+  try {
+    return await answerQuestion(ticket, body);
+  } finally {
     running.delete(ticket);
     if (key) inFlight.delete(key);
-  });
-  if (key) inFlight.set(key, request);
-  return request;
+  }
 }
 
 /**
@@ -532,7 +550,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
     try {
       const item = await withChip(userId, row);
       entry.delivered ??= ++sequence;
-      if (!ticket.cleared && questionId && row.id !== questionId) {
+      if (ticket.clears.length === 0 && questionId && row.id !== questionId) {
         replayIds.delete(key);
         replayIds.set(key, row.id);
         if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
@@ -634,7 +652,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   }
   const join = async (saving: SharedSave, entry?: Recovery) => {
     const { row, ownerId, replay } = await saving;
-    if (ticket.cleared && questionId) {
+    if (ticket.clears.length > 0 && questionId) {
       const owner = { ...ticket, questionId: ownerId };
       if (ownerId ? clearedAnswer(owner, row.question).value === row : replay) {
         ticket.saved = row;
@@ -645,7 +663,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   };
   let kept: Recovery | undefined;
   for (;;) {
-    if (ticket.cleared) {
+    if (ticket.clears.length > 0) {
       if (waiting?.contextKey === contextKey) return join(waiting.saving);
       const entry = clearing?.value;
       if (entry?.contextKey === contextKey) {
@@ -664,7 +682,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
     if (delivered !== undefined && delivered < requestOrder) break;
     if (entry.saving) return join(entry.saving, entry);
     const row = await match(entry.id);
-    if (ticket.cleared || pending().value !== entry) continue;
+    if (ticket.clears.length > 0 || pending().value !== entry) continue;
     if (entry.saving || entry.delivered !== delivered) continue;
     if (row) return deliver(row, entry);
     if (entry.promptKey === promptKey && entry.written) kept = entry;
@@ -704,7 +722,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
       inputTokens || outputTokens || cachedInputTokens || cacheWriteTokens || usage.unrecordedCalls;
     const release = paid ? recordLostCall(userId) : undefined;
     const current = retry.value;
-    if (ticket.cleared || (!written && !paid)) return;
+    if (ticket.clears.length > 0 || (!written && !paid)) return;
     if (current) {
       if (current.saving || (current.written && !written)) return;
       const tied = Boolean(current.written) === Boolean(written);
@@ -738,7 +756,9 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   const saveKept = async () => {
     const row = await save();
     const replay =
-      ticket.cleared && !questionId && pendingSave.canKeep([userId, ...ticket.dependencies])
+      ticket.clears.length > 0 &&
+      !questionId &&
+      pendingSave.canKeep([userId, ...ticket.dependencies])
         ? pendingRequest()
         : undefined;
     return { row, ownerId: questionId, replay };
@@ -766,11 +786,16 @@ export async function clearQuestions(userId: string, profileId: string) {
     (ticket) => ticket.userId === userId && ticket.profileId === profileId,
   );
   for (const ticket of marked) {
-    ticket.cleared = true;
     ticket.onClear?.();
     ticket.onClear = undefined;
   }
-  await repo.clearQuestions(userId, profileId);
+  const clearing = repo.clearQuestions(userId, profileId);
+  const outcome = clearing.then(
+    () => true,
+    () => false,
+  );
+  for (const ticket of marked) ticket.clears.push(outcome);
+  await clearing;
   const replays = marked.filter(
     (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
   );

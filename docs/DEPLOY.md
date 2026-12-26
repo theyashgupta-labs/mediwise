@@ -781,6 +781,7 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
 - Each rate limit counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
 - Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
+- Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.
 - Only the API process that keeps an unsaved result can retry the save without another Claude call.
 - CORS allows the origins in `CORS_ORIGINS` only.
 
