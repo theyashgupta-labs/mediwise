@@ -366,6 +366,41 @@ test("clearing the chat during a pending ask keeps its id when the response fail
   expect(ids[1]).toBe(ids[0]);
 });
 
+test("an ask that fails before clearing finishes keeps its id on resend", async () => {
+  const t = messages.en.assistant;
+  let fail!: () => void;
+  let finishClear!: () => void;
+  const ask = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  const clear = new Promise<void>((resolve) => {
+    finishClear = resolve;
+  });
+  const requests = network([answered], {
+    [`POST /profiles/${selfProfile.id}/questions`]: () => ask.then(() => problem(500)),
+    [`DELETE /profiles/${selfProfile.id}/questions`]: () =>
+      clear.then(() => new Response(null, { status: 204 })),
+  });
+  await renderApp("/ask");
+  await screen.findByRole("article");
+  await userEvent.type(screen.getByTestId("assistant-input"), "Which date was it?{Enter}");
+  const posts = () => requests.filter(({ method }) => method === "POST");
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
+  await waitFor(() => expect(requests.some(({ method }) => method === "DELETE")).toBe(true));
+  fail();
+  await screen.findByTestId("assistant-error");
+  finishClear();
+  await screen.findByText(t.empty.title);
+  await userEvent.click(screen.getByTestId("assistant-send"));
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  const ids = posts().map(({ body }) => (body as { questionId: string }).questionId);
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+});
+
 test("a double click on Send and two Enter presses send one question", async () => {
   const requests = network([], { [`POST /profiles/${selfProfile.id}/questions`]: never });
   await renderApp("/ask");

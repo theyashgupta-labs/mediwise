@@ -60,10 +60,10 @@ export function useClearQuestions(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => clearQuestions(profileId),
-    onSuccess: () => {
-      for (const key of pendingIds.keys()) {
-        if (key.startsWith(`${profileId}:`) && !inFlight.has(key)) pendingIds.delete(key);
-      }
+    onMutate: () =>
+      [...pendingIds.keys()].filter((key) => key.startsWith(`${profileId}:`) && !inFlight.has(key)),
+    onSuccess: (_, __, keys) => {
+      for (const key of keys) pendingIds.delete(key);
       queryClient.setQueryData<Question[]>(questionsKey(profileId), []);
     },
   });
