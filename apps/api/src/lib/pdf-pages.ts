@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { AppError } from "../common/errors.js";
+import { pdfTrimFailureMessage } from "../common/problem-copy.js";
 import { log } from "../middleware/logger.js";
 import { runPdfTool } from "./poppler.js";
 
@@ -215,10 +216,7 @@ export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
       return await rasterTrim(dir, input, pageIndexes);
     } catch (error) {
       rethrowSystemError(error);
-      throw new AppError(
-        422,
-        "We could not remove the ID page from this PDF. Upload the report without that page.",
-      );
+      throw new AppError(422, pdfTrimFailureMessage);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

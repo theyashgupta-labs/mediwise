@@ -7,7 +7,13 @@ import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
+import {
+  AppError,
+  ClaimLostError,
+  ReadStoppedError,
+  ToolRefusalError,
+} from "../../common/errors.js";
+import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-copy.js";
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
@@ -17,8 +23,9 @@ import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave } from "../spend/index.js";
-import { processReport, readReport } from "./process-report.service.js";
-import { deleteReport } from "./reports.service.js";
+import { failReport, processReport, readReport } from "./process-report.service.js";
+import type { updateReportStatus } from "./reports.repo.js";
+import { deleteReport, retryReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
@@ -175,6 +182,7 @@ const files = vi.hoisted(() => ({
   known: false,
   reserved: new Set<string>(),
   markOriginal: vi.fn(),
+  updateStatus: vi.fn<typeof updateReportStatus>(),
   queued: new Set<string>(),
   events: [] as string[],
   transfers: [] as string[],
@@ -215,6 +223,7 @@ vi.mock("../profiles/profiles.repo.js", () => ({
 
 vi.mock("./reports.repo.js", () => ({
   findReportById: async () => ({ status: "failed", profileId: files.profileId }),
+  listReportFiles: async () => files.rows,
   deleteReport: async () => ({ deletedCount: 1 }),
   findReportForProcessing: async () => ({
     id: "r",
@@ -225,7 +234,7 @@ vi.mock("./reports.repo.js", () => ({
     files: files.rows,
   }),
   saveReportResult: files.saveResult,
-  updateReportStatus: async () => {},
+  updateReportStatus: files.updateStatus,
   listProfileFileHashes: async () => (files.known ? ["hash"] : []),
   swapReportFile: async (
     _owner: string,
@@ -326,6 +335,7 @@ beforeEach(() => {
   files.events.length = 0;
   files.reserved.clear();
   files.markOriginal.mockReset();
+  files.updateStatus.mockReset().mockResolvedValue("updated");
   files.queued.clear();
   files.remove.mockReset().mockImplementation(async () => {
     files.events.push("remove");
@@ -821,6 +831,45 @@ test("a deleted original stops the whole report before any download or Claude ca
   });
   expect(files.downloads).toBe(0);
   expect(edge.create).not.toHaveBeenCalled();
+});
+
+test.each([
+  { step: "trim", expected: pdfTrimFailureMessage },
+  { step: "upload", expected: trimFailureMessage },
+])("a final $step failure deletes the PDF and gives upload advice", async ({ step, expected }) => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const original = files.rows[0]!;
+  const marked = new Set<string>();
+  files.markOriginal.mockImplementation((path: string) => marked.add(path));
+  files.remove.mockImplementation(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+  const failure = step === "trim" ? new AppError(422, pdfTrimFailureMessage) : new Error("Upload");
+  if (step === "trim") {
+    const pdf = await import("../../lib/pdf-pages.js");
+    const trim = vi.spyOn(pdf, "keepPdfPages").mockRejectedValueOnce(failure);
+    onTestFinished(() => trim.mockRestore());
+  } else {
+    files.upload.mockRejectedValueOnce(failure);
+  }
+  const error = await processReport("r", reportUsage()).catch((caught: unknown) => caught);
+  expect(error).toBe(failure);
+  expect(marked.has(original.storagePath)).toBe(true);
+  const stored = { status: "processing", error: "" };
+  files.updateStatus.mockImplementationOnce(async (...args) => {
+    const trimFailure = args[8];
+    if (!trimFailure || !marked.has(original.storagePath)) return "updated" as const;
+    stored.status = args[1];
+    stored.error = trimFailure.message;
+    Object.assign(original, { skipReason: "identity", pageClasses: null });
+    files.queued.add(original.storagePath);
+    return "dropped" as const;
+  });
+  await failReport("r", error);
+  expect(stored).toEqual({ status: "failed", error: expected });
+  expect(files.raw.has(original.storagePath)).toBe(false);
+  await expect(retryReport("owner", "r")).rejects.toMatchObject({ status: 409 });
 });
 
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {

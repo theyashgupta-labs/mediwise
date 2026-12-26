@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { afterAll, expect, inject, onTestFinished, test, vi } from "vitest";
+import { AppError } from "../../common/errors.js";
+import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { db } from "../../db/client.js";
 import {
   deletionLog,
@@ -101,7 +103,7 @@ async function film() {
 const deletedMessage =
   "We could not remove the ID page, so we deleted your file. Upload the report again.";
 
-test.each(["trim", "upload"])(
+test.each(["trim", "upload", "untrimmable PDF"])(
   "the last failed %s removes the original PDF and explains why the report failed",
   async (step) => {
     const { userId, reportId } = await queuedReport("pdf");
@@ -121,24 +123,26 @@ test.each(["trim", "upload"])(
     const classify = vi
       .spyOn(classification, "classifyPages")
       .mockResolvedValue(["raw_image", "identity_document"]);
-    const failure = new Error(step);
+    const untrimmable = step === "untrimmable PDF";
+    const failure = untrimmable ? new AppError(422, pdfTrimFailureMessage) : new Error(step);
     const failedStep =
-      step === "trim"
-        ? vi.spyOn(pdfPages, "keepPdfPages").mockRejectedValue(failure)
-        : vi.spyOn(storage, "upload").mockRejectedValue(failure);
+      step === "upload"
+        ? vi.spyOn(storage, "upload").mockRejectedValue(failure)
+        : vi.spyOn(pdfPages, "keepPdfPages").mockRejectedValue(failure);
     onTestFinished(() => {
       classify.mockRestore();
       failedStep.mockRestore();
     });
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    const attempts = untrimmable ? 1 : 3;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
-      if (attempt < 3) expect(await storage.download(storagePath)).toEqual(pdf);
+      if (attempt < attempts) expect(await storage.download(storagePath)).toEqual(pdf);
     }
     await failReport(reportId, failure);
     await expect(storage.download(storagePath)).rejects.toBeDefined();
     expect(await findReportById(userId, reportId)).toMatchObject({
       status: "failed",
-      error: deletedMessage,
+      error: untrimmable ? pdfTrimFailureMessage : deletedMessage,
     });
     expect(await listReportFiles(reportId)).toMatchObject([
       { skipReason: "identity", pageClasses: null },

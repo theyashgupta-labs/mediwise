@@ -21,7 +21,7 @@ import {
   ReadStoppedError,
   ToolRefusalError,
 } from "../../common/errors.js";
-import { trimFailureMessage } from "../../common/problem-copy.js";
+import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-copy.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
@@ -1057,6 +1057,8 @@ export async function failReport(
     error instanceof AppError || error instanceof ReadStoppedError
       ? error.message
       : readFailureMessage;
+  const pdfTrimFailed =
+    error instanceof AppError && error.status === 422 && error.message === pdfTrimFailureMessage;
   const result = await repo.updateReportStatus(
     reportId,
     "failed",
@@ -1066,7 +1068,10 @@ export async function failReport(
     undefined,
     claim,
     undefined,
-    { message: trimFailureMessage, requireExpired: source === "retention" },
+    {
+      message: pdfTrimFailed ? pdfTrimFailureMessage : trimFailureMessage,
+      requireExpired: source === "retention",
+    },
   );
   if (result === "dropped") await drainStorageDeletions();
   if (result === "missing") await refundReport(reportId, claim);
