@@ -182,6 +182,7 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
 export async function getReportDetail(userId: string, id: string, locale: TextLocale = "en") {
   const row = await repo.findDetailById(userId, id);
   if (!row) throw new AppError(404, "We could not find this report");
+  if (row.hasStorageDeletions) void drainStorageDeletions(`${userId}/${row.report.id}/`);
   const report = {
     ...row.report,
     error: row.report.error && problemText(row.report.error, locale),

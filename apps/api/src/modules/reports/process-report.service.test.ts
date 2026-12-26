@@ -339,10 +339,8 @@ test.each(["identity", "duplicate"])(
     await expect(processReport("r", reportUsage())).rejects.toMatchObject({
       status: files.known ? 409 : 422,
     });
-    expect(files.events).toEqual([reason, "failed"]);
+    expect(files.events).toEqual([reason, "failed", "remove"]);
     if (files.known) expect(edge.create).not.toHaveBeenCalled();
-    const { drainStorageDeletions } = await import("../storage-deletions/index.js");
-    await drainStorageDeletions();
     expect(files.remove).toHaveBeenNthCalledWith(2, ["path-0"]);
   },
 );

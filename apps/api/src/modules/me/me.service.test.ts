@@ -57,6 +57,7 @@ test("account deletion commits rows then attempts prior and current files in bat
     if (paths.includes("earlier")) throw new Error("offline");
   });
   await deleteMe("owner");
-  expect(edge.order).toEqual(["rows", "1000", "2", "auth"]);
-  expect(edge.remove.mock.calls.flat(2)).toEqual(["earlier", ...edge.files]);
+  expect(edge.order).toEqual(["rows", "1000", "1000", "2", "auth"]);
+  const paths = ["earlier", ...edge.files];
+  expect(edge.remove.mock.calls.flat(2)).toEqual([...paths.slice(0, 1000), ...paths]);
 });
