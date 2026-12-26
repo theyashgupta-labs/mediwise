@@ -561,17 +561,21 @@ function checkRereadJobs(state: { latest: string; hasUnfinished: boolean } | und
   if (state && state.latest !== "done") throw new Error("The latest job for this report failed.");
 }
 
-type SaveReport = () => ReturnType<typeof repo.saveReportResult>;
+type PendingReport = {
+  propose: () => Promise<void>;
+  save: () => ReturnType<typeof repo.saveReportResult>;
+};
 
 function pendingReport(jobId: string, reportId: string) {
-  return pendingSave<SaveReport>("report", jobId, reportId);
+  return pendingSave<PendingReport>("report", jobId, reportId);
 }
 
 export function discardReportSave(jobId: string, reportId: string) {
   pendingReport(jobId, reportId).drop();
 }
 
-async function finishReport(reportId: string, save: SaveReport, jobId?: string) {
+async function finishReport(reportId: string, result: PendingReport, jobId?: string) {
+  const { save } = result;
   const pending = jobId ? pendingReport(jobId, reportId) : undefined;
   try {
     const saved = await save().catch((error: unknown) => {
@@ -583,7 +587,7 @@ async function finishReport(reportId: string, save: SaveReport, jobId?: string) 
     return saved;
   } catch (error) {
     if (error instanceof ClaimLostError) pending?.drop();
-    else pending?.keep(save);
+    else pending?.keep(result);
     throw error;
   }
 }
@@ -621,13 +625,18 @@ export async function processReport(
   }
   const read = () => readReportFiles(report, usage, reclassify, skip, claim?.id);
   try {
-    if (pending?.value) {
+    if (claim && pending?.value) {
       if (await isAccountDeleted(report.ownerUserId)) {
         pending.drop();
         return false;
       }
       await assertJobClaim("write");
-      return Boolean(await finishReport(reportId, pending.value, claim?.id));
+      await pending.value.propose();
+      const saved = await finishReport(reportId, pending.value, claim.id);
+      if (saved === true) {
+        log.info(`process_report report=${reportId} step=save_kept job=${claim.id}`);
+      }
+      return Boolean(saved);
     }
     return await claudeUser.run(report.ownerUserId, () =>
       source === "job"
@@ -762,12 +771,9 @@ async function readReportFiles(
   };
   const scored = read?.hasLab ? read : undefined;
   const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
-  await proposeLinks(
-    report.ownerUserId,
-    report.profileId,
-    { ...report, id: reportId, date: current.date },
-    current,
-  );
+  const dated = { ...report, id: reportId, date: current.date };
+  const propose = () => proposeLinks(report.ownerUserId, report.profileId, dated, current);
+  await propose();
   const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
   const {
     findings: drafts,
@@ -786,10 +792,6 @@ async function readReportFiles(
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
-  if (await isAccountDeleted(report.ownerUserId)) {
-    step("discarded");
-    return false;
-  }
   const save = () =>
     repo.saveReportResult(
       reportId,
@@ -821,7 +823,7 @@ async function readReportFiles(
       skip,
       jobId,
     );
-  const saved = await finishReport(reportId, save, jobId);
+  const saved = await finishReport(reportId, { propose, save }, jobId);
   if (saved === "skipped") return true;
   if (!saved) {
     step("discarded");

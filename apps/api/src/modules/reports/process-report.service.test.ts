@@ -165,19 +165,24 @@ const files = vi.hoisted(() => ({
   missing: false,
   downloads: 0,
   saveResult: vi.fn(),
-  deleted: false,
+  deleted: vi.fn(),
+  near: vi.fn(),
+  visits: vi.fn(),
+  links: vi.fn(),
   drains: 0,
   upload: vi.fn(),
   remove: vi.fn(),
 }));
 
-vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => files.deleted }));
+vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: files.deleted }));
 vi.mock("../spend/spend.repo.js", () => ({ listUserJobsLastDay: async () => [] }));
 vi.mock("../findings/findings.repo.js", () => ({
   findEarlierVisits: async () => [],
-  findVisits: async () => new Map(),
+  findVisits: files.visits,
 }));
 vi.mock("../links/links.repo.js", () => ({
+  listNearReports: files.near,
+  insertDetectedLinks: files.links,
   listLinks: async () => [],
   listReportsAfter: async () => [],
   listVisitDates: async () => [],
@@ -235,7 +240,10 @@ beforeEach(() => {
   files.missing = false;
   files.downloads = 0;
   files.saveResult.mockReset();
-  files.deleted = false;
+  files.deleted.mockReset().mockResolvedValue(false);
+  files.near.mockReset().mockResolvedValue([]);
+  files.visits.mockReset().mockResolvedValue(new Map());
+  files.links.mockClear();
   files.drains = 0;
   files.upload.mockReset();
   files.skipped.clear();
@@ -621,6 +629,65 @@ test.each([
   }
 });
 
+test("a retry after a link lookup error proposes a new match before saving", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["imaging_report"];
+  const study = {
+    page: 1,
+    kind: "xray",
+    bodyRegion: "Chest",
+    performedAt: "2026-01-01",
+    signedBy: null,
+    findings: null,
+    impression: null,
+    familyHistory: null,
+    measurements: [],
+  };
+  edge.create.mockResolvedValue({
+    content: [{ type: "tool_use", name: "record_studies", input: { studies: [study] } }],
+    usage: { input_tokens: 100, output_tokens: 10 },
+  });
+  const usage = reportUsage();
+  const run = (attempts: number) =>
+    processReport("r", usage, false, "job", false, { id: "links", attempts });
+  files.saveResult
+    .mockRejectedValueOnce(files.saveError)
+    .mockRejectedValueOnce(files.saveError)
+    .mockResolvedValueOnce(true);
+  await expect(run(1)).rejects.toBe(files.saveError);
+  expect(files.near).toHaveBeenCalledTimes(1);
+
+  const failure = new Error("Lookup failed");
+  files.near.mockRejectedValueOnce(failure);
+  await expect(run(2)).rejects.toBe(failure);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+
+  const date = "2026-01-02";
+  files.near.mockResolvedValueOnce([{ id: "later", date, createdAt: new Date(date) }]);
+  const visit = { date, studies: [{ ...study, performedAt: date }] };
+  files.visits.mockResolvedValueOnce(new Map([["later", { visit }]]));
+  await expect(run(3)).resolves.toBe(true);
+  expect(files.links).toHaveBeenLastCalledWith("owner", [
+    { earlierReportId: "r", laterReportId: "later", kind: "repeat" },
+  ]);
+  expect(files.links.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    files.saveResult.mock.invocationCallOrder.at(-1)!,
+  );
+  expect(files.downloads).toBe(1);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("the first save relies on the transaction to discard a deleted account", async () => {
+  await photos([1]);
+  stubClassification(() => "raw_image");
+  files.deleted.mockRejectedValueOnce(new Error("Standalone lookup failed"));
+  files.saveResult.mockResolvedValueOnce(false);
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(false);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+  expect(files.deleted).not.toHaveBeenCalled();
+});
+
 test("a job retries the final save without downloading or classifying the file again", async () => {
   await photos([1]);
   const { calls } = stubClassification(() => "raw_image");
@@ -636,8 +703,11 @@ test("a job retries the final save without downloading or classifying the file a
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
   const paid = structuredClone(usage);
+  const info = vi.spyOn(log, "info");
+  onTestFinished(() => info.mockRestore());
 
   await expect(run(2)).resolves.toBe(true);
+  expect(info).toHaveBeenCalledExactlyOnceWith("process_report report=r step=save_kept job=job");
   expect(files.downloads).toBe(1);
   expect(calls).toEqual([1]);
   expect(edge.create).toHaveBeenCalledTimes(1);
@@ -667,13 +737,12 @@ test.each(["lost claim", "deleted account", "missing report"])(
       );
       await expect(retry).rejects.toBeInstanceOf(ClaimLostError);
     } else {
-      files.deleted = reason === "deleted account";
-      if (!files.deleted) files.saveResult.mockResolvedValueOnce(false);
+      if (reason === "deleted account") files.deleted.mockResolvedValueOnce(true);
+      else files.saveResult.mockResolvedValueOnce(false);
       await expect(run(2)).resolves.toBe(false);
     }
     expect(files.downloads).toBe(1);
 
-    files.deleted = false;
     await expect(run(3)).resolves.toBe(true);
     expect(files.downloads).toBe(2);
   },
