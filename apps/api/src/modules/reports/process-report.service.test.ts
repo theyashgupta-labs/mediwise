@@ -1,12 +1,17 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
-import { readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { ClaimLostError, ReadStoppedError } from "../../common/errors.js";
+import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
+import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
@@ -161,12 +166,15 @@ const files = vi.hoisted(() => ({
     pageClasses?: string[];
   }[],
   raw: new Map<string, Buffer>(),
+  downloaded: new Map<string, Buffer>(),
+  read: vi.fn<(path: string) => Buffer>(),
   skipped: new Map<string, string>(),
   saveErrors: new Map<string, Error>(),
   saveError: new TypeError("Save failed"),
   known: false,
   queued: new Set<string>(),
   events: [] as string[],
+  transfers: [] as string[],
   saved: [] as string[],
   missing: false,
   downloads: 0,
@@ -237,9 +245,13 @@ vi.mock("../spend/spend.repo.js", () => ({
 vi.mock("../../lib/storage.js", () => ({
   download: async (path: string) => {
     files.downloads++;
-    return files.raw.get(path);
+    files.transfers.push(`download ${path}`);
+    const data = files.read(path);
+    files.downloaded.set(path, data);
+    return data;
   },
-  upload: files.upload,
+  upload: async (path: string, data: Buffer, mime: string) =>
+    files.upload(path, Buffer.from(data), mime),
   remove: files.remove,
 }));
 
@@ -258,12 +270,15 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 beforeEach(() => {
   files.rows.length = 0;
   files.raw.clear();
+  files.downloaded.clear();
+  files.read.mockReset().mockImplementation((path) => Buffer.from(files.raw.get(path)!));
   files.saved.length = 0;
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
   files.person = {};
   files.saveResult.mockReset().mockResolvedValue(true);
+  files.transfers.length = 0;
   files.deleted.mockReset().mockResolvedValue(false);
   files.near.mockReset().mockResolvedValue([]);
   files.visits.mockReset().mockResolvedValue(new Map());
@@ -468,6 +483,175 @@ async function pdfWithIdentityPage() {
   });
   files.missing = true;
 }
+
+async function distinctPdfs(count: number) {
+  const template = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const offset = template.indexOf("13.5");
+  expect(offset).toBeGreaterThan(0);
+  for (let index = 0; index < count; index++) {
+    const storagePath = `path-${index}`;
+    const pdf = Buffer.from(template);
+    pdf.write(`13.${index}`, offset);
+    files.rows.push({ id: `file-${index}`, storagePath, mime: "application/pdf" });
+    files.raw.set(storagePath, pdf);
+  }
+}
+
+function stubPdfClassification(second?: Error | "refusal") {
+  let active = 0;
+  let calls = 0;
+  const timing = { peak: 0 };
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    if (name === "record_extraction") throw extractionError;
+    expect(name).toBe("classify_pages");
+    calls++;
+    if (calls === 2 && second instanceof Error) throw second;
+    if (calls === 2 && second === "refusal") {
+      return {
+        content: [],
+        stop_reason: "refusal",
+        usage: { input_tokens: 10, output_tokens: 1 },
+      };
+    }
+    active++;
+    timing.peak = Math.max(timing.peak, active);
+    await delay(100);
+    active--;
+    const input = { pages: ["lab_panel", "identity_document"] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 10, output_tokens: 1 },
+    };
+  });
+  return timing;
+}
+
+async function largePdfs(count: number) {
+  await distinctPdfs(count);
+  const dir = await mkdtemp(join(tmpdir(), "mediwise-trim-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const filler = join(dir, "filler.bin");
+  const input = join(dir, "input.pdf");
+  const retainedPages = new Map<string, string>();
+  await writeFile(filler, randomBytes(11 * 1024 * 1024));
+  for (const [path, pdf] of files.raw) {
+    const pages = await pdfPageTexts(pdf);
+    expect(pages).toEqual([expect.any(String), null]);
+    retainedPages.set(path, pages![0]!);
+    const output = join(dir, `${path}.pdf`);
+    await writeFile(input, pdf);
+    await runPdfTool("pdfattach", [input, filler, output]);
+    const large = await readFile(output);
+    expect(large.length).toBeGreaterThan(10 * 1024 * 1024);
+    files.raw.set(path, large);
+  }
+  return retainedPages;
+}
+
+test("each large PDF is trimmed and uploaded before the next download", async () => {
+  const retainedPages = await largePdfs(4);
+  stubPdfClassification();
+  files.upload.mockImplementation(async (path: string) => {
+    expect(files.downloaded.get(path)?.byteLength).toBe(0);
+    expect(files.raw.get(path)!.byteLength).toBeGreaterThan(10 * 1024 * 1024);
+    files.transfers.push(`upload ${path}`);
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(files.transfers).toEqual(
+    files.rows.flatMap(({ storagePath }) => [`download ${storagePath}`, `upload ${storagePath}`]),
+  );
+  for (const [index, { storagePath }] of files.rows.entries()) {
+    const [path, data, mime] = files.upload.mock.calls[index]!;
+    expect(path).toBe(storagePath);
+    expect(mime).toBe("application/pdf");
+    expect(await pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
+  }
+}, 30_000);
+
+function trackTrimmedUploads(retainedPages: Map<string, string>, uploadError?: Error) {
+  const uploaded: [string, Buffer][] = [];
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    if (path === "path-1" && uploadError) throw uploadError;
+    uploaded.push([path, data]);
+  });
+  return async (indexes: number[]) => {
+    expect(uploaded.map(([path]) => path)).toEqual(indexes.map((index) => `path-${index}`));
+    expect(files.saved).toEqual(indexes.map((index) => `file-${index}`));
+    for (const [path, data] of uploaded) {
+      expect(await pdfPageTexts(data)).toEqual([retainedPages.get(path)]);
+    }
+  };
+}
+
+test.each(["classification", "download", "upload"])(
+  "a failed %s on the second large PDF still allows every other PDF to be trimmed",
+  async (step) => {
+    const retainedPages = await largePdfs(4);
+    const failure = new Error(`${step} failed`);
+    if (step === "download") {
+      files.read.mockImplementation((path) => {
+        if (path === "path-1") throw failure;
+        return Buffer.from(files.raw.get(path)!);
+      });
+    }
+    stubPdfClassification(step === "classification" ? failure : undefined);
+    const uploadError = step === "upload" ? failure : undefined;
+    const expectTrimmed = trackTrimmedUploads(retainedPages, uploadError);
+
+    await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+
+    await expectTrimmed([0, 2, 3]);
+  },
+  30_000,
+);
+
+test("a refusal trims the other large PDFs in its four-file window only", async () => {
+  const retainedPages = await largePdfs(6);
+  stubPdfClassification("refusal");
+  const expectTrimmed = trackTrimmedUploads(retainedPages);
+
+  await expect(processReport("r", reportUsage(), false, "job")).rejects.toStrictEqual(
+    new ReadStoppedError("refusal"),
+  );
+
+  await expectTrimmed([0, 2, 3, 4]);
+  expect(files.read.mock.calls.map(([path]) => path)).toEqual([
+    "path-0",
+    "path-1",
+    "path-2",
+    "path-3",
+    "path-4",
+  ]);
+  expect(edge.create).toHaveBeenCalledTimes(5);
+}, 30_000);
+
+test("four small two-page PDFs classify in parallel after the first PDF", async () => {
+  await distinctPdfs(5);
+  const timing = stubPdfClassification();
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(timing.peak).toBe(4);
+  expect(files.upload).toHaveBeenCalledTimes(5);
+});
+
+test("trimming a PDF view leaves its shared backing store intact", async () => {
+  await distinctPdfs(1);
+  const pdf = files.raw.get("path-0")!;
+  const shared = Buffer.alloc(pdf.length + 1, 42);
+  pdf.copy(shared, 1);
+  files.read.mockReturnValueOnce(shared.subarray(1));
+  stubPdfClassification();
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+
+  expect(files.upload).toHaveBeenCalledTimes(1);
+  expect(shared[0]).toBe(42);
+  expect(shared.subarray(1)).toEqual(pdf);
+});
 
 test("removing a page downloads the PDF only once", async () => {
   await pdfWithIdentityPage();
@@ -861,6 +1045,65 @@ test("two failed saves log both error names without their messages", async () =>
     ["process_report report=r step=sort error=TypeError"],
     ["process_report report=r step=sort error=RangeError"],
   ]);
+});
+
+test("two initial connection failures stop classification before the third file", async () => {
+  await photos([1, 2, 3]);
+  const first = new Anthropic.APIConnectionTimeoutError();
+  const { calls } = stubClassification((photo) => {
+    if (photo === 1) throw first;
+    throw new Anthropic.APIConnectionError({ cause: new Error("Offline") });
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(first);
+  expect(calls).toEqual([1, 2]);
+  expect(files.downloads).toBe(2);
+});
+
+test("a successful classification between timeouts lets the next window run", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  const first = new Anthropic.APIConnectionTimeoutError();
+  stubClassification((photo) => {
+    if (photo === 2) throw first;
+    if (photo === 4) throw new Anthropic.APIConnectionTimeoutError();
+    if (photo === 5) throw new Error("Other failure");
+    return photo === 6 ? "identity_document" : "lab_panel";
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(first);
+  expect(files.skipped.get("file-5")).toBe("identity");
+});
+
+test.each(["daily limit", "operator refusal", "outage"])(
+  "a later %s finishes its window and preserves the earlier failure",
+  async (stop) => {
+    await photos([1, 2, 3, 4, 5, 6]);
+    files.saveErrors.set("file-0", files.saveError);
+    stubClassification((photo) => {
+      if (photo === 2 && stop === "daily limit") throw new ReadStoppedError("daily_limit");
+      if (photo === 2 && stop === "operator refusal") return "refusal";
+      if (stop === "outage" && (photo === 2 || photo === 3)) {
+        throw new Anthropic.APIConnectionTimeoutError();
+      }
+      return photo === 5 ? "identity_document" : "lab_panel";
+    });
+
+    await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
+    expect(files.skipped.get("file-4")).toBe("identity");
+    expect(files.downloads).toBe(5);
+    expect(edge.create).toHaveBeenCalledTimes(5);
+  },
+);
+
+test("an operator refusal stops after its window with a tool refusal error", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  stubClassification((photo) => (photo === 2 ? "refusal" : "lab_panel"));
+
+  await expect(processReport("r", reportUsage(), false, "operator")).rejects.toBeInstanceOf(
+    ToolRefusalError,
+  );
+  expect(files.saved).toEqual(["file-0", "file-2", "file-3", "file-4"]);
+  expect(files.downloads).toBe(5);
 });
 
 test("a refusal preserves usage from slower siblings and stops the next batch", async () => {

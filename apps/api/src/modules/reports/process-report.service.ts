@@ -14,9 +14,15 @@ import {
 import type { ExtractedMarker, ExtractedReport, PageClass } from "@mediwise/shared";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { AppError, ClaimLostError, ReadStoppedError } from "../../common/errors.js";
+import {
+  AppError,
+  ClaimLostError,
+  ReadStoppedError,
+  ToolRefusalError,
+} from "../../common/errors.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
+import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { download, upload } from "../../lib/storage.js";
@@ -26,6 +32,7 @@ import {
   addUnrecordedCall,
   checkedLabName,
   extractReport,
+  isClaudeConnectionError,
   isJobAtDailyCostLimit,
   mapMarkers,
   type ReportFileData,
@@ -59,6 +66,7 @@ import * as repo from "./reports.repo.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
 const maxPagesBytes = 40 * 1024 * 1024;
+const batchRawByteLimit = 10 * 1024 * 1024;
 const photoPixels = 1568;
 const derivedNames = new Map(derived.map((entry) => [entry.key, entry.name]));
 
@@ -137,20 +145,26 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
   type PreparedFile = {
     file: StoredReport["files"][number];
-    raw: Buffer;
+    raw: Buffer | undefined;
     sha256: string;
     pages: ReportPage[];
   };
 
   const files = report.files.filter((file) => !file.skipReason);
   let batchSize = 1;
+  let windowEnd = 0;
+  let firstFailure: { error: unknown } | undefined;
+  let windowFailure: { error: unknown } | undefined;
+  let connectionFailures = 0;
+  let outage = false;
+  let stopped: ReadStoppedError | ToolRefusalError | undefined;
   for (let offset = 0; offset < files.length;) {
-    const batch = files.slice(offset, offset + batchSize);
-    offset += batch.length;
-    const prepared: PreparedFile[] = [];
-    let preparationFailure: { error: unknown } | undefined;
-    try {
-      for (const file of batch) {
+    if (offset === windowEnd) windowEnd = Math.min(offset + batchSize, files.length);
+    let retainedBytes = 0;
+    const prepared: (PreparedFile | { error: unknown })[] = [];
+    while (offset < windowEnd) {
+      const file = files[offset++]!;
+      try {
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
@@ -164,34 +178,48 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           known.add(sha256);
         }
         const pages = await readPages(await readableFile(file.mime, raw));
-        prepared.push({ file, raw, sha256, pages });
+        const canTrim = file.mime === "application/pdf" && pages.length > 1;
+        prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
+        if (canTrim) retainedBytes += raw.length;
+        if (retainedBytes >= batchRawByteLimit) break;
+      } catch (error) {
+        if (error instanceof ClaimLostError) throw error;
+        prepared.push({ error });
       }
-    } catch (error) {
-      if (error instanceof ClaimLostError) throw error;
-      preparationFailure = { error };
     }
 
     const results = await Promise.allSettled(
-      prepared.map(({ file, pages }) =>
-        !file.pageClasses || reclassify ? classifyPages(pages, usage) : undefined,
-      ),
+      prepared.map((item) => {
+        if ("error" in item) return undefined;
+        if (!item.file.pageClasses || reclassify) return classifyPages(item.pages, usage);
+        return undefined;
+      }),
     );
     for (const result of results) {
       if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
         throw result.reason;
       }
     }
-    let firstFailure: { error: unknown } | undefined;
-    let stopped: ReadStoppedError | undefined;
     for (const [i, result] of results.entries()) {
+      const item = prepared[i]!;
+      if ("error" in item) {
+        windowFailure ??= item;
+        continue;
+      }
       if (result.status === "rejected") {
-        if (result.reason instanceof ReadStoppedError) stopped ??= result.reason;
-        firstFailure ??= { error: result.reason };
+        const error: unknown = result.reason;
+        if (error instanceof ReadStoppedError || error instanceof ToolRefusalError) {
+          stopped ??= error;
+        } else if (isClaudeConnectionError(error)) {
+          connectionFailures++;
+          if (connectionFailures >= 2) outage = true;
+        }
+        windowFailure ??= { error };
         continue;
       }
       let rewritten = false;
       try {
-        const { file, raw, sha256, pages } = prepared[i]!;
+        const { file, sha256, pages } = item;
         let classes: PageClass[] | undefined = file.pageClasses?.filter(
           (pageClass) => pageClass !== "identity_document",
         );
@@ -200,6 +228,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         );
         const fresh = result.value;
         if (fresh) {
+          connectionFailures = 0;
           batchSize = 4;
           let next = 0;
           const pageClasses =
@@ -216,10 +245,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             continue;
           }
           if (kept.length < fresh.length) {
-            const trimmed = await keepPdfPages(raw, kept);
-            await assertJobClaim("write");
-            await upload(file.storagePath, trimmed, file.mime);
-            rewritten = true;
+            const trimmed = await keepPdfPages(item.raw!, kept);
+            releaseFileBytes(item.raw!);
+            item.raw = undefined;
+            try {
+              await assertJobClaim("write");
+              await upload(file.storagePath, trimmed, file.mime);
+              rewritten = true;
+            } finally {
+              releaseFileBytes(trimmed);
+            }
           }
           await assertJobClaim("write");
           const updated = await repo.updateReportFile(file.id, { sha256, pageClasses });
@@ -252,15 +287,18 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           if (rewritten) await drainStorageDeletions();
           throw error;
         }
-        firstFailure ??= { error };
+        windowFailure ??= { error };
         const name = error instanceof Error ? error.name : "unknown";
         log.error(`process_report report=${report.id} step=sort error=${name}`);
       }
     }
-    if (stopped) throw stopped;
-    if (firstFailure) throw firstFailure.error;
-    if (preparationFailure) throw preparationFailure.error;
+    if (offset === windowEnd) {
+      firstFailure ??= stopped ? { error: stopped } : windowFailure;
+      if (stopped || outage) break;
+      windowFailure = undefined;
+    }
   }
+  if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
       throw new AppError(409, "This file is already in your reports.");
