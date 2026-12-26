@@ -32,7 +32,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { AppError } from "../../common/errors.js";
-import { problemText, trimFailureMessage } from "../../common/problem-copy.js";
+import {
+  pdfTrimFailureMessage,
+  problemText,
+  trimFailureMessage,
+} from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
 import { createSignedUploadUrl, list, readFileHeader } from "../../lib/storage.js";
@@ -683,7 +687,9 @@ export async function retryReport(
   const report = await getReport(userId, id);
   const files = await repo.listReportFiles(id, userId);
   if (files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
-    throw new AppError(409, trimFailureMessage);
+    const message =
+      report.error === pdfTrimFailureMessage ? pdfTrimFailureMessage : trimFailureMessage;
+    throw new AppError(409, message);
   }
   if (report.status !== "failed")
     throw new AppError(409, "You can retry only a report that failed");

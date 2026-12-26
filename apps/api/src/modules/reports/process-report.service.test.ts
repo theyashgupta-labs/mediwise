@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
@@ -831,6 +832,34 @@ test("a deleted original stops the whole report before any download or Claude ca
   });
   expect(files.downloads).toBe(0);
   expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("an untrimmable PDF takes priority over an earlier damaged photo", async () => {
+  await distinctPdfs(1);
+  files.rows.unshift({ id: "photo", storagePath: "photo.jpg", mime: "image/jpeg" });
+  files.raw.set("photo.jpg", Buffer.from("damaged photo"));
+  stubPdfClassification();
+  const pdf = await import("../../lib/pdf-pages.js");
+  const failure = new AppError(422, pdfTrimFailureMessage);
+  const trim = vi.spyOn(pdf, "keepPdfPages").mockRejectedValueOnce(failure);
+  onTestFinished(() => trim.mockRestore());
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect(files.markOriginal).toHaveBeenCalledExactlyOnceWith("path-0");
+});
+
+test("a lost claim takes priority over an earlier untrimmable PDF", async () => {
+  await distinctPdfs(2);
+  const lost = new ClaimLostError();
+  stubPdfClassification(lost);
+  const pdf = await import("../../lib/pdf-pages.js");
+  const trim = vi
+    .spyOn(pdf, "keepPdfPages")
+    .mockRejectedValueOnce(new AppError(422, pdfTrimFailureMessage));
+  onTestFinished(() => trim.mockRestore());
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(lost);
+  expect(files.markOriginal).toHaveBeenCalledExactlyOnceWith("path-0");
 });
 
 test.each([
@@ -1716,9 +1745,14 @@ test("near the daily limit a job reads studies one at a time and stops before th
 
 test("a job reads a group sequentially when one study reaches the input estimate cap", async () => {
   await photos([1, 2]);
-  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
-  const scans = Array.from({ length: 21 }, () => 1);
-  files.raw.set("scans", await keepPdfPages(pdf, scans));
+  const dir = await mkdtemp(join(tmpdir(), "mediwise-scans-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const input = fileURLToPath(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const output = join(dir, "scans.pdf");
+  await runPdfTool("pdfseparate", ["-f", "2", "-l", "2", input, join(dir, "page-%d.pdf")]);
+  const scans = Array.from({ length: 21 }, () => join(dir, "page-2.pdf"));
+  await runPdfTool("pdfunite", [...scans, output]);
+  files.raw.set("scans", await readFile(output));
   const overlaps = stubStudies();
   files.rows.push({
     id: "scans",

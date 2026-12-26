@@ -134,6 +134,12 @@ const studyClasses = new Set<PageClass>([
   "pathology_report",
 ]);
 
+function isPdfTrimFailure(error: unknown) {
+  return (
+    error instanceof AppError && error.status === 422 && error.message === pdfTrimFailureMessage
+  );
+}
+
 async function requireFileWrite(write: Promise<boolean>) {
   if (await write) return;
   await assertJobClaim("write");
@@ -328,6 +334,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         }
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
+        if (isPdfTrimFailure(error)) firstFailure = { error };
         windowFailure ??= { error };
         const name = error instanceof Error ? error.name : "unknown";
         log.error(`process_report report=${report.id} step=sort error=${name}`);
@@ -1057,8 +1064,6 @@ export async function failReport(
     error instanceof AppError || error instanceof ReadStoppedError
       ? error.message
       : readFailureMessage;
-  const pdfTrimFailed =
-    error instanceof AppError && error.status === 422 && error.message === pdfTrimFailureMessage;
   const result = await repo.updateReportStatus(
     reportId,
     "failed",
@@ -1069,7 +1074,7 @@ export async function failReport(
     claim,
     undefined,
     {
-      message: pdfTrimFailed ? pdfTrimFailureMessage : trimFailureMessage,
+      message: isPdfTrimFailure(error) ? pdfTrimFailureMessage : trimFailureMessage,
       requireExpired: source === "retention",
     },
   );

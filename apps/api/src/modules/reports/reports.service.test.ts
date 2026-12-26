@@ -1,5 +1,6 @@
 import { policyVersion, reportStatuses } from "@mediwise/shared";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
 import * as storage from "../../lib/storage.js";
@@ -203,6 +204,24 @@ test.each(["user", "operator"] as const)("a deleted original blocks a %s retry",
   });
   expect(repo.requeueFailedReport).not.toHaveBeenCalled();
   expect(storage.readFileHeader).not.toHaveBeenCalled();
+});
+
+test("a refused retry keeps the instruction to upload the PDF without the ID page", async () => {
+  const report = { status: "failed", error: pdfTrimFailureMessage };
+  edge.findReportById.mockResolvedValueOnce(report);
+  const file = {
+    storagePath: "owner/id/0.pdf",
+    mime: "application/pdf",
+    size: 1,
+    skipReason: "identity",
+    pageClasses: null,
+  };
+  edge.listReportFiles.mockResolvedValueOnce([file]);
+  await expect(retryReport("owner", "id")).rejects.toMatchObject({
+    status: 409,
+    message: pdfTrimFailureMessage,
+  });
+  expect(repo.requeueFailedReport).not.toHaveBeenCalled();
 });
 
 test("a deleted original does not count as a removed identity page", async () => {

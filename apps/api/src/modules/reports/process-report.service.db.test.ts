@@ -149,7 +149,7 @@ test.each(["trim", "upload", "untrimmable PDF"])(
     ]);
     await expect(retryReport(userId, reportId)).rejects.toMatchObject({
       status: 409,
-      message: deletedMessage,
+      message: untrimmable ? pdfTrimFailureMessage : deletedMessage,
     });
     await expect(processReport(reportId, reportUsage())).rejects.toMatchObject({
       status: 422,
