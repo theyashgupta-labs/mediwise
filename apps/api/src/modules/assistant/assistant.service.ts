@@ -407,7 +407,6 @@ function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, questi
   return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
 }
 
-/** A waiting answer may outlive the chat clear, but never a deletion of its source data. */
 function keepClearedAnswer(ticket: QuestionTicket) {
   const { saved, userId, profileId, dependencies, pendingSave } = ticket;
   if (!saved || !pendingSave.canKeep([userId, ...dependencies])) return;
