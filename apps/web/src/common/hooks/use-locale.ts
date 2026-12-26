@@ -49,7 +49,8 @@ function rememberLocale(locale: Locale) {
  * Keep the visible language unchanged until its catalog is ready.
  *
  * @remarks
- * Invalidation reuses a pending first request, which would cache text in the previous language.
+ * Invalidation reuses pending first loads and leaves inactive refetches running.
+ * Cancel both first so an old response cannot mark text in the previous language as fresh.
  * `index.html` sets `lang` from the same storage key before first paint.
  */
 async function applyLocale(requested: Locale) {
@@ -66,9 +67,7 @@ async function applyLocale(requested: Locale) {
   const changed = current !== locale;
   current = locale;
   if (changed) {
-    void queryClient.cancelQueries({
-      predicate: ({ state }) => state.data === undefined && state.fetchStatus !== "idle",
-    });
+    void queryClient.cancelQueries();
     void queryClient.invalidateQueries();
   }
   document.documentElement.lang = locale;

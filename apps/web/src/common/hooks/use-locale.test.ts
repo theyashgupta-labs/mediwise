@@ -47,6 +47,7 @@ beforeEach(() => {
 test.each([
   { request: "a mounted first load", loader: false, mounted: true, cached: false },
   { request: "a refetch with cached data", loader: false, mounted: true, cached: true },
+  { request: "a refetch after unmount", loader: false, mounted: false, cached: true },
   { request: "a loader before mount", loader: true, mounted: false, cached: false },
   { request: "a loader shared with a mounted page", loader: true, mounted: true, cached: false },
 ])("a switch during $request leaves the page with Hindi data", async (scenario) => {
@@ -71,12 +72,17 @@ test.each([
     : undefined;
   const observer = new QueryObserver(queryClient, options);
   const mount = () => observer.subscribe(() => undefined);
-  let unsubscribe = scenario.mounted ? mount() : undefined;
+  let unsubscribe = scenario.mounted || scenario.cached ? mount() : undefined;
   try {
-    if (scenario.cached) void observer.refetch();
+    const refetch = scenario.cached ? observer.refetch() : undefined;
+    if (!scenario.mounted) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
     expect(queryClient.isFetching({ queryKey: options.queryKey })).toBe(1);
     await store.setLocale("hi");
     release();
+    if (refetch) await refetch;
     if (loader) expect(isCancelledError(await loader)).toBe(true);
     unsubscribe ??= mount();
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("hi"));
