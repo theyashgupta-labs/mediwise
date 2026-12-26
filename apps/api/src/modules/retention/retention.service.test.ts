@@ -24,7 +24,7 @@ const repo = vi.hoisted(() => ({
 vi.mock("./retention.repo.js", () => repo);
 
 const reports = vi.hoisted(() => ({
-  updateReportStatus: vi.fn(async (_id: string) => "dropped"),
+  updateReportStatus: vi.fn<(id: string) => Promise<string>>(async () => "dropped"),
 }));
 vi.mock("../reports/reports.repo.js", () => reports);
 
