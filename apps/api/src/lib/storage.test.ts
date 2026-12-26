@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const edge = vi.hoisted(() => ({
   existing: null as { name: string } | null,
@@ -22,6 +22,7 @@ vi.mock("./supabase.js", () => {
         createBucket: answer("createBucket", { name: "reports" }),
         from: (bucket: string) => ({
           createSignedUploadUrl: answer(`${bucket}.createSignedUploadUrl`, { token: "t" }),
+          createSignedUrl: answer(`${bucket}.createSignedUrl`, { signedUrl: "https://signed/0" }),
           createSignedUrls: answer(`${bucket}.createSignedUrls`, [
             { path: "u/r/0.pdf", signedUrl: "https://signed/0?token=t", error: null },
             { path: "u/r/1.jpg", signedUrl: null, error: "Object not found" },
@@ -54,6 +55,10 @@ vi.mock("./supabase.js", () => {
 });
 
 const storage = await import("./storage.js");
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   edge.existing = null;
@@ -156,4 +161,34 @@ test("a storage error is thrown, never returned as data", async () => {
   await expect(storage.upload("a.pdf", Buffer.from("x"), "application/pdf")).rejects.toBe(
     edge.error,
   );
+});
+
+test("the signature read requests only the first 1024 bytes of a signed object", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response("%PDF-", { status: 206 }));
+  vi.stubGlobal("fetch", fetch);
+
+  expect(await storage.readFileHeader("a.pdf")).toEqual(Buffer.from("%PDF-"));
+  expect(edge.calls).toEqual([["reports.createSignedUrl", "a.pdf", 300]]);
+  expect(fetch).toHaveBeenCalledWith("https://signed/0", {
+    headers: { Range: "bytes=0-1023" },
+    signal: expect.any(AbortSignal),
+  });
+});
+
+test("a failed range request throws instead of returning the error body", async () => {
+  vi.stubGlobal("fetch", async () => new Response("unavailable", { status: 503 }));
+  await expect(storage.readFileHeader("a.pdf")).rejects.toThrow();
+});
+
+test("a server that ignores the range cannot make the reader consume the whole file", async () => {
+  const cancel = vi.fn();
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.alloc(2048));
+    },
+    cancel,
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  expect(await storage.readFileHeader("a.pdf")).toHaveLength(1024);
+  expect(cancel).toHaveBeenCalledOnce();
 });

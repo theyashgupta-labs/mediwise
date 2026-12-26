@@ -64,6 +64,7 @@ import {
 } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
+import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
 const maxPagesBytes = 40 * 1024 * 1024;
@@ -102,7 +103,7 @@ function foldRepeats<
  */
 async function readableFile(mime: string, data: Buffer): Promise<ReportFileData> {
   if (mime === "application/pdf") {
-    if (!data.subarray(0, 1024).includes("%PDF-")) {
+    if (!matchesReportSignature(mime, data)) {
       throw new AppError(422, "This file is damaged or is not a PDF. Upload the report again.");
     }
     return { mime, data };

@@ -75,6 +75,21 @@ test("a 409 from confirmation deletes the draft and preserves the error", async 
   expect(requests()).toEqual(["POST /reports", confirm, remove]);
 });
 
+test("a 422 from confirmation deletes the draft and preserves the error", async () => {
+  const title = getT().reports.upload.errors.wrongType;
+  const requests = network(200, {
+    [confirm]: () => new Response(JSON.stringify({ title }), { status: 422 }),
+  });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toMatchObject({
+      status: 422,
+      message: title,
+    });
+  });
+  expect(requests()).toEqual(["POST /reports", confirm, remove]);
+});
+
 test("the next upload retries a failed offline deletion even after a remount", async () => {
   const first = network(0, {
     [remove]: () => {

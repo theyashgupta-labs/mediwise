@@ -64,7 +64,11 @@ const failure = new Error("Claude unavailable");
 beforeEach(() => {
   createMessage.mockReset().mockRejectedValue(failure);
   const download = vi.spyOn(storage, "download").mockResolvedValue(pdf);
-  return () => download.mockRestore();
+  const header = vi.spyOn(storage, "readFileHeader").mockResolvedValue(pdf.subarray(0, 1024));
+  return () => {
+    header.mockRestore();
+    download.mockRestore();
+  };
 });
 
 async function retryAccount(credits = 1) {

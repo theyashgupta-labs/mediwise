@@ -78,3 +78,9 @@ test.each(["Unauthorized", "Service Unavailable", "Content Too Large", "Too Many
     expect(problemText(title, "hi")).toMatch(/।$/);
   },
 );
+
+test("the Hindi upload error lists the supported file types", () => {
+  expect(problemText("Upload a PDF or photos in JPEG, PNG or WebP", "hi")).toBe(
+    "PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें",
+  );
+});
