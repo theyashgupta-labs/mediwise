@@ -266,10 +266,10 @@ async function store(
       return charged;
     };
     const cited = row.answer.sentences.some(({ cites }) => cites.length > 0);
-    const canCharge = !paid && cited && row.refusalKind !== "fallback";
+    const chargeable = cited && row.refusalKind !== "fallback";
     const saved = await repo.insertQuestion(
       row,
-      canCharge ? charge : undefined,
+      chargeable && !paid ? charge : undefined,
       () => ticket.cleared,
     );
     const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
@@ -280,7 +280,11 @@ async function store(
       focusReportId: row.focusReportId ?? null,
     });
     if (!("conflict" in saved)) {
-      if (charged && ticket.questionId) paidQuestion(ticket, row.question).keep(true, row.userId);
+      if (paid && chargeable) {
+        paidQuestion(ticket, row.question).drop();
+      } else if (charged && ticket.questionId) {
+        paidQuestion(ticket, row.question).keep(true, row.userId);
+      }
       const item = response(saved);
       if (ticket.cleared && ticket.questionId) {
         ticket.saved = item;
@@ -417,7 +421,7 @@ function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, questi
  * A retry after an answer purge must not be charged again.
  *
  * @remarks
- * The charge stays in memory for up to one hour on one API process.
+ * The one-use marker stays in memory for up to one hour on one API process.
  */
 function paidQuestion(ticket: QuestionTicket, question: string) {
   const { userId, profileId, questionId, requestedReportId, pendingSave } = ticket;

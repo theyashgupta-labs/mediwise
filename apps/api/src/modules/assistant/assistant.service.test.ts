@@ -642,6 +642,29 @@ test("a completed question stays paid after clearing chat and deleting a report"
   expect(charges).toEqual([true, false]);
 });
 
+test("a charged question covers only one cited retry across chat clears", async () => {
+  const userId = "one-retry";
+  const { ask, charges } = paidQuestions(userId);
+  await ask("same");
+  await clearQuestions(userId, "profile");
+  await ask("same");
+  await clearQuestions(userId, "profile");
+  await ask("same");
+  expect(charges).toEqual([true, false, true]);
+});
+
+test("a fallback leaves the next cited retry free after another chat clear", async () => {
+  const userId = "retry-fallback";
+  const { ask, charges } = paidQuestions(userId);
+  await ask("same");
+  await clearQuestions(userId, "profile");
+  store.create.mockRejectedValueOnce(new Error("offline"));
+  expect((await ask("same")).refusalKind).toBe("fallback");
+  await clearQuestions(userId, "profile");
+  expect((await ask("same")).sentences[0]?.cites).toHaveLength(1);
+  expect(charges).toEqual([true, false, false]);
+});
+
 test("a different question with the same id costs a question after clearing chat", async () => {
   const { ask, charges } = paidQuestions("changed");
   await ask("same");
