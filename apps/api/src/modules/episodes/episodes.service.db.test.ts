@@ -8,7 +8,14 @@ import { episodes, profiles } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
 import { insertEpisode } from "./episodes.repo.js";
-import { createEpisode, getEpisode, updateEpisode } from "./episodes.service.js";
+import { createEpisodeSchema, reportEpisodeSchema } from "./episodes.schemas.js";
+import {
+  createEpisode,
+  getEpisode,
+  listEpisodes,
+  setReportEpisode,
+  updateEpisode,
+} from "./episodes.service.js";
 
 const create = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -51,6 +58,40 @@ test("an episode skips generation at the cap and still returns cached prose", as
   env.CLAUDE_MONTHLY_CAP_CENTS = 0;
   expect((await getEpisode(userId, id)).summary).toEqual([prose]);
   expect(create).toHaveBeenCalledOnce();
+});
+
+test("creating an episode with upper-case report ids includes each report only once", async () => {
+  const userId = randomUUID();
+  const history = denseHistoryReports("2026-10-13").slice(0, 2);
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
+  const input = createEpisodeSchema.parse({
+    name: "Autumn visit",
+    reportIds: [...reportIds.map((id) => id.toUpperCase()), reportIds[0]!],
+  });
+  const { id } = await createEpisode(userId, profileId, input);
+
+  const result = await listEpisodes(userId, profileId);
+  expect(result.episodes).toMatchObject([{ id }]);
+  expect(result.episodes[0]!.reportIds.toSorted()).toEqual(reportIds.toSorted());
+});
+
+test("an upper-case id for the current episode preserves its id and earlier start date", async () => {
+  const userId = randomUUID();
+  const history = denseHistoryReports("2026-10-13").slice(0, 1);
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
+  const startedOn = "2020-01-01";
+  const { id } = await insertEpisode(
+    { profileId, name: "Autumn visit", note: null, startedOn },
+    reportIds,
+  );
+  const { episodeId } = reportEpisodeSchema.parse({ episodeId: id.toUpperCase() });
+  const result = await setReportEpisode(userId, reportIds[0]!, episodeId);
+
+  const stored = await listEpisodes(userId, profileId);
+  expect({ result, episodes: stored.episodes }).toMatchObject({
+    result: { episodeId: id },
+    episodes: [{ id, startedOn }],
+  });
 });
 
 test("an empty patch returns the episode ID and leaves the stored episode unchanged", async () => {
