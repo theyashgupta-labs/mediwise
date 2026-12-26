@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, onTestFinished, test } from "vitest";
 import { updateJob } from "../jobs/jobs.repo.js";
 import { reportUsage, usageTotals } from "../modules/extraction/index.js";
-import { saveTranslation } from "../modules/reports/reports.repo.js";
+import { saveTranslation, translationStamp } from "../modules/reports/reports.repo.js";
 import { db } from "./client.js";
 import { jobs, profiles, readUsage, reports, userKeys } from "./schema.js";
 import { forgetUserKey } from "./user-keys.js";
@@ -106,7 +106,13 @@ test.each([false, true])(
 
     const translation = { ...counts, outputTokens: 20 };
     const extra = { ...translation, dropped: ["test text"] };
-    await saveTranslation(reportId, { hi: { status: "done", text: {} } }, extra);
+    const stamp = await translationStamp(reportId);
+    await saveTranslation(
+      reportId,
+      { hi: { status: "done", text: {} } },
+      extra,
+      (current) => current !== stamp,
+    );
     expect(await rows()).toEqual([
       { id: otherId, reportId, createdAt: older, usage },
       { id, reportId, createdAt: newer, usage: { ...usage, translate: translation } },

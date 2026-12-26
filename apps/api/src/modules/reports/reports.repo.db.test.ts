@@ -16,6 +16,7 @@ import {
   listReportSiblings,
   saveReportResult,
   saveTranslation,
+  translationStamp,
   updateReportNote,
   updateReportStatus,
   updateReportTitle,
@@ -184,7 +185,8 @@ test("a failed status error and a translation are stored encrypted", async () =>
 
   await updateReportStatus(id, "failed", "We could not read this report.");
   const hi = { status: "done" as const, text: { a: "नमस्ते" } };
-  await saveTranslation(id, { hi }, stepUsage("test-model"));
+  const stamp = await translationStamp(id);
+  await saveTranslation(id, { hi }, stepUsage("test-model"), (current) => current !== stamp);
 
   const raw = await rawReport(id);
   expect(raw.error).toMatch(v1);

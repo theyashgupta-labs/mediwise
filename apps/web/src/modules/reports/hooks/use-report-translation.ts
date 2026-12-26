@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { ProblemError } from "@/common/utils/problem-error";
 import { translateReport } from "../api";
 import type { ReportDetail } from "../types";
 
 /**
- * Asks the API once for the translation of a report that has none in the active locale, then reloads the report.
+ * Asks once for a missing translation and once more after a 409, then reloads the report.
  *
  * @remarks
  * The API stores the result, so a reload or a second tab never pays for a second translation. Returns true while
@@ -18,6 +19,7 @@ export function useReportTranslation(
   const asked = useRef<string | null>(null);
   const { mutate, isError } = useMutation({
     mutationFn: translateReport,
+    retry: (count, error) => count === 0 && error instanceof ProblemError && error.status === 409,
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["reports", reportId] }),
   });
   const missing = translation === "missing";

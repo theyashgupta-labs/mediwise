@@ -4,11 +4,12 @@ import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { jobs, profiles, reports, userKeys } from "../../db/schema.js";
+import { findings, jobs, profiles, readUsage, reports, userKeys } from "../../db/schema.js";
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageTotals } from "../extraction/index.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
+import * as repo from "./reports.repo.js";
 import {
   deleteReport,
   getMarkerDetail,
@@ -108,8 +109,8 @@ test("the monthly cap blocks new Hindi text without caching a failure and keeps 
   expect(create).not.toHaveBeenCalled();
 });
 
-async function prepareTranslation(id: string) {
-  const cipher = await cipherFor(userId);
+async function prepareTranslation(id: string, owner = userId) {
+  const cipher = await cipherFor(owner);
   await db
     .update(reports)
     .set({ doctorQuestions: cipher.encryptJson(["When should I repeat the test?"]) })
@@ -119,14 +120,187 @@ async function prepareTranslation(id: string) {
   onTestFinished(() => {
     env.CLAUDE_MONTHLY_CAP_CENTS = before.capCents;
   });
-  const input = { items: [{ n: 1, text: "मुझे दोबारा जाँच कब करानी चाहिए?" }] };
-  create.mockResolvedValue({
+  create.mockResolvedValue(hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?"));
+  return before;
+}
+
+function hindiAnswer(...texts: string[]) {
+  const input = { items: texts.map((text, i) => ({ n: i + 1, text })) };
+  return {
     stop_reason: "tool_use",
     content: [{ type: "tool_use", name: "write_hindi", input }],
     usage: { input_tokens: 10_000, output_tokens: 0 },
-  });
-  return before;
+  };
 }
+
+test.each([
+  [6, "doctor questions", false],
+  [7, "narrative", false],
+  [8, "findings", false],
+  [9, "doctor questions", true],
+] as const)(
+  "Report %i rejects stale Hindi after a change to the %s (invalid answer = %s)",
+  async (index, field, invalid) => {
+    const id = ids[index]!;
+    const cipher = await cipherFor(userId);
+    await prepareTranslation(id);
+    await db.insert(readUsage).values({ id: randomUUID(), reportId: id, usage: reportUsage() });
+    const replace = async (text: string) => {
+      if (field === "findings") {
+        await db.delete(findings).where(eq(findings.reportId, id));
+        await db.insert(findings).values({
+          reportId: id,
+          kind: "change",
+          severity: "watch",
+          title: cipher.encrypt("Your results"),
+          body: cipher.encrypt(text),
+          citedKeys: [],
+          citedStudyIds: [],
+          rank: 1,
+        });
+        return;
+      }
+      const sections = [{ heading: "The headline", sentences: [{ text, markerKeys: [] }] }];
+      await db
+        .update(reports)
+        .set(
+          field === "narrative"
+            ? { narrative: cipher.encryptJson({ sections }) }
+            : { doctorQuestions: cipher.encryptJson([text]) },
+        )
+        .where(eq(reports.id, id));
+    };
+    const next = "What do my results mean?";
+    const answer = (text: string) =>
+      hindiAnswer(
+        ...(field === "findings" ? ["आपके नतीजे"] : []),
+        text,
+        ...(field === "doctor questions" ? [] : ["मुझे दोबारा जाँच कब करानी चाहिए?"]),
+      );
+    await replace("Do I need another test?");
+    create.mockImplementationOnce(async () => {
+      await replace(next);
+      return invalid ? hindiAnswer("एक", "दो") : answer("क्या मुझे एक और टेस्ट चाहिए?");
+    });
+    const saved = async () => {
+      const [row] = await db.select().from(reports).where(eq(reports.id, id));
+      return row!.translations;
+    };
+    await expect(translateReport(userId, id)).rejects.toMatchObject({
+      status: 409,
+      message: "The report changed. Try again.",
+    });
+    expect(await saved()).toBeNull();
+    const [cost] = await db.select().from(readUsage).where(eq(readUsage.reportId, id));
+    expect(cost?.usage.translate?.inputTokens).toBe(10_000);
+
+    const hindi = "मेरे नतीजों का क्या मतलब है?";
+    create.mockResolvedValue(answer(hindi));
+    await expect(translateReport(userId, id)).resolves.toEqual({ status: "done" });
+    expect(cipher.decryptJson(await saved())).toMatchObject({
+      hi: { status: "done", text: { [next]: hindi } },
+    });
+  },
+);
+
+test("Hindi rejects a change just after the paid call reads the report text", async () => {
+  const id = ids[10]!;
+  await prepareTranslation(id);
+  const cipher = await cipherFor(userId);
+  const read = repo.findReportInsights;
+  const spy = vi
+    .spyOn(repo, "findReportInsights")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (reportId) => {
+      const insights = await read(reportId);
+      await db
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["What do my results mean?"]) })
+        .where(eq(reports.id, id));
+      return insights;
+    });
+  onTestFinished(() => spy.mockRestore());
+
+  await expect(translateReport(userId, id)).rejects.toMatchObject({
+    status: 409,
+    message: "The report changed. Try again.",
+  });
+  const [row] = await db.select().from(reports).where(eq(reports.id, id));
+  expect(row?.translations).toBeNull();
+});
+
+test("Hindi waits for a report change to commit before it checks the text", async () => {
+  const id = ids[11]!;
+  await prepareTranslation(id);
+  const cipher = await cipherFor(userId);
+  let releaseAnswer!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    releaseAnswer = resolve;
+  });
+  create.mockImplementationOnce(async () => {
+    await answer;
+    return hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?");
+  });
+  const result = Promise.allSettled([translateReport(userId, id)]);
+  try {
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce(), { timeout: 4_000 });
+    await db.transaction(async (tx) => {
+      const [writer] = await tx
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["What do my results mean?"]) })
+        .where(eq(reports.id, id))
+        .returning({ pid: sql<number>`pg_backend_pid()` });
+      releaseAnswer();
+      await vi.waitFor(
+        async () => {
+          const waiting = await db.select({ pid: sql<number>`pid` }).from(sql`pg_stat_activity`)
+            .where(sql`datname = current_database() and wait_event_type = 'Lock'
+            and ${writer!.pid} = any(pg_blocking_pids(pid))`);
+          expect(waiting.length).toBeGreaterThan(0);
+        },
+        { timeout: 4_000 },
+      );
+    });
+  } finally {
+    releaseAnswer();
+    await result;
+  }
+  expect(await result).toMatchObject([
+    { status: "rejected", reason: { status: 409, message: "The report changed. Try again." } },
+  ]);
+  const [row] = await db.select().from(reports).where(eq(reports.id, id));
+  expect(row?.translations).toBeNull();
+}, 15_000);
+
+test("five stale Hindi saves do not count toward the Claude failure limit", async () => {
+  const owner = randomUUID();
+  const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 1));
+  const id = reportIds[0]!;
+  onTestFinished(async () => {
+    create.mockReset();
+    forgetUserKey(owner);
+    await db.delete(jobs).where(eq(jobs.userId, owner));
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(userKeys).where(eq(userKeys.userId, owner));
+  });
+  const cipher = await cipherFor(owner);
+  await prepareTranslation(id, owner);
+
+  for (let i = 0; i < 5; i++) {
+    create.mockImplementationOnce(async () => {
+      await db
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["When should I repeat the test?"]) })
+        .where(eq(reports.id, id));
+      return hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?");
+    });
+    await expect(translateReport(owner, id)).rejects.toMatchObject({
+      status: 409,
+      message: "The report changed. Try again.",
+    });
+  }
+  await expect(translateReport(owner, id)).resolves.toEqual({ status: "done" });
+});
 
 test("Monthly spend includes a refused Hindi translation.", async () => {
   const id = ids[1]!;

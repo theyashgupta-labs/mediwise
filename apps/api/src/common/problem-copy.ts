@@ -82,6 +82,7 @@ const hindi = {
   "We cannot write the Hindi text at the moment. Try again later.": review(
     "अभी हम हिंदी में नहीं लिख पा रहे हैं। बाद में फिर कोशिश करें।",
   ),
+  "The report changed. Try again.": review("रिपोर्ट बदल गई है। फिर कोशिश करें।"),
   "Report reads need attention": review("रिपोर्ट पढ़ने में समस्या है।"),
   "A year in review needs two reports from one year": review(
     "साल के सार के लिए एक साल की दो रिपोर्ट चाहिए।",
