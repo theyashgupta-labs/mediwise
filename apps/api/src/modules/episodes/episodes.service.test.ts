@@ -109,3 +109,18 @@ test("An oversized report gets an engine summary without a call, save or charge.
   expect(insertLostUsage).not.toHaveBeenCalled();
   expect(page.summary).toEqual(["This episode has 1 report from one day."]);
 });
+
+test("An oversized newest report clears the stored summary only once.", async () => {
+  saveSummary("episode", { hash: "old", sentences: [prose] });
+  visits.at(-1)!.studies[0]!.impression = "Newest study. ".repeat(2000);
+
+  const page = await getEpisode("user", "episode");
+  expect(page.summary[0]).toBe("This episode has 5 reports over 42 days.");
+  expect(saveSummary).toHaveBeenLastCalledWith("episode", { hash: "", sentences: null });
+
+  const second = await getEpisode("user", "episode");
+  expect(second.summary).toEqual(page.summary);
+  expect(saveSummary).toHaveBeenCalledTimes(2);
+  expect(create).not.toHaveBeenCalled();
+  expect(insertLostUsage).not.toHaveBeenCalled();
+});

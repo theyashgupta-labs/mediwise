@@ -321,7 +321,12 @@ async function summarizeEpisode(userId: string, id: string) {
   const current = await loadEpisode(userId, id);
   const { page } = current;
   const input = summaryInput(current);
-  if (!input) return { ...page, summary: engineSummary(page) };
+  if (!input) {
+    if (current.visits.length > 0 && current.summary?.sentences?.length) {
+      await repo.saveSummary(id, { hash: "", sentences: null });
+    }
+    return { ...page, summary: engineSummary(page) };
+  }
   const { facts, keys, tool, dropped, model, hash, cached } = input;
   if (cached) return { ...page, summary: cached };
   if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
