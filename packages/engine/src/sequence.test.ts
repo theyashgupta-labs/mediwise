@@ -195,6 +195,85 @@ describe("linked scans", () => {
     expect(settleFinding(alert, earlier, [later, last])).toBeUndefined();
   });
 
+  test("a repeat outside the wanted region blocks and clears settlement without confirming", () => {
+    const outside = { ...laterStudy!, ...scans.outside, id: "outside" };
+    const last = laterWith({ date: "2025-04-01", reportId: "outside", studies: [outside] });
+    expect(settleFinding(alert, earlier, [later, last])).toBeUndefined();
+    const sameDay = laterWith({
+      studies: [normal, { ...outside, performedAt: normal.performedAt }],
+    });
+    expect(settleFinding(alert, earlier, [sameDay])).toBeUndefined();
+  });
+
+  test("a different alert on a later scan clears a settlement", () => {
+    const last = laterWith({ date: "2025-04-01", reportId: "other" }, "A pelvic nodule.");
+    expect(settleFinding(alert, earlier, [later, last])).toBeUndefined();
+  });
+
+  test("a repeat without a region preserves an earlier confirmation", () => {
+    const first = laterWith({ studies: [repeat] });
+    const studies = [{ ...laterStudy!, bodyRegion: null, impression: repeat.impression }];
+    const last = laterWith({ reportId: "last", studies });
+    expect(settleFinding(alert, earlier, [first, last])).toMatchObject({
+      state: "confirmed",
+      reportId: first.reportId,
+    });
+  });
+
+  const breast = { ...earlierStudy!, ...scans.breast };
+  const right = { ...laterStudy!, ...scans.right };
+  const rightScan = laterWith({ studies: [right] });
+
+  test("a normal right breast scan leaves a left breast alert open", () => {
+    const current = { ...earlier, studies: [breast] };
+    expect(settleFinding(alert, current, [rightScan])).toBeUndefined();
+  });
+
+  test("a mass on the opposite side cannot confirm the original mass", () => {
+    const current = { ...earlier, studies: [breast] };
+    const studies = [{ ...right, impression: "A mass in the right breast." }];
+    expect(settleFinding(alert, current, [laterWith({ studies })])).toBeUndefined();
+  });
+
+  test("a one-sided scan cannot settle an alert with no side", () => {
+    const studies = [{ ...breast, impression: "A breast mass." }];
+    expect(settleFinding(alert, { ...earlier, studies }, [rightScan])).toBeUndefined();
+  });
+
+  test("an alert without a side inherits the side from the study name", () => {
+    const study = { ...breast, bodyRegion: "LT breast", impression: "A mass." };
+    const current = { ...earlier, studies: [study] };
+    expect(settleFinding(alert, current, [rightScan])).toBeUndefined();
+    const left = { ...right, bodyRegion: "Left breast", impression: "Normal left breast." };
+    expect(settleFinding(alert, current, [laterWith({ studies: [left] })])?.state).toBe("settled");
+  });
+
+  test("alerts on different sides require a scan that covers both sides", () => {
+    const studies = [{ ...breast, result: "A nodule in the right breast." }];
+    expect(settleFinding(alert, { ...earlier, studies }, [rightScan])).toBeUndefined();
+  });
+
+  test.each(["normal", "unremarkable"])(
+    "a sentence that calls the kidneys %s still needs the whole study to settle it",
+    (word) => {
+      const impression = scans.mixed.replace("normal", word);
+      const studies = [{ ...earlierStudy!, bodyRegion: "Abdomen and pelvis", impression }];
+      expect(settleFinding(alert, { ...earlier, studies }, [abdomen])).toBeUndefined();
+    },
+  );
+
+  test("a confirmation quotes the first matching alert and keeps the original subject", () => {
+    const mass = "A mass in the right adnexa.";
+    const study = { ...earlierStudy!, result: "A liver lesion.", impression: mass };
+    const current = { ...earlier, studies: [{ ...study, bodyRegion: "Abdomen and pelvis" }] };
+    const visit = laterWith({ studies: [repeat] });
+    expect(settleFinding(alert, current, [visit])).toMatchObject({
+      state: "confirmed",
+      earlier: mass,
+      subject: study.result,
+    });
+  });
+
   test("each alert sentence contributes regions and a partial scan can only confirm", () => {
     const study = { ...earlierStudy!, bodyRegion: "Abdomen and pelvis", result: "A liver lesion." };
     const current = { ...earlier, studies: [study] };

@@ -6,5 +6,15 @@
     "impression": "A mass persists in the right adnexa."
   },
   "delayed": { "reportId": "delayed", "date": "2025-04-02", "performedAt": "2025-03-12" },
-  "beforeAlert": { "performedAt": "2025-02-09" }
+  "beforeAlert": { "performedAt": "2025-02-09" },
+  "outside": {
+    "bodyRegion": "Whole abdomen",
+    "impression": "A mass persists in the right adnexa."
+  },
+  "breast": {
+    "bodyRegion": "Both breasts",
+    "impression": "A mass in the left breast."
+  },
+  "right": { "bodyRegion": "RT breast", "impression": "Normal right breast." },
+  "mixed": "Both kidneys are normal, with a 4 cm mass in the pouch of Douglas."
 }
