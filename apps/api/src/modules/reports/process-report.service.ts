@@ -315,7 +315,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           return pageClass && pageIndex !== undefined ? [{ page, pageClass, pageIndex }] : [];
         });
         const labPages = sorted.filter(({ pageClass }) => pageClass === "lab_panel");
-        if (labPages.length && labPages.length === sorted.length) labOnly.push(file.id);
+        if (labPages.length && !sorted.some(({ pageClass }) => studyClasses.has(pageClass))) {
+          labOnly.push(file.id);
+        }
         const first = labPages[0];
         if (lab.length === 0 && first && "text" in first.page && !first.page.header) {
           const stored = item.raw ?? (await download(file.storagePath));

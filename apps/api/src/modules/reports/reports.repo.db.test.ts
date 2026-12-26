@@ -284,9 +284,9 @@ async function processingUpload(
       await updateReportStatus(id, "processing", null, undefined, [], undefined, claim, jobId),
     ).toBe("updated");
   };
-  const retry = async () => {
+  const retry = async (interrupted = false) => {
     await fail();
-    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.id, jobId));
+    if (!interrupted) await db.update(jobs).set({ status: "failed" }).where(eq(jobs.id, jobId));
     await requeueFailedReport(userId, id, () => {});
     const [next] = await db
       .update(jobs)
@@ -317,6 +317,7 @@ test.each([
   ["delete during save", twin, twin, -1],
   ["delete refunded blank", panel, ["s", "blank"], -1],
   ["delete then retry", twin, twin, -1],
+  ["retry while old job is running", twin, twin, -1],
   ["shared film", ["film", "new"], ["film", "blank"], -1],
   ["two redundant uploads", ["a", "b", "new"], ["a", "blank1"], -1],
   ["different blanks", ["s", "blankX"], ["s", "blankY"], -1],
@@ -370,11 +371,13 @@ test.each([
     }
     case "delete first":
     case "delete then retry":
+    case "retry while old job is running":
     case "late match":
     case "late mismatch":
       await save(x);
       await x.remove();
-      if (scenario === "delete then retry") await y.retry();
+      if (scenario === "retry while old job is running") await y.retry(true);
+      else if (scenario === "delete then retry") await y.retry();
       else await y.reclaim();
       if (second[0] === null) {
         const sha256 = scenario === "late match" ? "s" : "different";

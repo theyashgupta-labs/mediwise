@@ -842,11 +842,25 @@ export async function requeueFailedReport(
       return;
     }
     check(uploads, waiting);
-    await retireJobs(tx, unfinishedJobsOf([id]), ownerUserId);
+    const unfinished = unfinishedJobsOf([id]);
+    const covered = sql<string[]>`${jobs.payload}->'covered'`;
+    const [previous] = await tx
+      .select({ covered })
+      .from(jobs)
+      .where(
+        and(
+          unfinished,
+          eq(jobs.userId, ownerUserId),
+          eq(jobs.kind, "process_report"),
+          isNotNull(covered),
+        ),
+      )
+      .limit(1);
+    await retireJobs(tx, unfinished, ownerUserId);
     await tx.insert(jobs).values({
       kind: "process_report",
       userId: ownerUserId,
-      payload: { reportId: id, userId: ownerUserId, operatorRetry },
+      payload: { reportId: id, userId: ownerUserId, operatorRetry, covered: previous?.covered },
     });
   });
 }
