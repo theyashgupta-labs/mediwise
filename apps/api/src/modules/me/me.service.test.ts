@@ -4,6 +4,8 @@ import { deleteMe, exportMe } from "./me.service.js";
 const edge = vi.hoisted(() => ({
   list: vi.fn(),
   snapshot: vi.fn(),
+  summaryHash: vi.fn(),
+  introHash: vi.fn(),
   current: vi.fn(),
   sign: vi.fn(),
   order: [] as string[],
@@ -12,6 +14,9 @@ const edge = vi.hoisted(() => ({
   remove: vi.fn(),
   deleteUser: vi.fn(),
 }));
+
+vi.mock("../episodes/index.js", () => ({ currentEpisodeSummaryHash: edge.summaryHash }));
+vi.mock("../year-review/index.js", () => ({ currentYearReviewIntroHash: edge.introHash }));
 
 vi.mock("./me.repo.js", () => ({
   exportByOwner: edge.snapshot,
@@ -46,7 +51,9 @@ beforeEach(() => {
     edge.order.push("auth");
     return { error: null };
   });
-  edge.snapshot.mockResolvedValue({ data: {}, files: [original] });
+  edge.summaryHash.mockReset();
+  edge.introHash.mockReset();
+  edge.snapshot.mockResolvedValue({ data: { profiles: [], episodes: [] }, files: [original] });
   edge.current.mockReset();
   edge.sign
     .mockReset()
@@ -56,6 +63,63 @@ beforeEach(() => {
   edge.list.mockImplementation(async (after?: string) =>
     edge.queued.slice(after ? edge.queued.indexOf(after) + 1 : 0).slice(0, 1000),
   );
+});
+
+test("the export keeps only snapshot text whose hash still matches the row's facts", async () => {
+  const current = { hash: "now", sentences: ["Two visits."] };
+  const stale = { hash: "before", sentences: ["One visit."] };
+  const rejected = { hash: "now", sentences: null };
+  edge.snapshot.mockResolvedValue({
+    data: {
+      profiles: [
+        { id: "p1", yearReviewIntro: stale },
+        { id: "p2", yearReviewIntro: current },
+        { id: "p3", yearReviewIntro: current },
+        { id: "p4", yearReviewIntro: rejected },
+        { id: "p5", yearReviewIntro: null },
+      ],
+      episodes: [
+        { id: "e1", summary: current },
+        { id: "e2", summary: stale },
+        { id: "e3", summary: null },
+        { id: "e4", summary: rejected },
+      ],
+    },
+  });
+  edge.introHash.mockImplementation(async (_owner: string, id: string) =>
+    id === "p3" ? null : "now",
+  );
+  edge.summaryHash.mockResolvedValue("now");
+
+  const result = await exportMe("owner");
+  expect(result.profiles).toEqual([
+    { id: "p1", yearReviewIntro: null },
+    { id: "p2", yearReviewIntro: current },
+    { id: "p3", yearReviewIntro: null },
+    { id: "p4", yearReviewIntro: null },
+    { id: "p5", yearReviewIntro: null },
+  ]);
+  expect(result.episodes).toEqual([
+    { id: "e1", summary: current },
+    { id: "e2", summary: null },
+    { id: "e3", summary: null },
+    { id: "e4", summary: null },
+  ]);
+  expect(edge.introHash.mock.calls).toEqual([
+    ["owner", "p1"],
+    ["owner", "p2"],
+    ["owner", "p3"],
+  ]);
+  expect(edge.summaryHash.mock.calls).toEqual([
+    ["owner", "e1"],
+    ["owner", "e2"],
+  ]);
+});
+
+test("an empty export needs no text checks", async () => {
+  expect(await exportMe("owner")).toMatchObject({ profiles: [], episodes: [] });
+  expect(edge.summaryHash).not.toHaveBeenCalled();
+  expect(edge.introHash).not.toHaveBeenCalled();
 });
 
 const original = {
@@ -81,7 +145,7 @@ test("the export replaces a signed original when the trim finishes during signin
 
 test("the export never signs a file marked as duplicate in the first snapshot", async () => {
   const duplicate = { ...original, skipReason: "duplicate" };
-  edge.snapshot.mockResolvedValue({ data: {}, files: [duplicate] });
+  edge.snapshot.mockResolvedValue({ data: { profiles: [], episodes: [] }, files: [duplicate] });
   edge.current.mockResolvedValue([duplicate]);
   expect((await exportMe("owner", true)).files).toEqual([]);
   expect(edge.sign).not.toHaveBeenCalled();
@@ -99,7 +163,10 @@ test("the export omits a file marked as identity during signing", async () => {
 
 test("the export signs unchanged paths once and omits a missing object", async () => {
   const missing = { ...original, id: "f2", path: "missing.pdf" };
-  edge.snapshot.mockResolvedValue({ data: {}, files: [trimmed, missing] });
+  edge.snapshot.mockResolvedValue({
+    data: { profiles: [], episodes: [] },
+    files: [trimmed, missing],
+  });
   edge.current.mockResolvedValue([trimmed, missing]);
   edge.sign.mockResolvedValueOnce([{ ...trimmed, ...download }]);
   expect((await exportMe("owner", true)).files).toEqual([download]);
@@ -113,7 +180,10 @@ test("the export excludes a later upload to the same report when retrying a trim
 
 test("the export rechecks every file when another trim finishes during a retry", async () => {
   const second = { ...original, id: "f2", path: "second.pdf" };
-  edge.snapshot.mockResolvedValue({ data: {}, files: [original, second] });
+  edge.snapshot.mockResolvedValue({
+    data: { profiles: [], episodes: [] },
+    files: [original, second],
+  });
   edge.current
     .mockResolvedValueOnce([trimmed, second])
     .mockResolvedValue([{ ...trimmed, path: "final.pdf" }]);

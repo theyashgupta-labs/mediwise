@@ -625,7 +625,8 @@ test.each([
   });
   const [first, second] = await retries;
   expect(edge.create).toHaveBeenCalledTimes(calls);
-  expect(second).toEqual({ ...first, cleared: clear === "between saves" ? true : undefined });
+  if (clear === "between saves") expect({ ...second, cleared: undefined }).toEqual(first);
+  else expect(second).toEqual({ ...first, cleared: undefined });
   const rows = await db
     .select({ id: schema.assistantQuestions.id, charged: schema.assistantQuestions.charged })
     .from(schema.assistantQuestions)

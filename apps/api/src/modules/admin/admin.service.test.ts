@@ -39,6 +39,14 @@ vi.mock("./admin.repo.js", () => ({
       createdAt: new Date("2026-10-13T00:00:00Z"),
       reportError: "This file is already in your reports.",
       jobError: null,
+      canRetry: true,
+    },
+    {
+      id: "r2",
+      createdAt: new Date("2026-10-12T00:00:00Z"),
+      reportError: null,
+      jobError: null,
+      canRetry: false,
     },
   ],
   listLedgerEvents: async (_filter: unknown, reasons: string[]) =>
@@ -176,7 +184,8 @@ test("the credit history totals each kind and keeps report credits apart from qu
 
 test("the failed reads carry an error class, never the raw error text", async () => {
   expect(await listFailedReads()).toEqual([
-    { id: "r1", createdAt: "2026-10-13T00:00:00.000Z", errorClass: "duplicate" },
+    { id: "r1", createdAt: "2026-10-13T00:00:00.000Z", errorClass: "duplicate", canRetry: true },
+    { id: "r2", createdAt: "2026-10-12T00:00:00.000Z", errorClass: "unexpected", canRetry: false },
   ]);
 });
 

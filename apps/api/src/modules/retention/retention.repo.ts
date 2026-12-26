@@ -17,11 +17,7 @@ import {
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
-import {
-  clearDeletedReportText,
-  deletedReportColumns,
-  expiredOriginal,
-} from "../../db/fragments.js";
+import { clearReportText, deletedReportColumns, expiredOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
@@ -148,7 +144,7 @@ async function deleteReportsByOwner(predicate: SQL) {
         .delete(reports)
         .where(and(inArray(reports.profileId, owned), predicate))
         .returning(deletedReportColumns);
-      await clearDeletedReportText(tx, deleted);
+      await clearReportText(tx, deleted);
       return deleted.length;
     });
   }
