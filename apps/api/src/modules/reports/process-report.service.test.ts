@@ -579,6 +579,32 @@ async function largePdfs(count: number) {
   return retainedPages;
 }
 
+test("report processing disables the libvips operation cache", () => {
+  expect(sharp.cache()).toMatchObject({ memory: { max: 0 }, files: { max: 0 }, items: { max: 0 } });
+});
+
+test.each(["photo", "single-page PDF"])(
+  "a %s releases its downloaded bytes before classification",
+  async (kind) => {
+    if (kind === "photo") await photos([1]);
+    else {
+      await distinctPdfs(1);
+      files.raw.set("path-0", await keepPdfPages(files.raw.get("path-0")!, [0]));
+    }
+    const raw = files.raw.get("path-0")!;
+    const downloaded = Buffer.alloc(raw.length);
+    raw.copy(downloaded);
+    files.read.mockReturnValueOnce(downloaded);
+    edge.create.mockImplementationOnce(({ tools }: ToolRequest) => {
+      expect(tools[0].name).toBe("classify_pages");
+      expect(downloaded.byteLength).toBe(0);
+      throw extractionError;
+    });
+
+    await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  },
+);
+
 test("each large PDF is trimmed and uploaded before the next download", async () => {
   const retainedPages = await largePdfs(4);
   stubPdfClassification();
