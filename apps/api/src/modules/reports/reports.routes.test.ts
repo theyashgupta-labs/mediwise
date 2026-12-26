@@ -134,14 +134,14 @@ const store = vi.hoisted(() => {
         const report = find(owner, id);
         if (!report) return undefined;
         return {
-          report: { ...view(report), labName: null },
+          report: { ...view(report), canRetry: true, labName: null },
           date: report.createdAt.toISOString().slice(0, 10),
           insights: () => insights.current,
         };
       },
       findReportById: async (owner: string, id: string) => {
         const report = find(owner, id);
-        return report && view(report);
+        return report && { ...view(report), canRetry: true };
       },
       listReportFiles: async (reportId: string) =>
         files.filter((file) => file.reportId === reportId),

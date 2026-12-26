@@ -1,4 +1,4 @@
-import { eq, inArray, like, or } from "drizzle-orm";
+import { and, eq, inArray, like, lte, or } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
@@ -6,6 +6,7 @@ import { afterAll, expect, inject, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { db } from "../../db/client.js";
+import { storageDeadline } from "../../db/fragments.js";
 import {
   deletionLog,
   jobs,
@@ -31,7 +32,7 @@ import {
   listReportFiles,
   swapReportFile,
 } from "./reports.repo.js";
-import { retryReport } from "./reports.service.js";
+import { getReportDetail, retryReport } from "./reports.service.js";
 
 vi.hoisted(() => {
   const local = inject("supabase");
@@ -149,6 +150,7 @@ test.each(["trim", "upload", "untrimmable PDF"])(
     await expect(storage.download(storagePath)).rejects.toBeDefined();
     expect(await findReportById(userId, reportId)).toMatchObject({
       status: "failed",
+      canRetry: false,
       error: untrimmable ? pdfTrimFailureMessage : deletedMessage,
     });
     expect(await listReportFiles(reportId)).toMatchObject([
@@ -197,20 +199,40 @@ test("a PDF without ID pages keeps its original file after extraction fails", as
   expect(markers).toHaveLength(0);
   expect(await listReportFiles(reportId)).toMatchObject([{ storagePath, skipReason: null }]);
   expect((await findReportById(userId, reportId))?.error).not.toBe(deletedMessage);
+  expect((await getReportDetail(userId, reportId)).canRetry).toBe(true);
+});
+
+test("a trim failure without a dropped original still permits retry", async () => {
+  const { userId, reportId } = await queuedReport("pdf");
+  await db.insert(reportFiles).values({
+    reportId,
+    storagePath: `${userId}/${reportId}/0.pdf`,
+    mime: "application/pdf",
+    size: 1,
+  });
+  await failReport(reportId, new AppError(422, pdfTrimFailureMessage));
+  expect(await getReportDetail(userId, reportId)).toMatchObject({
+    error: pdfTrimFailureMessage,
+    canRetry: true,
+  });
+  expect(await listReportFiles(reportId)).toMatchObject([{ skipReason: null }]);
 });
 
 test("only a current claim can discard the original after a worker crash", async () => {
   const { userId, reportId } = await queuedReport("pdf");
   const storagePath = `${userId}/${reportId}/0.pdf`;
   const file = { reportId, size: 1, mime: "application/pdf" };
-  const classified = `${userId}/${reportId}/1.pdf`;
+  const prefix = `${userId}/${reportId}/`;
+  const classified = prefix + "1.pdf";
+  const unread = prefix + "2.pdf";
   await db.insert(reportFiles).values([
     { ...file, storagePath },
     { ...file, storagePath: classified, pageClasses: ["lab_panel"], pageIndex: 1 },
-    { ...file, storagePath: `${userId}/${reportId}/2.pdf`, pageIndex: 2 },
+    { ...file, storagePath: unread, pageIndex: 2 },
+    { ...file, storagePath: prefix + "3.pdf", pageIndex: 3, skipReason: "duplicate" },
   ]);
   await queueStorageDeletion(storagePath, { untrimmed: true });
-  await queueStorageDeletion(classified);
+
   const crash = new Error("Worker stopped");
   const id = randomUUID();
   await db.insert(jobs).values({
@@ -233,9 +255,18 @@ test("only a current claim can discard the original after a worker crash", async
   await failReport(reportId, crash, { id, attempts: 4 });
   expect(await listReportFiles(reportId)).toMatchObject([
     { skipReason: "identity" },
-    { skipReason: null },
-    { skipReason: null },
+    { skipReason: "identity", pageClasses: ["lab_panel"] },
+    { skipReason: "identity", pageClasses: null },
+    { skipReason: "duplicate" },
   ]);
+  const path = storageDeletions.storagePath;
+  const due = await db
+    .select({ path })
+    .from(storageDeletions)
+    .where(and(like(path, prefix + "%"), lte(storageDeletions.verifyAfter, storageDeadline)))
+    .orderBy(path);
+  expect(due.map((row) => row.path)).toEqual([storagePath, classified, unread]);
+  expect((await getReportDetail(userId, reportId)).canRetry).toBe(false);
   expect((await findReportById(userId, reportId))?.error).toBe(deletedMessage);
 });
 

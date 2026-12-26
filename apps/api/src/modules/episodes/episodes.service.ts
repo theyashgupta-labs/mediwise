@@ -20,8 +20,7 @@ import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
-  atClaudeFailureLimit,
-  isOverBudget,
+  isDraftLimited,
   pendingRequest,
   purgePendingSaves,
   recordUsage,
@@ -114,7 +113,7 @@ export async function updateEpisode(
 export async function deleteEpisode(userId: string, id: string) {
   if (!(await repo.findOwnedEpisode(userId, id))) throw notFound();
   await repo.deleteEpisode(userId, id);
-  purgePendingSaves(userId);
+  purgePendingSaves(id);
 }
 
 export async function setReportEpisode(userId: string, reportId: string, episodeId: string | null) {
@@ -347,14 +346,20 @@ async function summarizeEpisode(
       );
       pending.drop();
     } catch (error) {
-      pending.keep(sentences, userId);
+      pending.keep(
+        sentences,
+        userId,
+        page.profileId,
+        id,
+        ...current.visits.map((visit) => visit.reportId),
+      );
       log.warn("Episode summary save failed", error);
     }
     return { ...page, summary: sentences ?? engineSummary(page) };
   }
 
   if (pending.value !== undefined) return save(pending.value);
-  if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
+  if (await isDraftLimited(userId)) {
     return { ...page, summary: engineSummary(page) };
   }
 
@@ -374,7 +379,7 @@ async function summarizeEpisode(
     return { ...page, summary: engineSummary(page) };
   } finally {
     log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-    await recordUsage(userId, { ...reportUsage(), narrative: usage });
+    await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
   }
 }
 

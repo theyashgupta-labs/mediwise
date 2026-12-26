@@ -9,8 +9,7 @@ import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { type NarrativeProblem, validateNarrative } from "../narrative/index.js";
 import {
-  atClaudeFailureLimit,
-  isOverBudget,
+  isDraftLimited,
   pendingRequest,
   recordUsage,
   runPaidCall,
@@ -299,14 +298,14 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         );
         pending.drop();
       } catch (error) {
-        pending.keep(sentences, userId);
+        pending.keep(sentences, userId, profileId, `reports:${profileId}`);
         log.warn("Year review intro save failed", error);
       }
       return { ...review, intro: sentences ?? engineIntro(review) };
     }
 
     if (pending.value !== undefined) return save(pending.value);
-    if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
+    if (await isDraftLimited(userId)) {
       return { ...review, intro: engineIntro(review) };
     }
     const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
@@ -321,7 +320,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
       return { ...review, intro: engineIntro(review) };
     } finally {
       log.info(`Year review intro cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-      await recordUsage(userId, { ...reportUsage(), narrative: usage });
+      await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
     }
   });
 }

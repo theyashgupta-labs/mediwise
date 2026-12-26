@@ -21,6 +21,7 @@ import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { pdfPageTexts, renderPdfHeader, runPdfTool } from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
+import { episodesRoutes } from "../episodes/index.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave, purgePendingSaves } from "../spend/index.js";
@@ -185,6 +186,7 @@ const files = vi.hoisted(() => ({
   saveError: new TypeError("Save failed"),
   known: false,
   reserved: new Set<string>(),
+  originals: new Set<string>(),
   markOriginal: vi.fn(),
   updateStatus: vi.fn<typeof updateReportStatus>(),
   queued: new Set<string>(),
@@ -220,16 +222,27 @@ vi.mock("../links/links.repo.js", () => ({
   listVisitDates: async () => [],
 }));
 
+vi.mock("../episodes/episodes.repo.js", () => ({
+  findOwnedEpisode: async () => ({ profileId: files.profileId }),
+  deleteEpisode: async () => {},
+}));
+
 vi.mock("../profiles/profiles.repo.js", () => ({
-  findProfileById: async () => ({ id: files.profileId, isSelf: false }),
+  findProfileById: async (_owner: string, id: string) => ({ id, isSelf: false }),
   deleteProfile: async () => {},
 }));
 
 vi.mock("./reports.repo.js", () => ({
   listReportFiles: async () => files.rows,
-  findReportById: async () =>
-    files.status === "deleted" ? undefined : { status: files.status, profileId: files.profileId },
-  deleteReport: async () => {
+  findReportById: async (_owner: string, id: string) => {
+    if (id === "r" && files.status === "deleted") return undefined;
+    return {
+      status: id === "r" ? files.status : "failed",
+      profileId: id === "other-profile-report" ? "other-profile" : files.profileId,
+    };
+  },
+  deleteReport: async (_owner: string, id: string) => {
+    if (id !== "r") return { deletedCount: 1 };
     if (files.status === "processing" && files.jobs.hasUnfinished) return { deletedCount: 0 };
     files.status = "deleted";
     return { deletedCount: 1 };
@@ -310,9 +323,11 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  hasQueuedDeletion: async (path: string) => files.originals.has(path),
   queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
     if (untrimmed) {
       await files.markOriginal(path);
+      files.originals.add(path);
       return;
     }
     if (reserve) return files.reserved.add(path);
@@ -354,6 +369,7 @@ beforeEach(() => {
   files.known = false;
   files.events.length = 0;
   files.reserved.clear();
+  files.originals.clear();
   files.markOriginal.mockReset();
   files.updateStatus.mockReset().mockImplementation(async (...args) => {
     const [, next, , , , checkJobs] = args;
@@ -894,8 +910,6 @@ test.each([
   await distinctPdfs(1);
   stubPdfClassification();
   const original = files.rows[0]!;
-  const marked = new Set<string>();
-  files.markOriginal.mockImplementation((path: string) => marked.add(path));
   files.remove.mockImplementation(async (paths: string[]) => {
     for (const path of paths) files.raw.delete(path);
   });
@@ -909,11 +923,11 @@ test.each([
   }
   const error = await processReport("r", reportUsage()).catch((caught: unknown) => caught);
   expect(error).toBe(failure);
-  expect(marked.has(original.storagePath)).toBe(true);
+  expect(files.originals.has(original.storagePath)).toBe(true);
   const stored = { status: "processing", error: "" };
   files.updateStatus.mockImplementationOnce(async (...args) => {
     const trimFailure = args[8];
-    if (!trimFailure || !marked.has(original.storagePath)) return "updated" as const;
+    if (!trimFailure || !files.originals.has(original.storagePath)) return "updated" as const;
     files.status = args[1];
     stored.status = args[1];
     stored.error = trimFailure.message;
@@ -925,6 +939,51 @@ test.each([
   expect(stored).toEqual({ status: "failed", error: expected });
   expect(files.raw.has(original.storagePath)).toBe(false);
   await expect(retryReport("owner", "r")).rejects.toMatchObject({ status: 409 });
+});
+
+test("a failed identity-only skip protects the original when a retry misses the ID", async () => {
+  await photos([1]);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubClassification(() => "identity_document");
+  files.saveErrors.set(original.id, files.saveError);
+  await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
+
+  files.saveErrors.clear();
+  files.status = "queued";
+  stubClassification(() => "lab_panel");
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original.pageClasses).toBeNull();
+});
+
+test("a retry that misses an ID page cannot save classes on the queued original", async () => {
+  await distinctPdfs(1);
+  const original = files.rows[0]!;
+  original.pageClasses = null;
+  stubPdfClassification();
+  const failure = new Error("Upload interrupted");
+  files.upload.mockRejectedValueOnce(failure);
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+
+  files.status = "queued";
+  edge.create.mockResolvedValueOnce({
+    content: [
+      {
+        type: "tool_use",
+        name: "classify_pages",
+        input: { pages: ["lab_panel", "raw_image"] },
+      },
+    ],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: trimFailureMessage,
+  });
+  expect(original).toMatchObject({ storagePath: "path-0", pageClasses: null });
 });
 
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
@@ -1984,6 +2043,17 @@ test("a retry reads only missing studies and saves all studies in file order wit
   });
 });
 
+function deletionApp() {
+  return new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", "owner");
+      await next();
+    })
+    .route("/episodes", episodesRoutes)
+    .route("/profiles", profilesRoutes)
+    .onError(handleError);
+}
+
 async function labWithoutBirthDate(withStudy = false, age?: number) {
   onTestFinished(() => purgePendingSaves("owner"));
   await photos(withStudy ? [1, 2] : [1]);
@@ -2060,6 +2130,16 @@ test("another job without an age pays nothing and keeps the reads for a later jo
   expect(calls[0]).toBe("map_markers");
 });
 
+test("deleting another report in the same profile keeps reads waiting for a birth date", async () => {
+  const calls = await labWithoutBirthDate(true);
+  await expectMissingAge("first");
+  await deleteReport("owner", "other");
+  files.person.dateOfBirth = "1988-01-01";
+  await expect(studyJob("second")).resolves.toBe(true);
+  expect(calls.filter((name) => name === "record_extraction")).toHaveLength(1);
+  expect(calls.filter((name) => name === "record_studies")).toHaveLength(1);
+});
+
 test.each(["report deletion", "profile deletion", "account purge", "one hour"])(
   "a job repeats the reads after %s while waiting for a birth date",
   async (event) => {
@@ -2083,57 +2163,69 @@ test.each(["report deletion", "profile deletion", "account purge", "one hour"])(
   },
 );
 
-test.each(["visit lookup", "marker mapping", "profile edit"])(
-  "a lab retry after a %s repeats extraction only if the profile changed",
-  async (scenario) => {
-    await photos([1]);
-    files.rows[0]!.pageClasses = ["lab_panel"];
-    files.person = { dateOfBirth: "1988-01-01", ancestry: "unknown" };
-    const failure = new Error("Read failed");
-    let failMapping = scenario === "marker mapping";
-    if (!failMapping) files.earlier.mockRejectedValueOnce(failure);
-    const calls: string[] = [];
-    edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
-      const { name } = tools[0];
-      calls.push(name);
-      if (name === "map_markers" && failMapping) {
-        failMapping = false;
-        throw failure;
-      }
-      const input =
-        name === "record_extraction"
-          ? { panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }] }
-          : { mappings: [{ index: 0, markerKey: "ferritin" }] };
-      return {
-        content: [{ type: "tool_use", name, input }],
-        usage: { input_tokens: 7, output_tokens: 5 },
-      };
-    });
+test.each([
+  "visit lookup",
+  "marker mapping",
+  "profile edit",
+  "another report deletion",
+  "episode deletion",
+  "another profile deletion",
+])("a lab retry after %s repeats extraction only if the profile changed", async (scenario) => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1988-01-01", ancestry: "unknown" };
+  const failure = new Error("Read failed");
+  let failMapping = scenario === "marker mapping";
+  if (!failMapping) files.earlier.mockRejectedValueOnce(failure);
+  const calls: string[] = [];
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    if (name === "map_markers" && failMapping) {
+      failMapping = false;
+      throw failure;
+    }
+    const input =
+      name === "record_extraction"
+        ? { panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }] }
+        : { mappings: [{ index: 0, markerKey: "ferritin" }] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
 
-    const usage = reportUsage();
-    await expect(studyJob(scenario, usage)).rejects.toBe(failure);
-    expect(usage.extract).toMatchObject({ inputTokens: 7, outputTokens: 5 });
-    if (scenario === "profile edit") files.person.ancestry = "south_asian";
-    const retryUsage = structuredClone(usage);
-    await expect(studyJob(scenario, retryUsage, 2)).resolves.toBe(true);
-    const count = scenario === "profile edit" ? 2 : 1;
-    expect(calls.filter((name) => name === "record_extraction")).toHaveLength(count);
-    const mappings = calls.filter((name) => name === "map_markers");
-    expect(mappings).toHaveLength(scenario === "marker mapping" ? 2 : count);
-    expect(calls.filter((name) => name === "write_narrative")).toHaveLength(2 * count);
-    expect(files.saveResult.mock.calls[0]![1]).toMatchObject({ narrative: null });
-    expect(retryUsage.extract).toMatchObject({ inputTokens: 7 * count, outputTokens: 5 * count });
-    expect(files.saveResult.mock.calls[0]![2]).toMatchObject([
-      {
-        reportFileId: "file-0",
-        rawName: "Sample A",
-        markerKey: "ferritin",
-        value: 65,
-        unit: "ng/mL",
-      },
-    ]);
-  },
-);
+  const usage = reportUsage();
+  await expect(studyJob(scenario, usage)).rejects.toBe(failure);
+  expect(usage.extract).toMatchObject({ inputTokens: 7, outputTokens: 5 });
+  if (scenario === "profile edit") files.person.ancestry = "south_asian";
+  const paid = [...calls];
+  if (scenario === "another report deletion") await deleteReport("owner", "other");
+  if (scenario === "episode deletion" || scenario === "another profile deletion") {
+    const resource = scenario === "episode deletion" ? "episodes" : "profiles";
+    const path = `/${resource}/6a1d7b9f-7d2b-4b4a-8d54-3d2a8d4f3b21`;
+    expect((await deletionApp().request(path, { method: "DELETE" })).status).toBe(204);
+  }
+  const retryUsage = structuredClone(usage);
+  await expect(studyJob(scenario, retryUsage, 2)).resolves.toBe(true);
+  if (scenario !== "marker mapping" && scenario !== "profile edit") expect(calls).toEqual(paid);
+  const count = scenario === "profile edit" ? 2 : 1;
+  expect(calls.filter((name) => name === "record_extraction")).toHaveLength(count);
+  const mappings = calls.filter((name) => name === "map_markers");
+  expect(mappings).toHaveLength(scenario === "marker mapping" ? 2 : count);
+  expect(calls.filter((name) => name === "write_narrative")).toHaveLength(2 * count);
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({ narrative: null });
+  expect(retryUsage.extract).toMatchObject({ inputTokens: 7 * count, outputTokens: 5 * count });
+  expect(files.saveResult.mock.calls[0]![2]).toMatchObject([
+    {
+      reportFileId: "file-0",
+      rawName: "Sample A",
+      markerKey: "ferritin",
+      value: 65,
+      unit: "ng/mL",
+    },
+  ]);
+});
 
 test("an undated report keeps the narrative and marker status across a birthday", async () => {
   await photos([1]);
@@ -2175,6 +2267,9 @@ test("an undated report keeps the narrative and marker status across a birthday"
 test.each([
   ["unchanged inputs", []],
   ["new visit", ["write_findings"]],
+  ["deleted earlier report", ["write_findings"]],
+  ["earlier report deleted during write_findings", ["write_findings"]],
+  ["deleted unrelated sibling", []],
   ["profile edit", ["map_markers", "write_narrative", "write_findings"]],
   ["write_narrative", ["write_narrative"]],
   ["write_findings", ["write_findings"]],
@@ -2182,7 +2277,9 @@ test.each([
   "a retry after save eviction repeats only the necessary calls for %s",
   async (scenario, expected) => {
     await photos([1, 2]);
-    files.rows[0]!.pageClasses = ["lab_panel"];
+    const duringWrite = scenario === "earlier report deleted during write_findings";
+    const deleted = scenario === "deleted earlier report" || duringWrite;
+    if (!deleted) files.rows[0]!.pageClasses = ["lab_panel"];
     files.rows[1]!.pageClasses = ["imaging_report"];
     files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
     const study = {
@@ -2197,10 +2294,14 @@ test.each([
     edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
       const { name } = tools[0];
       calls.push(name);
+      if (!retry && duringWrite && name === "write_findings") {
+        await deleteReport("owner", "earlier");
+      }
       if (!retry && scenario === name) {
         throw new Error("Provider unavailable");
       }
       const inputs: Record<string, object> = {
+        classify_pages: { pages: ["lab_panel"] },
         record_studies: { studies: [study] },
         record_extraction: { panels: [{ name: null, rows: [["Sample A", 5.2, "%", null, 1]] }] },
         map_markers: { mappings: [{ index: 0, markerKey: "hba1c" }] },
@@ -2218,20 +2319,45 @@ test.each([
       };
     });
 
+    const earlier = {
+      date: "2024-03-14",
+      labName: null,
+      markers: [{ markerKey: "hba1c", value: 9, unit: "%", status: "risk" }],
+      studies: [],
+    };
+    if (deleted) files.earlier.mockResolvedValueOnce([earlier]);
+    if (scenario === "deleted unrelated sibling") {
+      files.earlier.mockResolvedValueOnce([{ ...earlier, markers: [] }]);
+    }
     const usage = reportUsage();
     await expectFailedSave(() => studyJob(scenario, usage));
-    pendingSave("report", scenario, "r").drop();
-    if (scenario === "profile edit") files.person.ancestry = "south_asian";
-    if (scenario === "new visit") {
-      files.earlier.mockResolvedValueOnce([
-        {
-          date: "2024-03-14",
-          labName: null,
-          markers: [{ markerKey: "hba1c", value: 9, unit: "%", status: "risk" }],
-          studies: [],
-        },
+    if (deleted) {
+      expect(files.saveResult.mock.calls[0]![6][1]).toMatchObject({
+        kind: "change",
+        title: expect.stringContaining("9 %"),
+      });
+      expect(calls).toEqual([
+        "classify_pages",
+        "record_studies",
+        "record_extraction",
+        "map_markers",
+        "write_narrative",
+        "write_findings",
       ]);
+      if (!duringWrite) {
+        expect(pendingSave("findings", scenario, "r").value).toBeDefined();
+        await deleteReport("owner", "earlier");
+      }
+      expect(pendingSave("report", scenario, "r").value).toBeUndefined();
+      expect(pendingSave("findings", scenario, "r").value).toBeUndefined();
+      expect(JSON.stringify(pendingSave("studies", scenario, "r").value)).not.toContain("9 %");
+    } else if (scenario === "deleted unrelated sibling") {
+      await deleteReport("owner", "sibling");
+    } else {
+      pendingSave("report", scenario, "r").drop();
     }
+    if (scenario === "profile edit") files.person.ancestry = "south_asian";
+    if (scenario === "new visit") files.earlier.mockResolvedValueOnce([earlier]);
     const paid = ["map_markers", "write_narrative", "write_findings"];
     expect(calls.filter((name) => paid.includes(name))).toEqual(paid);
     calls.length = 0;
@@ -2249,6 +2375,11 @@ test.each([
       body: expect.stringContaining(body),
       citedStudyIds: [studies[0].study.id],
     });
+    if (deleted) {
+      expect(calls).toEqual(expected);
+      expect(findings).toHaveLength(1);
+      expect(JSON.stringify(findings)).not.toContain("9 %");
+    }
     if (scenario === "new visit") expect(findings[1].kind).toBe("change");
     if (scenario === "unchanged inputs") {
       expect(findings).toEqual(files.saveResult.mock.calls[0]![6]);
@@ -2314,13 +2445,7 @@ test("deleting a report discards its study reads and pending save", async () => 
 });
 
 async function deleteTestProfile() {
-  const app = new Hono<AuthEnv>()
-    .use(async (c, next) => {
-      c.set("userId", "owner");
-      await next();
-    })
-    .route("/profiles", profilesRoutes)
-    .onError(handleError);
+  const app = deletionApp();
   const response = await app.request(`/profiles/${files.profileId}`, { method: "DELETE" });
   expect(response.status).toBe(204);
 }
@@ -2345,11 +2470,12 @@ test("profile deletion during a read discards the study and pending save", async
   expect(files.downloads).toBe(2);
 });
 
-test("the last attempt retries a link lookup and saves without another Claude call", async () => {
+test("a report deletion in another profile keeps the save for the last link retry", async () => {
   await photos([1]);
   const reads = stubStudies(async (photo) => studyResult(photo));
   const usage = reportUsage();
   await expectFailedSave(() => studyJob("replay", usage, 2));
+  await deleteReport("owner", "other-profile-report");
   edge.create.mockClear();
   files.near.mockClear().mockRejectedValueOnce(new Error("Lookup failed"));
 

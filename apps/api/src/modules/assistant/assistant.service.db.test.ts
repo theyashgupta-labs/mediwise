@@ -231,6 +231,50 @@ test("the stored answer holds report ids, the focus report, the model and charge
   });
 });
 
+test("a question cleared during the model call keeps its cost and charge without text", async () => {
+  const { owner, profile, report } = await newAsker(1);
+  const questionId = randomUUID();
+  edge.create.mockImplementationOnce(async () => {
+    await clearQuestions(owner, profile);
+    return answer(good);
+  });
+  const question = "What was my HbA1c?";
+  const item = await askQuestion(owner, profile, { questionId, question, reportId: report });
+  expect(item).toMatchObject({ id: questionId, question, focusReportId: report });
+  expect(item.sentences[0]?.text).toBe(good.sentences[0]!.text);
+
+  const [row] = await db
+    .select()
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.id, questionId));
+  expect(row).toMatchObject({
+    profileId: profile,
+    question: null,
+    answer: null,
+    focusReportId: null,
+    clearedAt: expect.any(Date),
+    model: "claude-haiku-5-5",
+    usage: { inputTokens: 1, outputTokens: 1 },
+    charged: true,
+  });
+  expect(row!.costCents).toBeGreaterThan(0);
+  expect(await getQuestionsLeft(owner)).toBe(19);
+});
+
+test("clearing an emergency question before insert still delivers the emergency copy", async () => {
+  const save = repo.insertQuestion;
+  const insert = vi.spyOn(repo, "insertQuestion").mockImplementationOnce(async (...args) => {
+    await clearQuestions(userId, profileId);
+    return save(...args);
+  });
+  onTestFinished(() => insert.mockRestore());
+  const question = "I have chest pain";
+  const item = await askQuestion(userId, profileId, { question });
+  expect(item).toMatchObject({ question, refusalKind: "emergency" });
+  expect(item.copy).toContain("112");
+  expect(await listQuestions(userId, profileId)).toEqual([]);
+});
+
 test("an upper-case report id tells Claude which report is open", async () => {
   const { owner, profile, report } = await newAsker(1);
   edge.create.mockResolvedValue(answer(good));

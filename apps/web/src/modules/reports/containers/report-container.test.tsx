@@ -22,6 +22,7 @@ const report = {
   id: "00000000-0000-4000-8000-0000000000c1",
   profileId: "00000000-0000-4000-8000-0000000000b2",
   status: "done",
+  canRetry: true,
   error: null,
   createdAt: "2026-10-13T20:41:52.055Z",
   header: {
@@ -83,6 +84,17 @@ function network(assistantMe: object) {
 }
 
 afterEach(resetApp);
+
+test("a dropped original leaves the failure message without a retry button", async () => {
+  const error = "The sample report could not be read.";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed", canRetry: false, error }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  await screen.findByText(error);
+  expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
+});
 
 test("a failed report skips the list of reports to link", async () => {
   const requests = familyNetwork({

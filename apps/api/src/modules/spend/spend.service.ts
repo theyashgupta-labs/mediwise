@@ -11,6 +11,7 @@ import * as repo from "./spend.repo.js";
 
 export const userDailyCostCapCents = 200;
 
+const draftsPerDay = 20;
 const maxQueueWaitMs = 10_000;
 const pendingCalls = new Map<string, Promise<void>>();
 
@@ -112,10 +113,18 @@ const warnEveryMs = hourMs;
 const topUserCount = 10;
 let warnedAt = 0;
 
+export async function isDraftLimited(userId: string) {
+  return (
+    atClaudeFailureLimit(userId) ||
+    (await repo.countDraftsLastDay(userId)) >= draftsPerDay ||
+    (await isOverBudget())
+  );
+}
+
 export async function recordUsage(
   ownerUserId: string | null,
   usage: ReportUsage,
-  translationOf?: string,
+  source?: string | { draft: true },
   context = "spend",
 ) {
   const totals = usageTotals(usage);
@@ -125,7 +134,9 @@ export async function recordUsage(
   );
   if (!totals.inputTokens && !totals.outputTokens && !unrecordedCalls) return;
   try {
-    const tokens = { usage: usageDifference(usage, null), ...totals };
+    const translationOf = typeof source === "string" ? source : undefined;
+    const draft = typeof source === "object" ? source : undefined;
+    const tokens = { usage: usageDifference(usage, null), ...totals, ...draft };
     await repo.insertLostUsage(ownerUserId, tokens, translationOf);
   } catch (error) {
     log.error(

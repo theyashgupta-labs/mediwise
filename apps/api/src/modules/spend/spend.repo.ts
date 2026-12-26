@@ -5,6 +5,18 @@ import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../.
 
 const monthStart = sql`date_trunc('month', now())`;
 
+export async function countDraftsLastDay(userId: string) {
+  return db.$count(
+    jobs,
+    and(
+      eq(jobs.userId, userId),
+      eq(jobs.kind, "lost_usage"),
+      sql`${jobs.payload} @> '{"draft": true}'::jsonb`,
+      gte(jobs.createdAt, sql`now() - interval '24 hours'`),
+    ),
+  );
+}
+
 export async function listUserJobsLastDay(userId: string, excludeJobId: string | null = null) {
   return db
     .select({
@@ -94,7 +106,12 @@ export async function resumeParkedJobs() {
 
 export async function insertLostUsage(
   ownerUserId: string | null,
-  tokens: Pick<typeof jobs.$inferSelect, "usage" | "inputTokens" | "outputTokens">,
+  {
+    draft,
+    ...tokens
+  }: Pick<typeof jobs.$inferSelect, "usage" | "inputTokens" | "outputTokens"> & {
+    draft?: true;
+  },
   translationOf?: string,
 ) {
   await db.transaction(async (tx) => {
@@ -105,7 +122,7 @@ export async function insertLostUsage(
       kind: "lost_usage",
       status: "failed",
       userId,
-      payload: { ...(userId && { userId, translationOf }) },
+      payload: { ...(userId && { userId, translationOf, draft }) },
       ...tokens,
     });
   });
