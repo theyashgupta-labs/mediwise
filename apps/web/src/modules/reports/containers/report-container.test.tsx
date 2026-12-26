@@ -77,6 +77,7 @@ function network(assistantMe: object) {
     "GET /profiles": () => [selfProfile, memberProfile],
     [`GET /reports/${report.id}`]: () => report,
     "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
     [`GET /profiles/${memberProfile.id}/questions`]: () => [],
   });
 }
@@ -91,6 +92,7 @@ test("a failed report skips the list of reports to link", async () => {
 
   await screen.findByRole("button", { name: messages.en.report.readAgain }, { timeout: 10_000 });
   expect(requests.some(({ path }) => path.startsWith("/reports?"))).toBe(false);
+  expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
 });
 
 test("a processing report skips the list of reports to link", async () => {
@@ -101,6 +103,7 @@ test("a processing report skips the list of reports to link", async () => {
 
   await screen.findByText(messages.en.report.reading, {}, { timeout: 10_000 });
   expect(requests.some(({ path }) => path.split("?")[0] === "/reports")).toBe(false);
+  expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
 });
 
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
@@ -239,7 +242,7 @@ test("a marker filter keeps each matching group mounted and opens it, so no grou
         },
       ],
     }),
-    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
   });
   await renderApp(`/reports/${report.id}`);
   const group = async () =>
@@ -289,7 +292,7 @@ test("Findings shows its first 2 cards in the sections list, and Show all reveal
     "GET /me": () => me,
     "GET /profiles": () => [selfProfile, memberProfile],
     [`GET /reports/${report.id}`]: () => ({ ...report, findings: [1, 2, 3, 4].map(finding) }),
-    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
   });
   await renderApp(`/reports/${report.id}`);
   const sections = await screen.findByRole(
@@ -324,7 +327,7 @@ test("the fold titles sit as level 3 headings under the Report sections heading"
   ).toBeTruthy();
 });
 
-test("the other report picker lists done reports from both pages in page order", async () => {
+test("the picker loads 30 siblings once and lists only eligible reports in order", async () => {
   const newer = {
     id: "00000000-0000-4000-8000-0000000000c2",
     status: "done",
@@ -339,27 +342,41 @@ test("the other report picker lists done reports from both pages in page order",
     collectedAt: "2026-06-01",
     createdAt: "2026-06-02T12:00:00.000Z",
   };
-  const nextCursor = "older-reports";
-  fakeNetwork({
-    "GET /me": () => me,
-    "GET /profiles": () => [selfProfile, memberProfile],
-    [`GET /reports/${report.id}`]: () => report,
-    "GET /reports": ({ path }) =>
-      new URL(path, window.location.origin).searchParams.get("cursor") === nextCursor
-        ? { items: [older], nextCursor: null }
-        : { items: [newer], nextCursor },
+  const linked = { ...newer, id: "00000000-0000-4000-8000-0000000000c4", title: "Iron panel" };
+  const link = {
+    id: "00000000-0000-4000-8000-0000000000d1",
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+    role: "later",
+    other: { id: linked.id, title: linked.title, date: linked.collectedAt },
+  };
+  const items = [
+    { ...newer, id: report.id, title: report.header.title },
+    newer,
+    linked,
+    ...Array.from({ length: 26 }, (_, i) => ({ ...older, id: String(i), status: "failed" })),
+    older,
+  ];
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
+    "GET /reports/siblings": () => ({ items }),
   });
   await renderApp(`/reports/${report.id}`);
   const text = messages.en.report.links;
 
-  await userEvent.click(
-    await screen.findByRole("heading", { name: text.title }, { timeout: 10_000 }),
-  );
   await userEvent.click(await screen.findByRole("combobox", { name: text.otherReport }));
 
   const first = await screen.findByRole("option", { name: newer.title });
   const second = await screen.findByRole("option", { name: older.title });
   expect(screen.getAllByRole("option")).toEqual([first, second]);
+  expect(requests.filter(({ path }) => path.startsWith("/reports/siblings"))).toEqual([
+    expect.objectContaining({
+      method: "GET",
+      path: `/reports/siblings?profileId=${report.profileId}`,
+    }),
+  ]);
+  expect(requests.some(({ path }) => path.startsWith("/reports?"))).toBe(false);
 });
 
 test("an open title field closes when the reader moves to another report", async () => {
@@ -385,7 +402,7 @@ test("an open title field closes when the reader moves to another report", async
       id: otherId,
       header: { ...report.header, title: "Second panel" },
     }),
-    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
   });
   await renderApp(`/reports/${report.id}`);
   const text = messages.en.report;
@@ -431,24 +448,15 @@ describe("loading reports for the link picker", () => {
     expect(screen.getByRole("button", retry)).toBeTruthy();
   }
 
-  test("the picker offers page one when page two fails and both pages after retry", async () => {
+  test("retry replaces the load error with the available reports", async () => {
     let available = false;
     familyNetwork({
       [`GET /reports/${report.id}`]: () => report,
-      "GET /reports": ({ path }) => {
-        if (!new URL(path, window.location.origin).searchParams.has("cursor")) {
-          return { items: [newer], nextCursor: "older-reports" };
-        }
-        return available
-          ? { items: [older], nextCursor: null }
-          : new Response(null, { status: 500 });
-      },
+      "GET /reports/siblings": () =>
+        available ? { items: [newer, older] } : new Response(null, { status: 500 }),
     });
     await openLinks();
-    await userEvent.click(screen.getByRole("combobox", picker));
-    expect(await screen.findByRole("option", { name: newer.title })).toBeTruthy();
-    expect(screen.queryByRole("option", { name: older.title })).toBeNull();
-    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", picker)).toBeNull();
 
     available = true;
     await userEvent.click(screen.getByRole("button", retry));
@@ -459,16 +467,16 @@ describe("loading reports for the link picker", () => {
     expect(screen.getByRole("option", { name: newer.title })).toBeTruthy();
   });
 
-  test("the links section offers retry without a picker when page one fails", async () => {
+  test("the links section offers retry without a picker when loading siblings fails", async () => {
     familyNetwork({
       [`GET /reports/${report.id}`]: () => report,
-      "GET /reports": () => new Response(null, { status: 500 }),
+      "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });
     await openLinks();
     expect(screen.queryByRole("combobox", picker)).toBeNull();
   });
 
-  test("the links section and error stay visible while page one retries", async () => {
+  test("the links section and error stay visible during retry", async () => {
     let startRetry!: () => void;
     const started = new Promise<void>((resolve) => {
       startRetry = resolve;
@@ -476,7 +484,7 @@ describe("loading reports for the link picker", () => {
     let retrying = false;
     familyNetwork({
       [`GET /reports/${report.id}`]: () => report,
-      "GET /reports": () =>
+      "GET /reports/siblings": () =>
         retrying ? new Promise<never>(() => startRetry()) : new Response(null, { status: 500 }),
     });
     await openLinks();
@@ -494,18 +502,6 @@ describe("loading reports for the link picker", () => {
     expect(screen.getByRole("button", retry)).toBeTruthy();
   });
 
-  test("the links section offers retry when only the current report loaded", async () => {
-    familyNetwork({
-      [`GET /reports/${report.id}`]: () => report,
-      "GET /reports": ({ path }) =>
-        new URL(path, window.location.origin).searchParams.has("cursor")
-          ? new Response(null, { status: 500 })
-          : { items: [report], nextCursor: "older-reports" },
-    });
-    await openLinks();
-    expect(screen.queryByRole("combobox", picker)).toBeNull();
-  });
-
   test("an existing link stays visible alongside the load error and retry button", async () => {
     const link = {
       id: "00000000-0000-4000-8000-0000000000d1",
@@ -517,7 +513,7 @@ describe("loading reports for the link picker", () => {
     };
     familyNetwork({
       [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
-      "GET /reports": () => new Response(null, { status: 500 }),
+      "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });
     await renderApp(`/reports/${report.id}`);
     expect(await screen.findByText(loadError, {}, { timeout: 10_000 })).toBeTruthy();

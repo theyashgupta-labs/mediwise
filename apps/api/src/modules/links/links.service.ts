@@ -79,10 +79,10 @@ export async function loadLaterVisits(
   };
 }
 
-function orderedLaterVisits(
+export function orderedLaterVisits(
   ids: string[],
   linked: Set<string>,
-  visits: Awaited<ReturnType<typeof findVisits>>,
+  visits: ReadonlyMap<string, { visit: Visit; createdAt: Date }>,
 ) {
   const later = ids.flatMap((id) => {
     const found = visits.get(id);
