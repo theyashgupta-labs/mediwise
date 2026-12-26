@@ -1,10 +1,11 @@
-import { reportStatuses } from "@mediwise/shared";
+import { type ReportStatus, reportStatuses } from "@mediwise/shared";
 import { eq, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
   findings,
+  jobs,
   profiles,
   reportFiles,
   reportMarkers,
@@ -22,6 +23,7 @@ import {
   findReportInsights,
   findTitleFacts,
   insertDraftReport,
+  listPendingFileHashes,
   listProfileFileHashes,
   listReportFiles,
   listReportsByProfile,
@@ -208,6 +210,64 @@ test("deleting the last stored copy leaves a duplicate row that permits another 
     skipReason: "duplicate",
     hasStoredCopy: false,
   });
+});
+
+async function pendingCopy(status: ReportStatus) {
+  const { userId, profileId, id } = await draft();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+  });
+  const second = randomUUID();
+  const sha256 = "e".repeat(64);
+  await db.update(reports).set({ status }).where(eq(reports.id, id));
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.insert(reports).values({ id: second, profileId, sourceKind: "pdf", status: "queued" });
+  const job = { userId, kind: "process_report", createdAt: new Date("2026-01-02") };
+  const [firstId, secondId] = [randomUUID(), randomUUID()].sort();
+  const holder = { ...job, id: firstId!, payload: { reportId: id } };
+  const current = { ...job, id: secondId!, payload: { reportId: second } };
+  await db.insert(jobs).values(current);
+  const hashes = () => listPendingFileHashes(profileId, second, current.id);
+  return { holder, current, hashes, sha256, profileId, id };
+}
+
+test.each([
+  ["queued", "queued", true],
+  ["processing", "running", true],
+  ["paused", "paused_budget", true],
+  ["processing", "done", false],
+  ["processing", "failed", false],
+  ["done", "running", false],
+  ["failed", "running", false],
+  ["draft", "queued", false],
+] as const)(
+  "a %s report with an earlier %s job has pending copy = %s",
+  async (status, jobStatus, pending) => {
+    const { holder, hashes, sha256 } = await pendingCopy(status);
+    expect(await hashes()).toEqual([]);
+    await db.insert(jobs).values({ ...holder, status: jobStatus });
+    expect(await hashes()).toEqual(pending ? [sha256] : []);
+  },
+);
+
+test("only an earlier report job with a kept file can delay another report", async () => {
+  const { holder, current, hashes, sha256, profileId, id } = await pendingCopy("processing");
+  await db.insert(jobs).values({ ...holder, createdAt: new Date("2026-01-03") });
+  expect(await hashes()).toEqual([]);
+  const earlier = eq(jobs.id, holder.id);
+  await db
+    .update(jobs)
+    .set({ createdAt: new Date("2026-01-01") })
+    .where(earlier);
+  expect(await hashes()).toEqual([sha256]);
+  const other = await listPendingFileHashes(randomUUID(), current.payload.reportId, current.id);
+  expect(other).toEqual([]);
+  expect(await listPendingFileHashes(profileId, id, current.id)).toEqual([]);
+  await db.update(jobs).set({ kind: "lost_usage" }).where(earlier);
+  expect(await hashes()).toEqual([]);
+  await db.update(jobs).set({ kind: holder.kind }).where(earlier);
+  await db.update(reportFiles).set({ skipReason: "duplicate" }).where(eq(reportFiles.reportId, id));
+  expect(await hashes()).toEqual([]);
 });
 
 test.each(reportStatuses.filter((status) => status !== "done"))(

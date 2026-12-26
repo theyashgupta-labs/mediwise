@@ -98,6 +98,7 @@ vi.mock("../links/links.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
+  listPendingFileHashes: async () => [],
   findDetailById: vi.fn(async (_owner: string, id: string) => ({
     report: { id, ...(await edge.findReportById()) },
     hasStorageDeletions: edge.queued.size > 0,

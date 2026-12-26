@@ -4,6 +4,7 @@ import type { ExtractedReport } from "@mediwise/shared";
 import { createHash, createHmac } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, expect, test, vi } from "vitest";
+import { CopyPendingError } from "../common/errors.js";
 import { env } from "../config/env.js";
 import { pdfPageTexts } from "../lib/poppler.js";
 import { reportUsage } from "../modules/extraction/index.js";
@@ -103,6 +104,7 @@ const edge = vi.hoisted(() => ({
   objects: new Map<string, Buffer>(),
   files: [] as StoredFile[],
   hashes: [] as string[],
+  pendingHashes: vi.fn<() => Promise<string[]>>(),
   fileUpdates: [] as unknown[][],
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
@@ -191,6 +193,7 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     note: edge.note,
     files: [...edge.files],
   }),
+  listPendingFileHashes: edge.pendingHashes,
   listProfileFileHashes: async () => edge.hashes,
   swapReportFile: async (
     _owner: string,
@@ -347,6 +350,7 @@ beforeEach(() => {
   edge.objects.clear();
   edge.files.length = 0;
   edge.hashes.length = 0;
+  edge.pendingHashes.mockReset().mockResolvedValue([]);
   edge.fileUpdates.length = 0;
   edge.uploads.length = 0;
   edge.removed.length = 0;
@@ -935,6 +939,62 @@ test("a later file is kept when its previous copy is deleted during classificati
     { sha256: sha256(later), pageClasses: ["lab_panel"] },
   ]);
   expect(edge.saved).toHaveLength(1);
+});
+
+const claim = { id: "waiting-job", attempts: 1 };
+const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
+
+test("a pending copy holds the credit until a completed duplicate refunds it", async () => {
+  edge.pendingHashes.mockResolvedValueOnce([sha256(labPdf)]);
+  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+  expect(edge.removed).toEqual([]);
+  expect(edge.fileUpdates).toEqual([]);
+  expect(edge.statuses).toEqual([[reportId, "processing"]]);
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+  expect(edge.create).not.toHaveBeenCalled();
+
+  edge.status = "processing";
+  edge.hashes.push(sha256(labPdf));
+  const error = await claimedRead().catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ status: 409 });
+  await failProcessReport({ reportId }, error, claim);
+  expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("a copy that finishes between the pending and completed lookups is a duplicate", async () => {
+  edge.pendingHashes.mockImplementationOnce(async () => {
+    edge.hashes = [sha256(labPdf)];
+    return [sha256(labPdf)];
+  });
+  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
+});
+
+async function expectChargedRead(run: () => Promise<void>) {
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+
+  await run();
+
+  expect(edge.saved).toHaveLength(1);
+  expect(edge.removed).toEqual([]);
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+}
+
+test("the waiting upload is read and charged if the earlier copy disappears", async () => {
+  edge.pendingHashes.mockResolvedValueOnce([sha256(labPdf)]);
+  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+  edge.status = "processing";
+  await expectChargedRead(claimedRead);
+});
+
+test("a read without a job claim never waits for a pending copy", async () => {
+  edge.pendingHashes.mockResolvedValue([sha256(labPdf)]);
+  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
+  await expectChargedRead(read);
 });
 
 test("a file already in another report of the profile fails with the duplicate message and no Claude call", async () => {

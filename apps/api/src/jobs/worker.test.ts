@@ -1,17 +1,26 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { CopyPendingError } from "../common/errors.js";
 import { jobQueued } from "../lib/job-wake.js";
 import { remove } from "../lib/storage.js";
+import {
+  failProcessReport,
+  finishedProcessReport,
+  handleProcessReport,
+} from "./process-report.job.js";
 import { startWorker } from "./worker.js";
 
 const { claimJob, updateJob } = vi.hoisted(() => ({ claimJob: vi.fn(), updateJob: vi.fn() }));
 
 vi.mock("./jobs.repo.js", () => ({ claimJob, updateJob }));
-vi.mock("./budget.js", () => ({ resumeIfUnderBudget: vi.fn() }));
+vi.mock("./budget.js", () => ({
+  resumeIfUnderBudget: vi.fn(),
+  parkIfOverBudget: async () => false,
+}));
 vi.mock("./process-report.job.js", () => ({
   handleProcessReport: vi.fn(),
   failProcessReport: vi.fn(),
-  finishedProcessReport: async () => true,
+  finishedProcessReport: vi.fn(async () => true),
 }));
 vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
 vi.mock("../modules/retention/retention.repo.js", () => ({
@@ -27,7 +36,10 @@ vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
   finishDeletions: vi.fn(),
 }));
 vi.mock("../lib/storage.js", () => ({ remove: vi.fn() }));
-vi.mock("../modules/extraction/index.js", () => ({}));
+vi.mock(
+  "../modules/extraction/index.js",
+  () => import("../modules/extraction/extraction.usage.js"),
+);
 vi.mock("../modules/spend/spend.repo.js", () => ({}));
 vi.mock("../middleware/logger.js", () => ({
   errorMessage: String,
@@ -53,6 +65,27 @@ test("a fresh worker retries a queued deletion once on its first tick", async ()
   worker = (await import("./worker.js")).startWorker();
   await vi.advanceTimersByTimeAsync(0);
   expect(remove).toHaveBeenCalledExactlyOnceWith(["owner/id/original.pdf"]);
+});
+
+test("waiting for a copy delays the retry and preserves the last attempt", async () => {
+  const usage = {
+    classify: { inputTokens: 10, cachedInputTokens: 2, cacheWriteTokens: 1, outputTokens: 3 },
+  };
+  const job = { id: "job", kind: "process_report", attempts: 3, usage, payload: { reportId: "r" } };
+  claimJob.mockResolvedValueOnce(job);
+  updateJob.mockResolvedValueOnce(true);
+  vi.mocked(finishedProcessReport).mockResolvedValueOnce(false);
+  vi.mocked(handleProcessReport).mockRejectedValueOnce(new CopyPendingError());
+
+  worker = startWorker();
+  await vi.advanceTimersByTimeAsync(1);
+
+  expect(updateJob).toHaveBeenCalledExactlyOnceWith(
+    job,
+    { status: "queued", attempts: 2, error: null, usage, inputTokens: 13, outputTokens: 3 },
+    true,
+  );
+  expect(failProcessReport).not.toHaveBeenCalled();
 });
 
 test("an idle wake claims a job immediately and replaces the old poll", async () => {

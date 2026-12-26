@@ -18,6 +18,7 @@ import sharp from "sharp";
 import {
   AppError,
   ClaimLostError,
+  CopyPendingError,
   ReadStoppedError,
   ToolRefusalError,
 } from "../../common/errors.js";
@@ -133,6 +134,14 @@ const studyClasses = new Set<PageClass>([
   "pathology_report",
 ]);
 
+async function isDuplicate(report: StoredReport, sha256: string, jobId?: string) {
+  const pending = jobId ? await repo.listPendingFileHashes(report.profileId, report.id, jobId) : [];
+  const stored = await repo.listProfileFileHashes(report.profileId, report.id);
+  if (stored.includes(sha256)) return true;
+  if (pending.includes(sha256)) throw new CopyPendingError();
+  return false;
+}
+
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -140,7 +149,12 @@ const studyClasses = new Set<PageClass>([
  * Run the first classification alone so parallel calls can reuse its cached prompt.
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
-async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
+async function sortFiles(
+  report: StoredReport,
+  usage: StepUsage,
+  reclassify: boolean,
+  jobId?: string,
+) {
   const files = report.files.filter((file) => !file.skipReason);
   const known = new Set<string>();
   for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
@@ -173,8 +187,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
-          const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
-          if (known.has(sha256) || hashes.includes(sha256)) {
+          if (known.has(sha256) || (await isDuplicate(report, sha256, jobId))) {
             await assertJobClaim("write");
             await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });
             await drainStorageDeletions();
@@ -190,7 +203,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
       } catch (error) {
-        if (error instanceof ClaimLostError) throw error;
+        if (error instanceof ClaimLostError || error instanceof CopyPendingError) throw error;
         prepared.push({ error });
       }
     }
@@ -861,7 +874,12 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films } = await sortFiles(report, usage.classify, reclassify);
+  const { lab, labFiles, studyFiles, films } = await sortFiles(
+    report,
+    usage.classify,
+    reclassify,
+    pending?.jobId,
+  );
   step(
     "sort",
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,

@@ -35,6 +35,7 @@ import {
   reportColumns,
   reportFileNames,
   retireJobs,
+  unfinishedJob,
   unfinishedJobsOf,
   visitDate,
 } from "../../db/fragments.js";
@@ -396,6 +397,29 @@ export async function findReportForProcessing(id: string) {
     .where(eq(reportFiles.reportId, id))
     .orderBy(reportFiles.pageIndex);
   return { ...report, dateOfBirth: cipher.decrypt(report.dateOfBirth), files };
+}
+
+export async function listPendingFileHashes(profileId: string, reportId: string, jobId: string) {
+  const current = alias(jobs, "current_job");
+  const rows = await db
+    .select({ sha256: reportFiles.sha256 })
+    .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
+    .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${reports.id}::text`)
+    .innerJoin(current, eq(current.id, jobId))
+    .where(
+      and(
+        eq(reports.profileId, profileId),
+        ne(reports.id, reportId),
+        inArray(reports.status, ["queued", "processing", "paused"]),
+        isNull(reportFiles.skipReason),
+        isNotNull(reportFiles.sha256),
+        eq(jobs.kind, "process_report"),
+        unfinishedJob,
+        sql`(${jobs.createdAt}, ${jobs.id}) < (${current.createdAt}, ${current.id})`,
+      ),
+    );
+  return rows.flatMap((row) => row.sha256 ?? []);
 }
 
 /** An unfinished report can still fail and lose its files during cleanup. */

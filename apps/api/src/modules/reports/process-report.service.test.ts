@@ -213,6 +213,7 @@ vi.mock("../profiles/profiles.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
+  listPendingFileHashes: async () => [],
   findReportById: async () => ({ status: "failed", profileId: files.profileId }),
   deleteReport: async () => ({ deletedCount: 1 }),
   findReportForProcessing: async () => ({
