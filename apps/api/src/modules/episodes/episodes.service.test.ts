@@ -144,6 +144,32 @@ test("Reversing duplicate markers and measurements reuses one paid summary.", as
   expect(sentPrompt().facts).toContain("14 cm | watch");
 });
 
+test.each([
+  {
+    rule: "a status beats no status",
+    status: "risk" as const,
+    other: { value: 9.6, valueText: null },
+    expected: "4.6 µIU/mL (risk)",
+  },
+  {
+    rule: "a number beats text when neither row has a status",
+    status: null,
+    other: { value: null, valueText: "Detected" },
+    expected: "4.6 µIU/mL (no status)",
+  },
+])("Duplicate rows share one paid summary when $rule.", async ({ status, other, expected }) => {
+  const markers = visits[0]!.markers;
+  const tsh = markers.find(({ markerKey }) => markerKey === "tsh")!;
+  tsh.status = status;
+  markers.push({ ...tsh, ...other, status: null });
+
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toContain(expected);
+  markers.reverse();
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+});
+
 test.each([5, 4])(
   "Only the newest three of %i reports fit and the cached summary keeps the notice.",
   async (count) => {

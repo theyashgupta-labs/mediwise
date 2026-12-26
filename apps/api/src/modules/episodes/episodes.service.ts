@@ -19,6 +19,7 @@ import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/
 import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
+import { preference } from "../reports/index.js";
 import {
   isDraftLimited,
   pendingRequest,
@@ -304,14 +305,14 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
 }
 
 /**
- * The database returns rows in no fixed order, and a changed facts hash buys the summary again.
+ * A change in database row order can change the summary hash and buy the summary again.
  *
  * @remarks
- * The last row wins, so prefer a row with a status.
+ * The last row wins, so put the preferred row last.
  */
-function byRow(a: { status: string | null }, b: { status: string | null }) {
-  if (a.status === null && b.status !== null) return -1;
-  if (a.status !== null && b.status === null) return 1;
+function byRow(a: Parameters<typeof preference>[0], b: Parameters<typeof preference>[0]) {
+  const order = preference(b) - preference(a);
+  if (order !== 0) return order;
   const left = JSON.stringify(a);
   const right = JSON.stringify(b);
   return left < right ? -1 : left > right ? 1 : 0;
