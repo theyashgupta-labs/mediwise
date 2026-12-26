@@ -142,8 +142,7 @@ async function usePoppler() {
   run.mockImplementation(promisify(execFile));
 }
 
-test("a trim drops the shared JBIG2 symbol dictionary", async () => {
-  await usePoppler();
+function jbig2Pdf(includeGlobals: boolean) {
   const globals = Buffer.from(
     "000000000000000000005600010000000200000002f09e17f000" +
       "ffff8001".repeat(8) +
@@ -173,11 +172,22 @@ test("a trim drops the shared JBIG2 symbol dictionary", async () => {
     stream("q 320 0 0 340 50 100 cm /Im Do Q"),
     image("04"),
     image("14"),
-    stream(globals.toString("latin1")),
+    ...(includeGlobals ? [stream(globals.toString("latin1"))] : []),
   ]);
+  return { input, globals };
+}
+
+test("a trim drops the shared JBIG2 symbol dictionary", async () => {
+  await usePoppler();
+  const { input, globals } = jbig2Pdf(true);
   const output = await keepPdfPages(input, [0]);
   expect(output.includes(globals)).toBe(false);
   expect(log.warn).toHaveBeenCalledWith("PDF trim optimization failed reason=shared_image_data");
+});
+
+test("a missing JBIG2 symbol dictionary rejects the trim", async () => {
+  await usePoppler();
+  await expect(keepPdfPages(jbig2Pdf(false).input, [0])).rejects.toMatchObject({ status: 422 });
 });
 
 test("a cropped page keeps only its half of a shared image", async () => {
@@ -406,6 +416,9 @@ test.each([
   ["Syntax Error: Unknown filter 'X'", true],
   ["Syntax Error: Did no succeed opening JPX Stream.", true],
   ["Syntax Error (9): Unknown segment type in JBIG2 stream", true],
+  ["Syntax Error: Invalid segment reference in JBIG2 text region", true],
+  ["Syntax Error: Invalid JBIG2 symbol dictionary", true],
+  ["Syntax Error: NULL bitmap", true],
   ["Syntax Error: Unknown operator 'foo'", false],
   ["Syntax Error: No font in show", false],
   ["66 extraneous bytes after segment", false],
@@ -426,9 +439,27 @@ test.each([
   }
 });
 
-test.each(["ENOSPC", "ENOMEM", "EAGAIN", "ENOENT"])("%s allows retries", async (code) => {
-  const error = Object.assign(new Error("system failure"), { code });
+test.each([
+  { details: { code: "ENOSPC" }, retry: true },
+  { details: { code: "ENOMEM" }, retry: true },
+  { details: { code: "EAGAIN" }, retry: true },
+  { details: { code: "EMFILE" }, retry: true },
+  { details: { code: "ENOENT" }, retry: true },
+  { details: { signal: "SIGKILL", killed: false }, retry: true },
+  { details: { stderr: "Error: out of disk space" }, retry: true },
+  { details: { stderr: "Error writing to output stream" }, retry: true },
+  { details: { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, retry: false },
+  { details: { code: 1 }, retry: false },
+  { details: { signal: "SIGKILL", killed: true }, retry: false },
+])("the trim handles $details with retry=$retry", async ({ details, retry }) => {
+  const error = Object.assign(new Error("tool failure"), details);
   run.mockRejectedValueOnce(error);
+  if (!retry) {
+    run.mockRejectedValueOnce(error);
+    await expect(keepPdfPages(pdf, [0])).rejects.toMatchObject({ status: 422 });
+    expect(run).toHaveBeenLastCalledWith("pdftoppm", expect.arrayContaining(["-jpeg"]), limit);
+    return;
+  }
   await expect(keepPdfPages(pdf, [0])).rejects.toBe(error);
   run.mockRejectedValueOnce(new Error("killed")).mockRejectedValueOnce(error);
   await expect(keepPdfPages(pdf, [0])).rejects.toBe(error);

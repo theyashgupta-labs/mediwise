@@ -9,8 +9,19 @@ import { runPdfTool } from "./poppler.js";
 class PdfWarning extends Error {}
 
 function rethrowSystemError(error: unknown) {
-  if (typeof error === "object" && error && "code" in error && typeof error.code === "string") {
+  if (!error || typeof error !== "object") return;
+  const codes = ["ENOSPC", "ENOMEM", "EAGAIN", "EMFILE", "ENOENT"];
+  if ("code" in error && typeof error.code === "string" && codes.includes(error.code)) throw error;
+  if (
+    "signal" in error &&
+    error.signal === "SIGKILL" &&
+    "killed" in error &&
+    error.killed === false
+  ) {
     throw error;
+  }
+  if ("stderr" in error && typeof error.stderr === "string") {
+    if (/out of disk space|writing to output stream/.test(error.stderr)) throw error;
   }
 }
 
@@ -129,7 +140,8 @@ async function pageImage(input: string, index: number, out: string) {
     input,
     out,
   ]);
-  const imageError = /Error.*(image|xobject|filter|jpx|jp2|jbig2 stream|jpeg|dct|flate|ccitt|lzw)/i;
+  const imageError =
+    /Error.*(image|xobject|filter|jpx|jp2|jbig2|jpeg|dct|flate|ccitt|lzw|bitmap|invalid width|readGenericRefinement)/i;
   if (imageError.test(stderr)) throw new Error("Invalid page image");
   const jpeg = await readFile(`${out}.jpg`);
   const { format, width, height, channels } = await sharp(jpeg).metadata();
