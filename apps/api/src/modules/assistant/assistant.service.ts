@@ -49,7 +49,17 @@ const historyRows = 10;
 const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
 
-type StoredQuestion = Awaited<ReturnType<typeof repo.insertQuestion>>;
+type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
+
+function matchingQuestion(
+  existing: Awaited<ReturnType<typeof repo.findQuestion>>,
+  profileId: string | null | undefined,
+  question: string,
+) {
+  if (!existing) return;
+  const { profileId: storedProfile, ...row } = existing;
+  if (storedProfile === profileId && row.question === question) return row;
+}
 
 function toItem({ answer, refusalKind, flaggedAt, ...row }: StoredQuestion) {
   return {
@@ -229,7 +239,12 @@ async function store(
   canCharge?: Parameters<typeof repo.insertQuestion>[1],
 ): Promise<StoredQuestion> {
   try {
-    return await repo.insertQuestion(row, canCharge);
+    const saved = await repo.insertQuestion(row, canCharge);
+    if (!("conflict" in saved)) return saved;
+    const existing = matchingQuestion(saved.conflict, row.profileId, row.question);
+    if (!existing) return store({ ...row, id: randomUUID() }, canCharge);
+    if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    return existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
@@ -310,13 +325,25 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
   return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
+const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
+
+export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+  if (!body.questionId) return answerQuestion(userId, profileId, body);
+  const key = JSON.stringify([userId, profileId, body.questionId, body.question]);
+  const active = inFlight.get(key);
+  if (active) return active;
+  const request = answerQuestion(userId, profileId, body).finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+
 /**
  * Gate before the focus check, caps and quota, so an emergency always gets its copy.
  *
  * @remarks
  * A gated question still counts toward the per-minute limit and daily cap.
  */
-export async function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+async function answerQuestion(userId: string, profileId: string, body: AskQuestionInput) {
   const pendingSave = pendingRequest();
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
@@ -325,6 +352,13 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     body.reportId ? repo.isProfileReport(profileId, body.reportId) : false,
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
+  const { questionId } = body;
+  const lookup = async (id: string) =>
+    matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
+  if (questionId) {
+    const existing = await lookup(questionId);
+    if (existing) return withChip(userId, existing);
+  }
   const focusFound = unwrap(report);
   const base = {
     userId,
@@ -341,7 +375,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     recordAsk(userId);
     const row = await store({
       ...base,
-      id: randomUUID(),
+      id: questionId ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: gated,
     });
@@ -360,7 +394,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   if (snapshot.reports.length === 0) {
     const row = await store({
       ...base,
-      id: randomUUID(),
+      id: questionId ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: "not_in_data",
     });
@@ -403,7 +437,11 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     ask,
   );
   const kept = pending.value;
-  const id = kept?.id ?? randomUUID();
+  if (!kept && questionId) {
+    const existing = await lookup(questionId);
+    if (existing) return withChip(userId, existing);
+  }
+  const id = questionId ?? kept?.id ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {

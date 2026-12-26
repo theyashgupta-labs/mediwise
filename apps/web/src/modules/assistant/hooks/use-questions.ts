@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api";
 import type { Question } from "../types";
 
+const pendingIds = new Map<string, string>();
 const questionsKey = (profileId: string) => ["assistant", profileId] as const;
 
 export function useQuestions(profileId: string | undefined, enabled: boolean) {
@@ -22,9 +23,18 @@ export function useQuestions(profileId: string | undefined, enabled: boolean) {
 export function useAskQuestion(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: Parameters<typeof askQuestion>[1]) => askQuestion(profileId, body),
+    mutationFn: async (body: Parameters<typeof askQuestion>[1]) => {
+      const key = `${profileId}:${JSON.stringify([body.question, body.reportId])}`;
+      const questionId = pendingIds.get(key) ?? crypto.randomUUID();
+      pendingIds.set(key, questionId);
+      const item = await askQuestion(profileId, { ...body, questionId });
+      if (pendingIds.get(key) === questionId) pendingIds.delete(key);
+      return item;
+    },
     onSuccess: (item) =>
-      queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) => [item, ...list]),
+      queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) =>
+        list.some(({ id }) => id === item.id) ? list : [item, ...list],
+      ),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["me"] }),
   });
 }
@@ -44,6 +54,11 @@ export function useClearQuestions(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => clearQuestions(profileId),
-    onSuccess: () => queryClient.setQueryData<Question[]>(questionsKey(profileId), []),
+    onSuccess: () => {
+      for (const key of pendingIds.keys()) {
+        if (key.startsWith(`${profileId}:`)) pendingIds.delete(key);
+      }
+      queryClient.setQueryData<Question[]>(questionsKey(profileId), []);
+    },
   });
 }

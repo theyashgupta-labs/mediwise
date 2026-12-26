@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AssistantCite } from "@mediwise/shared";
 import { eq, sql } from "drizzle-orm";
-import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { db } from "../../db/client.js";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import * as schema from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
-import { insertClearedQuestion } from "./assistant.repo.js";
+import * as repo from "./assistant.repo.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn(), overBudget: false }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -21,6 +21,7 @@ vi.mock("../spend/index.js", async (importOriginal) => ({
 
 const { askQuestion, clearQuestions, flagQuestion, listQuestions, loadReviewDay, storeReview } =
   await import("./assistant.service.js");
+const { purgePendingSaves } = await import("../spend/index.js");
 const { getQuestionsLeft } = await import("../credits/index.js");
 const { giveConsents } = await import("../consents/index.js");
 const { env } = await import("../../config/env.js");
@@ -278,6 +279,117 @@ test("a cited answer costs one question", async () => {
   expect(await getQuestionsLeft(owner)).toBe(19);
 });
 
+test("a retry that reads history before the kept answer is saved finds it after the save drops", async () => {
+  const { owner, profile } = await newAsker(1);
+  const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
+  edge.create.mockResolvedValue(answer(good));
+  const insert = vi.spyOn(repo, "insertQuestion").mockRejectedValueOnce(new Error("Save failed"));
+  onTestFinished(() => insert.mockRestore());
+  await expect(askQuestion(owner, profile, body)).rejects.toMatchObject({ status: 500 });
+  const [row, canCharge] = insert.mock.calls[0]!;
+  const list = repo.listQuestions;
+  const history = vi.spyOn(repo, "listQuestions").mockImplementationOnce(async (...args) => {
+    const earlier = await list(...args);
+    await repo.insertQuestion({ ...row, usage: null, costCents: 0 }, canCharge);
+    purgePendingSaves(owner);
+    return earlier;
+  });
+  onTestFinished(() => history.mockRestore());
+
+  const retry = await askQuestion(owner, profile, body);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(retry.id).toBe(body.questionId);
+  expect(await listQuestions(owner, profile)).toEqual([retry]);
+  expect(await getQuestionsLeft(owner)).toBe(19);
+});
+
+test("a retry with a new id saves the paid answer under that id after a failed save", async () => {
+  const { owner, profile } = await newAsker(1);
+  const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
+  edge.create.mockResolvedValue(answer(good));
+  const insert = vi.spyOn(repo, "insertQuestion").mockRejectedValueOnce(new Error("Save failed"));
+  onTestFinished(() => insert.mockRestore());
+  await expect(askQuestion(owner, profile, body)).rejects.toMatchObject({ status: 500 });
+
+  const questionId = randomUUID();
+  const retry = await askQuestion(owner, profile, { ...body, questionId });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(retry.id).toBe(questionId);
+  expect(await listQuestions(owner, profile)).toEqual([retry]);
+});
+
+test("simultaneous first asks share a call and the last question can be replayed", async () => {
+  const { owner, profile, report } = await newAsker(1);
+  await spendQuestions(owner, profile, 19);
+  edge.create.mockResolvedValue(answer(good));
+  const body = { questionId: randomUUID(), question: "What was my HbA1c?", reportId: report };
+  const ask = () => askQuestion(owner, profile, body);
+  const [first, second] = await Promise.all([ask(), ask()]);
+  expect(first.id).toBe(body.questionId);
+  expect(second).toEqual(first);
+  expect(await getQuestionsLeft(owner)).toBe(0);
+  expect(await ask()).toEqual(first);
+  await spendQuestions(owner, profile, 10, false);
+  expect(await askQuestion(owner, profile, { ...body, reportId: randomUUID() })).toEqual(first);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("a save on another instance wins the charge and the losing Claude call counts as spend", async () => {
+  const { owner, profile } = await newAsker(1);
+  const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
+  edge.create.mockImplementationOnce(async () => {
+    await repo.insertQuestion(
+      {
+        id: body.questionId,
+        userId: owner,
+        profileId: profile,
+        question: body.question,
+        answer: { sentences: [{ text: "Earlier answer.", cites: [] }] },
+      },
+      () => true,
+    );
+    return answer(good);
+  });
+  const item = await askQuestion(owner, profile, body);
+  expect(item.sentences[0]?.text).toBe("Earlier answer.");
+  expect(await listQuestions(owner, profile)).toEqual([item]);
+  expect(await getQuestionsLeft(owner)).toBe(19);
+  const usage = await db.select().from(schema.jobs).where(eq(schema.jobs.userId, owner));
+  expect(usage).toMatchObject([{ kind: "lost_usage", inputTokens: 1, outputTokens: 1 }]);
+});
+
+test("an id used for different text, a different profile or account, or a cleared row gets replaced", async () => {
+  const { owner, profile } = await newAsker(1);
+  const sibling = await insertProfile(owner, "Sibling");
+  const other = await newAsker(1);
+  const body = { questionId: randomUUID(), question: "I have chest pain" };
+  const first = await askQuestion(owner, profile, body);
+  expect(first.id).toBe(body.questionId);
+  edge.create.mockResolvedValue(answer(good));
+  const changed = await askQuestion(owner, profile, { ...body, question: "What was my HbA1c?" });
+  expect(changed.question).toBe("What was my HbA1c?");
+  const family = await askQuestion(owner, sibling, body);
+  const foreign = await askQuestion(other.owner, other.profile, body);
+  await clearQuestions(owner, profile);
+  const fresh = await askQuestion(owner, profile, body);
+  expect(fresh.question).toBe(body.question);
+  expect(new Set([first.id, changed.id, family.id, foreign.id, fresh.id]).size).toBe(5);
+  expect(await listQuestions(owner, profile)).toEqual([fresh]);
+  expect(await listQuestions(owner, sibling)).toEqual([family]);
+  expect(await listQuestions(other.owner, other.profile)).toEqual([foreign]);
+});
+
+test("a profile with no reports saves and replays the supplied id", async () => {
+  const { owner } = await newAsker(1);
+  const profile = await insertProfile(owner, "Empty");
+  const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
+  const item = await askQuestion(owner, profile, body);
+  expect(item).toMatchObject({ id: body.questionId, refusalKind: "not_in_data" });
+  expect(await askQuestion(owner, profile, body)).toEqual(item);
+  expect(await listQuestions(owner, profile)).toEqual([item]);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
 test("two concurrent retries save and charge a kept answer once", async () => {
   const { owner, profile } = await newAsker(1);
   const ask = () => askQuestion(owner, profile, { question: "What was my HbA1c?" });
@@ -319,6 +431,8 @@ test("two concurrent retries save and charge a kept answer once", async () => {
     .from(schema.assistantQuestions)
     .where(eq(schema.assistantQuestions.userId, owner));
   expect(rows).toEqual([{ id: first.id, charged: true }]);
+  const usage = await db.select().from(schema.jobs).where(eq(schema.jobs.userId, owner));
+  expect(usage).toMatchObject([{ kind: "lost_usage" }]);
   expect(await getQuestionsLeft(owner)).toBe(19);
 });
 
@@ -329,8 +443,8 @@ test("saving the same cleared question twice keeps one uncharged row", async () 
     question: "What was my HbA1c?",
     answer: { sentences: [] },
   };
-  await insertClearedQuestion(row);
-  await insertClearedQuestion(row);
+  await repo.insertClearedQuestion(row);
+  await repo.insertClearedQuestion(row);
   const rows = await db
     .select()
     .from(schema.assistantQuestions)
