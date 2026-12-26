@@ -66,6 +66,7 @@ const store = vi.hoisted(() => {
       findQuestionId: vi.fn(),
       findSnapshot: vi.fn<() => Promise<StoredSnapshot>>(),
       listQuestions: vi.fn(),
+      clearQuestions: vi.fn(),
       insertQuestion: vi.fn(),
       insertClearedQuestion: vi.fn(),
       findCiteRows: vi.fn(async (userId: string) => (userId === "alice" ? owned : empty)),
@@ -100,8 +101,15 @@ vi.mock("../profiles/profiles.repo.js", () => ({
   findProfileById: async () => ({ id: "profile" }),
 }));
 
-const { askQuestion, countReviews, loadReviewDay, storeReview, withAge } =
-  await import("./assistant.service.js");
+const {
+  askQuestion,
+  clearQuestions,
+  countReviews,
+  listQuestions,
+  loadReviewDay,
+  storeReview,
+  withAge,
+} = await import("./assistant.service.js");
 
 function question(id: string, userId: string, cites: AssistantCite[], extra = {}) {
   return {
@@ -435,14 +443,17 @@ function paidQuestions(userId: string, earlier = 0) {
   repo.findQuestionId.mockImplementation(async (id: string) =>
     id === "A" || rows.has(id) ? { id } : undefined,
   );
-  repo.insertQuestion.mockImplementation(async (row: Row, charge?: () => boolean) => {
-    if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
-    charges.push(charge?.() ?? false);
-    const { id, question, answer, refusalKind, focusReportId } = row;
-    const item = { id, question, answer, refusalKind, focusReportId, flaggedAt: null };
-    rows.set(id, { ...item, profileId: row.profileId });
-    return item;
-  });
+  repo.insertQuestion.mockImplementation(
+    async (row: Row, charge?: () => boolean, isCleared?: () => boolean) => {
+      if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
+      charges.push(charge?.() ?? false);
+      const { id, question, answer, refusalKind, focusReportId } = row;
+      const item = { id, question, answer, refusalKind, focusReportId, flaggedAt: null };
+      const clearedAt = isCleared?.() ? new Date() : null;
+      rows.set(id, { ...item, profileId: row.profileId, clearedAt });
+      return item;
+    },
+  );
   repo.insertClearedQuestion.mockImplementation(async (row: Row) => {
     if (!rows.has(row.id)) charges.push(false);
   });
@@ -464,6 +475,98 @@ function paidQuestions(userId: string, earlier = 0) {
     askQuestion(userId, "profile", { questionId, question });
   return { ask, rows, charges, count: () => repo.countQuestionsToday(userId) };
 }
+
+function waitingQuestion(userId: string) {
+  const paid = paidQuestions(userId);
+  const { rows } = paid;
+  store.repo.listQuestions.mockImplementation(async () =>
+    [...rows.values()].filter((row) => !row.clearedAt),
+  );
+  store.repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
+    for (const row of rows.values()) {
+      if (owner === userId && profile === row.profileId) row.clearedAt = new Date();
+    }
+  });
+  let start!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const answer = store.create.getMockImplementation()!;
+  store.create.mockImplementationOnce(async (request) => {
+    start();
+    await gate;
+    return answer(request);
+  });
+  return { ...paid, entered, release };
+}
+
+test("clear chat leaves no question that was awaiting a model answer", async () => {
+  const { rows, entered, release, ask } = waitingQuestion("owner");
+  rows.set("old", {
+    id: "old",
+    profileId: "profile",
+    question: "Which panel?",
+    answer: { sentences: [] },
+    refusalKind: "not_in_data",
+  });
+  const chat = () => listQuestions("owner", "profile");
+  expect((await chat()).map((row) => row.id)).toEqual(["old"]);
+  const question = "When was my report?";
+  const pending = askQuestion("owner", "profile", { question });
+  await Promise.race([entered, pending]);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  await clearQuestions("owner", "profile");
+  expect(await chat()).toEqual([]);
+  release();
+  const saved = await pending;
+  expect(saved.question).toBe(question);
+  expect(saved.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+  expect(rows.get(saved.id)?.id).toBe(saved.id);
+  expect((await chat()).map((row) => row.question)).toEqual([]);
+
+  const next = await ask("next", "Which date is on my report?");
+  expect((await chat()).map((row) => row.question)).toEqual([next.question]);
+  expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
+});
+
+test("a retry after clear chat replays the waiting answer without another call", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { ask, entered, release, charges } = waitingQuestion("retry");
+  const pending = ask("same");
+  await entered;
+  await clearQuestions("retry", "profile");
+  release();
+  const item = await pending;
+  vi.advanceTimersByTime(3_599_999);
+  expect(await ask("same")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect(charges).toEqual([true]);
+  expect(await listQuestions("retry", "profile")).toEqual([]);
+
+  vi.advanceTimersByTime(1);
+  expect((await ask("same")).id).not.toBe(item.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["family", "sibling"],
+  ["another", "profile"],
+])("clearing %s/%s keeps the waiting question", async (owner, profile) => {
+  const { ask, entered, release } = waitingQuestion("family");
+  const pending = ask("waiting");
+  await entered;
+  await clearQuestions(owner, profile);
+  release();
+  const item = await pending;
+  expect((await listQuestions("family", "profile")).map((row) => row.id)).toEqual([item.id]);
+});
 
 test("a retry with another account's id replays the owner's replacement", async () => {
   const { ask, rows, charges, count } = paidQuestions("foreign");
