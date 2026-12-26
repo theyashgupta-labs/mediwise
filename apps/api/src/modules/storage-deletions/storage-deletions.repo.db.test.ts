@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { profiles, reports, reportFiles, storageDeletions } from "../../db/schema.js";
@@ -8,6 +8,28 @@ import {
   listRemovablePaths,
   queueStorageDeletion,
 } from "./storage-deletions.repo.js";
+
+test("a reserved upload becomes removable after one hour", async () => {
+  const owner = randomUUID();
+  const path = `${owner}/report/${randomUUID()}.pdf`;
+  await queueStorageDeletion(path, { reserve: true });
+  expect(await listRemovablePaths(owner)).not.toContain(path);
+  const [row] = await db
+    .update(storageDeletions)
+    .set({ verifyAfter: sql`${storageDeletions.verifyAfter} - interval '1 hour'` })
+    .where(eq(storageDeletions.storagePath, path))
+    .returning();
+  expect(Math.round((row!.verifyAfter.getTime() - Date.now()) / 60000)).toBe(130);
+  expect(await listRemovablePaths(owner)).toContain(path);
+});
+
+test("queuing an unused upload releases its reservation immediately", async () => {
+  const owner = randomUUID();
+  const path = `${owner}/report/${randomUUID()}.pdf`;
+  await queueStorageDeletion(path, { reserve: true });
+  await queueStorageDeletion(path);
+  expect(await listRemovablePaths(owner)).toContain(path);
+});
 
 test("skipping and cascading a profile refresh the deadline and a live copy protects the path", async () => {
   const ownerUserId = randomUUID();

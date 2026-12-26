@@ -172,11 +172,11 @@ const files = vi.hoisted(() => ({
   saveErrors: new Map<string, Error>(),
   saveError: new TypeError("Save failed"),
   known: false,
+  reserved: new Set<string>(),
   queued: new Set<string>(),
   events: [] as string[],
   transfers: [] as string[],
   saved: [] as string[],
-  updates: new Map<string, { sha256: string; pageClasses?: string[] }>(),
   missing: false,
   downloads: 0,
   spentCents: 0,
@@ -224,15 +224,29 @@ vi.mock("./reports.repo.js", () => ({
   saveReportResult: files.saveResult,
   updateReportStatus: async () => {},
   listProfileFileHashes: async () => (files.known ? ["hash"] : []),
-  updateReportFile: async (
+  swapReportFile: async (
+    _owner: string,
     id: string,
-    row: { sha256: string; pageClasses?: string[]; skipReason?: string },
+    oldPath: string,
+    row: { storagePath: string },
   ) => {
     files.saved.push(id);
     if (files.missing) return false;
     const error = files.saveErrors.get(id);
     if (error) throw error;
-    files.updates.set(id, row);
+    Object.assign(
+      files.rows.find((file) => file.id === id)!,
+      row,
+    );
+    files.queued.add(oldPath);
+    files.reserved.delete(row.storagePath);
+    return true;
+  },
+  updateReportFile: async (id: string, row: { skipReason?: string }) => {
+    files.saved.push(id);
+    if (files.missing) return false;
+    const error = files.saveErrors.get(id);
+    if (error) throw error;
     if (!row.skipReason) return true;
     files.skipped.set(id, row.skipReason);
     files.events.push(row.skipReason);
@@ -261,7 +275,9 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string) => {
+  queueStorageDeletion: async (path: string, { reserve = false } = {}) => {
+    if (reserve) return files.reserved.add(path);
+    files.reserved.delete(path);
     files.queued.add(path);
   },
   listRemovablePaths: async (after?: string) => {
@@ -278,7 +294,6 @@ beforeEach(() => {
   files.downloaded.clear();
   files.read.mockReset().mockImplementation((path) => Buffer.from(files.raw.get(path)!));
   files.saved.length = 0;
-  files.updates.clear();
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
@@ -295,6 +310,7 @@ beforeEach(() => {
   files.saveErrors.clear();
   files.known = false;
   files.events.length = 0;
+  files.reserved.clear();
   files.queued.clear();
   files.remove.mockReset().mockImplementation(async () => {
     files.events.push("remove");
@@ -558,36 +574,39 @@ async function largePdfs(count: number) {
 test("each large PDF is trimmed and uploaded before the next download", async () => {
   const retainedPages = await largePdfs(4);
   stubPdfClassification();
-  files.upload.mockImplementation(async (path: string) => {
+  files.upload.mockImplementation(async (newPath: string) => {
+    const path = `path-${files.downloads - 1}`;
+    expect(files.reserved.has(newPath)).toBe(true);
     expect(files.downloaded.get(path)?.byteLength).toBe(0);
     expect(files.raw.get(path)!.byteLength).toBeGreaterThan(10 * 1024 * 1024);
-    files.transfers.push(`upload ${path}`);
+    files.transfers.push(`upload ${newPath}`);
   });
 
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
 
   expect(files.transfers).toEqual(
-    files.rows.flatMap(({ storagePath }) => [`download ${storagePath}`, `upload ${storagePath}`]),
+    files.rows.flatMap(({ storagePath }, i) => [`download path-${i}`, `upload ${storagePath}`]),
   );
   for (const [index, { storagePath }] of files.rows.entries()) {
     const [path, data, mime] = files.upload.mock.calls[index]!;
     expect(path).toBe(storagePath);
+    expect(path).not.toBe(`path-${index}`);
     expect(mime).toBe("application/pdf");
-    expect(await pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
+    expect(await pdfPageTexts(data)).toEqual([retainedPages.get(`path-${index}`)]);
   }
 }, 30_000);
 
 function trackTrimmedUploads(retainedPages: Map<string, string>, uploadError?: Error) {
   const uploaded: [string, Buffer][] = [];
   files.upload.mockImplementation(async (path: string, data: Buffer) => {
-    if (path === "path-1" && uploadError) throw uploadError;
+    if (files.upload.mock.calls.length === 2 && uploadError) throw uploadError;
     uploaded.push([path, data]);
   });
   return async (indexes: number[]) => {
-    expect(uploaded.map(([path]) => path)).toEqual(indexes.map((index) => `path-${index}`));
+    expect(uploaded.map(([path]) => path)).toEqual(indexes.map((i) => files.rows[i]!.storagePath));
     expect(files.saved).toEqual(indexes.map((index) => `file-${index}`));
-    for (const [path, data] of uploaded) {
-      expect(await pdfPageTexts(data)).toEqual([retainedPages.get(path)]);
+    for (const [i, [, data]] of uploaded.entries()) {
+      expect(await pdfPageTexts(data)).toEqual([retainedPages.get(`path-${indexes[i]}`)]);
     }
   };
 }
@@ -664,6 +683,9 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(await pdfPageTexts(pdf)).toEqual([expect.any(String), null]);
   files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
   files.raw.set("path-0", pdf);
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
   const input = { pages: ["identity_document", "raw_image"] };
   edge.create.mockResolvedValueOnce({
     content: [{ type: "tool_use", name: "classify_pages", input }],
@@ -674,21 +696,83 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(files.saveResult).toHaveBeenCalledTimes(1);
   const first = files.saveResult.mock.calls[0]!.slice(0, 8);
   expect(first).toMatchObject(["r", { score: null }, [], [], [], [], [], []]);
-  const stored = files.updates.get("file-0");
-  expect(stored?.pageClasses).toEqual(["identity_document", "raw_image"]);
+  const { storagePath, pageClasses } = files.rows[0]!;
+  expect(storagePath).not.toBe("path-0");
+  expect(pageClasses).toEqual(["identity_document", "raw_image"]);
   expect(files.upload).toHaveBeenCalledExactlyOnceWith(
-    "path-0",
+    storagePath,
     expect.any(Buffer),
     "application/pdf",
   );
-  const trimmed: Buffer = files.upload.mock.calls[0]![1];
-  expect(await pdfPageTexts(trimmed)).toEqual([null]);
+  expect(await pdfPageTexts(files.raw.get(storagePath)!)).toEqual([null]);
 
-  Object.assign(files.rows[0]!, stored);
-  files.raw.set("path-0", trimmed);
   await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.read).toHaveBeenLastCalledWith(storagePath);
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
+});
+
+test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Interrupted trim");
+  if (step === "upload") files.upload.mockRejectedValueOnce(failure);
+  else files.saveErrors.set("file-0", failure);
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+
+  expect(files.rows[0]!.storagePath).toBe("path-0");
+  const [abandoned] = files.upload.mock.calls[0]!;
+  expect(files.reserved.size).toBe(0);
+  expect(files.remove).toHaveBeenCalledWith([abandoned]);
+
+  files.saveErrors.clear();
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  expect(files.read).toHaveBeenLastCalledWith("path-0");
+  expect(files.upload).toHaveBeenCalledTimes(2);
+  expect(files.rows[0]!.storagePath).not.toBe(abandoned);
+  expect(files.remove).toHaveBeenLastCalledWith([abandoned, "path-0"]);
+});
+
+test("account deletion during upload removes the trimmed PDF when the job disappears", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+    files.deleted.mockResolvedValue(true);
+    files.rows.length = 0;
+    files.raw.delete("path-0");
+  });
+  files.remove.mockImplementationOnce(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+  const renew = async () => {
+    if (await files.deleted()) throw new ClaimLostError("missing");
+    return true;
+  };
+
+  await expect(jobClaim.run(renew, () => processReport("r", reportUsage()))).resolves.toBe(false);
+  expect(files.raw.size).toBe(0);
+  expect(files.reserved.size).toBe(0);
+  expect(files.saved).toEqual([]);
+});
+
+test("an upload that stores the PDF but loses the response removes only the new object", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Response lost");
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+    throw failure;
+  });
+  files.remove.mockImplementationOnce(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect([...files.raw.keys()]).toEqual(["path-0"]);
+  expect(files.reserved.size).toBe(0);
+  expect(files.saved).toEqual([]);
 });
 
 test("removing a page downloads the PDF only once", async () => {
@@ -702,12 +786,13 @@ test("removing a page downloads the PDF only once", async () => {
   expect(files.downloads).toBe(1);
 });
 
-test.each(["upload", "page classes", "deletion"])(
+test.each(["reservation", "upload", "page classes", "deletion"])(
   "a claim lost before %s stops changes to a trimmed PDF",
   async (step) => {
     await pdfWithIdentityPage();
     const renew = async (purpose: "paid" | "write") => {
-      if (step === "upload") return purpose !== "write";
+      if (step === "reservation") return purpose !== "write";
+      if (step === "upload") return files.reserved.size === 0;
       if (step === "page classes") return files.upload.mock.calls.length === 0;
       return files.saved.length === 0;
     };
@@ -715,11 +800,14 @@ test.each(["upload", "page classes", "deletion"])(
     const read = jobClaim.run(renew, () => processReport("r", reportUsage()));
 
     await expect(read).rejects.toBeInstanceOf(ClaimLostError);
-    expect(files.upload).toHaveBeenCalledTimes(step === "upload" ? 0 : 1);
+    const uploaded = step === "page classes" || step === "deletion";
+    expect(files.reserved.size).toBe(step === "upload" ? 1 : 0);
+    expect(files.upload).toHaveBeenCalledTimes(uploaded ? 1 : 0);
     expect(files.saved).toEqual(step === "deletion" ? ["file-0"] : []);
-    expect(files.queued.size).toBe(0);
-    expect(files.remove).not.toHaveBeenCalled();
-    expect(files.drains).toBe(step === "upload" ? 0 : 1);
+    expect(files.queued.size).toBe(uploaded ? 1 : 0);
+    if (uploaded) expect(files.remove).toHaveBeenCalledWith([files.upload.mock.calls[0]![0]]);
+    else expect(files.remove).not.toHaveBeenCalled();
+    expect(files.drains).toBe(uploaded ? 1 : 0);
   },
 );
 
