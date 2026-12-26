@@ -11,8 +11,10 @@ import type { EpisodeFields } from "@mediwise/shared";
 import { z } from "zod";
 import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
+import { maxEpisodePromptTokens } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
+import { estimateTokens } from "../assistant/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
 import { validateNarrative } from "../narrative/index.js";
@@ -223,10 +225,12 @@ function studyKey(index: number) {
 }
 
 /** Engine facts exclude private episode names and notes from the prompt. */
-function episodeFacts(episode: Episode) {
+function episodeFacts(episode: Episode, total: number) {
+  const count = episode.timeline.length;
+  const reports = count === total ? count : `newest ${count} of ${total}`;
   const status = (value: string | null) => (value ? value : "no status");
   const lines = [
-    `Episode: ${episode.timeline.length} reports from ${episode.from} to ${episode.to}.`,
+    `Episode: ${reports} reports from ${episode.from} to ${episode.to}.`,
     "",
     "Episode key list. Cite only these keys.",
     "Markers with two values or more (key | name | values in date order with status | direction from first to last):",
@@ -261,9 +265,8 @@ function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[]
   return problems;
 }
 
-async function writeSummary(facts: string, keys: string[], usage: StepUsage) {
+async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool, usage: StepUsage) {
   const allowed = new Set(keys);
-  const tool = summaryTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the summary for this episode with the write_summary tool.";
   const rejected: Problem[] = [];
@@ -293,33 +296,48 @@ async function writeSummary(facts: string, keys: string[], usage: StepUsage) {
   return null;
 }
 
-function summaryInput({ page, summary }: Awaited<ReturnType<typeof loadEpisode>>) {
-  const facts = episodeFacts(page);
-  const model = env.ANTHROPIC_NARRATIVE_MODEL;
-  const hash = createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
-  const cached = summary?.hash === hash ? (summary.sentences ?? engineSummary(page)) : null;
-  return { facts, model, hash, cached };
+function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadEpisode>>) {
+  for (let dropped = 0; dropped < visits.length; dropped++) {
+    const episode = dropped === 0 ? page : buildEpisode(visits.slice(dropped));
+    const facts = episodeFacts(episode, visits.length);
+    const keys = [
+      ...episode.repeated.map(({ markerKey }) => markerKey),
+      ...episode.outstanding.markers.map(({ markerKey }) => markerKey),
+      ...episode.studies.map((_, index) => studyKey(index)),
+    ];
+    const tool = summaryTool(keys);
+    if (estimateTokens(system + facts + JSON.stringify(tool)) > maxEpisodePromptTokens) continue;
+
+    const model = env.ANTHROPIC_NARRATIVE_MODEL;
+    const hash = createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
+    const cached = summary?.hash === hash ? (summary.sentences ?? engineSummary(page)) : null;
+    return { facts, keys, tool, dropped, model, hash, cached };
+  }
+  return null;
 }
 
 /** Cache rejections as null to avoid paying twice. */
 async function summarizeEpisode(userId: string, id: string) {
   const current = await loadEpisode(userId, id);
   const { page } = current;
-  if (page.timeline.length === 0) return { ...page, summary: engineSummary(page) };
-  const { facts, model, hash, cached } = summaryInput(current);
+  const input = summaryInput(current);
+  if (!input) return { ...page, summary: engineSummary(page) };
+  const { facts, keys, tool, dropped, model, hash, cached } = input;
   if (cached) return { ...page, summary: cached };
   if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
     return { ...page, summary: engineSummary(page) };
   }
 
-  const keys = [
-    ...page.repeated.map(({ markerKey }) => markerKey),
-    ...page.outstanding.markers.map(({ markerKey }) => markerKey),
-    ...page.studies.map((_, index) => studyKey(index)),
-  ];
   const usage = stepUsage(model);
   try {
-    const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, usage));
+    const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, tool, usage));
+    if (sentences && dropped > 0) {
+      sentences.push(
+        dropped === 1
+          ? "The summary does not include the oldest report."
+          : `The summary does not include the ${dropped} oldest reports.`,
+      );
+    }
     await repo.saveSummary(id, { hash, sentences });
     return { ...page, summary: sentences ?? engineSummary(page) };
   } catch (error) {
@@ -335,13 +353,14 @@ async function loadEpisode(userId: string, id: string) {
   const stored = await repo.findOwnedEpisode(userId, id);
   if (!stored) throw notFound();
   const rows = await repo.listEpisodeReports(id);
-  const visits = await Promise.all(
+  const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
       return found ? [{ ...found.visit, reportId }] : [];
     }),
   );
-  const episode = buildEpisode(visits.flat());
+  const visits = foundVisits.flat();
+  const episode = buildEpisode(visits);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const timeline = episode.timeline.map((row) => ({
     ...row,
@@ -349,7 +368,7 @@ async function loadEpisode(userId: string, id: string) {
     markerCount: byId.get(row.reportId)?.markerCount ?? 0,
   }));
   const { summary, ...fields } = stored;
-  return { page: { ...fields, ...episode, timeline }, summary };
+  return { page: { ...fields, ...episode, timeline }, summary, visits };
 }
 
 export async function getEpisode(userId: string, id: string) {
@@ -357,7 +376,7 @@ export async function getEpisode(userId: string, id: string) {
   const { page } = initial;
   if (page.timeline.length === 0) return { ...page, summary: engineSummary(page) };
   if (initial.summary) {
-    const { cached } = summaryInput(initial);
+    const cached = summaryInput(initial)?.cached;
     if (cached) return { ...page, summary: cached };
   }
   return runPaidCall(
@@ -365,7 +384,7 @@ export async function getEpisode(userId: string, id: string) {
     () => summarizeEpisode(userId, id),
     async () => {
       const current = await loadEpisode(userId, id);
-      const { cached } = summaryInput(current);
+      const cached = summaryInput(current)?.cached;
       return { ...current.page, summary: cached ?? engineSummary(current.page) };
     },
   );
