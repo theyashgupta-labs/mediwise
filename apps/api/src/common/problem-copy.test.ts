@@ -3,7 +3,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import { AppError } from "./errors.js";
-import { pdfTrimFailureMessage, problemText } from "./problem-copy.js";
+import { pdfTrimFailureMessage, problemText, trimFailureMessage } from "./problem-copy.js";
 
 test("AppError rejects messages without a translation at compile time", () => {
   // @ts-expect-error the sentence has no translation
@@ -11,7 +11,16 @@ test("AppError rejects messages without a translation at compile time", () => {
   expect(problemText(error.message, "hi")).toBe(error.message);
 });
 
-test("the Hindi trim failure explains the deletion and asks for another upload", () => {
+test("the trim failure explains that every file of the report was deleted", () => {
+  expect(trimFailureMessage).toBe(
+    "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
+  );
+  expect(problemText(trimFailureMessage, "hi")).toBe(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने इस रिपोर्ट की हर फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  );
+});
+
+test("stored trim failures keep their original Hindi translation", () => {
   const message =
     "We could not remove the ID page, so we deleted your file. Upload the report again.";
   expect(problemText(message, "hi")).toBe(
