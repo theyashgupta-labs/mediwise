@@ -63,7 +63,7 @@ export function useUploadReport() {
       try {
         await markReportUploaded(id);
       } catch (error) {
-        if (error instanceof ProblemError && (error.status === 403 || error.status === 409)) {
+        if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
           await deleteDraft(id);
         }
         throw error;
