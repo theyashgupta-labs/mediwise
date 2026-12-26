@@ -168,6 +168,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
   type PreparedFile = {
     file: StoredReport["files"][number];
+    wasQueued: boolean;
     raw: Buffer | undefined;
     sha256: string;
     pages: ReportPage[];
@@ -187,6 +188,12 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     while (offset < windowEnd) {
       const file = files[offset++]!;
       try {
+        const wasQueued =
+          (file.pageClasses === null || report.status === "done") &&
+          (await hasQueuedDeletion(file.storagePath));
+        if (wasQueued && file.pageClasses !== null) {
+          throw new AppError(422, trimFailureMessage);
+        }
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
@@ -204,7 +211,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         }
         const pages = await readPages(await readableFile(file.mime, raw));
         const canTrim = file.mime === "application/pdf" && pages.length > 1;
-        prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
+        prepared.push({ file, wasQueued, raw: canTrim ? raw : undefined, sha256, pages });
         if (canTrim) retainedBytes += raw.length;
         else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
@@ -215,10 +222,13 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     }
 
     const results = await Promise.allSettled(
-      prepared.map((item) => {
-        if ("error" in item) return undefined;
-        if (!item.file.pageClasses || reclassify) return classifyPages(item.pages, usage);
-        return undefined;
+      prepared.map(async (item) => {
+        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
+        const classes = await classifyPages(item.pages, usage);
+        if (classes.includes("identity_document")) {
+          await queueStorageDeletion(item.file.storagePath, { untrimmed: true });
+        }
+        return classes;
       }),
     );
     for (const result of results) {
@@ -264,16 +274,11 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          if (
-            kept.length > 0 &&
-            file.pageClasses === null &&
-            (await hasQueuedDeletion(file.storagePath))
-          ) {
+          if (kept.length > 0 && item.wasQueued) {
             throw new AppError(422, trimFailureMessage);
           }
           if (kept.length < fresh.length) {
             await assertJobClaim("write");
-            await queueStorageDeletion(file.storagePath, { untrimmed: true });
             if (kept.length === 0) {
               await requireFileWrite(
                 repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),

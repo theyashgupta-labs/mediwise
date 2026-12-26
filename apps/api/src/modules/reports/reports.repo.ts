@@ -385,6 +385,7 @@ export async function findReportForProcessing(id: string) {
   const [report] = await db
     .select({
       id: reports.id,
+      status: reports.status,
       profileId: reports.profileId,
       ownerUserId: profiles.ownerUserId,
       createdAt: reports.createdAt,
