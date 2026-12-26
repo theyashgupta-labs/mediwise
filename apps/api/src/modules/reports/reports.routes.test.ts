@@ -32,6 +32,7 @@ const store = vi.hoisted(() => {
     name?: string;
     pageClasses?: string[] | null;
     skipReason?: string | null;
+    hasStoredCopy?: boolean;
   };
   const reports: Report[] = [];
   const files: File[] = [];
@@ -429,7 +430,12 @@ test("21 files and a 30 MB file are refused with a 400", async () => {
 test("a report lists its other documents, its skipped duplicates and a removed identity page", async () => {
   const { body } = await create([pdf]);
   store.files.length = 0;
-  const file = (name: string, pageClasses: string[] | null, skipReason: string | null = null) =>
+  const file = (
+    name: string,
+    pageClasses: string[] | null,
+    skipReason: string | null = null,
+    hasStoredCopy = true,
+  ) =>
     store.files.push({
       reportId: body.id,
       storagePath: "",
@@ -438,9 +444,11 @@ test("a report lists its other documents, its skipped duplicates and a removed i
       mime: name.endsWith(".jpg") ? photo.mime : pdf.mime,
       pageClasses,
       skipReason,
+      hasStoredCopy,
     });
   file("lab-a.pdf", ["lab_panel", "lab_panel", "imaging_report"]);
   file("medical-reports.pdf", null, "duplicate");
+  file("deleted-copy.pdf", null, "duplicate", false);
   file("usg.pdf", ["imaging_report"]);
   file("mer-id.pdf", ["examination_form", "identity_document"]);
   file("aadhaar.jpg", ["identity_document"], "identity");

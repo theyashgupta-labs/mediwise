@@ -416,7 +416,8 @@ Do this test on an Android phone after each deploy that changes `sw.js` or the m
 6. Make sure that this line shows above the list: "We added 1 file from another app. Check the profile. Then select Read my report."
 7. Make sure that no upload starts. Select the profile, then select "Read my report". The upload uses one credit.
 8. Do steps 4 to 7 again with a JPG photo.
-9. Sign out. Do step 4 again. Sign in. Make sure that the PDF is in the list after sign-in.
+9. Sign out. Do step 4 again. Sign in less than 10 minutes after you share the PDF. Make sure that the PDF is in the list.
+10. Sign out. Do step 4 again. Wait 11 minutes. Sign in. Make sure that the PDF is not in the list.
 
 To see Cache Storage, connect the phone with USB and open `chrome://inspect` on the Mac. Select the MediWise page, then Application, Cache Storage. After step 5, `mediwise-share` has no entries.
 

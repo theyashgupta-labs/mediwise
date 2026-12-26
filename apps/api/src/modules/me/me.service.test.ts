@@ -10,6 +10,7 @@ const edge = vi.hoisted(() => ({
   queued: ["earlier"],
   files: Array.from({ length: 1001 }, (_, i) => String(i)),
   remove: vi.fn(),
+  deleteUser: vi.fn(),
 }));
 
 vi.mock("./me.repo.js", () => ({
@@ -23,14 +24,7 @@ vi.mock("./me.repo.js", () => ({
 
 vi.mock("../../lib/supabase.js", () => ({
   supabase: {
-    auth: {
-      admin: {
-        deleteUser: async () => {
-          edge.order.push("auth");
-          return { error: null };
-        },
-      },
-    },
+    auth: { admin: { deleteUser: edge.deleteUser } },
   },
 }));
 
@@ -48,6 +42,10 @@ beforeEach(() => {
   edge.order.length = 0;
   edge.queued = ["earlier"];
   edge.remove.mockReset();
+  edge.deleteUser.mockReset().mockImplementation(async () => {
+    edge.order.push("auth");
+    return { error: null };
+  });
   edge.snapshot.mockResolvedValue({ data: {}, files: [original] });
   edge.current.mockReset();
   edge.sign
@@ -130,13 +128,38 @@ test("account deletion still deletes the auth user when the queue cannot be read
   expect(edge.order).toEqual(["rows", "auth"]);
 });
 
-test("account deletion commits rows then attempts prior and current files in batches before auth despite an outage", async () => {
+test("account deletion commits rows and revokes sign-in before file cleanup", async () => {
   edge.remove.mockImplementation(async (paths: string[]) => {
     edge.order.push(String(paths.length));
     if (paths.includes("earlier")) throw new Error("offline");
   });
   await deleteMe("owner");
-  expect(edge.order).toEqual(["rows", "1000", "1000", "2", "auth"]);
+  expect(edge.order).toEqual(["rows", "auth", "1000", "1000", "2"]);
   const paths = ["earlier", ...edge.files];
   expect(edge.remove.mock.calls.flat(2)).toEqual([...paths.slice(0, 1000), ...paths]);
+});
+
+test("deleting an account revokes sign-in even when storage never responds", async () => {
+  vi.useFakeTimers();
+  try {
+    edge.queued = [];
+    edge.remove.mockReturnValue(new Promise<void>(() => {}));
+    let failure: unknown;
+    void deleteMe("owner").catch((error: unknown) => {
+      failure = error;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(failure).toBeUndefined();
+    expect(edge.order).toEqual(["rows", "auth"]);
+    expect(edge.remove).toHaveBeenCalledWith(edge.files.slice(0, 1000));
+    expect(edge.deleteUser).toHaveBeenCalledWith("owner");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("account deletion drains storage before reporting a sign-in failure", async () => {
+  edge.deleteUser.mockRejectedValueOnce(new Error("offline"));
+  await expect(deleteMe("owner")).rejects.toMatchObject({ status: 502 });
+  expect(edge.remove.mock.calls.flat(2)).toEqual(["earlier", ...edge.files]);
 });

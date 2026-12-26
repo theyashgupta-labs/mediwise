@@ -6,5 +6,6 @@ export {
   loadSequences,
   orderedLaterVisits,
   proposeLinks,
+  removeDetectedLinks,
   settleStored,
 } from "./links.service.js";

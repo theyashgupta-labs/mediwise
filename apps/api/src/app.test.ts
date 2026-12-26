@@ -1,14 +1,49 @@
 import { healthResponseSchema } from "@mediwise/shared";
 import { expect, test, vi } from "vitest";
 import { app } from "./app.js";
+import { findSelfName } from "./modules/me/me.repo.js";
 
-vi.mock("./modules/profiles/profiles.repo.js", () => ({
-  insertSelfProfileIfMissing: async () => {},
-}));
+const id = "0b6f1f9e-3f57-4a0e-9a53-6f6b1d2c9e01";
+const profileId = "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10";
+const note = "Private sample note";
 
 vi.mock("./modules/me/me.repo.js", () => ({
-  findSelfName: async () => undefined,
-  exportByOwner: async () => ({}),
+  findSelfName: vi.fn(async () => undefined),
+  exportByOwner: async () => ({ data: { note }, files: [] }),
+}));
+vi.mock("./modules/profiles/profiles.repo.js", () => ({
+  insertSelfProfileIfMissing: async () => {},
+  findProfileById: async () => ({ id: profileId }),
+  listExportRows: async () => ({
+    noteRows: [{ reportId: id, reportDate: "2026-09-01", title: "Panel", labName: "Sample", note }],
+    markerRows: [],
+    studyRows: [],
+    measurementRows: [],
+  }),
+}));
+vi.mock("./modules/reports/reports.repo.js", () => ({
+  findDetailById: async () => ({
+    report: { id, profileId, status: "done", note, createdAt: new Date("2026-09-01") },
+    date: "2026-09-01",
+    insights: () => undefined,
+  }),
+  listReportFiles: async () => [],
+  listStudies: async () => [],
+  listReportMarkers: async () => [],
+  listFollowUps: async () => [],
+}));
+vi.mock("./modules/findings/findings.repo.js", () => ({
+  listFindings: async () => [],
+  findVisits: async () => new Map(),
+}));
+vi.mock("./modules/dashboard/dashboard.repo.js", () => ({
+  listMarkerHistory: async () => [],
+  listAlertFindings: async () => [],
+}));
+vi.mock("./modules/links/links.repo.js", () => ({
+  listLinks: async () => [],
+  listReportsAfter: async () => [],
+  listVisitDates: async () => [],
 }));
 vi.mock("./modules/shares/shares.repo.js", () => ({ findOpenShare: async () => undefined }));
 vi.mock("./modules/credits/credits.repo.js", () => ({
@@ -18,14 +53,23 @@ vi.mock("./modules/credits/credits.repo.js", () => ({
 test("the health module is mounted at /health", async () => {
   const res = await app.request("/health");
   expect(res.status).toBe(200);
+  expect(res.headers.get("Cache-Control")).toBeNull();
   expect(healthResponseSchema.parse(await res.json()).status).toBe("ok");
 });
 
 test("an unknown path returns a 404 problem", async () => {
   const res = await app.request("/nope");
   expect(res.status).toBe(404);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("Content-Type")).toBe("application/problem+json");
   expect(await res.json()).toEqual({ type: "about:blank", title: "Not Found", status: 404 });
+});
+
+test("a server error on a private route forbids storage", async () => {
+  vi.mocked(findSelfName).mockRejectedValueOnce(new Error("offline"));
+  const res = await app.request("/me");
+  expect(res.status).toBe(500);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
 });
 
 test("GET /me runs as the dev user under NODE_ENV=test", async () => {
@@ -80,6 +124,7 @@ test("the 11th report created in one hour returns a 429 problem", async () => {
   for (let i = 0; i < 10; i++) expect((await post()).status).toBe(400);
   const res = await post();
   expect(res.status).toBe(429);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(3500);
   expect((await app.request("/reports/x/retry", { method: "POST" })).status).not.toBe(429);
 });
@@ -152,7 +197,36 @@ test("the 6th account delete in one hour returns a 429 problem in the language o
   expect((await app.request("/me")).status).toBe(200);
 });
 
+test("suggestions carry an ETag, forbid storage and vary by language", async () => {
+  const path = `/profiles/${profileId}/suggestions`;
+  const res = await app.request(path);
+  expect(res.status).toBe(200);
+  const tag = res.headers.get("etag");
+  expect(tag).toBeTruthy();
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(res.headers.get("vary")).toContain("Accept-Language");
+  const unchanged = await app.request(path, { headers: { "If-None-Match": tag! } });
+  expect(unchanged.status).toBe(304);
+  expect(unchanged.headers.get("Cache-Control")).toBe("no-store");
+});
+
+test.each(["/me/export", `/reports/${id}`, `/profiles/${profileId}/export.csv`])(
+  "%s forbids storage of private data",
+  async (path) => {
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(note);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  },
+);
+
 test("the 6th account export in one hour returns a 429 problem", async () => {
-  for (let i = 0; i < 5; i++) expect((await app.request("/me/export")).status).toBe(200);
-  expect((await app.request("/me/export")).status).toBe(429);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    for (let i = 0; i < 5; i++) expect((await app.request("/me/export")).status).toBe(200);
+    expect((await app.request("/me/export")).status).toBe(429);
+  } finally {
+    vi.useRealTimers();
+  }
 });

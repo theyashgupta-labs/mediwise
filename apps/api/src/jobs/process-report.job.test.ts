@@ -100,10 +100,12 @@ const edge = vi.hoisted(() => ({
   create: vi.fn(),
   logs: [] as string[],
   saved: [] as unknown[][],
+  saveResult: vi.fn<() => Promise<true | "duplicate">>(),
+  downloads: 0,
   statuses: [] as unknown[][],
   objects: new Map<string, Buffer>(),
   files: [] as StoredFile[],
-  hashes: [] as string[],
+  holders: [] as { sha256: string; status: "processing" | "done" }[],
   fileUpdates: [] as unknown[][],
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
@@ -139,6 +141,7 @@ vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
 }));
 vi.mock("../lib/storage.js", () => ({
   download: async (path: string) => {
+    edge.downloads++;
     const data = edge.objects.get(path);
     if (!data) throw new Error(`No object at ${path}`);
     return Buffer.from(data);
@@ -154,6 +157,7 @@ vi.mock("../lib/storage.js", () => ({
   },
 }));
 vi.mock("../middleware/logger.js", () => ({
+  errorMessage: String,
   log: {
     warn: (...args: unknown[]) => edge.logs.push(args.join(" ")),
     info: (...args: unknown[]) => edge.logs.push(args.join(" ")),
@@ -194,7 +198,8 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     note: edge.note,
     files: [...edge.files],
   }),
-  listProfileFileHashes: async () => edge.hashes,
+  listProfileFileHashes: async () =>
+    edge.holders.filter((row) => row.status === "done").map((row) => row.sha256),
   swapReportFile: async (
     _owner: string,
     id: string,
@@ -229,9 +234,16 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     }
     return Promise.resolve("updated");
   },
-  saveReportResult: (...args: unknown[]) => {
-    edge.saved.push(args);
-    return Promise.resolve(true);
+  saveReportResult: async (...args: unknown[]) => {
+    const result = await edge.saveResult();
+    if (result === "duplicate") {
+      for (const file of edge.files) {
+        if (file.skipReason) continue;
+        file.skipReason = "duplicate";
+        edge.queued.push(file.storagePath);
+      }
+    } else edge.saved.push(args);
+    return result;
   },
 }));
 
@@ -346,10 +358,12 @@ beforeEach(() => {
   edge.create.mockReset();
   edge.logs.length = 0;
   edge.saved.length = 0;
+  edge.saveResult.mockReset().mockResolvedValue(true);
+  edge.downloads = 0;
   edge.statuses.length = 0;
   edge.objects.clear();
   edge.files.length = 0;
-  edge.hashes.length = 0;
+  edge.holders.length = 0;
   edge.fileUpdates.length = 0;
   edge.uploads.length = 0;
   edge.removed.length = 0;
@@ -927,19 +941,91 @@ test("a second copy of a file in the same upload is skipped and removed, and the
   expect(edge.saved).toHaveLength(1);
 });
 
+test("a later file is kept when its previous copy is deleted during classification", async () => {
+  const later = textPdf([[...labPage, "Second panel"]]);
+  const file = addFile(1, later);
+  edge.holders.push({ sha256: sha256(later), status: "done" });
+  edge.create
+    .mockImplementationOnce(async () => {
+      edge.holders = [];
+      return classified("lab_panel");
+    })
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+
+  await read();
+
+  expect(edge.objects.has(file.storagePath)).toBe(true);
+  expect(edge.fileUpdates).toContainEqual([
+    file.id,
+    { sha256: sha256(later), pageClasses: ["lab_panel"] },
+  ]);
+  expect(edge.saved).toHaveLength(1);
+});
+
+const claim = { id: "save-job", attempts: 1 };
+const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
+
+test("a second upload is read immediately while the other report is unfinished", async () => {
+  edge.holders.push({ sha256: sha256(labPdf), status: "processing" });
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+
+  await claimedRead();
+
+  expect(edge.saved).toHaveLength(1);
+  expect(edge.removed).toEqual([]);
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+});
+
+test.each(["initial save", "kept result"])(
+  "a duplicate at the %s removes the file and refunds the read once",
+  async (stage) => {
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel"))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings))
+      .mockResolvedValueOnce(toolUse("write_narrative", draft));
+    if (stage === "kept result") {
+      edge.saveResult
+        .mockRejectedValueOnce(new Error("Offline"))
+        .mockRejectedValueOnce(new Error("Offline"));
+      await expect(claimedRead()).rejects.toThrow("Offline");
+      edge.status = "processing";
+    }
+    const downloads = edge.downloads;
+    edge.saveResult.mockResolvedValueOnce("duplicate");
+    const error = await claimedRead().catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      status: 409,
+      message:
+        "This file was already in your reports. If you deleted that report, upload the file again.",
+    });
+    expect(edge.credits).toEqual({ balance: 0, held: -1 });
+    if (stage === "kept result") expect(edge.downloads).toBe(downloads);
+    expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
+    expect(edge.saved).toEqual([]);
+    expect(edge.logs.join("\n")).not.toMatch(/step=save(?:_kept)? /);
+    await failProcessReport({ reportId }, error, claim);
+    expect(edge.credits).toEqual({ balance: 1, held: 0 });
+  },
+);
+
 test("a file already in another report of the profile fails with the duplicate message and no Claude call", async () => {
-  edge.hashes.push(sha256(labPdf));
+  edge.holders.push({ sha256: sha256(labPdf), status: "done" });
 
   const error = await read().catch((caught: unknown) => caught);
+  const message =
+    "This file was already in your reports. If you deleted that report, upload the file again.";
+  expect(error).toMatchObject({ status: 409, message });
   await failProcessReport({ reportId }, error);
 
   expect(edge.create).not.toHaveBeenCalled();
   expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
-  expect(edge.statuses.at(-1)).toEqual([
-    reportId,
-    "failed",
-    "This file is already in your reports.",
-  ]);
+  expect(edge.statuses.at(-1)).toEqual([reportId, "failed", message]);
   expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
