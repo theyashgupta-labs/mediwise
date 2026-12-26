@@ -2,8 +2,8 @@ import { remove } from "../../lib/storage.js";
 import { log } from "../../middleware/logger.js";
 import * as repo from "./storage-deletions.repo.js";
 
-export function queueStorageDeletion(storagePath: string) {
-  return repo.queueStorageDeletion(storagePath);
+export function queueStorageDeletion(...args: Parameters<typeof repo.queueStorageDeletion>) {
+  return repo.queueStorageDeletion(...args);
 }
 
 /** Signed uploads can recreate a removed object until the verification window closes. */
