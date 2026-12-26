@@ -427,7 +427,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const ask = askText(body.question, history, focus);
 
   const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
-  const pending = pendingSave<{ id: string; written: Awaited<ReturnType<typeof writeAnswer>> }>(
+  const pending = pendingSave<{
+    id: string;
+    rowId?: string;
+    written: Awaited<ReturnType<typeof writeAnswer>>;
+  }>(
     "assistant",
     userId,
     profileId,
@@ -439,11 +443,12 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     ask,
   );
   const kept = pending.value;
-  if (!kept && questionId) {
+  if (kept) kept.rowId ??= questionId ?? kept.id;
+  else if (questionId) {
     const existing = await lookup(questionId);
     if (existing) return withChip(userId, existing);
   }
-  const id = questionId ?? kept?.id ?? randomUUID();
+  const id = kept?.rowId ?? questionId ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {

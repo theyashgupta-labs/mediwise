@@ -390,9 +390,16 @@ test("a profile with no reports saves and replays the supplied id", async () => 
   expect(edge.create).not.toHaveBeenCalled();
 });
 
-test("two concurrent retries save and charge a kept answer once", async () => {
+test.each([
+  { initial: "A", left: "B", right: "C" },
+  { initial: "A", left: "A", right: "B" },
+  { initial: "A", left: undefined, right: "B" },
+  { initial: undefined, left: undefined, right: undefined },
+] as const)("concurrent retries $left and $right charge a kept answer once", async (pair) => {
   const { owner, profile } = await newAsker(1);
-  const ask = () => askQuestion(owner, profile, { question: "What was my HbA1c?" });
+  const ids = { A: randomUUID(), B: randomUUID(), C: randomUUID() };
+  const ask = (id?: keyof typeof ids) =>
+    askQuestion(owner, profile, { question: "What was my HbA1c?", questionId: id && ids[id] });
   edge.create.mockResolvedValue(answer(good));
   const constraint = sql.identifier(`reject_question_${owner}`);
   const rejectInsert = sql`
@@ -401,7 +408,7 @@ test("two concurrent retries save and charge a kept answer once", async () => {
   `;
   await db.execute(rejectInsert.inlineParams());
   try {
-    await expect(ask()).rejects.toMatchObject({ status: 500 });
+    await expect(ask(pair.initial)).rejects.toMatchObject({ status: 500 });
   } finally {
     await db.execute(sql`alter table assistant_questions drop constraint ${constraint}`);
   }
@@ -409,7 +416,7 @@ test("two concurrent retries save and charge a kept answer once", async () => {
 
   const { retries } = await db.transaction(async (tx) => {
     await lockUserCredits(tx, owner);
-    const retries = Promise.all([ask(), ask()]);
+    const retries = Promise.all([ask(pair.left), ask(pair.right)]);
     await vi.waitFor(
       async () => {
         const waiting = await tx.execute(sql`
@@ -425,7 +432,7 @@ test("two concurrent retries save and charge a kept answer once", async () => {
   });
   const [first, second] = await retries;
   expect(edge.create).toHaveBeenCalledTimes(1);
-  expect(second.id).toBe(first.id);
+  expect(second).toEqual(first);
   const rows = await db
     .select({ id: schema.assistantQuestions.id, charged: schema.assistantQuestions.charged })
     .from(schema.assistantQuestions)
