@@ -12,6 +12,9 @@ import {
   type Visit,
 } from "@mediwise/engine";
 import { z } from "zod";
+import { ClaimLostError } from "../../common/errors.js";
+import { assertJobClaim } from "../../lib/job-claim.js";
+import { log } from "../../middleware/logger.js";
 import { callTool, type StepUsage } from "../extraction/index.js";
 import { diagnosisWords } from "../narrative/index.js";
 import * as repo from "./findings.repo.js";
@@ -301,7 +304,13 @@ export async function writeFindings(
               .join(
                 "\n",
               )}\nCall write_findings with only these findings: ${failed.map(({ number }) => number).join(", ")}.`,
-          ),
+          ).catch(async (error: unknown) => {
+            if (error instanceof ClaimLostError) throw error;
+            await assertJobClaim("write");
+            const name = error instanceof Error ? error.name : "unknown";
+            log.error(`writeFindings step=retry error=${name}`);
+            return [];
+          }),
           failed.map(({ number }) => number),
         );
   reject(second.flatMap(({ problems }) => problems.map(({ rule }) => rule)));

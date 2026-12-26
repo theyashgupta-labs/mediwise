@@ -1,5 +1,6 @@
 import type { FindingDraft, Visit } from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ClaimLostError } from "../../common/errors.js";
 import { stepUsage } from "../extraction/index.js";
 import {
   findingExamples,
@@ -378,6 +379,36 @@ describe("writeFindings", () => {
       `This report has this result. Ask your doctor about this result. ${tsh.note}`,
       settledAlert.fallback,
     ]);
+  });
+
+  const rejectedBody = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+  test.each([
+    ["throws", new Error("Provider unavailable")],
+    ["returns no bodies", toolUse([])],
+    ["fails validation again", toolUse([rejectedBody])],
+    ["has invalid tool input", toolUse([{ ...tshBody, body: "" }])],
+  ])(
+    "a passing finding and an open finding rejected as settled survive when the retry %s",
+    async (_, retry) => {
+      edge.create.mockResolvedValueOnce(toolUse([rejectedBody, liverBody]));
+      if (retry instanceof Error) edge.create.mockRejectedValueOnce(retry);
+      else edge.create.mockResolvedValueOnce(retry);
+
+      const findings = await writeFindings([tsh, liver, settledAlert], [visit], stepUsage("stub"));
+
+      expect(edge.create).toHaveBeenCalledTimes(2);
+      expect(findings.map(({ body }) => body)).toEqual([
+        `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+        liverBody.body,
+        settledAlert.fallback,
+      ]);
+    },
+  );
+
+  test("a lost job claim on the retry still stops the write", async () => {
+    const error = new ClaimLostError("missing");
+    edge.create.mockResolvedValueOnce(toolUse([liverBody])).mockRejectedValueOnce(error);
+    await expect(writeFindings([tsh, liver], [visit], stepUsage("stub"))).rejects.toBe(error);
   });
 
   test("a body that fails twice drops its finding and keeps the others", async () => {
