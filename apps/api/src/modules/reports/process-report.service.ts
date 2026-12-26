@@ -13,6 +13,7 @@ import {
 } from "@mediwise/engine";
 import type { ExtractedMarker, ExtractedReport, PageClass } from "@mediwise/shared";
 import { createHash, randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import sharp from "sharp";
 import {
   AppError,
@@ -218,7 +219,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         windowFailure ??= { error };
         continue;
       }
-      let rewritten = false;
+      let pendingPath: string | undefined;
       try {
         const { file, sha256, pages } = item;
         let classes: PageClass[] | undefined = file.pageClasses?.filter(
@@ -250,21 +251,35 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             releaseFileBytes(item.raw!);
             item.raw = undefined;
             try {
+              const dir = posix.dirname(file.storagePath);
+              const storagePath = posix.join(dir, `${randomUUID()}.pdf`);
               await assertJobClaim("write");
-              await upload(file.storagePath, trimmed, file.mime);
-              rewritten = true;
+              await queueStorageDeletion(storagePath, { reserve: true });
+              await assertJobClaim("write");
+              pendingPath = storagePath;
+              await upload(storagePath, trimmed, file.mime);
             } finally {
               releaseFileBytes(trimmed);
             }
           }
           await assertJobClaim("write");
-          const updated = await repo.updateReportFile(file.id, { sha256, pageClasses });
-          if (!updated) {
-            if (rewritten) {
+          if (pendingPath) {
+            const storagePath = pendingPath;
+            const updated = await repo.swapReportFile(
+              report.ownerUserId,
+              file.id,
+              file.storagePath,
+              { storagePath, sha256, pageClasses },
+              queueStorageDeletion,
+            );
+            if (!updated) {
               await assertJobClaim("write");
-              await queueStorageDeletion(file.storagePath);
-              await drainStorageDeletions();
+              continue;
             }
+            pendingPath = undefined;
+            file.storagePath = storagePath;
+            await drainStorageDeletions();
+          } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
             continue;
           }
           classes = fresh;
@@ -284,13 +299,19 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           films.push(file.id);
         }
       } catch (error) {
-        if (error instanceof ClaimLostError) {
-          if (rewritten) await drainStorageDeletions();
-          throw error;
-        }
+        if (error instanceof ClaimLostError) throw error;
         windowFailure ??= { error };
         const name = error instanceof Error ? error.name : "unknown";
         log.error(`process_report report=${report.id} step=sort error=${name}`);
+      } finally {
+        if (pendingPath) {
+          try {
+            await queueStorageDeletion(pendingPath);
+          } catch {
+            log.warn("storage deletion queue failed");
+          }
+          await drainStorageDeletions();
+        }
       }
     }
     if (offset === windowEnd) {

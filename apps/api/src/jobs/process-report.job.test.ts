@@ -127,7 +127,8 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   listUserJobsLastDay: async () => [],
 }));
 vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string) => {
+  queueStorageDeletion: async (path: string, { reserve = false } = {}) => {
+    if (reserve) return;
     edge.queued.push(path);
   },
   listRemovablePaths: async (after?: string) => (after ? [] : edge.queued.slice(0, 1000)),
@@ -190,6 +191,19 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     files: [...edge.files],
   }),
   listProfileFileHashes: async () => edge.hashes,
+  swapReportFile: async (
+    _owner: string,
+    id: string,
+    oldPath: string,
+    file: Partial<StoredFile>,
+  ) => {
+    const row = edge.files.find((f) => f.id === id && f.storagePath === oldPath);
+    if (!row) return false;
+    edge.fileUpdates.push([id, file]);
+    Object.assign(row, file);
+    edge.queued.push(oldPath);
+    return true;
+  },
   updateReportFile: async (id: string, file: { skipReason?: string }) => {
     edge.fileUpdates.push([id, file]);
     const row = edge.files.find((f) => f.id === id);
@@ -923,9 +937,11 @@ test("a mixed PDF rewrite whose row vanished is queued, removed and skipped", as
 
   await expect(read()).rejects.toMatchObject({ status: 422 });
 
-  expect(edge.queued).toEqual([storagePath]);
-  expect(edge.removed).toEqual([storagePath]);
-  expect(edge.objects.has(storagePath)).toBe(false);
+  const [path] = edge.uploads[0]!;
+  expect(path).not.toBe(storagePath);
+  expect(edge.queued).toEqual([path]);
+  expect(edge.removed).toEqual([path]);
+  expect(edge.objects.has(path)).toBe(false);
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
@@ -940,7 +956,9 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   await read();
 
   const [[path, stored]] = edge.uploads as [[string, Buffer]];
-  expect(path).toBe(`alice/${reportId}/0.pdf`);
+  expect(path).toMatch(new RegExp(`^alice/${reportId}/[a-f0-9-]{36}\\.pdf$`));
+  expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
+  expect(edge.objects.has(path)).toBe(true);
   const pages = await pdfPageTexts(stored);
   expect(pages).toHaveLength(1);
   expect(pages?.join("")).not.toContain("Aadhaar");
@@ -948,8 +966,37 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   expect(JSON.stringify(extractCall.messages)).toContain("Haemoglobin");
   expect(JSON.stringify(extractCall.messages)).not.toContain("Aadhaar");
   expect(edge.fileUpdates).toEqual([
-    ["file-0", { sha256: expect.any(String), pageClasses: ["lab_panel", "identity_document"] }],
+    [
+      "file-0",
+      {
+        storagePath: path,
+        sha256: expect.any(String),
+        pageClasses: ["lab_panel", "identity_document"],
+      },
+    ],
   ]);
+});
+
+test("reclassification trims the surviving pages to another fresh path", async () => {
+  edge.files.length = 0;
+  const pdf = textPdf([labPage, idPage, idPage]);
+  const file = addFile(0, pdf);
+  for (const pages of [
+    ["lab_panel", "lab_panel", "identity_document"],
+    ["lab_panel", "identity_document"],
+  ]) {
+    const oldPath = file.storagePath;
+    edge.create
+      .mockResolvedValueOnce(classified(...pages))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings));
+    await processReport(reportId, reportUsage(), true);
+    expect(file.storagePath).not.toBe(oldPath);
+    expect(edge.objects.has(oldPath)).toBe(false);
+  }
+  expect(file.sha256).toBe(sha256(pdf));
+  expect(file.pageClasses).toEqual(["lab_panel", "identity_document", "identity_document"]);
+  expect(await pdfPageTexts(edge.objects.get(file.storagePath)!)).toHaveLength(1);
 });
 
 test("an identity photo is deleted from storage and the lab file is still read", async () => {

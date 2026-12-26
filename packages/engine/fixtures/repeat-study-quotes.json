@@ -1,0 +1,178 @@
+[
+  {
+    "name": "a normal right breast scan leaves a left breast alert open",
+    "region": "Both breasts",
+    "alert": "A mass in the left breast.",
+    "scan": "RT breast",
+    "answer": "Normal right breast.",
+    "expected": null
+  },
+  {
+    "name": "a mass on the opposite side cannot confirm the original mass",
+    "region": "Both breasts",
+    "alert": "A mass in the left breast.",
+    "scan": "RT breast",
+    "answer": "A mass in the right breast.",
+    "expected": null
+  },
+  {
+    "name": "a one-sided scan cannot settle an alert with no side",
+    "region": "Both breasts",
+    "alert": "A breast mass.",
+    "scan": "RT breast",
+    "answer": "Normal right breast.",
+    "expected": null
+  },
+  {
+    "name": "an alert without a side inherits the side from the study name",
+    "region": "LT breast",
+    "alert": "A mass.",
+    "scan": "RT breast",
+    "answer": "Normal right breast.",
+    "expected": null
+  },
+  {
+    "name": "a matching side settles an alert that inherits its side from the study name",
+    "region": "LT breast",
+    "alert": "A mass.",
+    "scan": "Left breast",
+    "answer": "Normal left breast.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "alerts on different sides require a scan that covers both sides",
+    "region": "Both breasts",
+    "alert": "A nodule in the right breast. A mass in the left breast.",
+    "scan": "RT breast",
+    "answer": "Normal right breast.",
+    "expected": null
+  },
+  {
+    "name": "a sentence that calls the kidneys normal still needs the whole study to settle it",
+    "region": "Abdomen and pelvis",
+    "alert": "Both kidneys are normal, with a 4 cm mass in the pouch of Douglas.",
+    "scan": "Abdomen",
+    "answer": "Normal abdomen.",
+    "expected": null
+  },
+  {
+    "name": "a sentence that calls the kidneys unremarkable still needs the whole study to settle it",
+    "region": "Abdomen and pelvis",
+    "alert": "Both kidneys are unremarkable, with a 4 cm mass in the pouch of Douglas.",
+    "scan": "Abdomen",
+    "answer": "Normal abdomen.",
+    "expected": null
+  },
+  {
+    "name": "a left lateral view does not limit a chest scan to the left side",
+    "region": "Chest PA",
+    "alert": "Pleural effusion.",
+    "scan": "Chest PA and left lateral",
+    "answer": "Normal chest.",
+    "expected": { "state": "settled" }
+  },
+  {
+    "name": "an earlier left lateral view does not exclude a right chest effusion",
+    "region": "Chest left lateral",
+    "alert": "Pleural effusion.",
+    "scan": "Right chest",
+    "answer": "Pleural effusion persists.",
+    "expected": { "state": "confirmed" }
+  },
+  {
+    "name": "a scan naming the right iliac fossa cannot settle an unsided abdominal alert",
+    "region": "Abdomen",
+    "alert": "A renal calculus.",
+    "scan": "Abdomen and right iliac fossa",
+    "answer": "Normal abdomen.",
+    "expected": null
+  },
+  {
+    "name": "a mixed adnexal alert requires the full abdomen and pelvis scan",
+    "region": "Abdomen and pelvis",
+    "alert": "4 cm mass in the right adnexa, uterus is normal.",
+    "scan": "Pelvis",
+    "answer": "No adnexal mass.",
+    "expected": null
+  },
+  {
+    "name": "a mixed breast alert requires both sides when the study covers both",
+    "region": "Both breasts",
+    "alert": "Mass in the left breast, right breast is normal.",
+    "scan": "Left breast",
+    "answer": "Normal left breast.",
+    "expected": null
+  },
+  {
+    "name": "a list of normal organs cannot narrow a mixed alert to the abdomen",
+    "region": "Abdomen and pelvis",
+    "alert": "Liver, gall bladder and both kidneys are normal, 4 cm mass in the pouch of Douglas.",
+    "scan": "Abdomen",
+    "answer": "Normal abdomen.",
+    "expected": null
+  },
+  {
+    "name": "a left breast scan cannot settle a mixed sentence about both breasts",
+    "region": "Both breasts",
+    "alert": "Right breast is normal in size with a 2 cm mass, left breast shows dense tissue.",
+    "scan": "Left breast",
+    "answer": "Normal left breast.",
+    "expected": null
+  },
+  {
+    "name": "a normal right lateral knee scan cannot settle a left knee effusion",
+    "region": "X-ray knee left lateral",
+    "alert": "Joint effusion.",
+    "scan": "X-ray knee right lateral",
+    "answer": "Normal knee.",
+    "expected": null
+  },
+  {
+    "name": "a right lateral knee effusion cannot confirm a left knee effusion",
+    "region": "X-ray knee left lateral",
+    "alert": "Joint effusion.",
+    "scan": "X-ray knee right lateral",
+    "answer": "Joint effusion persists.",
+    "expected": null
+  },
+  {
+    "name": "a mixed sentence cannot confirm a mass on the other side",
+    "region": "Both breasts",
+    "alert": "Mass in the left breast with normal overlying skin.",
+    "scan": "Right breast",
+    "answer": "A mass.",
+    "expected": null
+  },
+  {
+    "name": "a mixed sentence cannot confirm a mass even on the same side",
+    "region": "Left breast",
+    "alert": "Mass in the left breast with unremarkable overlying skin.",
+    "scan": "Left breast",
+    "answer": "A mass.",
+    "expected": null
+  },
+  {
+    "name": "a right breast mass cannot confirm a left mass through a right nodule",
+    "region": "Both breasts",
+    "alert": "Nodule in the right breast. Mass in the left breast.",
+    "scan": "Right breast",
+    "answer": "A mass.",
+    "expected": null
+  },
+  {
+    "name": "the confirmation quotes the earlier mass on the matching side",
+    "region": "Both breasts",
+    "alert": "Left breast mass. Right breast mass.",
+    "scan": "RT breast",
+    "answer": "A mass persists.",
+    "expected": { "state": "confirmed", "earlier": "Right breast mass." }
+  },
+  {
+    "name": "the confirmation quotes the positive later sentence after a negated lesion",
+    "region": "Abdomen and pelvis",
+    "alert": "A liver lesion. A mass in the right adnexa.",
+    "scan": "Abdomen and pelvis",
+    "answer": "No liver lesion. A mass persists in the right adnexa.",
+    "expected": { "state": "confirmed", "later": "A mass persists in the right adnexa." }
+  }
+]
