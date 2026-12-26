@@ -581,7 +581,7 @@ test("the marker count lists a repeat print once and counts calculated rows and 
   expect((await findTitleFacts(id))?.markerKeys).toHaveLength(6);
 });
 
-test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+async function reportWithText() {
   const { userId, profileId, id } = await draft();
   const other = await draft();
   const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
@@ -600,6 +600,27 @@ test("deleting a draft keeps text and deleting a read report clears only its epi
     .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
     .returning();
 
+  return { userId, profileId, id, other, text, source, kept, intro, summary, read };
+}
+
+test("a skipped read keeps text and a saved read clears only its episode and profile", async () => {
+  const { profileId, other, text, source, kept, intro, summary, read } = await reportWithText();
+  const save = (skip: boolean) =>
+    saveReportResult(read!.id, { score: 80 }, [], [], [], [], [], [], () => skip);
+
+  expect(await save(true)).toBe("skipped");
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  expect(await save(false)).toBe(true);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id, other, text, source, kept, intro, summary, read } =
+    await reportWithText();
   await deleteReport(userId, id, () => false);
   expect(await intro(profileId)).toBe(text);
   expect(await summary(source!.id)).toBe(text);

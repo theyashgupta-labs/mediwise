@@ -405,6 +405,12 @@ async function episodeWithVisits(
   return { page: { ...fields, ...episode, timeline }, summary, visits };
 }
 
+export async function currentEpisodeSummaryHash(userId: string, id: string) {
+  const stored = await repo.findOwnedEpisode(userId, id);
+  if (!stored) return null;
+  return summaryInput(await episodeWithVisits(stored))?.hash ?? null;
+}
+
 export async function currentEpisodeSummary(userId: string, id: string) {
   const stored = await repo.findOwnedEpisode(userId, id);
   if (!stored?.summary?.sentences) return null;
