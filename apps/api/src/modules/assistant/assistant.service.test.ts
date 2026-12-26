@@ -1,9 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
+import { Hono } from "hono";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
+import { handleError } from "../../common/problem.js";
+import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { dailyCapCopy, questionsPerDay, unavailableCopy } from "./assistant.copy.js";
 import type { insertQuestion, StoredSnapshot } from "./assistant.repo.js";
@@ -15,7 +18,7 @@ const ids = vi.hoisted(() => ({
   finding: "f1000000-0000-4000-8000-000000000001",
   scanLink: "f1000000-0000-4000-8000-000000000002",
   followUp: "f2000000-0000-4000-8000-000000000001",
-  episode: "ep000000-0000-4000-8000-000000000001",
+  episode: "e2000000-0000-4000-8000-000000000001",
 }));
 
 const store = vi.hoisted(() => {
@@ -58,16 +61,20 @@ const store = vi.hoisted(() => {
     facts: [] as Record<string, unknown>[],
     reviews: [] as { questionId: string; verdict: string }[],
     findVisits: vi.fn(),
+    findProfileById: vi.fn(),
+    findOwnedEpisode: vi.fn(),
+    listEpisodeReports: vi.fn(),
+    saveSummary: vi.fn(),
     isOverBudget: vi.fn(),
     recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
     repo: {
-      clearQuestions: vi.fn(),
       countQuestionsToday: vi.fn(),
       findQuestion: vi.fn(),
       findQuestionId: vi.fn(),
       findSnapshot: vi.fn<() => Promise<StoredSnapshot>>(),
       listQuestions: vi.fn(),
+      clearQuestions: vi.fn(),
       insertQuestion: vi.fn(),
       insertClearedQuestion: vi.fn(),
       findCiteRows: vi.fn(async (userId: string) => (userId === "alice" ? owned : empty)),
@@ -82,7 +89,20 @@ const store = vi.hoisted(() => {
 });
 
 vi.mock("./assistant.repo.js", () => store.repo);
-vi.mock("../findings/findings.repo.js", () => ({ findVisits: store.findVisits }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findVisits: store.findVisits,
+  findVisit: async () => ({ visit: repeat.earlier }),
+}));
+vi.mock("../episodes/episodes.repo.js", () => ({
+  findOwnedEpisode: store.findOwnedEpisode,
+  listEpisodeReports: store.listEpisodeReports,
+  saveSummary: store.saveSummary,
+}));
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+  insertLostUsage: async () => {},
+}));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },
@@ -99,11 +119,23 @@ vi.mock("../credits/index.js", () => ({
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
-  findProfileById: async () => ({ id: "profile" }),
+  findProfileById: store.findProfileById,
 }));
 
-const { askQuestion, clearQuestions, countReviews, loadReviewDay, storeReview, withAge } =
-  await import("./assistant.service.js");
+const { purgePendingSaves } = await import("../spend/index.js");
+const {
+  askQuestion,
+  clearQuestions,
+  countReviews,
+  listQuestions,
+  loadReviewDay,
+  storeReview,
+  withAge,
+} = await import("./assistant.service.js");
+
+function inserted(id: string) {
+  return { id, createdAt: new Date("2026-10-13T10:00:00Z"), flaggedAt: null };
+}
 
 function question(id: string, userId: string, cites: AssistantCite[], extra = {}) {
   return {
@@ -124,6 +156,7 @@ beforeEach(() => {
   store.facts = [];
   store.reviews = [];
   vi.clearAllMocks();
+  store.findProfileById.mockResolvedValue({ id: "profile" });
   store.repo.countQuestionsToday.mockResolvedValue(0);
   store.isOverBudget.mockResolvedValue(false);
   store.assertQuestionLeft.mockResolvedValue(undefined);
@@ -171,7 +204,7 @@ function storedSnapshot(): StoredSnapshot {
 test("Claude receives the current scan link title and the original body with the catalog note", async () => {
   store.repo.findSnapshot.mockResolvedValueOnce(storedSnapshot());
   store.create.mockRejectedValueOnce(new Error("offline"));
-  store.repo.insertQuestion.mockResolvedValueOnce(question("q1", "alice", []));
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q1"));
 
   await askQuestion("alice", "profile", { question: "What does my report say?" });
 
@@ -220,7 +253,7 @@ test("Claude receives the settlement from a linked report being read again", asy
     reportIds.includes(ids.otherReport) ? new Map([[ids.otherReport, row]]) : new Map(),
   );
   store.create.mockRejectedValueOnce(new Error("offline"));
-  store.repo.insertQuestion.mockResolvedValueOnce(question("q2", "alice", []));
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q2"));
 
   await askQuestion("alice", "profile", { question: "What does my report say?" });
 
@@ -411,9 +444,7 @@ test.each([
 });
 
 test("a gated question skips caps, quota, snapshot and history", async () => {
-  store.repo.insertQuestion.mockResolvedValueOnce(
-    question("gated", "alice", [], { refusalKind: "emergency", answer: { sentences: [] } }),
-  );
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("gated"));
 
   const item = await askQuestion("alice", "profile", { question: "I have chest pain" });
 
@@ -427,7 +458,11 @@ test("a gated question skips caps, quota, snapshot and history", async () => {
 
 function paidQuestions(userId: string, earlier = 0) {
   type Row = Parameters<typeof insertQuestion>[0];
-  const rows = new Map<string, Omit<Row, "userId">>();
+  type Saved = Omit<Row, "userId" | "question" | "answer"> & {
+    question: string | null;
+    answer: Row["answer"] | null;
+  };
+  const rows = new Map<string, Saved>();
   const charges: boolean[] = [];
   const { repo } = store;
   repo.findSnapshot.mockResolvedValue(storedSnapshot());
@@ -437,14 +472,34 @@ function paidQuestions(userId: string, earlier = 0) {
   repo.findQuestionId.mockImplementation(async (id: string) =>
     id === "A" || rows.has(id) ? { id } : undefined,
   );
-  repo.insertQuestion.mockImplementation(async (row: Row, charge?: () => boolean) => {
-    if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
-    charges.push(charge?.() ?? false);
-    const { id, question, answer, refusalKind, focusReportId } = row;
-    const item = { id, question, answer, refusalKind, focusReportId, flaggedAt: null };
-    rows.set(id, { ...item, profileId: row.profileId });
-    return item;
+  const cleared = () => ({
+    question: null,
+    answer: null,
+    refusalKind: null,
+    focusReportId: null,
+    clearedAt: new Date(),
   });
+  repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
+    for (const row of rows.values()) {
+      if (owner === userId && profile === row.profileId) Object.assign(row, cleared());
+    }
+  });
+  repo.insertQuestion.mockImplementation(
+    async (row: Row, charge?: () => boolean, isCleared?: () => boolean) => {
+      if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
+      charges.push(charge?.() ?? false);
+      const { id, question, answer, refusalKind, focusReportId } = row;
+      const item = inserted(id);
+      rows.set(id, {
+        ...item,
+        profileId: row.profileId,
+        ...(isCleared?.()
+          ? cleared()
+          : { question, answer, refusalKind, focusReportId, clearedAt: null }),
+      });
+      return item;
+    },
+  );
   repo.insertClearedQuestion.mockImplementation(async (row: Row) => {
     if (!rows.has(row.id)) charges.push(false);
   });
@@ -466,6 +521,173 @@ function paidQuestions(userId: string, earlier = 0) {
     askQuestion(userId, "profile", { questionId, question });
   return { ask, rows, charges, count: () => repo.countQuestionsToday(userId) };
 }
+
+function waitingQuestion(userId: string) {
+  const paid = paidQuestions(userId);
+  const { rows } = paid;
+  store.repo.listQuestions.mockImplementation(async () =>
+    [...rows.values()].filter((row) => !row.clearedAt),
+  );
+  let start!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const answer = store.create.getMockImplementation()!;
+  store.create.mockImplementationOnce(async (request) => {
+    start();
+    await gate;
+    return answer(request);
+  });
+  return { ...paid, entered, release };
+}
+
+test("clear chat leaves no question that was awaiting a model answer", async () => {
+  const { rows, entered, release, ask } = waitingQuestion("owner");
+  rows.set("old", {
+    id: "old",
+    profileId: "profile",
+    question: "Which panel?",
+    answer: { sentences: [] },
+    refusalKind: "not_in_data",
+  });
+  const chat = () => listQuestions("owner", "profile");
+  expect((await chat()).map((row) => row.id)).toEqual(["old"]);
+  const question = "When was my report?";
+  const pending = askQuestion("owner", "profile", { question });
+  await Promise.race([entered, pending]);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  await clearQuestions("owner", "profile");
+  expect(await chat()).toEqual([]);
+  release();
+  const saved = await pending;
+  expect(saved.question).toBe(question);
+  expect(saved.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+  expect(rows.get(saved.id)?.id).toBe(saved.id);
+  expect((await chat()).map((row) => row.question)).toEqual([]);
+
+  const next = await ask("next", "Which date is on my report?");
+  expect((await chat()).map((row) => row.question)).toEqual([next.question]);
+  expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
+});
+
+async function clearWhileWaiting(userId: string) {
+  const { ask, entered, release } = waitingQuestion(userId);
+  const retry = () => ask("same");
+  const pending = retry();
+  await entered;
+  await clearQuestions(userId, "profile");
+  release();
+  return { pending, retry };
+}
+
+test("a retry cannot read a cleared answer after the owner loses access", async () => {
+  const { pending, retry } = await clearWhileWaiting("former-owner");
+  await pending;
+  store.findProfileById.mockResolvedValueOnce(undefined);
+  await expect(retry()).rejects.toMatchObject({
+    status: 404,
+    message: "We could not find this profile",
+  });
+  expect(store.create).toHaveBeenCalledTimes(1);
+});
+
+test("purging pending saves removes the cleared answer from retries", async () => {
+  const { pending, retry } = await clearWhileWaiting("purged");
+  const first = await pending;
+  purgePendingSaves("purged");
+  expect((await retry()).id).not.toBe(first.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test("a retry after citation lookup fails reuses the cleared answer", async () => {
+  store.repo.findCiteRows.mockRejectedValueOnce(new Error("Citation lookup failed"));
+  const { pending, retry } = await clearWhileWaiting("chips");
+  await expect(pending).rejects.toThrow("Citation lookup failed");
+  const item = await retry();
+  expect(item.id).toBe("same");
+  expect(item.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect(store.repo.insertQuestion).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { saved: "during", purged: false },
+  { saved: "during", purged: true },
+  { saved: "after", purged: false },
+  { saved: "after", purged: true },
+])("a cleared answer replays until a deletion purges it (%j)", async ({ saved, purged }) => {
+  const userId = `clear-${saved}-${purged}`;
+  const { ask, entered, release } = waitingQuestion(userId);
+  const pending = ask("same");
+  await entered;
+  let releaseClear!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseClear = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    store.repo.clearQuestions.mockImplementationOnce(() => {
+      resolve();
+      return gate;
+    });
+  });
+  const clearing = clearQuestions(userId, "profile");
+  await started;
+  if (saved === "after") {
+    releaseClear();
+    await clearing;
+  }
+  release();
+  const item = await pending;
+  if (purged) purgePendingSaves(userId);
+  if (saved === "during") {
+    releaseClear();
+    await clearing;
+  }
+
+  const retry = await ask("same");
+  expect(store.create).toHaveBeenCalledTimes(purged ? 2 : 1);
+  if (purged) expect(retry.id).not.toBe(item.id);
+  else expect(retry).toEqual(item);
+});
+
+test("a retry after clear chat replays the waiting answer without another call", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { ask, entered, release, charges } = waitingQuestion("retry");
+  const pending = ask("same");
+  await entered;
+  await clearQuestions("retry", "profile");
+  release();
+  const item = await pending;
+  vi.advanceTimersByTime(3_599_999);
+  expect(await ask("same")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect(charges).toEqual([true]);
+  expect(await listQuestions("retry", "profile")).toEqual([]);
+
+  vi.advanceTimersByTime(1);
+  expect((await ask("same")).id).not.toBe(item.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["family", "sibling"],
+  ["another", "profile"],
+])("clearing %s/%s keeps the waiting question", async (owner, profile) => {
+  const { ask, entered, release } = waitingQuestion("family");
+  const pending = ask("waiting");
+  await entered;
+  await clearQuestions(owner, profile);
+  release();
+  const item = await pending;
+  expect((await listQuestions("family", "profile")).map((row) => row.id)).toEqual([item.id]);
+});
 
 test("a retry with another account's id replays the owner's replacement", async () => {
   const { ask, rows, charges, count } = paidQuestions("foreign");
@@ -544,6 +766,70 @@ test("two paid calls store one answer and block new paid calls at the daily limi
   expect(charges).toEqual([true]);
   expect(store.recordUsage).toHaveBeenCalledTimes(1);
 });
+
+test("clearing chat discards a paid answer that failed to save", async () => {
+  const { ask, charges, rows } = paidQuestions("clear-failure");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  await clearQuestions("clear-failure", "profile");
+
+  expect((await ask("retry")).id).toBe("retry");
+  expect([...rows.keys()]).toEqual(["retry"]);
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true]);
+});
+
+test.each(["during", "after"])(
+  "a kept save %s clear chat at the daily limit delivers both ids and stores no text",
+  async (timing) => {
+    const userId = `clear-kept-${timing}`;
+    const { ask, charges, rows } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    store.repo.countQuestionsToday.mockResolvedValue(questionsPerDay);
+    const insert = store.repo.insertQuestion.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const saving = new Promise<void>((resolve) => {
+      store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
+        resolve();
+        await gate;
+        return insert(...args);
+      });
+    });
+    const first = ask("first");
+    await saving;
+    if (timing === "during") {
+      store.repo.clearQuestions.mockImplementationOnce(async () => {
+        release();
+        await first;
+      });
+    }
+    store.repo.findQuestionId.mockImplementationOnce(async () => {
+      await clearing;
+      return undefined;
+    });
+    const second = ask("second");
+    const clearing = clearQuestions(userId, "profile");
+    await clearing;
+    if (timing === "after") release();
+
+    const [item, other] = await Promise.all([first, second]);
+    expect(item.id).toBe("original");
+    expect(item.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+    expect(other).toEqual(item);
+    expect(await ask("first")).toEqual(item);
+    expect(await ask("second")).toEqual(item);
+    await expect(ask("fresh")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
+    expect([...rows.values()]).toMatchObject([
+      { id: "original", question: null, answer: null, clearedAt: expect.any(Date) },
+    ]);
+    expect(charges).toEqual([true]);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
 
 test("a kept answer saves when stored questions fill the day", async () => {
   const { ask, charges } = paidQuestions("full-day", questionsPerDay - 1);
@@ -780,3 +1066,114 @@ test.each([
     expect(charges).toEqual(hasAnswer ? [true] : Array<boolean>(committed).fill(false));
   },
 );
+
+function episodeQuestion() {
+  const data = storedSnapshot();
+  const report = data.reports[0]!;
+  const reports = new Map([[report.id, report]]);
+  const episode = {
+    id: ids.episode,
+    startedOn: "2026-06-01",
+    endedOn: null,
+    hasSummary: true,
+    summary: ["HbA1c was 9.1"],
+  };
+  const deleted = { ...report, id: "deleted", date: "2026-06-02", episodeId: episode.id };
+  store.repo.findSnapshot.mockImplementationOnce(async () => ({
+    ...data,
+    reports: [...reports.values()],
+    findings: [],
+    episodes: [episode],
+    markers: [...reports.keys()].map((reportId) => ({
+      reportId,
+      markerKey: "hba1c",
+      rawName: "HbA1c",
+      unit: "%",
+      value: reportId === deleted.id ? 9.1 : 5.9,
+      valueText: null,
+      labRangeLow: 4,
+      labRangeHigh: 5.6,
+      calibratedLow: 4,
+      calibratedHigh: 5.6,
+      status: "watch" as const,
+    })),
+  }));
+  store.findOwnedEpisode.mockResolvedValue({
+    id: episode.id,
+    summary: { hash: "old", sentences: episode.summary },
+  });
+  store.listEpisodeReports.mockImplementation(async () =>
+    [...reports.values()].filter((row) => row.episodeId === episode.id),
+  );
+  store.repo.insertQuestion.mockResolvedValueOnce(inserted("q1"));
+  store.create.mockRejectedValue(new Error("offline"));
+  return { reports, deleted, episode, edge: store, question: "What was my HbA1c?" };
+}
+
+test("the model context excludes an episode summary from a deleted report", async () => {
+  const { reports, deleted, episode, edge, question } = episodeQuestion();
+  reports.set(deleted.id, deleted);
+  expect(reports.get(deleted.id)?.episodeId).toBe(episode.id);
+  expect(reports.delete(deleted.id)).toBe(true);
+  await askQuestion("owner", "profile", { question });
+  const context: string = edge.create.mock.calls[0]![0].messages[0]!.content[0]!.text;
+  expect(context).toContain("5.9");
+  expect(context).toContain("Reports, oldest first (1 in total)");
+  expect(context).toContain("Reports: none.");
+  expect(context.split("\n").filter((line) => line.includes("9.1"))).toEqual([]);
+});
+
+test("a stale summary stays out of the model context even when the episode has reports", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  await askQuestion("owner", "profile", { question });
+  expect(store.create.mock.calls[0]![0].messages[0]!.content[0]!.text).not.toContain("9.1");
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.saveSummary).not.toHaveBeenCalled();
+});
+
+test("an episode citation cannot support a number from a stale summary", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  const input = { kind: "answer", sentences: [{ text: "The value was 9.1.", cites: ["E1"] }] };
+  store.create.mockResolvedValue({
+    content: [{ type: "tool_use", name: "answer_question", input }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 20 },
+  });
+
+  await askQuestion("owner", "profile", { question });
+  expect(store.repo.insertQuestion.mock.calls[0]![0]).toMatchObject({
+    refusalKind: "fallback",
+    rules: expect.arrayContaining(["number_not_in_fact"]),
+  });
+});
+
+test("the model context includes a current episode summary without regenerating it", async () => {
+  const { reports, episode, question } = episodeQuestion();
+  reports.get(ids.report)!.episodeId = episode.id;
+  const { episodesRoutes } = await import("../episodes/index.js");
+  const app = new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", "owner");
+      await next();
+    })
+    .route("/episodes", episodesRoutes)
+    .onError(handleError);
+  const text = "This episode covers one visit.";
+  const input = { sentences: [{ text, citedKeys: [] }] };
+  store.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "write_summary", input }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 100, output_tokens: 20 },
+  });
+  expect((await app.request(`/episodes/${episode.id}`)).status).toBe(200);
+  const summary = store.saveSummary.mock.calls[0]![1];
+  store.findOwnedEpisode.mockResolvedValue({ id: episode.id, summary });
+  vi.clearAllMocks();
+
+  await askQuestion("owner", "profile", { question });
+  expect(store.create.mock.calls[0]![0].messages[0]!.content[0]!.text).toContain(text);
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.saveSummary).not.toHaveBeenCalled();
+});

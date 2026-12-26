@@ -8,6 +8,7 @@ import { dayMs } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { currentEpisodeSummary } from "../episodes/index.js";
 import { findVisits } from "../findings/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -21,7 +22,7 @@ import {
   recordUsage,
   stepCostCents,
 } from "../spend/index.js";
-import { type AssistantContext, buildContext, nameOf, type Snapshot } from "./assistant.context.js";
+import { type AssistantContext, buildContext, nameOf } from "./assistant.context.js";
 import type { QuestionCounts } from "../../db/fragments.js";
 import { assertQuestionLeft, questionsLeftOf } from "../credits/index.js";
 import {
@@ -51,7 +52,10 @@ const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
 const lostCalls = new Map<string, { at: number; stored: boolean }[]>();
 
-type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
+type StoredQuestion = Omit<
+  Awaited<ReturnType<typeof repo.listQuestions>>[number],
+  "question" | "answer"
+> & { question: string; answer: AssistantAnswer };
 
 function matchingQuestion(
   existing: Awaited<ReturnType<typeof repo.findQuestion>>,
@@ -190,7 +194,7 @@ export function askText(
 }
 
 /** Only age reaches the prompt because the encrypted birth date must stay private. */
-export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string): Snapshot {
+export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string) {
   const { dateOfBirth, ...known } = person;
   return {
     ...rest,
@@ -250,28 +254,49 @@ function nextQuestionId(userId: string, id: string) {
 
 /** Log only the database code because Drizzle includes private questions and answers in errors. */
 async function store(
+  ticket: QuestionTicket,
   row: Parameters<typeof repo.insertQuestion>[0],
   canCharge?: Parameters<typeof repo.insertQuestion>[1],
   kept = false,
   onFailure?: (id: string, cleared: boolean) => void,
 ): Promise<StoredQuestion> {
   try {
-    const saved = await repo.insertQuestion(row, canCharge);
-    if (!("conflict" in saved)) return saved;
+    const saved = await repo.insertQuestion(row, canCharge, () => ticket.cleared);
+    const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
+      ...stored,
+      question: row.question,
+      answer: row.answer,
+      refusalKind: row.refusalKind ?? null,
+      focusReportId: row.focusReportId ?? null,
+    });
+    if (!("conflict" in saved)) {
+      const item = response(saved);
+      if (ticket.cleared && ticket.questionId) {
+        ticket.saved = item;
+        keepClearedAnswer(ticket);
+      }
+      return item;
+    }
     const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
     if (!existing) {
-      return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept, onFailure);
+      return store(
+        ticket,
+        { ...row, id: nextQuestionId(row.userId, row.id) },
+        canCharge,
+        kept,
+        onFailure,
+      );
     }
     if (row.usage) {
       recordLostCall(row.userId);
       await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     }
-    return existing;
+    return ticket.cleared && saved.conflict?.clearedAt ? response(existing) : existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store({ ...row, focusReportId: null }, canCharge, kept, onFailure);
+      return store(ticket, { ...row, focusReportId: null }, canCharge, kept, onFailure);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
@@ -380,10 +405,16 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
   return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
+type SharedSave = Promise<{
+  row: StoredQuestion;
+  ownerId?: string;
+  replay?: ReturnType<typeof pendingRequest>;
+}>;
+
 type Recovery = {
   id: string;
   requestOrder: number;
-  saving?: Promise<StoredQuestion>;
+  saving?: SharedSave;
   delivered?: number;
   release?: () => void;
   contextKey: string;
@@ -394,15 +425,42 @@ type Recovery = {
 let sequence = 0;
 const maxReplayIds = 1024;
 const replayIds = new Map<string, string>();
+
+type QuestionTicket = {
+  userId: string;
+  profileId: string;
+  questionId?: string;
+  cleared: boolean;
+  onClear?: () => void;
+  saved?: StoredQuestion;
+};
+const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
+function clearedAnswer(
+  { userId, profileId, questionId }: QuestionTicket,
+  question: string,
+  save = pendingRequest(),
+) {
+  return save<StoredQuestion>("cleared", userId, profileId, questionId, question);
+}
+
+function keepClearedAnswer(ticket: QuestionTicket) {
+  if (ticket.saved) clearedAnswer(ticket, ticket.saved.question).keep(ticket.saved, ticket.userId);
+}
+
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
-  if (!body.questionId) return answerQuestion(userId, profileId, body);
-  const key = JSON.stringify([userId, profileId, body.questionId, body.question]);
-  const active = inFlight.get(key);
+  const key =
+    body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
+  const active = key && inFlight.get(key);
   if (active) return active;
-  const request = answerQuestion(userId, profileId, body).finally(() => inFlight.delete(key));
-  inFlight.set(key, request);
+  const ticket = { userId, profileId, questionId: body.questionId, cleared: false };
+  running.add(ticket);
+  const request = answerQuestion(ticket, body).finally(() => {
+    running.delete(ticket);
+    if (key) inFlight.delete(key);
+  });
+  if (key) inFlight.set(key, request);
   return request;
 }
 
@@ -412,8 +470,16 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
  * @remarks
  * A gated question still counts toward the per-minute limit and daily cap.
  */
-async function answerQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
+  const { userId, profileId } = ticket;
   const pendingSave = pendingRequest();
+  const pending = (save = pendingSave) =>
+    save<Recovery>("assistant", userId, profileId, body.reportId ?? null, body.question);
+  let waiting: { contextKey: string; saving: SharedSave } | undefined;
+  ticket.onClear = () => {
+    const entry = pending().value;
+    if (entry?.saving) waiting = { contextKey: entry.contextKey, saving: entry.saving };
+  };
   const requestOrder = ++sequence;
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
@@ -423,6 +489,10 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
+  if (questionId) {
+    const cleared = clearedAnswer(ticket, body.question).value;
+    if (cleared) return withChip(userId, cleared);
+  }
   const key = JSON.stringify([userId, questionId]);
   const match = async (id: string) =>
     matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
@@ -439,8 +509,6 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     }
   };
   let asked = questionId ? await lookup(questionId) : undefined;
-  const pending = (save = pendingSave) =>
-    save<Recovery>("assistant", userId, profileId, body.reportId ?? null, body.question);
   const deliver = async (row: StoredQuestion, entry?: Recovery) => {
     const current = pending().value;
     if (!entry && current?.id === row.id) entry = current;
@@ -448,15 +516,18 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     entry.id = row.id;
     entry.release?.();
     entry.written = undefined;
-    const item = await withChip(userId, row);
-    entry.saving = undefined;
-    entry.delivered ??= ++sequence;
-    if (questionId && row.id !== questionId) {
-      replayIds.delete(key);
-      replayIds.set(key, row.id);
-      if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
+    try {
+      const item = await withChip(userId, row);
+      entry.delivered ??= ++sequence;
+      if (!ticket.cleared && questionId && row.id !== questionId) {
+        replayIds.delete(key);
+        replayIds.set(key, row.id);
+        if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
+      }
+      return item;
+    } finally {
+      entry.saving = undefined;
     }
-    return item;
   };
   if (asked?.replay) return deliver(asked.replay);
   const focusFound = unwrap(report);
@@ -473,7 +544,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   if (gated) {
     recordAsk(userId);
-    const row = await store({
+    const row = await store(ticket, {
       ...base,
       id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
@@ -482,7 +553,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     logQuestion(row.id, `gate:${gated}`, [], null, started);
     return withChip(userId, row);
   }
-  const check = await assertCanAsk(userId, Boolean(pending().value));
+  const check = await assertCanAsk(userId, Boolean(waiting || pending().value));
 
   const [profile, questions] = await Promise.allSettled([
     repo.findSnapshot(profileId),
@@ -499,7 +570,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   if (!stored) throw new AppError(404, "We could not find this profile");
   const snapshot = withAge(stored, new Date().toISOString().slice(0, 10));
   if (snapshot.reports.length === 0) {
-    const row = await store({
+    const row = await store(ticket, {
       ...base,
       id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
@@ -517,6 +588,12 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   const context = buildContext({
     ...snapshot,
+    episodes: await Promise.all(
+      snapshot.episodes.map(async ({ hasSummary, ...episode }) => ({
+        ...episode,
+        summary: hasSummary ? await currentEpisodeSummary(userId, episode.id) : null,
+      })),
+    ),
     linkedVisits: missing.size ? await findVisits([...missing]) : undefined,
     findings: snapshot.findings.map(hedgeStoredFinding),
   });
@@ -541,8 +618,22 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     asked = await lookup(asked.id);
     if (asked.replay) return deliver(asked.replay);
   }
+  const join = async (saving: SharedSave, entry?: Recovery) => {
+    const { row, ownerId, replay } = await saving;
+    if (ticket.cleared && questionId && replay) {
+      const owner = { ...ticket, questionId: ownerId };
+      ticket.saved = row;
+      if (!ownerId) clearedAnswer(ticket, row.question, replay).keep(row, userId);
+      else if (clearedAnswer(owner, row.question).value === row) keepClearedAnswer(ticket);
+    }
+    return entry ? deliver(row, entry) : withChip(userId, row);
+  };
   let kept: Recovery | undefined;
   for (;;) {
+    if (ticket.cleared) {
+      if (waiting?.contextKey === contextKey) return join(waiting.saving);
+      break;
+    }
     const entry = pending().value;
     if (!entry) break;
     if (entry.contextKey !== contextKey) {
@@ -551,9 +642,10 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     }
     const delivered = entry.delivered;
     if (delivered !== undefined && delivered < requestOrder) break;
-    if (entry.saving) return deliver(await entry.saving, entry);
+    if (entry.saving) return join(entry.saving, entry);
     const row = await match(entry.id);
-    if (pending().value !== entry || entry.saving || entry.delivered !== delivered) continue;
+    if (ticket.cleared || pending().value !== entry) continue;
+    if (entry.saving || entry.delivered !== delivered) continue;
     if (row) return deliver(row, entry);
     if (entry.promptKey === promptKey && entry.written) kept = entry;
     break;
@@ -592,7 +684,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       inputTokens || outputTokens || cachedInputTokens || cacheWriteTokens || usage.unrecordedCalls;
     const release = paid ? recordLostCall(userId) : undefined;
     const current = retry.value;
-    if (!written && !paid) return;
+    if (ticket.cleared || (!written && !paid)) return;
     if (current) {
       if (current.saving || (current.written && !written)) return;
       const tied = Boolean(current.written) === Boolean(written);
@@ -604,6 +696,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   };
   const save = () =>
     store(
+      ticket,
       {
         ...base,
         id,
@@ -617,7 +710,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       Boolean(kept),
       saveFailed,
     );
-  const row = await (kept ? (kept.saving ??= save()) : save());
+  const saveKept = async () => {
+    const row = await save();
+    return { row, ownerId: questionId, replay: ticket.cleared ? pendingRequest() : undefined };
+  };
+  const row = kept ? (await (kept.saving ??= saveKept())).row : await save();
   const outcome = failure
     ? `error:${failure}`
     : !input
@@ -636,8 +733,20 @@ export async function listQuestions(userId: string, profileId: string) {
 
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
+  const marked = [...running].filter(
+    (ticket) => ticket.userId === userId && ticket.profileId === profileId,
+  );
+  for (const ticket of marked) {
+    ticket.cleared = true;
+    ticket.onClear?.();
+    ticket.onClear = undefined;
+  }
   await repo.clearQuestions(userId, profileId);
+  const replays = marked.filter(
+    (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
+  );
   purgePendingSaves(userId);
+  for (const ticket of replays) keepClearedAnswer(ticket);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */
