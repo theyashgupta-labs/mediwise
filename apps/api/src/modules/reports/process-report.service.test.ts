@@ -471,13 +471,23 @@ async function distinctPdfs(count: number) {
   }
 }
 
-function stubPdfClassification() {
+function stubPdfClassification(second?: Error | "refusal") {
   let active = 0;
+  let calls = 0;
   const timing = { peak: 0 };
   edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
     const { name } = tools[0];
     if (name === "record_extraction") throw extractionError;
     expect(name).toBe("classify_pages");
+    calls++;
+    if (calls === 2 && second instanceof Error) throw second;
+    if (calls === 2 && second === "refusal") {
+      return {
+        content: [],
+        stop_reason: "refusal",
+        usage: { input_tokens: 10, output_tokens: 1 },
+      };
+    }
     active++;
     timing.peak = Math.max(timing.peak, active);
     await delay(100);
@@ -491,8 +501,8 @@ function stubPdfClassification() {
   return timing;
 }
 
-test("each large PDF is trimmed and uploaded before the next download", async () => {
-  await distinctPdfs(4);
+async function largePdfs(count: number) {
+  await distinctPdfs(count);
   const dir = await mkdtemp(join(tmpdir(), "mediwise-trim-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const filler = join(dir, "filler.bin");
@@ -510,6 +520,11 @@ test("each large PDF is trimmed and uploaded before the next download", async ()
     expect(large.length).toBeGreaterThan(10 * 1024 * 1024);
     files.raw.set(path, large);
   }
+  return retainedPages;
+}
+
+test("each large PDF is trimmed and uploaded before the next download", async () => {
+  const retainedPages = await largePdfs(4);
   stubPdfClassification();
   files.upload.mockImplementation(async (path: string) => {
     expect(files.downloaded.get(path)?.byteLength).toBe(0);
@@ -528,6 +543,63 @@ test("each large PDF is trimmed and uploaded before the next download", async ()
     expect(mime).toBe("application/pdf");
     expect(await pdfPageTexts(data)).toEqual([retainedPages.get(storagePath)]);
   }
+}, 30_000);
+
+function trackTrimmedUploads(retainedPages: Map<string, string>, uploadError?: Error) {
+  const uploaded: [string, Buffer][] = [];
+  files.upload.mockImplementation(async (path: string, data: Buffer) => {
+    if (path === "path-1" && uploadError) throw uploadError;
+    uploaded.push([path, data]);
+  });
+  return async (indexes: number[]) => {
+    expect(uploaded.map(([path]) => path)).toEqual(indexes.map((index) => `path-${index}`));
+    expect(files.saved).toEqual(indexes.map((index) => `file-${index}`));
+    for (const [path, data] of uploaded) {
+      expect(await pdfPageTexts(data)).toEqual([retainedPages.get(path)]);
+    }
+  };
+}
+
+test.each(["classification", "download", "upload"])(
+  "a failed %s on the second large PDF still allows every other PDF to be trimmed",
+  async (step) => {
+    const retainedPages = await largePdfs(4);
+    const failure = new Error(`${step} failed`);
+    if (step === "download") {
+      files.read.mockImplementation((path) => {
+        if (path === "path-1") throw failure;
+        return Buffer.from(files.raw.get(path)!);
+      });
+    }
+    stubPdfClassification(step === "classification" ? failure : undefined);
+    const uploadError = step === "upload" ? failure : undefined;
+    const expectTrimmed = trackTrimmedUploads(retainedPages, uploadError);
+
+    await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+
+    await expectTrimmed([0, 2, 3]);
+  },
+  30_000,
+);
+
+test("a refusal trims the other large PDFs in its four-file window only", async () => {
+  const retainedPages = await largePdfs(6);
+  stubPdfClassification("refusal");
+  const expectTrimmed = trackTrimmedUploads(retainedPages);
+
+  await expect(processReport("r", reportUsage(), false, "job")).rejects.toStrictEqual(
+    new ReadStoppedError("refusal"),
+  );
+
+  await expectTrimmed([0, 2, 3, 4]);
+  expect(files.read.mock.calls.map(([path]) => path)).toEqual([
+    "path-0",
+    "path-1",
+    "path-2",
+    "path-3",
+    "path-4",
+  ]);
+  expect(edge.create).toHaveBeenCalledTimes(5);
 }, 30_000);
 
 test("four small two-page PDFs classify in parallel after the first PDF", async () => {

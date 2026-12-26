@@ -14,7 +14,12 @@ import {
 import type { ExtractedMarker, ExtractedReport, PageClass } from "@mediwise/shared";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { AppError, ClaimLostError, ReadStoppedError } from "../../common/errors.js";
+import {
+  AppError,
+  ClaimLostError,
+  ReadStoppedError,
+  ToolRefusalError,
+} from "../../common/errors.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
@@ -145,14 +150,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
 
   const files = report.files.filter((file) => !file.skipReason);
   let batchSize = 1;
+  let windowEnd = 0;
+  let firstFailure: { error: unknown } | undefined;
+  let stopped: ReadStoppedError | ToolRefusalError | undefined;
   for (let offset = 0; offset < files.length;) {
-    const batch = files.slice(offset, offset + batchSize);
+    if (offset === windowEnd) windowEnd = Math.min(offset + batchSize, files.length);
     let retainedBytes = 0;
-    const prepared: PreparedFile[] = [];
-    let preparationFailure: { error: unknown } | undefined;
-    try {
-      for (const file of batch) {
-        offset++;
+    const prepared: (PreparedFile | { error: unknown })[] = [];
+    while (offset < windowEnd) {
+      const file = files[offset++]!;
+      try {
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
@@ -170,33 +177,40 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
         if (canTrim) retainedBytes += raw.length;
         if (retainedBytes >= batchRawByteLimit) break;
+      } catch (error) {
+        if (error instanceof ClaimLostError) throw error;
+        prepared.push({ error });
       }
-    } catch (error) {
-      if (error instanceof ClaimLostError) throw error;
-      preparationFailure = { error };
     }
 
     const results = await Promise.allSettled(
-      prepared.map(({ file, pages }) =>
-        !file.pageClasses || reclassify ? classifyPages(pages, usage) : undefined,
-      ),
+      prepared.map((item) => {
+        if ("error" in item) return undefined;
+        if (!item.file.pageClasses || reclassify) return classifyPages(item.pages, usage);
+        return undefined;
+      }),
     );
     for (const result of results) {
       if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
         throw result.reason;
       }
     }
-    let firstFailure: { error: unknown } | undefined;
-    let stopped: ReadStoppedError | undefined;
     for (const [i, result] of results.entries()) {
+      const item = prepared[i]!;
+      if ("error" in item) {
+        firstFailure ??= item;
+        continue;
+      }
       if (result.status === "rejected") {
-        if (result.reason instanceof ReadStoppedError) stopped ??= result.reason;
-        firstFailure ??= { error: result.reason };
+        const error: unknown = result.reason;
+        if (error instanceof ReadStoppedError || error instanceof ToolRefusalError) {
+          stopped ??= error;
+        }
+        firstFailure ??= { error };
         continue;
       }
       let rewritten = false;
       try {
-        const item = prepared[i]!;
         const { file, sha256, pages } = item;
         let classes: PageClass[] | undefined = file.pageClasses?.filter(
           (pageClass) => pageClass !== "identity_document",
@@ -269,10 +283,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         log.error(`process_report report=${report.id} step=sort error=${name}`);
       }
     }
-    if (stopped) throw stopped;
-    if (firstFailure) throw firstFailure.error;
-    if (preparationFailure) throw preparationFailure.error;
+    if (stopped && offset === windowEnd) throw stopped;
   }
+  if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
       throw new AppError(409, "This file is already in your reports.");
