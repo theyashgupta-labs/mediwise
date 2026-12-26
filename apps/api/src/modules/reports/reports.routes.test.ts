@@ -139,6 +139,17 @@ const store = vi.hoisted(() => {
       },
       listReportFiles: async (reportId: string) =>
         files.filter((file) => file.reportId === reportId),
+      listReportSiblings: async (owner: string, profileId: string, limit: number) =>
+        reports
+          .filter((r) => r.owner === owner && r.profileId === profileId && r.status !== "draft")
+          .slice(0, limit)
+          .map(({ id, title, status, createdAt }) => ({
+            id,
+            title,
+            status,
+            collectedAt: null,
+            createdAt,
+          })),
       listReportsByProfile: async (owner: string, profileId: string, limit: number) =>
         reports
           .filter((r) => r.owner === owner && r.profileId === profileId && r.status !== "draft")
@@ -326,6 +337,25 @@ beforeEach(() => {
   consentVersions.clear();
   consentVersions.set("alice", policyVersion);
   env.CLAUDE_HARD_STOP = false;
+});
+
+test("the picker requires a profile UUID and returns only the caller's reports", async () => {
+  const item = {
+    id: "00000000-0000-4000-8000-000000000123",
+    title: "Blood panel",
+    status: "done",
+    createdAt: new Date("2026-04-01T12:00:00Z"),
+  };
+  store.reports.push({ ...item, owner: "alice", profileId: aliceProfile });
+  const path = `/reports/siblings?profileId=${aliceProfile}`;
+  const response = await call("GET", path);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    items: [{ ...item, collectedAt: null, createdAt: item.createdAt.toISOString() }],
+  });
+  expect(await (await call("GET", path, "bob")).json()).toEqual({ items: [] });
+  expect((await call("GET", "/reports/siblings")).status).toBe(400);
+  expect((await call("GET", "/reports/siblings?profileId=bad")).status).toBe(400);
 });
 
 test("a PDF and a set of photos become two queued reports with their files in storage", async () => {
