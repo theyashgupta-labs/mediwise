@@ -106,6 +106,27 @@ test("a processing report skips the list of reports to link", async () => {
   expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
 });
 
+test("the delete dialog shows the conflict when a read is still active", async () => {
+  const title = "We are reading this report";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "processing" }),
+    [`DELETE /reports/${report.id}`]: () =>
+      new Response(JSON.stringify({ title }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  const text = messages.en;
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: text.report.deleteDialog.confirm }),
+  );
+  expect(await screen.findByText(title)).toBeTruthy();
+});
+
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
   const t = messages[locale].assistant;
 

@@ -480,6 +480,24 @@ test("a note and a title the user writes are stored encrypted and read back type
   expect(listed).toMatchObject({ title: "March blood test", fileNames: ["asha-cbc.pdf"] });
 });
 
+test("page classes commit with the result and preserve a lab omitted from the update", async () => {
+  const { id } = await draft();
+  const [file] = await db
+    .update(reportFiles)
+    .set({ labName: "Sample Lab", sha256: "old", pageClasses: ["other"] })
+    .where(eq(reportFiles.reportId, id))
+    .returning();
+  const read = () => db.select().from(reportFiles).where(eq(reportFiles.reportId, id));
+  const updates: Parameters<typeof saveReportResult>[7] = [
+    { id: file!.id, sha256: "new", pageClasses: ["raw_image"] },
+  ];
+  const row = { id: randomUUID(), reportId: id, rawName: "Sample" };
+  await expect(saveReportResult(id, {}, [row, row], [], [], [], [], updates)).rejects.toThrow();
+  expect(await read()).toEqual([file]);
+  expect(await saveReportResult(id, {}, [], [], [], [], [], updates)).toBe(true);
+  expect(await read()).toEqual([{ ...file, ...updates[0] }]);
+});
+
 test("a worker result stores title, narrative, doctor questions and findings encrypted and keeps a user title", async () => {
   const { userId, id, profileId } = await draft();
   await updateReportTitle(userId, id, "My own title", true);

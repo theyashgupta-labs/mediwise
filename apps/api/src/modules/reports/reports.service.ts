@@ -708,8 +708,7 @@ export function deleteDraftsCreatedBefore(userId: string, before: Date) {
 }
 
 export async function deleteReport(userId: string, id: string) {
-  const report = await getReport(userId, id);
-  if (report.status === "processing") throw new AppError(409, "We are reading this report");
+  await getReport(userId, id);
   const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
   purgePendingSaves(userId);
