@@ -679,6 +679,16 @@ test("ten 200 ms classifications finish in under 1500 ms", async () => {
   expect(elapsed).toBeLessThan(1500);
 });
 
+test("a stored HEIC photo that sharp cannot decode returns 422", async () => {
+  const raw = await readFile(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  files.rows.push({ id: "file-0", storagePath: "photo.heic", mime: "image/heic" });
+  files.raw.set("photo.heic", raw);
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: "We could not open the photos. Upload JPEG or PNG photos.",
+  });
+});
+
 test("an identity photo is marked before the next damaged photo causes a 422", async () => {
   await photos([1, 2, 3]);
   files.raw.set("path-2", Buffer.from("broken image"));

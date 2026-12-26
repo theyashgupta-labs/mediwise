@@ -4,14 +4,16 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { expect, test } from "vitest";
 import { usePhotoFlags } from "./use-photo-flags";
-import { fileErrors, toReportFile, useSelectedFiles } from "./use-selected-files";
+import { fileErrors, useSelectedFiles } from "./use-selected-files";
 
 const mb = 1024 * 1024;
 const file = (name: string, type: string, size = mb) =>
   new File([new Uint8Array(size)], name, { type });
 
-test("a HEIC photo with an empty browser type is sent as image/heic", () => {
-  expect(toReportFile(file("IMG_1.HEIC", "")).mime).toBe("image/heic");
+test("HEIC photos are refused with or without a browser type", () => {
+  const errors = ["Upload a PDF or photos in JPEG, PNG or WebP"];
+  expect(fileErrors([file("photo.heic", "image/heic")])).toEqual(errors);
+  expect(fileErrors([file("photo.heic", "")])).toEqual(errors);
 });
 
 test("PDFs and photos in one upload have no errors", () => {
@@ -33,7 +35,7 @@ test("too many files, a large file and a wrong type each get one message", () =>
     "big.pdf is larger than 25 MB",
   ]);
   expect(fileErrors([file("a.gif", "image/gif"), file("b.gif", "image/gif")])).toEqual([
-    "Upload a PDF or photos in JPEG, PNG, HEIC or WebP",
+    "Upload a PDF or photos in JPEG, PNG or WebP",
   ]);
 });
 

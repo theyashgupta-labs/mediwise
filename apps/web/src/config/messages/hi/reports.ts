@@ -48,7 +48,7 @@ export const reports: Messages["reports"] = {
       tooMany: (max: number) => `ज़्यादा से ज़्यादा ${max} फ़ाइलें अपलोड करें`,
       tooLarge: (name: string, max: number) => `${name} का साइज़ ${max} MB से ज़्यादा है`,
       tooLargeTogether: (max: number) => `इन फ़ाइलों का कुल साइज़ ${max} MB से ज़्यादा है`,
-      wrongType: "PDF या JPEG, PNG, HEIC या WebP फ़ोटो अपलोड करें",
+      wrongType: "PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें",
       longName: "फ़ाइल का नाम 255 अक्षर या उससे छोटा रखें",
       failed: "अपलोड नहीं हो सका। फिर से कोशिश करें।",
       notUploaded: (name: string) => `${name} अपलोड नहीं हुई`,
