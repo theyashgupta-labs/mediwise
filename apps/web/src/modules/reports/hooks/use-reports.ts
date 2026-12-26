@@ -1,9 +1,11 @@
 import {
   type InfiniteData,
   type QueryClient,
+  queryOptions,
   useInfiniteQuery,
   useQuery,
 } from "@tanstack/react-query";
+import { ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports } from "../api";
 import { inProgress } from "../config/status";
 import type { ReportSummary } from "../types";
@@ -94,8 +96,8 @@ export function useAllReports(profileId: string | undefined) {
   };
 }
 
-export function useReport(id: string) {
-  return useQuery({
+function reportQuery(id: string) {
+  return queryOptions({
     queryKey: ["reports", id],
     queryFn: async ({ client, queryKey }) => {
       const report = await getReport(id);
@@ -108,4 +110,12 @@ export function useReport(id: string) {
     refetchInterval: (query) =>
       query.state.data && inProgress(query.state.data.status) ? 3_000 : false,
   });
+}
+
+export function loadReport({ params }: { params: { reportId: string } }) {
+  void ensureLoaderQuery(reportQuery(params.reportId)).catch(() => undefined);
+}
+
+export function useReport(id: string) {
+  return useQuery(reportQuery(id));
 }
