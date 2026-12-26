@@ -187,6 +187,8 @@ export function settleStored(
       settlement,
       reopened: reopenedAlert(finding, current),
     }));
+  const priority = ({ finding, reopened }: (typeof open)[number]) =>
+    finding.kind === "study_alert" ? 0 : reopened ? 1 : 2;
   const restored = open.flatMap(({ reopened }) => reopened?.askDoctor ?? []);
   const questions = openQuestions(
     stored.doctorQuestions,
@@ -194,7 +196,7 @@ export function settleStored(
   );
   return {
     findings: open
-      .toSorted((a, b) => Number(!a.reopened) - Number(!b.reopened))
+      .toSorted((a, b) => priority(a) - priority(b))
       .map(({ finding, settlement, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,

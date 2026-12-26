@@ -265,6 +265,17 @@ describe("buildContext", () => {
     expect(refs.get("F1")?.numbers).toEqual([]);
   });
 
+  test("a reopened risk excludes the stale date and value from the fact and its numbers", () => {
+    const data = snapshot();
+    const body = "The report of 24 Sep 2025 settles it with a value of 5.2%.";
+    data.findings = [{ ...data.findings[1]!, body }];
+
+    const { text, refs } = buildContext(data);
+    expect(text).not.toContain(body);
+    expect(refs.get("F1")?.fact).toContain("Your report prints this result.");
+    expect(refs.get("F1")?.numbers).toEqual([]);
+  });
+
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
     const { text, refs, settled } = buildContext(snapshot());
     expect(text).not.toContain("The ultrasound shows a mass");

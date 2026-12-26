@@ -269,16 +269,33 @@ function alertFindings(current: Visit) {
   });
 }
 
-/**
- * Gives the engine text for a stored study alert that was saved as settled, else undefined.
- *
- * @remarks
- * Only an alert saved while open ends with the engine note, so no wording match is needed.
- */
+function namesLaterDate(body: string, date: string) {
+  const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3})\s+(\d{4})\b/gi;
+  for (const [, day = "1", name, year] of body.matchAll(dates)) {
+    const month = months.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
+    if (!month) continue;
+    const printed = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+    if (printed > date) return true;
+  }
+  return false;
+}
+
+/** A stored body can still refer to a later report that no longer settles the finding. */
 export function reopenedAlert(
-  finding: Pick<FindingDraft, "kind" | "citedStudyIds"> & { body: string },
+  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds"> & { body: string },
   current: Visit,
 ) {
+  if (finding.kind === "risk" || finding.kind === "change") {
+    if (!/\bsettl/i.test(finding.body) && !namesLaterDate(finding.body, current.date)) {
+      return undefined;
+    }
+    const key = finding.citedKeys[0];
+    const marker = finding.kind === "risk" && key ? pickMarkers(current).get(key) : undefined;
+    return {
+      body: "Your report prints this result. Ask your doctor about this result.",
+      askDoctor: marker ? riskFinding(marker).askDoctor : undefined,
+    };
+  }
   if (finding.kind !== "study_alert") return undefined;
   const draft = alertFindings(current).find(
     ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],

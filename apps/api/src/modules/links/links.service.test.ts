@@ -120,6 +120,46 @@ const studyCase = {
 const risk = markerRepeat.earlier as Visit;
 const recheck = { ...(markerRepeat.later as Visit), date: "2025-02-11" };
 
+const storedRisk = {
+  findings: [
+    {
+      kind: "risk" as const,
+      severity: "risk" as const,
+      title: "TSH",
+      body: "Settled by the report of 11 Feb 2025.",
+      citedKeys: ["tsh"],
+      citedStudyIds: [],
+    },
+  ],
+  doctorQuestions: [],
+  narrative: null,
+};
+const optimal = { ...recheck, reportId: laterId, linked: false };
+const newerRisk = { ...optimal, reportId: "newer", date: "2025-02-12", markers: risk.markers };
+
+test.each([
+  { later: [], state: undefined },
+  { later: [optimal, newerRisk], state: "confirmed" },
+])("an open risk restores its question when the repeat state is $state", ({ later, state }) => {
+  const result = settleStored(earlierId, { current: risk, later, typicalGap: null }, storedRisk);
+  expect(result.findings[0]?.sequence?.state).toBe(state);
+  expect(result.findings[0]?.body).not.toContain("Settled");
+  expect(result.doctorQuestions).toEqual([
+    "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
+  ]);
+});
+
+test("an optimal repeat keeps the risk in settled without a question", () => {
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [optimal], typicalGap: null },
+    storedRisk,
+  );
+  expect(result.findings).toEqual([]);
+  expect(result.settled).toMatchObject([{ title: "TSH", state: "settled" }]);
+  expect(result.doctorQuestions).toEqual([]);
+});
+
 const storedAlert = {
   ...studyCase.finding,
   severity: "risk" as const,
@@ -128,6 +168,22 @@ const storedAlert = {
 };
 const question =
   'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
+
+test("an open study alert stays ahead of a reopened risk and the remaining findings", () => {
+  const alert = { ...storedAlert, body: "Ask your doctor about this line of the report." };
+  const other = {
+    ...storedRisk.findings[0]!,
+    title: "LDL",
+    body: "LDL is high.",
+    citedKeys: ["ldl"],
+  };
+  const result = settleStored(
+    earlierId,
+    { current: { ...earlier, markers: risk.markers }, later: [], typicalGap: null },
+    { ...storedRisk, findings: [alert, other, ...storedRisk.findings] },
+  );
+  expect(result.findings.map(({ title }) => title)).toEqual([alert.title, "TSH", "LDL"]);
+});
 
 test("a reopened alert and its missing question come first", () => {
   const other = {

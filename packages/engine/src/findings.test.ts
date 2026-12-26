@@ -262,6 +262,50 @@ describe("buildFindings rules", () => {
   });
 });
 
+describe("reopened marker findings", () => {
+  const current = visit("2025-02-10", [marker("tsh", 6.1, "µIU/mL", "risk")]);
+  const stored = {
+    citedKeys: ["tsh"],
+    citedStudyIds: [],
+    body: "Settled by the report of 11 Feb 2025.",
+  };
+  const fallback = "Your report prints this result. Ask your doctor about this result.";
+
+  test("a reopened risk restores the question for the current marker", () => {
+    expect(reopenedAlert({ ...stored, kind: "risk" }, current)).toEqual({
+      body: fallback,
+      askDoctor: "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?",
+    });
+  });
+
+  test("a missing marker still gets safe text without a doctor question", () => {
+    expect(reopenedAlert({ ...stored, kind: "risk" }, visit(current.date, []))).toEqual({
+      body: fallback,
+    });
+  });
+
+  test.each([
+    stored.body,
+    "A later report settles this result.",
+    "TSH was high on 10 Feb 2025. The report of 11 Feb 2025 repeats it.",
+    "The report of Mar 2025 repeats it.",
+  ])("a reopened change replaces %s without a question", (body) => {
+    expect(reopenedAlert({ ...stored, kind: "change", body }, current)).toEqual({ body: fallback });
+  });
+
+  test.each(["TSH rose from 2 Jan 2025 to 10 Feb 2025.", "TSH rose from Dec 2024 to Feb 2025."])(
+    "an open change keeps its history in %s",
+    (body) => {
+      expect(reopenedAlert({ ...stored, kind: "change", body }, current)).toBeUndefined();
+    },
+  );
+
+  test("good news and links keep their stored wording", () => {
+    expect(reopenedAlert({ ...stored, kind: "good_news" }, current)).toBeUndefined();
+    expect(reopenedAlert({ ...stored, kind: "link" }, current)).toBeUndefined();
+  });
+});
+
 describe("study alerts", () => {
   const massImpression = [
     "Grade I fatty liver.",
@@ -276,6 +320,7 @@ describe("study alerts", () => {
 
   const stored = {
     kind: "study_alert" as const,
+    citedKeys: [],
     citedStudyIds: [ultrasound.id],
     body: "Settled by the report of 12 Apr 2025.",
   };
@@ -292,10 +337,9 @@ describe("study alerts", () => {
     },
   );
 
-  test("an open alert, a marker and a study without an alert keep their stored bodies", () => {
+  test("an open alert and a study without an alert keep their stored bodies", () => {
     const body = "This line is printed. Ask your doctor about this line of the report.";
     expect(reopenedAlert({ ...stored, body }, current)).toBeUndefined();
-    expect(reopenedAlert({ ...stored, kind: "risk" }, current)).toBeUndefined();
     expect(reopenedAlert(stored, withStudy({ impression: "No mass." }))).toBeUndefined();
   });
 
