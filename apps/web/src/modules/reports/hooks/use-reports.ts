@@ -96,6 +96,8 @@ export function useAllReports(profileId: string | undefined) {
   };
 }
 
+const waitStart = new WeakMap<object, number>();
+
 function reportQuery(id: string) {
   return queryOptions({
     queryKey: ["reports", id],
@@ -107,8 +109,14 @@ function reportQuery(id: string) {
       }
       return report;
     },
-    refetchInterval: (query) =>
-      query.state.data && inProgress(query.state.data.status) ? 3_000 : false,
+    refetchInterval: (query) => {
+      const { data, dataUpdateCount } = query.state;
+      if (!data || !inProgress(data.status)) {
+        waitStart.set(query, dataUpdateCount);
+        return false;
+      }
+      return dataUpdateCount - (waitStart.get(query) ?? 0) < 10 ? 500 : 3_000;
+    },
   });
 }
 
