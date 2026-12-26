@@ -161,7 +161,7 @@ async function pageImage(input: string, index: number, out: string) {
         await sharp(join(dir, file)).stats();
       } catch (error) {
         rethrowSystemError(error);
-        throw new Error("Invalid page image");
+        throw new Error("Invalid page image", { cause: error });
       }
     }
   }
