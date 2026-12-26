@@ -131,7 +131,7 @@ export async function findEarlierVisits(profileId: string, reportId: string, dat
   });
 }
 
-export async function listFindings(reportId: string) {
+export async function listFindings(reportId: string, verifiedOwnerId?: string) {
   const query = db
     .select({
       kind: findings.kind,
@@ -144,7 +144,7 @@ export async function listFindings(reportId: string) {
     .from(findings)
     .where(eq(findings.reportId, reportId))
     .orderBy(asc(findings.rank));
-  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId)]);
+  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId, verifiedOwnerId)]);
   return cipher
     ? rows.map((row) => ({
         ...row,

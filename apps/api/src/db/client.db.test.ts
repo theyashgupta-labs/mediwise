@@ -1,12 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { env } from "../config/env.js";
+import type { AuthEnv } from "../middleware/auth.js";
 import { askQuestion } from "../modules/assistant/assistant.service.js";
 import { getDashboard } from "../modules/dashboard/dashboard.service.js";
+import { dashboardRoutes } from "../modules/dashboard/index.js";
 import { findEarlierVisits, findVisits } from "../modules/findings/index.js";
-import { listLinkedPairs, loadSequence, proposeLinks } from "../modules/links/index.js";
-import { getReportDetail } from "../modules/reports/index.js";
+import {
+  listLinkedPairs,
+  loadSequence,
+  loadSequences,
+  proposeLinks,
+} from "../modules/links/index.js";
+import { meRoutes } from "../modules/me/index.js";
+import { getReportDetail, reportsRoutes } from "../modules/reports/index.js";
 import {
   findPurchasesThisMonth,
   listJobsThisMonth,
@@ -20,6 +30,7 @@ import {
   findings,
   profiles,
   reportFiles,
+  reportLinks,
   studies,
   studyMeasurements,
   userKeys,
@@ -173,6 +184,43 @@ afterAll(async () => {
   }
 }, 15_000);
 
+const app = new Hono<AuthEnv>()
+  .use(async (c, next) => {
+    c.set("userId", userId);
+    c.set("email", "sample@example.com");
+    await next();
+  })
+  .route("/me", meRoutes)
+  .route("/reports", reportsRoutes)
+  .route("/dashboard", dashboardRoutes);
+
+async function checkQueries(path: string, queries: number) {
+  proxy.start();
+  try {
+    const response = await app.request(path);
+    const { queries: count, depth, peak } = proxy.snapshot();
+    process.stdout.write(`${path} queries=${count} depth=${depth} peak=${peak}\n`);
+    expect(response.status).toBe(200);
+    expect(proxy.flushes).toBe(0);
+  } finally {
+    expect(proxy.stop()).toEqual({ queries, pipelined: [] });
+  }
+}
+
+test("GET /me reads an existing account with no questions in three queries", async () => {
+  const enabled = env.ASSISTANT_ENABLED;
+  const review = env.ASSISTANT_REVIEW;
+  try {
+    env.ASSISTANT_ENABLED = true;
+    env.ASSISTANT_REVIEW = false;
+    expect((await app.request("/me")).status).toBe(200);
+    await checkQueries("/me", 3);
+  } finally {
+    env.ASSISTANT_ENABLED = enabled;
+    env.ASSISTANT_REVIEW = review;
+  }
+}, 15_000);
+
 function parameterizedQueries(count: number) {
   return Array.from({ length: count }, (_, i) => db.$client`select ${i}::int`);
 }
@@ -297,7 +345,42 @@ async function seedStudies(reportIds: string[]) {
     unit: "bpm",
   }));
   await db.insert(studyMeasurements).values(measurements);
+  return rows;
 }
+
+test("GET /reports/:id reads a linked report with studies in 15 queries", async () => {
+  const history = denseHistoryReports("2026-10-13").slice(-2);
+  const { reportIds } = await insertDenseHistory(userId, history);
+  await seedStudies(reportIds);
+  await db.insert(reportLinks).values({
+    earlierReportId: reportIds[0]!,
+    laterReportId: reportIds[1]!,
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+  });
+  await checkQueries(`/reports/${reportIds[0]}`, 15);
+}, 30_000);
+
+test("GET /dashboard shares visits across alerts and findings in 19 queries", async () => {
+  const history = denseHistoryReports("2026-10-13");
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
+  const rows = await seedStudies(reportIds.slice(-6));
+  const cipher = await cipherFor(userId);
+  await db.insert(findings).values(
+    rows.map(({ id, reportId }) => ({
+      reportId,
+      kind: "study_alert" as const,
+      severity: "watch" as const,
+      title: cipher.encrypt("Review the ECG"),
+      body: cipher.encrypt("Ask about the ECG."),
+      citedKeys: [],
+      citedStudyIds: [id],
+      rank: 0,
+    })),
+  );
+  await checkQueries(`/dashboard?profileId=${profileId}`, 19);
+}, 60_000);
 
 test("report and assistant reads run without pipelining", async () => {
   const history = denseHistoryReports("2026-10-13");
@@ -350,6 +433,10 @@ test("report and assistant reads run without pipelining", async () => {
   const dated = { id: reportId, date: current.date, createdAt: history[panel]!.createdAt };
   await measure("proposeLinks", () => proposeLinks(userId, profileId, dated, current));
   expect((await listLinkedPairs(profileId)).length).toBeGreaterThan(1);
+  const batch = await loadSequences(profileId, [reportId, newest]);
+  for (const id of [reportId, newest]) {
+    expect(batch.get(id)).toEqual(await loadSequence(id));
+  }
 
   proxy.start();
   await Promise.all([ask(), detail(), detail(), detail()]);

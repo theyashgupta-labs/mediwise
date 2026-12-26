@@ -66,6 +66,10 @@ const store = vi.hoisted(() => {
       },
     },
     reportsRepo: {
+      async findDetailById(owner: string, id: string) {
+        const report = await this.findReportById(owner, id);
+        return report && { report, date: report.collectedAt, insights: () => undefined };
+      },
       findReportById: async (owner: string, id: string) => {
         const report = findReport(owner, id);
         return (
@@ -94,7 +98,7 @@ const store = vi.hoisted(() => {
       listFollowUps: async () => [],
       findReportInsights: async () => undefined,
     },
-    findingsRepo: { listFindings: async () => [], findVisit: async () => undefined },
+    findingsRepo: { listFindings: async () => [], findVisits: async () => new Map() },
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
         owner === "alice" && id === ids.profile

@@ -16,7 +16,7 @@ import {
 } from "@mediwise/engine";
 import { problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
-import { loadSequence, settleStored } from "../links/index.js";
+import { loadSequences, settleStored } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import * as repo from "./dashboard.repo.js";
 
@@ -87,19 +87,22 @@ function toVisits(rows: Awaited<ReturnType<typeof repo.listMarkerHistory>>) {
   return [...visits.values()];
 }
 
-/** Load sequences only for alerts so profiles without studies need one query. */
-async function listAlerts(userId: string, profileId: string) {
-  const stored = await repo.listAlertFindings(userId, profileId);
-  const reportIds = [...new Set(stored.map(({ reportId }) => reportId))];
-  const sequences = new Map(
-    await Promise.all(reportIds.map(async (id) => [id, await loadSequence(id)] as const)),
-  );
+type AlertRows = Awaited<ReturnType<typeof repo.listAlertFindings>>;
+type Sequences = Awaited<ReturnType<typeof loadSequences>>;
+
+function settleAlerts(stored: AlertRows, sequences: Sequences) {
   return stored.map(({ reportId, date, title, ...finding }) => {
     const sequence = sequences.get(reportId);
     const settlement =
       sequence && settleFinding(finding, sequence.current, sequence.later, sequence.typicalGap);
     return { reportId, date, title, ...(settlement && { settlement }) };
   });
+}
+
+async function listAlerts(userId: string, profileId: string) {
+  const stored = await repo.listAlertFindings(userId, profileId);
+  const ids = [...new Set(stored.map(({ reportId }) => reportId))];
+  return settleAlerts(stored, await loadSequences(profileId, ids));
 }
 
 export async function loadAttentionInput(userId: string, profileId: string, withAlerts = true) {
@@ -125,8 +128,7 @@ export async function listAttention(userId: string, profileId: string, withAlert
 }
 
 /** Every suggestion marker already has an attention row with the matching report and value. */
-async function buildOverview(userId: string, profileId: string, locale: TextLocale) {
-  const { visits, alerts } = await loadAttentionInput(userId, profileId);
+function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], locale: TextLocale) {
   const attention = nameAttention(visits, alerts);
   const flagged = new Map(
     attention.flatMap((item) => (item.kind === "marker" ? [[item.markerKey, item] as const] : [])),
@@ -162,12 +164,13 @@ export async function getDashboardStatus(userId: string, profileId: string) {
  */
 export async function getDashboard(userId: string, profileId: string, locale: TextLocale = "en") {
   await getOwnedProfile(userId, profileId);
-  const [reports, done, processingCount, newestByMarker, overview] = await Promise.all([
+  const [reports, done, processingCount, newestByMarker, history, alerts] = await Promise.all([
     repo.listRecentReports(userId, profileId, recentLimit),
     repo.listLatestDoneReports(userId, profileId, latestLimit),
     repo.countReportsInProgress(userId, profileId),
     repo.listLatestAssessedByMarker(userId, profileId),
-    buildOverview(userId, profileId, locale),
+    repo.listMarkerHistory(userId, profileId),
+    repo.listAlertFindings(userId, profileId),
   ]);
   const recent = reports.map((report) => ({
     ...report,
@@ -179,6 +182,13 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     0,
   );
   const latest = done[leadIndex];
+  const candidates = latest ? [...new Set([done[0]!.id, latest.id])] : [];
+  const [rows, newSince, findings] = await Promise.all([
+    latest ? repo.listAssessedMarkers(latest.id) : [],
+    listReportMarkers(done.slice(0, Math.min(leadIndex, newSinceLimit))),
+    dashboardFindings(userId, profileId, alerts, candidates),
+  ]);
+  const overview = buildOverview(toVisits(history), findings.alerts, locale);
   if (!latest)
     return {
       latest: null,
@@ -200,11 +210,6 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
         sameScoreScale(report.coverage ?? 100, latest.coverage ?? 100),
     );
 
-  const [rows, newSince, newestFinding] = await Promise.all([
-    repo.listAssessedMarkers(latest.id),
-    listReportMarkers(done.slice(0, Math.min(leadIndex, newSinceLimit))),
-    findNewestFinding([...new Set([done[0]!.id, latest.id])]),
-  ]);
   const counts = { optimal: 0, watch: 0, risk: 0 };
   rows.forEach((row) => row.status && counts[row.status]++);
   const deltaSincePrevious =
@@ -229,25 +234,38 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     moveFirst,
     ...overview,
     retests: listRetests(newestByMarker),
-    newestFinding,
+    newestFinding: findings.newestFinding,
     recent,
     processingCount,
   };
 }
 
 /** Exclude settled findings so Home never suggests a question the report page has resolved. */
-async function findOpenFinding(reportId: string) {
-  const [stored, sequence] = await Promise.all([listFindings(reportId), loadSequence(reportId)]);
-  const open = sequence
-    ? settleStored(reportId, sequence, { findings: stored, doctorQuestions: [], narrative: null })
-        .findings
-    : stored;
-  return open[0] ? { reportId, title: open[0].title } : null;
-}
-
-async function findNewestFinding(reportIds: string[]) {
-  const findings = await Promise.all(reportIds.map(findOpenFinding));
-  return findings.find((finding) => finding !== null) ?? null;
+async function dashboardFindings(
+  userId: string,
+  profileId: string,
+  alerts: AlertRows,
+  candidates: string[],
+) {
+  const stored = await Promise.all(
+    candidates.map(async (reportId) => ({
+      reportId,
+      findings: await listFindings(reportId, userId),
+    })),
+  );
+  const ids = new Set(alerts.map(({ reportId }) => reportId));
+  for (const { reportId, findings } of stored) {
+    if (findings.length) ids.add(reportId);
+  }
+  const sequences = await loadSequences(profileId, [...ids]);
+  const settled = settleAlerts(alerts, sequences);
+  for (const { reportId, findings } of stored) {
+    const sequence = sequences.get(reportId);
+    const input = { findings, doctorQuestions: [], narrative: null };
+    const open = sequence ? settleStored(reportId, sequence, input).findings : findings;
+    if (open[0]) return { alerts: settled, newestFinding: { reportId, title: open[0].title } };
+  }
+  return { alerts: settled, newestFinding: null };
 }
 
 type FamilyRow = Awaited<ReturnType<typeof repo.listFamilyDoneReports>>[number];

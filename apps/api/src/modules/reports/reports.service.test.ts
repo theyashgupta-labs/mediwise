@@ -66,13 +66,6 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 vi.mock("../findings/findings.repo.js", () => ({
   listFindings: async () => [oldFinding],
   findVisits: async () => new Map(),
-  findVisit: async (id: string) =>
-    id === "translated"
-      ? undefined
-      : {
-          profileId: "profile",
-          visit: { date: "2025-01-01", labName: null, markers: [], studies: [] },
-        },
 }));
 
 vi.mock("../links/links.repo.js", () => ({
@@ -82,6 +75,11 @@ vi.mock("../links/links.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
+  findDetailById: async (_owner: string, id: string) => ({
+    report: await edge.findReportById(),
+    date: id === "translated" ? undefined : "2025-01-01",
+    insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
+  }),
   findReportById: edge.findReportById,
   listReportFiles: edge.listReportFiles,
   listStudies: async () => [],

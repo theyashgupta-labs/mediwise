@@ -8,19 +8,45 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  chargedQuestionsOf,
   type CreditUsage,
   findCreditUsage as readCreditUsage,
   findQuestionCounts as readQuestionCounts,
+  ledgerOf,
+  packCount,
+  readCount,
+  rowCount,
+  waitingReportsOf,
 } from "../../db/fragments.js";
-import { creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
+import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
 
 export { lockUserCredits, type Tx };
 
-export async function findBalance(userId: string) {
+export async function findCreditSummary(userId: string) {
+  const charged = db
+    .select({ total: rowCount })
+    .from(assistantQuestions)
+    .where(chargedQuestionsOf(userId));
+  const waiting = db
+    .select({ total: rowCount })
+    .from(reports)
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(waitingReportsOf(userId));
   const [row] = await db
-    .select({ balance })
+    .select({
+      balance,
+      reads: readCount,
+      packs: packCount,
+      charged: sql<number>`(${charged})`,
+      waiting: sql<number>`(${waiting})`,
+    })
     .from(creditsLedger)
-    .where(eq(creditsLedger.userId, userId));
+    .where(ledgerOf(userId));
+  return row!;
+}
+
+export async function findBalance(userId: string) {
+  const [row] = await db.select({ balance }).from(creditsLedger).where(ledgerOf(userId));
   return row?.balance ?? 0;
 }
 

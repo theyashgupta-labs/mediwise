@@ -33,7 +33,7 @@ import { log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { listFindings } from "../findings/index.js";
-import { listReportLinks, loadSequence, settleStored } from "../links/index.js";
+import { loadReportLinks, settleStored } from "../links/index.js";
 import { reportUsage, stepUsage } from "../extraction/index.js";
 import { writeHindi } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -146,19 +146,38 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
 
 /** Stored scores and statuses survive catalog changes, but settlement must reflect current links. */
 export async function getReportDetail(userId: string, id: string, locale: TextLocale = "en") {
-  const report = await getReport(userId, id, locale);
+  const row = await repo.findDetailById(userId, id);
+  if (!row) throw new AppError(404, "We could not find this report");
+  const report = {
+    ...row.report,
+    error: row.report.error && problemText(row.report.error, locale),
+  };
   const done = report.status === "done";
-  const [storedFiles, storedStudies, storedFindings, sequence, links, rows, followUps, insights] =
+  const insights = done ? row.insights() : undefined;
+  const [storedFiles, storedStudies, storedFindings, related, rows, followUps, costCents] =
     await Promise.all([
-      repo.listReportFiles(id),
-      done ? repo.listStudies(id) : [],
-      done ? listFindings(id) : [],
-      done ? loadSequence(id) : undefined,
-      done ? listReportLinks(id) : [],
+      repo.listReportFiles(id, userId),
+      done ? repo.listStudies(id, userId) : [],
+      done ? listFindings(id, userId) : [],
+      done && row.date ? loadReportLinks(userId, report.profileId, id, row.date) : undefined,
       done ? repo.listReportMarkers(id) : [],
       done ? repo.listFollowUps(id) : [],
-      done ? repo.findReportInsights(id) : undefined,
+      env.ADMIN_USER_ID && userId === env.ADMIN_USER_ID ? reportCostCents(id) : undefined,
     ]);
+  const sequence = related && {
+    current: {
+      date: row.date,
+      labName: report.labName,
+      markers: rows.flatMap((marker) =>
+        marker.markerKey ? [{ ...marker, markerKey: marker.markerKey }] : [],
+      ),
+      studies: storedStudies
+        .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
+        .map((study) => ({ ...study, impression: study.impressionText })),
+    },
+    later: related.later,
+    typicalGap: related.typicalGap,
+  };
   const files = describeFiles(storedFiles, storedStudies);
   const read = buildReportDetail(report, rows, followUps, insights, locale);
   const settled = sequence
@@ -184,7 +203,7 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
       ]),
     ],
     files,
-    links,
+    links: related?.links ?? [],
     ...(locale === "en"
       ? {}
       : {
@@ -193,8 +212,7 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
             : null,
         }),
   };
-  if (!env.ADMIN_USER_ID || userId !== env.ADMIN_USER_ID) return detail;
-  return { ...detail, costCents: await reportCostCents(id) };
+  return costCents === undefined ? detail : { ...detail, costCents };
 }
 
 type ClaudeText = Pick<

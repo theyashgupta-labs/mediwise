@@ -164,7 +164,36 @@ export const expiredDraft = sql<boolean>`(
   ${reports.status} = 'draft' and ${reports.createdAt} < statement_timestamp() - interval '1 hour'
 )`;
 
-/** Only reports without a held debit reserve credit. Draft age uses the statement clock after the lock wait. */
+export const ledgerOf = (userId: string) => eq(creditsLedger.userId, userId);
+
+export const rowCount = sql<number>`count(*)::int`;
+
+export const readCount = sql<number>`(
+  count(*) filter (where ${creditsLedger.reason} = 'upload')
+  - count(*) filter (where ${creditsLedger.reason} = 'refund' and ${creditsLedger.reportId} is not null)
+)::int`;
+
+export const packCount = sql<number>`(
+  count(*) filter (where ${creditsLedger.reason} = 'questions')
+)::int`;
+
+export const chargedQuestionsOf = (userId: string) =>
+  and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.charged, true));
+
+/** A held debit already reduces the balance, so the report must not reserve another credit. */
+export function waitingReportsOf(userId: string) {
+  return and(
+    eq(profiles.ownerUserId, userId),
+    inArray(reports.status, ["draft", "queued", "paused"]),
+    not(expiredDraft),
+    sql`not exists (
+      select 1 from ${creditsLedger}
+      where ${creditsLedger}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")}
+      having sum(${creditsLedger}.${sql.identifier("delta")}) < 0
+    )`,
+  );
+}
+
 export async function findCreditUsage(userId: string, tx: Pick<Tx, "select">) {
   const recentUpload = sql`${creditsLedger.reason} = 'upload' and ${creditsLedger.createdAt} > now() - interval '1 day'`;
   const [ledger] = await tx
@@ -173,10 +202,10 @@ export async function findCreditUsage(userId: string, tx: Pick<Tx, "select">) {
       uploadedToday: sql<number>`(count(distinct ${creditsLedger.reportId}) filter (where ${recentUpload}))::int`,
     })
     .from(creditsLedger)
-    .where(eq(creditsLedger.userId, userId));
+    .where(ledgerOf(userId));
   const [waiting] = await tx
     .select({
-      count: sql<number>`count(*)::int`,
+      count: rowCount,
       uploadedToday: sql<number>`(count(*) filter (where exists (
         select 1 from ${creditsLedger}
         where ${creditsLedger}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")}
@@ -186,18 +215,7 @@ export async function findCreditUsage(userId: string, tx: Pick<Tx, "select">) {
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(
-      and(
-        eq(profiles.ownerUserId, userId),
-        inArray(reports.status, ["draft", "queued", "paused"]),
-        not(expiredDraft),
-        sql`not exists (
-          select 1 from ${creditsLedger}
-          where ${creditsLedger}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")}
-          having sum(${creditsLedger}.${sql.identifier("delta")}) < 0
-        )`,
-      ),
-    );
+    .where(waitingReportsOf(userId));
   return {
     balance: ledger?.balance ?? 0,
     readsToday: (ledger?.uploadedToday ?? 0) - (waiting?.uploadedToday ?? 0),
@@ -208,16 +226,13 @@ export async function findCreditUsage(userId: string, tx: Pick<Tx, "select">) {
 /** Ledger reads preserve free questions after report deletion, and payment refunds lack report IDs so cannot revoke them. */
 export async function findQuestionCounts(userId: string, executor: Pick<Tx, "select">) {
   const [ledger] = await executor
-    .select({
-      reads: sql<number>`(count(*) filter (where ${creditsLedger.reason} = 'upload') - count(*) filter (where ${creditsLedger.reason} = 'refund' and ${creditsLedger.reportId} is not null))::int`,
-      packs: sql<number>`(count(*) filter (where ${creditsLedger.reason} = 'questions'))::int`,
-    })
+    .select({ reads: readCount, packs: packCount })
     .from(creditsLedger)
-    .where(eq(creditsLedger.userId, userId));
+    .where(ledgerOf(userId));
   const [questions] = await executor
-    .select({ charged: sql<number>`count(*)::int` })
+    .select({ charged: rowCount })
     .from(assistantQuestions)
-    .where(and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.charged, true)));
+    .where(chargedQuestionsOf(userId));
   return {
     reads: ledger?.reads ?? 0,
     packs: ledger?.packs ?? 0,

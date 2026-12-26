@@ -10,6 +10,7 @@ import {
   assertCanAddReport,
   chargeReport,
   getCreditBalance,
+  getCreditSummary,
   getQuestionsLeft,
   getQuestionState,
   refundReport,
@@ -62,6 +63,65 @@ async function ledgerOf(userId: string) {
     .where(eq(creditsLedger.userId, userId))
     .orderBy(asc(creditsLedger.delta));
 }
+
+test("credit summaries match separate reads across billing events", async () => {
+  const userId = randomUUID();
+  onTestFinished(async () => {
+    await db.delete(assistantQuestions).where(eq(assistantQuestions.userId, userId));
+    await db.delete(creditsLedger).where(eq(creditsLedger.userId, userId));
+    await db.delete(profiles).where(eq(profiles.ownerUserId, userId));
+  });
+  const compare = async () => {
+    const credits = await getCreditBalance(userId);
+    const state = await getQuestionState(userId);
+    expect(await getCreditSummary(userId, true)).toEqual({ credits, ...state });
+    expect(await getCreditSummary(userId, false)).toEqual({
+      credits,
+      questionsLeft: state.questionsLeft,
+      nextStep: null,
+    });
+  };
+  await compare();
+  await db.insert(assistantQuestions).values({ userId, charged: false });
+  await db.insert(creditsLedger).values({
+    userId,
+    reason: "grant",
+    delta: 1,
+    createdAt: new Date("2020-01-01T00:00:00Z"),
+  });
+  await compare();
+  const draft = await newReport(userId, "draft");
+  await compare();
+  await db
+    .update(reports)
+    .set({ createdAt: sql`now() - interval '2 hours'` })
+    .where(eq(reports.id, draft));
+  await compare();
+  const reportId = await newReport(userId);
+  await chargeReport(reportId);
+  await compare();
+  await db
+    .update(creditsLedger)
+    .set({ createdAt: new Date("2025-01-31T23:59:59Z") })
+    .where(eq(creditsLedger.reportId, reportId));
+  await chargedQuestions(userId, 4);
+  await db
+    .update(assistantQuestions)
+    .set({ createdAt: new Date("2025-02-01T00:00:00Z") })
+    .where(eq(assistantQuestions.userId, userId));
+  await compare();
+  await chargedQuestions(userId, 1);
+  await compare();
+  await insertGrant(userId, 1, "spare credit");
+  await db.update(reports).set({ status: "paused" }).where(eq(reports.id, reportId));
+  await compare();
+  await refundReport(reportId);
+  await compare();
+  await takeQuestionPack(userId);
+  await compare();
+  await db.insert(creditsLedger).values({ userId, reason: "refund", delta: -1 });
+  await compare();
+});
 
 test("a grant and a spend update the balance and the ledger rows", async () => {
   const userId = randomUUID();

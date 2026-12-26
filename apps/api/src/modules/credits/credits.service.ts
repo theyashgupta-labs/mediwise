@@ -17,7 +17,7 @@ export async function getCreditBalance(userId: string) {
 }
 
 /** Reserve credit while a report waits for its job to debit. */
-function hasFreeCredit(usage: CreditUsage) {
+function hasFreeCredit(usage: Pick<CreditUsage, "balance" | "waiting">) {
   return usage.balance - usage.waiting >= 1;
 }
 
@@ -83,6 +83,13 @@ export function questionsLeftOf(counts: QuestionCounts) {
     0,
     counts.reads * questionsPerRead + counts.packs * questionsPerPack - counts.charged,
   );
+}
+
+export async function getCreditSummary(userId: string, enabled: boolean) {
+  const summary = await repo.findCreditSummary(userId);
+  const questionsLeft = questionsLeftOf(summary);
+  const nextStep = enabled && questionsLeft < 1 ? nextStepOf(hasFreeCredit(summary)) : null;
+  return { credits: summary.balance, questionsLeft, nextStep };
 }
 
 export async function getQuestionsLeft(userId: string) {

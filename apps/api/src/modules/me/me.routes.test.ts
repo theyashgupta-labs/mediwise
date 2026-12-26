@@ -134,16 +134,17 @@ vi.mock("../consents/consents.repo.js", () => ({
   },
 }));
 vi.mock("../credits/credits.repo.js", () => ({
-  findBalance: async () => store.state.credits,
-  findQuestionCounts: async () => ({
+  findCreditSummary: async () => ({
+    balance: store.state.credits,
+    waiting: store.state.credits - store.state.freeCredits,
     reads: 1,
     packs: store.state.packs,
     charged: store.state.charged,
   }),
-  findCreditUsage: async () => ({
-    balance: store.state.credits,
-    readsToday: 0,
-    waiting: store.state.credits - store.state.freeCredits,
+  findQuestionCounts: async () => ({
+    reads: 1,
+    packs: store.state.packs,
+    charged: store.state.charged,
   }),
   debitQuestionPack: async (
     _userId: string,

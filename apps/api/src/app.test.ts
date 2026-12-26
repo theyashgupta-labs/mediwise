@@ -12,8 +12,7 @@ vi.mock("./modules/me/me.repo.js", () => ({
 }));
 vi.mock("./modules/shares/shares.repo.js", () => ({ findOpenShare: async () => undefined }));
 vi.mock("./modules/credits/credits.repo.js", () => ({
-  findBalance: async () => 0,
-  findQuestionCounts: async () => ({ reads: 0, packs: 0, charged: 0 }),
+  findCreditSummary: async () => ({ balance: 0, waiting: 0, reads: 0, packs: 0, charged: 0 }),
 }));
 
 test("the health module is mounted at /health", async () => {
