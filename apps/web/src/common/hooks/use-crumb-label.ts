@@ -10,12 +10,17 @@ function publish() {
   notify();
 }
 
+export function clearCrumbLabels() {
+  labels.clear();
+  publish();
+}
+
 /**
  * Names a page in the app header breadcrumb, such as a report by its lab name.
  *
  * @remarks
  * Pages own their data, so a page sets the label of its path and the shell reads it.
- * The label stays after the page unmounts, so the parent crumb on a child page keeps it.
+ * Parent labels survive page unmounts until sign-out.
  */
 export function useCrumbLabel(path: string, label: string | null | undefined) {
   useEffect(() => {
