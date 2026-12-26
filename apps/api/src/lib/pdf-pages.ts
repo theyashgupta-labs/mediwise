@@ -68,6 +68,7 @@ function samePage(first: Buffer, second: Buffer) {
 
 async function samePages(dir: string, output: string, rendered: string, count: number) {
   await runPdfTool("pdftoppm", ["-r", "36", output, join(dir, "first")]);
+  await runPdfTool("pdftoppm", ["-hide-annotations", "-r", "36", output, join(dir, "hidden")]);
   await runPdfTool("pdftoppm", ["-r", "36", rendered, join(dir, "second")]);
   const files = await readdir(dir);
   const first = files.filter((name) => /^first-\d+\.ppm$/.test(name));
@@ -75,6 +76,7 @@ async function samePages(dir: string, output: string, rendered: string, count: n
   if (first.length !== count || second.length !== count) return false;
   for (const name of first) {
     const a = await readFile(join(dir, name));
+    if (!a.equals(await readFile(join(dir, name.replace("first-", "hidden-"))))) return false;
     const b = await readFile(join(dir, name.replace("first-", "second-")));
     if (!samePage(a, b)) return false;
   }

@@ -28,7 +28,7 @@ beforeEach(() => {
 
 const lines = Array.from({ length: 5 }, (_, i) => `Page ${i + 1} ${"1234567890".repeat(10)}`);
 
-function makePdf(sharedImage: boolean, stamp = false, lineCount = 1) {
+function makePdf(sharedImage: boolean, appearance = "", lineCount = 1) {
   const objects = [
     "<</Type/Catalog/Pages 2 0 R>>",
     `<</Type/Pages/Kids[${lines.map((_, i) => `${3 + i * 2} 0 R`).join(" ")}]/Count ${lines.length}>>`,
@@ -37,7 +37,7 @@ function makePdf(sharedImage: boolean, stamp = false, lineCount = 1) {
   const image = sharedImage ? `/XObject<</Im ${imageId} 0 R>>` : "";
   const stampId = sharedImage ? imageId + 1 : imageId;
   for (const line of lines) {
-    const annotation = stamp && line === lines[2] ? `/Annots[${stampId} 0 R]` : "";
+    const annotation = appearance && line === lines[2] ? `/Annots[${stampId} 0 R]` : "";
     const draw = sharedImage ? "q 256 0 0 256 30 30 cm /Im Do Q" : "";
     const text =
       lineCount === 1
@@ -55,8 +55,7 @@ function makePdf(sharedImage: boolean, stamp = false, lineCount = 1) {
       `<</Type/XObject/Subtype/Image/Width 256/Height 256/ColorSpace/DeviceRGB/BitsPerComponent 8/Length ${pixels.length}>>\nstream\n${pixels.toString("latin1")}\nendstream`,
     );
   }
-  if (stamp) {
-    const appearance = "1 0 0 rg 0 0 200 100 re f";
+  if (appearance) {
     objects.push(
       `<</Type/Annot/Subtype/Stamp/Rect[100 400 300 500]/AP<</N ${stampId + 1} 0 R>>>>`,
       `<</Type/XObject/Subtype/Form/BBox[0 0 200 100]/Resources<<>>/Length ${appearance.length}>>\nstream\n${appearance}\nendstream`,
@@ -91,7 +90,7 @@ test("dropping the first page keeps a shared image without increasing the PDF si
 
 test("dropping the first page of a text-heavy PDF keeps the shared image compact", async () => {
   await usePoppler();
-  const input = makePdf(true, false, 40);
+  const input = makePdf(true, "", 40);
   const output = await keepPdfPages(input, [1, 2, 3, 4]);
   expect(output.length).toBeLessThanOrEqual(input.length);
 });
@@ -107,9 +106,17 @@ test("two ranges take less space than separate pages and omit the middle page", 
   );
 });
 
-test("trimming preserves a visible stamp without the Print flag", async () => {
+test.each([
+  ["thin signature", "0.6 G 0.5 w 10 25 m 55 95 45 10 90 40 c 130 65 105 20 190 45 c S"],
+  [
+    "thin circle",
+    "0.6 G 0.75 w 140 50 m 140 72 122 90 100 90 c 78 90 60 72 60 50 c 60 28 78 10 100 10 c 122 10 140 28 140 50 c S",
+  ],
+  ["pale highlight", "1 1 0.93 rg 10 40 180 20 re f"],
+  ["solid stamp", "1 0 0 rg 0 0 200 100 re f"],
+])("a visible %s without the Print flag survives the trim", async (_, appearance) => {
   await usePoppler();
-  const input = makePdf(true, true);
+  const input = makePdf(true, appearance);
   const output = await keepPdfPages(input, [1, 2, 3, 4]);
   const dir = await mkdtemp(join(tmpdir(), "mediwise-stamp-"));
   try {
@@ -145,6 +152,7 @@ test("repeated indexes keep each copy of the page", async () => {
 test.each([
   ["conversion failure", null, "first result"],
   ["conversion warning", "A\fB\f", "first result"],
+  ["a visible annotation", "A\fB\f", "first result"],
   ["one block just over 24", "A\fB\f", "first result"],
   ["one block just under 24", "A\fB\f", "small"],
   ["scattered pixel noise", "A\fB\f", "small"],
@@ -172,6 +180,7 @@ test.each([
       await writeFile(`${out}-1.ppm`, Buffer.concat([Buffer.from("P6\n50 20\n255\n"), pixels]));
       if (first || problem !== "missing page") {
         const size = !first && problem === "changed dimensions" ? "20 50" : "50 20";
+        if (problem === "a visible annotation" && args.includes("-hide-annotations")) pixels[0] = 1;
         if (!first && problem?.startsWith("one block")) {
           for (let y = 16; y < 20; y++) {
             for (let x = 48; x < 50; x++) pixels[(y * 50 + x) * 3 + 2] = 24;
