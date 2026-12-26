@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, not, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, not, type SQL, sql } from "drizzle-orm";
 import { lockActiveAccount, type Tx } from "./deleted-accounts.js";
 import {
   assistantQuestions,
@@ -84,6 +84,10 @@ export function untrimmedOriginal(executor: Pick<Tx, "select">, due?: SQL) {
       executor.select({ path: storageDeletions.storagePath }).from(storageDeletions).where(due),
     ),
   );
+}
+
+export function expiredOriginal(executor: Pick<Tx, "select">) {
+  return untrimmedOriginal(executor, lte(storageDeletions.verifyAfter, storageDeadline));
 }
 
 export async function prepareReportStatus(

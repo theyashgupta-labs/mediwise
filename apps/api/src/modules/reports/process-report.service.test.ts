@@ -753,6 +753,54 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
 });
 
+test.each(["swap", "classification", "identity", "duplicate"])(
+  "a file dropped during %s prevents completion even with another readable file",
+  async (step) => {
+    if (step === "swap") await pdfWithIdentityPage();
+    else {
+      await photos([1]);
+      files.missing = true;
+      stubClassification(() => (step === "identity" ? "identity_document" : "raw_image"));
+      if (step === "duplicate") {
+        files.known = true;
+        files.rows[0]!.sha256 = "hash";
+      }
+    }
+    files.rows.push({
+      id: "film",
+      storagePath: "film.jpg",
+      mime: "image/jpeg",
+      pageClasses: ["raw_image"],
+    });
+    const film = await sharp({
+      create: { width: 20, height: 20, channels: 3, background: "white" },
+    })
+      .jpeg()
+      .toBuffer();
+    files.raw.set("film.jpg", film);
+    await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+      status: 422,
+      message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    });
+    expect(files.saveResult).not.toHaveBeenCalled();
+  },
+);
+
+test("a vanished claim takes priority over a failed file update", async () => {
+  await photos([1]);
+  files.missing = true;
+  stubClassification(() => "raw_image");
+  const read = jobClaim.run(
+    async () => {
+      if (files.saved.length) throw new ClaimLostError("missing");
+      return true;
+    },
+    () => processReport("r", reportUsage()),
+  );
+  await expect(read).resolves.toBe(false);
+  expect(files.saveResult).not.toHaveBeenCalled();
+});
+
 test("a failed marker write stops the attempt before upload", async () => {
   await distinctPdfs(1);
   stubPdfClassification();

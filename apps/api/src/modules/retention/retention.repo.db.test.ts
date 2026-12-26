@@ -22,6 +22,7 @@ import {
   deleteEmptyFailures,
   deleteOldDrafts,
   dropExpiredOriginals,
+  listExpiredReports,
 } from "./retention.repo.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -149,7 +150,7 @@ test("the sweep deletes cleared questions after 90 days but keeps a charged one 
   ).toEqual([]);
 });
 
-test("the sweep drops only expired untrimmed originals on a paused report", async () => {
+test("the sweep rechecks report status and drops only expired untrimmed originals", async () => {
   const ownerUserId = randomUUID();
   const [profile] = await db
     .insert(profiles)
@@ -176,7 +177,19 @@ test("the sweep drops only expired untrimmed originals on a paused report", asyn
     { storagePath: young, verifyAfter: sql`now() + interval '131 minutes'` },
     { storagePath: classified, verifyAfter: expired },
   ]);
-  await dropExpiredOriginals();
+  expect(await listExpiredReports()).toContainEqual({
+    id: reportId,
+    owner: ownerUserId,
+    status: "paused",
+  });
+  await dropExpiredOriginals(ownerUserId, reportId);
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
+  expect((await listExpiredReports()).map((row) => row.id)).not.toContain(reportId);
+  await dropExpiredOriginals(ownerUserId, reportId);
+  const [original] = await db.select().from(reportFiles).where(eq(reportFiles.storagePath, old));
+  expect(original?.skipReason).toBeNull();
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, reportId));
+  await dropExpiredOriginals(ownerUserId, reportId);
   const files = await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId));
   expect(files).toHaveLength(4);
   expect(files.filter((row) => row.skipReason)).toMatchObject([

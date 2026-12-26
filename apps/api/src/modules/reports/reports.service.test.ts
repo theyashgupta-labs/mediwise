@@ -205,6 +205,20 @@ test.each(["user", "operator"] as const)("a deleted original blocks a %s retry",
   expect(storage.readFileHeader).not.toHaveBeenCalled();
 });
 
+test("a deleted original does not count as a removed identity page", async () => {
+  edge.findReportById.mockResolvedValueOnce({ status: "failed" });
+  const file = {
+    storagePath: "owner/id/0.pdf",
+    mime: "application/pdf",
+    size: 1,
+    skipReason: "identity",
+    pageClasses: null,
+  };
+  edge.listReportFiles.mockResolvedValueOnce([file]);
+  const detail = await getReportDetail("owner", "id");
+  expect(detail.files.identityRemoved).toBe(false);
+});
+
 test("an identity-only file with saved classes still permits a retry", async () => {
   edge.findReportById
     .mockResolvedValueOnce({ status: "failed" })

@@ -28,6 +28,7 @@ import {
   balance,
   closeReportJobs,
   expiredDraft,
+  expiredOriginal,
   findCreditUsage,
   markerLabName,
   openReport,
@@ -495,7 +496,7 @@ export async function updateReportStatus(
   checkJobs?: (state: Awaited<ReturnType<typeof readJobState>>) => void,
   claim?: JobClaim,
   jobId?: string,
-  trimFailure?: string,
+  trimFailure?: { message: string; requireExpired: boolean },
 ) {
   const [owner] = await db
     .select({ userId: profiles.ownerUserId })
@@ -519,25 +520,32 @@ export async function updateReportStatus(
     const current = await lockJobClaim(tx, claim);
     if (!current) return "skipped" as const;
     checkJobs?.(await readJobState(tx, id));
-    await refundHeldCredits(tx, owner.userId, refundIds);
-    if (!trimFailure) {
-      await change.write(tx);
-      return "updated" as const;
-    }
+    const requireExpired = trimFailure?.requireExpired;
     const reportFile = eq(reportFiles.reportId, id);
     const original = untrimmedOriginal(tx);
     const dropped = and(eq(reportFiles.skipReason, "identity"), isNull(reportFiles.pageClasses));
-    const affected = await tx
-      .select({ id: reportFiles.id })
-      .from(reportFiles)
-      .where(and(reportFile, or(original, dropped)))
-      .for("update");
+    const match = !requireExpired ? or(original, dropped) : expiredOriginal(tx);
+    const affected = !trimFailure
+      ? []
+      : await tx
+          .select({ id: reportFiles.id })
+          .from(reportFiles)
+          .where(and(reportFile, match))
+          .for("update");
     if (!affected.length) {
-      await change.write(tx);
-      return "updated" as const;
+      if (!requireExpired) {
+        await refundHeldCredits(tx, owner.userId, refundIds);
+        await change.write(tx);
+        return "updated" as const;
+      }
+      return "skipped" as const;
     }
-    const written = await change.write(tx, trimFailure);
-    if (!written) return "skipped" as const;
+    const written = await change.write(tx, trimFailure?.message);
+    if (!written) {
+      if (!requireExpired) await refundHeldCredits(tx, owner.userId, refundIds);
+      return "skipped" as const;
+    }
+    await refundHeldCredits(tx, owner.userId, refundIds);
     await tx.update(reportFiles).set({ skipReason: "identity" }).where(and(reportFile, original));
     return "dropped" as const;
   });

@@ -326,10 +326,7 @@ function describeFiles(
     duplicates: files.flatMap(({ name, skipReason }) =>
       name && skipReason === "duplicate" ? [name] : [],
     ),
-    identityRemoved: files.some(
-      ({ pageClasses, skipReason }) =>
-        skipReason === "identity" || pageClasses?.includes("identity_document"),
-    ),
+    identityRemoved: files.some(({ pageClasses }) => pageClasses?.includes("identity_document")),
   };
 }
 

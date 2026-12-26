@@ -931,13 +931,16 @@ test("a file already in another report of the profile fails with the duplicate m
   expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
-test("a mixed PDF rewrite whose row vanished is queued, removed and skipped", async () => {
+test("a vanished original fails the read and the worker removes the replacement PDF", async () => {
   edge.files.length = 0;
   const { storagePath } = addFile(0, textPdf([labPage, idPage]));
   edge.deleteDuringUpload = true;
   edge.create.mockResolvedValueOnce(classified("lab_panel", "identity_document"));
 
-  await expect(read()).rejects.toMatchObject({ status: 422 });
+  await expect(read()).rejects.toMatchObject({
+    status: 422,
+    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+  });
 
   const [path] = edge.uploads[0]!;
   expect(path).not.toBe(storagePath);

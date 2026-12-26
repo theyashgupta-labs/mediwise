@@ -73,7 +73,7 @@ test("skipping and cascading a profile refresh the deadline and a live copy prot
     db.select().from(storageDeletions).where(inArray(storageDeletions.storagePath, paths));
   await db
     .update(reportFiles)
-    .set({ skipReason: "identity" })
+    .set({ skipReason: "identity", pageClasses: ["identity_document"] })
     .where(eq(reportFiles.id, files[0]!.id));
   expect(await queued()).toHaveLength(1);
   expect(await listRemovablePaths(ownerUserId)).not.toContain(paths[0]);

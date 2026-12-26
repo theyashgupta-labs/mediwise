@@ -6,16 +6,17 @@ import {
   inArray,
   isNotNull,
   lt,
-  lte,
+  ne,
   not,
   notExists,
+  notInArray,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
-import { storageDeadline, untrimmedOriginal } from "../../db/fragments.js";
+import { expiredOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
@@ -24,32 +25,39 @@ import {
   reportFiles,
   reports,
   reportMarkers,
-  storageDeletions,
   studies,
 } from "../../db/schema.js";
 
-export async function dropExpiredOriginals() {
-  const expired = untrimmedOriginal(db, lte(storageDeletions.verifyAfter, storageDeadline));
-  const owners = await db
-    .selectDistinct({ owner: profiles.ownerUserId })
+export async function listExpiredReports() {
+  return db
+    .selectDistinct({ id: reports.id, owner: profiles.ownerUserId, status: reports.status })
     .from(reportFiles)
     .innerJoin(reports, eq(reports.id, reportFiles.reportId))
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(expired);
-  for (const { owner } of owners) {
-    await db.transaction(async (tx) => {
-      await lockUserCredits(tx, owner);
-      const owned = tx
-        .select({ id: reports.id })
-        .from(reports)
-        .innerJoin(profiles, eq(profiles.id, reports.profileId))
-        .where(eq(profiles.ownerUserId, owner));
-      await tx
-        .update(reportFiles)
-        .set({ skipReason: "identity" })
-        .where(and(inArray(reportFiles.reportId, owned), expired));
-    });
-  }
+    .where(and(ne(reports.status, "done"), expiredOriginal(db)));
+}
+
+export async function dropExpiredOriginals(owner: string, id: string) {
+  await db.transaction(async (tx) => {
+    await lockUserCredits(tx, owner);
+    const [report] = await tx
+      .select({ id: reports.id })
+      .from(reports)
+      .innerJoin(profiles, eq(profiles.id, reports.profileId))
+      .where(
+        and(
+          eq(profiles.ownerUserId, owner),
+          eq(reports.id, id),
+          notInArray(reports.status, ["done", "paused"]),
+        ),
+      )
+      .for("no key update", { of: reports });
+    if (!report) return;
+    await tx
+      .update(reportFiles)
+      .set({ skipReason: "identity" })
+      .where(and(eq(reportFiles.reportId, id), expiredOriginal(tx)));
+  });
 }
 
 /** Keep current-month jobs because their tokens still count toward the spend cap. */

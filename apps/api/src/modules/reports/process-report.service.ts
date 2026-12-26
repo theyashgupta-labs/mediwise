@@ -134,6 +134,12 @@ const studyClasses = new Set<PageClass>([
   "pathology_report",
 ]);
 
+async function requireFileWrite(write: Promise<boolean>) {
+  if (await write) return;
+  await assertJobClaim("write");
+  throw new AppError(422, trimFailureMessage);
+}
+
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -179,7 +185,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         if (!file.pageClasses) {
           if (known.has(sha256)) {
             await assertJobClaim("write");
-            await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });
+            await requireFileWrite(
+              repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
+            );
             await drainStorageDeletions();
             duplicates++;
             continue;
@@ -250,7 +258,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           );
           if (kept.length === 0) {
             await assertJobClaim("write");
-            await repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" });
+            await requireFileWrite(
+              repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
+            );
             await drainStorageDeletions();
             continue;
           }
@@ -275,22 +285,20 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           await assertJobClaim("write");
           if (pendingPath) {
             const storagePath = pendingPath;
-            const updated = await repo.swapReportFile(
-              report.ownerUserId,
-              file.id,
-              file.storagePath,
-              { storagePath, sha256, pageClasses },
-              queueStorageDeletion,
+            await requireFileWrite(
+              repo.swapReportFile(
+                report.ownerUserId,
+                file.id,
+                file.storagePath,
+                { storagePath, sha256, pageClasses },
+                queueStorageDeletion,
+              ),
             );
-            if (!updated) {
-              await assertJobClaim("write");
-              continue;
-            }
             pendingPath = undefined;
             file.storagePath = storagePath;
             await drainStorageDeletions();
-          } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
-            continue;
+          } else {
+            await requireFileWrite(repo.updateReportFile(file.id, { sha256, pageClasses }));
           }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);
@@ -1042,6 +1050,7 @@ export async function failReport(
   reportId: string,
   error: unknown,
   claim?: { id: string; attempts: number },
+  source: "worker" | "retention" = "worker",
 ) {
   if (claim) discardReportSave(claim.id, reportId);
   const message =
@@ -1052,12 +1061,12 @@ export async function failReport(
     reportId,
     "failed",
     message,
-    isDone,
+    source === "retention" ? (status) => status !== "paused" : isDone,
     [reportId],
     undefined,
     claim,
     undefined,
-    trimFailureMessage,
+    { message: trimFailureMessage, requireExpired: source === "retention" },
   );
   if (result === "dropped") await drainStorageDeletions();
   if (result === "missing") await refundReport(reportId, claim);
