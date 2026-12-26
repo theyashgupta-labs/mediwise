@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { deflateSync, inflateSync } from "node:zlib";
+import { maxFileBytes } from "@mediwise/shared";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { pdfTrimFailureMessage } from "../common/problem-copy.js";
@@ -189,6 +190,65 @@ test("a trim drops the shared JBIG2 symbol dictionary", async () => {
 test("a missing JBIG2 symbol dictionary rejects the trim", async () => {
   await usePoppler();
   await expect(keepPdfPages(jbig2Pdf(false).input, [0])).rejects.toMatchObject({ status: 422 });
+});
+
+test.each([
+  { source: "a header-only JPEG", filter: "DCTDecode", damaged: true },
+  { source: "a JPEG cut after SOS", filter: "DCTDecode", damaged: true, sos: true },
+  { source: "an empty Flate image", filter: "FlateDecode", damaged: true },
+  { source: "a blank page", filter: "", damaged: false },
+  { source: "an intact black Flate image", filter: "FlateDecode", damaged: false, black: true },
+  { source: "a white Flate image", filter: "FlateDecode", damaged: false },
+  { source: "a white JPEG", filter: "DCTDecode", damaged: false },
+  { source: "a white 1-bit image", filter: "FlateDecode", damaged: false, mono: true },
+  { source: "a white scan with invisible text", filter: "FlateDecode", damaged: false, ocr: true },
+])("the raster trim handles $source on a kept page", async (sample) => {
+  await usePoppler();
+  const { filter, damaged, mono, ocr } = sample;
+  const page = "/Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]";
+  const font = ocr ? "/Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>" : "";
+  const text = ocr ? " BT /F1 10 Tf 3 Tr 10 50 Td (Sample) Tj ET" : "";
+  const color = mono ? "/DeviceGray/BitsPerComponent 1" : "/DeviceRGB/BitsPerComponent 8";
+  let pixels: Buffer = Buffer.alloc(0);
+  if (filter === "DCTDecode") {
+    const background = damaged ? "red" : "white";
+    const jpeg = await sharp({ create: { width: 16, height: 16, channels: 3, background } })
+      .jpeg()
+      .toBuffer();
+    const sos = jpeg.indexOf(Buffer.from([0xff, 0xda]));
+    pixels = damaged ? jpeg.subarray(0, sample.sos ? sos + 2 : 20) : jpeg;
+  } else if (!damaged) {
+    pixels = deflateSync(Buffer.alloc(mono ? 32 : 16 * 16 * 3, sample.black ? 0 : 255));
+  }
+  const input = assemblePdf([
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>",
+    `<<${page}/Annots[6 0 R]>>`,
+    filter ? `<<${page}/Resources<<${font}/XObject<</Im 9 0 R>>>>/Contents 8 0 R>>` : `<<${page}>>`,
+    `<<${page}>>`,
+    "<</Type/Annot/Subtype/Stamp/Rect[0 0 100 100]/AP<</N 7 0 R>>>>",
+    stream("0 0 100 100 re f", "/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<<>>"),
+    stream(`q 100 0 0 100 0 0 cm /Im Do Q${text}`),
+    stream(
+      pixels.toString("latin1"),
+      `/Type/XObject/Subtype/Image/Width 16/Height 16/ColorSpace${color}/Filter/${filter || "FlateDecode"}`,
+    ),
+  ]);
+  const result = keepPdfPages(input, [0, 1]);
+  if (damaged) {
+    await expect(result).rejects.toMatchObject({ status: 422, message: pdfTrimFailureMessage });
+  } else {
+    expect(await pdfPageTexts(await result)).toEqual([null, null]);
+  }
+  if (ocr) {
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^PDF trim optimization failed reason=(text_differs|visible_annotation)$/,
+      ),
+    );
+  } else {
+    expect(log.warn).toHaveBeenCalledWith("PDF trim optimization failed reason=visible_annotation");
+  }
 });
 
 test("a cropped page keeps only its half of a shared image", async () => {
@@ -391,6 +451,63 @@ test.each([
   expect(run).toHaveBeenCalledWith("pdftocairo", expect.any(Array), limit);
 });
 
+test("a blank render rejects the trim when the second extracted image is damaged", async () => {
+  const jpeg = await sharp({ create: { width: 2, height: 1, channels: 3, background: "white" } })
+    .jpeg()
+    .toBuffer();
+  run.mockRejectedValueOnce(new Error("conversion failed"));
+  run.mockImplementation(async (command: string, args: string[]) => {
+    if (command === "pdftoppm") await writeFile(`${args.at(-1)}.jpg`, jpeg);
+    if (command === "pdfimages") {
+      await writeFile(`${args.at(-1)}-000.jpg`, jpeg);
+      await writeFile(`${args.at(-1)}-001.png`, "damaged");
+    }
+    return { stdout: "", stderr: "" };
+  });
+  await expect(keepPdfPages(pdf, [2])).rejects.toMatchObject({
+    status: 422,
+    message: pdfTrimFailureMessage,
+  });
+  const range = ["-f", "3", "-l", "3", expect.stringMatching(/in\.pdf$/)];
+  expect(run).toHaveBeenCalledWith(
+    "pdfimages",
+    ["-j", "-png", ...range, expect.any(String)],
+    limit,
+  );
+});
+
+test("a raster result over the file size limit rejects the trim", async () => {
+  const jpeg = await sharp({ create: { width: 2, height: 1, channels: 3, background: "red" } })
+    .jpeg()
+    .toBuffer();
+  const padded = Buffer.alloc(maxFileBytes);
+  jpeg.copy(padded);
+  padded.writeUInt16BE(0xffd9, padded.length - 2);
+  run.mockRejectedValueOnce(new Error("conversion failed"));
+  run.mockImplementationOnce(async (_tool: string, args: string[]) => {
+    await writeFile(`${args.at(-1)}.jpg`, padded);
+    return { stdout: "", stderr: "" };
+  });
+  const length = keepPdfPages(pdf, [0]).then((output) => output.length);
+  await expect(length).rejects.toMatchObject({ status: 422, message: pdfTrimFailureMessage });
+});
+
+test.each([0, 1])("a vector trim checks the file size limit plus %i bytes", async (extra) => {
+  run.mockImplementation(async (command: string, args: string[]) => {
+    const out = args.at(-1)!;
+    if (command === "pdftocairo") await writeFile(out, Buffer.alloc(maxFileBytes + extra));
+    if (command === "pdftoppm") await writeFile(`${out}-1.ppm`, "P6\n1 1\n255\nabc");
+    return { stdout: "", stderr: "" };
+  });
+  const length = keepPdfPages(pdf, [0]).then((output) => output.length);
+  if (extra) {
+    await expect(length).rejects.toMatchObject({ status: 422, message: pdfTrimFailureMessage });
+  } else {
+    await expect(length).resolves.toBe(maxFileBytes);
+  }
+  expect(log.warn).not.toHaveBeenCalled();
+});
+
 test("text extraction kills pdftotext after 60 seconds", async () => {
   expect(await pdfPageTexts(pdf)).toEqual([null]);
   expect(run).toHaveBeenCalledWith("pdftotext", expect.any(Array), limit);
@@ -452,6 +569,7 @@ test.each([
   { details: { signal: "SIGKILL", killed: false }, retry: true },
   { details: { stderr: "Error: out of disk space" }, retry: true },
   { details: { stderr: "Error writing to output stream" }, retry: true },
+  { details: { stderr: "Couldn't open image file" }, retry: true },
   { details: { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, retry: false },
   { details: { code: 1 }, retry: false },
   { details: { signal: "SIGKILL", killed: true }, retry: false },
