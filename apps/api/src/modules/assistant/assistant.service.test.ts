@@ -576,8 +576,14 @@ test("a retry after citation lookup fails reuses the cleared answer", async () =
   expect(store.repo.insertQuestion).toHaveBeenCalledTimes(1);
 });
 
-test("a retry replays an answer saved while the database clear was waiting", async () => {
-  const { ask, entered, release } = waitingQuestion("slow-clear");
+test.each([
+  { saved: "during", purged: false },
+  { saved: "during", purged: true },
+  { saved: "after", purged: false },
+  { saved: "after", purged: true },
+])("a cleared answer replays until a deletion purges it (%j)", async ({ saved, purged }) => {
+  const userId = `clear-${saved}-${purged}`;
+  const { ask, entered, release } = waitingQuestion(userId);
   const pending = ask("same");
   await entered;
   let releaseClear!: () => void;
@@ -590,15 +596,24 @@ test("a retry replays an answer saved while the database clear was waiting", asy
       return gate;
     });
   });
-  const clearing = clearQuestions("slow-clear", "profile");
+  const clearing = clearQuestions(userId, "profile");
   await started;
+  if (saved === "after") {
+    releaseClear();
+    await clearing;
+  }
   release();
   const item = await pending;
-  releaseClear();
-  await clearing;
+  if (purged) purgePendingSaves(userId);
+  if (saved === "during") {
+    releaseClear();
+    await clearing;
+  }
 
-  expect(await ask("same")).toEqual(item);
-  expect(store.create).toHaveBeenCalledTimes(1);
+  const retry = await ask("same");
+  expect(store.create).toHaveBeenCalledTimes(purged ? 2 : 1);
+  if (purged) expect(retry.id).not.toBe(item.id);
+  else expect(retry).toEqual(item);
 });
 
 test("a retry after clear chat replays the waiting answer without another call", async () => {

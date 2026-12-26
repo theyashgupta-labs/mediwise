@@ -611,6 +611,7 @@ export async function listQuestions(userId: string, profileId: string) {
  *
  * @remarks
  * The update misses questions that have no row yet, so their inserts must see the mark.
+ * Only restore replays still present after the update because a deletion may have purged them.
  */
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
@@ -619,8 +620,11 @@ export async function clearQuestions(userId: string, profileId: string) {
   );
   for (const ticket of marked) ticket.cleared = true;
   await repo.clearQuestions(userId, profileId);
+  const replays = marked.filter(
+    (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
+  );
   purgePendingSaves(userId);
-  for (const ticket of marked) keepClearedAnswer(ticket);
+  for (const ticket of replays) keepClearedAnswer(ticket);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */
