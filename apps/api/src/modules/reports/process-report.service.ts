@@ -103,7 +103,6 @@ function foldRepeats<
  *
  * @remarks
  * Claude cannot read HEIC or images over 5 MB, so convert photos to JPEG within 1568 pixels.
- * We disable the libvips cache because retained decoded photos can exceed the 512 MiB limit.
  */
 async function readableFile(mime: string, data: Buffer): Promise<ReportFileData> {
   if (mime === "application/pdf") {
