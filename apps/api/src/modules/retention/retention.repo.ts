@@ -15,9 +15,12 @@ import {
   sql,
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
-import { clearDeletedReportText, deletedReportColumns } from "../../db/fragments.js";
 import { db } from "../../db/client.js";
-import { expiredOriginal } from "../../db/fragments.js";
+import {
+  clearDeletedReportText,
+  deletedReportColumns,
+  expiredOriginal,
+} from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
