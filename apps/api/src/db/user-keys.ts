@@ -115,14 +115,16 @@ export const cipherForProfile = (profileId: string) =>
     db.select({ owner: profiles.ownerUserId }).from(profiles).where(eq(profiles.id, profileId)),
   );
 
-export const cipherForReport = (reportId: string) =>
-  ownerCipher(
+export function cipherForReport(reportId: string, verifiedOwnerId?: string) {
+  if (verifiedOwnerId) return cipherFor(verifiedOwnerId);
+  return ownerCipher(
     db
       .select({ owner: profiles.ownerUserId })
       .from(reports)
       .innerJoin(profiles, eq(profiles.id, reports.profileId))
       .where(eq(reports.id, reportId)),
   );
+}
 
 export const cipherForEpisode = (episodeId: string) =>
   ownerCipher(

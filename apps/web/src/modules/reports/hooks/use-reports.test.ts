@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, resetApp, selfProfile } from "@/test/render-app";
-import { useAllReports, useReport } from "./use-reports";
+import { loadReport, useAllReports, useReport } from "./use-reports";
 
 afterEach(resetApp);
 
@@ -144,6 +144,44 @@ test("invalidating reports requests page two again and keeps the newer answer", 
   rerender();
   expect(result.current.data).toEqual([first, updated]);
   expect(result.current.failed).toBe(false);
+});
+
+const params = { reportId: "report-1" };
+
+test("a mounted report joins the loader and later navigation reuses stale data", async () => {
+  const report = { id: params.reportId, status: "done" };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = fakeNetwork({
+    "GET /reports/report-1": async () => {
+      await held;
+      return report;
+    },
+  });
+  expect(loadReport({ params })).toBeUndefined();
+  await waitFor(() => expect(requests).toHaveLength(1));
+  const { result, unmount } = renderHook(() => useReport(params.reportId), {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  release();
+  await waitFor(() => expect(result.current.data).toEqual(report));
+  unmount();
+  await queryClient.invalidateQueries();
+  loadReport({ params });
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(requests.map((r) => r.path)).toEqual(["/reports/report-1"]);
+});
+
+test("a report failure does not reject the route", async () => {
+  const requests = fakeNetwork({
+    "GET /reports/report-1": () => new Response(null, { status: 500 }),
+  });
+  expect(loadReport({ params })).toBeUndefined();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(requests).toHaveLength(1);
 });
 
 function watchReport() {

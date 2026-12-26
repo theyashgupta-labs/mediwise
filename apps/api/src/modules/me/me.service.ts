@@ -6,7 +6,7 @@ import { deleteSignIn } from "../../lib/delete-sign-in.js";
 import { createSignedDownloadUrls } from "../../lib/storage.js";
 import { isReviewRequired } from "../assistant/index.js";
 import { hasConsent } from "../consents/index.js";
-import { getCreditBalance, getQuestionsLeft, getQuestionState } from "../credits/index.js";
+import { getCreditSummary } from "../credits/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./me.repo.js";
@@ -15,12 +15,9 @@ export async function getMe(userId: string, email: string, googleName?: string) 
   await ensureSelfProfile(userId, email, googleName);
   const enabled = env.ASSISTANT_ENABLED;
   const reviewRequired = isReviewRequired();
-  const [name, credits, { questionsLeft, nextStep }, consented] = await Promise.all([
+  const [name, { credits, questionsLeft, nextStep }, consented] = await Promise.all([
     repo.findSelfName(userId),
-    getCreditBalance(userId),
-    enabled
-      ? getQuestionState(userId)
-      : getQuestionsLeft(userId).then((left) => ({ questionsLeft: left, nextStep: null })),
+    getCreditSummary(userId, enabled),
     reviewRequired ? hasConsent(userId, "assistant_review") : false,
   ]);
   return {

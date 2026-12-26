@@ -1,0 +1,90 @@
+import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
+import { afterEach, expect, test, vi } from "vitest";
+import { ensureLoaderQuery, queryClient } from "./query-client";
+
+const defaults = queryClient.getDefaultOptions();
+
+afterEach(() => {
+  queryClient.clear();
+  queryClient.setDefaultOptions(defaults);
+});
+
+test.each([
+  { retry: undefined, attempts: 4 },
+  { retry: false, attempts: 1 },
+])("a loader makes $attempts attempts with retry set to $retry", async ({ retry, attempts }) => {
+  if (retry !== undefined) {
+    queryClient.setDefaultOptions({ ...defaults, queries: { ...defaults.queries, retry } });
+  }
+  let calls = 0;
+  const options = queryOptions({
+    queryKey: ["loader"],
+    queryFn: async () => {
+      calls++;
+      throw new Error("Request failed");
+    },
+    retryDelay: 0,
+  });
+
+  await expect(ensureLoaderQuery(options)).rejects.toThrow("Request failed");
+  expect(calls).toBe(attempts);
+});
+
+test.each([
+  { request: "first loader", refetch: true },
+  { request: "loader after a failure", refetch: true },
+  { request: "loader after unmount", refetch: true },
+  { request: "plain fetchQuery", refetch: false },
+  { request: "loader with cached data", refetch: false },
+  { request: "loader with an observer", refetch: false },
+])("invalidation of a $request follows the cancellation rule", async ({ request, refetch }) => {
+  const queryKey = ["page"];
+  if (request === "loader after a failure") {
+    queryClient.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
+    const failed = ensureLoaderQuery({
+      queryKey,
+      queryFn: async () => {
+        throw new Error("First load failed");
+      },
+    });
+    await expect(failed).rejects.toThrow("First load failed");
+    await queryClient.invalidateQueries();
+  }
+
+  let release!: (value: string) => void;
+  const response = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const queryFn = vi.fn(async () => "new").mockReturnValueOnce(response);
+  const options = queryOptions({ queryKey, queryFn });
+  const pending =
+    request === "plain fetchQuery" ? queryClient.fetchQuery(options) : ensureLoaderQuery(options);
+  const result = pending.catch((error: unknown) => error);
+  if (request === "loader with cached data") queryClient.setQueryData(queryKey, null);
+
+  function mount() {
+    const observer = new QueryObserver(queryClient, options);
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { observer, unsubscribe };
+  }
+
+  if (request === "loader after unmount") mount().unsubscribe();
+  let page = request === "loader with an observer" ? mount() : undefined;
+  try {
+    await queryClient.invalidateQueries({ refetchType: "none" });
+    release("old");
+    if (!refetch) {
+      await expect(result).resolves.toBe("old");
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      return;
+    }
+
+    expect(isCancelledError(await result)).toBe(true);
+    page = mount();
+    const { observer } = page;
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("new"));
+  } finally {
+    page?.unsubscribe();
+  }
+});

@@ -46,7 +46,7 @@ export function ReportContainer() {
   const saveNote = useUpdateReportNote();
   const saveTitle = useUpdateReportTitle();
   const links = useReportLinks();
-  const siblings = useAllReports(report.data?.profileId);
+  const peers = useAllReports(report.data?.status === "done" ? report.data.profileId : undefined);
   const assistantOn = useMe().data?.assistant.enabled ?? false;
   useEntityProfile(report.data?.profileId);
   const translation = useReportTranslation(reportId, report.data?.translation);
@@ -64,7 +64,7 @@ export function ReportContainer() {
   const detail = report.data;
   const { header, status } = detail;
   const filter: MarkerFilter = show ?? "all";
-  const linkCandidates = (siblings.data ?? [])
+  const linkCandidates = (peers.data ?? [])
     .filter(
       (item) =>
         item.status === "done" &&
@@ -151,12 +151,12 @@ export function ReportContainer() {
               hash={hash}
               filter={filter}
               onFilterChange={setFilter}
-              hasLinkActions={linkCandidates.length > 0 || siblings.failed}
+              hasLinkActions={linkCandidates.length > 0 || peers.failed}
               links={
                 <ReportLinks
                   links={detail.links}
                   candidates={linkCandidates}
-                  onRetry={siblings.failed ? siblings.refetch : undefined}
+                  onRetry={peers.failed ? peers.refetch : undefined}
                   busy={links.link.isPending || links.update.isPending}
                   failed={links.link.isError || links.update.isError}
                   onUpdate={(linkId, state) => links.update.mutate({ reportId, linkId, state })}

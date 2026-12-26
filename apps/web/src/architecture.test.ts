@@ -688,6 +688,7 @@ test("route IDs and option bindings include pathless layouts", () => {
      "routes/_app.tsx": [
        "beforeLoad=@/modules/auth#requireSession",
        "component=@/layouts/app-shell#AppShell",
+       "loader=@/layouts/load-app#loadApp",
      ],
      "routes/_app/admin.tsx": [
        "codeSplitGroupings=[["loader", "component", "notFoundComponent"]]",
@@ -716,12 +717,14 @@ test("route IDs and option bindings include pathless layouts", () => {
      ],
      "routes/_app/index.tsx": [
        "component=@/modules/dashboard#DashboardContainer",
+       "loader=@/modules/dashboard#loadDashboard",
      ],
      "routes/_app/profiles.tsx": [
        "component=@/modules/profiles#ProfilesContainer",
      ],
      "routes/_app/reports/$reportId.tsx": [
        "component=@/modules/reports#ReportContainer",
+       "loader=@/modules/reports#loadReport",
        "validateSearch=@/modules/reports#validateReportSearch",
      ],
      "routes/_app/reports/$reportId_/markers/$markerKey.tsx": [
@@ -742,6 +745,7 @@ test("route IDs and option bindings include pathless layouts", () => {
      ],
      "routes/_app/trends/index.tsx": [
        "component=@/modules/trends#TrendsContainer",
+       "loader=@/modules/trends#loadTrends",
        "validateSearch=@/modules/trends#validateTrendsSearch",
      ],
      "routes/_app/year-review.tsx": [
