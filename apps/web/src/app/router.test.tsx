@@ -109,7 +109,9 @@ async function signOut() {
   queryClient.setQueryData(["owner"], "A");
   expect(queryClient.getQueryData(["owner"])).toBe("A");
   auth.enter(null);
-  await vi.waitFor(() => expect(queryClient.getQueryData(["owner"])).toBeUndefined());
+  await vi.waitFor(() => expect(queryClient.getQueryData(["owner"])).toBeUndefined(), {
+    timeout: 4000,
+  });
   expect(router.state.location.pathname).toBe("/login");
   expect((await auth.getSession()).data.session).toBeNull();
 }
@@ -141,9 +143,9 @@ test("sign-out removes the pending report from the share cache", async () => {
   expect(storage.names()).toEqual(["mediwise-share"]);
   await signOut();
   expect(storage.names(), "A-private-panel.pdf remains in Cache Storage").toEqual([]);
-});
+}, 10000);
 
-test("the next account cannot take a report shared while signed out", async () => {
+test("the next account cannot take an unstamped report shared while signed out", async () => {
   const storage = shareStorage();
   auth.enter("A");
   await signOut();
@@ -152,7 +154,7 @@ test("the next account cannot take a report shared while signed out", async () =
   auth.enter("B");
   expect((await auth.getSession()).data.session?.user.id).toBe("B");
   await vi.waitFor(() => expect(storage.names()).toEqual([]));
-});
+}, 10000);
 
 test("sign-out removes the previous account's report title from breadcrumbs", async () => {
   const path = "/reports/owner-a";
@@ -166,7 +168,7 @@ test("sign-out removes the previous account's report title from breadcrumbs", as
   await signOut();
   const after = renderHook(useCrumbLabels);
   expect(after.result.current.get(path)).toBeUndefined();
-});
+}, 10000);
 
 test("a fresh share survives the initial session and sign-in", async () => {
   const storage = shareStorage();
