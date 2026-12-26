@@ -128,6 +128,7 @@ const store = vi.hoisted(() => {
         owners[id] === owner ? { id, isSelf: true } : undefined,
     },
     spendRepo: {
+      insertLostUsage: vi.fn(),
       listQuestionsThisMonth: async () => [],
       listJobsThisMonth: async () =>
         state.overCap
@@ -250,6 +251,7 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 9, 14) + minute * 61_000);
   store.rows.splice(0);
   store.create.mockReset();
+  store.spendRepo.insertLostUsage.mockClear();
   store.state.enabled = true;
   store.state.overCap = false;
   store.state.questionsLeft = 5;
@@ -512,6 +514,41 @@ describe("assistant routes", () => {
     expect(store.create).not.toHaveBeenCalled();
   });
 
+  test("five failed answer saves record usage once each and pause paid questions", async ({
+    onTestFinished,
+  }) => {
+    const user = "answer-save";
+    store.owners[ids.profile] = user;
+    store.create.mockResolvedValue(toolUse(good));
+    const insert = vi
+      .spyOn(store.repo, "insertQuestion")
+      .mockRejectedValue(new Error("Save failed"));
+    onTestFinished(() => insert.mockRestore());
+    const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+
+    for (let i = 0; i < 5; i++) {
+      const response = await request();
+      expect(response.status).toBe(500);
+      expect.soft(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(i + 1);
+    }
+    for (let i = 0; i < 11; i++) {
+      const response = await request();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ title: unavailableCopy });
+    }
+    expect(store.create).toHaveBeenCalledTimes(5);
+    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(5);
+    for (const [owner, tokens] of store.spendRepo.insertLostUsage.mock.calls) {
+      expect(owner).toBe(user);
+      expect(tokens).toMatchObject({ inputTokens: 2500, outputTokens: 100 });
+    }
+
+    insert.mockRestore();
+    const emergency = await ask({ question: "I have chest pain" }, ids.profile, user);
+    expect(await emergency.json()).toMatchObject({ refusalKind: "emergency" });
+    expect(store.create).toHaveBeenCalledTimes(5);
+  });
+
   test("Deletion during a Claude call retains its usage and returns 401 without a chat entry.", async () => {
     store.create.mockResolvedValueOnce(toolUse(good));
     const insert = vi
@@ -522,6 +559,7 @@ describe("assistant routes", () => {
       const response = await ask({ question: "What was my HbA1c?" });
       expect(response.status).toBe(401);
       expect(store.rows).toHaveLength(0);
+      expect(store.spendRepo.insertLostUsage).not.toHaveBeenCalled();
       expect(cleared).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           usage: expect.objectContaining({ inputTokens: 500, outputTokens: 100 }),
@@ -583,5 +621,6 @@ describe("assistant routes", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ focusReportId: null });
     expect(calls).toBe(2);
+    expect(store.spendRepo.insertLostUsage).not.toHaveBeenCalled();
   });
 });
