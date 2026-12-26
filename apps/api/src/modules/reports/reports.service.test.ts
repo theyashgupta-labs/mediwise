@@ -37,7 +37,9 @@ const edge = vi.hoisted(() => {
     insertLostUsage: vi.fn(),
     jobs: [] as { outputTokens: number }[],
     findReportById: vi.fn(async () => ({ status: "draft" })),
-    listReportFiles: vi.fn(async () => [{ storagePath: "owner/id/0.pdf", size: 1 }]),
+    listReportFiles: vi.fn(async () => [
+      { storagePath: "owner/id/0.pdf", size: 1, mime: "application/pdf" },
+    ]),
   };
 });
 
@@ -50,6 +52,21 @@ const oldFinding = Object.freeze({
   citedStudyIds: ["study-1"],
 });
 const oldQuestion = "My scan shows a fatty liver. Which tests should I repeat, and when?";
+const study = {
+  id: "study-2",
+  kind: "ultrasound",
+  impressionText: "A 6 mm nodule.",
+  measurements: [],
+  pageIndex: 0,
+};
+const settledAlert = {
+  kind: "study_alert",
+  severity: "risk",
+  title: `Your ultrasound report says: "${study.impressionText}"`,
+  body: "Settled by the report of 8 Jan 2025.",
+  citedKeys: [],
+  citedStudyIds: [study.id],
+};
 const title = "Scan report mentions a fatty liver";
 const body =
   "Read the results. The scan report mentions a fatty liver. Read the scan report to see what it says.";
@@ -67,7 +84,7 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
-  listFindings: async () => [oldFinding],
+  listFindings: async (id: string) => (id === "reopened" ? [settledAlert] : [oldFinding]),
   findVisits: async () => new Map(),
 }));
 
@@ -81,11 +98,14 @@ vi.mock("./reports.repo.js", () => ({
   findDetailById: async (_owner: string, id: string) => ({
     report: await edge.findReportById(),
     date: "2025-01-01",
-    insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
+    insights: () => ({
+      doctorQuestions: id === "reopened" ? [] : [oldQuestion],
+      translations: edge.translations.get(id),
+    }),
   }),
   findReportById: edge.findReportById,
   listReportFiles: edge.listReportFiles,
-  listStudies: async () => [],
+  listStudies: async (id: string) => (id === "reopened" ? [study] : []),
   listReportMarkers: async () => [],
   listFollowUps: async () => [],
   findReportInsights: async (id: string) => ({
@@ -121,12 +141,14 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 }));
 
 vi.mock("../../lib/storage.js", () => ({
+  readFileHeader: vi.fn(async () => Buffer.from("%PDF-")),
   remove: edge.remove,
   list: async () => [{ name: "0.pdf", metadata: { size: 1 } }],
   createSignedUploadUrl: async () => ({ signedUrl: "https://storage/upload" }),
 }));
 
 beforeEach(() => {
+  vi.mocked(storage.readFileHeader).mockClear();
   edge.findReportById.mockReset();
   vi.mocked(repo.requeueFailedReport).mockClear();
   vi.mocked(repo.queueDraftReport).mockClear();
@@ -181,6 +203,31 @@ test("translated detail uses the hedged English keys for Hindi lookup", async ()
   expect(await getReportDetail("owner", "translated", "hi")).toMatchObject({
     findings: [{ title: hindi[title], body: hindi[body] }],
     doctorQuestions: [hindi[question]],
+  });
+});
+
+test("Hindi detail restores a reopened alert body and question without calling Claude", async () => {
+  edge.create.mockClear();
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  const storedTitle = `आपकी अल्ट्रासाउंड रिपोर्ट में लिखा है: "${study.impressionText}"`;
+  edge.translations.set("reopened", {
+    hi: { status: "done", text: { [settledAlert.title]: storedTitle } },
+  });
+
+  const detail = await getReportDetail("owner", "reopened", "hi");
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(detail).toMatchObject({
+    translation: "done",
+    findings: [
+      {
+        title: storedTitle,
+        body: "आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।",
+      },
+    ],
+    doctorQuestions: [
+      `मेरी अल्ट्रासाउंड रिपोर्ट में लिखा है: "${study.impressionText}" मेरे लिए इस लाइन का क्या मतलब है?`,
+    ],
   });
 });
 
@@ -561,10 +608,13 @@ test("a confirmed upload wakes the worker after commit", async () => {
 
 test("an incomplete upload does not wake the worker", async () => {
   const { wake } = watchQueue();
-  edge.listReportFiles.mockResolvedValueOnce([{ storagePath: "owner/id/0.pdf", size: 2 }]);
+  edge.listReportFiles.mockResolvedValueOnce([
+    { storagePath: "owner/id/0.pdf", size: 2, mime: "application/pdf" },
+  ]);
   await expect(markReportUploaded("owner", "id")).rejects.toMatchObject({
     status: 409,
     message: "Some files did not finish uploading",
   });
+  expect(storage.readFileHeader).not.toHaveBeenCalled();
   expect(wake).not.toHaveBeenCalled();
 });

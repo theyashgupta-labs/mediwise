@@ -7619,6 +7619,30 @@ The engine builds these sentences from a template. The counts, the marker name a
 - HI:
   - अपनी X-ray और अल्ट्रासाउंड रिपोर्ट की एक लाइन के बारे में डॉक्टर से पूछें।
 
+### Alert body
+
+- [ ] Alert body template
+
+**Alert body**
+
+- EN:
+  - Your ultrasound report prints this line.
+  - Ask your doctor about this line of the report.
+- HI:
+  - आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है।
+  - इस लाइन के बारे में अपने डॉक्टर से पूछें।
+
+### Alert question
+
+- [ ] Alert question template
+
+**Alert question**
+
+- EN:
+  - My ultrasound report says: "A 6 mm nodule." What does this line mean for me?
+- HI:
+  - मेरी अल्ट्रासाउंड रिपोर्ट में लिखा है: "A 6 mm nodule." मेरे लिए इस लाइन का क्या मतलब है?
+
 ### Category labels
 
 - [ ] Category labels

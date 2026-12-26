@@ -8,7 +8,7 @@ import {
   derived,
   deviation,
   hedgeStoredQuestion,
-  localizeAlertHeadline,
+  localizeAlertText,
   localizeFollowUp,
   localizeVerdict,
   type Marker,
@@ -22,14 +22,20 @@ import {
   studyMarkers,
   type TextLocale,
 } from "@mediwise/engine";
-import type { CreateReportInput, PageClass, ReportMime, ReportStatus } from "@mediwise/shared";
+import {
+  type CreateReportInput,
+  type PageClass,
+  type ReportMime,
+  type ReportStatus,
+  wrongReportType,
+} from "@mediwise/shared";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { AppError } from "../../common/errors.js";
 import { problemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
-import { createSignedUploadUrl, list } from "../../lib/storage.js";
+import { createSignedUploadUrl, list, readFileHeader } from "../../lib/storage.js";
 import { log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
@@ -51,6 +57,7 @@ import {
 } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
+import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
 const pageSize = 20;
@@ -99,7 +106,21 @@ export async function createReport(userId: string, input: CreateReportInput) {
   }
 }
 
-/** Verify declared sizes because signed URLs cannot enforce them. */
+async function assertReportFileTypes(files: Awaited<ReturnType<typeof repo.listReportFiles>>) {
+  const active = files.filter((file) => !file.skipReason);
+  if (active.some((file) => !Object.hasOwn(extensions, file.mime))) {
+    throw new AppError(422, wrongReportType);
+  }
+  await Promise.all(
+    active.map(async ({ mime, storagePath }) => {
+      if (!matchesReportSignature(mime, await readFileHeader(storagePath))) {
+        throw new AppError(422, wrongReportType);
+      }
+    }),
+  );
+}
+
+/** Verify declared sizes and types because signed URLs cannot enforce them. */
 export async function markReportUploaded(userId: string, id: string, locale: TextLocale = "en") {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
@@ -113,6 +134,7 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
     ),
   );
   if (complete) {
+    await assertReportFileTypes(files);
     await repo.queueDraftReport(userId, id);
     jobQueued.emit("queued");
   }
@@ -240,7 +262,7 @@ function withClaudeText<T extends ClaudeText>(
 ): T {
   const stored = locale === "en" ? undefined : translations?.[locale];
   if (stored?.status !== "done") return text;
-  const put = (english: string) => stored.text[english] ?? localizeAlertHeadline(english, locale);
+  const put = (english: string) => stored.text[english] ?? localizeAlertText(english, locale);
   return {
     ...text,
     findings: text.findings.map((finding) => ({
@@ -667,6 +689,7 @@ export async function retryReport(
     throw new AppError(503, "MediWise cannot read reports at the moment. Try again later.");
   }
   await assertHealthDataConsent(userId);
+  await assertReportFileTypes(await repo.listReportFiles(id, userId));
   if (source === "operator") await repo.requeueFailedReport(userId, id, () => {}, true);
   else await repo.requeueFailedReport(userId, id, assertCanRetryReport);
   jobQueued.emit("queued");
