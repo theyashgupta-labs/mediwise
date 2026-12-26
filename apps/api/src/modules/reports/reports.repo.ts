@@ -139,6 +139,7 @@ export async function listReportFiles(reportId: string, verifiedOwnerId?: string
     .select({
       id: reportFiles.id,
       storagePath: reportFiles.storagePath,
+      mime: reportFiles.mime,
       size: reportFiles.size,
       name: reportFiles.name,
       pageClasses: reportFiles.pageClasses,

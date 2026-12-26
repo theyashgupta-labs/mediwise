@@ -12,17 +12,20 @@ import { chargeReport } from "../credits/index.js";
 import { failReport } from "./process-report.service.js";
 import { reportsRoutes } from "./reports.routes.js";
 
+const readFileHeader = vi.hoisted(() => vi.fn(async () => Buffer.from("%PDF-1.4\n...")));
 const list = vi.hoisted(() => vi.fn());
 const createSignedUploadUrl = vi.hoisted(() =>
   vi.fn(async () => ({ signedUrl: "https://storage.example/0.pdf" })),
 );
 vi.mock("../../lib/storage.js", () => ({
   list,
+  readFileHeader,
   createSignedUploadUrl,
   remove: async () => {},
 }));
 
-const objects = [{ name: "0.pdf", metadata: { size: 1 } }];
+const fileSize = 12;
+const objects = [{ name: "0.pdf", metadata: { size: fileSize } }];
 
 async function uploadAccount(credits: number) {
   const userId = randomUUID();
@@ -38,6 +41,7 @@ async function uploadAccount(credits: number) {
     relation: "self",
     ancestry: "unknown",
   });
+  readFileHeader.mockReset();
   list.mockReset().mockResolvedValue(objects);
   onTestFinished(async () => {
     await db.delete(jobs).where(eq(jobs.userId, userId));
@@ -67,7 +71,7 @@ async function uploadAccount(credits: number) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           profileId,
-          files: [{ name: "report.pdf", mime: "application/pdf", size: 1 }],
+          files: [{ name: "report.pdf", mime: "application/pdf", size: fileSize }],
         }),
       }),
   };
@@ -88,7 +92,7 @@ async function draft(minutes: 0 | 59 | 61) {
     reportId: id,
     storagePath: `${userId}/${id}/0.pdf`,
     mime: "application/pdf",
-    size: 1,
+    size: fileSize,
   });
   return {
     ...upload,
@@ -104,6 +108,55 @@ async function draft(minutes: 0 | 59 | 61) {
         .where(eq(reports.id, id)),
   };
 }
+
+const heic = Buffer.from("000000246674797068656963", "hex");
+
+test("a mismatched upload leaves the draft and ledger unchanged and queues no job", async () => {
+  const upload = await draft(0);
+  const before = await upload.ledger();
+  readFileHeader.mockResolvedValueOnce(heic);
+  expect((await upload.confirm()).status).toBe(422);
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
+  expect(await upload.queued()).toEqual([]);
+  expect(await upload.ledger()).toEqual(before);
+});
+
+test.each(["image/heic", "image/jpeg"])(
+  "a failed HEIC stored as %s cannot queue a retry or spend a credit",
+  async (mime) => {
+    const upload = await draft(0);
+    await db.update(reports).set({ status: "failed" }).where(eq(reports.id, upload.id));
+    await db.update(reportFiles).set({ mime }).where(eq(reportFiles.reportId, upload.id));
+    const before = await upload.ledger();
+    readFileHeader.mockResolvedValueOnce(heic);
+    const res = await upload.app.request(`/reports/${upload.id}/retry`, { method: "POST" });
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({
+      title: "Upload a PDF or photos in JPEG, PNG or WebP",
+    });
+    expect(readFileHeader).toHaveBeenCalledTimes(mime === "image/heic" ? 0 : 1);
+    expect(await upload.rows()).toEqual([{ id: upload.id, status: "failed" }]);
+    expect(await upload.queued()).toEqual([]);
+    expect(await upload.ledger()).toEqual(before);
+  },
+);
+
+test("a retry reads only files that were not skipped", async () => {
+  const upload = await draft(0);
+  await db.update(reports).set({ status: "failed" }).where(eq(reports.id, upload.id));
+  await db.insert(reportFiles).values({
+    reportId: upload.id,
+    storagePath: "removed.jpg",
+    mime: "image/jpeg",
+    size: 3,
+    pageIndex: 1,
+    skipReason: "identity",
+  });
+  const res = await upload.app.request(`/reports/${upload.id}/retry`, { method: "POST" });
+  expect(res.status).toBe(200);
+  expect(readFileHeader).toHaveBeenCalledExactlyOnceWith(`${upload.userId}/${upload.id}/0.pdf`);
+});
 
 test("POST /reports creates five drafts and rejects the sixth without writing a row", async () => {
   const upload = await uploadAccount(6);
