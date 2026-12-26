@@ -5,7 +5,8 @@ import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
-import { repeatGap, repeatsMarker, settleFinding, typicalGapDays } from "./sequence.js";
+import { alertKeys, alertLine, sentencesOf } from "./patterns/study-alerts.js";
+import { repeatGap, repeatsMarker, sameStudy, settleFinding, typicalGapDays } from "./sequence.js";
 import type { LaterVisit, Visit, VisitStudy } from "./types.js";
 
 const earlier = fixture.earlier as Visit;
@@ -137,6 +138,69 @@ describe("a pelvis study printed differently from an earlier abdomen and pelvis 
   });
 });
 
+function mainSettles(study: VisitStudy, visits: LaterVisit[]) {
+  const keys = alertKeys([study.result, study.impression]);
+  let settled = false;
+  for (const visit of visits) {
+    if (!visit.linked) continue;
+    const kind = visit.studies.filter((other) => other.kind === study.kind);
+    const match =
+      visit.studies.find((other) => sameStudy(study, other)) ??
+      (kind.length === 1 ? kind[0] : undefined);
+    if (!match || !sentencesOf([match.impression, match.result]).length) continue;
+    const found = alertKeys([match.result, match.impression]);
+    if (!found.size) settled = true;
+    else if ([...keys].some((key) => found.has(key))) settled = false;
+  }
+  return settled;
+}
+
+function fixtureStudies(value: unknown): VisitStudy[] {
+  if (!value || typeof value !== "object") return [];
+  if (
+    "impression" in value ||
+    "result" in value ||
+    "bodyRegion" in value ||
+    "performedAt" in value
+  ) {
+    return [{ ...laterStudy!, ...(value as Partial<VisitStudy>) }];
+  }
+  return Object.values(value).flatMap(fixtureStudies);
+}
+
+test("no pair of fixture studies settles an alert that the original report rule leaves open", () => {
+  const files = import.meta.glob(["../fixtures/**/*.json"], {
+    eager: true,
+    query: "?raw",
+    import: "default",
+  });
+  const studies = Object.values(files).flatMap((file) => fixtureStudies(JSON.parse(file)));
+  let cases = 0;
+  let settlements = 0;
+  for (const study of studies) {
+    if (!alertLine([study.result, study.impression])) continue;
+    const current = { ...earlier, studies: [study] };
+    const finding = { ...alert, citedStudyIds: [study.id] };
+    for (const first of studies) {
+      for (const second of studies) {
+        const together = laterWith({ studies: [first, second] });
+        const a = laterWith({ studies: [first] });
+        const b = laterWith({ reportId: "b", date: "2025-04-02", studies: [second] });
+        for (const visits of [[together], [a, b]]) {
+          cases++;
+          const settled = mainSettles(study, visits);
+          if (settled) settlements++;
+          if (settleFinding(finding, current, visits)?.state === "settled" && !settled) {
+            throw new Error(JSON.stringify({ study, visits }));
+          }
+        }
+      }
+    }
+  }
+  expect(cases).toBeGreaterThan(0);
+  expect(settlements).toBeGreaterThan(0);
+});
+
 describe("linked scans", () => {
   test.each(quotes)("$name", ({ region, alert: impression, scan, answer, expected }) => {
     const studies = [{ ...earlierStudy!, bodyRegion: region, impression }];
@@ -149,6 +213,28 @@ describe("linked scans", () => {
 
   const repeat = { ...laterStudy!, ...scans.repeat };
   const normal = { ...laterStudy!, performedAt: repeat.performedAt };
+
+  test("a later report repeating the mass on an older scan prevents settlement", () => {
+    const first = laterWith({ studies: [normal] });
+    const studies = [{ ...repeat, performedAt: "2025-03-05" }];
+    const last = laterWith({ reportId: "last", date: "2025-04-02", studies });
+    expect(settleFinding(alert, earlier, [first, last])).toBeUndefined();
+  });
+
+  test("a pelvic nodule on the first scan prevents a second normal scan from settling", () => {
+    const nodule = { ...repeat, impression: "A pelvic nodule.", performedAt: "2025-03-01" };
+    const visit = laterWith({ studies: [nodule, normal] });
+    expect(settleFinding(alert, earlier, [visit])).toBeUndefined();
+  });
+
+  test("two normal ECGs without printed regions in one report leave the alert open", () => {
+    const ecg = { kind: "ecg", bodyRegion: null };
+    const studies = [{ ...earlierStudy!, ...ecg, impression: "ST elevation." }];
+    const clear = { ...laterStudy!, ...ecg, impression: "Normal ECG." };
+    const visit = laterWith({ studies: [clear, { ...clear, id: "second-ecg" }] });
+    expect(settleFinding(alert, { ...earlier, studies }, [visit])).toBeUndefined();
+  });
+
   const abdomen = laterWith({
     studies: [{ ...laterStudy!, bodyRegion: "Abdomen", impression: "Normal abdomen." }],
   });

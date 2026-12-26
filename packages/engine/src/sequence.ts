@@ -210,6 +210,29 @@ type ScanDay = {
   normal?: Scan;
 };
 
+/**
+ * Checks whether the original report-order rule also settles the alert.
+ *
+ * @remarks
+ * Scan dates can reverse the report order, so a normal scan could otherwise erase a confirmation.
+ */
+function reportOrderSettles(study: VisitStudy, keys: Set<string>, later: LaterVisit[]) {
+  for (const visit of later.toReversed()) {
+    if (!visit.linked) continue;
+    const kind = visit.studies.filter((other) => other.kind === study.kind);
+    const match =
+      visit.studies.find((other) => sameStudy(study, other)) ??
+      (kind.length === 1 ? kind[0] : undefined);
+    if (!match) continue;
+    const texts = [match.result, match.impression];
+    if (!sentencesOf(texts).length) continue;
+    const found = alertKeys(texts);
+    if (!found.size) return true;
+    if ([...found].some((key) => keys.has(key))) return false;
+  }
+  return false;
+}
+
 function settleAlert(
   study: VisitStudy,
   current: Visit,
@@ -297,6 +320,7 @@ function settleAlert(
       alertKeys: rules,
     };
   }
+  if (settlement?.state === "settled" && !reportOrderSettles(study, keys, later)) return undefined;
   return settlement;
 }
 
@@ -348,7 +372,7 @@ function settleMarker(
  * Tells whether a later report settles or confirms one finding of this visit, or undefined when none speaks to it.
  *
  * @remarks
- * Linked studies count in scan date order because reports can arrive late.
+ * Linked studies count in scan date order, but the original report-order rule must also allow settlement.
  * A matching repeat takes priority over conflicting results, which cancel only settlements.
  * Marker repeats require `later` in report date order, linked or not.
  */
