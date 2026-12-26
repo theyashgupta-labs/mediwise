@@ -45,12 +45,12 @@ export async function deleteMe(userId: string) {
   if (error) throw new AppError(502, "We deleted your data but not your sign-in. Try again.");
 }
 
-/** Five-minute exports use storage names for files predating original name capture. */
+/** Use storage names for unnamed files. Recheck paths after signing because a trim can replace a file during signing. */
 async function signFiles(
   userId: string,
   rows: Awaited<ReturnType<typeof repo.exportByOwner>>["files"],
 ) {
-  const files = rows.filter((row) => row.skipReason !== "identity").map((row) => ({ ...row }));
+  const files = rows.filter((row) => row.skipReason === null).map((row) => ({ ...row }));
   const downloads = new Map<string, { reportId: string; name: string; url: string }>();
   let pending = files;
   while (pending.length) {
@@ -64,7 +64,7 @@ async function signFiles(
     pending = [];
     for (const file of files) {
       const row = byId.get(file.id);
-      if (!row || row.skipReason === "identity") {
+      if (!row || row.skipReason !== null) {
         downloads.delete(file.id);
       } else if (row.path !== file.path) {
         downloads.delete(file.id);

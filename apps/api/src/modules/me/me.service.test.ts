@@ -81,6 +81,19 @@ test("the export replaces a signed original when the trim finishes during signin
   expect((await exportMe("owner", true)).files).toEqual([download]);
 });
 
+test("the export never signs a file marked as duplicate in the first snapshot", async () => {
+  const duplicate = { ...original, skipReason: "duplicate" };
+  edge.snapshot.mockResolvedValue({ data: {}, files: [duplicate] });
+  edge.current.mockResolvedValue([duplicate]);
+  expect((await exportMe("owner", true)).files).toEqual([]);
+  expect(edge.sign).not.toHaveBeenCalled();
+});
+
+test("the export discards the link for a file marked as duplicate during signing", async () => {
+  edge.current.mockResolvedValue([{ ...original, skipReason: "duplicate" }]);
+  expect((await exportMe("owner", true)).files).toEqual([]);
+});
+
 test("the export omits a file marked as identity during signing", async () => {
   edge.current.mockResolvedValue([{ ...original, skipReason: "identity" }]);
   expect((await exportMe("owner", true)).files).toEqual([]);
