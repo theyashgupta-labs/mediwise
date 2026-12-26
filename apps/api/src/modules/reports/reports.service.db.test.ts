@@ -9,6 +9,7 @@ import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageTotals } from "../extraction/index.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
+import * as repo from "./reports.repo.js";
 import {
   deleteReport,
   getMarkerDetail,
@@ -171,6 +172,64 @@ test.each([
     });
   },
 );
+
+test("Hindi rejects a change just after the paid call reads the report text", async () => {
+  const id = ids[10]!;
+  await prepareTranslation(id);
+  const cipher = await cipherFor(userId);
+  const read = repo.findReportInsights;
+  const spy = vi
+    .spyOn(repo, "findReportInsights")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (reportId) => {
+      const insights = await read(reportId);
+      await db
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["What do my results mean?"]) })
+        .where(eq(reports.id, id));
+      return insights;
+    });
+  onTestFinished(() => spy.mockRestore());
+
+  await expect(translateReport(userId, id)).rejects.toMatchObject({ status: 409 });
+  const [row] = await db.select().from(reports).where(eq(reports.id, id));
+  expect(row?.translations).toBeNull();
+});
+
+test("Hindi waits for a report change to commit before it checks the text", async () => {
+  const id = ids[11]!;
+  await prepareTranslation(id);
+  const cipher = await cipherFor(userId);
+  const answer = Promise.withResolvers<void>();
+  create.mockImplementationOnce(async () => {
+    await answer.promise;
+    return hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?");
+  });
+  const result = Promise.allSettled([translateReport(userId, id)]);
+  try {
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await db.transaction(async (tx) => {
+      const [writer] = await tx
+        .update(reports)
+        .set({ doctorQuestions: cipher.encryptJson(["What do my results mean?"]) })
+        .where(eq(reports.id, id))
+        .returning({ pid: sql<number>`pg_backend_pid()` });
+      answer.resolve();
+      await vi.waitFor(async () => {
+        const waiting = await db.select({ pid: sql<number>`pid` }).from(sql`pg_stat_activity`)
+          .where(sql`datname = current_database() and wait_event_type = 'Lock'
+            and ${writer!.pid} = any(pg_blocking_pids(pid))`);
+        expect(waiting.length).toBeGreaterThan(0);
+      });
+    });
+  } finally {
+    answer.resolve();
+    await result;
+  }
+  expect(await result).toMatchObject([{ status: "rejected", reason: { status: 409 } }]);
+  const [row] = await db.select().from(reports).where(eq(reports.id, id));
+  expect(row?.translations).toBeNull();
+});
 
 test("Monthly spend includes a refused Hindi translation.", async () => {
   const id = ids[1]!;
