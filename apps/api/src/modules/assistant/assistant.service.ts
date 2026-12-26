@@ -535,7 +535,13 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     ).catch((error: unknown) => {
       if (kept) kept.saving = undefined;
       if (written && error instanceof AppError && error.status === 500) {
-        pending.keep({ id, written }, userId);
+        pending.keep(
+          { id, written },
+          userId,
+          profileId,
+          `reports:${profileId}`,
+          `chat:${profileId}`,
+        );
       } else pending.drop();
       throw error;
     });
@@ -565,7 +571,7 @@ export async function listQuestions(userId: string, profileId: string) {
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   await repo.clearQuestions(userId, profileId);
-  purgePendingSaves(userId);
+  purgePendingSaves(`chat:${profileId}`);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */

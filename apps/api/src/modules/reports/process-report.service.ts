@@ -762,12 +762,18 @@ function pendingReport(jobId: string, reportId: string) {
         return result.value;
       },
       keep(value: PendingReport) {
-        result.keep({ ...value, profile }, ownerUserId);
+        result.keep(
+          { ...value, profile },
+          ownerUserId,
+          reportId,
+          profileId,
+          `reports:${profileId}`,
+        );
       },
       reportReads() {
         if (studies.value) return studies.value.reads;
         const reads: ReportReads = { studies: new Map(), studyIds: [] };
-        studies.keep({ reads, profile }, ownerUserId);
+        studies.keep({ reads, profile }, ownerUserId, reportId, profileId);
         return reads;
       },
     };
