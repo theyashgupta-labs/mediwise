@@ -106,17 +106,15 @@ export function ReportToolbar({
             <Pencil aria-hidden />
             {t.report.rename.open}
           </DropdownMenuItem>
-          {status !== "processing" && (
-            <DropdownMenuItem
-              variant="destructive"
-              className="min-h-11 md:min-h-8"
-              data-testid="report-delete"
-              onSelect={deleteReport.onSelect}
-            >
-              <Trash2 aria-hidden />
-              {t.report.delete}
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            variant="destructive"
+            className="min-h-11 md:min-h-8"
+            data-testid="report-delete"
+            onSelect={deleteReport.onSelect}
+          >
+            <Trash2 aria-hidden />
+            {t.report.delete}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>

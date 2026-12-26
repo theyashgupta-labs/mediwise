@@ -189,8 +189,11 @@ vi.mock("../modules/credits/credits.repo.js", () => ({
   },
 }));
 vi.mock("../modules/reports/reports.repo.js", () => ({
+  findReportStatus: async () => edge.status,
+  findReportSections: async () => ({ markers: 1, studies: 0, hasNarrative: false, hasScore: true }),
   findReportForProcessing: async (id: string) => ({
     id,
+    status: edge.status,
     profileId: "profile-1",
     ownerUserId: "owner-1",
     createdAt: new Date("2024-03-12T10:00:00Z"),
@@ -1085,26 +1088,32 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   ]);
 });
 
-test("reclassification trims the surviving pages to another fresh path", async () => {
+test("a queued read trims identity pages but a reread refuses a new identity answer", async () => {
   edge.files.length = 0;
   const pdf = textPdf([labPage, idPage, idPage]);
   const file = addFile(0, pdf);
-  for (const pages of [
-    ["lab_panel", "lab_panel", "identity_document"],
-    ["lab_panel", "identity_document"],
-  ]) {
-    const oldPath = file.storagePath;
-    edge.create
-      .mockResolvedValueOnce(classified(...pages))
-      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
-      .mockResolvedValueOnce(toolUse("map_markers", mappings));
-    await processReport(reportId, reportUsage(), true);
-    expect(file.storagePath).not.toBe(oldPath);
-    expect(edge.objects.has(oldPath)).toBe(false);
-  }
+  const original = file.storagePath;
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel", "lab_panel", "identity_document"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+  await read();
+
+  const trimmed = file.storagePath;
+  expect(trimmed).not.toBe(original);
+  expect(edge.objects.has(original)).toBe(false);
+  expect(await pdfPageTexts(edge.objects.get(trimmed)!)).toHaveLength(2);
+  edge.status = "done";
+  edge.create.mockReset().mockResolvedValueOnce(classified("lab_panel", "identity_document"));
+  await expect(processReport(reportId, reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.saved).toHaveLength(1);
+  expect(edge.uploads).toHaveLength(1);
+  expect(edge.removed).toEqual([original]);
+  expect(file.storagePath).toBe(trimmed);
   expect(file.sha256).toBe(sha256(pdf));
-  expect(file.pageClasses).toEqual(["lab_panel", "identity_document", "identity_document"]);
-  expect(await pdfPageTexts(edge.objects.get(file.storagePath)!)).toHaveLength(1);
+  expect(file.pageClasses).toEqual(["lab_panel", "lab_panel", "identity_document"]);
+  expect(await pdfPageTexts(edge.objects.get(trimmed)!)).toHaveLength(2);
 });
 
 test("an identity photo is deleted from storage and the lab file is still read", async () => {
@@ -1318,6 +1327,19 @@ test("a blood panel and two ultrasounds from three centres keep a lab per file a
   );
 });
 
+test("examination vitals alone cannot replace a scored lab report without a narrative", async () => {
+  edge.status = "done";
+  edge.files[0]!.pageClasses = ["lab_panel"];
+  edge.create
+    .mockResolvedValueOnce(classified("examination_form"))
+    .mockResolvedValueOnce(studies(examStudy));
+
+  await expect(processReport(reportId, reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(edge.saved).toEqual([]);
+  expect(edge.fileUpdates).toEqual([]);
+});
+
 test("examination form vitals become markers with a BMI and leave the lab score alone", async () => {
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
@@ -1475,6 +1497,7 @@ test("a PAP smear page is a pathology study with its result and impression, neve
 });
 
 test("a re-read classifies stored pages again, so a PAP smear stored as lab_panel becomes a pathology study", async () => {
+  edge.status = "done";
   edge.files.length = 0;
   const pdf = textPdf([labPage, papPage]);
   Object.assign(addFile(0, pdf), {
@@ -1489,11 +1512,14 @@ test("a re-read classifies stored pages again, so a PAP smear stored as lab_pane
 
   await processReport(reportId, reportUsage(), true);
 
-  expect(edge.fileUpdates).toEqual([
-    [
-      "file-0",
-      { sha256: sha256(pdf), pageClasses: ["identity_document", "lab_panel", "pathology_report"] },
-    ],
+  expect(edge.fileUpdates).toEqual([]);
+  expect(edge.saved[0]![7]).toEqual([
+    {
+      id: "file-0",
+      labName: "Sunrise Diagnostics",
+      sha256: sha256(pdf),
+      pageClasses: ["identity_document", "lab_panel", "pathology_report"],
+    },
   ]);
   expect(edge.uploads).toEqual([]);
   const extractCall = edge.create.mock.calls[2]?.[0] as { messages: unknown[] };
@@ -1514,6 +1540,7 @@ test("a re-read classifies stored pages again, so a PAP smear stored as lab_pane
 });
 
 test("a re-read that keeps the stored classes makes no classify call", async () => {
+  edge.status = "done";
   edge.files[0]!.pageClasses = ["lab_panel"];
   edge.create
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
