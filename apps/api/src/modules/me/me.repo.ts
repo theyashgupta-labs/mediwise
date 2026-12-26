@@ -30,10 +30,10 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, forgetUserKey } from "../../db/user-keys.js";
 
-const ownedProfileIds = (tx: Tx, ownerUserId: string) =>
+const ownedProfileIds = (tx: Pick<Tx, "select">, ownerUserId: string) =>
   tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.ownerUserId, ownerUserId));
 
-const ownedReportIds = (tx: Tx, ownerUserId: string) =>
+const ownedReportIds = (tx: Pick<Tx, "select">, ownerUserId: string) =>
   tx
     .select({ id: reports.id })
     .from(reports)
@@ -57,10 +57,11 @@ export async function updateSelfName(ownerUserId: string, name: string) {
   return row && cipher.decrypt(row.name);
 }
 
-async function listFilesByOwner(tx: Tx, ownerUserId: string, cipher: Cipher, withFiles: boolean) {
-  if (!withFiles) return [];
-  const rows = await tx
+function listFilesByOwner(tx: Pick<Tx, "select">, ownerUserId: string) {
+  return tx
     .select({
+      id: reportFiles.id,
+      skipReason: reportFiles.skipReason,
       reportId: reportFiles.reportId,
       path: reportFiles.storagePath,
       name: reportFiles.name,
@@ -68,6 +69,16 @@ async function listFilesByOwner(tx: Tx, ownerUserId: string, cipher: Cipher, wit
     .from(reportFiles)
     .where(inArray(reportFiles.reportId, ownedReportIds(tx, ownerUserId)))
     .orderBy(asc(reportFiles.reportId), asc(reportFiles.pageIndex));
+}
+
+export async function listFilePathsByOwner(ownerUserId: string) {
+  const rows = await listFilesByOwner(db, ownerUserId);
+  return rows.map(({ id, path, skipReason }) => ({ id, path, skipReason }));
+}
+
+async function exportFiles(tx: Tx, ownerUserId: string, cipher: Cipher, withFiles: boolean) {
+  if (!withFiles) return [];
+  const rows = await listFilesByOwner(tx, ownerUserId);
   return rows.map((row) => ({ ...row, name: cipher.decrypt(row.name) }));
 }
 
@@ -329,7 +340,7 @@ export async function exportByOwner(ownerUserId: string, withFiles = false) {
       const activity = await exportQuestionsAndConsents(tx, ownerUserId, cipher);
       const sharing = await exportShares(tx, ownerUserId);
       const billing = await exportBilling(tx, ownerUserId);
-      const files = await listFilesByOwner(tx, ownerUserId, cipher, withFiles);
+      const files = await exportFiles(tx, ownerUserId, cipher, withFiles);
       return { data: { ...records, ...details, ...activity, ...sharing, ...billing }, files };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

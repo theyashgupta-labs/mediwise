@@ -31,6 +31,12 @@ const store = vi.hoisted(() => {
       },
     },
     repo: {
+      listFilePathsByOwner: async (owner: string) =>
+        (state.paths.get(owner) ?? []).map((path, index) => ({
+          id: String(index),
+          path,
+          skipReason: null,
+        })),
       findSelfName: async (owner: string) => state.names.get(owner),
       updateSelfName: async (owner: string, name: string) => {
         state.names.set(owner, name);
@@ -63,6 +69,8 @@ const store = vi.hoisted(() => {
           payments: [],
         } satisfies Record<keyof Download, unknown[]>,
         files: (withFiles ? (state.paths.get(owner) ?? []) : []).map((path, index) => ({
+          id: String(index),
+          skipReason: null,
           reportId: "r1",
           path,
           name: index === 0 ? null : `page ${index}.jpg`,
