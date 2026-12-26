@@ -152,6 +152,7 @@ vi.mock("../lib/storage.js", () => ({
 }));
 vi.mock("../middleware/logger.js", () => ({
   log: {
+    warn: vi.fn(),
     info: (...args: unknown[]) => edge.logs.push(args.join(" ")),
     error: (...args: unknown[]) => edge.logs.push(args.join(" ")),
   },

@@ -83,6 +83,11 @@ async function samePages(dir: string, output: string, rendered: string, count: n
   return true;
 }
 
+function rejectTrim(reason: "warning" | "not_smaller" | "text_differs" | "pages_differ") {
+  log.warn(`PDF trim optimization failed reason=${reason}`);
+  return undefined;
+}
+
 async function smallerTrim(
   dir: string,
   input: string,
@@ -90,12 +95,13 @@ async function smallerTrim(
   output: string,
   originalSize: number,
 ) {
-  const { size } = await stat(output);
-  if (size <= originalSize) return;
+  const originalTrim = await stat(output).catch(() => undefined);
+  if (!originalTrim || originalTrim.size <= originalSize) return;
   const rendered = await renderRanges(dir, input, indexes);
-  if (!rendered || (await stat(rendered)).size >= size) return;
-  if ((await pageText(output)) !== (await pageText(rendered))) return;
-  if (!(await samePages(dir, output, rendered, indexes.length))) return;
+  if (!rendered) return rejectTrim("warning");
+  if ((await stat(rendered)).size >= originalTrim.size) return rejectTrim("not_smaller");
+  if ((await pageText(output)) !== (await pageText(rendered))) return rejectTrim("text_differs");
+  if (!(await samePages(dir, output, rendered, indexes.length))) return rejectTrim("pages_differ");
   return readFile(rendered);
 }
 

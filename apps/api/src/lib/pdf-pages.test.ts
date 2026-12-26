@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, test, vi } from "vitest";
+import { log } from "../middleware/logger.js";
 import { keepPdfPages } from "./pdf-pages.js";
 import { pdfPageTexts, renderPdfHeader, renderPdfPage, runPdfTool } from "./poppler.js";
 
 const run = vi.hoisted(() => vi.fn());
+
+vi.mock("../middleware/logger.js", () => ({ log: { warn: vi.fn() } }));
 
 vi.mock("node:child_process", async () => {
   const { promisify } = await import("node:util");
@@ -18,6 +21,7 @@ const pdf = Buffer.from("%PDF-1.7");
 const limit = expect.objectContaining({ timeout: 60_000, killSignal: "SIGKILL" });
 
 beforeEach(() => {
+  vi.mocked(log.warn).mockClear();
   run.mockReset().mockImplementation(async (command: string, args: string[]) => {
     const out = args.at(-1)!;
     if (command === "pdftoppm") await writeFile(`${out}.jpg`, "image");
@@ -137,6 +141,7 @@ test("a smaller trim without shared resources skips pdftocairo", async () => {
   const input = makePdf(false);
   expect((await keepPdfPages(input, [0, 1])).length).toBeLessThan(input.length);
   expect(run).not.toHaveBeenCalledWith("pdftocairo", expect.any(Array), expect.anything());
+  expect(log.warn).not.toHaveBeenCalled();
 });
 
 test("repeated indexes keep each copy of the page", async () => {
@@ -150,18 +155,19 @@ test("repeated indexes keep each copy of the page", async () => {
 });
 
 test.each([
-  ["conversion failure", null, "first result"],
-  ["conversion warning", "A\fB\f", "first result"],
-  ["a visible annotation", "A\fB\f", "first result"],
-  ["one block just over 24", "A\fB\f", "first result"],
-  ["one block just under 24", "A\fB\f", "small"],
-  ["scattered pixel noise", "A\fB\f", "small"],
-  ["changed dimensions", "A\fB\f", "first result"],
-  ["missing page", "A\fB\f", "first result"],
-  ["changed text", "A\fX\f", "first result"],
-  ["moved page break", "AB\f\f", "first result"],
-  ["spacing changes", " A\n\fB \f", "small"],
-])("trimming selects the correct PDF after %s", async (problem, text, expected) => {
+  ["conversion failure", null, "first result", "error=Error"],
+  ["conversion warning", "A\fB\f", "first result", "reason=warning"],
+  ["equal file sizes", "A\fB\f", "first result", "reason=not_smaller"],
+  ["a visible annotation", "A\fB\f", "first result", "reason=pages_differ"],
+  ["one block just over 24", "A\fB\f", "first result", "reason=pages_differ"],
+  ["one block just under 24", "A\fB\f", "small", null],
+  ["scattered pixel noise", "A\fB\f", "small", null],
+  ["changed dimensions", "A\fB\f", "first result", "reason=pages_differ"],
+  ["missing page", "A\fB\f", "first result", "reason=pages_differ"],
+  ["changed text", "A\fX\f", "first result", "reason=text_differs"],
+  ["moved page break", "AB\f\f", "first result", "reason=text_differs"],
+  ["spacing changes", " A\n\fB \f", "small", null],
+])("trimming selects the correct PDF after %s", async (problem, text, expected, warning) => {
   let joinedPath = "";
   run.mockImplementation(async (command: string, args: string[]) => {
     const out = args.at(-1)!;
@@ -171,7 +177,7 @@ test.each([
     }
     if (command === "pdftocairo") {
       if (text === null) throw new Error("killed");
-      await writeFile(out, "small");
+      await writeFile(out, problem === "equal file sizes" ? "other result" : "small");
       if (problem === "conversion warning") return { stdout: "", stderr: "decode error" };
     }
     const first = args.includes(joinedPath);
@@ -197,6 +203,9 @@ test.each([
   });
   const output = await keepPdfPages(pdf, [0, 1]);
   expect(output.toString()).toBe(expected);
+  expect(vi.mocked(log.warn).mock.calls).toEqual(
+    warning ? [[`PDF trim optimization failed ${warning}`]] : [],
+  );
   expect(run).toHaveBeenCalledWith("pdftocairo", expect.any(Array), limit);
 });
 
