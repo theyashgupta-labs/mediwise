@@ -259,7 +259,13 @@ async function store(
     if (!existing) {
       return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
     }
-    if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    if (row.usage) {
+      try {
+        await repo.insertClearedQuestion({ ...row, id: randomUUID() });
+      } catch {
+        await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+      }
+    }
     return existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
@@ -343,6 +349,8 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
   return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
+const maxReplayIds = 1024;
+const replayIds = new Map<string, string>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
@@ -371,15 +379,31 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
+  const key = JSON.stringify([userId, questionId]);
+  const reply = (row: StoredQuestion) => {
+    if (questionId && row.id !== questionId) {
+      replayIds.delete(key);
+      replayIds.set(key, row.id);
+      if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
+    }
+    return withChip(userId, row);
+  };
+  const match = async (id: string) =>
+    matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
   const lookup = async (start: string) => {
+    const remembered = replayIds.get(key);
+    if (remembered) {
+      const replay = await match(remembered);
+      if (replay) return { id: remembered, replay };
+    }
     for (let id = start; ; id = nextQuestionId(userId, id)) {
-      const existing = await repo.findQuestion(userId, id);
-      const replay = matchingQuestion(existing, profileId, body.question);
-      if (!existing || replay) return { id, replay };
+      if (!(await repo.findQuestionId(id))) return { id, replay: undefined };
+      const replay = await match(id);
+      if (replay) return { id, replay };
     }
   };
   let asked = questionId ? await lookup(questionId) : undefined;
-  if (asked?.replay) return withChip(userId, asked.replay);
+  if (asked?.replay) return reply(asked.replay);
   const focusFound = unwrap(report);
   const base = {
     userId,
@@ -401,7 +425,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       refusalKind: gated,
     });
     logQuestion(row.id, `gate:${gated}`, [], null, started);
-    return withChip(userId, row);
+    return reply(row);
   }
   await assertCanAsk(userId);
 
@@ -420,7 +444,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
       refusalKind: "not_in_data",
     });
     logQuestion(row.id, "empty:not_in_data", [], null, started);
-    return withChip(userId, row);
+    return reply(row);
   }
   const done = new Set(snapshot.reports.map(({ id }) => id));
   const missing = new Set<string>();
@@ -464,7 +488,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const kept = pending.value;
   if (!kept && asked) {
     asked = await lookup(asked.id);
-    if (asked.replay) return withChip(userId, asked.replay);
+    if (asked.replay) return reply(asked.replay);
   }
   const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
@@ -512,7 +536,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
         ? `refuse:${refusalKind}`
         : "answer";
   logQuestion(row.id, outcome, rules, usage, started);
-  return withChip(userId, row);
+  return reply(row);
 }
 
 export async function listQuestions(userId: string, profileId: string) {

@@ -69,6 +69,8 @@ const store = vi.hoisted(() => {
       isProfileReport: async (profileId: string, reportId: string) =>
         profileId === "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10" &&
         reportId === "e1000000-0000-4000-8000-000000000001",
+      findQuestionId: async (id: string) =>
+        rows.some((row) => row.id === id) ? { id } : undefined,
       findQuestion: async (userId: string, id: string) => {
         const row = rows.find((item) => item.userId === userId && item.id === id);
         return row && { ...pick(row), profileId: row.profileId };
