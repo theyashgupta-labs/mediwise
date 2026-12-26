@@ -277,13 +277,16 @@ test.each([
 });
 
 test.each([
-  ["stored risk change", "risk", null, true],
-  ["watch after confirmation", "risk", "watch", true],
-  ["question without a finding", "risk", null, false],
-  ["current watch despite a risk confirmation", "watch", "risk", true],
+  ["stored risk change", "risk", null, true, null],
+  ["watch after confirmation", "risk", "watch", true, null],
+  ["question without a finding", "risk", null, false, null],
+  ["current watch despite a risk confirmation", "watch", "risk", true, null],
+  ["TSH without a stored finding", "risk", null, false, "alone"],
+  ["TSH with an older visit remaining", "risk", null, false, "older"],
+  ["TSH settled by a later report", "risk", null, false, "settled"],
 ] as const)(
-  "deleting a comparison uses the current vital status for %s",
-  async (_, status, confirmation, keepBody) => {
+  "deleting a comparison uses the current marker status for %s",
+  async (_, status, confirmation, keepBody, tsh) => {
     const pressure = (date: string, value: number, status: "watch" | "risk"): Visit => ({
       date,
       labName: "Sample Lab",
@@ -300,8 +303,8 @@ test.each([
       ],
       studies: [],
     });
-    const previous = pressure(a.date, 132, "watch");
-    const current = pressure(b.date, status === "risk" ? 165 : 138, status);
+    const previous = tsh ? a : pressure(a.date, 132, "watch");
+    const current = tsh ? b : pressure(b.date, status === "risk" ? 165 : 138, status);
     visits.set("A", previous);
     visits.set("B", current);
     const later = confirmation
@@ -315,14 +318,31 @@ test.each([
       later.map((repeat) => ({ ...repeat, reportId: "C", linked: false })),
     );
     expect(findings[0]).toMatchObject({ kind: "change", severity: confirmation ?? status });
-    expect(doctorQuestions.join(" ")).toContain("went from 132 mmHg");
+    expect(doctorQuestions.join(" ")).toContain(tsh ? "went from 5.41" : "went from 132 mmHg");
     stored[0] = {
       id: "B",
       findings: keepBody ? [{ ...findings[0]!, body: "It rose from 132." }] : [],
       doctorQuestions,
     };
+    if (tsh === "older") visits.set("older", visit("2023-03-10", 3.12, "optimal"));
+    if (tsh === "settled") visits.set("C", visit("2025-02-11", 1.8, "optimal"));
     await deleteReport("owner", "A");
-    expect(JSON.stringify(stored)).not.toMatch(/132|2024/);
+    expect(JSON.stringify(stored)).not.toMatch(/132|5\.41|2024/);
+    if (tsh) {
+      expect(stored[0]!.findings).toMatchObject([
+        {
+          kind: tsh === "older" ? "change" : "risk",
+          citedKeys: ["tsh"],
+          title: expect.stringContaining(tsh === "older" ? "3.12" : "10.23"),
+          body: tsh === "settled" ? "Settled by the report of 11 Feb 2025." : openFindingFallback,
+        },
+      ]);
+      const question = tsh === "older" ? "went from 3.12" : "is 10.23";
+      expect(stored[0]!.doctorQuestions).toEqual(
+        tsh === "settled" ? [] : [expect.stringContaining(question)],
+      );
+      return;
+    }
     if (status === "watch") {
       expect(stored[0]).toEqual({ id: "B", findings: [], doctorQuestions: [] });
       return;

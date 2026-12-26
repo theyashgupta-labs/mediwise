@@ -109,9 +109,14 @@ export function rewriteHistory(
       questions: doctorQuestions.filter((question) => !built.doctorQuestions.includes(question)),
     });
     if (!rewriteFindings) {
-      const added = rebuilt.findings
-        .slice(built.findings.length)
-        .filter((risk) => !findings.some((row) => row.citedKeys.includes(risk.citedKeys[0]!)));
+      const missingRisk = (key: string) =>
+        keys.has(key) &&
+        !findings.some((row) => row.citedKeys.includes(key)) &&
+        visit.markers.find((row) => row.markerKey === key && row.status)?.status === "risk";
+      const added = rebuilt.findings.filter(
+        ({ kind, citedKeys }) =>
+          (kind === "risk" || kind === "change") && citedKeys.some(missingRisk),
+      );
       if (added.length) {
         const rank = Math.max(-1, ...findings.map((row) => row.rank)) + 1;
         const risks = engineFindings(added).map((row, index) => ({ ...row, rank: rank + index }));

@@ -454,7 +454,7 @@ export function restoreMissingRisks(
   for (const key of cited) missing.delete(key);
   if (dropped?.questions.length) {
     for (const key of dropped.keys) {
-      if (previous.some((finding) => finding.citedKeys.includes(key))) continue;
+      if (cited.has(key) || previous.some((finding) => finding.citedKeys.includes(key))) continue;
       const name = catalog.get(key)?.entry.name;
       if (name && dropped.questions.some((q) => q.startsWith(changeQuestionStart(name)))) {
         missing.add(key);
@@ -472,9 +472,7 @@ export function restoreMissingRisks(
     ...rebuilt,
     findings: [
       ...rebuilt.findings,
-      ...risks
-        .filter((risk) => !cited.has(risk.citedKeys[0]!))
-        .map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
+      ...risks.map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
     ],
     doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
       0,
