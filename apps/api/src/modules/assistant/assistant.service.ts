@@ -264,7 +264,13 @@ async function store(
       refusalKind: row.refusalKind ?? null,
       focusReportId: row.focusReportId ?? null,
     });
-    if (!("conflict" in saved)) return response(saved);
+    if (!("conflict" in saved)) {
+      const item = response(saved);
+      if (ticket.cleared && ticket.questionId) {
+        clearedAnswer(ticket, row.question).keep(item, ticket.userId);
+      }
+      return item;
+    }
     const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
     if (!existing) {
       return store(ticket, { ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
@@ -380,42 +386,38 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
 const maxReplayIds = 1024;
 const replayIds = new Map<string, string>();
 
-type QuestionTicket = { userId: string; profileId: string; cleared: boolean };
+type QuestionTicket = {
+  userId: string;
+  profileId: string;
+  questionId?: string;
+  cleared: boolean;
+};
 const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
+
+/**
+ * Retries replay the answer from the pending store because a cleared row holds no text.
+ *
+ * @remarks
+ * Every deletion and chat clear purges the user's entries from this store.
+ */
+function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
+  return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
+}
 
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
   const key =
     body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
   const active = key && inFlight.get(key);
   if (active) return active;
-  const ticket = { userId, profileId, cleared: false };
+  const ticket = { userId, profileId, questionId: body.questionId, cleared: false };
   running.add(ticket);
-  const request = runQuestion(ticket, body, key);
+  const request = answerQuestion(ticket, body).finally(() => {
+    running.delete(ticket);
+    if (key) inFlight.delete(key);
+  });
   if (key) inFlight.set(key, request);
   return request;
-}
-
-/**
- * Keep a marked request's successful promise in `inFlight` to avoid paying Claude twice.
- *
- * @remarks
- * The cleared row has no text to replay, so a retry would otherwise call Claude again.
- */
-async function runQuestion(ticket: QuestionTicket, body: AskQuestionInput, key?: string) {
-  let succeeded = false;
-  try {
-    const item = await answerQuestion(ticket, body);
-    succeeded = true;
-    return item;
-  } finally {
-    running.delete(ticket);
-    if (key) {
-      if (succeeded && ticket.cleared) {
-        setTimeout(() => inFlight.delete(key), 60 * minuteMs).unref();
-      } else inFlight.delete(key);
-    }
-  }
 }
 
 /**
@@ -435,6 +437,10 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
+  if (questionId) {
+    const cleared = clearedAnswer(ticket, body.question).value;
+    if (cleared) return withChip(userId, cleared);
+  }
   const key = JSON.stringify([userId, questionId]);
   const match = async (id: string) =>
     matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
@@ -610,8 +616,8 @@ export async function clearQuestions(userId: string, profileId: string) {
   for (const ticket of running) {
     if (ticket.userId === userId && ticket.profileId === profileId) ticket.cleared = true;
   }
-  purgePendingSaves(userId);
   await repo.clearQuestions(userId, profileId);
+  purgePendingSaves(userId);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */

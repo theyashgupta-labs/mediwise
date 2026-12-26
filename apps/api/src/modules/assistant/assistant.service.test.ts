@@ -57,6 +57,7 @@ const store = vi.hoisted(() => {
     facts: [] as Record<string, unknown>[],
     reviews: [] as { questionId: string; verdict: string }[],
     findVisits: vi.fn(),
+    findProfileById: vi.fn(),
     isOverBudget: vi.fn(),
     recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
@@ -98,9 +99,10 @@ vi.mock("../credits/index.js", () => ({
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
-  findProfileById: async () => ({ id: "profile" }),
+  findProfileById: store.findProfileById,
 }));
 
+const { purgePendingSaves } = await import("../spend/index.js");
 const {
   askQuestion,
   clearQuestions,
@@ -130,6 +132,7 @@ beforeEach(() => {
   store.facts = [];
   store.reviews = [];
   vi.clearAllMocks();
+  store.findProfileById.mockResolvedValue({ id: "profile" });
   store.repo.countQuestionsToday.mockResolvedValue(0);
   store.isOverBudget.mockResolvedValue(false);
   store.assertQuestionLeft.mockResolvedValue(undefined);
@@ -531,6 +534,46 @@ test("clear chat leaves no question that was awaiting a model answer", async () 
   const next = await ask("next", "Which date is on my report?");
   expect((await chat()).map((row) => row.question)).toEqual([next.question]);
   expect(JSON.stringify(store.create.mock.calls[1])).not.toContain(question);
+});
+
+async function clearWhileWaiting(userId: string) {
+  const { ask, entered, release } = waitingQuestion(userId);
+  const retry = () => ask("same");
+  const pending = retry();
+  await entered;
+  await clearQuestions(userId, "profile");
+  release();
+  return { pending, retry };
+}
+
+test("a retry cannot read a cleared answer after the owner loses access", async () => {
+  const { pending, retry } = await clearWhileWaiting("former-owner");
+  await pending;
+  store.findProfileById.mockResolvedValueOnce(undefined);
+  await expect(retry()).rejects.toMatchObject({
+    status: 404,
+    message: "We could not find this profile",
+  });
+  expect(store.create).toHaveBeenCalledTimes(1);
+});
+
+test("purging pending saves removes the cleared answer from retries", async () => {
+  const { pending, retry } = await clearWhileWaiting("purged");
+  const first = await pending;
+  purgePendingSaves("purged");
+  expect((await retry()).id).not.toBe(first.id);
+  expect(store.create).toHaveBeenCalledTimes(2);
+});
+
+test("a retry after citation lookup fails reuses the cleared answer", async () => {
+  store.repo.findCiteRows.mockRejectedValueOnce(new Error("Citation lookup failed"));
+  const { pending, retry } = await clearWhileWaiting("chips");
+  await expect(pending).rejects.toThrow("Citation lookup failed");
+  const item = await retry();
+  expect(item.id).toBe("same");
+  expect(item.sentences[0]?.text).toBe("Your report is from 4 Aug 2026.");
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect(store.repo.insertQuestion).toHaveBeenCalledTimes(1);
 });
 
 test("a retry after clear chat replays the waiting answer without another call", async () => {
