@@ -19,7 +19,7 @@ export async function runQuietLoad(load: () => Promise<unknown>) {
  * Reloads the page once per build when a code file fails to load, so the tab gets the files of the latest deploy.
  *
  * @remarks
- * The key holds the running entry URL, so a reload that brings the same build back stops at the error screen instead of looping. The error is not prevented, so TanStack Router keeps the old page until the reload starts. Vite emits it before the import rejects, so a pending quiet load delays the decision by one task.
+ * Vite emits the error before the import rejects, so a pending quiet load delays the decision by one task.
  */
 export function reloadForNewBuild(event?: Event & { payload?: unknown }) {
   if (quietLoads === 0) {
