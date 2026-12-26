@@ -693,7 +693,13 @@ test.each(["charged", "uncharged"])(
   async (kind) => {
     const { userId, profileId } = await fixture();
     await cipherFor(userId);
-    const row = { userId, profileId, question: "Test?", answer: { sentences: [] } };
+    const row = {
+      id: randomUUID(),
+      userId,
+      profileId,
+      question: "Test?",
+      answer: { sentences: [] },
+    };
     await race(userId, () => insertQuestion(row, kind === "charged" ? () => true : undefined));
     expect(await db.$count(assistantQuestions, eq(assistantQuestions.userId, userId))).toBe(0);
   },
@@ -710,6 +716,7 @@ test("A completed call keeps its usage without question or answer text after acc
     cacheWriteTokens: 0,
   };
   await insertClearedQuestion({
+    id: randomUUID(),
     userId,
     profileId,
     focusReportId: reportId,

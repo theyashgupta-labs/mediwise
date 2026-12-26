@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { hedgeStoredFinding, patterns } from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
@@ -338,7 +339,12 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   }
   if (gated) {
     recordAsk(userId);
-    const row = await store({ ...base, answer: { sentences: [] }, refusalKind: gated });
+    const row = await store({
+      ...base,
+      id: randomUUID(),
+      answer: { sentences: [] },
+      refusalKind: gated,
+    });
     logQuestion(row.id, `gate:${gated}`, [], null, started);
     return withChip(userId, row);
   }
@@ -352,7 +358,12 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   if (!stored) throw new AppError(404, "We could not find this profile");
   const snapshot = withAge(stored, new Date().toISOString().slice(0, 10));
   if (snapshot.reports.length === 0) {
-    const row = await store({ ...base, answer: { sentences: [] }, refusalKind: "not_in_data" });
+    const row = await store({
+      ...base,
+      id: randomUUID(),
+      answer: { sentences: [] },
+      refusalKind: "not_in_data",
+    });
     logQuestion(row.id, "empty:not_in_data", [], null, started);
     return withChip(userId, row);
   }
@@ -380,7 +391,7 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   const ask = askText(body.question, history, focus);
 
   const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
-  const pending = pendingSave<Awaited<ReturnType<typeof writeAnswer>>>(
+  const pending = pendingSave<{ id: string; written: Awaited<ReturnType<typeof writeAnswer>> }>(
     "assistant",
     userId,
     profileId,
@@ -391,7 +402,9 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     [...context.refs],
     ask,
   );
-  let written = pending.value;
+  const kept = pending.value;
+  const id = kept?.id ?? randomUUID();
+  let written = kept?.written;
   let failure: string | undefined;
   try {
     written ??= await writeAnswer(context, ask, usage);
@@ -409,16 +422,18 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   const row = await store(
     {
       ...base,
+      id,
       answer,
       refusalKind,
       rules,
       model: usage.model,
-      ...(pending.value ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
+      ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
     },
     chargeRule(answer, refusalKind),
   ).catch((error: unknown) => {
-    if (written && error instanceof AppError && error.status === 500) pending.keep(written, userId);
-    else pending.drop();
+    if (written && error instanceof AppError && error.status === 500) {
+      pending.keep({ id, written }, userId);
+    } else pending.drop();
     throw error;
   });
   pending.drop();

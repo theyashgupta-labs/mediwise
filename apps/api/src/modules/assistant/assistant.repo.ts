@@ -222,7 +222,7 @@ const questionColumns = {
 type QuestionRow = Omit<
   typeof assistantQuestions.$inferInsert,
   "charged" | "question" | "answer"
-> & { question: string; answer: AssistantAnswer };
+> & { id: string; question: string; answer: AssistantAnswer };
 
 /** Readers exclude cleared rows, the only ones with null text. */
 const openQuestion =
@@ -254,21 +254,33 @@ export async function insertQuestion(
     question: cipher.encrypt(row.question),
     answer: cipher.encryptJson(row.answer),
   };
-  const inserted = await db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
     await lockActiveAccount(tx, row.userId);
     const charged = canCharge ? canCharge(await findQuestionCounts(row.userId, tx)) : false;
     const [stored] = await tx
       .insert(assistantQuestions)
       .values({ ...sealed, charged })
+      .onConflictDoNothing({ target: assistantQuestions.id })
       .returning(questionColumns);
-    return stored!;
+    if (!stored) {
+      const [existing] = await tx
+        .select(questionColumns)
+        .from(assistantQuestions)
+        .where(and(eq(assistantQuestions.id, row.id), eq(assistantQuestions.userId, row.userId)));
+      if (!existing) throw new Error("Question not found for this account");
+      return existing;
+    }
+    return stored;
   });
-  return openQuestion(cipher)(inserted);
+  return openQuestion(cipher)(saved);
 }
 
 /** A lost profile still incurs Claude spend, without storing text or charging the user. */
 export async function insertClearedQuestion(row: QuestionRow) {
-  await db.insert(assistantQuestions).values({ ...row, ...clearedQuestion, profileId: null });
+  await db
+    .insert(assistantQuestions)
+    .values({ ...row, ...clearedQuestion, profileId: null })
+    .onConflictDoNothing({ target: assistantQuestions.id });
 }
 
 export async function countQuestionsToday(ownerUserId: string) {
