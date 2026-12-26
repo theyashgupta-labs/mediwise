@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { purgePendingSaves } from "../spend/index.js";
 import { yearReviewRoutes } from "../year-review/index.js";
 import { episodesRoutes, profileEpisodesRoutes, reportEpisodeRoutes } from "./episodes.routes.js";
 
@@ -701,6 +702,21 @@ describe("episode page", () => {
     expect(retry).toMatchObject({ status: 200, body: { summary: sentences } });
     expect(store.episodes[0]!.summary?.sentences).toEqual(sentences);
     expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);
+  });
+
+  test.each(ids.reports)("deleting visit %s discards the unsaved summary", async (reportId) => {
+    const id = await createWorkup();
+    const user = `summary-${reportId}`;
+    store.owners[ids.profile] = user;
+    const save = vi.spyOn(store.repo, "saveSummary").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+    const open = () => call("GET", `/episodes/${id}`, undefined, user);
+    expect((await open()).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    purgePendingSaves(reportId, `reports:${ids.profile}`);
+    expect((await open()).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(2);
   });
 
   test("deleting an episode discards its unsaved summary", async () => {

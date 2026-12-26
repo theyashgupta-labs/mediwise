@@ -397,6 +397,8 @@ type QuestionTicket = {
   questionId?: string;
   cleared: boolean;
   saved?: StoredQuestion;
+  pendingSave: ReturnType<typeof pendingRequest>;
+  dependencies: string[];
 };
 const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
@@ -406,7 +408,9 @@ function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, questi
 }
 
 function keepClearedAnswer(ticket: QuestionTicket) {
-  if (ticket.saved) clearedAnswer(ticket, ticket.saved.question).keep(ticket.saved, ticket.userId);
+  const { saved, userId, profileId, dependencies, pendingSave } = ticket;
+  if (!saved || !pendingSave.canKeep([userId, ...dependencies])) return;
+  clearedAnswer(ticket, saved.question).keep(saved, userId, ...dependencies, `chat:${profileId}`);
 }
 
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
@@ -414,7 +418,14 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
     body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
   const active = key && inFlight.get(key);
   if (active) return active;
-  const ticket = { userId, profileId, questionId: body.questionId, cleared: false };
+  const ticket = {
+    userId,
+    profileId,
+    questionId: body.questionId,
+    cleared: false,
+    pendingSave: pendingRequest(),
+    dependencies: [profileId, `reports:${profileId}`],
+  };
   running.add(ticket);
   const request = answerQuestion(ticket, body).finally(() => {
     running.delete(ticket);
@@ -431,8 +442,7 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
  * A gated question still counts toward the per-minute limit and daily cap.
  */
 async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
-  const { userId, profileId } = ticket;
-  const pendingSave = pendingRequest();
+  const { userId, profileId, pendingSave } = ticket;
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
   const [consent, report] = await Promise.allSettled([
@@ -494,6 +504,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   const stored = unwrap(profile);
   if (!stored) throw new AppError(404, "We could not find this profile");
   const snapshot = withAge(stored, new Date().toISOString().slice(0, 10));
+  ticket.dependencies.push(...snapshot.episodes.map((episode) => episode.id));
   if (snapshot.reports.length === 0) {
     const row = await store(ticket, {
       ...base,
@@ -588,7 +599,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
     ).catch((error: unknown) => {
       if (kept) kept.saving = undefined;
       if (written && error instanceof AppError && error.status === 500) {
-        pending.keep({ id, written }, userId);
+        pending.keep({ id, written }, userId, ...ticket.dependencies, `chat:${profileId}`);
       } else pending.drop();
       throw error;
     });
@@ -625,7 +636,7 @@ export async function clearQuestions(userId: string, profileId: string) {
   const replays = marked.filter(
     (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
   );
-  purgePendingSaves(userId);
+  purgePendingSaves(`chat:${profileId}`);
   for (const ticket of replays) keepClearedAnswer(ticket);
 }
 

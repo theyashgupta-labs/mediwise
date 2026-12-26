@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test, vi } from "vitest";
-import { pendingSave, purgePendingSaves } from "./spend.pending.js";
+import { pendingRequest, pendingSave, purgePendingSaves } from "./spend.pending.js";
 
 test("a paid rejection belongs to one step, owner and input until saved", () => {
   const intro = () => pendingSave<string[] | null>("intro", "alice", "profile", "hash");
@@ -80,6 +80,20 @@ test("a purge removes only the owner's entries and blocks their unfinished saves
   expect(answer("alice").value).toBe("new");
   answer("alice").drop();
   answer("bob").drop();
+});
+
+test("a purge blocks only unfinished requests with a matching tag", () => {
+  const request = pendingRequest();
+  purgePendingSaves("removed", "reports:family");
+  request("summary", "episode").keep("late", "alice", "family", "episode", "removed");
+  request("intro", "family").keep("late", "alice", "family", "reports:family");
+  request("report", "other").keep("paid", "alice", "family", "other");
+
+  expect(pendingSave("summary", "episode").value).toBeUndefined();
+  expect(pendingSave("intro", "family").value).toBeUndefined();
+  const other = pendingSave("report", "other");
+  expect(other.value).toBe("paid");
+  other.drop();
 });
 
 test("forgetting an old purge cannot allow an earlier save to survive", () => {

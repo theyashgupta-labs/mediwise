@@ -298,7 +298,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         );
         pending.drop();
       } catch (error) {
-        pending.keep(sentences, userId);
+        pending.keep(sentences, userId, profileId, `reports:${profileId}`);
         log.warn("Year review intro save failed", error);
       }
       return { ...review, intro: sentences ?? engineIntro(review) };
