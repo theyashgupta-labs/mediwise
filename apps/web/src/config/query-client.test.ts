@@ -33,6 +33,7 @@ test.each([
 test.each([
   { request: "first loader", refetch: true },
   { request: "loader after a failure", refetch: true },
+  { request: "loader after unmount", refetch: true },
   { request: "plain fetchQuery", refetch: false },
   { request: "loader with cached data", refetch: false },
   { request: "loader with an observer", refetch: false },
@@ -62,12 +63,12 @@ test.each([
   if (request === "loader with cached data") queryClient.setQueryData(queryKey, null);
 
   function mount() {
-    const meta = queryClient.getQueryCache().find({ queryKey })?.meta;
-    const observer = new QueryObserver(queryClient, { ...options, meta });
+    const observer = new QueryObserver(queryClient, options);
     const unsubscribe = observer.subscribe(() => undefined);
     return { observer, unsubscribe };
   }
 
+  if (request === "loader after unmount") mount().unsubscribe();
   let page = request === "loader with an observer" ? mount() : undefined;
   try {
     await queryClient.invalidateQueries({ refetchType: "none" });

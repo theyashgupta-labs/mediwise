@@ -2,6 +2,7 @@ import {
   type EnsureQueryDataOptions,
   MutationCache,
   type MutationMeta,
+  type Query,
   QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
@@ -21,11 +22,13 @@ export const queryClient = new QueryClient({
   }),
 });
 
+const loaderQueries = new WeakSet<Query>();
+
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type !== "updated" || event.action.type !== "invalidate") return;
   const { query } = event;
   if (
-    query.meta?.loader === true &&
+    loaderQueries.has(query) &&
     query.getObserversCount() === 0 &&
     query.state.fetchStatus === "fetching" &&
     query.state.data === undefined
@@ -44,6 +47,8 @@ export function ensureLoaderQuery<TData, TKey extends QueryKey>(
     predicate: (query) => query.state.status === "error" && query.state.data === undefined,
   });
   const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
-  const meta = { ...options.meta, loader: true };
-  return queryClient.ensureQueryData({ ...options, meta, retry });
+  const pending = queryClient.ensureQueryData({ ...options, retry });
+  const query = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+  if (query) loaderQueries.add(query);
+  return pending;
 }
