@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import empty from "../fixtures/repeat-study-empty.json";
+import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
@@ -132,6 +133,101 @@ describe("a pelvis study printed differently from an earlier abdomen and pelvis 
     });
     const unprinted = { ...after, studies: [breast, { ...pelvis, labName: null }] };
     expect(settleFinding(pelvisAlert, before, [unprinted])).toMatchObject({ labName: null });
+  });
+});
+
+describe("linked scans", () => {
+  const repeat = { ...laterStudy!, ...scans.repeat };
+  const normal = { ...laterStudy!, performedAt: repeat.performedAt };
+  const abdomen = laterWith({
+    studies: [{ ...laterStudy!, bodyRegion: "Abdomen", impression: "Normal abdomen." }],
+  });
+
+  test("a normal scan of another region leaves the alert open", () => {
+    const studies = [{ ...laterStudy!, ...scans.otherRegion }];
+    expect(settleFinding(alert, earlier, [laterWith({ studies })])).toBeUndefined();
+  });
+
+  test("a second scan that repeats the alert wins over a normal scan in the same report", () => {
+    const visit = laterWith({ studies: [normal, repeat] });
+    expect(settleFinding(alert, earlier, [visit])).toMatchObject({
+      state: "confirmed",
+      later: repeat.impression,
+    });
+  });
+
+  test("a delayed report of an older normal scan preserves the newer confirmation", () => {
+    const { reportId, date, performedAt } = scans.delayed;
+    const first = laterWith({ studies: [repeat] });
+    const last = laterWith({ reportId, date, studies: [{ ...laterStudy!, performedAt }] });
+    expect(settleFinding(alert, earlier, [first, last])).toMatchObject({
+      state: "confirmed",
+      date: repeat.performedAt,
+      reportId: first.reportId,
+    });
+  });
+
+  test("a normal scan before the alert scan leaves the alert open", () => {
+    const studies = [{ ...laterStudy!, ...scans.beforeAlert }];
+    expect(settleFinding(alert, earlier, [laterWith({ studies })])).toBeUndefined();
+  });
+
+  test("a repeat wins across reports even when the same-day normal report comes last", () => {
+    const first = laterWith({ studies: [repeat] });
+    const last = laterWith({ reportId: "normal", studies: [normal] });
+    expect(settleFinding(alert, earlier, [first, last])).toMatchObject({
+      state: "confirmed",
+      reportId: first.reportId,
+    });
+  });
+
+  test("a different alert blocks a same-day settlement and preserves an earlier confirmation", () => {
+    const other = { ...laterStudy!, id: "other", impression: "A pelvic nodule." };
+    const visit = laterWith({ studies: [laterStudy!, other] });
+    expect(settleFinding(alert, earlier, [visit])).toBeUndefined();
+    const first = laterWith({ reportId: "first", studies: [repeat] });
+    expect(settleFinding(alert, earlier, [first, visit])?.reportId).toBe("first");
+  });
+
+  test("a repeat without a region removes an older settlement without confirming the alert", () => {
+    const studies = [{ ...repeat, bodyRegion: null, performedAt: null }];
+    const last = laterWith({ reportId: "unknown", date: "2025-04-01", studies });
+    expect(settleFinding(alert, earlier, [later, last])).toBeUndefined();
+  });
+
+  test("each alert sentence contributes regions and a partial scan can only confirm", () => {
+    const study = { ...earlierStudy!, bodyRegion: "Abdomen and pelvis", result: "A liver lesion." };
+    const current = { ...earlier, studies: [study] };
+    expect(settleFinding(alert, current, [later])).toBeUndefined();
+    expect(settleFinding(alert, current, [abdomen])).toBeUndefined();
+    const partial = laterWith({ studies: [repeat] });
+    expect(settleFinding(alert, current, [partial])?.state).toBe("confirmed");
+  });
+
+  test("the head of the pancreas leaves all regions of the abdominal scan in scope", () => {
+    const impression = "A mass in the head of the pancreas.";
+    const studies = [{ ...earlierStudy!, bodyRegion: "Abdomen", impression }];
+    expect(settleFinding(alert, { ...earlier, studies }, [abdomen])?.state).toBe("settled");
+  });
+
+  test("a normal ultrasound without a region leaves the alert open", () => {
+    const studies = [{ ...laterStudy!, bodyRegion: null }];
+    expect(settleFinding(alert, earlier, [laterWith({ studies })])).toBeUndefined();
+  });
+
+  test("studies without a modality must have the same kind to settle an alert", () => {
+    const current = { ...earlier, studies: [{ ...earlierStudy!, kind: "pathology" }] };
+    const followUp = (kind: string) => laterWith({ studies: [{ ...laterStudy!, kind }] });
+    expect(settleFinding(alert, current, [followUp("examination")])).toBeUndefined();
+    expect(settleFinding(alert, current, [followUp("pathology")])?.state).toBe("settled");
+  });
+
+  test("a same-day ECG can settle an alert without a printed region", () => {
+    const ecg = { kind: "ecg", bodyRegion: null };
+    const studies = [{ ...earlierStudy!, ...ecg, impression: "ST elevation." }];
+    const clear = { ...laterStudy!, ...ecg, impression: "Normal ECG." };
+    const visit = laterWith({ date: earlier.date, studies: [clear] });
+    expect(settleFinding(alert, { ...earlier, studies }, [visit])?.state).toBe("settled");
   });
 });
 

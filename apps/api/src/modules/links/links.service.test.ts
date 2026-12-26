@@ -121,7 +121,7 @@ const risk = markerRepeat.earlier as Visit;
 const recheck = { ...(markerRepeat.later as Visit), date: "2025-02-11" };
 
 test.each([
-  { ...studyCase, first: flagged, last: clear, state: "settled" },
+  { ...studyCase, first: flagged, last: clear, state: "confirmed", reportId: "b" },
   { ...studyCase, first: clear, last: flagged, state: "confirmed" },
   {
     current: risk,

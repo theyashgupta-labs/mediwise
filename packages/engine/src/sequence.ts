@@ -168,35 +168,92 @@ function answerLine(study: VisitStudy, keys: Set<string>) {
   );
 }
 
+/**
+ * Lists the regions a later study must cover to settle the alert.
+ *
+ * @remarks
+ * If an alert sentence names no region the study covers, any of its regions could contain the finding.
+ */
+function wantedRegions(study: VisitStudy, alerts: string[]) {
+  const covered = regions(study);
+  const wanted = new Set<string>();
+  for (const sentence of alerts) {
+    const named = [...regions({ bodyRegion: sentence })].filter((key) => covered.has(key));
+    if (!named.length) return [...covered];
+    for (const key of named) wanted.add(key);
+  }
+  return [...wanted];
+}
+
+type Scan = { visit: LaterVisit; match: VisitStudy };
+type ScanDay = {
+  confirmed?: Scan;
+  unlocatedRepeat?: boolean;
+  otherAlert?: boolean;
+  normal?: Scan;
+};
+
 function settleAlert(
   study: VisitStudy,
   current: Visit,
   later: LaterVisit[],
 ): Settlement | undefined {
-  const line = alertLine([study.result, study.impression]);
+  const texts = [study.result, study.impression];
+  const alerts = sentencesOf(texts).filter((sentence) => alertLine([sentence]));
+  const [line] = alerts;
   if (!line) return undefined;
-  const keys = alertKeys([study.result, study.impression]);
+  const keys = alertKeys(texts);
+  const rules = [...keys];
+  const wanted = wantedRegions(study, alerts);
+  const type = modality(study);
+  const earlierDate = studyDate(current, study);
+  const days = new Map<string, ScanDay>();
+  for (const visit of later) {
+    if (!visit.linked) continue;
+    for (const match of visit.studies) {
+      const date = studyDate(visit, match);
+      if (date < earlierDate || modality(match) !== type) continue;
+      if (type === null && match.kind !== study.kind) continue;
+      const covered = regions(match);
+      const overlaps = type === "ecg" || wanted.some((key) => covered.has(key));
+      if (!overlaps && covered.size > 0) continue;
+      const text = [match.result, match.impression];
+      if (!sentencesOf(text).length) continue;
+      const found = alertKeys(text);
+      const repeats = rules.some((key) => found.has(key));
+      if (!overlaps && !repeats) continue;
+      const day: ScanDay = days.get(date) ?? {};
+      if (!overlaps) day.unlocatedRepeat = true;
+      else if (repeats) day.confirmed = { visit, match };
+      else if (found.size) day.otherAlert = true;
+      else if (type === "ecg" || wanted.every((key) => covered.has(key))) {
+        day.normal = { visit, match };
+      }
+      days.set(date, day);
+    }
+  }
+
   let settlement: Settlement | undefined;
-  for (const visit of later.filter(({ linked }) => linked)) {
-    const kind = visit.studies.filter((other) => other.kind === study.kind);
-    const match =
-      visit.studies.find((other) => sameStudy(study, other)) ??
-      (kind.length === 1 ? kind[0] : undefined);
-    if (!match || sentencesOf([match.impression, match.result]).length === 0) continue;
-    const found = alertKeys([match.result, match.impression]);
-    const repeats = [...keys].some((key) => found.has(key));
-    if (!repeats && found.size > 0) continue;
+  for (const date of [...days.keys()].sort()) {
+    const day = days.get(date)!;
+    if (!day.confirmed && day.unlocatedRepeat) {
+      settlement = undefined;
+      continue;
+    }
+    const scan = day.confirmed ?? (day.otherAlert ? undefined : day.normal);
+    if (!scan) continue;
+    const { visit, match } = scan;
     settlement = {
-      state: repeats ? "confirmed" : "settled",
+      state: day.confirmed ? "confirmed" : "settled",
       reportId: visit.reportId,
-      date: studyDate(visit, match),
-      earlierDate: studyDate(current, study),
+      date,
+      earlierDate,
       earlierLabName: studyLab(current, study),
       labName: studyLab(visit, match),
       earlier: line,
       later: answerLine(match, keys),
       subject: line,
-      alertKeys: [...keys],
+      alertKeys: rules,
     };
   }
   return settlement;
@@ -250,9 +307,9 @@ function settleMarker(
  * Tells whether a later report settles or confirms one finding of this visit, or undefined when none speaks to it.
  *
  * @remarks
- * A study alert needs a linked later study of the same modality and region: text with no alert line settles it, the same
- * alert rule confirms it, and a different alert or no text leaves it open. A risk or change finding of one marker takes the
- * status of the latest repeat of that marker by `repeatsMarker`, linked or not. `later` must be in date order.
+ * Linked studies of the same type count in scan date order because reports can arrive late.
+ * A repeat in one affected region takes priority that day, while settlement needs text without alerts
+ * covering every affected region (ECGs need no region). Marker repeats require `later` in report date order, linked or not.
  */
 export function settleFinding(
   finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds">,
