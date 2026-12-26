@@ -1,5 +1,5 @@
-import { lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-router";
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { useRouter, useRouterState } from "@tanstack/react-router";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
 import { runQuietLoad } from "@/common/utils/reload-new-build";
@@ -8,15 +8,17 @@ import { useMe } from "@/modules/me";
 import { AskLauncher } from "../components/ask-launcher";
 import { AskPanel } from "../components/ask-panel";
 import { OpenAskContext, type AskPrefill } from "../hooks/use-open-ask";
+import type { AskThreadContainer } from "./ask-thread-container";
 
-const AskThreadContainer = lazyRouteComponent(
-  () => import("./ask-thread-container"),
-  "AskThreadContainer",
-);
+let loaded: typeof AskThreadContainer | undefined;
 
-function preloadThread() {
-  return AskThreadContainer.preload?.();
+async function loadThread() {
+  const module = await import("./ask-thread-container");
+  loaded = module.AskThreadContainer;
+  return { default: loaded };
 }
+
+const LazyThread = lazy(loadThread);
 
 type AskWidgetContainerProps = { children: ReactNode };
 
@@ -33,10 +35,7 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
    * It reads the path when called: an identity that changed on navigation re-rendered each `useOpenAsk` page.
    */
   const open = useCallback(
-    (prefill: AskPrefill = {}) => {
-      void preloadThread();
-      setOpened({ ...prefill, path: router.state.location.pathname });
-    },
+    (prefill: AskPrefill = {}) => setOpened({ ...prefill, path: router.state.location.pathname }),
     [router],
   );
   const dropReport = useCallback(
@@ -44,10 +43,11 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
     [],
   );
   const shown = (me.data?.assistant.enabled ?? false) && path !== "/ask";
+  const AskThread = loaded ?? LazyThread;
 
   useEffect(() => {
     if (!shown) return;
-    const preload = () => void runQuietLoad(preloadThread);
+    const preload = () => void runQuietLoad(loadThread).catch(() => undefined);
     if (typeof window.requestIdleCallback === "function") {
       const id = window.requestIdleCallback(preload);
       return () => window.cancelIdleCallback(id);
@@ -73,7 +73,7 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
               </>
             }
           >
-            <AskThreadContainer
+            <AskThread
               variant="panel"
               reportId={opened?.report}
               prefill={opened?.q}

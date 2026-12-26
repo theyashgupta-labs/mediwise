@@ -2,7 +2,7 @@ const reloadKey = "mediwise-reload";
 let quietLoads = 0;
 
 /** A failed background import must not reload the page and discard what the user is typing. */
-export async function runQuietLoad(load: () => Promise<void> | undefined) {
+export async function runQuietLoad(load: () => Promise<unknown>) {
   quietLoads++;
   try {
     await load();
