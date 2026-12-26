@@ -11,6 +11,8 @@ import {
   lt,
   ne,
   not,
+  notExists,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -399,26 +401,27 @@ export async function findReportForProcessing(id: string) {
   return { ...report, dateOfBirth: cipher.decrypt(report.dateOfBirth), files };
 }
 
-export async function listPendingFileHashes(profileId: string, reportId: string, jobId: string) {
-  const current = alias(jobs, "current_job");
+export async function listPendingFileHashes(profileId: string, reportId: string) {
+  const current = alias(reports, "current_report");
   const rows = await db
     .select({ sha256: reportFiles.sha256 })
     .from(reportFiles)
     .innerJoin(reports, eq(reports.id, reportFiles.reportId))
     .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${reports.id}::text`)
-    .innerJoin(current, eq(current.id, jobId))
+    .innerJoin(current, eq(current.id, reportId))
     .where(
       and(
         eq(reports.profileId, profileId),
         ne(reports.id, reportId),
         inArray(reports.status, ["queued", "processing", "paused"]),
         isNull(reportFiles.skipReason),
+        isNotNull(reportFiles.sha256),
         eq(jobs.kind, "process_report"),
         unfinishedJob,
-        sql`(${jobs.createdAt}, ${jobs.id}) < (${current.createdAt}, ${current.id})`,
+        sql`(${reports.createdAt}, ${reports.id}) < (${current.createdAt}, ${current.id})`,
       ),
     );
-  return rows.map((row) => row.sha256);
+  return rows.flatMap((row) => row.sha256 ?? []);
 }
 
 /** An unfinished report can still fail and lose its files during cleanup. */
@@ -593,7 +596,7 @@ export async function saveReportResult(
   fileLabs: { id: string; labName: string | null }[] = [],
   skip: (current: ReportStatus) => boolean = () => false,
   jobId?: string,
-): Promise<boolean | "skipped"> {
+): Promise<boolean | "skipped" | "duplicate"> {
   const cipher = await cipherForReport(id);
   if (!cipher) return false;
   const { title: plainTitle, doctorQuestions, narrative, birth, ...rest } = report;
@@ -622,6 +625,20 @@ export async function saveReportResult(
     if (skip(locked.status)) return "skipped" as const;
     const funded = await hasFundedJob(tx, id, jobId);
     if (!funded) return "skipped" as const;
+    const copies = storedFileHashes(owner.profileId, ne(storedReport.id, id));
+    const kept = and(eq(reportFiles.reportId, id), isNull(reportFiles.skipReason));
+    const uncovered = tx
+      .select({ id: reportFiles.id })
+      .from(reportFiles)
+      .where(and(kept, or(isNull(reportFiles.sha256), notInArray(reportFiles.sha256, copies))));
+    const rows = !jobId
+      ? []
+      : await tx
+          .update(reportFiles)
+          .set({ skipReason: "duplicate" })
+          .where(and(kept, notExists(uncovered)))
+          .returning({ id: reportFiles.id });
+    if (rows.length) return "duplicate" as const;
     for (const file of fileLabs) {
       await tx
         .update(reportFiles)

@@ -134,11 +134,14 @@ const studyClasses = new Set<PageClass>([
   "pathology_report",
 ]);
 
+const duplicateMessage =
+  "This file was already in your reports. If you deleted that report, upload the file again.";
+
 async function isDuplicate(report: StoredReport, sha256: string, jobId?: string) {
-  const pending = jobId ? await repo.listPendingFileHashes(report.profileId, report.id, jobId) : [];
+  const pending = jobId ? await repo.listPendingFileHashes(report.profileId, report.id) : [];
   const stored = await repo.listProfileFileHashes(report.profileId, report.id);
   if (stored.includes(sha256)) return true;
-  if (pending.includes(sha256) || pending.includes(null)) throw new CopyPendingError();
+  if (pending.includes(sha256)) throw new CopyPendingError();
   return false;
 }
 
@@ -362,10 +365,7 @@ async function sortFiles(
   if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
-      throw new AppError(
-        409,
-        "This file was already in your reports. If you deleted that report, upload the file again.",
-      );
+      throw new AppError(409, duplicateMessage);
     }
     throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
   }
@@ -790,18 +790,23 @@ export function discardReportSave(jobId: string, reportId: string) {
 
 async function finishReport(reportId: string, result: PendingReport, pending?: PendingJob) {
   const { save } = result;
+  let saved: Awaited<ReturnType<typeof save>>;
   try {
-    const saved = await retryAfterPause(save, (error) => {
+    saved = await retryAfterPause(save, (error) => {
       if (error instanceof ClaimLostError) throw error;
       log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
     });
-    pending?.drop();
-    return saved;
   } catch (error) {
     if (error instanceof ClaimLostError) pending?.drop();
     else pending?.keep(result);
     throw error;
   }
+  pending?.drop();
+  if (saved === "duplicate") {
+    await drainStorageDeletions();
+    throw new AppError(409, duplicateMessage);
+  }
+  return saved;
 }
 
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */

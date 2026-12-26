@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
+  creditsLedger,
   findings,
   jobs,
   profiles,
@@ -212,6 +213,94 @@ test("deleting the last stored copy leaves a duplicate row that permits another 
   });
 });
 
+async function processingUpload(
+  userId: string,
+  profileId: string,
+  hashes: (string | null)[],
+  createdAt = new Date(),
+) {
+  const id = randomUUID();
+  const jobId = randomUUID();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, jobId));
+    await db.delete(creditsLedger).where(eq(creditsLedger.reportId, id));
+  });
+  await db
+    .insert(reports)
+    .values({ id, profileId, createdAt, sourceKind: "pdf", status: "processing" });
+  await db.insert(reportFiles).values(
+    hashes.map((sha256, pageIndex) => ({
+      reportId: id,
+      storagePath: `${userId}/${id}/${pageIndex}.pdf`,
+      mime: "application/pdf",
+      size: 1,
+      pageIndex,
+      sha256,
+    })),
+  );
+  await db.insert(creditsLedger).values({ userId, reportId: id, reason: "upload", delta: -1 });
+  await db.insert(jobs).values({
+    id: jobId,
+    kind: "process_report",
+    userId,
+    payload: { reportId: id, userId },
+    status: "running",
+    attempts: 1,
+  });
+  const save = (charged = true) => {
+    const claim = charged ? jobId : undefined;
+    return saveReportResult(id, { score: 80 }, [], [], [], [], [], [], undefined, claim);
+  };
+  const reasons = async () => (await listReportFiles(id)).map((file) => file.skipReason);
+  return { id, save, reasons };
+}
+
+test.each(["older", "newer"])("the %s upload keeps both files if it saves first", async (order) => {
+  const { userId, profileId } = await draft();
+  const hashes = ["1".repeat(64), "2".repeat(64)];
+  const older = await processingUpload(userId, profileId, hashes, new Date("2026-01-01"));
+  const newer = await processingUpload(userId, profileId, hashes, new Date("2026-01-02"));
+  const first = order === "older" ? older : newer;
+  const second = order === "older" ? newer : older;
+
+  expect(await first.save()).toBe(true);
+  expect(await second.save()).toBe("duplicate");
+  expect(await first.reasons()).toEqual([null, null]);
+  expect(await second.reasons()).toEqual(["duplicate", "duplicate"]);
+  expect(await rawReport(first.id)).toMatchObject({ status: "done", score: 80 });
+  expect(await rawReport(second.id)).toMatchObject({ status: "processing", score: null });
+});
+
+test.each(["new file", "unknown hash", "failed", "processing", "operator", "other profile"])(
+  "a save with %s succeeds and only a subsequent fully covered upload is discarded",
+  async (scenario) => {
+    const { userId, profileId, id } = await draft();
+    const hash = "3".repeat(64);
+    const status = scenario === "failed" || scenario === "processing" ? scenario : "done";
+    await db.update(reports).set({ status }).where(eq(reports.id, id));
+    await db.update(reportFiles).set({ sha256: hash }).where(eq(reportFiles.reportId, id));
+    const target = scenario === "other profile" ? randomUUID() : profileId;
+    if (target !== profileId) {
+      await db.insert(profiles).values({
+        id: target,
+        ownerUserId: userId,
+        name: (await cipherFor(userId)).encrypt("Sam"),
+        relation: "child",
+        ancestry: "unknown",
+      });
+    }
+    const hashes: (string | null)[] = [hash];
+    if (scenario === "new file") hashes.push("4".repeat(64));
+    if (scenario === "unknown hash") hashes.push(null);
+    const upload = await processingUpload(userId, target, hashes);
+    expect(await upload.save(scenario !== "operator")).toBe(true);
+    expect(await upload.reasons()).toEqual(hashes.map(() => null));
+
+    const repeat = await processingUpload(userId, target, [hash]);
+    expect(await repeat.save()).toBe("duplicate");
+  },
+);
+
 async function pendingCopy(status: ReportStatus) {
   const { userId, profileId, id } = await draft();
   onTestFinished(async () => {
@@ -219,15 +308,23 @@ async function pendingCopy(status: ReportStatus) {
   });
   const second = randomUUID();
   const sha256 = "e".repeat(64);
-  await db.update(reports).set({ status }).where(eq(reports.id, id));
+  await db
+    .update(reports)
+    .set({ status, createdAt: new Date("2026-01-01") })
+    .where(eq(reports.id, id));
   await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
-  await db.insert(reports).values({ id: second, profileId, sourceKind: "pdf", status: "queued" });
+  await db.insert(reports).values({
+    id: second,
+    profileId,
+    sourceKind: "pdf",
+    status: "queued",
+    createdAt: new Date("2026-01-02"),
+  });
   const job = { userId, kind: "process_report", createdAt: new Date("2026-01-02") };
-  const [firstId, secondId] = [randomUUID(), randomUUID()].sort();
-  const holder = { ...job, id: firstId!, payload: { reportId: id } };
-  const current = { ...job, id: secondId!, payload: { reportId: second } };
+  const holder = { ...job, id: randomUUID(), payload: { reportId: id } };
+  const current = { ...job, id: randomUUID(), payload: { reportId: second } };
   await db.insert(jobs).values(current);
-  const hashes = () => listPendingFileHashes(profileId, second, current.id);
+  const hashes = () => listPendingFileHashes(profileId, second);
   return { holder, current, hashes, sha256, profileId, id };
 }
 
@@ -241,7 +338,7 @@ test.each([
   ["failed", "running", false],
   ["draft", "queued", false],
 ] as const)(
-  "a %s report with an earlier %s job has pending copy = %s",
+  "an older %s report with a %s job has pending copy = %s",
   async (status, jobStatus, pending) => {
     const { holder, hashes, sha256 } = await pendingCopy(status);
     expect(await hashes()).toEqual([]);
@@ -250,33 +347,38 @@ test.each([
   },
 );
 
-test("an unknown hash delays a read only for an earlier unfinished job", async () => {
-  const { holder, hashes, id } = await pendingCopy("processing");
-  await db.update(reportFiles).set({ sha256: null }).where(eq(reportFiles.reportId, id));
-  await db.insert(jobs).values({ ...holder, createdAt: new Date("2026-01-03") });
-  expect(await hashes()).toEqual([]);
-  await db.update(jobs).set({ createdAt: holder.createdAt }).where(eq(jobs.id, holder.id));
-  expect(await hashes()).toEqual([null]);
-  await db.update(jobs).set({ status: "done" }).where(eq(jobs.id, holder.id));
-  expect(await hashes()).toEqual([]);
-});
-
-test("only an earlier report job with a kept file can delay another report", async () => {
+test("an older report with a newer job delays the newer report only for a known hash", async () => {
   const { holder, current, hashes, sha256, profileId, id } = await pendingCopy("processing");
   await db.insert(jobs).values({ ...holder, createdAt: new Date("2026-01-03") });
-  expect(await hashes()).toEqual([]);
-  const earlier = eq(jobs.id, holder.id);
-  await db
-    .update(jobs)
-    .set({ createdAt: new Date("2026-01-01") })
-    .where(earlier);
+  const holderJob = eq(jobs.id, holder.id);
   expect(await hashes()).toEqual([sha256]);
-  const other = await listPendingFileHashes(randomUUID(), current.payload.reportId, current.id);
-  expect(other).toEqual([]);
-  expect(await listPendingFileHashes(profileId, id, current.id)).toEqual([]);
-  await db.update(jobs).set({ kind: "lost_usage" }).where(earlier);
+  await db.insert(reportFiles).values({
+    reportId: current.payload.reportId,
+    storagePath: `${current.userId}/${current.payload.reportId}/0.pdf`,
+    mime: "application/pdf",
+    size: 1,
+    sha256,
+  });
+  expect(await listPendingFileHashes(profileId, id)).toEqual([]);
+  expect(await listPendingFileHashes(randomUUID(), current.payload.reportId)).toEqual([]);
+  const second = current.payload.reportId;
+  await db
+    .update(reports)
+    .set({ createdAt: new Date("2026-01-02") })
+    .where(eq(reports.id, id));
+  const [firstId, lastId] = [id, second].sort();
+  expect(await listPendingFileHashes(profileId, firstId!)).toEqual([]);
+  expect(await listPendingFileHashes(profileId, lastId!)).toEqual([sha256]);
+  await db
+    .update(reports)
+    .set({ createdAt: new Date("2026-01-01") })
+    .where(eq(reports.id, id));
+  await db.update(reportFiles).set({ sha256: null }).where(eq(reportFiles.reportId, id));
   expect(await hashes()).toEqual([]);
-  await db.update(jobs).set({ kind: holder.kind }).where(earlier);
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.update(jobs).set({ kind: "lost_usage" }).where(holderJob);
+  expect(await hashes()).toEqual([]);
+  await db.update(jobs).set({ kind: holder.kind }).where(holderJob);
   await db.update(reportFiles).set({ skipReason: "duplicate" }).where(eq(reportFiles.reportId, id));
   expect(await hashes()).toEqual([]);
 });
