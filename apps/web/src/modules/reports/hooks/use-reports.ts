@@ -6,14 +6,16 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { ensureLoaderQuery } from "@/config/query-client";
-import { getReport, getReports } from "../api";
+import { getReport, getReports, getReportSiblings } from "../api";
 import { inProgress } from "../config/status";
 import type { ReportSummary } from "../types";
 
+type ReportProgress = Pick<ReportSummary, "id" | "status">;
+
 async function invalidateIfReportFinished(
   client: QueryClient,
-  previous: ReportSummary[] | undefined,
-  current: ReportSummary[],
+  previous: ReportProgress[] | undefined,
+  current: ReportProgress[],
 ) {
   if (!previous) return;
   const pending = new Set(previous.filter((row) => inProgress(row.status)).map((row) => row.id));
@@ -51,36 +53,12 @@ export function useReports(profileId: string | undefined) {
   });
 }
 
-let reportListRun = 0;
-
-export function useAllReports(profileId: string | undefined) {
+export function useSiblings(profileId: string | undefined) {
   const query = useQuery({
-    queryKey: ["reports", "list", profileId, "all"],
+    queryKey: ["reports", "list", profileId, "siblings"],
     queryFn: async ({ client, queryKey }) => {
-      if (!profileId) return { items: [], complete: true };
-      const run = ++reportListRun;
-      let page = await getReports(profileId);
-      const result = { items: [...page.items], complete: true };
+      const result = await getReportSiblings(profileId ?? "");
       const cached = client.getQueryData<typeof result>(queryKey);
-      while (page.nextCursor !== null) {
-        const cursor = page.nextCursor;
-        try {
-          page = cached?.complete
-            ? await getReports(profileId, cursor)
-            : await client.fetchQuery({
-                queryKey: [...queryKey, run, cursor],
-                queryFn: () => getReports(profileId, cursor),
-                retry: client.getDefaultOptions().queries?.retry ?? 3,
-                staleTime: 0,
-                gcTime: 0,
-              });
-        } catch (error) {
-          if (cached?.complete) throw error;
-          result.complete = false;
-          break;
-        }
-        result.items.push(...page.items);
-      }
       await invalidateIfReportFinished(client, cached?.items, result.items);
       return result;
     },
@@ -91,7 +69,7 @@ export function useAllReports(profileId: string | undefined) {
 
   return {
     data: query.data?.items,
-    failed: query.data ? !query.data.complete : query.errorUpdateCount > 0,
+    failed: !query.data && query.errorUpdateCount > 0,
     refetch: () => query.refetch(),
   };
 }

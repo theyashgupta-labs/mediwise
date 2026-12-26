@@ -5,82 +5,95 @@ import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, resetApp, selfProfile } from "@/test/render-app";
-import { loadReport, useAllReports, useReport } from "./use-reports";
+import { loadReport, useReport, useSiblings } from "./use-reports";
 
 afterEach(resetApp);
 
-test("a report finishing on page two invalidates cached trends on refetch", async () => {
-  const first = { id: "00000000-0000-4000-8000-000000000123", status: "done" };
-  const second = { id: "00000000-0000-4000-8000-000000000124", status: "processing" };
-  const nextCursor = "older-reports";
-  fakeNetwork({
-    "GET /reports": ({ path }) =>
-      new URL(path, window.location.origin).searchParams.get("cursor") === nextCursor
-        ? { items: [second], nextCursor: null }
-        : { items: [first], nextCursor },
-  });
-  queryClient.setQueryData(["trends"], []);
-  const { result } = renderHook(() => useAllReports(selfProfile.id), {
+function renderSiblings() {
+  return renderHook(() => useSiblings(selfProfile.id), {
     wrapper: ({ children }) =>
       createElement(QueryClientProvider, { client: queryClient }, children),
   });
-  await waitFor(() => expect(result.current.data).toEqual([first, second]));
-  await act(async () => {
-    await result.current.refetch();
-  });
-  expect(queryClient.getQueryState(["trends"])?.isInvalidated).toBe(false);
+}
 
-  second.status = "done";
-  await act(async () => {
-    await result.current.refetch();
-  });
-  await waitFor(() => expect(result.current.data?.[1]?.status).toBe("done"));
-  expect(queryClient.getQueryState(["trends"])?.isInvalidated).toBe(true);
+test("30 reports need one sibling request and no list pages", async () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ id: String(i), status: "done" }));
+  const requests = fakeNetwork({ "GET /reports/siblings": () => ({ items }) });
+  const { result } = renderSiblings();
+  await waitFor(() => expect(result.current.data).toEqual(items));
+  expect(requests.map(({ path }) => path)).toEqual([
+    `/reports/siblings?profileId=${selfProfile.id}`,
+  ]);
 });
 
-test("a failed second page on refetch keeps the complete list without a load error", async () => {
-  const first = { id: "00000000-0000-4000-8000-000000000123", status: "done" };
-  const second = { id: "00000000-0000-4000-8000-000000000124", status: "done" };
+test("siblings poll every 10 seconds until completion and invalidate cached trends", async () => {
+  vi.useFakeTimers();
+  try {
+    const item = { id: "other", status: "processing" };
+    const requests = fakeNetwork({ "GET /reports/siblings": () => ({ items: [item] }) });
+    queryClient.setQueryData(["trends"], []);
+    renderSiblings();
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await advance(9_900);
+    expect(requests).toHaveLength(1);
+    await advance(200);
+    expect(requests).toHaveLength(2);
+    expect(queryClient.getQueryState(["trends"])?.isInvalidated).toBe(false);
+    item.status = "done";
+    await advance(10_000);
+    expect(requests).toHaveLength(3);
+    expect(queryClient.getQueryState(["trends"])?.isInvalidated).toBe(true);
+    await advance(10_000);
+    expect(requests).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a failed sibling refresh keeps the cached picker without a load error", async () => {
+  const items = [{ id: "other", status: "done" }];
   let refetching = false;
   fakeNetwork({
-    "GET /reports": ({ path }) => {
-      if (!new URL(path, window.location.origin).searchParams.has("cursor")) {
-        return { items: [first], nextCursor: "older-reports" };
-      }
-      return refetching
-        ? new Response(null, { status: 500 })
-        : { items: [second], nextCursor: null };
-    },
+    "GET /reports/siblings": () => (refetching ? new Response(null, { status: 500 }) : { items }),
   });
-  const { result, rerender } = renderHook(() => useAllReports(selfProfile.id), {
-    wrapper: ({ children }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children),
-  });
-  await waitFor(() => expect(result.current.data).toEqual([first, second]));
-
+  const { result, rerender } = renderSiblings();
+  await waitFor(() => expect(result.current.data).toEqual(items));
   refetching = true;
   await act(async () => {
     await result.current.refetch();
   });
   rerender();
-  expect(result.current.data).toEqual([first, second]);
+  expect(result.current.data).toEqual(items);
   expect(result.current.failed).toBe(false);
 });
 
-test("a retry loads both reports when page two fails once", async () => {
-  const first = { id: "00000000-0000-4000-8000-000000000123", status: "done" };
-  const second = { id: "00000000-0000-4000-8000-000000000124", status: "done" };
+test("a failed sibling request offers retry until it succeeds", async () => {
+  let available = false;
+  fakeNetwork({
+    "GET /reports/siblings": () =>
+      available ? { items: [] } : new Response(null, { status: 500 }),
+  });
+  const { result } = renderSiblings();
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  available = true;
+  await act(async () => {
+    await result.current.refetch();
+  });
+  await waitFor(() => expect(result.current.data).toEqual([]));
+  expect(result.current.failed).toBe(false);
+});
+
+test("the configured retry recovers from a transient sibling failure", async () => {
+  const items = [{ id: "other", status: "done" }];
   let failedOnce = false;
   fakeNetwork({
-    "GET /reports": ({ path }) => {
-      if (!new URL(path, window.location.origin).searchParams.has("cursor")) {
-        return { items: [first], nextCursor: "older-reports" };
-      }
-      if (!failedOnce) {
-        failedOnce = true;
-        return new Response(null, { status: 500 });
-      }
-      return { items: [second], nextCursor: null };
+    "GET /reports/siblings": () => {
+      if (failedOnce) return { items };
+      failedOnce = true;
+      return new Response(null, { status: 500 });
     },
   });
   const defaults = queryClient.getDefaultOptions();
@@ -89,51 +102,40 @@ test("a retry loads both reports when page two fails once", async () => {
     queries: { ...defaults.queries, retry: 1, retryDelay: 0 },
   });
   try {
-    const { result } = renderHook(() => useAllReports(selfProfile.id), {
-      wrapper: ({ children }) =>
-        createElement(QueryClientProvider, { client: queryClient }, children),
-    });
-    await waitFor(() => expect(result.current.data).toEqual([first, second]));
+    const { result } = renderSiblings();
+    await waitFor(() => expect(result.current.data).toEqual(items));
     expect(result.current.failed).toBe(false);
   } finally {
     queryClient.setDefaultOptions(defaults);
   }
 });
 
-test("invalidating reports requests page two again and keeps the newer answer", async () => {
-  const first = { id: "00000000-0000-4000-8000-000000000123", status: "done" };
-  const older = { id: "00000000-0000-4000-8000-000000000124", status: "done", title: "Old" };
+test("invalidating the profile list refreshes siblings and keeps the newer answer", async () => {
+  const first = { id: "first", status: "done" };
+  const older = { id: "other", status: "done", title: "Old" };
   const updated = { ...older, title: "Updated" };
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let pageTwoRequests = 0;
-  fakeNetwork({
-    "GET /reports": async ({ path }) => {
-      if (!new URL(path, window.location.origin).searchParams.has("cursor")) {
-        return { items: [first], nextCursor: "older-reports" };
-      }
-      pageTwoRequests += 1;
-      if (pageTwoRequests === 1) return new Response(null, { status: 500 });
-      if (pageTwoRequests === 2) {
+  const requests = fakeNetwork({
+    "GET /reports/siblings": async () => {
+      if (requests.length === 1) return { items: [first] };
+      if (requests.length === 2) {
         await held;
-        return { items: [older], nextCursor: null };
+        return { items: [first, older] };
       }
-      return { items: [updated], nextCursor: null };
+      return { items: [first, updated] };
     },
   });
-  const { result, rerender } = renderHook(() => useAllReports(selfProfile.id), {
-    wrapper: ({ children }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children),
-  });
+  const { result, rerender } = renderSiblings();
   await waitFor(() => expect(result.current.data).toEqual([first]));
 
   const retry = result.current.refetch();
-  await waitFor(() => expect(pageTwoRequests).toBe(2));
-  const refresh = queryClient.invalidateQueries({ queryKey: ["reports"] });
+  await waitFor(() => expect(requests).toHaveLength(2));
+  const refresh = queryClient.invalidateQueries({ queryKey: ["reports", "list", selfProfile.id] });
   try {
-    await waitFor(() => expect(pageTwoRequests).toBe(3));
+    await waitFor(() => expect(requests).toHaveLength(3));
     await waitFor(() => expect(result.current.data).toEqual([first, updated]));
   } finally {
     await act(async () => {

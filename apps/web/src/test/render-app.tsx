@@ -125,6 +125,7 @@ export function familyNetwork(handlers: Record<string, Handler> = {}) {
     "GET /me": () => me,
     "GET /profiles": () => [selfProfile, memberProfile],
     "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
     ...handlers,
   });
 }

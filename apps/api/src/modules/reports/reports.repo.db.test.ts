@@ -13,6 +13,7 @@ import {
   insertDraftReport,
   listReportFiles,
   listReportsByProfile,
+  listReportSiblings,
   saveReportResult,
   saveTranslation,
   translationStamp,
@@ -54,6 +55,37 @@ async function draft() {
 
 const rawReport = async (id: string) =>
   (await db.select().from(reports).where(eq(reports.id, id)))[0]!;
+
+test("siblings exclude drafts and other profiles and decrypt only the picker title", async () => {
+  const { userId, profileId } = await draft();
+  const other = await draft();
+  const cipher = await cipherFor(userId);
+  const [family] = await db
+    .insert(profiles)
+    .values({
+      ownerUserId: userId,
+      name: cipher.encrypt("Sam"),
+      relation: "child",
+      ancestry: "unknown",
+    })
+    .returning({ id: profiles.id });
+  const item = {
+    id: randomUUID(),
+    status: "processing" as const,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02T12:00:00Z"),
+  };
+  await db.insert(reports).values([
+    { ...item, profileId, sourceKind: "pdf", title: cipher.encrypt("March panel") },
+    { profileId: family!.id, sourceKind: "pdf", status: "done" },
+  ]);
+
+  expect(await listReportSiblings(userId, profileId, 100)).toEqual([
+    { ...item, title: "March panel" },
+  ]);
+  expect(await listReportSiblings(other.userId, profileId, 100)).toEqual([]);
+  expect(await listReportSiblings(userId, randomUUID(), 100)).toEqual([]);
+});
 
 test("a draft stores its file names as v1: strings and lists them as uploaded", async () => {
   const { id } = await draft();
