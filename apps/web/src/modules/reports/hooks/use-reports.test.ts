@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -186,8 +186,8 @@ test("a report failure does not reject the route", async () => {
   expect(requests).toHaveLength(1);
 });
 
-function watchReport() {
-  const report = { id: "00000000-0000-4000-8000-000000000123", status: "processing" };
+function watchReport(status = "processing") {
+  const report = { id: "00000000-0000-4000-8000-000000000123", status };
   const requests = fakeNetwork({ [`GET /reports/${report.id}`]: () => report });
   renderHook(() => useReport(report.id), {
     wrapper: ({ children }) =>
@@ -200,7 +200,7 @@ function watchReport() {
   return { report, requests, advance };
 }
 
-test("a report polls every 500 ms until fetch ten, then every 3 seconds until done", async () => {
+test("a report polls every 500 ms until fetch ten, then every second until done", async () => {
   vi.useFakeTimers();
   try {
     const { report, requests, advance } = watchReport();
@@ -210,7 +210,7 @@ test("a report polls every 500 ms until fetch ten, then every 3 seconds until do
     expect(requests).toHaveLength(2);
     await advance(4_000);
     expect(requests).toHaveLength(10);
-    await advance(2_900);
+    await advance(900);
     expect(requests).toHaveLength(10);
     report.status = "done";
     await advance(100);
@@ -218,6 +218,36 @@ test("a report polls every 500 ms until fetch ten, then every 3 seconds until do
     await advance(3_000);
     expect(requests).toHaveLength(11);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a paused report polls every 3 seconds after fetch ten", async () => {
+  vi.useFakeTimers();
+  try {
+    const { requests, advance } = watchReport("paused");
+    await advance(4_550);
+    expect(requests).toHaveLength(10);
+    await advance(2_900);
+    expect(requests).toHaveLength(10);
+    await advance(100);
+    expect(requests).toHaveLength(11);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a report makes no polling requests while the tab is hidden", async () => {
+  vi.useFakeTimers();
+  try {
+    const { requests, advance } = watchReport();
+    await advance(450);
+    expect(requests).toHaveLength(1);
+    focusManager.setFocused(false);
+    await advance(3_000);
+    expect(requests).toHaveLength(1);
+  } finally {
+    focusManager.setFocused(undefined);
     vi.useRealTimers();
   }
 });
