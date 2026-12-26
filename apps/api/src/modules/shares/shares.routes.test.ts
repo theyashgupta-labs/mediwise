@@ -217,28 +217,47 @@ test("a report that is not read yet cannot be shared", async () => {
   expect(res.status).toBe(409);
 });
 
-test("a share omits a self profile name taken from the email address", async () => {
-  await ensureSelfProfile("alice", "asha.rao1984@example.com");
-  expect(store.profile.name).toBe("asha.rao1984");
-  const { body } = await share();
-  const res = await open(body.token);
-  expect(res.status).toBe(200);
-  expect(store.getUserById).toHaveBeenCalledWith("alice");
-  expect(await res.json()).toMatchObject({
-    report: { header: { title: "Panel B" } },
-    person: { firstName: "" },
-  });
-});
+const signInEmail = "asha.rao1984@example.com";
 
-test("a share hides the full sign-in email supplied as the self profile name", async () => {
-  const email = "asha.rao1984@example.com";
-  await ensureSelfProfile("alice", email, email);
-  expect(store.profile.name).toBe(email);
-  const { body } = await share();
-  const res = await open(body.token);
-  expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ person: { firstName: "" } });
-});
+test.each([
+  { name: undefined, lookup: signInEmail, firstName: "" },
+  { name: signInEmail, lookup: signInEmail, firstName: "" },
+  { name: "Asha.rao1984@example.com", lookup: signInEmail, firstName: "" },
+  { name: "other@example.org", lookup: signInEmail, firstName: "" },
+  { name: "Arjun Mehta", lookup: signInEmail, firstName: "Arjun" },
+  { name: "Asha", lookup: "asha@example.com", firstName: "Asha" },
+  { name: "Arjun Mehta", lookup: "no email", firstName: "" },
+  { name: "Arjun Mehta", lookup: "error", firstName: "" },
+  { name: "Arjun Mehta", lookup: "offline", firstName: "" },
+  { name: "Arjun Mehta", lookup: "timeout", firstName: "" },
+])(
+  "a share shows '$firstName' for self name $name and lookup $lookup",
+  async ({ name, lookup, firstName }) => {
+    await ensureSelfProfile("alice", signInEmail, name);
+    expect(store.profile.name).toBe(name ?? "asha.rao1984");
+    if (lookup === "timeout") {
+      store.getUserById.mockReturnValueOnce(new Promise<never>(() => {}));
+    } else if (lookup === "offline") {
+      store.getUserById.mockRejectedValueOnce(new Error("offline"));
+    } else if (lookup === "error") {
+      store.getUserById.mockResolvedValueOnce({ data: { user: null }, error: { status: 500 } });
+    } else {
+      const user = lookup === "no email" ? {} : { email: lookup };
+      store.getUserById.mockResolvedValueOnce({ data: { user }, error: null });
+    }
+
+    const { body } = await share();
+    const response = open(body.token);
+    if (lookup === "timeout") await vi.advanceTimersByTimeAsync(6000);
+    const res = await response;
+    expect(res.status).toBe(200);
+    expect(store.getUserById).toHaveBeenCalledWith("alice");
+    expect(await res.json()).toMatchObject({
+      report: { header: { title: "Panel B" } },
+      person: { firstName },
+    });
+  },
+);
 
 test("a share keeps a typed non-self name without looking up the owner", async () => {
   store.profile.isSelf = false;
@@ -248,29 +267,6 @@ test("a share keeps a typed non-self name without looking up the owner", async (
     person: { firstName: "asha.rao1984" },
   });
   expect(store.getUserById).not.toHaveBeenCalled();
-});
-
-test("a share opens without the self name if Supabase fails or has no email", async () => {
-  store.getUserById
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce({ data: { user: null }, error: { status: 500 } })
-    .mockResolvedValueOnce({ data: { user: {} }, error: null });
-  const { body } = await share();
-  for (let i = 0; i < 3; i++) {
-    const res = await open(body.token);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ person: { firstName: "" } });
-  }
-});
-
-test("a share opens without the self name when the email lookup times out", async () => {
-  store.getUserById.mockReturnValueOnce(new Promise<never>(() => {}));
-  const { body } = await share();
-  const response = open(body.token);
-  await vi.advanceTimersByTimeAsync(6000);
-  const res = await response;
-  expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ person: { firstName: "" } });
 });
 
 test("an open link returns the export without a session and counts each open", async () => {
