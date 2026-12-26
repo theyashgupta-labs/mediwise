@@ -6,6 +6,7 @@ import { reportFiles, storageDeletions } from "../../db/schema.js";
 const path = storageDeletions.storagePath;
 const deadline = sql`now() + interval '130 minutes'`;
 
+/** Deadlines beyond the verification window protect uploads from a concurrent drain. */
 export async function listRemovablePaths(after?: string) {
   const live = db
     .select({ id: reportFiles.id })
@@ -33,6 +34,7 @@ export async function finishDeletions(paths: string[], startedAt: Date) {
     .where(and(inArray(path, paths), lt(storageDeletions.verifyAfter, startedAt)));
 }
 
+/** The one-hour lease protects the upload and expires so a crash cannot leave an orphan. */
 export async function queueStorageDeletion(
   storagePath: string,
   { tx = db, reserve = false }: { tx?: Tx | typeof db; reserve?: boolean } = {},
