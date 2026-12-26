@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ClaimLostError, ReadStoppedError } from "../../common/errors.js";
@@ -474,12 +474,21 @@ test("photos with stored classes are reclassified in parallel and keep their ord
     file.pageClasses = ["other"];
     file.sha256 = `hash-${file.id}`;
   }
+  let started = 0;
+  let release!: () => void;
+  const allStarted = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const { extracted, timing } = stubClassification(async (photo) => {
-    if (photo === 2) await delay(50);
+    if (photo === 1) return "lab_panel";
+    started++;
+    if (started === 3) release();
+    await allStarted;
+    if (photo === 2) await setImmediate();
     return "lab_panel";
   });
   await expect(processReport("r", reportUsage(), true)).rejects.toBe(extractionError);
-  expect(timing.peak).toBeGreaterThan(1);
+  expect(timing.peak).toBe(3);
   expect(extracted).toEqual([1, 2, 3, 4]);
 });
 
