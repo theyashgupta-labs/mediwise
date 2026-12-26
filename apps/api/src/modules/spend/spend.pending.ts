@@ -1,14 +1,7 @@
 import { createHash } from "node:crypto";
 
 type Step =
-  | "intro"
-  | "summary"
-  | "translation"
-  | "assistant"
-  | "cleared"
-  | "report"
-  | "studies"
-  | "findings";
+  "intro" | "summary" | "translation" | "assistant" | "cleared" | "report" | "studies" | "findings";
 type Entry = { tags: string[]; value: unknown; timer: NodeJS.Timeout };
 const results = new Map<string, Entry>();
 const reports = new Map<string, Entry>();
