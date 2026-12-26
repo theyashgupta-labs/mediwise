@@ -63,6 +63,33 @@ test("after idle time the first tap shows the input immediately without a loadin
   expect(panel.queryByRole("status")).toBeNull();
 });
 
+test("with no questions left the preloaded dialog takes focus and closes on one Escape", async () => {
+  let idle: (() => void) | undefined;
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+    idle = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+  network({
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "buy" },
+    }),
+  });
+  await renderApp("/");
+  const launcher = await screen.findByRole("button", { name: t.widget.open });
+  idle?.();
+  await vi.dynamicImportSettled();
+
+  fireEvent.click(launcher);
+  const panel = screen.getByRole("dialog");
+  expect(within(panel).getByRole("textbox", { name: t.inputLabel })).toBeTruthy();
+  expect(document.activeElement).toBe(panel);
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
 describe.each(["en", "hi"] as const)("the chat launcher in %s", (locale) => {
   const text = messages[locale].assistant;
 
