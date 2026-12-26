@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
 
 type Step =
-  "intro" | "summary" | "translation" | "assistant" | "cleared" | "report" | "studies" | "findings";
+  | "intro"
+  | "summary"
+  | "translation"
+  | "assistant"
+  | "cleared"
+  | "paid"
+  | "report"
+  | "studies"
+  | "findings";
 type Entry = { tags: string[]; value: unknown; timer: NodeJS.Timeout };
 const results = new Map<string, Entry>();
+const paid = new Map<string, Entry>();
 const reports = new Map<string, Entry>();
 const studies = new Map<string, Entry>();
 const hour = 3_600_000;
@@ -17,7 +26,7 @@ function remove(entries: Map<string, Entry>, key: string) {
 }
 
 export function purgePendingSaves(...tags: string[]) {
-  for (const entries of [results, reports, studies]) {
+  for (const entries of [results, paid, reports, studies]) {
     for (const [key, entry] of entries) {
       if (tags.some((tag) => entry.tags.includes(tag))) remove(entries, key);
     }
@@ -33,6 +42,12 @@ export function purgePendingSaves(...tags: string[]) {
   }
 }
 
+function storageFor(step: Step) {
+  if (step === "paid") return { entries: paid, limit: 10_000 };
+  if (step === "report") return { entries: reports, limit: 4 };
+  return { entries: step === "studies" ? studies : results, limit: 100 };
+}
+
 export function pendingRequest() {
   const started = revision;
   function canKeep(tags: string[]) {
@@ -42,8 +57,7 @@ export function pendingRequest() {
     const key = createHash("sha256")
       .update(JSON.stringify([step, ...inputs]))
       .digest("hex");
-    const entries = step === "report" ? reports : step === "studies" ? studies : results;
-    const limit = step === "report" ? 4 : 100;
+    const { entries, limit } = storageFor(step);
     let entry = entries.get(key);
     return {
       get value() {

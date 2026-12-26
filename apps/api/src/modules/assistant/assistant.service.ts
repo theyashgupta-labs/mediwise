@@ -256,11 +256,22 @@ function nextQuestionId(userId: string, id: string) {
 async function store(
   ticket: QuestionTicket,
   row: Parameters<typeof repo.insertQuestion>[0],
-  canCharge?: Parameters<typeof repo.insertQuestion>[1],
+  paid = false,
   kept = false,
 ): Promise<StoredQuestion> {
   try {
-    const saved = await repo.insertQuestion(row, canCharge, () => ticket.cleared);
+    let charged = false;
+    const charge = (counts: QuestionCounts) => {
+      charged = questionsLeftOf(counts) >= 1;
+      return charged;
+    };
+    const cited = row.answer.sentences.some(({ cites }) => cites.length > 0);
+    const canCharge = !paid && cited && row.refusalKind !== "fallback";
+    const saved = await repo.insertQuestion(
+      row,
+      canCharge ? charge : undefined,
+      () => ticket.cleared,
+    );
     const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
       ...stored,
       question: row.question,
@@ -269,6 +280,7 @@ async function store(
       focusReportId: row.focusReportId ?? null,
     });
     if (!("conflict" in saved)) {
+      if (charged && ticket.questionId) paidQuestion(ticket, row.question).keep(true, row.userId);
       const item = response(saved);
       if (ticket.cleared && ticket.questionId) {
         ticket.saved = item;
@@ -278,7 +290,7 @@ async function store(
     }
     const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
     if (!existing) {
-      return store(ticket, { ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
+      return store(ticket, { ...row, id: nextQuestionId(row.userId, row.id) }, paid, kept);
     }
     if (row.usage) {
       recordLostCall(row.userId);
@@ -289,7 +301,7 @@ async function store(
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store(ticket, { ...row, focusReportId: null }, canCharge, kept);
+      return store(ticket, { ...row, focusReportId: null }, paid, kept);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
@@ -356,14 +368,14 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
 }
 
 /** Reserve before awaiting to block concurrent bursts and release refusals so repeated 402s never become 429s. */
-async function assertCanAsk(userId: string) {
+async function assertCanAsk(userId: string, paid: boolean) {
   if (recentAsks(userId).length >= questionsPerMinute) throw new AppError(429, minuteLimitCopy);
   const at = recordAsk(userId);
   try {
     const [daily, budget, quota] = await Promise.allSettled([
       repo.countQuestionsToday(userId),
       isOverBudget(),
-      assertQuestionLeft(userId),
+      paid ? undefined : assertQuestionLeft(userId),
     ]);
     const stored = unwrap(daily);
     if (stored >= questionsPerDay) throw new AppError(429, dailyCapCopy);
@@ -379,13 +391,6 @@ async function assertCanAsk(userId: string) {
     releaseAsk(userId, at);
     throw error;
   }
-}
-
-/** Free answers skip the locked quota recount by returning undefined. */
-function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind | null) {
-  const cited = answer.sentences.some(({ cites }) => cites.length > 0);
-  if (!cited || refusalKind === "fallback") return undefined;
-  return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
 const maxReplayIds = 1024;
@@ -405,6 +410,17 @@ const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
 function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
   return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
+}
+
+/**
+ * A retry after an answer purge must not be charged again.
+ *
+ * @remarks
+ * The charge stays in memory for up to one hour on one API process.
+ */
+function paidQuestion(ticket: QuestionTicket, question: string) {
+  const { userId, profileId, questionId, pendingSave } = ticket;
+  return pendingSave<boolean>("paid", userId, profileId, questionId, question);
 }
 
 function keepClearedAnswer(ticket: QuestionTicket) {
@@ -435,12 +451,7 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
   return request;
 }
 
-/**
- * Gate before the focus check, caps and quota, so an emergency always gets its copy.
- *
- * @remarks
- * A gated question still counts toward the per-minute limit and daily cap.
- */
+/** Gate first so emergencies always get their copy but still count toward both rate limits. */
 async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   const { userId, profileId, pendingSave } = ticket;
   const started = Date.now();
@@ -495,7 +506,8 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
     logQuestion(row.id, `gate:${gated}`, [], null, started);
     return withChip(userId, row);
   }
-  const assertCanCall = await assertCanAsk(userId);
+  const paid = Boolean(questionId && paidQuestion(ticket, body.question).value);
+  const assertCanCall = await assertCanAsk(userId, paid);
 
   const [profile, questions] = await Promise.allSettled([
     repo.findSnapshot(profileId),
@@ -594,7 +606,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
         model: usage.model,
         ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
       },
-      chargeRule(answer, refusalKind),
+      paid,
       Boolean(kept),
     ).catch((error: unknown) => {
       if (kept) kept.saving = undefined;

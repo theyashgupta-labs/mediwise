@@ -67,6 +67,7 @@ const store = vi.hoisted(() => {
     isOverBudget: vi.fn(),
     recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
+    questionsLeftOf: vi.fn(() => 1),
     repo: {
       countQuestionsToday: vi.fn(),
       findQuestion: vi.fn(),
@@ -115,7 +116,7 @@ vi.mock("../spend/index.js", async (importOriginal) => ({
 }));
 vi.mock("../credits/index.js", () => ({
   assertQuestionLeft: store.assertQuestionLeft,
-  questionsLeftOf: () => 1,
+  questionsLeftOf: store.questionsLeftOf,
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
@@ -481,6 +482,11 @@ function paidQuestions(userId: string, earlier = 0) {
     if (!rows.has(row.id)) charges.push(false);
   });
   repo.countQuestionsToday.mockImplementation(async () => earlier + charges.length);
+  repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
+    for (const row of rows.values()) {
+      if (owner === userId && profile === row.profileId) row.clearedAt = new Date();
+    }
+  });
   store.create.mockResolvedValue({
     usage: { input_tokens: 1, output_tokens: 1 },
     content: [
@@ -505,11 +511,6 @@ function waitingQuestion(userId: string) {
   store.repo.listQuestions.mockImplementation(async () =>
     [...rows.values()].filter((row) => !row.clearedAt),
   );
-  store.repo.clearQuestions.mockImplementation(async (owner: string, profile: string) => {
-    for (const row of rows.values()) {
-      if (owner === userId && profile === row.profileId) row.clearedAt = new Date();
-    }
-  });
   let start!: () => void;
   let release!: () => void;
   const entered = new Promise<void>((resolve) => {
@@ -557,14 +558,14 @@ test("clear chat leaves no question that was awaiting a model answer", async () 
 });
 
 async function clearWhileWaiting(userId: string, snapshot?: StoredSnapshot) {
-  const { ask, entered, release } = waitingQuestion(userId);
+  const { ask, entered, release, charges } = waitingQuestion(userId);
   if (snapshot) store.repo.findSnapshot.mockResolvedValueOnce(snapshot);
   const retry = () => ask("same");
   const pending = retry();
   await entered;
   await clearQuestions(userId, "profile");
   release();
-  return { pending, retry };
+  return { pending, retry, charges };
 }
 
 test("a retry cannot read a cleared answer after the owner loses access", async () => {
@@ -579,11 +580,12 @@ test("a retry cannot read a cleared answer after the owner loses access", async 
 });
 
 test("purging pending saves removes the cleared answer from retries", async () => {
-  const { pending, retry } = await clearWhileWaiting("purged");
+  const { pending, retry, charges } = await clearWhileWaiting("purged");
   const first = await pending;
   purgePendingSaves("purged");
   expect((await retry()).id).not.toBe(first.id);
   expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, true]);
 });
 
 test.each([
@@ -615,17 +617,46 @@ test.each([
   expect(store.create).toHaveBeenCalledTimes(replay ? 1 : 2);
 });
 
-test("a report deleted while a cleared answer is waiting prevents its replay", async () => {
-  const userId = "waiting-delete";
-  const { ask, entered, release } = waitingQuestion(userId);
+test.each([false, true])("a retry after deletion is free (empty quota %s)", async (empty) => {
+  const userId = `waiting-delete-${empty}`;
+  const { ask, entered, release, charges } = waitingQuestion(userId);
   const pending = ask("same");
   await entered;
   purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   release();
   const first = await pending;
+  if (empty) store.assertQuestionLeft.mockRejectedValue(new AppError(402, "No questions left"));
   expect((await ask("same")).id).not.toBe(first.id);
   expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, false]);
+});
+
+test("a completed question stays paid after clearing chat and deleting a report", async () => {
+  const { ask, charges } = paidQuestions("completed");
+  await ask("same");
+  await clearQuestions("completed", "profile");
+  purgePendingSaves(ids.report, "reports:profile");
+  await ask("same");
+  expect(charges).toEqual([true, false]);
+});
+
+test("a different question with the same id costs a question after clearing chat", async () => {
+  const { ask, charges } = paidQuestions("changed");
+  await ask("same");
+  await clearQuestions("changed", "profile");
+  await ask("same", "Which date is on my report?");
+  expect(charges).toEqual([true, true]);
+});
+
+test.each(["fallback", "lost quota"])("a retry costs a question after %s", async (reason) => {
+  const { ask, charges } = paidQuestions(reason);
+  if (reason === "fallback") store.create.mockRejectedValueOnce(new Error("offline"));
+  else store.questionsLeftOf.mockReturnValueOnce(0);
+  await ask("same");
+  await clearQuestions(reason, "profile");
+  await ask("same");
+  expect(charges).toEqual([false, true]);
 });
 
 test("a retry after citation lookup fails reuses the cleared answer", async () => {
@@ -699,6 +730,7 @@ test("a retry after clear chat replays the waiting answer without another call",
   vi.advanceTimersByTime(1);
   expect((await ask("same")).id).not.toBe(item.id);
   expect(store.create).toHaveBeenCalledTimes(2);
+  expect(charges).toEqual([true, true]);
 });
 
 test.each([
