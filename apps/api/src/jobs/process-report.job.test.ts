@@ -128,6 +128,7 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   listUserJobsLastDay: async () => [],
 }));
 vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
+  hasQueuedDeletion: async (path: string) => edge.queued.includes(path),
   queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
     if (untrimmed) return;
     if (reserve) return;

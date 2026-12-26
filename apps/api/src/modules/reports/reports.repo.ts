@@ -26,7 +26,9 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  canRetryReport,
   closeReportJobs,
+  droppedOriginal,
   expiredDraft,
   expiredOriginal,
   findCreditUsage,
@@ -68,7 +70,7 @@ const ownedBy = (ownerUserId: string) =>
 
 export async function findReportById(ownerUserId: string, id: string) {
   const [row] = await db
-    .select({ ...reportColumns, expiredDraft })
+    .select({ ...reportColumns, expiredDraft, canRetry: canRetryReport(db) })
     .from(reports)
     .where(and(eq(reports.id, id), ownedBy(ownerUserId)));
   return row && openReport(await cipherFor(ownerUserId))(row);
@@ -257,7 +259,7 @@ export async function findDetailById(ownerUserId: string, id: string) {
   const prefix = sql`${ownerUserId} || '/' || ${reports}.${sql.identifier("id")}::text || '/'`;
   const [row] = await db
     .select({
-      report: reportColumns,
+      report: { ...reportColumns, canRetry: canRetryReport(db) },
       date: visitDate,
       insights: insightColumns,
       hasStorageDeletions: sql<boolean>`exists (
@@ -523,8 +525,7 @@ export async function updateReportStatus(
     const requireExpired = trimFailure?.requireExpired;
     const reportFile = eq(reportFiles.reportId, id);
     const original = untrimmedOriginal(tx);
-    const dropped = and(eq(reportFiles.skipReason, "identity"), isNull(reportFiles.pageClasses));
-    const match = !requireExpired ? or(original, dropped) : expiredOriginal(tx);
+    const match = !requireExpired ? or(original, droppedOriginal) : expiredOriginal(tx);
     const affected = !trimFailure
       ? []
       : await tx
@@ -546,7 +547,10 @@ export async function updateReportStatus(
       return "skipped" as const;
     }
     await refundHeldCredits(tx, owner.userId, refundIds);
-    await tx.update(reportFiles).set({ skipReason: "identity" }).where(and(reportFile, original));
+    await tx
+      .update(reportFiles)
+      .set({ skipReason: "identity" })
+      .where(and(reportFile, isNull(reportFiles.skipReason)));
     return "dropped" as const;
   });
   change.rethrowAfterCommit();

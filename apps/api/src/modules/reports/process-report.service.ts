@@ -64,7 +64,11 @@ import {
   studyRequest,
   vitalValues,
 } from "../studies/index.js";
-import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
+import {
+  drainStorageDeletions,
+  hasQueuedDeletion,
+  queueStorageDeletion,
+} from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
@@ -287,6 +291,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             } finally {
               releaseFileBytes(trimmed);
             }
+          } else if (file.pageClasses === null && (await hasQueuedDeletion(file.storagePath))) {
+            throw new AppError(422, trimFailureMessage);
           }
           await assertJobClaim("write");
           if (pendingPath) {
