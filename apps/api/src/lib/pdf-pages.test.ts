@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { deflateSync, inflateSync } from "node:zlib";
 import sharp from "sharp";
@@ -83,10 +83,12 @@ function assemblePdf(objects: string[]) {
 
 const markers = ["IMAGE_SAMPLE", "FORM_SAMPLE", "FIELD_ONE", "FIELD_TWO"];
 
+function stream(body: string, dict = "") {
+  return `<<${dict}/Length ${body.length}>>\nstream\n${body}\nendstream`;
+}
+
 function sharedResourcesPdf(stamped: boolean) {
   const font = "/Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>";
-  const stream = (body: string, dict = "") =>
-    `<<${dict}/Length ${body.length}>>\nstream\n${body}\nendstream`;
   const page = (content: number, annotations = "") =>
     `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources 6 0 R/Contents ${content} 0 R${annotations}>>`;
   const form = deflateSync("BT /F1 12 Tf 5 5 Td (FORM_SAMPLE) Tj ET").toString("latin1");
@@ -140,6 +142,78 @@ async function usePoppler() {
   run.mockImplementation(promisify(execFile));
 }
 
+test("a trim drops the shared JBIG2 symbol dictionary", async () => {
+  await usePoppler();
+  const globals = Buffer.from(
+    "000000000000000000005600010000000200000002f09e17f000" +
+      "ffff8001".repeat(8) +
+      "785fc053594d424f4c2d555345442d4f4e4c592d4f4e2d52454d4f5645442d5041474521210080",
+    "hex",
+  );
+  const page = (image: number) =>
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</Im ${image} 0 R>>>>/Contents 5 0 R>>`;
+  const image = (symbol: string) => {
+    const data = Buffer.from(
+      "00000001300001000000130000001000000011000000000000000000000000000002062000010000002d" +
+        "0000001000000011000000000000000000001100000000000101" +
+        "00".repeat(18) +
+        symbol,
+      "hex",
+    );
+    return stream(
+      data.toString("latin1"),
+      "/Type/XObject/Subtype/Image/Width 16/Height 17/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 8 0 R>>",
+    );
+  };
+  const input = assemblePdf([
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+    page(6),
+    page(7),
+    stream("q 320 0 0 340 50 100 cm /Im Do Q"),
+    image("04"),
+    image("14"),
+    stream(globals.toString("latin1")),
+  ]);
+  const output = await keepPdfPages(input, [0]);
+  expect(output.includes(globals)).toBe(false);
+  expect(log.warn).toHaveBeenCalledWith("PDF trim optimization failed reason=shared_image_data");
+});
+
+test("a cropped page keeps only its half of a shared image", async () => {
+  await usePoppler();
+  const page = (box: string) =>
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/CropBox[${box}]/Resources<</XObject<</Im 6 0 R>>>>/Contents 5 0 R>>`;
+  const input = assemblePdf([
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+    page("0 0 100 100"),
+    page("100 0 200 100"),
+    stream("q 200 0 0 100 0 0 cm /Im Do Q"),
+    stream(
+      "\x00\x00\xff".repeat(100) + "\xff\x00\x00".repeat(100),
+      "/Type/XObject/Subtype/Image/Width 200/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8",
+    ),
+  ]);
+  const output = await keepPdfPages(input, [0]);
+  const pixels = await sharp(await renderPdfPage(output, 0))
+    .raw()
+    .toBuffer();
+  expect(pixels[2]).toBeGreaterThan(200);
+  expect(pixels.some((value, i) => i % 3 === 0 && value > pixels[i + 2]!)).toBe(false);
+});
+
+test("all three previews bound the long side and use the full page", async () => {
+  await usePoppler();
+  await keepPdfPages(makePdf(false), [0, 1]);
+  const previews = run.mock.calls.filter(([tool]) => tool === "pdftoppm");
+  expect(previews).toHaveLength(3);
+  for (const [, args] of previews) {
+    expect(args.slice(0, 2)).toEqual(["-scale-to", "421"]);
+    expect(args).not.toContain("-cropbox");
+  }
+});
+
 test.each([false, true])(
   "trims drop unused objects after page removal (stamp %s)",
   async (stamp) => {
@@ -167,6 +241,17 @@ test.each([false, true])(
     }
   },
 );
+
+test("dropping the first page of the 2024 sample keeps the remaining text", async () => {
+  await usePoppler();
+  const input = await readFile(new URL("../../fixtures/golden/sample-2024.pdf", import.meta.url));
+  const output = await keepPdfPages(input, [1, 2]);
+  expect(log.warn).not.toHaveBeenCalled();
+  expect(await pdfPageTexts(output)).toEqual([
+    expect.stringContaining("Total Leucocyte Count"),
+    expect.stringContaining("Red Blood Cells"),
+  ]);
+});
 
 test("dropping the first page keeps a shared image without increasing the PDF size", async () => {
   await usePoppler();
@@ -237,6 +322,7 @@ test.each([
   ["changed text", "A\fX\f", "text_differs"],
   ["moved page break", "AB\f\f", "text_differs"],
   ["spacing changes", " A\n\fB \f", null],
+  ["a ligature", "\ufb01\fB\f", null],
 ])("trimming selects the correct PDF after %s", async (problem, text, warning) => {
   const jpeg = await sharp({ create: { width: 2, height: 1, channels: 3, background: "red" } })
     .jpeg()
@@ -273,11 +359,17 @@ test.each([
         await writeFile(`${out}-2.ppm`, Buffer.concat([Buffer.from(`P6\n${size}\n255\n`), pixels]));
       }
     }
-    return { stdout: first ? "A\fB\f" : text, stderr: "" };
+    const original = problem === "a ligature" ? "fi\fB\f" : "A\fB\f";
+    return { stdout: first ? original : text, stderr: "" };
   });
   const output = await keepPdfPages(pdf, [0, 1]);
   if (warning) {
     expect(output.includes(jpeg)).toBe(true);
+    expect(run).toHaveBeenCalledWith(
+      "pdftoppm",
+      expect.arrayContaining(["-jpeg", "-scale-to", "1568", "-cropbox"]),
+      limit,
+    );
     expect(output.toString("latin1").match(/\/DCTDecode/g)).toHaveLength(2);
   } else {
     expect(output.toString()).toBe("vector result");
@@ -307,4 +399,37 @@ test.each(["timeout", "unreadable JPEG"])("a raster %s rejects the trim", async 
     message: "We could not remove the ID page from this PDF. Upload the report without that page.",
   });
   expect(log.warn).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["Syntax Error (12): Bad image parameters", true],
+  ["Syntax Error: Unknown filter 'X'", true],
+  ["Syntax Error: Did no succeed opening JPX Stream.", true],
+  ["Syntax Error (9): Unknown segment type in JBIG2 stream", true],
+  ["Syntax Error: Unknown operator 'foo'", false],
+  ["Syntax Error: No font in show", false],
+  ["66 extraneous bytes after segment", false],
+])("raster rendering handles %s", async (stderr, damaged) => {
+  const jpeg = await sharp({ create: { width: 2, height: 1, channels: 3, background: "red" } })
+    .jpeg()
+    .toBuffer();
+  run.mockRejectedValueOnce(Object.assign(new Error("conversion failed"), { code: 1 }));
+  run.mockImplementationOnce(async (_tool: string, args: string[]) => {
+    await writeFile(`${args.at(-1)}.jpg`, jpeg);
+    return { stdout: "", stderr: `warning\n${stderr}\n` };
+  });
+  const result = keepPdfPages(pdf, [0]);
+  if (damaged) {
+    await expect(result).rejects.toMatchObject({ status: 422 });
+  } else {
+    expect((await result).includes(jpeg)).toBe(true);
+  }
+});
+
+test.each(["ENOSPC", "ENOMEM", "EAGAIN", "ENOENT"])("%s allows retries", async (code) => {
+  const error = Object.assign(new Error("system failure"), { code });
+  run.mockRejectedValueOnce(error);
+  await expect(keepPdfPages(pdf, [0])).rejects.toBe(error);
+  run.mockRejectedValueOnce(new Error("killed")).mockRejectedValueOnce(error);
+  await expect(keepPdfPages(pdf, [0])).rejects.toBe(error);
 });

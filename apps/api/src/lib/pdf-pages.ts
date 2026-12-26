@@ -8,6 +8,12 @@ import { runPdfTool } from "./poppler.js";
 
 class PdfWarning extends Error {}
 
+function rethrowSystemError(error: unknown) {
+  if (typeof error === "object" && error && "code" in error && typeof error.code === "string") {
+    throw error;
+  }
+}
+
 async function checkedTool(...args: Parameters<typeof runPdfTool>) {
   const { stdout, stderr } = await runPdfTool(...args);
   if (stderr.length) throw new PdfWarning();
@@ -42,7 +48,9 @@ async function pageText(path: string, range: string[] = []) {
   const stdout = await checkedTool("pdftotext", ["-layout", "-enc", "UTF-8", ...range, path, "-"], {
     maxBuffer: 64 * 1024 * 1024,
   });
-  return stdout.replace(/[ \r\n]/g, "");
+  return stdout
+    .replace(/[\ufb00-\ufb06]/g, (ligature) => ligature.normalize("NFKC"))
+    .replace(/[ \r\n]/g, "");
 }
 
 function samePage(first: Buffer, second: Buffer) {
@@ -73,7 +81,7 @@ function samePage(first: Buffer, second: Buffer) {
 }
 
 async function previews(dir: string, path: string, prefix: string, args: string[] = []) {
-  await checkedTool("pdftoppm", ["-r", "36", ...args, path, join(dir, prefix)]);
+  await checkedTool("pdftoppm", ["-scale-to", "421", ...args, path, join(dir, prefix)]);
   return (await readdir(dir))
     .filter((name) => name.startsWith(`${prefix}-`) && name.endsWith(".ppm"))
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
@@ -102,15 +110,17 @@ async function vectorTrim(dir: string, input: string, indexes: number[]) {
     if (!original.equals(await readFile(hidden[i]!))) return "visible_annotation";
     if (!samePage(original, await readFile(pages[i]!))) return "pages_differ";
   }
-  return readFile(rendered);
+  const data = await readFile(rendered);
+  return data.includes("/JBIG2Decode") ? "shared_image_data" : data;
 }
 
 async function pageImage(input: string, index: number, out: string) {
   const page = String(index + 1);
-  await runPdfTool("pdftoppm", [
+  const { stderr } = await runPdfTool("pdftoppm", [
     "-jpeg",
+    "-cropbox",
     "-scale-to",
-    "2000",
+    "1568",
     "-f",
     page,
     "-l",
@@ -119,6 +129,8 @@ async function pageImage(input: string, index: number, out: string) {
     input,
     out,
   ]);
+  const imageError = /Error.*(image|xobject|filter|jpx|jp2|jbig2 stream|jpeg|dct|flate|ccitt|lzw)/i;
+  if (imageError.test(stderr)) throw new Error("Invalid page image");
   const jpeg = await readFile(`${out}.jpg`);
   const { format, width, height, channels } = await sharp(jpeg).metadata();
   const complete = jpeg.readUInt16BE(jpeg.length - 2) === 0xffd9;
@@ -182,14 +194,16 @@ export async function keepPdfPages(data: Buffer, pageIndexes: number[]) {
   try {
     const input = join(dir, "in.pdf");
     await writeFile(input, data);
-    const result = await vectorTrim(dir, input, pageIndexes).catch((error: unknown) =>
-      error instanceof PdfWarning ? "warning" : "tool_error",
-    );
+    const result = await vectorTrim(dir, input, pageIndexes).catch((error: unknown) => {
+      rethrowSystemError(error);
+      return error instanceof PdfWarning ? "warning" : "tool_error";
+    });
     if (Buffer.isBuffer(result)) return result;
     log.warn(`PDF trim optimization failed reason=${result}`);
     try {
       return await rasterTrim(dir, input, pageIndexes);
-    } catch {
+    } catch (error) {
+      rethrowSystemError(error);
       throw new AppError(
         422,
         "We could not remove the ID page from this PDF. Upload the report without that page.",
