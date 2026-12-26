@@ -15,7 +15,7 @@ vi.mock("./process-report.job.js", () => ({
 vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
 vi.mock("../modules/retention/index.js", () => ({ sweepIfDue: vi.fn() }));
 vi.mock("../modules/extraction/index.js", () => ({}));
-vi.mock("../modules/spend/index.js", () => ({}));
+vi.mock("../modules/spend/spend.repo.js", () => ({}));
 vi.mock("../middleware/logger.js", () => ({
   errorMessage: String,
   log: { info: vi.fn(), error: vi.fn() },

@@ -81,17 +81,26 @@ export async function userCostCentsLastDay(userId: string, excludeJobId?: string
   return jobs.reduce((sum, job) => sum + claudeCostCents(job), 0);
 }
 
+export async function retryAfterPause<T>(
+  step: () => Promise<T>,
+  onError?: (error: unknown) => void,
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    onError?.(error);
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    return step();
+  }
+}
+
 export async function isAtDailyCostLimit(
   userId: string,
   usage: ReportUsage,
   jobId?: string,
   planned: StepUsage[] = [],
 ) {
-  const read = () => userCostCentsLastDay(userId, jobId);
-  const other = await read().catch(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
-    return read();
-  });
+  const other = await retryAfterPause(() => userCostCentsLastDay(userId, jobId));
   const cost = [...Object.values(usage), ...planned].reduce(
     (sum, step) => sum + stepCostCents(step),
     other,
