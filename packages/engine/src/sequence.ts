@@ -1,4 +1,4 @@
-import { markers } from "./catalog/index.js";
+import { derived, markers } from "./catalog/index.js";
 import { alertKeys, alertLine, sentencesOf, studyAlertRules } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import type {
@@ -17,6 +17,9 @@ export const repeatMarkerDays = 30;
 const cadenceDates = 5;
 
 const names = new Map(markers.map((entry) => [entry.key, entry.name]));
+const catalogNames = [...markers, ...derived]
+  .map(({ name }) => name)
+  .sort((a, b) => b.length - a.length);
 
 export function daysBetween(from: string, to: string) {
   return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -400,15 +403,21 @@ export function settleFinding(
  * Put partial matches last so they cannot displace other questions at the display limit.
  */
 export function openQuestions(questions: string[], settled: Pick<Settlement, "subject">[]) {
-  const subjects = settled.map(({ subject }) => {
+  const matchesSubject = settled.map(({ subject }) => {
     const escaped = subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?<![\\p{L}\\p{Nd}-])${escaped}(?![\\p{L}\\p{Nd}])`, "u");
+    const pattern = new RegExp(`(?<![\\p{L}\\p{Nd}-])${escaped}(?![\\p{L}\\p{Nd}])`, "u");
+    const longer = catalogNames.filter((name) => name !== subject && name.includes(subject));
+    return (question: string) => {
+      let rest = question;
+      for (const name of longer) rest = rest.replaceAll(name, " ");
+      return pattern.test(rest);
+    };
   });
   const open: string[] = [];
   const partial: string[] = [];
   for (const question of questions) {
     if (!settled.some(({ subject }) => question.includes(subject))) open.push(question);
-    else if (!subjects.some((pattern) => pattern.test(question))) partial.push(question);
+    else if (!matchesSubject.some((matches) => matches(question))) partial.push(question);
   }
   return [...open, ...partial];
 }

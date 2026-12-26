@@ -80,6 +80,7 @@ export {
   alertHeadlineStart,
   buildFindings,
   maxDoctorQuestions,
+  openFindingFallback,
   reopenedAlert,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";

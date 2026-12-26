@@ -26,6 +26,8 @@ import type {
 
 const maxFindings = 12;
 export const maxDoctorQuestions = 6;
+export const openFindingFallback =
+  "This report has this result. Ask your doctor about this result.";
 const minGoodNews = 3;
 const catalog = new Map(
   [...markers, ...derived].map((entry, order) => [entry.key, { entry, order }]),
@@ -295,13 +297,10 @@ function namesStaleDate(
   const dates = namedDates(body).filter((printed) => !confirmed?.startsWith(printed));
   if (dates.some((printed) => printed > date)) return true;
   if (!study || !dates.length) return false;
-  const sources = [
-    date,
-    study.performedAt,
-    ...namedDates(study.result ?? ""),
-    ...namedDates(study.impression ?? ""),
-  ];
-  return dates.some((printed) => !sources.some((source) => source?.startsWith(printed)));
+  const scanDate = study.performedAt ?? date;
+  const printedDates = [...namedDates(study.result ?? ""), ...namedDates(study.impression ?? "")];
+  const sources = [date, scanDate, ...printedDates.filter((printed) => printed <= scanDate)];
+  return dates.some((printed) => !sources.some((source) => source.startsWith(printed)));
 }
 
 /** A stored body can still refer to a later report that no longer settles the finding. */
@@ -331,8 +330,9 @@ export function reopenedAlert(
     return stale ? { body: text } : undefined;
   }
   if (!stale) return undefined;
-  const fallback = "This report has this result. Ask your doctor about this result.";
-  return { body: body.endsWith(methodNote) ? `${fallback} ${methodNote}` : fallback };
+  return {
+    body: body.endsWith(methodNote) ? `${openFindingFallback} ${methodNote}` : openFindingFallback,
+  };
 }
 
 /** Names the reports with an alert that no later report settles, in one headline sentence, or returns undefined. */

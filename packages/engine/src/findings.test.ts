@@ -303,6 +303,23 @@ describe("reopened findings", () => {
     expect(result?.body).toBe(stale ? text : undefined);
   });
 
+  test.each(["8 Feb 2025", "February 2025"])(
+    "a planned repeat on %s cannot support a claim before the report date",
+    (date) => {
+      const scan = {
+        ...ultrasound,
+        performedAt: "2025-01-30",
+        impression: "A complex mass in the left adnexa. Repeat scan on 8 February 2025.",
+      };
+      const body = `The scan of ${date} also reports a mass. ${note}`;
+      const finding = { kind: "study_alert" as const, citedStudyIds: [scan.id], body };
+      const report = { ...current, date: "2025-03-01", studies: [scan] };
+      expect(reopenedAlert(finding, report)).toEqual({
+        body: `Your ultrasound report prints this line. ${note}`,
+      });
+    },
+  );
+
   test("a scan alert keeps the date of a confirmed repeat before the report date", () => {
     const body = `The scan of 8 Feb 2025 also reports a mass. ${note}`;
     const finding = { kind: "study_alert" as const, citedStudyIds: [ultrasound.id], body };

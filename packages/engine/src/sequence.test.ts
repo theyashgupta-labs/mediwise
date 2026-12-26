@@ -40,6 +40,18 @@ describe("openQuestions", () => {
     ]);
   });
 
+  test.each([
+    ["Total cholesterol", "Total cholesterol to HDL ratio"],
+    ["Transferrin", "Transferrin saturation"],
+    ["Albumin", "Albumin to globulin ratio"],
+    ["Urine albumin", "Urine albumin to creatinine ratio"],
+  ])("settling %s keeps a question about %s alone", (subject, longer) => {
+    const keep = `What does my ${longer} result mean?`;
+    const close = `How do ${longer} and ${subject} relate?`;
+    const other = "When should I repeat the test?";
+    expect(openQuestions([keep, close, other], [{ subject }])).toEqual([other, keep]);
+  });
+
   test("a recovered question cannot displace an open question at the display limit", () => {
     const recovered = "What does my Non-HDL cholesterol result mean?";
     const open = ["A?", "B?", "C?", "D?", "E?", "F?"];

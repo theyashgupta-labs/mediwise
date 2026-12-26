@@ -246,15 +246,27 @@ describe("validateFindingBody", () => {
   test.each([
     ["tc_hdl_ratio", "Total cholesterol to HDL ratio", "TC/HDL"],
     ["ldl_hdl_ratio", "LDL to HDL ratio", "LDL/HDL"],
-  ])("a settled %s is checked by short name", (markerKey, subject, shortName) => {
+  ])("a settled %s is checked by both catalog names", (markerKey, name, shortName) => {
     const keys = new Set([markerKey, "tsh"]);
     const rules = (body: string, key = markerKey) =>
       validateFindingBody({ body, citedKeys: [key] }, keys, [
-        { markerKey, subject, alertKeys: [] },
+        { markerKey, subject: markerKey, alertKeys: [] },
       ]).map(({ rule }) => rule);
+    expect(rules(`${name} is high.`)).toEqual(["settled_as_current"]);
     expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
     expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
     expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
+  test.each([
+    ["ast", "AST (SGOT)", "ast_alt_ratio", "AST to ALT ratio is 1.2."],
+    ["alt", "ALT (SGPT)", "alt", "ALT is 80 U/L."],
+  ])("a settled %s still permits its short name", (markerKey, subject, key, body) => {
+    expect(
+      validateFindingBody({ body, citedKeys: [key] }, new Set([key, markerKey]), [
+        { markerKey, subject, alertKeys: [] },
+      ]),
+    ).toEqual([]);
   });
 
   test("the example bodies in the prompt pass every rule", () => {
@@ -351,6 +363,21 @@ describe("writeFindings", () => {
     expect(request(1).messages[0]!.content[1]?.text).toContain(
       "Call write_findings with only these findings: 1.",
     );
+  });
+
+  test.each([1, 2])("a settlement rejection on try %i keeps the open finding", async (attempt) => {
+    const rejected = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+    edge.create
+      .mockResolvedValueOnce(toolUse(attempt === 1 ? [rejected] : []))
+      .mockResolvedValueOnce(toolUse(attempt === 2 ? [rejected] : []));
+    const usage: FindingsUsage = stepUsage("stub");
+    const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+    expect(usage.rejections).toContain("settled_as_current");
+    expect(findings.map(({ body }) => body)).toEqual([
+      `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+      settledAlert.fallback,
+    ]);
   });
 
   test("a body that fails twice drops its finding and keeps the others", async () => {
