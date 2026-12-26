@@ -45,7 +45,7 @@ export async function deleteMe(userId: string) {
   if (error) throw new AppError(502, "We deleted your data but not your sign-in. Try again.");
 }
 
-/** Use storage names for unnamed files. Recheck paths after signing because a trim can replace a file during signing. */
+/** Reread paths after signing because a trim can replace a file in between. */
 async function signFiles(
   userId: string,
   rows: Awaited<ReturnType<typeof repo.exportByOwner>>["files"],
