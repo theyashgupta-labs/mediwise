@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { maxFileBytes } from "@mediwise/shared";
 import sharp from "sharp";
 import { AppError } from "../common/errors.js";
@@ -151,12 +151,17 @@ async function pageImage(input: string, index: number, out: string) {
   }
   const stats = await sharp(jpeg).stats();
   if (stats.channels.every(({ min }) => min >= 250)) {
-    const images = await runPdfTool("pdfimages", ["-list", ...range, input]);
-    if (
-      images.stdout.trimEnd().split("\n").length > 2 ||
-      (await runPdfTool("pdftotext", [...range, input, "-"])).stdout.trim()
-    ) {
-      throw new Error("Invalid page image");
+    await runPdfTool("pdfimages", ["-j", "-png", ...range, input, out]);
+    const dir = dirname(out);
+    const prefix = `${basename(out)}-`;
+    for (const file of await readdir(dir)) {
+      if (!file.startsWith(prefix)) continue;
+      try {
+        await sharp(join(dir, file)).stats();
+      } catch (error) {
+        rethrowSystemError(error);
+        throw new Error("Invalid page image");
+      }
     }
   }
   return { jpeg, width, height };
