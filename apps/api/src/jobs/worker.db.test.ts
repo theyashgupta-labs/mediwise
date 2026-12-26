@@ -243,6 +243,63 @@ test("a classification timeout saves its allowance while the job is still runnin
   expect(saved?.usage?.classify.unrecordedInputTokens).toBeGreaterThan(4_800);
 });
 
+test("a second save keeps the paid read within the first job attempt", async () => {
+  const { id, reportId } = await unclassifiedFilm();
+  const save = vi
+    .spyOn(reportsRepo, "saveReportResult")
+    .mockRejectedValueOnce(new Error("Offline"));
+  onTestFinished(() => save.mockRestore());
+
+  await startWorker().stop();
+
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+  expect(job).toMatchObject({ status: "done", attempts: 1, inputTokens: 12, outputTokens: 5 });
+});
+
+test("a lost save reply skips the committed report without another paid read", async () => {
+  const { id, reportId } = await unclassifiedFilm();
+  const originalSave = reportsRepo.saveReportResult;
+  const save = vi.spyOn(reportsRepo, "saveReportResult").mockImplementationOnce(async (...args) => {
+    await originalSave(...args);
+    throw new Error("Reply lost");
+  });
+  onTestFinished(() => save.mockRestore());
+
+  await startWorker().stop();
+
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveLastResolvedWith("skipped");
+  expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+  expect(job).toMatchObject({ status: "done", attempts: 1 });
+});
+
+test("a persistent error gets two saves per attempt and stops after three attempts", async () => {
+  const { id, reportId, userId } = await unclassifiedFilm();
+  const save = vi.spyOn(reportsRepo, "saveReportResult").mockRejectedValue(new Error("Offline"));
+  onTestFinished(() => save.mockRestore());
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) {
+      await db
+        .update(reportFiles)
+        .set({ pageClasses: null })
+        .where(eq(reportFiles.reportId, reportId));
+    }
+    await prioritizeQueuedReport(userId);
+    await startWorker().stop();
+    const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+    expect(job).toMatchObject({ attempts: attempt, status: attempt < 3 ? "queued" : "failed" });
+    expect.soft(save).toHaveBeenCalledTimes(attempt * 2);
+    expect(create).toHaveBeenCalledTimes(attempt);
+  }
+  expect(await reportsRepo.findReportStatus(reportId)).toBe("failed");
+  expect(await findBalance(userId)).toBe(1);
+});
+
 test("a usage save failure logs the step and lets the read finish", async () => {
   const { id, reportId } = await unclassifiedFilm();
   const save = vi.spyOn(jobsRepo, "saveJobUsage").mockRejectedValueOnce(new Error("Write failed"));

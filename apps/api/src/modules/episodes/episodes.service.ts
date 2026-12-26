@@ -320,7 +320,9 @@ async function summarizeEpisode(userId: string, id: string) {
   const usage = stepUsage(model);
   try {
     const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, usage));
-    await repo.saveSummary(id, { hash, sentences });
+    await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences })).catch((error) =>
+      log.warn("Episode summary save failed", error),
+    );
     return { ...page, summary: sentences ?? engineSummary(page) };
   } catch (error) {
     log.warn("Episode summary failed", error);
