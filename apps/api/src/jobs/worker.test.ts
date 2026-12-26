@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { jobQueued } from "../lib/job-wake.js";
+import { remove } from "../lib/storage.js";
 import { startWorker } from "./worker.js";
 
 const { claimJob, updateJob } = vi.hoisted(() => ({ claimJob: vi.fn(), updateJob: vi.fn() }));
@@ -13,7 +14,19 @@ vi.mock("./process-report.job.js", () => ({
   finishedProcessReport: async () => true,
 }));
 vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
-vi.mock("../modules/retention/index.js", () => ({ sweepIfDue: vi.fn() }));
+vi.mock("../modules/retention/retention.repo.js", () => ({
+  deleteFinishedJobs: vi.fn(),
+  blankJobErrors: vi.fn(),
+  deleteClearedQuestions: vi.fn(),
+  deleteDeletionLogRows: vi.fn(),
+  deleteOldDrafts: vi.fn(),
+  deleteEmptyFailures: vi.fn(),
+}));
+vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
+  listRemovablePaths: async (after?: string) => (after ? [] : ["owner/id/original.pdf"]),
+  finishDeletions: vi.fn(),
+}));
+vi.mock("../lib/storage.js", () => ({ remove: vi.fn() }));
 vi.mock("../modules/extraction/index.js", () => ({}));
 vi.mock("../modules/spend/spend.repo.js", () => ({}));
 vi.mock("../middleware/logger.js", () => ({
@@ -32,6 +45,14 @@ beforeEach(() => {
 afterEach(async () => {
   await worker.stop();
   vi.useRealTimers();
+});
+
+test("a fresh worker retries a queued deletion once on its first tick", async () => {
+  vi.resetModules();
+  vi.mocked(remove).mockClear();
+  worker = (await import("./worker.js")).startWorker();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(["owner/id/original.pdf"]);
 });
 
 test("an idle wake claims a job immediately and replaces the old poll", async () => {

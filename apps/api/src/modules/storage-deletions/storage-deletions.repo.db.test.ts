@@ -61,6 +61,12 @@ test("skipping and cascading a profile refresh the deadline and a live copy prot
     .where(eq(reportFiles.id, files[0]!.id));
   expect(await queued()).toHaveLength(1);
   expect(await listRemovablePaths(ownerUserId)).not.toContain(paths[0]);
+  const prefix = `${ownerUserId}/${rows[0]!.id}/`;
+  const original = prefix + "original.pdf";
+  await queueStorageDeletion(original);
+  await queueStorageDeletion(prefix + "reserved.pdf", { reserve: true });
+  await queueStorageDeletion(`${ownerUserId}/${rows[1]!.id}/original.pdf`);
+  expect(await listRemovablePaths(undefined, prefix)).toEqual([original]);
   await db
     .update(storageDeletions)
     .set({ verifyAfter: new Date(0) })

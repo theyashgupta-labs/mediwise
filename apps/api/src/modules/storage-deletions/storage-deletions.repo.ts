@@ -6,7 +6,7 @@ import { reportFiles, storageDeletions } from "../../db/schema.js";
 const path = storageDeletions.storagePath;
 const deadline = sql`now() + interval '130 minutes'`;
 
-export async function listRemovablePaths(after?: string) {
+export async function listRemovablePaths(after?: string, prefix?: string) {
   const live = db
     .select({ id: reportFiles.id })
     .from(reportFiles)
@@ -17,6 +17,7 @@ export async function listRemovablePaths(after?: string) {
     .where(
       and(
         after === undefined ? undefined : gt(path, after),
+        !prefix ? undefined : sql`starts_with(${path}, ${prefix})`,
         lte(storageDeletions.verifyAfter, deadline),
         notExists(live),
       ),
