@@ -287,6 +287,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         }
         const sorted = pages.flatMap((page, index) => {
           const pageClass = classes?.[index];
+          if (pageClass === "identity_document") return [];
           const pageIndex = uploadedIndexes?.[index];
           return pageClass && pageIndex !== undefined ? [{ page, pageClass, pageIndex }] : [];
         });
