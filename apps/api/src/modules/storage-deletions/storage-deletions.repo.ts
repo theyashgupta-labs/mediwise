@@ -1,10 +1,11 @@
 import { and, eq, gt, inArray, isNull, lt, lte, notExists, sql } from "drizzle-orm";
+import { untrimmedOriginalMs } from "../../config/constants.js";
 import { db } from "../../db/client.js";
 import type { Tx } from "../../db/deleted-accounts.js";
+import { storageDeadline as deadline } from "../../db/fragments.js";
 import { reportFiles, storageDeletions } from "../../db/schema.js";
 
 const path = storageDeletions.storagePath;
-const deadline = sql`now() + interval '130 minutes'`;
 
 export async function listRemovablePaths(after?: string, prefix?: string) {
   const live = db
@@ -34,13 +35,24 @@ export async function finishDeletions(paths: string[], startedAt: Date) {
     .where(and(inArray(path, paths), lt(storageDeletions.verifyAfter, startedAt)));
 }
 
+type QueueOptions = {
+  tx?: Tx | typeof db;
+  reserve?: boolean;
+  untrimmed?: boolean;
+};
+
 export async function queueStorageDeletion(
   storagePath: string,
-  { tx = db, reserve = false }: { tx?: Tx | typeof db; reserve?: boolean } = {},
+  { tx = db, reserve = false, untrimmed = false }: QueueOptions = {},
 ) {
-  const verifyAfter = !reserve ? deadline : sql`${deadline} + interval '1 hour'`;
-  await tx
-    .insert(storageDeletions)
-    .values({ storagePath, verifyAfter })
-    .onConflictDoUpdate({ target: path, set: { verifyAfter } });
+  if (!untrimmed) {
+    const verifyAfter = !reserve ? deadline : sql`${deadline} + interval '1 hour'`;
+    await tx
+      .insert(storageDeletions)
+      .values({ storagePath, verifyAfter })
+      .onConflictDoUpdate({ target: path, set: { verifyAfter } });
+    return;
+  }
+  const verifyAfter = sql`${deadline} + ${untrimmedOriginalMs} * interval '1 millisecond'`;
+  await tx.insert(storageDeletions).values({ storagePath, verifyAfter }).onConflictDoNothing();
 }

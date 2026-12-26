@@ -21,6 +21,7 @@ import {
   ReadStoppedError,
   ToolRefusalError,
 } from "../../common/errors.js";
+import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-copy.js";
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
@@ -133,6 +134,18 @@ const studyClasses = new Set<PageClass>([
   "pathology_report",
 ]);
 
+function isPdfTrimFailure(error: unknown) {
+  return (
+    error instanceof AppError && error.status === 422 && error.message === pdfTrimFailureMessage
+  );
+}
+
+async function requireFileWrite(write: Promise<boolean>) {
+  if (await write) return;
+  await assertJobClaim("write");
+  throw new AppError(422, trimFailureMessage);
+}
+
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -141,6 +154,9 @@ const studyClasses = new Set<PageClass>([
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
 async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
+  if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
+    throw new AppError(422, trimFailureMessage);
+  }
   const known = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
   for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
@@ -175,7 +191,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         if (!file.pageClasses) {
           if (known.has(sha256)) {
             await assertJobClaim("write");
-            await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });
+            await requireFileWrite(
+              repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
+            );
             await drainStorageDeletions();
             duplicates++;
             continue;
@@ -246,11 +264,15 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           );
           if (kept.length === 0) {
             await assertJobClaim("write");
-            await repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" });
+            await requireFileWrite(
+              repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
+            );
             await drainStorageDeletions();
             continue;
           }
           if (kept.length < fresh.length) {
+            await assertJobClaim("write");
+            await queueStorageDeletion(file.storagePath, { untrimmed: true });
             const trimmed = await keepPdfPages(item.raw!, kept);
             releaseFileBytes(item.raw!);
             item.raw = undefined;
@@ -269,22 +291,20 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           await assertJobClaim("write");
           if (pendingPath) {
             const storagePath = pendingPath;
-            const updated = await repo.swapReportFile(
-              report.ownerUserId,
-              file.id,
-              file.storagePath,
-              { storagePath, sha256, pageClasses },
-              queueStorageDeletion,
+            await requireFileWrite(
+              repo.swapReportFile(
+                report.ownerUserId,
+                file.id,
+                file.storagePath,
+                { storagePath, sha256, pageClasses },
+                queueStorageDeletion,
+              ),
             );
-            if (!updated) {
-              await assertJobClaim("write");
-              continue;
-            }
             pendingPath = undefined;
             file.storagePath = storagePath;
             await drainStorageDeletions();
-          } else if (!(await repo.updateReportFile(file.id, { sha256, pageClasses }))) {
-            continue;
+          } else {
+            await requireFileWrite(repo.updateReportFile(file.id, { sha256, pageClasses }));
           }
           classes = fresh;
           uploadedIndexes ??= fresh.map((_, index) => index);
@@ -314,6 +334,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         }
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
+        if (isPdfTrimFailure(error)) firstFailure = { error };
         windowFailure ??= { error };
         const name = error instanceof Error ? error.name : "unknown";
         log.error(`process_report report=${report.id} step=sort error=${name}`);
@@ -1036,6 +1057,7 @@ export async function failReport(
   reportId: string,
   error: unknown,
   claim?: { id: string; attempts: number },
+  source: "worker" | "retention" = "worker",
 ) {
   if (claim) discardReportSave(claim.id, reportId);
   const message =
@@ -1046,11 +1068,17 @@ export async function failReport(
     reportId,
     "failed",
     message,
-    isDone,
+    source === "retention" ? (status) => status !== "paused" : isDone,
     [reportId],
     undefined,
     claim,
+    undefined,
+    {
+      message: isPdfTrimFailure(error) ? pdfTrimFailureMessage : trimFailureMessage,
+      requireExpired: source === "retention",
+    },
   );
+  if (result === "dropped") await drainStorageDeletions();
   if (result === "missing") await refundReport(reportId, claim);
 }
 
@@ -1065,6 +1093,6 @@ export async function reportReadState(reportId: string): Promise<"missing" | "do
 }
 
 export async function pauseReport(reportId: string, claim?: { id: string; attempts: number }) {
-  const result = await repo.updateReportStatus(reportId, "paused", null, isDone);
+  const result = await repo.updateReportStatus(reportId, "paused", null, skipReportJob);
   if (result === "missing") await refundReport(reportId, claim);
 }
