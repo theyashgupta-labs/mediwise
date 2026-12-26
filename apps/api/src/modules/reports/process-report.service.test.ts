@@ -2171,9 +2171,9 @@ test("a delete during a read rebuilds the saved comparison without another extra
   });
   await expect(studyJob("history")).resolves.toBe(true);
   const [before, after] = files.saveResult.mock.calls;
-  expect(before![10]).toEqual(["gone", "later"]);
+  expect(before![11]).toEqual(["gone", "later"]);
   expect(before![1].doctorQuestions.join(" ")).toContain("5.41");
-  expect(after![10]).toEqual([]);
+  expect(after![11]).toEqual([]);
   expect(after![1].doctorQuestions.join(" ")).not.toContain("5.41");
   expect(after![6]).toContainEqual(
     expect.objectContaining({ kind: "risk", citedKeys: ["hba1c"], body: "Ask about HbA1c." }),

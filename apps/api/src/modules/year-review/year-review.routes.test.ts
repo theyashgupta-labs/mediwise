@@ -390,9 +390,10 @@ describe("intro", () => {
     expect(body.intro).toEqual(engineText);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("Year review intro rejected twice", [
-      { rule: "unknown_key", message: 'It cites "tsh", which is not in this report.', index: 0 },
-      { rule: "semicolon", message: "It has a semicolon.", index: 0 },
+      "unknown_key",
+      "semicolon",
     ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/tsh|ldl_cholesterol/i);
   });
 
   test("an intro that passes the validator is returned and cites only review markers", async () => {

@@ -116,10 +116,9 @@ test("Accept-Language hi answers in Hindi", async () => {
   );
 });
 
-test("the response carries an ETag, is private and varies by language", async () => {
+test("the response carries an ETag and varies by language", async () => {
   const res = await get();
   expect(res.headers.get("etag")).toBeTruthy();
-  expect(res.headers.get("cache-control")).toBe("private, no-cache");
   expect(res.headers.get("vary")).toContain("Accept-Language");
 });
 

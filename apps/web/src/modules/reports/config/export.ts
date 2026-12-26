@@ -46,10 +46,10 @@ export function sharedPersonDetails(person: {
   age: number | null;
 }): ExportDetail[] {
   const t = getT().reports.export;
-  return [
-    [t.firstName, person.firstName],
-    [t.age, person.age === null ? null : t.years(person.age)],
-  ];
+  const rows: ExportDetail[] = [];
+  if (person.firstName) rows.push([t.firstName, person.firstName]);
+  rows.push([t.age, person.age === null ? null : t.years(person.age)]);
+  return rows;
 }
 
 /** Returns the unit to print, or a dash for a ratio or a missing unit. */

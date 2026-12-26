@@ -58,6 +58,10 @@ export async function proposeLinks(
   await repo.insertDetectedLinks(userId, rows);
 }
 
+export function removeDetectedLinks(...args: Parameters<typeof repo.deleteDetectedLinks>) {
+  return repo.deleteDetectedLinks(...args);
+}
+
 /** Unlinked visits within 30 days settle only marker repeats, by the rules of `repeatsMarker`. */
 export async function loadLaterVisits(
   profileId: string,

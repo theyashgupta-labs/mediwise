@@ -55,7 +55,7 @@ import {
   type FindingsUsage,
   writeFindings,
 } from "../findings/index.js";
-import { loadLaterVisits, proposeLinks } from "../links/index.js";
+import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
@@ -66,6 +66,7 @@ import {
   vitalValues,
 } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
+import { studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
@@ -129,12 +130,8 @@ async function readableFile(mime: string, data: Buffer): Promise<ReportFileData>
 type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
 
-const studyClasses = new Set<PageClass>([
-  "imaging_report",
-  "ecg_printout",
-  "examination_form",
-  "pathology_report",
-]);
+const duplicateMessage =
+  "This file was already in your reports. If you deleted that report, upload the file again.";
 
 function isPdfTrimFailure(error: unknown) {
   return (
@@ -159,8 +156,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
     throw new AppError(422, trimFailureMessage);
   }
-  const known = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
-  for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
+  const files = report.files.filter((file) => !file.skipReason);
+  const known = new Set<string>();
+  for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const studyFiles: StudyFile[] = [];
@@ -173,7 +171,6 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     pages: ReportPage[];
   };
 
-  const files = report.files.filter((file) => !file.skipReason);
   let batchSize = 1;
   let windowEnd = 0;
   let firstFailure: { error: unknown } | undefined;
@@ -191,7 +188,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
-          if (known.has(sha256)) {
+          const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
+          if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await requireFileWrite(
               repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
@@ -360,7 +358,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
-      throw new AppError(409, "This file is already in your reports.");
+      throw new AppError(409, duplicateMessage);
     }
     throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
   }
@@ -785,18 +783,23 @@ export function discardReportSave(jobId: string, reportId: string) {
 
 async function finishReport(reportId: string, result: PendingReport, pending?: PendingJob) {
   const { save } = result;
+  let saved: Awaited<ReturnType<typeof save>>;
   try {
-    const saved = await retryAfterPause(save, (error) => {
+    saved = await retryAfterPause(save, (error) => {
       if (error instanceof ClaimLostError) throw error;
       log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
     });
-    pending?.drop();
-    return saved;
   } catch (error) {
     if (error instanceof ClaimLostError) pending?.drop();
     else pending?.keep(result);
     throw error;
   }
+  pending?.drop();
+  if (saved === "duplicate") {
+    await drainStorageDeletions();
+    throw new AppError(409, duplicateMessage);
+  }
+  return saved;
 }
 
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
@@ -1048,6 +1051,7 @@ async function readReportFiles(
       labs,
       skip,
       pending?.jobId,
+      removeDetectedLinks,
       historyIds,
     );
   const save = async () => {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import { profiles, reportMarkers, reports } from "../../db/schema.js";
@@ -8,10 +8,20 @@ import { cipherFor } from "../../db/user-keys.js";
 import { sharedExportRoutes } from "./shares.routes.js";
 import { createShare, endShare } from "./shares.service.js";
 
+vi.mock("../../lib/supabase.js", () => ({
+  supabase: {
+    auth: {
+      admin: {
+        getUserById: async () => ({ data: { user: { email: "owner@example.com" } }, error: null }),
+      },
+    },
+  },
+}));
+
 const appWithoutSession = new Hono().route("/share", sharedExportRoutes);
 appWithoutSession.onError(handleError);
 
-async function doneReport(userId: string, name: string, markerName: string) {
+async function doneReport(userId: string, name: string, markerName: string, isSelf = false) {
   const cipher = await cipherFor(userId);
   const [profile] = await db
     .insert(profiles)
@@ -19,6 +29,7 @@ async function doneReport(userId: string, name: string, markerName: string) {
       ownerUserId: userId,
       name: cipher.encrypt(name),
       relation: "self",
+      isSelf,
       ancestry: "unknown",
     })
     .returning({ id: profiles.id });
@@ -42,7 +53,7 @@ async function doneReport(userId: string, name: string, markerName: string) {
 
 test("an anonymous request with an open token reads the shared report only", async () => {
   const owner = randomUUID();
-  const shared = await doneReport(owner, "Asha Testcase", "Shared marker");
+  const shared = await doneReport(owner, "Asha Testcase", "Shared marker", true);
   const otherProfile = await doneReport(owner, "Ravi Testcase", "Other profile marker");
   const stranger = randomUUID();
   const strangerReport = await doneReport(stranger, "Mira Testcase", "Stranger marker");
