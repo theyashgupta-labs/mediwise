@@ -12,6 +12,8 @@ import { ageOn } from "../reports/index.js";
 import {
   atClaudeFailureLimit,
   isOverBudget,
+  pendingRequest,
+  purgePendingSaves,
   recordClaudeFailure,
   recordUsage,
   stepCostCents,
@@ -238,8 +240,8 @@ async function store(
       if (deleted) throw error;
       throw new AppError(404, "We could not find this profile");
     }
+    if (row.model) recordClaudeFailure(row.userId);
     if (row.usage) {
-      recordClaudeFailure(row.userId);
       await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     }
     throw new AppError(500, "We could not save this question. Try again.");
@@ -313,6 +315,7 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
  * A gated question still counts toward the per-minute limit and daily cap.
  */
 export async function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
+  const pendingSave = pendingRequest();
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
   const [consent, report] = await Promise.allSettled([
@@ -368,16 +371,26 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
   const ask = askText(body.question, history, focus);
 
   const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
-  let input: AnswerInput | undefined;
-  let rules: string[] = [];
+  const pending = pendingSave<Awaited<ReturnType<typeof writeAnswer>>>(
+    "assistant",
+    userId,
+    profileId,
+    base.focusReportId,
+    usage.model,
+    answerSystem,
+    context.text,
+    [...context.refs],
+    ask,
+  );
+  let written = pending.value;
   let failure: string | undefined;
   try {
-    const written = await writeAnswer(context, ask, usage);
-    input = written.input;
-    rules = written.problems.map(({ rule }) => rule);
+    written ??= await writeAnswer(context, ask, usage);
   } catch (error) {
     failure = error instanceof Anthropic.APIError ? String(error.status) : (error as Error).name;
   }
+  const input = written?.input;
+  const rules = written?.problems.map(({ rule }) => rule) ?? [];
   const refusalKind: AssistantRefusalKind | null = !input
     ? "fallback"
     : input.kind === "refuse"
@@ -391,11 +404,15 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
       refusalKind,
       rules,
       model: usage.model,
-      usage,
-      costCents: stepCostCents(usage),
+      ...(pending.value ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
     },
     chargeRule(answer, refusalKind),
-  );
+  ).catch((error: unknown) => {
+    if (written && error instanceof AppError && error.status === 500) pending.keep(written, userId);
+    else pending.drop();
+    throw error;
+  });
+  pending.drop();
   const outcome = failure
     ? `error:${failure}`
     : !input
@@ -415,6 +432,7 @@ export async function listQuestions(userId: string, profileId: string) {
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   await repo.clearQuestions(userId, profileId);
+  purgePendingSaves(userId);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */

@@ -8,6 +8,7 @@ import { isReviewRequired } from "../assistant/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getCreditSummary } from "../credits/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
+import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./me.repo.js";
 
@@ -38,6 +39,7 @@ export async function updateMe(userId: string, email: string, input: UpdateMeInp
 /** Commit retry records before storage cleanup and remove auth last so database failures leave sign-in available. */
 export async function deleteMe(userId: string) {
   await repo.deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
+  purgePendingSaves(userId);
   await drainStorageDeletions();
   const error = await deleteSignIn(userId);
   if (error) throw new AppError(502, "We deleted your data but not your sign-in. Try again.");
