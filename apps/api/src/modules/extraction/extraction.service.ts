@@ -30,6 +30,7 @@ import { checkedLabName } from "./extraction.header.js";
 import {
   addUnrecordedCall,
   addUsage,
+  maxUnrecordedInputTokens,
   type ReportUsage,
   type StepUsage,
 } from "./extraction.usage.js";
@@ -186,7 +187,9 @@ export function toolRequest(
 export function isJobAtDailyCostLimit(planned?: () => StepUsage[]) {
   const job = jobRead.getStore();
   if (!job || job.operatorRetry) return false;
-  return isAtDailyCostLimit(job.userId, job.usage, job.jobId, planned?.());
+  const steps = planned?.();
+  if (steps?.some((step) => step.unrecordedInputTokens === maxUnrecordedInputTokens)) return true;
+  return isAtDailyCostLimit(job.userId, job.usage, job.jobId, steps);
 }
 
 export async function callTool(

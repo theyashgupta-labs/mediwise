@@ -847,6 +847,22 @@ test("near the daily limit a job reads studies one at a time and stops before th
   expect(usage.studyScans.outputTokens).toBe(6);
 });
 
+test("a job reads a group sequentially when one study reaches the input estimate cap", async () => {
+  await photos([1, 2]);
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const scans = Array.from({ length: 21 }, () => 1);
+  files.raw.set("scans", await keepPdfPages(pdf, scans));
+  const overlaps = stubStudies();
+  files.rows.push({
+    id: "scans",
+    storagePath: "scans",
+    mime: "application/pdf",
+    pageClasses: scans.map(() => "imaging_report"),
+  });
+  await expect(studyJob("capped-input")).resolves.toBe(true);
+  expect(overlaps.scan).toEqual([1, 1, 1]);
+});
+
 test.each([
   { rule: "a job far below the daily limit reads four studies in parallel", cents: 0, peak: 4 },
   { rule: "a job allows for a validation retry on every study in the group", cents: 70, peak: 1 },
