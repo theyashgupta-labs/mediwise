@@ -1,5 +1,6 @@
 import { cleanQuestion } from "@mediwise/shared";
 import { z } from "zod";
+import { uuidSchema } from "../../common/validate.js";
 
 export const askQuestionSchema = z.object({
   question: z
@@ -15,7 +16,7 @@ export const askQuestionSchema = z.object({
           "Remove the hidden characters from the question",
         ),
     ),
-  questionId: z.uuid().toLowerCase().optional(),
-  reportId: z.uuid().optional(),
+  questionId: uuidSchema.optional(),
+  reportId: uuidSchema.optional(),
 });
 export type AskQuestionInput = z.infer<typeof askQuestionSchema>;

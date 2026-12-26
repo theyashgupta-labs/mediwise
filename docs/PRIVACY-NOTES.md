@@ -139,8 +139,9 @@ The download leaves out seven tables.
 
 ### Data download with files (MEDI-167)
 
-- `GET /me/export?files=1` returns the JSON download plus one download link for each original file that the user still has.
-- Each link is a Supabase Storage signed URL that works for 5 minutes. `createSignedDownloadUrls` in `apps/api/src/lib/storage.ts` fixes the time, and no caller can change it.
+- `GET /me/export?files=1` returns the JSON download and a link for each stored file. For a trimmed PDF, the link opens the trimmed copy. Skipped files have no link.
+- Each link works for up to 5 minutes. If MediWise trims a PDF after the export, its link can stop working early.
+- `createSignedDownloadUrls` in `apps/api/src/lib/storage.ts` sets the 5-minute limit for Supabase Storage signed URLs. Callers cannot change it.
 - The link saves the file under the name the user uploaded. A file with no stored name keeps its storage name.
 - Settings saves the JSON without the links and lists the files under the download button. To get new links, the user downloads the data again.
 - A file that storage does not have, for example an upload the user did not finish, gets no link.

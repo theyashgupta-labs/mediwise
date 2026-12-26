@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/config/messages";
@@ -113,6 +113,11 @@ function network(assistantMe: object, home: object = dashboard) {
     [`GET /profiles/${selfProfile.id}/questions`]: () => [],
   });
 }
+
+beforeEach(() => {
+  vi.stubGlobal("requestIdleCallback", () => 1);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+});
 
 afterEach(() => {
   resetApp();
@@ -486,7 +491,15 @@ test("a suggestion opens the chat widget on Home with the question in the input 
     { name: t.assistant.inputLabel },
     { timeout: 10_000 },
   );
-  expect((input as HTMLTextAreaElement).value).toBe(t.dashboard.ask.changed("LDL cholesterol"));
+  const question = t.dashboard.ask.changed("LDL cholesterol");
+  expect((input as HTMLTextAreaElement).value).toBe(question);
+  await userEvent.type(input, " Since August?", { initialSelectionStart: question.length });
+  act(() => {
+    queryClient.setQueryData(["me"], { ...meOn, questionsLeft: 4 });
+  });
+  await within(panel).findByText(t.assistant.left(4));
+  expect(within(panel).getByRole("textbox", { name: t.assistant.inputLabel })).toBe(input);
+  expect((input as HTMLTextAreaElement).value).toBe(`${question} Since August?`);
   expect(window.location.pathname).toBe("/");
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
 });

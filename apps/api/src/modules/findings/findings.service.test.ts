@@ -1,5 +1,6 @@
 import type { FindingDraft, Visit } from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ClaimLostError } from "../../common/errors.js";
 import { stepUsage } from "../extraction/index.js";
 import {
   findingExamples,
@@ -243,6 +244,32 @@ describe("validateFindingBody", () => {
     expect(problems.map(({ rule }) => rule)).toEqual(["settled_as_current"]);
   });
 
+  test.each([
+    ["tc_hdl_ratio", "Total cholesterol to HDL ratio", "TC/HDL"],
+    ["ldl_hdl_ratio", "LDL to HDL ratio", "LDL/HDL"],
+  ])("a settled %s is checked by both catalog names", (markerKey, name, shortName) => {
+    const keys = new Set([markerKey, "tsh"]);
+    const rules = (body: string, key = markerKey) =>
+      validateFindingBody({ body, citedKeys: [key] }, keys, [
+        { markerKey, subject: markerKey, alertKeys: [] },
+      ]).map(({ rule }) => rule);
+    expect(rules(`${name} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
+    expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
+  test.each([
+    ["ast", "AST (SGOT)", "ast_alt_ratio", "AST to ALT ratio is 1.2."],
+    ["alt", "ALT (SGPT)", "alt", "ALT is 80 U/L."],
+  ])("a settled %s still permits its short name", (markerKey, subject, key, body) => {
+    expect(
+      validateFindingBody({ body, citedKeys: [key] }, new Set([key, markerKey]), [
+        { markerKey, subject, alertKeys: [] },
+      ]),
+    ).toEqual([]);
+  });
+
   test("the example bodies in the prompt pass every rule", () => {
     const keys = new Set([...allowed, "study_1"]);
     for (const example of findingExamples) expect(validateFindingBody(example, keys)).toEqual([]);
@@ -337,6 +364,51 @@ describe("writeFindings", () => {
     expect(request(1).messages[0]!.content[1]?.text).toContain(
       "Call write_findings with only these findings: 1.",
     );
+  });
+
+  test.each([1, 2])("a settlement rejection on try %i keeps the open finding", async (attempt) => {
+    const rejected = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+    edge.create
+      .mockResolvedValueOnce(toolUse(attempt === 1 ? [rejected] : []))
+      .mockResolvedValueOnce(toolUse(attempt === 2 ? [rejected] : []));
+    const usage: FindingsUsage = stepUsage("stub");
+    const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+    expect(usage.rejections).toContain("settled_as_current");
+    expect(findings.map(({ body }) => body)).toEqual([
+      `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+      settledAlert.fallback,
+    ]);
+  });
+
+  const rejectedBody = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+  test.each([
+    ["throws", new Error("Provider unavailable")],
+    ["returns no bodies", toolUse([])],
+    ["fails validation again", toolUse([rejectedBody])],
+    ["has invalid tool input", toolUse([{ ...tshBody, body: "" }])],
+  ])(
+    "a passing finding and an open finding rejected as settled survive when the retry %s",
+    async (_, retry) => {
+      edge.create.mockResolvedValueOnce(toolUse([rejectedBody, liverBody]));
+      if (retry instanceof Error) edge.create.mockRejectedValueOnce(retry);
+      else edge.create.mockResolvedValueOnce(retry);
+
+      const findings = await writeFindings([tsh, liver, settledAlert], [visit], stepUsage("stub"));
+
+      expect(edge.create).toHaveBeenCalledTimes(2);
+      expect(findings.map(({ body }) => body)).toEqual([
+        `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+        liverBody.body,
+        settledAlert.fallback,
+      ]);
+    },
+  );
+
+  test("a lost job claim on the retry still stops the write", async () => {
+    const error = new ClaimLostError("missing");
+    edge.create.mockResolvedValueOnce(toolUse([liverBody])).mockRejectedValueOnce(error);
+    await expect(writeFindings([tsh, liver], [visit], stepUsage("stub"))).rejects.toBe(error);
   });
 
   test("a body that fails twice drops its finding and keeps the others", async () => {
