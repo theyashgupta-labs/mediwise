@@ -73,6 +73,8 @@ const batchRawByteLimit = 10 * 1024 * 1024;
 const photoPixels = 1568;
 const derivedNames = new Map(derived.map((entry) => [entry.key, entry.name]));
 
+sharp.cache(false);
+
 /** Score only the first print because two HbA1c units can represent one result. */
 function foldRepeats<
   Row extends {
@@ -101,6 +103,7 @@ function foldRepeats<
  *
  * @remarks
  * Claude cannot read HEIC or images over 5 MB, so convert photos to JPEG within 1568 pixels.
+ * We disable the libvips cache because retained decoded photos can exceed the 512 MiB limit.
  */
 async function readableFile(mime: string, data: Buffer): Promise<ReportFileData> {
   if (mime === "application/pdf") {
@@ -184,6 +187,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const canTrim = file.mime === "application/pdf" && pages.length > 1;
         prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
         if (canTrim) retainedBytes += raw.length;
+        else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
