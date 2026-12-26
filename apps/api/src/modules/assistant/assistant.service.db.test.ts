@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AssistantCite } from "@mediwise/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { db } from "../../db/client.js";
+import { lockUserCredits } from "../../db/deleted-accounts.js";
 import * as schema from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
+import { insertClearedQuestion } from "./assistant.repo.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn(), overBudget: false }));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -274,6 +276,66 @@ test("a cited answer costs one question", async () => {
   edge.create.mockResolvedValue(answer(good));
   await askQuestion(owner, profile, { question: "What was my HbA1c?" });
   expect(await getQuestionsLeft(owner)).toBe(19);
+});
+
+test("two concurrent retries save and charge a kept answer once", async () => {
+  const { owner, profile } = await newAsker(1);
+  const ask = () => askQuestion(owner, profile, { question: "What was my HbA1c?" });
+  edge.create.mockResolvedValue(answer(good));
+  const constraint = sql.identifier(`reject_question_${owner}`);
+  const rejectInsert = sql`
+    alter table assistant_questions add constraint ${constraint}
+    check (user_id <> ${owner}) not valid
+  `;
+  await db.execute(rejectInsert.inlineParams());
+  try {
+    await expect(ask()).rejects.toMatchObject({ status: 500 });
+  } finally {
+    await db.execute(sql`alter table assistant_questions drop constraint ${constraint}`);
+  }
+  expect(edge.create).toHaveBeenCalledTimes(1);
+
+  const { retries } = await db.transaction(async (tx) => {
+    await lockUserCredits(tx, owner);
+    const retries = Promise.all([ask(), ask()]);
+    await vi.waitFor(
+      async () => {
+        const waiting = await tx.execute(sql`
+          select pid from pg_locks
+          where locktype = 'advisory' and not granted
+            and pg_backend_pid() = any(pg_blocking_pids(pid))
+        `);
+        expect(waiting).toHaveLength(2);
+      },
+      { interval: 10, timeout: 2000 },
+    );
+    return { retries };
+  });
+  const [first, second] = await retries;
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(second.id).toBe(first.id);
+  const rows = await db
+    .select({ id: schema.assistantQuestions.id, charged: schema.assistantQuestions.charged })
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.userId, owner));
+  expect(rows).toEqual([{ id: first.id, charged: true }]);
+  expect(await getQuestionsLeft(owner)).toBe(19);
+});
+
+test("saving the same cleared question twice keeps one uncharged row", async () => {
+  const row = {
+    id: randomUUID(),
+    userId: randomUUID(),
+    question: "What was my HbA1c?",
+    answer: { sentences: [] },
+  };
+  await insertClearedQuestion(row);
+  await insertClearedQuestion(row);
+  const rows = await db
+    .select()
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.userId, row.userId));
+  expect(rows).toMatchObject([{ id: row.id, question: null, answer: null, charged: false }]);
 });
 
 test("a worry answer with a cited fact costs one question", async () => {
