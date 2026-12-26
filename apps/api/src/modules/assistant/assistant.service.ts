@@ -541,6 +541,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
           profileId,
           `reports:${profileId}`,
           `chat:${profileId}`,
+          ...snapshot.episodes.map((episode) => episode.id),
         );
       } else pending.drop();
       throw error;

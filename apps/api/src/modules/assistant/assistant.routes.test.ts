@@ -637,22 +637,31 @@ describe("assistant routes", () => {
     },
   );
 
-  test("deleting a report discards the unsaved answer for its profile", async () => {
-    const user = "answer-report";
-    store.owners[ids.profile] = user;
-    const insert = vi
-      .spyOn(store.repo, "insertQuestion")
-      .mockRejectedValueOnce(new Error("Offline"));
-    onTestFinished(() => insert.mockRestore());
-    store.create.mockResolvedValue(toolUse(good));
-    const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
-    expect((await request()).status).toBe(500);
-    expect(store.create).toHaveBeenCalledTimes(1);
+  test.each(["report", "episode"])(
+    "deleting the %s discards the unsaved answer for its profile",
+    async (kind) => {
+      const user = `answer-${kind}`;
+      const episode = "e3000000-0000-4000-8000-000000000001";
+      store.state.snapshot = {
+        ...snapshot,
+        episodes: [{ id: episode, startedOn: "2026-08-01", endedOn: null, summary: null }],
+      };
+      store.owners[ids.profile] = user;
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Offline"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
 
-    purgePendingSaves(ids.report, `reports:${ids.profile}`);
-    expect((await request()).status).toBe(201);
-    expect(store.create).toHaveBeenCalledTimes(2);
-  });
+      if (kind === "episode") purgePendingSaves(episode);
+      else purgePendingSaves(ids.report, `reports:${ids.profile}`);
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
 
   test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
     onTestFinished,

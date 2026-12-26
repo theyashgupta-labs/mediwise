@@ -1938,6 +1938,8 @@ test.each([
   ["unchanged inputs", []],
   ["new visit", ["write_findings"]],
   ["deleted earlier report", ["write_findings"]],
+  ["earlier report deleted during write_findings", ["write_findings"]],
+  ["deleted unrelated sibling", []],
   ["profile edit", ["map_markers", "write_narrative", "write_findings"]],
   ["write_narrative", ["write_narrative"]],
   ["write_findings", ["write_findings"]],
@@ -1945,7 +1947,8 @@ test.each([
   "a retry after save eviction repeats only the necessary calls for %s",
   async (scenario, expected) => {
     await photos([1, 2]);
-    const deleted = scenario === "deleted earlier report";
+    const duringWrite = scenario === "earlier report deleted during write_findings";
+    const deleted = scenario === "deleted earlier report" || duringWrite;
     if (!deleted) files.rows[0]!.pageClasses = ["lab_panel"];
     files.rows[1]!.pageClasses = ["imaging_report"];
     files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
@@ -1961,6 +1964,9 @@ test.each([
     edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
       const { name } = tools[0];
       calls.push(name);
+      if (!retry && duringWrite && name === "write_findings") {
+        await deleteReport("owner", "earlier");
+      }
       if (!retry && scenario === name) {
         throw new Error("Provider unavailable");
       }
@@ -1990,6 +1996,9 @@ test.each([
       studies: [],
     };
     if (deleted) files.earlier.mockResolvedValueOnce([earlier]);
+    if (scenario === "deleted unrelated sibling") {
+      files.earlier.mockResolvedValueOnce([{ ...earlier, markers: [] }]);
+    }
     const usage = reportUsage();
     await expectFailedSave(() => studyJob(scenario, usage));
     if (deleted) {
@@ -2005,7 +2014,15 @@ test.each([
         "write_narrative",
         "write_findings",
       ]);
-      await deleteReport("owner", "earlier");
+      if (!duringWrite) {
+        expect(pendingSave("findings", scenario, "r").value).toBeDefined();
+        await deleteReport("owner", "earlier");
+      }
+      expect(pendingSave("report", scenario, "r").value).toBeUndefined();
+      expect(pendingSave("findings", scenario, "r").value).toBeUndefined();
+      expect(JSON.stringify(pendingSave("studies", scenario, "r").value)).not.toContain("9 %");
+    } else if (scenario === "deleted unrelated sibling") {
+      await deleteReport("owner", "sibling");
     } else {
       pendingSave("report", scenario, "r").drop();
     }

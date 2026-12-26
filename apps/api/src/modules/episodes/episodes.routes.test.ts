@@ -614,8 +614,6 @@ describe("episode page", () => {
     expect(store.episodes[0]!.summary).toBeNull();
     expect(store.create).toHaveBeenCalledTimes(1);
 
-    purgePendingSaves(ids.sibling, `reports:${ids.otherProfile}`);
-    purgePendingSaves(ids.yearly, `reports:${ids.profile}`);
     const retry = await call("GET", `/episodes/${id}`);
 
     expect(store.create).toHaveBeenCalledTimes(1);

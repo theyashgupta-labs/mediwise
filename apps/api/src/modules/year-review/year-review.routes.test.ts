@@ -492,7 +492,6 @@ describe("cache", () => {
     expect(store.intros.has(profileId)).toBe(false);
     expect(store.create).toHaveBeenCalledTimes(1);
 
-    purgePendingSaves("other-report", "reports:other-profile");
     const retry = await writeIntro();
 
     expect(store.create).toHaveBeenCalledTimes(1);
