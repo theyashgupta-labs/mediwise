@@ -250,14 +250,24 @@ function openInsights(
 }
 
 export async function findDetailById(ownerUserId: string, id: string) {
+  const prefix = `${ownerUserId}/${id}/`;
   const [row] = await db
-    .select({ report: reportColumns, date: visitDate, insights: insightColumns })
+    .select({
+      report: reportColumns,
+      date: visitDate,
+      insights: insightColumns,
+      hasStorageDeletions: sql<boolean>`exists (
+        select 1 from ${storageDeletions}
+        where starts_with(${storageDeletions.storagePath}, ${prefix})
+      )`,
+    })
     .from(reports)
     .where(and(eq(reports.id, id), ownedBy(ownerUserId)));
   if (!row) return undefined;
   const cipher = await cipherFor(ownerUserId);
   return {
     report: openReport(cipher)(row.report),
+    hasStorageDeletions: row.hasStorageDeletions,
     date: row.date,
     insights: () => openInsights(row.insights, cipher),
   };

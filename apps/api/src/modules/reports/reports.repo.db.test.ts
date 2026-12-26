@@ -15,6 +15,7 @@ import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
 import {
+  findDetailById,
   findReportById,
   findReportInsights,
   findTitleFacts,
@@ -64,6 +65,17 @@ async function draft() {
 
 const rawReport = async (id: string) =>
   (await db.select().from(reports).where(eq(reports.id, id)))[0]!;
+
+test("report detail flags only queued paths for this owner and report", async () => {
+  const { userId, id } = await draft();
+  const pending = async () => (await findDetailById(userId, id))?.hasStorageDeletions;
+  expect(await pending()).toBe(false);
+  await queueStorageDeletion(`${userId}/${randomUUID()}/original.pdf`);
+  await queueStorageDeletion(`${randomUUID()}/${id}/original.pdf`);
+  expect(await pending()).toBe(false);
+  await queueStorageDeletion(`${userId}/${id}/original.pdf`);
+  expect(await pending()).toBe(true);
+});
 
 test("siblings exclude drafts and other profiles and decrypt only the picker title", async () => {
   const { userId, profileId } = await draft();

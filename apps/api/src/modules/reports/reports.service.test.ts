@@ -83,6 +83,7 @@ vi.mock("../links/links.repo.js", () => ({
 vi.mock("./reports.repo.js", () => ({
   findDetailById: vi.fn(async (_owner: string, id: string) => ({
     report: { id, ...(await edge.findReportById()) },
+    hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
     insights: () => ({ doctorQuestions: [oldQuestion], translations: edge.translations.get(id) }),
   })),
@@ -172,6 +173,12 @@ test("a failed report is requeued with the owner's daily retry check", async () 
   expect(repo.requeueFailedReport).toHaveBeenCalledWith("owner", "id", assertCanRetryReport);
 });
 
+test("report detail skips the drain when no paths are queued", async () => {
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  await getReportDetail("owner", "id");
+  expect(edge.listRemovablePaths).not.toHaveBeenCalled();
+});
+
 test("report detail returns while only its own queued files are being removed", async () => {
   edge.queued.add("owner/id/original.pdf");
   edge.queued.add("owner/id2/original.pdf");
@@ -188,6 +195,7 @@ test("report detail returns while only its own queued files are being removed", 
 });
 
 test("a failed deletion queue lookup leaves report detail available", async () => {
+  edge.queued.add("owner/id/original.pdf");
   edge.listRemovablePaths.mockRejectedValueOnce(new Error("offline"));
   edge.listReportFiles.mockResolvedValueOnce([]);
   expect(await getReportDetail("owner", "id")).toMatchObject({ status: "draft" });

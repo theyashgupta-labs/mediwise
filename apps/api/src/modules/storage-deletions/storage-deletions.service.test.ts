@@ -33,6 +33,26 @@ beforeEach(() => {
   );
 });
 
+test("a running drain skips only concurrent drains of the same prefix", async () => {
+  const prefix = "owner/id/";
+  state.paths.set(prefix + "original.pdf", Date.now() + 60_000);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  state.remove.mockReturnValueOnce(held);
+  const first = drainStorageDeletions(prefix);
+  await vi.waitFor(() => expect(state.remove).toHaveBeenCalledOnce());
+  await drainStorageDeletions(prefix);
+  expect(state.remove).toHaveBeenCalledOnce();
+  await drainStorageDeletions();
+  expect(state.remove).toHaveBeenCalledTimes(2);
+  release();
+  await first;
+  await drainStorageDeletions(prefix);
+  expect(state.remove).toHaveBeenCalledTimes(3);
+});
+
 test.each(["list", "finish"] as const)(
   "a failed %s query logs once without exposing the path and leaves the deletion for retry",
   async (query) => {
