@@ -18,7 +18,6 @@ import sharp from "sharp";
 import {
   AppError,
   ClaimLostError,
-  CopyPendingError,
   ReadStoppedError,
   ToolRefusalError,
 } from "../../common/errors.js";
@@ -54,7 +53,7 @@ import {
   type FindingsUsage,
   writeFindings,
 } from "../findings/index.js";
-import { loadLaterVisits, proposeLinks } from "../links/index.js";
+import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
@@ -137,14 +136,6 @@ const studyClasses = new Set<PageClass>([
 const duplicateMessage =
   "This file was already in your reports. If you deleted that report, upload the file again.";
 
-async function isDuplicate(report: StoredReport, sha256: string, jobId?: string) {
-  const pending = jobId ? await repo.listPendingFileHashes(report.profileId, report.id) : [];
-  const stored = await repo.listProfileFileHashes(report.profileId, report.id);
-  if (stored.includes(sha256)) return true;
-  if (pending.includes(sha256)) throw new CopyPendingError();
-  return false;
-}
-
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -152,22 +143,10 @@ async function isDuplicate(report: StoredReport, sha256: string, jobId?: string)
  * Run the first classification alone so parallel calls can reuse its cached prompt.
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
-async function sortFiles(
-  report: StoredReport,
-  usage: StepUsage,
-  reclassify: boolean,
-  jobId?: string,
-) {
+async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
   const files = report.files.filter((file) => !file.skipReason);
   const known = new Set<string>();
   for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
-  if (jobId) {
-    for (const file of files) {
-      if (!file.pageClasses && file.sha256 && !known.has(file.sha256)) {
-        await isDuplicate(report, file.sha256, jobId);
-      }
-    }
-  }
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const studyFiles: StudyFile[] = [];
@@ -197,11 +176,8 @@ async function sortFiles(
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
-          if (jobId && file.sha256 === null) {
-            await assertJobClaim("write");
-            await repo.updateReportFile(file.id, { sha256 });
-          }
-          if (known.has(sha256) || (await isDuplicate(report, sha256, jobId))) {
+          const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
+          if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });
             await drainStorageDeletions();
@@ -217,7 +193,7 @@ async function sortFiles(
         else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
       } catch (error) {
-        if (error instanceof ClaimLostError || error instanceof CopyPendingError) throw error;
+        if (error instanceof ClaimLostError) throw error;
         prepared.push({ error });
       }
     }
@@ -890,12 +866,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films } = await sortFiles(
-    report,
-    usage.classify,
-    reclassify,
-    pending?.jobId,
-  );
+  const { lab, labFiles, studyFiles, films } = await sortFiles(report, usage.classify, reclassify);
   step(
     "sort",
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
@@ -1056,6 +1027,7 @@ async function readReportFiles(
       labs,
       skip,
       pending?.jobId,
+      removeDetectedLinks,
     );
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;

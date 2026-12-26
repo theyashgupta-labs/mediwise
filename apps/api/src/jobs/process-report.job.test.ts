@@ -4,7 +4,6 @@ import type { ExtractedReport } from "@mediwise/shared";
 import { createHash, createHmac } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, expect, test, vi } from "vitest";
-import { CopyPendingError } from "../common/errors.js";
 import { env } from "../config/env.js";
 import { pdfPageTexts } from "../lib/poppler.js";
 import { reportUsage } from "../modules/extraction/index.js";
@@ -101,12 +100,11 @@ const edge = vi.hoisted(() => ({
   logs: [] as string[],
   saved: [] as unknown[][],
   saveResult: vi.fn<() => Promise<true | "duplicate">>(),
+  downloads: 0,
   statuses: [] as unknown[][],
   objects: new Map<string, Buffer>(),
   files: [] as StoredFile[],
-  hashes: [] as string[],
-  pendingHashes: vi.fn<() => Promise<(string | null)[]>>(),
-  downloads: 0,
+  holders: [] as { sha256: string; status: "processing" | "done" }[],
   fileUpdates: [] as unknown[][],
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
@@ -197,8 +195,8 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     note: edge.note,
     files: [...edge.files],
   }),
-  listPendingFileHashes: edge.pendingHashes,
-  listProfileFileHashes: async () => edge.hashes,
+  listProfileFileHashes: async () =>
+    edge.holders.filter((row) => row.status === "done").map((row) => row.sha256),
   swapReportFile: async (
     _owner: string,
     id: string,
@@ -212,10 +210,9 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     edge.queued.push(oldPath);
     return true;
   },
-  updateReportFile: async (id: string, file: Partial<StoredFile>) => {
+  updateReportFile: async (id: string, file: { skipReason?: string }) => {
     edge.fileUpdates.push([id, file]);
     const row = edge.files.find((f) => f.id === id);
-    if (row && file.sha256) row.sha256 = file.sha256;
     if (row && file.skipReason) edge.queued.push(row.storagePath);
     return !!row;
   },
@@ -359,12 +356,11 @@ beforeEach(() => {
   edge.logs.length = 0;
   edge.saved.length = 0;
   edge.saveResult.mockReset().mockResolvedValue(true);
+  edge.downloads = 0;
   edge.statuses.length = 0;
   edge.objects.clear();
-  edge.downloads = 0;
   edge.files.length = 0;
-  edge.hashes.length = 0;
-  edge.pendingHashes.mockReset().mockResolvedValue([]);
+  edge.holders.length = 0;
   edge.fileUpdates.length = 0;
   edge.uploads.length = 0;
   edge.removed.length = 0;
@@ -935,10 +931,10 @@ test("a second copy of a file in the same upload is skipped and removed, and the
 test("a later file is kept when its previous copy is deleted during classification", async () => {
   const later = textPdf([[...labPage, "Second panel"]]);
   const file = addFile(1, later);
-  edge.hashes.push(sha256(later));
+  edge.holders.push({ sha256: sha256(later), status: "done" });
   edge.create
     .mockImplementationOnce(async () => {
-      edge.hashes = [];
+      edge.holders = [];
       return classified("lab_panel");
     })
     .mockResolvedValueOnce(classified("lab_panel"))
@@ -955,35 +951,21 @@ test("a later file is kept when its previous copy is deleted during classificati
   expect(edge.saved).toHaveLength(1);
 });
 
-const claim = { id: "waiting-job", attempts: 1 };
+const claim = { id: "save-job", attempts: 1 };
 const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
 
-test.each([
-  ["done", "refunded"],
-  ["pending", "held"],
-  ["unknown hash", "charged"],
-  ["absent", "charged"],
-] as const)("when the holder is %s the credit is %s", async (holder, outcome) => {
-  const hash = sha256(labPdf);
-  if (holder === "done") edge.hashes.push(hash);
-  if (holder === "pending") edge.pendingHashes.mockResolvedValue([hash]);
-  if (holder === "unknown hash") edge.pendingHashes.mockResolvedValue([null]);
+test("a second upload is read immediately while the other report is unfinished", async () => {
+  edge.holders.push({ sha256: sha256(labPdf), status: "processing" });
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
 
-  if (outcome === "charged") {
-    await expectChargedRead(claimedRead);
-  } else if (outcome === "held") {
-    await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-    expect(edge.credits).toEqual({ balance: 0, held: -1 });
-    expect(edge.removed).toEqual([]);
-    expect(edge.create).not.toHaveBeenCalled();
-  } else {
-    const error = await claimedRead().catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ status: 409 });
-    await failProcessReport({ reportId }, error, claim);
-    expect(edge.credits).toEqual({ balance: 1, held: 0 });
-    expect(edge.create).not.toHaveBeenCalled();
-  }
-  expect(edge.fileUpdates[0]).toEqual(["file-0", { sha256: hash }]);
+  await claimedRead();
+
+  expect(edge.saved).toHaveLength(1);
+  expect(edge.removed).toEqual([]);
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
 });
 
 test.each(["initial save", "kept result"])(
@@ -1019,78 +1001,8 @@ test.each(["initial save", "kept result"])(
   },
 );
 
-test("a claimed read saves the file hash even if classification fails", async () => {
-  edge.create.mockRejectedValueOnce(new Error("overloaded"));
-  await expect(claimedRead()).rejects.toThrow("overloaded");
-  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
-});
-
-test("a second poll waits without another download or a Claude call", async () => {
-  edge.pendingHashes.mockResolvedValue([sha256(labPdf)]);
-  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-  expect(edge.downloads).toBe(1);
-  edge.status = "processing";
-  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-  expect(edge.downloads).toBe(1);
-  expect(edge.create).not.toHaveBeenCalled();
-  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
-});
-
-test("a pending copy holds the credit until a completed duplicate refunds it", async () => {
-  edge.pendingHashes.mockResolvedValueOnce([sha256(labPdf)]);
-  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-  expect(edge.removed).toEqual([]);
-  expect(edge.fileUpdates).toEqual([["file-0", { sha256: sha256(labPdf) }]]);
-  expect(edge.statuses).toEqual([[reportId, "processing"]]);
-  expect(edge.credits).toEqual({ balance: 0, held: -1 });
-  expect(edge.create).not.toHaveBeenCalled();
-
-  edge.status = "processing";
-  edge.hashes.push(sha256(labPdf));
-  const error = await claimedRead().catch((caught: unknown) => caught);
-  expect(error).toMatchObject({ status: 409 });
-  await failProcessReport({ reportId }, error, claim);
-  expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
-  expect(edge.credits).toEqual({ balance: 1, held: 0 });
-  expect(edge.create).not.toHaveBeenCalled();
-});
-
-test("a copy that finishes between the pending and completed lookups is a duplicate", async () => {
-  edge.pendingHashes.mockImplementationOnce(async () => {
-    edge.hashes = [sha256(labPdf)];
-    return [sha256(labPdf)];
-  });
-  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
-});
-
-async function expectChargedRead(run: () => Promise<void>) {
-  edge.create
-    .mockResolvedValueOnce(classified("lab_panel"))
-    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
-    .mockResolvedValueOnce(toolUse("map_markers", mappings));
-
-  await run();
-
-  expect(edge.saved).toHaveLength(1);
-  expect(edge.removed).toEqual([]);
-  expect(edge.credits).toEqual({ balance: 0, held: -1 });
-}
-
-test("the waiting upload is read and charged if the earlier copy disappears", async () => {
-  edge.pendingHashes.mockResolvedValueOnce([sha256(labPdf)]);
-  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-  edge.status = "processing";
-  await expectChargedRead(claimedRead);
-});
-
-test("a read without a job claim never waits for a pending copy", async () => {
-  edge.pendingHashes.mockResolvedValue([sha256(labPdf)]);
-  await expect(claimedRead()).rejects.toBeInstanceOf(CopyPendingError);
-  await expectChargedRead(read);
-});
-
 test("a file already in another report of the profile fails with the duplicate message and no Claude call", async () => {
-  edge.hashes.push(sha256(labPdf));
+  edge.holders.push({ sha256: sha256(labPdf), status: "done" });
 
   const error = await read().catch((caught: unknown) => caught);
   const message =

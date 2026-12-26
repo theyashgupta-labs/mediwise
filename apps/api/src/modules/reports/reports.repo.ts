@@ -4,6 +4,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   inArray,
   isNotNull,
@@ -37,7 +38,6 @@ import {
   reportColumns,
   reportFileNames,
   retireJobs,
-  unfinishedJob,
   unfinishedJobsOf,
   visitDate,
 } from "../../db/fragments.js";
@@ -140,7 +140,11 @@ export async function saveRuleTitle(id: string, title: string) {
 const storedFile = alias(reportFiles, "stored_file");
 const storedReport = alias(reports, "stored_report");
 
-function storedFileHashes(profileId: string | typeof reports.profileId, match: SQL, twin?: SQL) {
+function storedFileHashes(
+  profileId: string | typeof reports.profileId,
+  match: SQL,
+  alsoInclude?: SQL,
+) {
   return db
     .select({ sha256: storedFile.sha256 })
     .from(storedFile)
@@ -150,7 +154,7 @@ function storedFileHashes(profileId: string | typeof reports.profileId, match: S
         eq(storedReport.profileId, profileId),
         isNull(storedFile.skipReason),
         isNotNull(storedFile.sha256),
-        or(twin, eq(storedReport.status, "done")),
+        or(alsoInclude, eq(storedReport.status, "done")),
         match,
       ),
     );
@@ -401,29 +405,6 @@ export async function findReportForProcessing(id: string) {
   return { ...report, dateOfBirth: cipher.decrypt(report.dateOfBirth), files };
 }
 
-export async function listPendingFileHashes(profileId: string, reportId: string) {
-  const current = alias(reports, "current_report");
-  const rows = await db
-    .select({ sha256: reportFiles.sha256 })
-    .from(reportFiles)
-    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
-    .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${reports.id}::text`)
-    .innerJoin(current, eq(current.id, reportId))
-    .where(
-      and(
-        eq(reports.profileId, profileId),
-        ne(reports.id, reportId),
-        inArray(reports.status, ["queued", "processing", "paused"]),
-        isNull(reportFiles.skipReason),
-        isNotNull(reportFiles.sha256),
-        eq(jobs.kind, "process_report"),
-        unfinishedJob,
-        sql`(${reports.createdAt}, ${reports.id}) < (${current.createdAt}, ${current.id})`,
-      ),
-    );
-  return rows.flatMap((row) => row.sha256 ?? []);
-}
-
 /** An unfinished report can still fail and lose its files during cleanup. */
 export async function listProfileFileHashes(profileId: string, exceptReportId: string) {
   const rows = await storedFileHashes(profileId, ne(storedReport.id, exceptReportId));
@@ -581,6 +562,56 @@ async function lockBirthProfile(tx: Tx, profileId: string, birth: ReportResult["
     .for("no key update");
 }
 
+function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL) {
+  const copies = storedFileHashes(profileId, ne(storedReport.id, id), alsoInclude);
+  return db
+    .select({ id: reportFiles.id })
+    .from(reportFiles)
+    .where(
+      and(
+        eq(reportFiles.reportId, id),
+        isNull(reportFiles.skipReason),
+        or(isNull(reportFiles.sha256), notInArray(reportFiles.sha256, copies)),
+      ),
+    );
+}
+
+async function refundCoveredUpload(
+  tx: Tx,
+  userId: string,
+  profileId: string,
+  id: string,
+  jobId?: string,
+) {
+  if (!jobId) return;
+  const kept = and(eq(reportFiles.reportId, id), isNull(reportFiles.skipReason));
+  const hashes = tx
+    .select({ sha256: reportFiles.sha256 })
+    .from(reportFiles)
+    .where(and(kept, isNotNull(reportFiles.sha256)));
+  const extra = alias(reportFiles, "extra");
+  const additionalFiles = tx
+    .select({ id: extra.id })
+    .from(extra)
+    .where(
+      and(
+        eq(extra.reportId, storedReport.id),
+        isNull(extra.skipReason),
+        or(isNull(extra.sha256), notInArray(extra.sha256, hashes)),
+      ),
+    );
+  const unfinished = and(
+    inArray(storedReport.status, ["queued", "processing", "paused"]),
+    exists(additionalFiles),
+  );
+  const rows = await tx
+    .select({ id: reportFiles.id })
+    .from(reportFiles)
+    .where(and(kept, notExists(uncoveredFiles(id, profileId, unfinished))))
+    .limit(1);
+  if (rows.length) await refundHeldCredits(tx, userId, [id]);
+}
+
 /** Atomic replacement prevents duplicate rows on retry while preserving user titles. */
 export async function saveReportResult(
   id: string,
@@ -596,6 +627,7 @@ export async function saveReportResult(
   fileLabs: { id: string; labName: string | null }[] = [],
   skip: (current: ReportStatus) => boolean = () => false,
   jobId?: string,
+  onDuplicate?: (tx: Tx, reportId: string) => Promise<void>,
 ): Promise<boolean | "skipped" | "duplicate"> {
   const cipher = await cipherForReport(id);
   if (!cipher) return false;
@@ -625,20 +657,24 @@ export async function saveReportResult(
     if (skip(locked.status)) return "skipped" as const;
     const funded = await hasFundedJob(tx, id, jobId);
     if (!funded) return "skipped" as const;
-    const copies = storedFileHashes(owner.profileId, ne(storedReport.id, id));
-    const kept = and(eq(reportFiles.reportId, id), isNull(reportFiles.skipReason));
-    const uncovered = tx
-      .select({ id: reportFiles.id })
-      .from(reportFiles)
-      .where(and(kept, or(isNull(reportFiles.sha256), notInArray(reportFiles.sha256, copies))));
     const rows = !jobId
       ? []
       : await tx
           .update(reportFiles)
           .set({ skipReason: "duplicate" })
-          .where(and(kept, notExists(uncovered)))
+          .where(
+            and(
+              eq(reportFiles.reportId, id),
+              or(isNull(reportFiles.skipReason), eq(reportFiles.skipReason, "duplicate")),
+              notExists(uncoveredFiles(id, owner.profileId)),
+            ),
+          )
           .returning({ id: reportFiles.id });
-    if (rows.length) return "duplicate" as const;
+    if (rows.length) {
+      await onDuplicate?.(tx, id);
+      return "duplicate" as const;
+    }
+    await refundCoveredUpload(tx, owner.userId, owner.profileId, id, jobId);
     for (const file of fileLabs) {
       await tx
         .update(reportFiles)

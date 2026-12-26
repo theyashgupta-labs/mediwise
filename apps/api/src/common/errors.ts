@@ -1,13 +1,6 @@
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ProblemText } from "./problem-copy.js";
 
-export class CopyPendingError extends Error {
-  constructor() {
-    super("An earlier report is still processing this file.");
-    this.name = "CopyPendingError";
-  }
-}
-
 export class ClaimLostError extends Error {
   constructor(readonly reportStatus?: "done" | "missing") {
     super("The worker lost its job claim.");

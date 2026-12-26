@@ -1,5 +1,5 @@
 import { AsyncResource } from "node:async_hooks";
-import { AppError, ClaimLostError, CopyPendingError, ReadStoppedError } from "../common/errors.js";
+import { AppError, ClaimLostError, ReadStoppedError } from "../common/errors.js";
 import { isProblemText } from "../common/problem-copy.js";
 import { jobClaim } from "../lib/job-claim.js";
 import { jobQueued } from "../lib/job-wake.js";
@@ -129,14 +129,6 @@ async function runJob(job: Job) {
       if (error.reportStatus === "done") return finish();
       await recordStaleUsage();
       log.info(`${line} status=stale`);
-      return;
-    }
-    if (error instanceof CopyPendingError) {
-      const written = await write(
-        { status: "queued", attempts: job.attempts - 1, error: null, ...tokens() },
-        true,
-      );
-      log.info(`${line} status=${written ? "waiting" : "stale"}`);
       return;
     }
     const message = errorMessage(error);

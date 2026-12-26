@@ -103,7 +103,7 @@ export async function prepareReportStatus(
   };
 }
 
-export const unfinishedJob = inArray(jobs.status, ["queued", "running", "paused_budget"]);
+const unfinishedJob = inArray(jobs.status, ["queued", "running", "paused_budget"]);
 
 /** Preserve completed and failed jobs because both count toward monthly spend. */
 export const unfinishedJobsOf = (reportIds: string[]) =>

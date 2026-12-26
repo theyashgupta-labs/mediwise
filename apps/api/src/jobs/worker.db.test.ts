@@ -787,10 +787,7 @@ test("a renewal error is logged and classification finishes without a retry", as
   const film = await unclassifiedFilm();
   const error = vi.spyOn(log, "error");
   const warn = vi.spyOn(log, "warn");
-  const renew = vi
-    .spyOn(jobsRepo, "renewClaim")
-    .mockResolvedValueOnce(true)
-    .mockRejectedValueOnce(new Error("Renewal outage"));
+  const renew = vi.spyOn(jobsRepo, "renewClaim").mockRejectedValueOnce(new Error("Renewal outage"));
   onTestFinished(() => {
     renew.mockRestore();
     error.mockRestore();

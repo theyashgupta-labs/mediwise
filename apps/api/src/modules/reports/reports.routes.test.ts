@@ -130,7 +130,6 @@ const store = vi.hoisted(() => {
       remove: async (paths: string[]) => paths.forEach((path) => objects.delete(path)),
     },
     repo: {
-      listPendingFileHashes: async () => [],
       findDetailById: async (owner: string, id: string) => {
         const report = find(owner, id);
         if (!report) return undefined;

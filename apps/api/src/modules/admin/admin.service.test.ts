@@ -73,7 +73,6 @@ const requeueFailedReport = vi.hoisted(() =>
   ),
 );
 vi.mock("../reports/reports.repo.js", () => ({
-  listPendingFileHashes: async () => [],
   findReportById: async () => ({ status: "failed" }),
   listReportFiles: async () => [{ storagePath: "r1/0.jpg", mime: "image/jpeg" }],
   requeueFailedReport,

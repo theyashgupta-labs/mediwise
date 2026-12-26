@@ -66,7 +66,6 @@ const store = vi.hoisted(() => {
       },
     },
     reportsRepo: {
-      listPendingFileHashes: async () => [],
       async findDetailById(owner: string, id: string) {
         const report = await this.findReportById(owner, id);
         return report && { report, date: report.collectedAt, insights: () => undefined };

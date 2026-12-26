@@ -23,7 +23,6 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   },
 }));
 vi.mock("../modules/reports/reports.repo.js", () => ({
-  listPendingFileHashes: async () => [],
   updateReportStatus: edge.updateReportStatus,
   findReportStatus: async () => "paused",
 }));
