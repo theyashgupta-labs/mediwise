@@ -1,0 +1,331 @@
+import { buildFindings, openFindingFallback, type Visit } from "@mediwise/engine";
+import { beforeEach, expect, test, vi } from "vitest";
+import { createShare, getSharedExport } from "../shares/shares.service.js";
+import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
+import { deleteReport, getReport, getReportDetail } from "./reports.service.js";
+
+function visit(date: string, value: number, status: "watch" | "risk" | "optimal"): Visit {
+  return {
+    date,
+    labName: "Sample Lab",
+    studies: [],
+    markers: [
+      {
+        markerKey: "tsh",
+        value,
+        status,
+        unit: "µIU/mL",
+        valueText: null,
+        calibratedLow: 0.5,
+        calibratedHigh: 2.5,
+      },
+    ],
+  };
+}
+
+const a = { ...visit("2024-03-10", 5.41, "watch"), reportId: "A" };
+const b = visit("2025-02-10", 10.23, "risk");
+const comparison = buildFindings(b, [a], []);
+const change = comparison.findings.find((finding) => finding.kind === "change")!;
+const visits = new Map<string, Visit>();
+const shares = new Map<string, { reportId: string; ownerUserId: string; expiresAt: Date }>();
+let stored: Parameters<typeof rewriteHistory>[2];
+
+function done(visit: Visit) {
+  return { visit, createdAt: new Date(visit.date), patterns: [], status: "done" as const };
+}
+
+function report(owner: string, id: string) {
+  const row = visits.get(id);
+  if (!row || owner !== "owner") return;
+  return {
+    id,
+    profileId: "p",
+    status: "done",
+    title: "Panel " + id,
+    labName: row.labName,
+    collectedAt: row.date,
+    createdAt: new Date(row.date),
+    markerCount: 1,
+  };
+}
+
+function markers(id: string) {
+  return visits.get(id)!.markers.map((marker) => ({
+    ...marker,
+    reportId: id,
+    rawName: "TSH",
+    labName: "Sample Lab",
+    derived: false,
+  }));
+}
+
+vi.mock("./reports.repo.js", () => ({
+  findReportById: async (owner: string, id: string) => report(owner, id),
+  findDetailById: async (owner: string, id: string) => {
+    const row = report(owner, id);
+    if (!row) return;
+    return {
+      report: row,
+      date: row.collectedAt,
+      insights: () => ({
+        doctorQuestions: stored.find((item) => item.id === id)?.doctorQuestions ?? [],
+      }),
+    };
+  },
+  listReportFiles: async () => [],
+  listStudies: async () => [],
+  listReportMarkers: async (id: string) => markers(id),
+  listFollowUps: async () => [],
+  deleteReport: async (
+    owner: string,
+    id: string,
+    _unfinished: unknown,
+    { rewrite }: { rewrite: typeof rewriteHistory },
+  ) => {
+    if (!report(owner, id)) return { deletedCount: 0 };
+    const removed = visits.get(id)!;
+    visits.delete(id);
+    const history = new Map([...visits].map(([key, visit]) => [key, done(visit)] as const));
+    const changes = rewrite({ ...removed, reportId: id }, history, stored, []);
+    stored = stored.map((row) => ({ ...row, ...changes.find((item) => item.id === row.id) }));
+    return { deletedCount: 1 };
+  },
+}));
+
+vi.mock("../findings/findings.repo.js", () => ({
+  listFindings: async (id: string) => stored.find((item) => item.id === id)?.findings ?? [],
+  findVisits: async () => new Map(),
+}));
+
+vi.mock("../links/links.repo.js", () => ({
+  listLinks: async () => [],
+  listReportsAfter: async () => [],
+  listVisitDates: async () => [...visits.values()].map((row) => row.date),
+}));
+
+vi.mock("../trends/trends.repo.js", () => ({
+  findReportProfileId: async () => "p",
+  listDoneReports: async () => [...visits.keys()].map((id) => report("owner", id)),
+  listMarkerRows: async () => [...visits.keys()].flatMap(markers),
+}));
+
+vi.mock("../profiles/profiles.repo.js", () => ({
+  findProfileById: async () => ({ id: "p", name: "Sample Person" }),
+}));
+
+vi.mock("../shares/shares.repo.js", () => ({
+  insertShare: async (row: {
+    tokenHash: string;
+    reportId: string;
+    ownerUserId: string;
+    expiresAt: Date;
+  }) => {
+    shares.set(row.tokenHash, row);
+    return { id: "link", expiresAt: row.expiresAt };
+  },
+  findOpenShare: async (hash: string) => shares.get(hash),
+  insertShareOpen: async () => {},
+}));
+
+vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  listRemovablePaths: async () => [],
+}));
+
+beforeEach(() => {
+  visits.clear();
+  visits.set("A", a);
+  visits.set("B", b);
+  shares.clear();
+  stored = [
+    {
+      id: "B",
+      findings: [{ ...change, body: "Review this change." }],
+      doctorQuestions: comparison.doctorQuestions,
+    },
+  ];
+});
+
+test("deleting A removes its TSH value from B's findings and questions in both views", async () => {
+  expect(change.title).toContain("5.41");
+  expect(comparison.doctorQuestions.join(" ")).toContain("5.41");
+  const { token } = await createShare("owner", "B", 1);
+  expect((await getReportDetail("owner", "A")).id).toBe("A");
+  await deleteReport("owner", "A");
+  await expect(getReport("owner", "A")).rejects.toMatchObject({ status: 404 });
+  const detail = await getReportDetail("owner", "B");
+  const shared = await getSharedExport(token);
+  expect(detail.id).toBe("B");
+  expect(shared.report.header.title).toBe("Panel B");
+  expect(shared.earlier).toEqual([]);
+  for (const [view, row] of Object.entries({ detail, shared: shared.report })) {
+    expect(row.findings).toContainEqual(expect.objectContaining({ kind: "risk" }));
+    expect.soft(row.findings.map((item) => item.title).join(" "), view).not.toContain("5.41");
+    expect.soft(row.doctorQuestions.join(" "), view).not.toContain("5.41");
+  }
+});
+
+test("deleting a later confirmation replaces its value even when the risk title stays", async () => {
+  visits.delete("A");
+  const later = visit("2025-02-11", 12.87, "risk");
+  visits.set("C", later);
+  const risk = buildFindings(b, [], [], [{ ...later, reportId: "C", linked: false }]).findings[0]!;
+  expect(risk.settlement?.state).toBe("confirmed");
+  stored[0]!.findings = [{ ...risk, body: "TSH measured 12.87 µIU/mL." }];
+  await deleteReport("owner", "C");
+  expect(stored[0]!.findings).toMatchObject([{ title: risk.title, body: openFindingFallback }]);
+});
+
+test("a dropped change body leaves only its doctor questions to rewrite", () => {
+  const history = new Map([["B", done(b)]]);
+  const risk = buildFindings(b, [], []);
+  const findings = [{ ...risk.findings[0]!, body: "Keep the original explanation." }];
+  const report = { id: "B", findings, doctorQuestions: comparison.doctorQuestions };
+  expect(report.doctorQuestions.join(" ")).toContain("5.41");
+  expect(rewriteHistory(a, history, [report], [])).toStrictEqual([
+    { id: "B", doctorQuestions: risk.doctorQuestions },
+  ]);
+  report.doctorQuestions = risk.doctorQuestions;
+  expect(rewriteHistory(a, history, [report], [])).toEqual([]);
+});
+
+test("a later panel keeps matching risk and change bodies even for shared markers", async () => {
+  const risk = { ...b.markers[0]!, markerKey: "hba1c", unit: "%", value: 9 };
+  const ldl = { ...a.markers[0]!, markerKey: "ldl_cholesterol", unit: "mg/dL", value: 135 };
+  const removed = { ...a, markers: [...a.markers, risk, ldl] };
+  const middle = { ...a, date: "2024-08-10", markers: [{ ...ldl, value: 124 }] };
+  const current = {
+    ...b,
+    markers: [...b.markers, risk, { ...ldl, value: 178, status: "risk" as const }],
+  };
+  visits.set("A", removed);
+  visits.set("middle", middle);
+  visits.set("B", current);
+  const before = buildFindings(current, [middle, removed], []);
+  const bodies = new Map([
+    ["tsh", "TSH rose from 5.41."],
+    ["hba1c", "Ask about HbA1c."],
+    ["ldl_cholesterol", "LDL rose from 124."],
+  ]);
+  stored[0] = {
+    id: "B",
+    findings: before.findings.map((row) => ({ ...row, body: bodies.get(row.citedKeys[0]!)! })),
+    doctorQuestions: before.doctorQuestions,
+  };
+  expect(JSON.stringify(stored)).toContain("5.41");
+  await deleteReport("owner", "A");
+  expect(JSON.stringify(stored)).not.toContain("5.41");
+  expect(stored[0]!.findings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "risk", body: "Ask about HbA1c." }),
+      expect.objectContaining({ kind: "change", body: "LDL rose from 124." }),
+      expect.objectContaining({ kind: "risk", citedKeys: ["tsh"], body: openFindingFallback }),
+    ]),
+  );
+});
+
+test("deleting a visit compares against the next most recent value that remains", async () => {
+  const previous = visit("2023-03-10", 3.12, "optimal");
+  visits.set("previous", previous);
+  await deleteReport("owner", "A");
+  const expected = buildFindings(b, [previous], []);
+  expect(stored[0]!.findings).toMatchObject([
+    { title: expected.findings[0]!.title, body: openFindingFallback },
+  ]);
+  expect(stored[0]!.doctorQuestions).toEqual(expected.doctorQuestions);
+});
+
+test.each([
+  ["before", "2025-02-09", null, false],
+  ["same day", "2025-02-10", null, true],
+  ["after, inside the window", "2025-02-11", null, true],
+  ["last day of the window", "2025-03-12", null, true],
+  ["after, outside the window", "2025-03-13", null, false],
+  ["linked before", "2025-02-09", "confirmed", true],
+  ["proposed outside the window", "2025-03-13", "proposed", true],
+  ["dismissed before", "2025-02-09", "dismissed", true],
+] as const)("a removed visit %s affects marker and study bodies", (_, date, state, replace) => {
+  const study = {
+    id: "scan",
+    kind: "ecg",
+    bodyRegion: null,
+    impression: "ST elevation.",
+    measurements: [],
+  };
+  const current = { ...b, studies: [study] };
+  const removed = { ...a, date, studies: [{ ...study, id: "repeat" }] };
+  const clear = { ...study, id: "clear", impression: "Normal ECG." };
+  const history = new Map([
+    ["B", done(current)],
+    ["C", done({ ...b, date: "2025-04-10", markers: [], studies: [clear] })],
+  ]);
+  const links = [{ earlierReportId: "B", laterReportId: "C", state: "dismissed" }];
+  if (state) links.push({ earlierReportId: "B", laterReportId: "A", state });
+  const { findings, doctorQuestions } = buildFindings(current, [], []);
+  const original = findings.map((draft) => ({ ...draft, body: "Original explanation." }));
+  const stored = [{ id: "B", findings: original, doctorQuestions }];
+  const [update] = rewriteHistory(removed, history, stored, links);
+  if (!replace) {
+    expect(update).toBeUndefined();
+    return;
+  }
+  const alert = findings.find((row) => row.kind === "study_alert")!;
+  expect(update?.findings).toMatchObject([
+    { kind: "study_alert", body: `${alert.fallback} ${alert.note}` },
+    { kind: "risk", body: openFindingFallback },
+  ]);
+});
+
+test("a deleted comparison leaves the current vital risk and its question", async () => {
+  const pressure = (row: Visit, value: number) => ({
+    ...row,
+    markers: [{ ...row.markers[0]!, markerKey: "systolic_bp", unit: "mmHg", value }],
+  });
+  const previous = pressure(a, 132);
+  const current = pressure(b, 165);
+  visits.set("A", previous);
+  visits.set("B", current);
+  const draft = buildFindings(current, [previous], []).findings[0]!;
+  expect(draft).toMatchObject({ kind: "change", severity: "risk" });
+  stored[0]!.findings = [{ ...draft, body: "It rose from 132." }];
+  await deleteReport("owner", "A");
+  expect(stored[0]!.findings).toMatchObject([
+    { kind: "risk", title: expect.stringContaining("165 mmHg"), body: openFindingFallback },
+  ]);
+  expect(stored[0]!.doctorQuestions).toContainEqual(expect.stringContaining("165 mmHg"));
+  expect(JSON.stringify(stored)).not.toMatch(/132|2024/);
+});
+
+test("a change past the finding cap still leaves its current risk and question", async () => {
+  const studies = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index),
+    kind: "ecg",
+    bodyRegion: null,
+    impression: "ST elevation.",
+    measurements: [],
+  }));
+  const current = { ...b, studies };
+  visits.set("B", current);
+  expect(buildFindings(current, [], []).findings).toHaveLength(12);
+  await deleteReport("owner", "A");
+  expect(stored[0]!.findings).toContainEqual(
+    expect.objectContaining({ kind: "risk", citedKeys: ["tsh"], rank: 12 }),
+  );
+  expect(stored[0]!.doctorQuestions).toContainEqual(expect.stringContaining("10.23"));
+});
+
+test("a stale save rejects changed facts or settlement even with the same title", () => {
+  const later = { ...visit("2025-02-11", 12.87, "risk"), reportId: "C", linked: false };
+  const draft = buildFindings(b, [], [], [later]).findings[0]!;
+  const first = { drafts: [draft], findings: [{ ...draft, body: "The repeat was 12.87." }] };
+  const settlement = { ...draft.settlement!, reportId: "other" };
+  for (const changed of [
+    { ...draft, settlement },
+    { ...draft, facts: ["Different facts."] },
+  ]) {
+    expect(engineFindings([changed], first)).toMatchObject([{ body: openFindingFallback }]);
+  }
+  expect(engineFindings([{ ...draft, rank: 3 }], first)).toMatchObject([
+    { rank: 3, body: "The repeat was 12.87." },
+  ]);
+});

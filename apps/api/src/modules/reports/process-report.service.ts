@@ -8,6 +8,7 @@ import {
   type EngineValue,
   isPopulationRow,
   joinWrappedNames,
+  restoreMissingRisks,
   runEngine,
   type Visit,
 } from "@mediwise/engine";
@@ -66,6 +67,7 @@ import {
 } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
 import * as repo from "./reports.repo.js";
+import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
@@ -987,29 +989,36 @@ async function readReportFiles(
     })),
   };
   const scored = read?.hasLab ? read : undefined;
-  const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
   const dated = { id: reportId, createdAt: report.createdAt, date: current.date };
   const propose = proposeLinks.bind(null, report.ownerUserId, report.profileId, dated, current);
-  await propose();
-  const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
-  const {
-    findings: drafts,
-    doctorQuestions,
-    headline,
-  } = buildFindings(current, earlier, scored?.output.patterns ?? [], later, typicalGap);
-  const findings = await describeFindings(reportId, drafts, current, usage.findings, completed);
-  step(
-    "findings",
-    ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
-  );
-
+  const build = async (first?: Parameters<typeof engineFindings>[1]) => {
+    const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
+    if (!first) await propose();
+    const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
+    const built = buildFindings(current, earlier, scored?.output.patterns ?? [], later, typicalGap);
+    const {
+      findings: drafts,
+      doctorQuestions,
+      headline,
+    } = first ? restoreMissingRisks(current, first.drafts, built) : built;
+    const findings = first
+      ? engineFindings(drafts, first)
+      : await describeFindings(reportId, drafts, current, usage.findings, completed);
+    step(
+      "findings",
+      ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
+    );
+    const historyIds = [...new Set([...earlier, ...later].map((visit) => visit.reportId))];
+    return { drafts, findings, doctorQuestions, headline, historyIds };
+  };
+  let result = await build();
   const title = ruleTitle({
     markerCount: countMarkers([...(read?.markerRows ?? []), ...(read?.derivedRows ?? [])]),
     markerDate: collectedAt,
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
-  const save = () =>
+  const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
       {
@@ -1039,7 +1048,17 @@ async function readReportFiles(
       labs,
       skip,
       pending?.jobId,
+      historyIds,
     );
+  const save = async () => {
+    const saved = await persist(result);
+    if (saved !== "stale") return saved;
+    if (completed) delete completed.findings;
+    result = await build(result);
+    const retried = await persist(result);
+    if (retried === "stale") throw new Error("Report history changed during save");
+    return retried;
+  };
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;
   if (!saved) {

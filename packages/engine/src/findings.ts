@@ -435,6 +435,39 @@ function riskFinding({ entry, row, value }: Picked): Draft {
   };
 }
 
+export function restoreMissingRisks(
+  current: Visit,
+  previous: Pick<FindingDraft, "kind" | "severity" | "citedKeys">[],
+  rebuilt: ReturnType<typeof buildFindings>,
+) {
+  const missing = new Set(
+    previous.flatMap(({ kind, severity, citedKeys }) =>
+      (kind === "change" || kind === "risk") && severity === "risk" ? citedKeys : [],
+    ),
+  );
+  for (const finding of rebuilt.findings) {
+    for (const key of finding.citedKeys) missing.delete(key);
+  }
+  if (!missing.size) return rebuilt;
+  const picked = pickMarkers(current);
+  const risks = [...missing].flatMap((key) => {
+    const item = picked.get(key);
+    return item?.row.status === "risk" ? [riskFinding(item)] : [];
+  });
+  const questions = risks.flatMap(({ askDoctor }) => askDoctor ?? []);
+  return {
+    ...rebuilt,
+    findings: [
+      ...rebuilt.findings,
+      ...risks.map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
+    ],
+    doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
+      0,
+      Math.max(maxDoctorQuestions, questions.length),
+    ),
+  };
+}
+
 function goodNews(optimal: Picked[]): Draft[] {
   if (optimal.length < minGoodNews) return [];
   return [

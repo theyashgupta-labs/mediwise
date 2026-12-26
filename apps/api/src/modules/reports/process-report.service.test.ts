@@ -26,7 +26,7 @@ import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave } from "../spend/index.js";
 import { failReport, processReport, readReport } from "./process-report.service.js";
 import type { updateReportStatus } from "./reports.repo.js";
-import { deleteReport, retryReport } from "./reports.service.js";
+import { deleteReport, deleteReportById, retryReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
@@ -197,6 +197,7 @@ const files = vi.hoisted(() => ({
   deleted: vi.fn(),
   near: vi.fn(),
   earlier: vi.fn(),
+  later: vi.fn(),
   visits: vi.fn(),
   links: vi.fn(),
   drains: 0,
@@ -213,7 +214,7 @@ vi.mock("../links/links.repo.js", () => ({
   listNearReports: files.near,
   insertDetectedLinks: files.links,
   listLinks: async () => [],
-  listReportsAfter: async () => [],
+  listReportsAfter: files.later,
   listVisitDates: async () => [],
 }));
 
@@ -326,6 +327,7 @@ beforeEach(() => {
   files.deleted.mockReset().mockResolvedValue(false);
   files.near.mockReset().mockResolvedValue([]);
   files.earlier.mockReset().mockResolvedValue([]);
+  files.later.mockReset().mockResolvedValue([]);
   files.visits.mockReset().mockResolvedValue(new Map());
   files.links.mockClear();
   files.drains = 0;
@@ -2113,4 +2115,89 @@ test("a successful job drops its saved study results", async () => {
   await expect(studyJob("completed")).resolves.toBe(true);
   await expect(studyJob("completed", reportUsage(), 2)).resolves.toBe(true);
   expect(overlaps.scan).toHaveLength(6);
+});
+
+test("a delete during a read rebuilds the saved comparison without another extraction", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
+  const calls: string[] = [];
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    const inputs: Record<string, object> = {
+      record_extraction: {
+        collectedAt: "2025-02-10",
+        panels: [
+          {
+            name: null,
+            rows: [
+              ["TSH", 10.23, "µIU/mL", null, 1],
+              ["HbA1c", 9, "%", null, 1],
+            ],
+          },
+        ],
+      },
+      map_markers: { mappings: [{ index: 0, markerKey: "tsh" }] },
+      write_narrative: { sentences: [] },
+      write_findings: {
+        findings: [
+          { number: 1, body: "TSH rose from 5.41.", citedKeys: ["tsh"] },
+          { number: 2, body: "Ask about HbA1c.", citedKeys: ["hba1c"] },
+        ],
+      },
+    };
+    return {
+      content: [{ type: "tool_use", name, input: inputs[name] }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+  files.earlier.mockResolvedValueOnce([
+    {
+      reportId: "gone",
+      date: "2024-03-10",
+      labName: null,
+      markers: [{ markerKey: "tsh", value: 5.41, unit: "µIU/mL", status: "watch" }],
+      studies: [],
+    },
+  ]);
+  files.later.mockResolvedValueOnce([{ id: "later" }]);
+  const visit = { date: "2025-02-11", labName: null, markers: [], studies: [] };
+  files.visits.mockResolvedValueOnce(new Map([["later", { visit }]]));
+  files.saveResult.mockResolvedValueOnce("stale");
+  await expect(studyJob("history")).resolves.toBe(true);
+  const [before, after] = files.saveResult.mock.calls;
+  expect(before![10]).toEqual(["gone", "later"]);
+  expect(before![1].doctorQuestions.join(" ")).toContain("5.41");
+  expect(after![10]).toEqual([]);
+  expect(after![1].doctorQuestions.join(" ")).not.toContain("5.41");
+  expect(after![6]).toContainEqual(
+    expect.objectContaining({ kind: "risk", citedKeys: ["hba1c"], body: "Ask about HbA1c." }),
+  );
+  expect(after![6]).toContainEqual(expect.objectContaining({ kind: "risk", citedKeys: ["tsh"] }));
+  expect(calls.filter((name) => name === "write_findings")).toHaveLength(1);
+  expect(JSON.stringify(after![6])).not.toContain("5.41");
+  expect(calls.filter((name) => name === "record_extraction")).toHaveLength(1);
+});
+
+test("deleting another report discards both caches of a failed save", async () => {
+  await photos([1]);
+  stubStudies(async (photo) => studyResult(photo));
+  await expectFailedSave(() => studyJob("other-report"));
+  expect(pendingSave("report", "other-report", "r").value).toBeDefined();
+  expect(pendingSave("studies", "other-report", "r").value).toBeDefined();
+  await deleteReport("owner", "other");
+  expect(pendingSave("report", "other-report", "r").value).toBeUndefined();
+  expect(pendingSave("studies", "other-report", "r").value).toBeUndefined();
+});
+
+test("draft cleanup keeps the paid result of another report", async () => {
+  await photos([1]);
+  const reads = stubStudies(async (photo) => studyResult(photo));
+  const usage = reportUsage();
+  await expectFailedSave(() => studyJob("draft-cleanup", usage));
+  await deleteReportById("owner", "draft");
+  await expect(studyJob("draft-cleanup", usage, 2)).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(1);
+  expect(files.downloads).toBe(1);
 });

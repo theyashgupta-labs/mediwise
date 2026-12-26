@@ -1,11 +1,14 @@
+import { openFindingFallback } from "@mediwise/engine";
 import { eq, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
   findings,
+  jobs,
   profiles,
   reportFiles,
+  reportLinks,
   reportMarkers,
   reports,
   storageDeletions,
@@ -31,6 +34,7 @@ import {
   updateReportStatus,
   updateReportTitle,
 } from "./reports.repo.js";
+import { deleteReportById } from "./reports.service.js";
 
 const v1 = /^v1:/;
 
@@ -302,4 +306,204 @@ test("the marker count lists a repeat print once and counts calculated rows and 
 
   expect((await findReportById(userId, id))?.markerCount).toBe(4);
   expect((await findTitleFacts(id))?.markerKeys).toHaveLength(6);
+});
+
+async function comparisonReports() {
+  const { userId, profileId, id } = await draft();
+  const marker = { markerKey: "tsh", rawName: "TSH", unit: "µIU/mL" };
+  await saveReportResult(
+    id,
+    { collectedAt: "2024-03-10" },
+    [{ ...marker, reportId: id, value: 5.41, status: "watch" }],
+    [],
+    [],
+  );
+  async function addComparison(collectedAt: string, value: number) {
+    const reportId = randomUUID();
+    await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf" });
+    await saveReportResult(
+      reportId,
+      { collectedAt, doctorQuestions: ["Why was TSH 5.41?"] },
+      [{ ...marker, reportId, value, status: "risk" }],
+      [],
+      [],
+      [],
+      [
+        {
+          reportId,
+          kind: "change",
+          severity: "risk",
+          title: "TSH rose from 5.41",
+          body: "TSH was 5.41.",
+          citedKeys: ["tsh"],
+          citedStudyIds: [],
+          rank: 0,
+        },
+      ],
+    );
+    return reportId;
+  }
+  return { userId, id, addComparison };
+}
+
+test("deleting a visit replaces encrypted comparisons and clears translations and job errors", async () => {
+  const { userId, id, addComparison } = await comparisonReports();
+  const other = await addComparison("2025-02-10", 10.23);
+  const cipher = await cipherFor(userId);
+  await db
+    .update(reports)
+    .set({ translations: cipher.encryptJson({ hi: {} }) })
+    .where(eq(reports.id, other));
+  await db.insert(jobs).values(
+    (["failed", "done"] as const).map((status) => ({
+      userId,
+      kind: "process_report",
+      payload: { reportId: id },
+      status,
+      error: "TSH 5.41",
+      inputTokens: 91,
+    })),
+  );
+  await deleteReportById(userId, id);
+  const row = await rawReport(other);
+  expect(row.translations).toBeNull();
+  expect(row.doctorQuestions).toMatch(v1);
+  expect(cipher.decrypt(row.doctorQuestions)).not.toContain("5.41");
+  const [risk] = await db.select().from(findings).where(eq(findings.reportId, other));
+  expect(risk).toMatchObject({
+    kind: "risk",
+    title: expect.stringMatching(v1),
+    body: expect.stringMatching(v1),
+  });
+  expect(cipher.decrypt(risk!.title)).toContain("10.23");
+  expect(await db.select().from(jobs).where(eq(jobs.userId, userId))).toMatchObject([
+    { error: null, inputTokens: 91 },
+    { error: null, inputTokens: 91 },
+  ]);
+});
+
+test("a save that used a deleted visit leaves the report untouched", async () => {
+  const { id } = await draft();
+  const before = await rawReport(id);
+  const saved = await saveReportResult(
+    id,
+    { doctorQuestions: ["Why was TSH 5.41?"] },
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    undefined,
+    undefined,
+    [randomUUID()],
+  );
+  expect(saved).toBe("stale");
+  expect(await rawReport(id)).toEqual(before);
+});
+
+test("a question-only rewrite clears translations and preserves the encrypted finding row", async () => {
+  const { userId, profileId, id } = await draft();
+  const other = randomUUID();
+  const cipher = await cipherFor(userId);
+  await db
+    .update(reports)
+    .set({ status: "done", collectedAt: "2024-03-10" })
+    .where(eq(reports.id, id));
+  await db.insert(reports).values({
+    id: other,
+    profileId,
+    sourceKind: "pdf",
+    status: "done",
+    collectedAt: "2025-02-10",
+    doctorQuestions: cipher.encryptJson(["Why was TSH 5.41?"]),
+    translations: cipher.encryptJson({ hi: {} }),
+  });
+  const marker = { markerKey: "tsh", rawName: "TSH", unit: "µIU/mL" };
+  await db.insert(reportMarkers).values([
+    { ...marker, reportId: id, value: 5.41, status: "watch" },
+    { ...marker, reportId: other, value: 10.23, status: "risk" },
+  ]);
+  const [original] = await db
+    .insert(findings)
+    .values({
+      reportId: other,
+      kind: "risk",
+      severity: "risk",
+      title: cipher.encrypt("TSH has risk status"),
+      body: cipher.encrypt("Ask your doctor about TSH."),
+      citedKeys: ["tsh"],
+      citedStudyIds: [],
+      rank: 0,
+    })
+    .returning();
+  await deleteReportById(userId, id);
+  const row = await rawReport(other);
+  expect(row.translations).toBeNull();
+  expect(row.doctorQuestions).toMatch(v1);
+  expect(cipher.decrypt(row.doctorQuestions)).not.toContain("5.41");
+  expect(await db.select().from(findings).where(eq(findings.reportId, other))).toEqual([original]);
+});
+
+test("deletion cleans an interrupted reread without using it as another report's history", async () => {
+  const { userId, id, addComparison } = await comparisonReports();
+  const reading = await addComparison("2024-10-01", 10.23);
+  const done = await addComparison("2025-02-10", 12.87);
+  await db.update(reports).set({ status: "processing" }).where(eq(reports.id, reading));
+  await deleteReportById(userId, id);
+  expect((await rawReport(reading)).status).toBe("processing");
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, reading));
+  for (const reportId of [reading, done]) {
+    expect(await listFindings(reportId)).toMatchObject([{ kind: "risk" }]);
+    const row = await rawReport(reportId);
+    expect((await cipherFor(userId)).decrypt(row.doctorQuestions)).not.toContain("5.41");
+  }
+});
+
+test("unreadable sibling text does not block deletion or a dismissed link cleanup", async () => {
+  const { userId, profileId, id } = await draft();
+  const other = randomUUID();
+  const broken = randomUUID();
+  const foreign = await cipherFor(randomUUID());
+  await db.insert(reports).values([
+    {
+      id: broken,
+      profileId,
+      sourceKind: "pdf",
+      status: "done",
+      doctorQuestions: foreign.encryptJson(["Unreadable"]),
+    },
+    { id: other, profileId, sourceKind: "pdf", status: "done", collectedAt: "2025-02-10" },
+  ]);
+  await db
+    .update(reports)
+    .set({ status: "done", collectedAt: "2024-03-10" })
+    .where(eq(reports.id, id));
+  const marker = { markerKey: "tsh", rawName: "TSH", unit: "µIU/mL" };
+  await db.insert(reportMarkers).values([
+    { ...marker, reportId: id, value: 12.87, status: "risk" },
+    { ...marker, reportId: other, value: 10.23, status: "risk" },
+  ]);
+  const cipher = await cipherFor(userId);
+  await db.insert(findings).values({
+    reportId: other,
+    kind: "risk",
+    severity: "risk",
+    title: cipher.encrypt("Thyroid stimulating hormone 10.23 µIU/mL has risk status"),
+    body: cipher.encrypt("The repeat was 12.87."),
+    citedKeys: ["tsh"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  await db.insert(reportLinks).values({
+    earlierReportId: other,
+    laterReportId: id,
+    kind: "repeat",
+    createdBy: "user",
+    state: "dismissed",
+  });
+  const before = await rawReport(broken);
+  expect(await deleteReportById(userId, id)).toEqual({ deletedCount: 1 });
+  expect(await rawReport(broken)).toEqual(before);
+  expect(await listFindings(other)).toMatchObject([{ body: openFindingFallback }]);
 });
