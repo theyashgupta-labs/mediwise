@@ -1,0 +1,126 @@
+import { buildEpisode, type EpisodeVisit } from "@mediwise/engine";
+import fixture from "@mediwise/engine/fixtures/episode-workup.json" with { type: "json" };
+import { beforeEach, expect, test, vi } from "vitest";
+import { estimateTokens } from "../assistant/index.js";
+import { getEpisode } from "./episodes.service.js";
+
+const { create, insertLostUsage, saveSummary } = vi.hoisted(() => ({
+  create: vi.fn(),
+  insertLostUsage: vi.fn(),
+  saveSummary: vi.fn(),
+}));
+
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create } },
+}));
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+  insertLostUsage,
+}));
+vi.mock("../findings/findings.repo.js", () => ({
+  findVisit: async (id: string) => ({ visit: visits.find(({ reportId }) => reportId === id) }),
+}));
+vi.mock("./episodes.repo.js", () => ({
+  findOwnedEpisode: async () => ({ id: "episode", summary: saveSummary.mock.calls.at(-1)?.[1] }),
+  listEpisodeReports: async () => visits.map(({ reportId }) => ({ id: reportId })),
+  saveSummary,
+}));
+
+let visits: EpisodeVisit[];
+const prose = "TSH moved from watch status to optimal status.";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  visits = structuredClone(fixture.visits) as EpisodeVisit[];
+  const input = { sentences: [{ text: prose, citedKeys: ["tsh"] }] };
+  create.mockResolvedValue({
+    content: [{ type: "tool_use", name: "write_summary", input }],
+    stop_reason: "tool_use",
+    usage: { input_tokens: 1200, output_tokens: 90 },
+  });
+});
+
+function sentPrompt() {
+  expect(create).toHaveBeenCalledOnce();
+  const request = create.mock.calls[0]![0] as {
+    system: { text: string }[];
+    messages: { content: { text: string }[] }[];
+    tools: { name: string }[];
+  };
+  const facts = request.messages[0]!.content[0]!.text;
+  const tool = request.tools[0]!;
+  expect(tool.name).toBe("write_summary");
+  const tokens = estimateTokens(request.system[0]!.text + facts + JSON.stringify(tool));
+  expect(tokens).toBeLessThanOrEqual(10_000);
+  return { facts, tool };
+}
+
+test("Claude receives all five workup reports and the summary has no extra sentence.", async () => {
+  const page = await getEpisode("user", "episode");
+  const { facts } = sentPrompt();
+  expect(facts).toMatch(/^Episode: 5 reports from 2025-02-03 to 2025-03-17\./);
+  expect(facts).toContain("4.6 µIU/mL (risk)");
+  expect(facts).toContain("study_c | 2025-03-17");
+  expect(page.summary).toEqual([prose]);
+});
+
+test.each([5, 4])(
+  "Only the newest three of %i reports fit and the cached summary keeps the notice.",
+  async (count) => {
+    visits[1]!.studies[0]!.impression = "Older study. ".repeat(1000);
+    visits[2]!.studies[0]!.impression = "Neck study. ".repeat(1000);
+    visits = visits.slice(-count);
+
+    const page = await getEpisode("user", "episode");
+    const { facts, tool } = sentPrompt();
+    expect(facts.split("\n")[0]).toContain(`newest 3 of ${count} reports`);
+    expect(facts).not.toContain("Older study");
+    expect(facts).not.toContain("4.6 µIU/mL");
+    expect(facts).toContain("study_a | 2025-02-24");
+    expect(facts).toContain("study_b | 2025-03-17");
+    expect(JSON.stringify(tool)).not.toContain("study_c");
+    expect(page.timeline).toHaveLength(count);
+    expect(page.repeated).toEqual(buildEpisode(visits).repeated);
+    const notice =
+      count === 5
+        ? "The summary does not include the 2 oldest reports."
+        : "The summary does not include the oldest report.";
+    expect(page.summary).toEqual([prose, notice]);
+    expect(saveSummary).toHaveBeenCalledWith(
+      "episode",
+      expect.objectContaining({ sentences: page.summary }),
+    );
+
+    const cached = await getEpisode("user", "episode");
+    expect(cached.summary).toEqual(page.summary);
+    expect(create).toHaveBeenCalledOnce();
+  },
+);
+
+test("An oversized report gets an engine summary without a call, save or charge.", async () => {
+  visits = [visits[1]!];
+  visits[0]!.studies[0]!.impression = "Older study. ".repeat(2000);
+
+  const page = await getEpisode("user", "episode");
+  expect(create).not.toHaveBeenCalled();
+  expect(saveSummary).not.toHaveBeenCalled();
+  expect(insertLostUsage).not.toHaveBeenCalled();
+  expect(page.summary).toEqual(["This episode has 1 report from one day."]);
+});
+
+test("An oversized newest report clears the stored summary only once.", async () => {
+  saveSummary("episode", { hash: "old", sentences: [prose] });
+  visits.at(-1)!.studies[0]!.impression = "Newest study. ".repeat(2000);
+
+  const page = await getEpisode("user", "episode");
+  expect(page.summary[0]).toBe("This episode has 5 reports over 42 days.");
+  expect(saveSummary).toHaveBeenLastCalledWith("episode", { hash: "", sentences: null });
+
+  const second = await getEpisode("user", "episode");
+  expect(second.summary).toEqual(page.summary);
+  expect(saveSummary).toHaveBeenCalledTimes(2);
+  expect(create).not.toHaveBeenCalled();
+  expect(insertLostUsage).not.toHaveBeenCalled();
+});
