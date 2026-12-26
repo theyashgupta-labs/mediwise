@@ -60,7 +60,6 @@ const extensions: Record<ReportMime, string> = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
   "image/png": "png",
-  "image/heic": "heic",
   "image/webp": "webp",
 };
 

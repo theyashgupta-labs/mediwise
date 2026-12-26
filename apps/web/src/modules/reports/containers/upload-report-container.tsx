@@ -77,7 +77,7 @@ export function UploadReportContainer() {
               <Camera className="mt-0.5 size-4 shrink-0" aria-hidden />
               {t.reports.upload.tips.join(" ")}
             </p>
-            {sharedCount > 0 && selected.files.length > 0 && (
+            {sharedCount > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
               <p role="status" className="text-sm">
                 {sharedFilesLine(sharedCount)}
               </p>

@@ -14,6 +14,9 @@ export type CreateProviderOrder = {
 
 export type PaymentProvider = {
   createOrder: (order: CreateProviderOrder) => Promise<{ sessionId: string }>;
-  verifyWebhook: (rawBody: string, header: (name: string) => string | undefined) => boolean;
+  verifyWebhook: (
+    rawBody: string,
+    header: (name: string) => string | undefined,
+  ) => Promise<boolean>;
   parseEvent: (rawBody: string) => PaymentEvent;
 };

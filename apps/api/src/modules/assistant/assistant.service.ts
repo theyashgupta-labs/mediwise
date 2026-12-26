@@ -6,6 +6,7 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { findVisits } from "../findings/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { ageOn } from "../reports/index.js";
@@ -355,8 +356,16 @@ export async function askQuestion(userId: string, profileId: string, body: AskQu
     logQuestion(row.id, "empty:not_in_data", [], null, started);
     return withChip(userId, row);
   }
+  const done = new Set(snapshot.reports.map(({ id }) => id));
+  const missing = new Set<string>();
+  for (const { earlierReportId, laterReportId, state } of snapshot.links) {
+    if (state !== "dismissed" && done.has(earlierReportId) && !done.has(laterReportId)) {
+      missing.add(laterReportId);
+    }
+  }
   const context = buildContext({
     ...snapshot,
+    linkedVisits: missing.size ? await findVisits([...missing]) : undefined,
     findings: snapshot.findings.map(hedgeStoredFinding),
   });
   const number = new Map(

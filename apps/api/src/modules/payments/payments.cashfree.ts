@@ -1,5 +1,6 @@
-import { Cashfree, CFEnvironment } from "cashfree-pg";
+import type * as CashfreeSdk from "cashfree-pg";
 import { env } from "../../config/env.js";
+import { loadCashfreeSdk } from "../../lib/cashfree.js";
 import type { PaymentProvider } from "./payments.provider.js";
 import {
   cashfreePaymentSuccessSchema,
@@ -9,10 +10,10 @@ import {
 
 const placeholderPhone = "9999999999";
 
-let client: Cashfree | undefined;
+let client: CashfreeSdk.Cashfree | undefined;
 
 /** Disable SDK analytics because the default starts Sentry and sends errors to Cashfree. */
-function cashfree() {
+function cashfree({ Cashfree, CFEnvironment }: typeof CashfreeSdk) {
   if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY)
     throw new Error("Cashfree keys are not set");
   client ??= new Cashfree(
@@ -38,7 +39,8 @@ export const cashfreeProvider: PaymentProvider = {
    * ponytail: Ask for a phone at checkout if Cashfree requires a real number for UPI or receipts.
    */
   async createOrder(order) {
-    const { data } = await cashfree().PGCreateOrder({
+    const sdk = await loadCashfreeSdk();
+    const { data } = await cashfree(sdk).PGCreateOrder({
       order_id: order.orderId,
       order_amount: toRupees(order.amount),
       order_currency: "INR",
@@ -58,12 +60,13 @@ export const cashfreeProvider: PaymentProvider = {
     return { sessionId: data.payment_session_id };
   },
 
-  verifyWebhook(rawBody, header) {
+  async verifyWebhook(rawBody, header) {
     const signature = header("x-webhook-signature");
     const timestamp = header("x-webhook-timestamp");
     if (!signature || !timestamp) return false;
+    const sdk = await loadCashfreeSdk();
     try {
-      cashfree().PGVerifyWebhookSignature(signature, rawBody, timestamp);
+      cashfree(sdk).PGVerifyWebhookSignature(signature, rawBody, timestamp);
       return true;
     } catch {
       return false;

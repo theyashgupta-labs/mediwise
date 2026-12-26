@@ -58,7 +58,7 @@ export function DropZone({ disabled, onFiles }: DropZoneProps) {
       <input
         type="file"
         multiple
-        accept={[...reportMimes, ".heic"].join(",")}
+        accept={reportMimes.join(",")}
         disabled={disabled}
         className="sr-only"
         data-testid="upload-input"

@@ -2,15 +2,9 @@ import { maxFileBytes, maxFiles, maxTotalBytes, reportFilesSchema } from "@mediw
 import { useCallback, useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
 
-/**
- * Describes a browser file the way `POST /reports` expects it.
- *
- * @remarks
- * Chrome on Windows and Android reports an empty type for HEIC photos, so the extension decides.
- */
+/** Describes a browser file the way `POST /reports` expects it. */
 export function toReportFile(file: File) {
-  const mime = file.type || (/\.heic$/i.test(file.name) ? "image/heic" : "");
-  return { name: file.name, mime, size: file.size };
+  return { name: file.name, mime: file.type, size: file.size };
 }
 
 const mb = 1024 * 1024;
