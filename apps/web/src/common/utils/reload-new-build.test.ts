@@ -20,8 +20,12 @@ test("a code file that fails to load reloads the page once for each build", () =
   expect(reload).toHaveBeenCalledTimes(2);
 });
 
+function preloadError(payload: Error) {
+  return Object.assign(new Event("vite:preloadError"), { payload });
+}
+
 test.each(["resolves", "rejects"])(
-  "a quiet load blocks reloads without spending the reload attempt until it %s",
+  "another chunk failure reloads the page before a quiet load %s",
   async (outcome) => {
     const reload = vi.fn();
     vi.stubGlobal("location", { reload });
@@ -31,9 +35,11 @@ test.each(["resolves", "rejects"])(
     });
     const load = runQuietLoad(() => pending);
 
-    reloadForNewBuild();
+    reloadForNewBuild(preloadError(new Error("other chunk")));
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem("mediwise-reload")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reload).toHaveBeenCalledTimes(1);
 
     finish();
     if (outcome === "rejects") await expect(load).rejects.toThrow("offline");
@@ -42,6 +48,24 @@ test.each(["resolves", "rejects"])(
     expect(reload).toHaveBeenCalledTimes(1);
   },
 );
+
+test("a failed quiet load saves the reload attempt for a later chunk failure", async () => {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { reload });
+  const error = new Error("chat chunk");
+  const load = runQuietLoad(() => {
+    reloadForNewBuild(preloadError(error));
+    return Promise.reject(error);
+  });
+
+  await expect(load).rejects.toBe(error);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reload).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem("mediwise-reload")).toBeNull();
+
+  reloadForNewBuild(preloadError(new Error("other chunk")));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
 
 test("a browser that blocks session storage gets no reload, so it cannot loop", () => {
   const reload = vi.fn();
