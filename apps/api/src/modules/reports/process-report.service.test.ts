@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,12 +8,16 @@ import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
+import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { pdfPageTexts, runPdfTool } from "../../lib/poppler.js";
+import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
+import { profilesRoutes } from "../profiles/index.js";
 import { processReport, readReport } from "./process-report.service.js";
+import { deleteReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
@@ -175,16 +180,43 @@ const files = vi.hoisted(() => ({
   downloads: 0,
   spentCents: 0,
   saveResult: vi.fn(),
+  profileId: "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10",
+  person: {} as { dateOfBirth?: string; sex?: string; ancestry?: string },
+  deleted: vi.fn(),
+  near: vi.fn(),
+  visits: vi.fn(),
+  links: vi.fn(),
   drains: 0,
   upload: vi.fn(),
   remove: vi.fn(),
 }));
 
+vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: files.deleted }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findEarlierVisits: async () => [],
+  findVisits: files.visits,
+}));
+vi.mock("../links/links.repo.js", () => ({
+  listNearReports: files.near,
+  insertDetectedLinks: files.links,
+  listLinks: async () => [],
+  listReportsAfter: async () => [],
+  listVisitDates: async () => [],
+}));
+
+vi.mock("../profiles/profiles.repo.js", () => ({
+  findProfileById: async () => ({ id: files.profileId, isSelf: false }),
+  deleteProfile: async () => {},
+}));
+
 vi.mock("./reports.repo.js", () => ({
+  findReportById: async () => ({ status: "failed", profileId: files.profileId }),
+  deleteReport: async () => ({ deletedCount: 1 }),
   findReportForProcessing: async () => ({
     id: "r",
     ownerUserId: "owner",
-    profileId: "p",
+    profileId: files.profileId,
+    ...files.person,
     createdAt: new Date("2025-03-15"),
     files: files.rows,
   }),
@@ -204,22 +236,10 @@ vi.mock("./reports.repo.js", () => ({
   },
 }));
 
-vi.mock("../../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => false }));
 vi.mock("../spend/spend.repo.js", () => ({
   listUserJobsLastDay: async () => [
     { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
   ],
-}));
-vi.mock("../findings/findings.repo.js", () => ({
-  findEarlierVisits: async () => [],
-  findVisits: async () => new Map(),
-}));
-vi.mock("../links/links.repo.js", () => ({
-  listNearReports: async () => [],
-  insertDetectedLinks: async () => {},
-  listLinks: async () => [],
-  listReportsAfter: async () => [],
-  listVisitDates: async () => [],
 }));
 
 vi.mock("../../lib/storage.js", () => ({
@@ -256,8 +276,13 @@ beforeEach(() => {
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
+  files.person = {};
   files.saveResult.mockReset().mockResolvedValue(true);
   files.transfers.length = 0;
+  files.deleted.mockReset().mockResolvedValue(false);
+  files.near.mockReset().mockResolvedValue([]);
+  files.visits.mockReset().mockResolvedValue(new Map());
+  files.links.mockClear();
   files.drains = 0;
   files.upload.mockReset();
   files.skipped.clear();
@@ -816,6 +841,156 @@ test.each([
   }
 });
 
+test("a retry after a link lookup error proposes a new match before saving", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["imaging_report"];
+  const study = {
+    page: 1,
+    kind: "xray",
+    bodyRegion: "Chest",
+    performedAt: "2026-01-01",
+    signedBy: null,
+    findings: null,
+    impression: null,
+    familyHistory: null,
+    measurements: [],
+  };
+  edge.create.mockResolvedValue({
+    content: [{ type: "tool_use", name: "record_studies", input: { studies: [study] } }],
+    usage: { input_tokens: 100, output_tokens: 10 },
+  });
+  const usage = reportUsage();
+  const run = (attempts: number) =>
+    processReport("r", usage, false, "job", false, { id: "links", attempts });
+  files.saveResult
+    .mockRejectedValueOnce(files.saveError)
+    .mockRejectedValueOnce(files.saveError)
+    .mockResolvedValueOnce(true);
+  await expect(run(1)).rejects.toBe(files.saveError);
+  expect(files.near).toHaveBeenCalledTimes(1);
+
+  const failure = new Error("Lookup failed");
+  files.near.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+  await expect(run(2)).rejects.toBe(failure);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+
+  const date = "2026-01-02";
+  files.near.mockResolvedValueOnce([{ id: "later", date, createdAt: new Date(date) }]);
+  const visit = { date, studies: [{ ...study, performedAt: date }] };
+  files.visits.mockResolvedValueOnce(new Map([["later", { visit }]]));
+  await expect(run(3)).resolves.toBe(true);
+  expect(files.links).toHaveBeenLastCalledWith("owner", [
+    { earlierReportId: "r", laterReportId: "later", kind: "repeat" },
+  ]);
+  expect(files.links.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    files.saveResult.mock.invocationCallOrder.at(-1)!,
+  );
+  expect(files.downloads).toBe(1);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("the first save relies on the transaction to discard a deleted account", async () => {
+  await photos([1]);
+  stubClassification(() => "raw_image");
+  files.deleted.mockRejectedValueOnce(new Error("Standalone lookup failed"));
+  files.saveResult.mockResolvedValueOnce(false);
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(false);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+  expect(files.deleted).not.toHaveBeenCalled();
+});
+
+test.each([
+  { field: "dateOfBirth", change: { dateOfBirth: "1960-01-01" } },
+  { field: "sex", change: { sex: "male" } },
+  { field: "ancestry", change: { ancestry: "south_asian" } },
+])("changing $field after a failed save forces a new read", async ({ field, change }) => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1988-01-01", sex: "female", ancestry: "unknown" };
+  const extract = vi.fn(() => ({
+    collectedAt: "2025-03-14",
+    panels: [{ name: null, rows: [["Haemoglobin", 13.5, "g/dL", null, 1]] }],
+  }));
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    return {
+      content: name === "record_extraction" ? [{ type: "tool_use", name, input: extract() }] : [],
+      stop_reason: "tool_use",
+      usage: { input_tokens: 100, output_tokens: 10 },
+    };
+  });
+  const usage = reportUsage();
+  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
+  await expect(studyJob(field, usage)).rejects.toBe(files.saveError);
+  expect(extract).toHaveBeenCalledTimes(1);
+
+  files.person = { ...files.person, ...change };
+  await expect(studyJob(field, usage, 2)).resolves.toBe(true);
+  expect(extract).toHaveBeenCalledTimes(2);
+  expect(files.downloads).toBe(2);
+});
+
+test("a job retries the final save without downloading or classifying the file again", async () => {
+  await photos([1]);
+  const { calls } = stubClassification(() => "raw_image");
+  const usage = reportUsage();
+  const run = (attempts: number) =>
+    processReport("r", usage, false, "job", false, { id: "job", attempts });
+  files.saveResult
+    .mockRejectedValueOnce(files.saveError)
+    .mockRejectedValueOnce(files.saveError)
+    .mockResolvedValueOnce(true);
+
+  await expect(run(1)).rejects.toBe(files.saveError);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+  expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
+  const paid = structuredClone(usage);
+  const info = vi.spyOn(log, "info");
+  onTestFinished(() => info.mockRestore());
+
+  await expect(run(2)).resolves.toBe(true);
+  expect(info).toHaveBeenCalledExactlyOnceWith("process_report report=r step=save_kept job=job");
+  expect(files.downloads).toBe(1);
+  expect(calls).toEqual([1]);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.saveResult).toHaveBeenCalledTimes(3);
+  expect(files.saveResult.mock.calls[2]).toEqual(files.saveResult.mock.calls[0]);
+  expect(usage).toEqual(paid);
+});
+
+test.each(["lost claim", "deleted account", "missing report"])(
+  "a %s discards the pending report save",
+  async (reason) => {
+    await photos([1]);
+    stubClassification(() => "raw_image");
+    const usage = reportUsage();
+    const run = (attempts: number) =>
+      processReport("r", usage, false, "job", false, { id: reason, attempts });
+    files.saveResult
+      .mockRejectedValueOnce(files.saveError)
+      .mockRejectedValueOnce(files.saveError)
+      .mockResolvedValue(true);
+    await expect(run(1)).rejects.toBe(files.saveError);
+
+    if (reason === "lost claim") {
+      const retry = jobClaim.run(
+        async () => false,
+        () => run(2),
+      );
+      await expect(retry).rejects.toBeInstanceOf(ClaimLostError);
+    } else {
+      if (reason === "deleted account") files.deleted.mockResolvedValueOnce(true);
+      else files.saveResult.mockResolvedValueOnce(false);
+      await expect(run(2)).resolves.toBe(false);
+    }
+    expect(files.downloads).toBe(1);
+
+    await expect(run(3)).resolves.toBe(true);
+    expect(files.downloads).toBe(2);
+  },
+);
+
 test("two failed saves log both error names without their messages", async () => {
   await photos([1, 2, 3]);
   stubClassification();
@@ -1172,6 +1347,21 @@ test("a retry reads only missing studies and saves all studies in file order wit
   });
 });
 
+test("a profile edit discards partial study reads before the same job retries", async () => {
+  await photos([1, 2, 3]);
+  files.person = { ancestry: "unknown" };
+  stubStudies(async (photo) => {
+    if (photo === 2) throw new Error("Connection lost");
+    return studyResult(photo);
+  });
+  await expect(studyJob("edited")).rejects.toThrow("Connection lost");
+
+  files.person = { ancestry: "south_asian" };
+  const reads = stubStudies();
+  await expect(studyJob("edited", reportUsage(), 2)).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(3);
+});
+
 test("a different job reads every study again after a failed job", async () => {
   await photos([1, 2, 3]);
   stubStudies(async (photo) => {
@@ -1199,6 +1389,68 @@ test("a retry after one hour reads every study again", async () => {
   const overlaps = stubStudies();
   await expect(studyJob("expired", reportUsage(), 2)).resolves.toBe(true);
   expect(overlaps.scan).toHaveLength(3);
+});
+
+test("deleting a report discards its study reads and pending save", async () => {
+  await photos([1]);
+  const reads = stubStudies(async (photo) => studyResult(photo));
+  const usage = reportUsage();
+  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
+  await expect(studyJob("deleted-report", usage)).rejects.toBe(files.saveError);
+  expect(reads.scan).toHaveLength(1);
+
+  await deleteReport("owner", "r");
+  await expect(studyJob("deleted-report", usage, 2)).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(2);
+  expect(files.downloads).toBe(2);
+});
+
+test("profile deletion during a read discards the study and pending save", async () => {
+  const app = new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", "owner");
+      await next();
+    })
+    .route("/profiles", profilesRoutes)
+    .onError(handleError);
+  await photos([1]);
+  let deleted = false;
+  const reads = stubStudies(async (photo) => {
+    if (!deleted) {
+      const response = await app.request(`/profiles/${files.profileId}`, { method: "DELETE" });
+      expect(response.status).toBe(204);
+      deleted = true;
+    }
+    return studyResult(photo);
+  });
+  const usage = reportUsage();
+  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
+  await expect(studyJob("deleted-profile", usage)).rejects.toBe(files.saveError);
+  expect(deleted).toBe(true);
+  expect(reads.scan).toHaveLength(1);
+
+  await expect(studyJob("deleted-profile", usage, 2)).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(2);
+  expect(files.downloads).toBe(2);
+});
+
+test("the last attempt retries a link lookup and saves without another Claude call", async () => {
+  await photos([1]);
+  const reads = stubStudies(async (photo) => studyResult(photo));
+  const usage = reportUsage();
+  files.saveResult.mockRejectedValueOnce(files.saveError).mockRejectedValueOnce(files.saveError);
+  await expect(studyJob("replay", usage, 2)).rejects.toBe(files.saveError);
+  edge.create.mockClear();
+  files.near.mockClear().mockRejectedValueOnce(new Error("Lookup failed"));
+
+  await expect(studyJob("replay", usage, 3)).resolves.toBe(true);
+  expect(files.near).toHaveBeenCalledTimes(2);
+  expect(files.saveResult).toHaveBeenCalledTimes(3);
+  expect(files.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+
+  await expect(studyJob("replay")).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(2);
 });
 
 test("a successful job drops its saved study results", async () => {

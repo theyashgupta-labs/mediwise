@@ -53,6 +53,7 @@ import {
 } from "../findings/index.js";
 import { loadLaterVisits, proposeLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
+import { pendingSave } from "../spend/index.js";
 import {
   readStudies,
   type StudyDraft,
@@ -569,20 +570,9 @@ function firstText(pages: ReportPage[]) {
 }
 
 type StudyReads = Map<string, Awaited<ReturnType<typeof readStudies>>>;
-const jobStudies = new Map<string, StudyReads>();
-
-function scheduleStudyExpiry(jobId: string) {
-  setTimeout(() => jobStudies.delete(jobId), 3_600_000).unref();
-}
 
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
-async function readStudyFiles(files: StudyFile[], usage: ReportUsage, jobId?: string) {
-  const completed: StudyReads = (jobId && jobStudies.get(jobId)) || new Map();
-  if (jobId && files.length && !jobStudies.has(jobId)) {
-    jobStudies.set(jobId, completed);
-    scheduleStudyExpiry(jobId);
-    if (jobStudies.size > 20) jobStudies.delete(jobStudies.keys().next().value!);
-  }
+async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed: StudyReads) {
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
@@ -657,6 +647,70 @@ function checkRereadJobs(state: { latest: string; hasUnfinished: boolean } | und
   if (state && state.latest !== "done") throw new Error("The latest job for this report failed.");
 }
 
+type PendingReport = {
+  propose: () => Promise<void>;
+  save: () => ReturnType<typeof repo.saveReportResult>;
+};
+
+function pendingReport(jobId: string, reportId: string) {
+  const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
+  const studies = pendingSave<{ profile: string; reads: StudyReads }>("studies", jobId, reportId);
+  function drop() {
+    result.drop();
+    studies.drop();
+  }
+  function forReport(report: StoredReport) {
+    const { ownerUserId, profileId, dateOfBirth, sex, ancestry } = report;
+    const profile = JSON.stringify([ownerUserId, profileId, dateOfBirth, sex, ancestry]);
+    if (
+      (result.value && result.value.profile !== profile) ||
+      (studies.value && studies.value.profile !== profile)
+    ) {
+      drop();
+    }
+    return {
+      jobId,
+      drop,
+      get value() {
+        return result.value;
+      },
+      keep(value: PendingReport) {
+        result.keep({ ...value, profile }, ownerUserId);
+      },
+      studyReads() {
+        if (studies.value) return studies.value.reads;
+        const reads: StudyReads = new Map();
+        studies.keep({ reads, profile }, ownerUserId);
+        return reads;
+      },
+    };
+  }
+  return { drop, forReport };
+}
+
+type PendingJob = ReturnType<ReturnType<typeof pendingReport>["forReport"]>;
+
+export function discardReportSave(jobId: string, reportId: string) {
+  pendingReport(jobId, reportId).drop();
+}
+
+async function finishReport(reportId: string, result: PendingReport, pending?: PendingJob) {
+  const { save } = result;
+  try {
+    const saved = await save().catch((error: unknown) => {
+      if (error instanceof ClaimLostError) throw error;
+      log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
+      return save();
+    });
+    pending?.drop();
+    return saved;
+  } catch (error) {
+    if (error instanceof ClaimLostError) pending?.drop();
+    else pending?.keep(result);
+    throw error;
+  }
+}
+
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
 export async function processReport(
   reportId: string,
@@ -667,10 +721,13 @@ export async function processReport(
   claim?: { id: string; attempts: number },
   saveUsage?: () => Promise<void>,
 ) {
+  const job = claim && pendingReport(claim.id, reportId);
   const report = await repo.findReportForProcessing(reportId);
+  if (!report) job?.drop();
   if (report === null) return false;
   if (!report && source === "job") return false;
   if (!report) throw new Error(`Report ${reportId} not found`);
+  const pending = job?.forReport(report);
   const skip = (status: string) => source === "job" && skipReportJob(status);
   const started = await repo.updateReportStatus(
     reportId,
@@ -682,10 +739,30 @@ export async function processReport(
     claim,
     claim?.id,
   );
-  if (started === "missing") return false;
-  if (started === "skipped") return true;
-  const read = () => readReportFiles(report, usage, reclassify, skip, claim?.id);
+  if (started === "missing" || started === "skipped") {
+    pending?.drop();
+    return started === "skipped";
+  }
+  const read = () => readReportFiles(report, usage, reclassify, skip, pending);
   try {
+    const kept = pending?.value;
+    if (claim && pending && kept) {
+      if (await isAccountDeleted(report.ownerUserId)) {
+        pending.drop();
+        return false;
+      }
+      await assertJobClaim("write");
+      const { propose } = kept;
+      await propose().catch((error: unknown) => {
+        if (error instanceof ClaimLostError) throw error;
+        return propose();
+      });
+      const saved = await finishReport(reportId, kept, pending);
+      if (saved === true) {
+        log.info(`process_report report=${reportId} step=save_kept job=${claim.id}`);
+      }
+      return Boolean(saved);
+    }
     return await claudeUser.run(report.ownerUserId, () =>
       source === "job"
         ? withJobRead(report.ownerUserId, usage, read, {
@@ -696,7 +773,10 @@ export async function processReport(
         : read(),
     );
   } catch (error) {
-    if (error instanceof ClaimLostError && error.reportStatus === "missing") return false;
+    if (error instanceof ClaimLostError) {
+      pending?.drop();
+      if (error.reportStatus === "missing") return false;
+    }
     throw error;
   }
 }
@@ -707,7 +787,7 @@ async function readReportFiles(
   usage: ReportUsage,
   reclassify: boolean,
   skip: (status: string) => boolean,
-  jobId?: string,
+  pending?: PendingJob,
 ) {
   const reportId = report.id;
   const step = stepLogger(reportId);
@@ -719,7 +799,8 @@ async function readReportFiles(
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
   );
 
-  const { studies, ageYears, labs: studyLabs } = await readStudyFiles(studyFiles, usage, jobId);
+  const completed: StudyReads = studyFiles.length && pending ? pending.studyReads() : new Map();
+  const { studies, ageYears, labs: studyLabs } = await readStudyFiles(studyFiles, usage, completed);
   const vitals = vitalValues(studies);
   const performedAt = studies.flatMap((study) => study.performedAt ?? []).sort()[0];
   step("studies", ` studies=${studies.length} vitals=${vitals.length}`);
@@ -816,12 +897,9 @@ async function readReportFiles(
   };
   const scored = read?.hasLab ? read : undefined;
   const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
-  await proposeLinks(
-    report.ownerUserId,
-    report.profileId,
-    { ...report, id: reportId, date: current.date },
-    current,
-  );
+  const dated = { id: reportId, createdAt: report.createdAt, date: current.date };
+  const propose = proposeLinks.bind(null, report.ownerUserId, report.profileId, dated, current);
+  await propose();
   const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
   const {
     findings: drafts,
@@ -840,10 +918,6 @@ async function readReportFiles(
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
-  if (await isAccountDeleted(report.ownerUserId)) {
-    step("discarded");
-    return false;
-  }
   const save = () =>
     repo.saveReportResult(
       reportId,
@@ -873,18 +947,14 @@ async function readReportFiles(
       findings.map((finding) => ({ ...finding, reportId })),
       labs,
       skip,
-      jobId,
+      pending?.jobId,
     );
-  const saved = await save().catch((error: unknown) => {
-    log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
-    return save();
-  });
+  const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;
   if (!saved) {
     step("discarded");
     return false;
   }
-  if (jobId) jobStudies.delete(jobId);
   step("save", ` studies=${studyRows.length}`);
   return true;
 }
@@ -897,6 +967,7 @@ export async function failReport(
   error: unknown,
   claim?: { id: string; attempts: number },
 ) {
+  if (claim) discardReportSave(claim.id, reportId);
   const message =
     error instanceof AppError || error instanceof ReadStoppedError
       ? error.message
