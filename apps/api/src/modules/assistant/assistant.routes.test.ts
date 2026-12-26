@@ -69,8 +69,12 @@ const store = vi.hoisted(() => {
       isProfileReport: async (profileId: string, reportId: string) =>
         profileId === "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10" &&
         reportId === "e1000000-0000-4000-8000-000000000001",
+      findQuestion: async (userId: string, id: string) => {
+        const row = rows.find((item) => item.userId === userId && item.id === id);
+        return row && { ...pick(row), profileId: row.profileId };
+      },
       insertQuestion: async (
-        row: Omit<Row, "id" | "flaggedAt" | "createdAt" | "refusalKind"> & {
+        row: Omit<Row, "flaggedAt" | "createdAt" | "refusalKind"> & {
           refusalKind?: string | null;
         },
         canCharge?: (counts: { reads: number; packs: number; charged: number }) => boolean,
@@ -79,7 +83,6 @@ const store = vi.hoisted(() => {
           ...row,
           charged: canCharge?.({ reads: 1, packs: 0, charged: 5 - state.questionsLeft }) ?? false,
           refusalKind: row.refusalKind ?? null,
-          id: `0000000${rows.length}-0000-4000-8000-000000000000`,
           flaggedAt: null,
           createdAt: new Date(Date.UTC(2026, 9, 13, 0, rows.length)),
         };
@@ -280,6 +283,28 @@ describe("assistant routes", () => {
     expect((await ask({ question: "a".repeat(501) })).status).toBe(400);
     expect((await ask({ question: "   " })).status).toBe(400);
     expect(store.rows).toHaveLength(0);
+  });
+
+  test("a malformed question id answers 400 before any Claude call", async () => {
+    const response = await ask({ question: "What was my HbA1c?", questionId: "bad-id" });
+    expect(response.status).toBe(400);
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("parallel posts with mixed-case profile and question ids share one Claude call", async () => {
+    const questionId = "abcdef01-0000-4000-8000-000000000001";
+    const question = "What was my HbA1c?";
+    store.owners[ids.profile.toUpperCase()] = "alice";
+    store.create.mockResolvedValue(toolUse(good));
+    const responses = await Promise.all([
+      ask({ question, questionId: questionId.toUpperCase() }),
+      ask({ question, questionId }, ids.profile.toUpperCase()),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ id: questionId });
+    }
+    expect(store.create).toHaveBeenCalledTimes(1);
   });
 
   test("an emergency question returns the fixed copy and makes no Claude call", async () => {
@@ -619,7 +644,11 @@ describe("assistant routes", () => {
     onTestFinished(() => {
       insert.mockRestore();
     });
-    const body = { question: "What was my HbA1c?", reportId: ids.report };
+    const body = {
+      question: "What was my HbA1c?",
+      reportId: ids.report,
+      questionId: "e2000000-0000-4000-8000-000000000001",
+    };
 
     expect((await ask(body)).status).toBe(500);
     expect(store.rows).toHaveLength(0);
@@ -629,6 +658,7 @@ describe("assistant routes", () => {
 
     expect(store.create).toHaveBeenCalledTimes(1);
     expect(retry.status).toBe(201);
+    expect(await retry.json()).toMatchObject({ id: body.questionId });
     expect(store.rows).toHaveLength(1);
     expect(store.rows[0]).toMatchObject({
       answer: { sentences: [{ text: good.sentences[0]!.text }] },

@@ -224,7 +224,7 @@ type QuestionRow = Omit<
   "charged" | "question" | "answer"
 > & { id: string; question: string; answer: AssistantAnswer };
 
-/** Readers exclude cleared rows, the only ones with null text. */
+/** Only cleared rows have null text. */
 const openQuestion =
   (cipher: Cipher) =>
   <T extends { question: string | null; answer: string | null }>(row: T) => ({
@@ -243,6 +243,23 @@ export async function isProfileReport(profileId: string, reportId: string) {
   return row !== undefined;
 }
 
+export async function findQuestion(
+  userId: string,
+  id: string,
+  executor: Pick<typeof db, "select"> = db,
+) {
+  const [row] = await executor
+    .select({
+      ...questionColumns,
+      profileId: assistantQuestions.profileId,
+      clearedAt: assistantQuestions.clearedAt,
+    })
+    .from(assistantQuestions)
+    .where(and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.id, id)));
+  if (!row) return undefined;
+  return openQuestion(await cipherFor(userId))(row);
+}
+
 /** Recount under the account credit lock so concurrent answers cannot spend the last question twice. */
 export async function insertQuestion(
   row: QuestionRow,
@@ -254,7 +271,7 @@ export async function insertQuestion(
     question: cipher.encrypt(row.question),
     answer: cipher.encryptJson(row.answer),
   };
-  const saved = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockActiveAccount(tx, row.userId);
     const charged = canCharge ? canCharge(await findQuestionCounts(row.userId, tx)) : false;
     const [stored] = await tx
@@ -262,17 +279,9 @@ export async function insertQuestion(
       .values({ ...sealed, charged })
       .onConflictDoNothing({ target: assistantQuestions.id })
       .returning(questionColumns);
-    if (!stored) {
-      const [existing] = await tx
-        .select(questionColumns)
-        .from(assistantQuestions)
-        .where(and(eq(assistantQuestions.id, row.id), eq(assistantQuestions.userId, row.userId)));
-      if (!existing) throw new Error("Question not found for this account");
-      return existing;
-    }
-    return stored;
+    if (!stored) return { conflict: await findQuestion(row.userId, row.id, tx) };
+    return openQuestion(cipher)(stored);
   });
-  return openQuestion(cipher)(saved);
 }
 
 /** A lost profile still incurs Claude spend, without storing text or charging the user. */
