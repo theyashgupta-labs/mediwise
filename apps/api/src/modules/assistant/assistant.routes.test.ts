@@ -575,6 +575,40 @@ describe("assistant routes", () => {
     }
   });
 
+  test.each(["after the failed insert", "during the Claude call"])(
+    "clearing chat %s prevents reuse of the answer",
+    async (timing) => {
+      const user = timing === "during the Claude call" ? "clear-during" : "clear-after";
+      store.owners[ids.profile] = user;
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      const clear = () =>
+        app.request(`/profiles/${ids.profile}/questions`, {
+          method: "DELETE",
+          headers: { "x-user": user },
+        });
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Insert failed"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      let cleared: Response | undefined;
+      if (timing === "during the Claude call") {
+        store.create.mockImplementationOnce(async () => {
+          cleared = await clear();
+          return toolUse(good);
+        });
+      }
+
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
+      if (timing === "after the failed insert") cleared = await clear();
+      expect(cleared?.status).toBe(204);
+
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
+
   test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
     onTestFinished,
   }) => {

@@ -621,6 +621,20 @@ describe("episode page", () => {
     expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);
   });
 
+  test("deleting an episode discards its unsaved summary", async () => {
+    const id = await createWorkup();
+    const save = vi.spyOn(store.repo, "saveSummary").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+    expect((await call("GET", `/episodes/${id}`)).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(store.episodes[0]!.summary).toBeNull();
+
+    expect((await call("DELETE", `/episodes/${id}`)).status).toBe(204);
+    expect(await createWorkup()).toBe(id);
+    expect((await call("GET", `/episodes/${id}`)).status).toBe(200);
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
   test("a second open with the same facts uses the cached summary and makes no call", async () => {
     const id = await createWorkup();
     await call("GET", `/episodes/${id}`);

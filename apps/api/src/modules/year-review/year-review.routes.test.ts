@@ -5,6 +5,8 @@ import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { meRoutes } from "../me/index.js";
+import { profilesRoutes } from "../profiles/index.js";
 import { runPaidCall } from "../spend/index.js";
 import { yearReviewRoutes } from "./year-review.routes.js";
 
@@ -30,7 +32,7 @@ const store = vi.hoisted(() => {
   const rows: Row[] = [];
   const intros = new Map<string, { hash: string; sentences: string[] | null }>();
   const profiles = new Set<string>();
-  const account = { owner: "alice" };
+  const account = { owner: "alice", isSelf: true };
   const owned = (owner: string, id: string) => owner === account.owner && profiles.has(id);
   const done = (owner: string, id: string) =>
     owned(owner, id) ? [...reports].sort((a, b) => a.collectedAt.localeCompare(b.collectedAt)) : [];
@@ -44,7 +46,8 @@ const store = vi.hoisted(() => {
     create: vi.fn(),
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
-        owned(owner, id) ? { id, isSelf: true } : undefined,
+        owned(owner, id) ? { id, isSelf: account.isSelf } : undefined,
+      deleteProfile: async (_owner: string, id: string) => profiles.delete(id),
     },
     trendsRepo: {
       listDoneReports: async (owner: string, id: string) =>
@@ -76,6 +79,11 @@ const store = vi.hoisted(() => {
   };
 });
 
+vi.mock("../me/me.repo.js", () => ({ deleteAllByOwner: async () => store.profiles.clear() }));
+vi.mock("../../lib/delete-sign-in.js", () => ({ deleteSignIn: async () => undefined }));
+vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  listRemovablePaths: async () => [],
+}));
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../trends/trends.repo.js", () => store.trendsRepo);
 vi.mock("./year-review.repo.js", () => store.repo);
@@ -115,6 +123,8 @@ const app = new Hono<AuthEnv>()
     c.set("userId", c.req.header("x-user") ?? "alice");
     await next();
   })
+  .route("/me", meRoutes)
+  .route("/profiles", profilesRoutes)
   .route("/profiles", yearReviewRoutes);
 app.onError(handleError);
 
@@ -163,6 +173,7 @@ beforeEach(() => {
   store.intros.clear();
   store.profiles.clear();
   store.account.owner = "alice";
+  store.account.isSelf = true;
   store.profiles.add(profileId);
   store.jobs.length = 0;
   store.create.mockReset();
@@ -427,6 +438,32 @@ describe("intro", () => {
 });
 
 describe("cache", () => {
+  test.each(["profile", "account"])("deleting the %s discards the unsaved intro", async (scope) => {
+    const user = `delete-${scope}`;
+    store.account.owner = user;
+    store.account.isSelf = scope === "account";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    try {
+      expect((await writeIntro(user)).status).toBe(200);
+      expect(store.create).toHaveBeenCalledTimes(1);
+      expect(store.intros.size).toBe(0);
+
+      const response = await app.request(scope === "account" ? "/me" : `/profiles/${profileId}`, {
+        method: "DELETE",
+        headers: { "x-user": user, "Content-Type": "application/json" },
+        body: scope === "account" ? JSON.stringify({ confirm: "DELETE" }) : undefined,
+      });
+      expect(response.status).toBe(204);
+      expect(store.profiles.has(profileId)).toBe(false);
+
+      store.profiles.add(profileId);
+      expect((await writeIntro(user)).status).toBe(200);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   test("a retry saves the intro without calling Claude again after a failed save", async ({
     onTestFinished,
   }) => {

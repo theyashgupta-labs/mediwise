@@ -309,6 +309,27 @@ test("a retry saves Hindi with the original usage without calling Claude again",
   expect(edge.insertLostUsage).toHaveBeenCalledExactlyOnceWith("owner", usage, "old");
 });
 
+test("deleting a report discards its unsaved Hindi translation", async () => {
+  edge.create.mockReset();
+  edge.queued.clear();
+  onTestFinished(() => {
+    edge.create.mockReset();
+    edge.queued.clear();
+  });
+  mockHindiDraft();
+  mockHindiDraft();
+  const failure = new Error("Save failed");
+  edge.saveTranslation.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+  const translate = () => translateReport("delete-report", "old");
+  await expect(translate()).rejects.toBe(failure);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.translations.has("old")).toBe(false);
+
+  await deleteReport("delete-report", "old");
+  await expect(translate()).resolves.toEqual({ status: "done" });
+  expect(edge.create).toHaveBeenCalledTimes(2);
+});
+
 test("a stale Hindi retry returns 409 and drops the kept draft without another call", async () => {
   edge.create.mockReset();
   edge.insertLostUsage.mockClear();
