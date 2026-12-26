@@ -37,7 +37,9 @@ const edge = vi.hoisted(() => {
     insertLostUsage: vi.fn(),
     jobs: [] as { outputTokens: number }[],
     findReportById: vi.fn(async () => ({ status: "draft" })),
-    listReportFiles: vi.fn(async () => [{ storagePath: "owner/id/0.pdf", size: 1 }]),
+    listReportFiles: vi.fn(async () => [
+      { storagePath: "owner/id/0.pdf", size: 1, mime: "application/pdf" },
+    ]),
   };
 });
 
@@ -121,12 +123,14 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 }));
 
 vi.mock("../../lib/storage.js", () => ({
+  readFileHeader: vi.fn(async () => Buffer.from("%PDF-")),
   remove: edge.remove,
   list: async () => [{ name: "0.pdf", metadata: { size: 1 } }],
   createSignedUploadUrl: async () => ({ signedUrl: "https://storage/upload" }),
 }));
 
 beforeEach(() => {
+  vi.mocked(storage.readFileHeader).mockClear();
   edge.findReportById.mockReset();
   vi.mocked(repo.requeueFailedReport).mockClear();
   vi.mocked(repo.queueDraftReport).mockClear();
@@ -526,10 +530,13 @@ test("a confirmed upload wakes the worker after commit", async () => {
 
 test("an incomplete upload does not wake the worker", async () => {
   const { wake } = watchQueue();
-  edge.listReportFiles.mockResolvedValueOnce([{ storagePath: "owner/id/0.pdf", size: 2 }]);
+  edge.listReportFiles.mockResolvedValueOnce([
+    { storagePath: "owner/id/0.pdf", size: 2, mime: "application/pdf" },
+  ]);
   await expect(markReportUploaded("owner", "id")).rejects.toMatchObject({
     status: 409,
     message: "Some files did not finish uploading",
   });
+  expect(storage.readFileHeader).not.toHaveBeenCalled();
   expect(wake).not.toHaveBeenCalled();
 });

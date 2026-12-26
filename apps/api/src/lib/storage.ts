@@ -55,3 +55,32 @@ export async function upload(path: string, data: Buffer, contentType: string) {
 export async function download(path: string) {
   return Buffer.from(await unwrap(await bucket().download(path)).arrayBuffer());
 }
+
+export async function readFileHeader(path: string) {
+  const { signedUrl } = unwrap(await bucket().createSignedUrl(path, downloadUrlSeconds));
+  const limit = 1024;
+  const response = await fetch(signedUrl, {
+    headers: { Range: `bytes=0-${limit - 1}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Could not read the stored file header");
+  }
+
+  const reader = response.body.getReader();
+  const header = Buffer.alloc(limit);
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, limit - size);
+      header.set(bytes, size);
+      size += bytes.length;
+    }
+    return header.subarray(0, size);
+  } finally {
+    await reader.cancel();
+  }
+}

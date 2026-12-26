@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
@@ -27,6 +27,7 @@ const store = vi.hoisted(() => {
     id?: string;
     reportId: string;
     storagePath: string;
+    mime?: string;
     size: number;
     name?: string;
     pageClasses?: string[] | null;
@@ -117,6 +118,9 @@ const store = vi.hoisted(() => {
         owner === "alice" && id === aliceProfile ? { id, isSelf: true } : undefined,
     },
     storage: {
+      readFileHeader: vi.fn(async (path: string) =>
+        path.endsWith(".jpg") ? Buffer.from([0xff, 0xd8, 0xff]) : Buffer.from("%PDF-"),
+      ),
       createSignedUploadUrl: async (path: string) => ({ signedUrl: `https://storage/${path}` }),
       list: async (prefix: string) =>
         [...objects]
@@ -401,6 +405,21 @@ test("POST /reports refuses HEIC before creating a report", async () => {
   expect(store.files).toEqual([]);
 });
 
+test("a renamed HEIC after a valid PDF prevents the entire upload", async () => {
+  const heic = await readFile(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  const { body } = await create([pdf, { ...photo, size: heic.length }]);
+  uploadAll(body.uploadUrls, [pdf.size, heic.length]);
+  store.storage.readFileHeader
+    .mockResolvedValueOnce(Buffer.from("%PDF-"))
+    .mockResolvedValueOnce(Buffer.from(heic.subarray(0, 1024)));
+
+  const res = await call("POST", `/reports/${body.id}/uploaded`);
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({ title: "Upload a PDF or photos in JPEG, PNG or WebP" });
+  expect(store.jobs).toEqual([]);
+  expect(store.reports[0]?.status).toBe("draft");
+});
+
 test("21 files and a 30 MB file are refused with a 400", async () => {
   expect((await create(Array(21).fill(photo))).res.status).toBe(400);
   expect((await create([{ ...pdf, size: 30 * mb }])).res.status).toBe(400);
@@ -416,6 +435,7 @@ test("a report lists its other documents, its skipped duplicates and a removed i
       storagePath: "",
       size: 1,
       name,
+      mime: name.endsWith(".jpg") ? photo.mime : pdf.mime,
       pageClasses,
       skipReason,
     });
@@ -429,7 +449,9 @@ test("a report lists its other documents, its skipped duplicates and a removed i
 
   const res = await call("GET", `/reports/${body.id}`);
 
-  expect(((await res.json()) as { files: unknown }).files).toEqual({
+  const detail = (await res.json()) as { files: unknown };
+  expect(JSON.stringify(detail)).not.toContain('"mime"');
+  expect(detail.files).toEqual({
     otherDocuments: [{ name: "discharge.pdf", documentClass: "other" }],
     images: ["chest-xray.jpg"],
     duplicates: ["medical-reports.pdf"],
