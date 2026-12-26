@@ -356,6 +356,23 @@ test.each([
   },
 );
 
+test.each([true, false])(
+  "a stable TSH value with worse status keeps its risk question after deletion (change stored: %s)",
+  async (saved) => {
+    const older = visit("2023-03-10", 10.23, "watch");
+    older.markers[0]!.calibratedHigh = 5;
+    visits.set("A0", older);
+    if (!saved) stored[0]!.findings = [];
+    expect(stored[0]!.doctorQuestions.join(" ")).toContain("went from 5.41");
+    await deleteReport("owner", "A");
+    expect(JSON.stringify(stored)).not.toMatch(/5\.41|2024/);
+    expect(stored[0]!.findings).toMatchObject([{ kind: "change", citedKeys: ["tsh"] }]);
+    expect(stored[0]!.doctorQuestions).toEqual([
+      "My Thyroid stimulating hormone is 10.23 µIU/mL. Should we retest or investigate?",
+    ]);
+  },
+);
+
 test.each(["none", "change", "link"])(
   "a scan link preserves the ALT risk question after deletion (stored finding: %s)",
   async (saved) => {

@@ -450,15 +450,15 @@ export function restoreMissingRisks(
       kind === "change" || kind === "risk" ? citedKeys : [],
     ),
   );
-  const cited = new Set(
-    rebuilt.findings.flatMap(({ kind, settlement, citedKeys }) =>
-      kind === "link" && settlement?.state !== "settled" ? [] : citedKeys,
+  const covered = new Set(
+    rebuilt.findings.flatMap((row) =>
+      isSettled(row) || (row.kind !== "link" && row.askDoctor) ? row.citedKeys : [],
     ),
   );
-  for (const key of cited) missing.delete(key);
+  for (const key of covered) missing.delete(key);
   if (dropped?.questions.length) {
     for (const key of dropped.keys) {
-      if (cited.has(key)) continue;
+      if (covered.has(key)) continue;
       const name = catalog.get(key)?.entry.name;
       if (name && dropped.questions.some((q) => q.startsWith(changeQuestionStart(name)))) {
         missing.add(key);
@@ -472,11 +472,16 @@ export function restoreMissingRisks(
     return item?.row.status === "risk" ? [riskFinding(item)] : [];
   });
   const questions = risks.flatMap(({ askDoctor }) => askDoctor ?? []);
+  const changes = new Set(
+    rebuilt.findings.flatMap(({ kind, citedKeys }) => (kind === "change" ? citedKeys : [])),
+  );
   return {
     ...rebuilt,
     findings: [
       ...rebuilt.findings,
-      ...risks.map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
+      ...risks
+        .filter((risk) => !changes.has(risk.citedKeys[0]!))
+        .map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
     ],
     doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
       0,
