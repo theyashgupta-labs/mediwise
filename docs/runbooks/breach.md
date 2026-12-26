@@ -116,7 +116,7 @@ Find which data, which users and which time window. Save the logs first, because
 These tables hold health data or personal data: `profiles`, `reports`, `report_files`, `report_markers`, `studies`, `study_measurements`, `findings`, `follow_ups`, `episodes`, `report_links`, `report_shares`, `assistant_questions`, `consent_records`, `payment_orders`, `credits_ledger`, `jobs`. The storage bucket `reports` holds the report files.
 
 1. In the logs, find each table and each storage path that the access read or changed.
-2. A storage path starts with the user id: `<user id>/<report id>/<index>.<ext>`.
+2. A storage path is `<user id>/<report id>/<index>.<ext>`. After identity pages are trimmed, the PDF path is `<user id>/<report id>/<uuid>.pdf`.
 3. If the leaked secret gives full access (`SUPABASE_SERVICE_ROLE_KEY`, the `postgres` password, `DATABASE_URL`), and the logs do not show the reads, assume that all tables and all files leaked.
 
 ### 3.4 Find the users
