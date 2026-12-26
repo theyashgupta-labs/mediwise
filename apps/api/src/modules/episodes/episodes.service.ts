@@ -17,11 +17,10 @@ import { log } from "../../middleware/logger.js";
 import { estimateTokens } from "../assistant/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
-import { validateNarrative } from "../narrative/index.js";
+import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import {
-  atClaudeFailureLimit,
-  isOverBudget,
+  isDraftLimited,
   pendingRequest,
   purgePendingSaves,
   recordUsage,
@@ -255,7 +254,7 @@ function episodeFacts(episode: Episode, total: number) {
   return lines.join("\n");
 }
 
-type Problem = { message: string; index?: number };
+type Problem = { rule: NarrativeRule | "test_advice"; message: string; index?: number };
 
 function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[] {
   const problems: Problem[] = validateNarrative(
@@ -263,7 +262,8 @@ function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[]
     allowed,
   );
   sentences.forEach(({ text }, index) => {
-    if (testAdvice.test(text)) problems.push({ message: "It suggests a test.", index });
+    if (testAdvice.test(text))
+      problems.push({ rule: "test_advice", message: "It suggests a test.", index });
   });
   return problems;
 }
@@ -272,7 +272,7 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
   const allowed = new Set(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the summary for this episode with the write_summary tool.";
-  const rejected: Problem[] = [];
+  const rejected: Problem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = summarySchema.safeParse(input);
@@ -284,9 +284,9 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
     } else {
       const message =
         input === undefined ? "No write_summary call was made." : z.prettifyError(parsed.error);
-      problems = [{ message }];
+      problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );
@@ -327,19 +327,23 @@ async function summarizeEpisode(
 ) {
   const current = await loadEpisode(userId, id);
   const { page } = current;
+  const reportIds = current.visits.map(({ reportId }) => reportId);
   const input = summaryInput(current);
   if (!input) {
     if (current.visits.length > 0 && current.summary?.sentences?.length) {
-      await repo.saveSummary(id, { hash: "", sentences: null });
+      await repo.saveSummary(id, { hash: "", sentences: null }, userId, reportIds);
     }
     return { ...page, summary: engineSummary(page) };
   }
   const { facts, keys, tool, dropped, model, hash, cached } = input;
   if (cached) return { ...page, summary: cached };
-  const pending = pendingSave<string[] | null>("summary", userId, id, hash);
+  const pending = pendingSave<string[] | null>("summary", userId, id, hash, reportIds);
   async function save(sentences: string[] | null) {
     try {
-      await trackClaudeFailures(userId, repo.saveSummary(id, { hash, sentences }));
+      await trackClaudeFailures(
+        userId,
+        repo.saveSummary(id, { hash, sentences }, userId, reportIds),
+      );
       pending.drop();
     } catch (error) {
       pending.keep(
@@ -355,7 +359,7 @@ async function summarizeEpisode(
   }
 
   if (pending.value !== undefined) return save(pending.value);
-  if (atClaudeFailureLimit(userId) || (await isOverBudget())) {
+  if (await isDraftLimited(userId)) {
     return { ...page, summary: engineSummary(page) };
   }
 
@@ -375,14 +379,20 @@ async function summarizeEpisode(
     return { ...page, summary: engineSummary(page) };
   } finally {
     log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-    await recordUsage(userId, { ...reportUsage(), narrative: usage });
+    await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
   }
 }
 
 async function loadEpisode(userId: string, id: string) {
   const stored = await repo.findOwnedEpisode(userId, id);
   if (!stored) throw notFound();
-  const rows = await repo.listEpisodeReports(id);
+  return episodeWithVisits(stored);
+}
+
+async function episodeWithVisits(
+  stored: NonNullable<Awaited<ReturnType<typeof repo.findOwnedEpisode>>>,
+) {
+  const rows = await repo.listEpisodeReports(stored.id);
   const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
@@ -399,6 +409,12 @@ async function loadEpisode(userId: string, id: string) {
   }));
   const { summary, ...fields } = stored;
   return { page: { ...fields, ...episode, timeline }, summary, visits };
+}
+
+export async function currentEpisodeSummary(userId: string, id: string) {
+  const stored = await repo.findOwnedEpisode(userId, id);
+  if (!stored?.summary?.sentences) return null;
+  return summaryInput(await episodeWithVisits(stored))?.cached ?? null;
 }
 
 export async function getEpisode(userId: string, id: string) {

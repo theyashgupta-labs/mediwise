@@ -85,6 +85,7 @@ async function keepSharedFiles(request) {
     if (file instanceof File) form.append("files", file, file.name);
   }
   const cache = await caches.open(shareCache);
+  form.set("sharedAt", String(Date.now()));
   await cache.put(shareKey, new Response(form));
   return Response.redirect(new URL("/reports/upload?shared=1", location.origin).href, 303);
 }

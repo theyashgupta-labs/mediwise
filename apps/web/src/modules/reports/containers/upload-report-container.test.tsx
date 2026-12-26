@@ -14,6 +14,7 @@ async function sharePhoto(type: string) {
     "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
   });
   const form = new FormData();
+  form.set("sharedAt", String(Date.now()));
   form.append("files", new File(["photo"], `photo.${type}`, { type: `image/${type}` }));
   vi.stubGlobal("caches", {
     match: async () => ({ formData: async () => form }),

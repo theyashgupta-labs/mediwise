@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { ensureSelfProfile } from "../profiles/index.js";
 import { sharedExportRoutes, sharesRoutes } from "./shares.routes.js";
 
 const ids = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const store = vi.hoisted(() => {
     endedAt: Date | null;
     createdAt: Date;
   };
+  const profile = { name: "Arjun Mehta", isSelf: true };
   const shares: Share[] = [];
   const opens: { shareId: string; openedAt: Date }[] = [];
   const reports = [
@@ -31,6 +33,8 @@ const store = vi.hoisted(() => {
   const findReport = (owner: string, id: string) =>
     reports.find((report) => report.id === id && report.owner === owner);
   return {
+    profile,
+    getUserById: vi.fn(),
     shares,
     opens,
     sharesRepo: {
@@ -76,6 +80,7 @@ const store = vi.hoisted(() => {
           report && {
             ...report,
             profileId: ids.profile,
+            title: "Panel B",
             labName: "Made-up Labs",
             collectedAt: "2026-09-01",
             reportedAt: "2026-09-02",
@@ -100,9 +105,12 @@ const store = vi.hoisted(() => {
     },
     findingsRepo: { listFindings: async () => [], findVisits: async () => new Map() },
     profilesRepo: {
+      insertSelfProfileIfMissing: async (_owner: string, name: string) => {
+        profile.name = name;
+      },
       findProfileById: async (owner: string, id: string) =>
         owner === "alice" && id === ids.profile
-          ? { id, name: "Arjun Mehta", dateOfBirth: "1990-05-20", sex: "male" }
+          ? { id, ...profile, dateOfBirth: "1990-05-20", sex: "male" }
           : undefined,
     },
     trendsRepo: {
@@ -123,6 +131,9 @@ const store = vi.hoisted(() => {
   };
 });
 
+vi.mock("../../lib/supabase.js", () => ({
+  supabase: { auth: { admin: { getUserById: store.getUserById } } },
+}));
 vi.mock("./shares.repo.js", () => store.sharesRepo);
 vi.mock("../reports/reports.repo.js", () => store.reportsRepo);
 vi.mock("../findings/findings.repo.js", () => store.findingsRepo);
@@ -164,8 +175,14 @@ async function share(body: object = {}) {
 const open = (token: string) => appWithoutSession.request(`/share/${token}`);
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(new Date("2026-10-13T06:00:00Z"));
+  store.profile.name = "Arjun Mehta";
+  store.profile.isSelf = true;
+  store.getUserById.mockReset().mockResolvedValue({
+    data: { user: { email: "asha.rao1984@example.com" } },
+    error: null,
+  });
   store.shares.length = 0;
   store.opens.length = 0;
 });
@@ -198,6 +215,58 @@ test("a link ends after 7 days by default, at most after 30 days, and 0 or 31 da
 test("a report that is not read yet cannot be shared", async () => {
   const res = await call("POST", `/reports/${ids.queued}/share`, "alice", {});
   expect(res.status).toBe(409);
+});
+
+const signInEmail = "asha.rao1984@example.com";
+
+test.each([
+  { name: undefined, lookup: signInEmail, firstName: "" },
+  { name: signInEmail, lookup: signInEmail, firstName: "" },
+  { name: "Asha.rao1984@example.com", lookup: signInEmail, firstName: "" },
+  { name: "other@example.org", lookup: signInEmail, firstName: "" },
+  { name: "Arjun Mehta", lookup: signInEmail, firstName: "Arjun" },
+  { name: "Asha", lookup: "asha@example.com", firstName: "Asha" },
+  { name: "Arjun Mehta", lookup: "no email", firstName: "" },
+  { name: "Arjun Mehta", lookup: "error", firstName: "" },
+  { name: "Arjun Mehta", lookup: "offline", firstName: "" },
+  { name: "Arjun Mehta", lookup: "timeout", firstName: "" },
+])(
+  "a share shows '$firstName' for self name $name and lookup $lookup",
+  async ({ name, lookup, firstName }) => {
+    await ensureSelfProfile("alice", signInEmail, name);
+    expect(store.profile.name).toBe(name ?? "asha.rao1984");
+    if (lookup === "timeout") {
+      store.getUserById.mockReturnValueOnce(new Promise<never>(() => {}));
+    } else if (lookup === "offline") {
+      store.getUserById.mockRejectedValueOnce(new Error("offline"));
+    } else if (lookup === "error") {
+      store.getUserById.mockResolvedValueOnce({ data: { user: null }, error: { status: 500 } });
+    } else {
+      const user = lookup === "no email" ? {} : { email: lookup };
+      store.getUserById.mockResolvedValueOnce({ data: { user }, error: null });
+    }
+
+    const { body } = await share();
+    const response = open(body.token);
+    if (lookup === "timeout") await vi.advanceTimersByTimeAsync(6000);
+    const res = await response;
+    expect(res.status).toBe(200);
+    expect(store.getUserById).toHaveBeenCalledWith("alice");
+    expect(await res.json()).toMatchObject({
+      report: { header: { title: "Panel B" } },
+      person: { firstName },
+    });
+  },
+);
+
+test("a share keeps a typed non-self name without looking up the owner", async () => {
+  store.profile.isSelf = false;
+  store.profile.name = "asha.rao1984";
+  const { body } = await share();
+  expect(await (await open(body.token)).json()).toMatchObject({
+    person: { firstName: "asha.rao1984" },
+  });
+  expect(store.getUserById).not.toHaveBeenCalled();
 });
 
 test("an open link returns the export without a session and counts each open", async () => {

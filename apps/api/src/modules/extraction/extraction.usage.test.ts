@@ -49,3 +49,39 @@ test("the output allowance respects each request limit up to 16,000 tokens", () 
   }
   expect(step.unrecordedOutputTokens).toBe(16_500);
 });
+
+test("a retry keeps only the long tokens added since the previous attempt", () => {
+  const before = reportUsage();
+  Object.assign(before.extract, {
+    inputTokens: 120_000,
+    cachedInputTokens: 2_000,
+    cacheWriteTokens: 3_000,
+    outputTokens: 400,
+    longInputTokens: 120_000,
+    longCachedInputTokens: 2_000,
+    longCacheWriteTokens: 3_000,
+    longOutputTokens: 400,
+  });
+  const usage = structuredClone(before);
+  Object.assign(usage.extract, {
+    inputTokens: 250_000,
+    cachedInputTokens: 6_000,
+    cacheWriteTokens: 8_000,
+    outputTokens: 1_100,
+    longInputTokens: 230_000,
+    longCachedInputTokens: 6_000,
+    longCacheWriteTokens: 8_000,
+    longOutputTokens: 1_000,
+  });
+
+  expect(usageDifference(usage, before).extract).toMatchObject({
+    inputTokens: 130_000,
+    cachedInputTokens: 4_000,
+    cacheWriteTokens: 5_000,
+    outputTokens: 700,
+    longInputTokens: 110_000,
+    longCachedInputTokens: 4_000,
+    longCacheWriteTokens: 5_000,
+    longOutputTokens: 600,
+  });
+});

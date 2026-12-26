@@ -1,11 +1,16 @@
+import { type PageClass, reportStatuses } from "@mediwise/shared";
 import { eq, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import {
+  creditsLedger,
+  episodes,
   findings,
+  jobs,
   profiles,
   reportFiles,
+  reportLinks,
   reportMarkers,
   reports,
   storageDeletions,
@@ -13,13 +18,16 @@ import {
 import { cipherFor } from "../../db/user-keys.js";
 import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
+import { removeDetectedLinks } from "../links/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
 import {
+  deleteReport,
   findDetailById,
   findReportById,
   findReportInsights,
   findTitleFacts,
   insertDraftReport,
+  listProfileFileHashes,
   listReportFiles,
   listReportsByProfile,
   listReportSiblings,
@@ -170,6 +178,275 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
   expect(saved).toMatchObject({ ...update, skipReason: "identity" });
 });
 
+test("deleting the last stored copy leaves a duplicate row that permits another upload", async () => {
+  const { userId, profileId, id } = await draft();
+  const second = randomUUID();
+  const third = randomUUID();
+  const sha256 = "a".repeat(64);
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, id));
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.insert(reports).values([
+    { id: second, profileId, sourceKind: "pdf", status: "done" },
+    { id: third, profileId, sourceKind: "pdf", status: "processing" },
+  ]);
+  const file = { reportId: second, mime: "application/pdf", size: 1 };
+  await db.insert(reportFiles).values([
+    { ...file, storagePath: `${userId}/${second}/0.pdf`, sha256, skipReason: "duplicate" },
+    {
+      ...file,
+      storagePath: `${userId}/${second}/1.pdf`,
+      pageIndex: 1,
+      sha256: "b".repeat(64),
+      skipReason: "identity",
+    },
+  ]);
+
+  expect(await listProfileFileHashes(profileId, third)).toEqual([sha256]);
+  expect((await listReportFiles(second))[0]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: true,
+  });
+
+  expect(await deleteReport(userId, id, () => false)).toEqual({ deletedCount: 1 });
+  expect(await listProfileFileHashes(profileId, third)).toEqual([]);
+  expect((await listReportFiles(second))[0]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: false,
+  });
+});
+
+async function processingUpload(
+  userId: string,
+  profileId: string,
+  hashes: readonly (string | null)[],
+  classes: (PageClass[] | null)[] = hashes.map<PageClass[]>((hash) =>
+    hash === "bill" ? ["other"] : ["lab_panel"],
+  ),
+) {
+  const id = randomUUID();
+  const jobId = randomUUID();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, jobId));
+    await db.delete(creditsLedger).where(eq(creditsLedger.reportId, id));
+  });
+  await db.insert(reports).values({ id, profileId, sourceKind: "pdf", status: "processing" });
+  await db.insert(reportFiles).values(
+    hashes.map((sha256, pageIndex) => ({
+      reportId: id,
+      storagePath: `${userId}/${id}/${pageIndex}.pdf`,
+      mime: "application/pdf",
+      size: 1,
+      pageIndex,
+      sha256,
+      pageClasses: classes[pageIndex] ?? null,
+    })),
+  );
+  await db.insert(creditsLedger).values({ userId, reportId: id, reason: "upload", delta: -1 });
+  await db.insert(jobs).values({
+    id: jobId,
+    kind: "process_report",
+    userId,
+    payload: { reportId: id, userId },
+    status: "running",
+    attempts: 1,
+  });
+  const save = (charged = true) => {
+    const job = charged ? jobId : undefined;
+    const data = { score: 80 };
+    return saveReportResult(id, data, [], [], [], [], [], [], undefined, job, removeDetectedLinks);
+  };
+  const reasons = async () => (await listReportFiles(id)).map((file) => file.skipReason);
+  const fail = () => updateReportStatus(id, "failed", null, () => false, [id]);
+  const balance = async () => {
+    const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.reportId, id));
+    return rows.reduce((total, row) => total + row.delta, 0);
+  };
+  return { id, save, reasons, fail, balance };
+}
+
+test.each([
+  ["same files", ["a", "b"], ["a", "b"], -1, "duplicate"],
+  ["bill second", ["a"], ["a", "bill"], -1, 0],
+  ["bill first", ["a", "bill"], ["a"], -1, "duplicate"],
+  ["subset first", ["a"], ["a", "b"], 0, -1],
+  ["superset first", ["a", "b"], ["a"], -1, "duplicate"],
+  ["partial overlap", ["a", "b"], ["b", "c"], -1, -1],
+  ["unknown extra file", ["a"], ["a", null], 0, -1],
+  ["failed holder", ["a", "b"], ["a"], 0, -1],
+  ["operator save", ["a", "b"], ["a"], -1, -1],
+] as const)(
+  "the ledger records the expected charge for each report with %s",
+  async (scenario, firstFiles, secondFiles, firstBalance, secondOutcome) => {
+    const { userId, profileId } = await draft();
+    const first = await processingUpload(userId, profileId, firstFiles);
+    const second = await processingUpload(userId, profileId, secondFiles);
+
+    if (scenario === "failed holder") await first.fail();
+    else expect(await first.save()).toBe(true);
+    expect(await first.balance()).toBe(firstBalance);
+    if (scenario !== "failed holder") expect((await rawReport(first.id)).status).toBe("done");
+    expect(await first.reasons()).toEqual(firstFiles.map(() => null));
+
+    const result = await second.save(scenario !== "operator save");
+    if (secondOutcome === "duplicate") {
+      expect(result).toBe("duplicate");
+      expect(await second.balance()).toBe(-1);
+      expect(await second.save()).toBe("duplicate");
+      expect(await second.reasons()).toEqual(secondFiles.map(() => "duplicate"));
+      expect(await rawReport(second.id)).toMatchObject({ status: "processing", score: null });
+      await second.fail();
+    } else {
+      expect(result).toBe(true);
+      expect(await second.reasons()).toEqual(secondFiles.map(() => null));
+      expect(await rawReport(second.id)).toMatchObject({ status: "done", score: 80 });
+    }
+    expect(await first.balance()).toBe(firstBalance);
+    expect(await second.balance()).toBe(secondOutcome === "duplicate" ? 0 : secondOutcome);
+  },
+);
+
+test("a queued upload with no classified files cannot refund a read", async () => {
+  const { userId, profileId } = await draft();
+  const read = await processingUpload(userId, profileId, ["x"]);
+  const unread = await processingUpload(userId, profileId, ["x", null], [null, null]);
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, unread.id));
+
+  expect(await read.save()).toBe(true);
+  expect(await read.balance()).toBe(-1);
+  await unread.fail();
+  expect(await unread.balance()).toBe(0);
+  expect(await read.balance()).toBe(-1);
+});
+
+test("a partly read superset refunds the subset before the extra file is classified", async () => {
+  const { userId, profileId } = await draft();
+  const subset = await processingUpload(userId, profileId, ["x"]);
+  const larger = await processingUpload(userId, profileId, ["x", null], [["lab_panel"], null]);
+
+  expect(await subset.save()).toBe(true);
+  expect(await subset.balance()).toBe(0);
+  expect(await subset.reasons()).toEqual([null]);
+  expect(await larger.balance()).toBe(-1);
+});
+
+test("a done report and a larger unfinished report can cover different files", async () => {
+  const { userId, profileId } = await draft();
+  const done = await processingUpload(userId, profileId, ["a"]);
+  expect(await done.save()).toBe(true);
+  const larger = await processingUpload(userId, profileId, ["b", "c", "d"]);
+  const covered = await processingUpload(userId, profileId, ["a", "b"]);
+
+  expect(await covered.save()).toBe(true);
+  expect(await covered.reasons()).toEqual([null, null]);
+  expect(await covered.balance()).toBe(0);
+  expect(await larger.save()).toBe(true);
+  expect(await larger.balance()).toBe(-1);
+  expect(await done.balance()).toBe(-1);
+});
+
+test("a duplicate loses automatic links but keeps user and dismissed links", async () => {
+  const { userId, profileId } = await draft();
+  const first = await processingUpload(userId, profileId, ["a"]);
+  const second = await processingUpload(userId, profileId, ["a"]);
+  expect(await first.save()).toBe(true);
+  const other = randomUUID();
+  await db.insert(reports).values({ id: other, profileId, sourceKind: "pdf", status: "done" });
+  const pair = { earlierReportId: first.id, laterReportId: second.id, kind: "repeat" as const };
+  const detected = { ...pair, createdBy: "detector" as const, state: "confirmed" as const };
+  await db
+    .insert(reportLinks)
+    .values([
+      detected,
+      { ...detected, earlierReportId: second.id, laterReportId: other },
+      { ...detected, earlierReportId: other, state: "dismissed" },
+      { ...detected, earlierReportId: second.id, laterReportId: first.id, createdBy: "user" },
+    ]);
+
+  expect(await second.save()).toBe("duplicate");
+  const links = await db
+    .select()
+    .from(reportLinks)
+    .where(inArray(reportLinks.earlierReportId, [first.id, second.id, other]));
+  expect(links.map((link) => link.state).sort()).toEqual(["confirmed", "dismissed"]);
+  expect(links.find((link) => link.state === "confirmed")?.createdBy).toBe("user");
+});
+
+test.each(["new file", "unknown hash", "failed", "processing", "operator", "other profile"])(
+  "a save with %s succeeds and only a subsequent fully covered upload is discarded",
+  async (scenario) => {
+    const { userId, profileId, id } = await draft();
+    const hash = "3".repeat(64);
+    const status = scenario === "failed" || scenario === "processing" ? scenario : "done";
+    await db.update(reports).set({ status }).where(eq(reports.id, id));
+    await db.update(reportFiles).set({ sha256: hash }).where(eq(reportFiles.reportId, id));
+    const target = scenario === "other profile" ? randomUUID() : profileId;
+    if (target !== profileId) {
+      await db.insert(profiles).values({
+        id: target,
+        ownerUserId: userId,
+        name: (await cipherFor(userId)).encrypt("Sam"),
+        relation: "child",
+        ancestry: "unknown",
+      });
+    }
+    const hashes: (string | null)[] = [hash];
+    if (scenario === "new file") hashes.push("4".repeat(64));
+    if (scenario === "unknown hash") hashes.push(null);
+    const upload = await processingUpload(userId, target, hashes);
+    expect(await upload.save(scenario !== "operator")).toBe(true);
+    expect(await upload.reasons()).toEqual(hashes.map(() => null));
+
+    const repeat = await processingUpload(userId, target, [hash]);
+    expect(await repeat.save()).toBe("duplicate");
+  },
+);
+
+test.each(reportStatuses.filter((status) => status !== "done"))(
+  "a %s report cannot supply a stored copy for another report",
+  async (status) => {
+    const { userId, profileId, id } = await draft();
+    const second = randomUUID();
+    const sha256 = "d".repeat(64);
+    await db.update(reports).set({ status }).where(eq(reports.id, id));
+    await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+    await db.insert(reports).values({ id: second, profileId, sourceKind: "pdf", status: "done" });
+    await db.insert(reportFiles).values({
+      reportId: second,
+      storagePath: `${userId}/${second}/0.pdf`,
+      mime: "application/pdf",
+      size: 1,
+      sha256,
+      skipReason: "duplicate",
+    });
+
+    expect(await listProfileFileHashes(profileId, second)).toEqual([]);
+    expect((await listReportFiles(second))[0]).toMatchObject({
+      skipReason: "duplicate",
+      hasStoredCopy: false,
+    });
+  },
+);
+
+test("a duplicate has a stored copy in its own upload even while it is a draft", async () => {
+  const { userId, id } = await draft();
+  const sha256 = "c".repeat(64);
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.insert(reportFiles).values({
+    reportId: id,
+    storagePath: `${userId}/${id}/1.pdf`,
+    mime: "application/pdf",
+    size: 1,
+    pageIndex: 1,
+    sha256,
+    skipReason: "duplicate",
+  });
+
+  expect((await listReportFiles(id))[1]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: true,
+  });
+});
+
 test("a draft stores its file names as v1: strings and lists them as uploaded", async () => {
   const { id } = await draft();
 
@@ -302,4 +579,33 @@ test("the marker count lists a repeat print once and counts calculated rows and 
 
   expect((await findReportById(userId, id))?.markerCount).toBe(4);
   expect((await findTitleFacts(id))?.markerKeys).toHaveLength(6);
+});
+
+test("deleting a draft keeps text and deleting a read report clears only its episode and profile", async () => {
+  const { userId, profileId, id } = await draft();
+  const other = await draft();
+  const text = (await cipherFor(userId)).encryptJson({ hash: "h", sentences: ["One visit."] });
+  const row = { profileId, name: "May", startedOn: "2025-05-01", summary: text };
+  const [source, kept] = await db.insert(episodes).values([row, row]).returning();
+  await db
+    .update(profiles)
+    .set({ yearReviewIntro: text })
+    .where(inArray(profiles.id, [profileId, other.profileId]));
+  const intro = async (key: string) =>
+    (await db.select().from(profiles).where(eq(profiles.id, key)))[0]!.yearReviewIntro;
+  const summary = async (key: string) =>
+    (await db.select().from(episodes).where(eq(episodes.id, key)))[0]!.summary;
+  const [read] = await db
+    .insert(reports)
+    .values({ profileId, episodeId: source!.id, status: "done", sourceKind: "pdf" })
+    .returning();
+
+  await deleteReport(userId, id, () => false);
+  expect(await intro(profileId)).toBe(text);
+  expect(await summary(source!.id)).toBe(text);
+  await deleteReport(userId, read!.id, () => false);
+  expect(await intro(profileId)).toBeNull();
+  expect(await summary(source!.id)).toBeNull();
+  expect(await summary(kept!.id)).toBe(text);
+  expect(await intro(other.profileId)).toBe(text);
 });

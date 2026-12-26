@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 
-type Step = "intro" | "summary" | "translation" | "assistant" | "report" | "studies" | "findings";
+type Step =
+  | "intro"
+  | "summary"
+  | "translation"
+  | "assistant"
+  | "cleared"
+  | "report"
+  | "studies"
+  | "findings";
 type Entry = { tags: string[]; value: unknown; timer: NodeJS.Timeout };
 const results = new Map<string, Entry>();
 const reports = new Map<string, Entry>();
@@ -34,7 +42,10 @@ export function purgePendingSaves(...tags: string[]) {
 
 export function pendingRequest() {
   const started = revision;
-  return function pendingSave<T>(step: Step, ...inputs: unknown[]) {
+  function canKeep(tags: string[]) {
+    return tags.every((tag) => started >= (purges.get(tag) ?? forgottenThrough));
+  }
+  function pendingSave<T>(step: Step, ...inputs: unknown[]) {
     const key = createHash("sha256")
       .update(JSON.stringify([step, ...inputs]))
       .digest("hex");
@@ -51,7 +62,7 @@ export function pendingRequest() {
       },
       keep(value: T, userId: string, ...dependencies: string[]) {
         const tags = [userId, ...dependencies];
-        if (tags.some((tag) => started < (purges.get(tag) ?? forgottenThrough))) return;
+        if (!canKeep(tags)) return;
         if (entry || entries.has(key)) return;
         if (entries.size >= limit) remove(entries, entries.keys().next().value!);
         const timer = setTimeout(() => entries.delete(key), hour).unref();
@@ -59,7 +70,8 @@ export function pendingRequest() {
         entries.set(key, entry);
       },
     };
-  };
+  }
+  return Object.assign(pendingSave, { canKeep });
 }
 
 export function pendingSave<T>(step: Step, ...inputs: unknown[]) {

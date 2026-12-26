@@ -54,7 +54,7 @@ import {
   type FindingsUsage,
   writeFindings,
 } from "../findings/index.js";
-import { loadLaterVisits, proposeLinks } from "../links/index.js";
+import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
@@ -65,6 +65,7 @@ import {
   vitalValues,
 } from "../studies/index.js";
 import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
+import { studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
@@ -127,12 +128,8 @@ async function readableFile(mime: string, data: Buffer): Promise<ReportFileData>
 type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
 
-const studyClasses = new Set<PageClass>([
-  "imaging_report",
-  "ecg_printout",
-  "examination_form",
-  "pathology_report",
-]);
+const duplicateMessage =
+  "This file was already in your reports. If you deleted that report, upload the file again.";
 
 function isPdfTrimFailure(error: unknown) {
   return (
@@ -157,8 +154,9 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
     throw new AppError(422, trimFailureMessage);
   }
-  const known = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
-  for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
+  const files = report.files.filter((file) => !file.skipReason);
+  const known = new Set<string>();
+  for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const studyFiles: StudyFile[] = [];
@@ -171,7 +169,6 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     pages: ReportPage[];
   };
 
-  const files = report.files.filter((file) => !file.skipReason);
   let batchSize = 1;
   let windowEnd = 0;
   let firstFailure: { error: unknown } | undefined;
@@ -189,7 +186,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
-          if (known.has(sha256)) {
+          const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
+          if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await requireFileWrite(
               repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
@@ -358,7 +356,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
-      throw new AppError(409, "This file is already in your reports.");
+      throw new AppError(409, duplicateMessage);
     }
     throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
   }
@@ -467,6 +465,7 @@ type StudyFacts = {
   hasStudies: boolean;
   pageFiles?: string[];
   completed?: ReportReads;
+  onMissingAge?: () => void;
 };
 
 /** Claude may cite a nonexistent page, but a sole lab file remains unambiguous. */
@@ -510,16 +509,9 @@ export async function readReport(
   }
 
   const { completed } = facts;
-  const labMappings = completed?.mappings ?? (await mapMarkers(extracted, usage.map));
-  if (completed) completed.mappings = labMappings;
-  const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
-  step("map", ` mapped=${mappedCount}/${labMappings.length}`);
-
-  let collectedAt = extraction.collectedAt ?? facts.performedAt;
-  if (!collectedAt) {
-    collectedAt = completed?.fallbackDate ?? new Date().toISOString().slice(0, 10);
-    if (completed) completed.fallbackDate = collectedAt;
-  }
+  const printedDate = extraction.collectedAt ?? facts.performedAt;
+  const collectedAt =
+    printedDate ?? completed?.fallbackDate ?? new Date().toISOString().slice(0, 10);
   const birth =
     !person.dateOfBirth && extraction.collectedAt && extraction.patient
       ? birthFromAge(extraction.collectedAt, extraction.patient)
@@ -530,8 +522,18 @@ export async function readReport(
     extraction.patient?.ageYears ?? facts.ageYears,
   );
   if (!profile) {
+    facts.onMissingAge?.();
     throw new AppError(422, "Add a date of birth to this profile. Then try again.");
   }
+
+  const labMappings = completed?.mappings ?? (await mapMarkers(extracted, usage.map));
+  if (completed) {
+    completed.mappings = labMappings;
+    if (!printedDate) completed.fallbackDate = collectedAt;
+  }
+  const mappedCount = labMappings.filter((mapping) => mapping.markerKey).length;
+  step("map", ` mapped=${mappedCount}/${labMappings.length}`);
+
   const rows: ExtractedMarker[] = [
     ...extracted,
     ...facts.vitals.map(({ rawName, value, unit }) => ({ rawName, value, unit, pageIndex: 0 })),
@@ -750,6 +752,7 @@ function pendingReport(jobId: string, reportId: string) {
   const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
   const studies = pendingSave<{ profile: string; reads: ReportReads }>("studies", jobId, reportId);
   const findings = pendingSave<PendingFindings & { profile: string }>("findings", jobId, reportId);
+  const missingAge = pendingSave<{ ownerUserId: string; reads: ReportReads }>("studies", reportId);
   function drop() {
     findings.drop();
     result.drop();
@@ -790,9 +793,19 @@ function pendingReport(jobId: string, reportId: string) {
           ...(usesOtherReports ? [`reports:${profileId}`] : []),
         );
       },
+      onMissingAge() {
+        if (!studies.value) return;
+        const { reads } = studies.value;
+        studies.drop();
+        missingAge.keep({ ownerUserId, reads }, ownerUserId, reportId, profileId);
+      },
       reportReads() {
         if (studies.value) return studies.value.reads;
-        const reads: ReportReads = { studies: new Map(), studyIds: [] };
+        const reads: ReportReads =
+          missingAge.value?.ownerUserId === ownerUserId
+            ? missingAge.value.reads
+            : { studies: new Map(), studyIds: [] };
+        missingAge.drop();
         studies.keep({ reads, profile }, ownerUserId, reportId, profileId);
         return reads;
       },
@@ -809,18 +822,23 @@ export function discardReportSave(jobId: string, reportId: string) {
 
 async function finishReport(reportId: string, result: PendingReport, pending?: PendingJob) {
   const { save } = result;
+  let saved: Awaited<ReturnType<typeof save>>;
   try {
-    const saved = await retryAfterPause(save, (error) => {
+    saved = await retryAfterPause(save, (error) => {
       if (error instanceof ClaimLostError) throw error;
       log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
     });
-    pending?.drop();
-    return saved;
   } catch (error) {
     if (error instanceof ClaimLostError) pending?.drop();
     else pending?.keep(result);
     throw error;
   }
+  pending?.drop();
+  if (saved === "duplicate") {
+    await drainStorageDeletions();
+    throw new AppError(409, duplicateMessage);
+  }
+  return saved;
 }
 
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
@@ -929,6 +947,7 @@ async function readReportFiles(
           hasStudies: studies.length + films.length > 0,
           pageFiles: labFiles,
           completed,
+          onMissingAge: pending?.onMissingAge,
         })
       : undefined;
   const collectedAt = read?.extraction.collectedAt ?? performedAt ?? null;
@@ -1077,6 +1096,7 @@ async function readReportFiles(
       labs,
       skip,
       pending?.jobId,
+      removeDetectedLinks,
     );
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;

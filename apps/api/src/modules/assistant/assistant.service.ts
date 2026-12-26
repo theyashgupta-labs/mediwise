@@ -8,6 +8,7 @@ import { dayMs } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
+import { currentEpisodeSummary } from "../episodes/index.js";
 import { findVisits } from "../findings/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -21,7 +22,7 @@ import {
   recordUsage,
   stepCostCents,
 } from "../spend/index.js";
-import { type AssistantContext, buildContext, nameOf, type Snapshot } from "./assistant.context.js";
+import { type AssistantContext, buildContext, nameOf } from "./assistant.context.js";
 import type { QuestionCounts } from "../../db/fragments.js";
 import { assertQuestionLeft, questionsLeftOf } from "../credits/index.js";
 import {
@@ -51,7 +52,10 @@ const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
 const lostCalls = new Map<string, number[]>();
 
-type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
+type StoredQuestion = Omit<
+  Awaited<ReturnType<typeof repo.listQuestions>>[number],
+  "question" | "answer"
+> & { question: string; answer: AssistantAnswer };
 
 function matchingQuestion(
   existing: Awaited<ReturnType<typeof repo.findQuestion>>,
@@ -190,7 +194,7 @@ export function askText(
 }
 
 /** Only age reaches the prompt because the encrypted birth date must stay private. */
-export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string): Snapshot {
+export function withAge({ person, ...rest }: repo.StoredSnapshot, today: string) {
   const { dateOfBirth, ...known } = person;
   return {
     ...rest,
@@ -250,27 +254,42 @@ function nextQuestionId(userId: string, id: string) {
 
 /** Log only the database code because Drizzle includes private questions and answers in errors. */
 async function store(
+  ticket: QuestionTicket,
   row: Parameters<typeof repo.insertQuestion>[0],
   canCharge?: Parameters<typeof repo.insertQuestion>[1],
   kept = false,
 ): Promise<StoredQuestion> {
   try {
-    const saved = await repo.insertQuestion(row, canCharge);
-    if (!("conflict" in saved)) return saved;
+    const saved = await repo.insertQuestion(row, canCharge, () => ticket.cleared);
+    const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
+      ...stored,
+      question: row.question,
+      answer: row.answer,
+      refusalKind: row.refusalKind ?? null,
+      focusReportId: row.focusReportId ?? null,
+    });
+    if (!("conflict" in saved)) {
+      const item = response(saved);
+      if (ticket.cleared && ticket.questionId) {
+        ticket.saved = item;
+        keepClearedAnswer(ticket);
+      }
+      return item;
+    }
     const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
     if (!existing) {
-      return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
+      return store(ticket, { ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
     }
     if (row.usage) {
       recordLostCall(row.userId);
       await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     }
-    return existing;
+    return ticket.cleared && saved.conflict?.clearedAt ? response(existing) : existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store({ ...row, focusReportId: null }, canCharge, kept);
+      return store(ticket, { ...row, focusReportId: null }, canCharge, kept);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
@@ -371,15 +390,49 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
 
 const maxReplayIds = 1024;
 const replayIds = new Map<string, string>();
+
+type QuestionTicket = {
+  userId: string;
+  profileId: string;
+  questionId?: string;
+  cleared: boolean;
+  saved?: StoredQuestion;
+  pendingSave: ReturnType<typeof pendingRequest>;
+  dependencies: string[];
+};
+const running = new Set<QuestionTicket>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
+function clearedAnswer({ userId, profileId, questionId }: QuestionTicket, question: string) {
+  return pendingRequest()<StoredQuestion>("cleared", userId, profileId, questionId, question);
+}
+
+/** A waiting answer may outlive the chat clear, but never a deletion of its source data. */
+function keepClearedAnswer(ticket: QuestionTicket) {
+  const { saved, userId, profileId, dependencies, pendingSave } = ticket;
+  if (!saved || !pendingSave.canKeep([userId, ...dependencies])) return;
+  clearedAnswer(ticket, saved.question).keep(saved, userId, ...dependencies, `chat:${profileId}`);
+}
+
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
-  if (!body.questionId) return answerQuestion(userId, profileId, body);
-  const key = JSON.stringify([userId, profileId, body.questionId, body.question]);
-  const active = inFlight.get(key);
+  const key =
+    body.questionId && JSON.stringify([userId, profileId, body.questionId, body.question]);
+  const active = key && inFlight.get(key);
   if (active) return active;
-  const request = answerQuestion(userId, profileId, body).finally(() => inFlight.delete(key));
-  inFlight.set(key, request);
+  const ticket = {
+    userId,
+    profileId,
+    questionId: body.questionId,
+    cleared: false,
+    pendingSave: pendingRequest(),
+    dependencies: [profileId, `reports:${profileId}`],
+  };
+  running.add(ticket);
+  const request = answerQuestion(ticket, body).finally(() => {
+    running.delete(ticket);
+    if (key) inFlight.delete(key);
+  });
+  if (key) inFlight.set(key, request);
   return request;
 }
 
@@ -389,8 +442,8 @@ export function askQuestion(userId: string, profileId: string, body: AskQuestion
  * @remarks
  * A gated question still counts toward the per-minute limit and daily cap.
  */
-async function answerQuestion(userId: string, profileId: string, body: AskQuestionInput) {
-  const pendingSave = pendingRequest();
+async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
+  const { userId, profileId, pendingSave } = ticket;
   const started = Date.now();
   await getOwnedProfile(userId, profileId);
   const [consent, report] = await Promise.allSettled([
@@ -399,6 +452,10 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
+  if (questionId) {
+    const cleared = clearedAnswer(ticket, body.question).value;
+    if (cleared) return withChip(userId, cleared);
+  }
   const key = JSON.stringify([userId, questionId]);
   const match = async (id: string) =>
     matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
@@ -430,7 +487,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   if (gated) {
     recordAsk(userId);
-    const row = await store({
+    const row = await store(ticket, {
       ...base,
       id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
@@ -448,8 +505,9 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const stored = unwrap(profile);
   if (!stored) throw new AppError(404, "We could not find this profile");
   const snapshot = withAge(stored, new Date().toISOString().slice(0, 10));
+  ticket.dependencies.push(...snapshot.episodes.map((episode) => episode.id));
   if (snapshot.reports.length === 0) {
-    const row = await store({
+    const row = await store(ticket, {
       ...base,
       id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
@@ -467,6 +525,12 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   const context = buildContext({
     ...snapshot,
+    episodes: await Promise.all(
+      snapshot.episodes.map(async ({ hasSummary, ...episode }) => ({
+        ...episode,
+        summary: hasSummary ? await currentEpisodeSummary(userId, episode.id) : null,
+      })),
+    ),
     linkedVisits: missing.size ? await findVisits([...missing]) : undefined,
     findings: snapshot.findings.map(hedgeStoredFinding),
   });
@@ -521,6 +585,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   const answer = input ? toAnswer(input, context) : { sentences: [] };
   const save = () =>
     store(
+      ticket,
       {
         ...base,
         id,
@@ -535,14 +600,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     ).catch((error: unknown) => {
       if (kept) kept.saving = undefined;
       if (written && error instanceof AppError && error.status === 500) {
-        pending.keep(
-          { id, written },
-          userId,
-          profileId,
-          `reports:${profileId}`,
-          `chat:${profileId}`,
-          ...snapshot.episodes.map((episode) => episode.id),
-        );
+        pending.keep({ id, written }, userId, ...ticket.dependencies, `chat:${profileId}`);
       } else pending.drop();
       throw error;
     });
@@ -571,8 +629,16 @@ export async function listQuestions(userId: string, profileId: string) {
 
 export async function clearQuestions(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
+  const marked = [...running].filter(
+    (ticket) => ticket.userId === userId && ticket.profileId === profileId,
+  );
+  for (const ticket of marked) ticket.cleared = true;
   await repo.clearQuestions(userId, profileId);
+  const replays = marked.filter(
+    (ticket) => ticket.saved && clearedAnswer(ticket, ticket.saved.question).value === ticket.saved,
+  );
   purgePendingSaves(`chat:${profileId}`);
+  for (const ticket of replays) keepClearedAnswer(ticket);
 }
 
 /** Keep only the flag time to avoid collecting reasons. */

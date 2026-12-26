@@ -60,6 +60,7 @@ import {
   trackClaudeFailures,
 } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
+import { readableClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
@@ -297,13 +298,6 @@ async function reportCostCents(id: string) {
   return Math.round(total * 100) / 100;
 }
 
-const studyClasses = new Set<PageClass>([
-  "imaging_report",
-  "ecg_printout",
-  "examination_form",
-  "pathology_report",
-]);
-
 /** Use the first non-identity page for unread documents and request reports for unmatched films. */
 function describeFiles(
   files: Awaited<ReturnType<typeof repo.listReportFiles>>,
@@ -315,10 +309,7 @@ function describeFiles(
   return {
     otherDocuments: files.flatMap(({ name, pageClasses, skipReason }) => {
       const classes = kept(pageClasses);
-      const read = classes.some(
-        (pageClass) =>
-          pageClass === "lab_panel" || pageClass === "raw_image" || studyClasses.has(pageClass),
-      );
+      const read = classes.some((pageClass) => readableClasses.includes(pageClass));
       const documentClass = classes[0];
       return name && documentClass && !skipReason && !read ? [{ name, documentClass }] : [];
     }),
@@ -327,8 +318,8 @@ function describeFiles(
       const film = classes.length > 0 && classes.every((pageClass) => pageClass === "raw_image");
       return name && film && !skipReason && !attached.has(id) ? [name] : [];
     }),
-    duplicates: files.flatMap(({ name, skipReason }) =>
-      name && skipReason === "duplicate" ? [name] : [],
+    duplicates: files.flatMap(({ name, skipReason, hasStoredCopy }) =>
+      name && skipReason === "duplicate" && hasStoredCopy ? [name] : [],
     ),
     identityRemoved: files.some(({ pageClasses }) => pageClasses?.includes("identity_document")),
   };
