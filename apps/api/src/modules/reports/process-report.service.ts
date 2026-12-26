@@ -73,6 +73,8 @@ const batchRawByteLimit = 10 * 1024 * 1024;
 const photoPixels = 1568;
 const derivedNames = new Map(derived.map((entry) => [entry.key, entry.name]));
 
+sharp.cache(false);
+
 /** Score only the first print because two HbA1c units can represent one result. */
 function foldRepeats<
   Row extends {
@@ -184,6 +186,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const canTrim = file.mime === "application/pdf" && pages.length > 1;
         prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
         if (canTrim) retainedBytes += raw.length;
+        else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
