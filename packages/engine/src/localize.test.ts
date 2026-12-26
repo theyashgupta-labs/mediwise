@@ -1,12 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { hindiCopyProblems } from "./catalog/index.js";
 import { runEngine } from "./index.js";
-import {
-  categoryLabel,
-  localizeAlertHeadline,
-  localizeFollowUp,
-  localizeVerdict,
-} from "./localize.js";
+import { categoryLabel, localizeAlertText, localizeFollowUp, localizeVerdict } from "./localize.js";
 
 const profile = { ageYears: 40, sex: "male" as const, ancestry: "south_asian" as const };
 
@@ -63,7 +58,7 @@ describe("follow-ups", () => {
   });
 });
 
-describe("labels and headline", () => {
+describe("labels and alerts", () => {
   test("category labels are English for English and Devanagari for Hindi", () => {
     expect(categoryLabel("lipids", "en")).toBe("Cholesterol and lipids");
     expect(categoryLabel("lipids", "hi")).toMatch(/\p{Script=Devanagari}/u);
@@ -71,9 +66,31 @@ describe("labels and headline", () => {
 
   test("the alert headline names each study kind in Hindi", () => {
     const english = "Ask your doctor about a line in your X-ray and ultrasound reports.";
-    expect(localizeAlertHeadline(english, "hi")).toBe(
+    expect(localizeAlertText(english, "hi")).toBe(
       "अपनी X-ray और अल्ट्रासाउंड रिपोर्ट की एक लाइन के बारे में डॉक्टर से पूछें।",
     );
-    expect(localizeAlertHeadline(english, "en")).toBe(english);
+    expect(localizeAlertText(english, "en")).toBe(english);
+  });
+
+  test("the Hindi alert body asks the reader to ask a doctor about the printed line", () => {
+    const english =
+      "Your ultrasound report prints this line. Ask your doctor about this line of the report.";
+    const hindi = localizeAlertText(english, "hi");
+    expect(hindi).toBe(
+      "आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।",
+    );
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+    expect(localizeAlertText(english, "en")).toBe(english);
+  });
+
+  test("the reopened alert question keeps the printed line in quotes in Hindi", () => {
+    const line = "Left lung: 6.5 mm nodule.";
+    const english = `My CT scan report says: "${line}" What does this line mean for me?`;
+    const hindi = localizeAlertText(english, "hi");
+    expect(hindi).toBe(
+      `मेरी CT स्कैन रिपोर्ट में लिखा है: "${line}" मेरे लिए इस लाइन का क्या मतलब है?`,
+    );
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+    expect(localizeAlertText(english, "en")).toBe(english);
   });
 });

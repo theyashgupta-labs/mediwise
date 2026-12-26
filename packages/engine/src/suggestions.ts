@@ -16,7 +16,7 @@ import {
   urgentLimits,
 } from "./catalog/index.js";
 import { alertHeadlineStart, studyKindNames } from "./findings.js";
-import { localizeAlertHeadline } from "./localize.js";
+import { localizeAlertText } from "./localize.js";
 import { retestDueDate } from "./retest.js";
 import { doctorLine } from "./suggestion.js";
 import type { Suggestion } from "./types.js";
@@ -89,7 +89,7 @@ const copy = {
       next: "आज ही डॉक्टर से मिलें और यह रिपोर्ट साथ ले जाएँ। अगर आपकी तबीयत ठीक नहीं है, तो अभी इमरजेंसी विभाग जाएँ।",
     }),
     alert: (headline: string): Copy => ({
-      title: localizeAlertHeadline(headline, "hi"),
+      title: localizeAlertText(headline, "hi"),
       why: "इस रिपोर्ट की एक लाइन डॉक्टर को पढ़नी चाहिए।",
       next: "अपने डॉक्टर से मिलने का समय लें। अपने अगले टेस्ट का इंतज़ार न करें। यह रिपोर्ट साथ ले जाएँ।",
     }),

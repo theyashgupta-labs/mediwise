@@ -38,7 +38,8 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
   ],
   [
     /^All (\d+) markers sit in your calibrated ranges\. Nothing needs to move first\.$/,
-    (count) => `सभी ${count} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। किसी मार्कर पर पहले काम करने की ज़रूरत नहीं है।`,
+    (count) =>
+      `सभी ${count} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। किसी मार्कर पर पहले काम करने की ज़रूरत नहीं है।`,
   ],
   [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.$/,
@@ -121,11 +122,23 @@ const hindiStudyKinds: Record<string, string> = {
   test: "टेस्ट",
 };
 
-/**
- * Returns the engine's alert headline sentence in a locale, or the sentence as it is when it is not that headline.
- */
-export function localizeAlertHeadline(sentence: string, locale: TextLocale): string {
-  if (locale !== "hi" || !sentence.startsWith(alertHeadlineStart)) return sentence;
+/** Match engine templates only so other report text stays as printed. */
+export function localizeAlertText(sentence: string, locale: TextLocale): string {
+  if (locale !== "hi") return sentence;
+  const body =
+    /^Your (.+) report prints this line\. Ask your doctor about this line of the report\.$/.exec(
+      sentence,
+    );
+  if (body?.[1] && Object.hasOwn(hindiStudyKinds, body[1])) {
+    return `आपकी ${hindiStudyKinds[body[1]]} रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।`;
+  }
+  const question = /^My ([A-Za-z -]+) report says: "(.+)" What does this line mean for me\?$/.exec(
+    sentence,
+  );
+  if (question?.[1] && Object.hasOwn(hindiStudyKinds, question[1])) {
+    return `मेरी ${hindiStudyKinds[question[1]]} रिपोर्ट में लिखा है: "${question[2]}" मेरे लिए इस लाइन का क्या मतलब है?`;
+  }
+  if (!sentence.startsWith(alertHeadlineStart)) return sentence;
   const names = sentence
     .slice(alertHeadlineStart.length)
     .replace(/ reports?\.$/, "")
