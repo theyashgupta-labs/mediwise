@@ -5,9 +5,16 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { ClaimLostError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
+import {
+  AppError,
+  ClaimLostError,
+  ReadStoppedError,
+  ToolRefusalError,
+} from "../../common/errors.js";
+import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-copy.js";
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
@@ -17,8 +24,9 @@ import { log } from "../../middleware/logger.js";
 import { reportUsage } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave } from "../spend/index.js";
-import { processReport, readReport } from "./process-report.service.js";
-import { deleteReport } from "./reports.service.js";
+import { failReport, processReport, readReport } from "./process-report.service.js";
+import type { updateReportStatus } from "./reports.repo.js";
+import { deleteReport, retryReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
@@ -174,6 +182,8 @@ const files = vi.hoisted(() => ({
   saveError: new TypeError("Save failed"),
   known: false,
   reserved: new Set<string>(),
+  markOriginal: vi.fn(),
+  updateStatus: vi.fn<typeof updateReportStatus>(),
   queued: new Set<string>(),
   events: [] as string[],
   transfers: [] as string[],
@@ -214,6 +224,7 @@ vi.mock("../profiles/profiles.repo.js", () => ({
 
 vi.mock("./reports.repo.js", () => ({
   findReportById: async () => ({ status: "failed", profileId: files.profileId }),
+  listReportFiles: async () => files.rows,
   deleteReport: async () => ({ deletedCount: 1 }),
   findReportForProcessing: async () => ({
     id: "r",
@@ -224,7 +235,7 @@ vi.mock("./reports.repo.js", () => ({
     files: files.rows,
   }),
   saveReportResult: files.saveResult,
-  updateReportStatus: async () => {},
+  updateReportStatus: files.updateStatus,
   listProfileFileHashes: async () => (files.known ? ["hash"] : []),
   swapReportFile: async (
     _owner: string,
@@ -283,7 +294,11 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string, { reserve = false } = {}) => {
+  queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
+    if (untrimmed) {
+      await files.markOriginal(path);
+      return;
+    }
     if (reserve) return files.reserved.add(path);
     files.reserved.delete(path);
     files.queued.add(path);
@@ -320,6 +335,8 @@ beforeEach(() => {
   files.known = false;
   files.events.length = 0;
   files.reserved.clear();
+  files.markOriginal.mockReset();
+  files.updateStatus.mockReset().mockResolvedValue("updated");
   files.queued.clear();
   files.remove.mockReset().mockImplementation(async () => {
     files.events.push("remove");
@@ -745,6 +762,143 @@ test("a PDF with an identity page and a film saves the same film on both reads",
   expect(files.read).toHaveBeenLastCalledWith(storagePath);
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
+});
+
+test.each(["swap", "classification", "identity", "duplicate"])(
+  "a file dropped during %s prevents completion even with another readable file",
+  async (step) => {
+    if (step === "swap") await pdfWithIdentityPage();
+    else {
+      await photos([1]);
+      files.missing = true;
+      stubClassification(() => (step === "identity" ? "identity_document" : "raw_image"));
+      if (step === "duplicate") {
+        files.known = true;
+        files.rows[0]!.sha256 = "hash";
+      }
+    }
+    files.rows.push({
+      id: "film",
+      storagePath: "film.jpg",
+      mime: "image/jpeg",
+      pageClasses: ["raw_image"],
+    });
+    const film = await sharp({
+      create: { width: 20, height: 20, channels: 3, background: "white" },
+    })
+      .jpeg()
+      .toBuffer();
+    files.raw.set("film.jpg", film);
+    await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+      status: 422,
+      message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    });
+    expect(files.saveResult).not.toHaveBeenCalled();
+  },
+);
+
+test("a vanished claim takes priority over a failed file update", async () => {
+  await photos([1]);
+  files.missing = true;
+  stubClassification(() => "raw_image");
+  const read = jobClaim.run(
+    async () => {
+      if (files.saved.length) throw new ClaimLostError("missing");
+      return true;
+    },
+    () => processReport("r", reportUsage()),
+  );
+  await expect(read).resolves.toBe(false);
+  expect(files.saveResult).not.toHaveBeenCalled();
+});
+
+test("a failed marker write stops the attempt before upload", async () => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const failure = new Error("Marker unavailable");
+  files.markOriginal.mockRejectedValueOnce(failure);
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect(files.upload).not.toHaveBeenCalled();
+  expect(files.remove).not.toHaveBeenCalled();
+  expect(files.saved).toEqual([]);
+});
+
+test("a deleted original stops the whole report before any download or Claude call", async () => {
+  await photos([1, 2]);
+  Object.assign(files.rows[1]!, { skipReason: "identity", pageClasses: null });
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject({
+    status: 422,
+    message: "We could not remove the ID page, so we deleted your file. Upload the report again.",
+  });
+  expect(files.downloads).toBe(0);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("an untrimmable PDF takes priority over an earlier damaged photo", async () => {
+  await distinctPdfs(1);
+  files.rows.unshift({ id: "photo", storagePath: "photo.jpg", mime: "image/jpeg" });
+  files.raw.set("photo.jpg", Buffer.from("damaged photo"));
+  stubPdfClassification();
+  const pdf = await import("../../lib/pdf-pages.js");
+  const failure = new AppError(422, pdfTrimFailureMessage);
+  const trim = vi.spyOn(pdf, "keepPdfPages").mockRejectedValueOnce(failure);
+  onTestFinished(() => trim.mockRestore());
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  expect(files.markOriginal).toHaveBeenCalledExactlyOnceWith("path-0");
+});
+
+test("a lost claim takes priority over an earlier untrimmable PDF", async () => {
+  await distinctPdfs(2);
+  const lost = new ClaimLostError();
+  stubPdfClassification(lost);
+  const pdf = await import("../../lib/pdf-pages.js");
+  const trim = vi
+    .spyOn(pdf, "keepPdfPages")
+    .mockRejectedValueOnce(new AppError(422, pdfTrimFailureMessage));
+  onTestFinished(() => trim.mockRestore());
+
+  await expect(processReport("r", reportUsage())).rejects.toBe(lost);
+  expect(files.markOriginal).toHaveBeenCalledExactlyOnceWith("path-0");
+});
+
+test.each([
+  { step: "trim", expected: pdfTrimFailureMessage },
+  { step: "upload", expected: trimFailureMessage },
+])("a final $step failure deletes the PDF and gives upload advice", async ({ step, expected }) => {
+  await distinctPdfs(1);
+  stubPdfClassification();
+  const original = files.rows[0]!;
+  const marked = new Set<string>();
+  files.markOriginal.mockImplementation((path: string) => marked.add(path));
+  files.remove.mockImplementation(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+  const failure = step === "trim" ? new AppError(422, pdfTrimFailureMessage) : new Error("Upload");
+  if (step === "trim") {
+    const pdf = await import("../../lib/pdf-pages.js");
+    const trim = vi.spyOn(pdf, "keepPdfPages").mockRejectedValueOnce(failure);
+    onTestFinished(() => trim.mockRestore());
+  } else {
+    files.upload.mockRejectedValueOnce(failure);
+  }
+  const error = await processReport("r", reportUsage()).catch((caught: unknown) => caught);
+  expect(error).toBe(failure);
+  expect(marked.has(original.storagePath)).toBe(true);
+  const stored = { status: "processing", error: "" };
+  files.updateStatus.mockImplementationOnce(async (...args) => {
+    const trimFailure = args[8];
+    if (!trimFailure || !marked.has(original.storagePath)) return "updated" as const;
+    stored.status = args[1];
+    stored.error = trimFailure.message;
+    Object.assign(original, { skipReason: "identity", pageClasses: null });
+    files.queued.add(original.storagePath);
+    return "dropped" as const;
+  });
+  await failReport("r", error);
+  expect(stored).toEqual({ status: "failed", error: expected });
+  expect(files.raw.has(original.storagePath)).toBe(false);
+  await expect(retryReport("owner", "r")).rejects.toMatchObject({ status: 409 });
 });
 
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
@@ -1591,9 +1745,14 @@ test("near the daily limit a job reads studies one at a time and stops before th
 
 test("a job reads a group sequentially when one study reaches the input estimate cap", async () => {
   await photos([1, 2]);
-  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
-  const scans = Array.from({ length: 21 }, () => 1);
-  files.raw.set("scans", await keepPdfPages(pdf, scans));
+  const dir = await mkdtemp(join(tmpdir(), "mediwise-scans-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const input = fileURLToPath(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const output = join(dir, "scans.pdf");
+  await runPdfTool("pdfseparate", ["-f", "2", "-l", "2", input, join(dir, "page-%d.pdf")]);
+  const scans = Array.from({ length: 21 }, () => join(dir, "page-2.pdf"));
+  await runPdfTool("pdfunite", [...scans, output]);
+  files.raw.set("scans", await readFile(output));
   const overlaps = stubStudies();
   files.rows.push({
     id: "scans",

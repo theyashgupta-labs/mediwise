@@ -6,23 +6,59 @@ import {
   inArray,
   isNotNull,
   lt,
+  ne,
   not,
   notExists,
+  notInArray,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
+import { expiredOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
   jobs,
   profiles,
+  reportFiles,
   reports,
   reportMarkers,
   studies,
 } from "../../db/schema.js";
+
+export async function listExpiredReports() {
+  return db
+    .selectDistinct({ id: reports.id, owner: profiles.ownerUserId, status: reports.status })
+    .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(and(ne(reports.status, "done"), expiredOriginal(db)));
+}
+
+export async function dropExpiredOriginals(owner: string, id: string) {
+  await db.transaction(async (tx) => {
+    await lockUserCredits(tx, owner);
+    const [report] = await tx
+      .select({ id: reports.id })
+      .from(reports)
+      .innerJoin(profiles, eq(profiles.id, reports.profileId))
+      .where(
+        and(
+          eq(profiles.ownerUserId, owner),
+          eq(reports.id, id),
+          notInArray(reports.status, ["done", "paused"]),
+        ),
+      )
+      .for("no key update", { of: reports });
+    if (!report) return;
+    await tx
+      .update(reportFiles)
+      .set({ skipReason: "identity" })
+      .where(and(eq(reportFiles.reportId, id), expiredOriginal(tx)));
+  });
+}
 
 /** Keep current-month jobs because their tokens still count toward the spend cap. */
 export async function deleteFinishedJobs(before: Date) {

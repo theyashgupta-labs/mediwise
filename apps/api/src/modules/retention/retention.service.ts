@@ -1,5 +1,8 @@
+import { AppError } from "../../common/errors.js";
+import { trimFailureMessage } from "../../common/problem-copy.js";
 import { dayMs } from "../../config/constants.js";
 import { log } from "../../middleware/logger.js";
+import { failReport } from "../reports/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./retention.repo.js";
 
@@ -16,6 +19,17 @@ export async function sweepIfDue() {
   const twoYearsAgo = new Date(now);
   twoYearsAgo.setUTCFullYear(twoYearsAgo.getUTCFullYear() - 2);
   try {
+    for (const { id, owner, status } of await repo.listExpiredReports()) {
+      try {
+        if (status === "paused") {
+          await failReport(id, new AppError(422, trimFailureMessage), undefined, "retention");
+        } else {
+          await repo.dropExpiredOriginals(owner, id);
+        }
+      } catch {
+        log.warn(`retention sweep report=${id} failed to remove untrimmed original`);
+      }
+    }
     const jobs = await repo.deleteFinishedJobs(daysAgo(30));
     const errors = await repo.blankJobErrors(daysAgo(7));
     const questions = await repo.deleteClearedQuestions(daysAgo(90));
