@@ -303,6 +303,47 @@ test("a retry that reads history before the kept answer is saved finds it after 
   expect(await getQuestionsLeft(owner)).toBe(19);
 });
 
+test.each([true, false])("a kept retry leaves a cleared row alone (id: %s)", async (withId) => {
+  const { owner, profile } = await newAsker(1);
+  const body = { question: "What was my HbA1c?", questionId: withId ? randomUUID() : undefined };
+  edge.create.mockResolvedValue(answer(good));
+  const save = repo.insertQuestion;
+  const insert = vi.spyOn(repo, "insertQuestion").mockImplementationOnce(async (...args) => {
+    await save(...args);
+    throw new Error("Response lost after commit");
+  });
+  onTestFinished(() => insert.mockRestore());
+  await expect(askQuestion(owner, profile, body)).rejects.toMatchObject({ status: 500 });
+  await repo.clearQuestions(owner, profile);
+
+  const retry = await askQuestion(owner, profile, body);
+  const rows = await db
+    .select()
+    .from(schema.assistantQuestions)
+    .where(eq(schema.assistantQuestions.userId, owner));
+  expect(rows).toMatchObject([{ id: retry.id, question: null, answer: null, charged: true }]);
+  expect(retry).not.toHaveProperty("profileId");
+  expect(retry).not.toHaveProperty("clearedAt");
+  expect(await getQuestionsLeft(owner)).toBe(19);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("reusing a cleared id answers once and replays the new row on retry", async () => {
+  const { owner, profile } = await newAsker(1);
+  const body = { question: "What was my HbA1c?", questionId: randomUUID() };
+  const ask = () => askQuestion(owner, profile, body);
+  edge.create.mockResolvedValue(answer(good));
+  const first = await ask();
+  await clearQuestions(owner, profile);
+  const next = await ask();
+  expect(next.id).not.toBe(first.id);
+  expect(await ask()).toEqual(next);
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(await getQuestionsLeft(owner)).toBe(18);
+  const owned = eq(schema.assistantQuestions.userId, owner);
+  expect(await db.$count(schema.assistantQuestions, owned)).toBe(2);
+});
+
 test.each([false, true])("a lost save response charges once (id cleared: %s)", async (cleared) => {
   const { owner, profile } = await newAsker(1);
   const id = randomUUID();
@@ -319,7 +360,6 @@ test.each([false, true])("a lost save response charges once (id cleared: %s)", a
   onTestFinished(() => insert.mockRestore());
   await expect(ask(id)).rejects.toMatchObject({ status: 500 });
 
-  if (cleared) insert.mockImplementationOnce(save);
   insert.mockImplementationOnce(async (...args) => {
     await save(...args);
     throw new Error("Response lost after commit");

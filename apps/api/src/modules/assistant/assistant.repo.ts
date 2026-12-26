@@ -224,7 +224,7 @@ type QuestionRow = Omit<
   "charged" | "question" | "answer"
 > & { id: string; question: string; answer: AssistantAnswer };
 
-/** Readers exclude cleared rows, the only ones with null text. */
+/** Only cleared rows have null text. */
 const openQuestion =
   (cipher: Cipher) =>
   <T extends { question: string | null; answer: string | null }>(row: T) => ({
@@ -249,15 +249,13 @@ export async function findQuestion(
   executor: Pick<typeof db, "select"> = db,
 ) {
   const [row] = await executor
-    .select({ ...questionColumns, profileId: assistantQuestions.profileId })
+    .select({
+      ...questionColumns,
+      profileId: assistantQuestions.profileId,
+      clearedAt: assistantQuestions.clearedAt,
+    })
     .from(assistantQuestions)
-    .where(
-      and(
-        eq(assistantQuestions.userId, userId),
-        eq(assistantQuestions.id, id),
-        isNull(assistantQuestions.clearedAt),
-      ),
-    );
+    .where(and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.id, id)));
   if (!row) return undefined;
   return openQuestion(await cipherFor(userId))(row);
 }

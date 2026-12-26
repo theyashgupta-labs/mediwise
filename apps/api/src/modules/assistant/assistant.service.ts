@@ -55,9 +55,11 @@ function matchingQuestion(
   existing: Awaited<ReturnType<typeof repo.findQuestion>>,
   profileId: string | null | undefined,
   question: string,
+  kept = false,
 ) {
   if (!existing) return;
-  const { profileId: storedProfile, ...row } = existing;
+  const { profileId: storedProfile, clearedAt, ...row } = existing;
+  if (clearedAt) return kept ? row : undefined;
   if (storedProfile === profileId && row.question === question) return row;
 }
 
@@ -248,19 +250,22 @@ function nextQuestionId(userId: string, id: string) {
 async function store(
   row: Parameters<typeof repo.insertQuestion>[0],
   canCharge?: Parameters<typeof repo.insertQuestion>[1],
+  kept = false,
 ): Promise<StoredQuestion> {
   try {
     const saved = await repo.insertQuestion(row, canCharge);
     if (!("conflict" in saved)) return saved;
-    const existing = matchingQuestion(saved.conflict, row.profileId, row.question);
-    if (!existing) return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge);
+    const existing = matchingQuestion(saved.conflict, row.profileId, row.question, kept);
+    if (!existing) {
+      return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
+    }
     if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
     return existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store({ ...row, focusReportId: null }, canCharge);
+      return store({ ...row, focusReportId: null }, canCharge, kept);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
@@ -366,12 +371,15 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
-  const lookup = async (id: string) =>
-    matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
-  if (questionId) {
-    const existing = await lookup(questionId);
-    if (existing) return withChip(userId, existing);
-  }
+  const lookup = async (start: string) => {
+    for (let id = start; ; id = nextQuestionId(userId, id)) {
+      const existing = await repo.findQuestion(userId, id);
+      const replay = matchingQuestion(existing, profileId, body.question);
+      if (!existing || replay) return { id, replay };
+    }
+  };
+  let asked = questionId ? await lookup(questionId) : undefined;
+  if (asked?.replay) return withChip(userId, asked.replay);
   const focusFound = unwrap(report);
   const base = {
     userId,
@@ -388,7 +396,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     recordAsk(userId);
     const row = await store({
       ...base,
-      id: questionId ?? randomUUID(),
+      id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: gated,
     });
@@ -407,7 +415,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   if (snapshot.reports.length === 0) {
     const row = await store({
       ...base,
-      id: questionId ?? randomUUID(),
+      id: asked?.id ?? randomUUID(),
       answer: { sentences: [] },
       refusalKind: "not_in_data",
     });
@@ -454,11 +462,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     ask,
   );
   const kept = pending.value;
-  if (!kept && questionId) {
-    const existing = await lookup(questionId);
-    if (existing) return withChip(userId, existing);
+  if (!kept && asked) {
+    asked = await lookup(asked.id);
+    if (asked.replay) return withChip(userId, asked.replay);
   }
-  const id = kept?.id ?? questionId ?? randomUUID();
+  const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
   let failure: string | undefined;
   try {
@@ -486,6 +494,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
         ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
       },
       chargeRule(answer, refusalKind),
+      Boolean(kept),
     ).catch((error: unknown) => {
       if (kept) kept.saving = undefined;
       if (written && error instanceof AppError && error.status === 500) {
