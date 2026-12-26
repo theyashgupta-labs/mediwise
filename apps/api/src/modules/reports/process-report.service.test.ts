@@ -680,6 +680,40 @@ test("trimming a PDF view leaves its shared backing store intact", async () => {
   expect(shared.subarray(1)).toEqual(pdf);
 });
 
+test("a PDF with an identity page and a film saves the same film on both reads", async () => {
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  expect(await pdfPageTexts(pdf)).toEqual([expect.any(String), null]);
+  files.rows.push({ id: "file-0", storagePath: "path-0", mime: "application/pdf" });
+  files.raw.set("path-0", pdf);
+  files.upload.mockImplementationOnce(async (path: string, data: Buffer) => {
+    files.raw.set(path, data);
+  });
+  const input = { pages: ["identity_document", "raw_image"] };
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.saveResult).toHaveBeenCalledTimes(1);
+  const first = files.saveResult.mock.calls[0]!.slice(0, 8);
+  expect(first).toMatchObject(["r", { score: null }, [], [], [], [], [], []]);
+  const { storagePath, pageClasses } = files.rows[0]!;
+  expect(storagePath).not.toBe("path-0");
+  expect(pageClasses).toEqual(["identity_document", "raw_image"]);
+  expect(files.upload).toHaveBeenCalledExactlyOnceWith(
+    storagePath,
+    expect.any(Buffer),
+    "application/pdf",
+  );
+  expect(await pdfPageTexts(files.raw.get(storagePath)!)).toEqual([null]);
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.read).toHaveBeenLastCalledWith(storagePath);
+  expect(files.saveResult).toHaveBeenCalledTimes(2);
+  expect(files.saveResult.mock.calls[1]!.slice(0, 8)).toEqual(first);
+});
+
 test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", async (step) => {
   await distinctPdfs(1);
   stubPdfClassification();

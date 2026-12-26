@@ -114,7 +114,9 @@ async function filmJob(attempts: number) {
     .jpeg()
     .toBuffer();
   const download = vi.spyOn(storage, "download").mockResolvedValue(image);
+  const header = vi.spyOn(storage, "readFileHeader").mockResolvedValue(Buffer.from(image));
   onTestFinished(async () => {
+    header.mockRestore();
     download.mockRestore();
     await db.delete(reportFiles).where(eq(reportFiles.reportId, reportId));
     await db.delete(storageDeletions).where(eq(storageDeletions.storagePath, reportId));
