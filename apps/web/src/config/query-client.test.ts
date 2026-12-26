@@ -1,4 +1,4 @@
-import { QueryObserver, queryOptions } from "@tanstack/react-query";
+import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import { ensureLoaderQuery, queryClient } from "./query-client";
 
@@ -30,54 +30,60 @@ test.each([
   expect(calls).toBe(attempts);
 });
 
-function pendingRequest() {
+test.each([
+  { request: "first loader", refetch: true },
+  { request: "loader after a failure", refetch: true },
+  { request: "plain fetchQuery", refetch: false },
+  { request: "loader with cached data", refetch: false },
+  { request: "loader with an observer", refetch: false },
+])("invalidation of a $request follows the cancellation rule", async ({ request, refetch }) => {
+  const queryKey = ["page"];
+  if (request === "loader after a failure") {
+    queryClient.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
+    const failed = ensureLoaderQuery({
+      queryKey,
+      queryFn: async () => {
+        throw new Error("First load failed");
+      },
+    });
+    await expect(failed).rejects.toThrow("First load failed");
+    await queryClient.invalidateQueries();
+  }
+
   let release!: (value: string) => void;
   const response = new Promise<string>((resolve) => {
     release = resolve;
   });
   const queryFn = vi.fn(async () => "new").mockReturnValueOnce(response);
-  const options = queryOptions({ queryKey: ["page"], queryFn });
-  return { options, queryFn, release };
-}
+  const options = queryOptions({ queryKey, queryFn });
+  const pending =
+    request === "plain fetchQuery" ? queryClient.fetchQuery(options) : ensureLoaderQuery(options);
+  const result = pending.catch((error: unknown) => error);
+  if (request === "loader with cached data") queryClient.setQueryData(queryKey, null);
 
-test("mounting refetches after an invalidated loader returns an old response", async () => {
-  const { options, queryFn, release } = pendingRequest();
-  const pending = ensureLoaderQuery(options).catch(() => undefined);
-  await queryClient.invalidateQueries();
-  release("old");
-  await pending;
+  function mount() {
+    const meta = queryClient.getQueryCache().find({ queryKey })?.meta;
+    const observer = new QueryObserver(queryClient, { ...options, meta });
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { observer, unsubscribe };
+  }
 
-  const observer = new QueryObserver(queryClient, options);
-  const unsubscribe = observer.subscribe(() => undefined);
+  let page = request === "loader with an observer" ? mount() : undefined;
   try {
+    await queryClient.invalidateQueries({ refetchType: "none" });
+    release("old");
+    if (!refetch) {
+      await expect(result).resolves.toBe("old");
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      return;
+    }
+
+    expect(isCancelledError(await result)).toBe(true);
+    page = mount();
+    const { observer } = page;
     expect(queryFn).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("new"));
   } finally {
-    unsubscribe();
-  }
-});
-
-test("invalidation preserves an unobserved refresh of cached null data", async () => {
-  const { options, release } = pendingRequest();
-  queryClient.setQueryData(["page"], null);
-  const pending = queryClient.fetchQuery({ ...options, staleTime: 0 });
-  await queryClient.invalidateQueries();
-  release("refreshed");
-  await expect(pending).resolves.toBe("refreshed");
-});
-
-test("invalidation preserves the first request after an observer joins", async () => {
-  const { options, queryFn, release } = pendingRequest();
-  const pending = ensureLoaderQuery(options);
-  const observer = new QueryObserver(queryClient, options);
-  const unsubscribe = observer.subscribe(() => undefined);
-  try {
-    await queryClient.invalidateQueries({ refetchType: "none" });
-    release("observed");
-    await expect(pending).resolves.toBe("observed");
-    expect(observer.getCurrentResult().data).toBe("observed");
-    expect(queryFn).toHaveBeenCalledTimes(1);
-  } finally {
-    unsubscribe();
+    page?.unsubscribe();
   }
 });

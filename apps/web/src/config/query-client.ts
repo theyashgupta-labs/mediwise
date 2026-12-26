@@ -25,6 +25,7 @@ queryClient.getQueryCache().subscribe((event) => {
   if (event.type !== "updated" || event.action.type !== "invalidate") return;
   const { query } = event;
   if (
+    query.meta?.loader === true &&
     query.getObserversCount() === 0 &&
     query.state.fetchStatus === "fetching" &&
     query.state.data === undefined
@@ -36,6 +37,13 @@ queryClient.getQueryCache().subscribe((event) => {
 export function ensureLoaderQuery<TData, TKey extends QueryKey>(
   options: EnsureQueryDataOptions<TData, Error, TData, TKey>,
 ) {
+  queryClient.removeQueries({
+    queryKey: options.queryKey,
+    exact: true,
+    type: "inactive",
+    predicate: (query) => query.state.status === "error" && query.state.data === undefined,
+  });
   const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
-  return queryClient.ensureQueryData({ ...options, retry });
+  const meta = { ...options.meta, loader: true };
+  return queryClient.ensureQueryData({ ...options, meta, retry });
 }
