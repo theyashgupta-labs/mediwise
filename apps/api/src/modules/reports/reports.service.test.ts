@@ -126,6 +126,7 @@ vi.mock("../../lib/storage.js", () => ({
 }));
 
 beforeEach(() => {
+  edge.findReportById.mockReset();
   vi.mocked(repo.requeueFailedReport).mockClear();
   vi.mocked(repo.queueDraftReport).mockClear();
   edge.translations.clear();
@@ -183,7 +184,7 @@ test("detail without a visit uses the hedged English keys for Hindi lookup", asy
 });
 
 function mockHindiDraft() {
-  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  edge.findReportById.mockResolvedValue({ status: "done" });
   edge.create.mockResolvedValueOnce({
     content: [
       {
@@ -208,10 +209,8 @@ test("five failed translations pause new calls for one user but keep stored Hind
     clock.mockRestore();
     edge.create.mockReset();
   });
-  const translate = (user = "reader", id = "old") => {
-    edge.findReportById.mockResolvedValueOnce({ status: "done" });
-    return translateReport(user, id);
-  };
+  edge.findReportById.mockResolvedValue({ status: "done" });
+  const translate = (user = "reader", id = "old") => translateReport(user, id);
   const failure = new Error("Offline");
   edge.create.mockReset().mockRejectedValue(failure);
   for (let i = 0; i < 5; i++) await expect(translate()).rejects.toBe(failure);
