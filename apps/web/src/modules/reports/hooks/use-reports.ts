@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports, getReportSiblings } from "../api";
-import { inProgress } from "../config/status";
+import { inProgress, reportPollMs } from "../config/status";
 import type { ReportSummary } from "../types";
 
 type ReportProgress = Pick<ReportSummary, "id" | "status">;
@@ -93,7 +93,8 @@ function reportQuery(id: string) {
         waitStart.set(query, dataUpdateCount);
         return false;
       }
-      return dataUpdateCount - (waitStart.get(query) ?? 0) < 10 ? 500 : 3_000;
+      if (dataUpdateCount - (waitStart.get(query) ?? 0) < 10) return reportPollMs.initial;
+      return data.status === "paused" ? reportPollMs.paused : reportPollMs.active;
     },
   });
 }
