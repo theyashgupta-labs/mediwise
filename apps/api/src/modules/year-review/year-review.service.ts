@@ -215,7 +215,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
   const tool = introTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the intro for this year in review with the write_intro tool.";
-  const rejected: NarrativeProblem[] = [];
+  const rejected: NarrativeProblem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = introSchema.safeParse(input);
@@ -232,7 +232,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
         input === undefined ? "No write_intro call was made." : z.prettifyError(parsed.error);
       problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );

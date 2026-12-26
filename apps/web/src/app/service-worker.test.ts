@@ -102,6 +102,7 @@ test("a shared PDF is kept under one key and the page goes to the upload page", 
   const worker = loadWorker();
   const form = new FormData();
   form.append("files", new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" }));
+  const started = Date.now();
   const response = await worker.request(
     new Request(`${origin}/share-target`, { method: "POST", body: form }),
   );
@@ -109,6 +110,10 @@ test("a shared PDF is kept under one key and the page goes to the upload page", 
   expect(response?.status).toBe(303);
   expect(response?.headers.get("location")).toBe(`${origin}/reports/upload?shared=1`);
   const kept = await worker.stored.get("mediwise-share")?.get("/share-target/files")?.formData();
+  const sharedAt = kept?.get("sharedAt");
+  expect(sharedAt).toBeTypeOf("string");
+  expect(Number(sharedAt)).toBeGreaterThanOrEqual(started);
+  expect(Number(sharedAt)).toBeLessThanOrEqual(Date.now());
   const [file] = kept?.getAll("files") ?? [];
   expect(file).toBeInstanceOf(File);
   expect((file as File).name).toBe("report.pdf");

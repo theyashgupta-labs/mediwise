@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { problem } from "../common/problem.js";
@@ -21,11 +22,11 @@ const getKey: JWTVerifyGetKey = (header, token) =>
  * @remarks
  * Tests use DEV_USER_ID and Google supplies the name via user_metadata.
  */
-export const auth = createMiddleware<AuthEnv>(async (c, next) => {
+async function authenticate(c: Context<AuthEnv>) {
   if (env.NODE_ENV === "test") {
     c.set("userId", env.DEV_USER_ID);
     c.set("email", `${env.DEV_USER_ID}@example.com`);
-    return next();
+    return;
   }
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   if (!token) return problem(c, 401, "Unauthorized", "Sign in to continue.");
@@ -60,7 +61,14 @@ export const auth = createMiddleware<AuthEnv>(async (c, next) => {
   c.set("userId", payload.sub);
   c.set("email", typeof payload.email === "string" ? payload.email : "");
   c.set("name", profileName(payload.user_metadata));
+}
+
+export const auth = createMiddleware<AuthEnv>(async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  const failure = await authenticate(c);
+  if (failure) return failure;
   await next();
+  c.header("Cache-Control", "no-store");
 });
 
 function profileName(metadata: unknown) {

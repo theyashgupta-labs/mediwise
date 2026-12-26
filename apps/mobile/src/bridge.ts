@@ -57,6 +57,7 @@ async function receiveShare({ files }: ShareReceivedEvent) {
   }
   if (!form.has("files")) return;
   const cache = await caches.open("mediwise-share");
+  form.set("sharedAt", String(Date.now()));
   await cache.put("/share-target/files", new Response(form));
   location.assign("/reports/upload?shared=1");
 }

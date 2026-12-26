@@ -1,7 +1,7 @@
 import type { ReportLinkKind } from "@mediwise/shared";
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { lockActiveAccount } from "../../db/deleted-accounts.js";
+import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { visitDate } from "../../db/fragments.js";
 import { profiles, reportLinks, reports } from "../../db/schema.js";
 import { cipherForReport } from "../../db/user-keys.js";
@@ -102,6 +102,18 @@ export async function insertDetectedLinks(
       )
       .onConflictDoNothing();
   });
+}
+
+export async function deleteDetectedLinks(tx: Tx, reportId: string) {
+  await tx
+    .delete(reportLinks)
+    .where(
+      and(
+        eq(reportLinks.createdBy, "detector"),
+        eq(reportLinks.state, "confirmed"),
+        or(eq(reportLinks.earlierReportId, reportId), eq(reportLinks.laterReportId, reportId)),
+      ),
+    );
 }
 
 /** Writes a link the user made, and turns a proposed or dismissed row of the same pair into a confirmed one. */
