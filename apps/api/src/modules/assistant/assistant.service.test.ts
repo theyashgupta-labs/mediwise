@@ -625,7 +625,9 @@ test("a full day permits replay of a committed answer with matching report data"
   await expect(ask("original")).rejects.toMatchObject({ status: 500 });
   store.repo.listQuestions.mockResolvedValue([...rows.values()]);
   store.isOverBudget.mockResolvedValue(true);
-  store.assertQuestionLeft.mockRejectedValue(new AppError(402, "No questions left"));
+  store.assertQuestionLeft.mockRejectedValue(
+    new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+  );
 
   expect((await ask("reload")).id).toBe("original");
   await expect(ask("again")).rejects.toMatchObject({ status: 429, message: dailyCapCopy });
@@ -639,7 +641,9 @@ test("a reload after a lost commit reply replays the row even with new history",
   await expect(ask("original")).rejects.toMatchObject({ status: 500 });
   store.repo.listQuestions.mockResolvedValue([...rows.values()]);
 
-  store.assertQuestionLeft.mockRejectedValueOnce(new AppError(402, "No questions left"));
+  store.assertQuestionLeft.mockRejectedValueOnce(
+    new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+  );
   const item = await ask("reload");
   expect(item.id).toBe("original");
   expect(await ask("reload")).toEqual(item);
