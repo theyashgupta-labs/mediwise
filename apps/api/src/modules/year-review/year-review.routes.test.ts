@@ -42,6 +42,7 @@ const store = vi.hoisted(() => {
     intros,
     profiles,
     account,
+    drafts: [] as string[],
     jobs: [] as { outputTokens: number }[],
     create: vi.fn(),
     profilesRepo: {
@@ -98,7 +99,10 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   anthropic: { messages: { create: store.create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
-  insertLostUsage: async (_: string, tokens: { outputTokens: number }) => {
+  countDraftsLastDay: async (userId: string) =>
+    store.drafts.filter((owner) => owner === userId).length,
+  insertLostUsage: async (userId: string, tokens: { outputTokens: number; draft?: true }) => {
+    if (tokens.draft) store.drafts.push(userId);
     store.jobs.push(tokens);
   },
   listJobsThisMonth: async () => [...store.jobs],
@@ -175,6 +179,7 @@ beforeEach(() => {
   store.account.owner = "alice";
   store.account.isSelf = true;
   store.profiles.add(profileId);
+  store.drafts.length = 0;
   store.jobs.length = 0;
   store.create.mockReset();
   store.create.mockResolvedValue(intro(goodIntro));
@@ -342,6 +347,38 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test("the twentieth intro stays cached and a new intro gets unsaved engine text", async () => {
+    store.drafts.push(...Array<string>(19).fill("alice"));
+    const paid = goodIntro.map(({ text }) => text);
+    expect((await writeIntro()).body.intro).toEqual(paid);
+    expect(store.drafts).toHaveLength(20);
+    expect((await writeIntro()).body.intro).toEqual(paid);
+
+    const other = "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a11";
+    store.profiles.add(other);
+    expect(await writeIntro("alice", other)).toMatchObject({
+      status: 200,
+      body: { intro: engineText },
+    });
+    expect(store.intros.has(other)).toBe(false);
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.jobs).toHaveLength(1);
+  });
+
+  test("a refused twentieth intro leaves no cache or budget for another call", async () => {
+    store.account.owner = "refused";
+    store.drafts.push(...Array<string>(19).fill("refused"));
+    store.create.mockResolvedValueOnce({
+      stop_reason: "refusal",
+      content: [],
+      usage: { input_tokens: 500, output_tokens: 10 },
+    });
+    expect((await writeIntro("refused")).body.intro).toEqual(engineText);
+    expect((await writeIntro("refused")).body.intro).toEqual(engineText);
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.intros.size).toBe(0);
+  });
+
   test("five failed saves keep the paid intros and pause further calls", async ({
     onTestFinished,
   }) => {
@@ -467,6 +504,7 @@ describe("cache", () => {
   test("a retry saves the intro without calling Claude again after a failed save", async ({
     onTestFinished,
   }) => {
+    store.drafts.push(...Array<string>(19).fill("alice"));
     const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Save failed"));
     onTestFinished(() => {
       save.mockRestore();
