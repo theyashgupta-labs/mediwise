@@ -27,7 +27,7 @@ import { profilesRoutes } from "../profiles/index.js";
 import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import { failReport, processReport, readReport } from "./process-report.service.js";
 import type { updateReportStatus } from "./reports.repo.js";
-import { deleteReport, retryReport } from "./reports.service.js";
+import { deleteReport, getReport, retryReport } from "./reports.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
@@ -168,6 +168,9 @@ test("the AU fixture stores one HbA1c row with the mmol/mol print kept as the al
 });
 
 const files = vi.hoisted(() => ({
+  status: "queued",
+  jobs: { latest: "done" as "done" | "running", hasUnfinished: false },
+  interrupt: undefined as Error | undefined,
   rows: [] as {
     id: string;
     storagePath: string;
@@ -230,13 +233,29 @@ vi.mock("../profiles/profiles.repo.js", () => ({
 }));
 
 vi.mock("./reports.repo.js", () => ({
-  findReportById: async (_owner: string, id: string) => ({
-    status: "failed",
-    profileId: id === "other-profile-report" ? "other-profile" : files.profileId,
-  }),
   listReportFiles: async () => files.rows,
-  deleteReport: async () => ({ deletedCount: 1 }),
+  findReportById: async (_owner: string, id: string) => {
+    if (id === "r" && files.status === "deleted") return undefined;
+    return {
+      status: id === "r" ? files.status : "failed",
+      profileId: id === "other-profile-report" ? "other-profile" : files.profileId,
+    };
+  },
+  deleteReport: async (_owner: string, id: string) => {
+    if (id !== "r") return { deletedCount: 1 };
+    if (files.status === "processing" && files.jobs.hasUnfinished) return { deletedCount: 0 };
+    files.status = "deleted";
+    return { deletedCount: 1 };
+  },
+  findReportStatus: async () => (files.status === "deleted" ? undefined : files.status),
+  findReportSections: async () => ({
+    markers: 0,
+    studies: 0,
+    hasNarrative: false,
+    hasScore: false,
+  }),
   findReportForProcessing: async () => ({
+    status: files.status,
     id: "r",
     ownerUserId: "owner",
     profileId: files.profileId,
@@ -324,6 +343,9 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 }));
 
 beforeEach(() => {
+  files.status = "queued";
+  files.jobs = { latest: "done", hasUnfinished: false };
+  files.interrupt = undefined;
   files.rows.length = 0;
   files.raw.clear();
   files.downloaded.clear();
@@ -349,7 +371,13 @@ beforeEach(() => {
   files.reserved.clear();
   files.originals.clear();
   files.markOriginal.mockReset();
-  files.updateStatus.mockReset().mockResolvedValue("updated");
+  files.updateStatus.mockReset().mockImplementation(async (...args) => {
+    const [, next, , , , checkJobs] = args;
+    checkJobs?.(files.jobs);
+    files.status = next;
+    if (files.interrupt) throw files.interrupt;
+    return "updated" as const;
+  });
   files.queued.clear();
   files.remove.mockReset().mockImplementation(async () => {
     files.events.push("remove");
@@ -902,6 +930,7 @@ test.each([
   files.updateStatus.mockImplementationOnce(async (...args) => {
     const trimFailure = args[8];
     if (!trimFailure || !files.originals.has(original.storagePath)) return "updated" as const;
+    files.status = args[1];
     stored.status = args[1];
     stored.error = trimFailure.message;
     Object.assign(original, { skipReason: "identity", pageClasses: null });
@@ -923,6 +952,7 @@ test("a failed identity-only skip protects the original when a retry misses the 
   await expect(processReport("r", reportUsage())).rejects.toBe(files.saveError);
 
   files.saveErrors.clear();
+  files.status = "queued";
   stubClassification(() => "lab_panel");
   await expect(processReport("r", reportUsage())).rejects.toMatchObject({
     status: 422,
@@ -940,6 +970,7 @@ test("a retry that misses an ID page cannot save classes on the queued original"
   files.upload.mockRejectedValueOnce(failure);
   await expect(processReport("r", reportUsage())).rejects.toBe(failure);
 
+  files.status = "queued";
   edge.create.mockResolvedValueOnce({
     content: [
       {
@@ -972,6 +1003,7 @@ test.each(["upload", "swap"])("a failed %s leaves the original PDF for retry", a
   expect(files.remove).toHaveBeenCalledWith([abandoned]);
 
   files.saveErrors.clear();
+  files.status = "queued";
   await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
   expect(files.read).toHaveBeenLastCalledWith("path-0");
   expect(files.upload).toHaveBeenCalledTimes(2);
@@ -1239,6 +1271,150 @@ test("photos with stored classes are reclassified in parallel and keep their ord
   expect(timing.peak).toBe(3);
   expect(extracted).toEqual([1, 2, 3, 4]);
 });
+
+test("a reread retains every original photo after reclassification", async () => {
+  await photos([1, 2]);
+  files.status = "done";
+  for (const file of files.rows) file.pageClasses = ["lab_panel"];
+  const original = [...files.raw.keys()];
+  files.remove.mockImplementation(async (paths: string[]) => {
+    for (const path of paths) files.raw.delete(path);
+  });
+  const { extracted } = stubClassification((photo) =>
+    photo === 1 ? "identity_document" : "lab_panel",
+  );
+
+  await expect(processReport("r", reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(files.read.mock.calls.map(([path]) => path)).toEqual(original);
+  expect(edge.create.mock.calls.map(([request]) => request.tools[0].name)).toEqual([
+    "classify_pages",
+    "classify_pages",
+  ]);
+  expect([...files.raw.keys()]).toEqual(original);
+  expect(files.queued.size).toBe(0);
+  expect(extracted).toEqual([]);
+  expect(files.saved).toEqual([]);
+});
+
+test("the owner can delete a report after an interrupted reread with no unfinished job", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.status = "done";
+  files.interrupt = new Error("Operator stopped after the status write");
+  await expect(processReport("r", reportUsage(), true)).rejects.toBe(files.interrupt);
+  expect(files.jobs).toEqual({ latest: "done", hasUnfinished: false });
+  expect((await getReport("owner", "r")).status).toBe("processing");
+  await expect(deleteReport("owner", "r")).resolves.toBeUndefined();
+  await expect(getReport("owner", "r")).rejects.toMatchObject({ status: 404 });
+});
+
+test("an unfinished job prevents deletion of a processing report", async () => {
+  files.status = "processing";
+  files.jobs = { latest: "running", hasUnfinished: true };
+  await expect(deleteReport("owner", "r")).rejects.toMatchObject({ status: 409 });
+  expect((await getReport("owner", "r")).status).toBe("processing");
+});
+
+test("a reread keeps unclassified photos and flags identity answers on each run", async () => {
+  await photos([1, 2, 3]);
+  files.status = "done";
+  for (const file of files.rows) file.pageClasses = null;
+  const warn = vi.spyOn(log, "warn");
+  onTestFinished(() => warn.mockRestore());
+  const { extracted } = stubClassification((photo) =>
+    photo !== 2 ? "identity_document" : "lab_panel",
+  );
+
+  for (const status of ["done", "processing"]) {
+    expect(files.status).toBe(status);
+    await expect(processReport("r", reportUsage())).rejects.toMatchObject({ status: 422 });
+    expect(files.rows.map((file) => file.pageClasses)).toEqual([null, null, null]);
+    expect(files.skipped.size).toBe(0);
+    expect(files.queued.size).toBe(0);
+  }
+  expect(extracted).toEqual([]);
+  expect(files.saved).toEqual([]);
+  const line = "reread report=r file=file-0 pages=1 step=identity_check";
+  const last = "reread report=r file=file-2 pages=1 step=identity_check";
+  expect(warn.mock.calls).toEqual([[line], [last], [line], [last]]);
+});
+
+test("a reread keeps both identical photos without stored classes", async () => {
+  await photos([1, 1]);
+  files.status = "done";
+  const { extracted } = stubClassification();
+  await expect(processReport("r", reportUsage())).rejects.toBe(extractionError);
+  expect(extracted).toEqual([1, 1]);
+  expect(files.skipped.size).toBe(0);
+  expect(files.queued.size).toBe(0);
+});
+
+test("a reread keeps a photo even when another report has the same hash", async () => {
+  await photos([1]);
+  files.status = "done";
+  files.known = true;
+  files.rows[0]!.sha256 = "hash";
+  stubClassification(() => "raw_image");
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(true);
+  expect(files.skipped.size).toBe(0);
+  expect(files.queued.size).toBe(0);
+  expect(files.saveResult.mock.calls[0]![9]).toBeUndefined();
+});
+
+test("a reread flags the stored PDF page and keeps its class without trimming", async () => {
+  await distinctPdfs(1);
+  files.status = "processing";
+  const classes = ["identity_document", "lab_panel", "raw_image"];
+  files.rows[0]!.pageClasses = [...classes];
+  const warn = vi.spyOn(log, "warn");
+  onTestFinished(() => warn.mockRestore());
+  stubPdfClassification();
+
+  await expect(processReport("r", reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.saved).toEqual([]);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    "reread report=r file=file-0 pages=2 step=identity_check",
+  );
+  expect(files.rows[0]).toMatchObject({ storagePath: "path-0", pageClasses: classes });
+  expect(files.markOriginal).not.toHaveBeenCalled();
+  expect(files.upload).not.toHaveBeenCalled();
+  expect(files.queued.size).toBe(0);
+  expect(files.reserved.size).toBe(0);
+});
+
+test("deletion during a reread stops further Claude calls", async () => {
+  await photos([1, 2]);
+  files.status = "done";
+  stubClassification(async () => {
+    await deleteReport("owner", "r");
+    return "lab_panel";
+  });
+
+  await expect(processReport("r", reportUsage())).resolves.toBe(false);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.saveResult).not.toHaveBeenCalled();
+  expect(files.saved).toEqual([]);
+});
+
+test.each([true, false, "skipped"] as const)(
+  "a reread includes a film without a lab in the result save (save result %s)",
+  async (saved) => {
+    await photos([1]);
+    files.status = "done";
+    files.rows[0]!.pageClasses = ["other"];
+    stubClassification(() => "raw_image");
+    files.saveResult.mockResolvedValueOnce(saved);
+
+    await expect(processReport("r", reportUsage(), true)).resolves.toBe(saved !== false);
+    expect(files.saveResult).toHaveBeenCalledTimes(1);
+    expect(files.saveResult.mock.calls[0]![7]).toEqual([
+      { id: "file-0", sha256: expect.any(String), pageClasses: ["raw_image"] },
+    ]);
+    expect(files.saved).toEqual([]);
+  },
+);
 
 test("a second copy in the same upload is skipped before classification", async () => {
   await photos([1, 1]);

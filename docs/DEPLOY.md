@@ -590,7 +590,7 @@ Do these steps in this order on `mediwise-prod`:
 
 4. Make sure that the log line gives the number of done reports.
 
-A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. To get the lab of each file and study, read the report again with `pnpm db:reread-reports --keep-classes`. That costs one read for each report.
+A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. Run `pnpm db:reread-reports` to get the lab for each file and study. The command uses stored page classes by default. It costs one read per report.
 
 ### Consent records (MEDI-165)
 
@@ -738,7 +738,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). The command reads `done` reports again with Claude. The command does not read a report again if one of its `process_report` jobs is unfinished. It also does not read a report again if its latest job failed. It logs the error and counts the report as failed for this run. It classifies the pages of every file again (one Haiku call per file) and stores the new classes. Add `--keep-classes` to use the stored classes. One Claude extraction and one narrative call per report. A report that fails stays `done` with its old results. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. A re-read never removes a file or page. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -746,7 +746,17 @@ Run these from `apps/api` with the target environment loaded.
 
 ### Before a re-read
 
-A re-read counts toward the monthly cap. The command does not check the cap. A large run can pause user reads until the next month or until you increase the cap.
+The command retries reports in `processing` with saved results. It skips a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts them as failures. After a failure, the command restores `done` only if the report has no unfinished job.
+
+The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
+
+A re-read fails if Claude identifies a page as an identity document. It also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
+
+Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
+
+A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
+
+The command stops the entire run when spending reaches either cap. The warning gives the cap, the first unread report ID and the number of unread reports. When the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 

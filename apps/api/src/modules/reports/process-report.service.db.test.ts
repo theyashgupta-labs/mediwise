@@ -12,8 +12,10 @@ import {
   jobs,
   profiles,
   reportFiles,
+  reportMarkers,
   reports,
   storageDeletions,
+  studies,
   userKeys,
 } from "../../db/schema.js";
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
@@ -24,7 +26,12 @@ import * as classification from "../classification/index.js";
 import { reportUsage } from "../extraction/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
 import { failReport, processReport } from "./process-report.service.js";
-import { findReportById, listReportFiles, swapReportFile } from "./reports.repo.js";
+import {
+  findReportById,
+  findReportSections,
+  listReportFiles,
+  swapReportFile,
+} from "./reports.repo.js";
 import { getReportDetail, retryReport } from "./reports.service.js";
 
 vi.hoisted(() => {
@@ -136,7 +143,7 @@ test.each(["trim", "upload", "untrimmable PDF"])(
     });
     const attempts = untrimmable ? 1 : 3;
     for (let attempt = 1; attempt <= attempts; attempt++) {
-      await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+      await expect(processReport(reportId, reportUsage(), false, "job")).rejects.toBe(failure);
       if (attempt < attempts) expect(await storage.download(storagePath)).toEqual(pdf);
     }
     await failReport(reportId, failure);
@@ -301,9 +308,9 @@ test("a successful retry removes the original PDF and invalidates its signed URL
   const failure = new Error("Trim interrupted");
   const trim = vi.spyOn(pdfPages, "keepPdfPages").mockRejectedValueOnce(failure);
   onTestFinished(() => trim.mockRestore());
-  await expect(processReport(reportId, reportUsage())).rejects.toBe(failure);
+  await expect(processReport(reportId, reportUsage(), false, "job")).rejects.toBe(failure);
   expect(await storage.download(oldPath)).toEqual(pdf);
-  expect(await processReport(reportId, reportUsage())).toBe(true);
+  expect(await processReport(reportId, reportUsage(), false, "job")).toBe(true);
   expect((await findReportById(userId, reportId))?.status).toBe("done");
 
   const [file] = await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId));
@@ -370,3 +377,106 @@ test("The worker quietly discards results when deletion commits during the read.
   expect(snapshot?.status).toBe("processing");
   expect(await read()).toEqual(snapshot);
 });
+
+test.each(["empty study", "lab and study without markers", "missing studies", "failed narrative"])(
+  "a reread preserves the saved rows and classes after %s",
+  async (scenario) => {
+    const { reportId, userId, read } = await film();
+    const mixed = scenario === "lab and study without markers";
+    const hadStudy = scenario === "missing studies";
+    const hadNarrative = scenario === "failed narrative";
+    const [file] = await db
+      .update(reportFiles)
+      .set({
+        mime: mixed ? "application/pdf" : "image/jpeg",
+        pageClasses: mixed ? ["other", "other"] : ["other"],
+      })
+      .where(eq(reportFiles.reportId, reportId))
+      .returning();
+    if (mixed) {
+      const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+      vi.mocked(storage.download).mockResolvedValueOnce(pdf);
+    }
+    const narrative = hadNarrative ? (await cipherFor(userId)).encryptJson({ sections: [] }) : null;
+    const score = hadNarrative ? 0 : null;
+    await db
+      .update(reports)
+      .set({ status: "done", narrative, score })
+      .where(eq(reports.id, reportId));
+    const original = await db
+      .insert(reportMarkers)
+      .values({ reportId, rawName: "Sample marker", value: 7 })
+      .returning();
+    if (hadStudy) {
+      await db.insert(studies).values({
+        reportId,
+        reportFileId: file!.id,
+        pageIndex: 0,
+        kind: "xray",
+      });
+    }
+    expect(await findReportSections(reportId)).toEqual({
+      markers: 1,
+      studies: hadStudy ? 1 : 0,
+      hasNarrative: hadNarrative,
+      hasScore: score !== null,
+    });
+
+    const extraction = await import("../extraction/index.js");
+    const scans = await import("../studies/index.js");
+    const prose = await import("../narrative/index.js");
+    const classify = vi.spyOn(classification, "classifyPages");
+    if (mixed) classify.mockResolvedValue(["lab_panel", "imaging_report"]);
+    else classify.mockResolvedValue([scenario === "empty study" ? "imaging_report" : "lab_panel"]);
+    const scan = vi.spyOn(scans, "readStudies").mockResolvedValue({
+      ageYears: 37,
+      labName: undefined,
+      studies: mixed
+        ? [
+            {
+              kind: "xray",
+              pageIndex: 1,
+              bodyRegion: null,
+              findingsText: null,
+              impressionText: null,
+              familyHistory: null,
+              specimen: null,
+              adequacy: null,
+              resultText: null,
+              performedAt: null,
+              signedBy: null,
+              measurements: [],
+            },
+          ]
+        : [],
+    });
+    const extract = vi.spyOn(extraction, "extractReport").mockResolvedValue({
+      patient: { ageYears: 37 },
+      markers: mixed ? [] : [{ rawName: "Haemoglobin", value: 13.5, unit: "g/dL", pageIndex: 0 }],
+    });
+    const write = vi.spyOn(prose, "writeNarrative").mockRejectedValue(new Error("Unavailable"));
+    onTestFinished(() => {
+      classify.mockRestore();
+      scan.mockRestore();
+      extract.mockRestore();
+      write.mockRestore();
+    });
+
+    await expect(processReport(reportId, reportUsage(), true)).rejects.toMatchObject({
+      status: 422,
+      message: "We could not read this report. Try again in a few minutes.",
+    });
+    if (hadNarrative) expect(write).toHaveBeenCalledTimes(1);
+    if (mixed) expect(extract).toHaveBeenCalledTimes(1);
+    const markers = await db
+      .select()
+      .from(reportMarkers)
+      .where(eq(reportMarkers.reportId, reportId));
+    expect(markers).toEqual(original);
+    expect(await db.$count(studies, eq(studies.reportId, reportId))).toBe(hadStudy ? 1 : 0);
+    expect((await read())?.narrative).toBe(narrative);
+    expect(await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId))).toEqual([
+      file,
+    ]);
+  },
+);
