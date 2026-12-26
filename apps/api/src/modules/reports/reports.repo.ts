@@ -250,7 +250,7 @@ function openInsights(
 }
 
 export async function findDetailById(ownerUserId: string, id: string) {
-  const prefix = `${ownerUserId}/${id}/`;
+  const prefix = sql`${ownerUserId} || '/' || ${reports}.${sql.identifier("id")}::text || '/'`;
   const [row] = await db
     .select({
       report: reportColumns,

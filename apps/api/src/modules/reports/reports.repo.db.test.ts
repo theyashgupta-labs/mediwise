@@ -75,6 +75,7 @@ test("report detail flags only queued paths for this owner and report", async ()
   expect(await pending()).toBe(false);
   await queueStorageDeletion(`${userId}/${id}/original.pdf`);
   expect(await pending()).toBe(true);
+  expect((await findDetailById(userId, id.toUpperCase()))?.hasStorageDeletions).toBe(true);
 });
 
 test("siblings exclude drafts and other profiles and decrypt only the picker title", async () => {
