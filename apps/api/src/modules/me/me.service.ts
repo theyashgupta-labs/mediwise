@@ -45,16 +45,39 @@ export async function deleteMe(userId: string) {
   if (error) throw new AppError(502, "We deleted your data but not your sign-in. Try again.");
 }
 
-/** Five-minute exports use storage names for files predating original name capture. */
-async function signFiles(rows: Awaited<ReturnType<typeof repo.exportByOwner>>["files"]) {
-  const signed = await createSignedDownloadUrls(
-    rows.map((row) => ({ ...row, name: row.name ?? row.path.split("/").at(-1)! })),
-  );
-  return signed.map(({ reportId, name, url }) => ({ reportId, name, url }));
+/** Reread paths after signing because a trim can replace a file in between. */
+async function signFiles(
+  userId: string,
+  rows: Awaited<ReturnType<typeof repo.exportByOwner>>["files"],
+) {
+  const files = rows.filter((row) => row.skipReason === null).map((row) => ({ ...row }));
+  const downloads = new Map<string, { reportId: string; name: string; url: string }>();
+  let pending = files;
+  while (pending.length) {
+    const signed = await createSignedDownloadUrls(
+      pending.map((row) => ({ ...row, name: row.name ?? row.path.split("/").at(-1)! })),
+    );
+    for (const { id, reportId, name, url } of signed) downloads.set(id, { reportId, name, url });
+
+    const current = await repo.listFilePathsByOwner(userId);
+    const byId = new Map(current.map((row) => [row.id, row]));
+    pending = [];
+    for (const file of files) {
+      const row = byId.get(file.id);
+      if (!row || row.skipReason !== null) {
+        downloads.delete(file.id);
+      } else if (row.path !== file.path) {
+        downloads.delete(file.id);
+        file.path = row.path;
+        pending.push(file);
+      }
+    }
+  }
+  return files.flatMap(({ id }) => downloads.get(id) ?? []);
 }
 
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
-  const files = withFiles ? await signFiles(rows) : undefined;
+  const files = withFiles ? await signFiles(userId, rows) : undefined;
   return { exportedAt: new Date().toISOString(), ...data, ...(files && { files }) };
 }

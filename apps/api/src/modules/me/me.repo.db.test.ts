@@ -21,7 +21,13 @@ import { type Cipher, cipherFor } from "../../db/user-keys.js";
 import { reportUsage } from "../extraction/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
 import { getSpendSummary } from "../spend/index.js";
-import { deleteAllByOwner, exportByOwner, findSelfName, updateSelfName } from "./me.repo.js";
+import {
+  deleteAllByOwner,
+  exportByOwner,
+  findSelfName,
+  listFilePathsByOwner,
+  updateSelfName,
+} from "./me.repo.js";
 
 async function ownerWithQuestions(questions: string[]) {
   const userId = randomUUID();
@@ -380,17 +386,25 @@ test("the file list of the data download names each file as uploaded, not as sto
     .insert(reports)
     .values({ profileId: profile!.id, sourceKind: "pdf", status: "done" })
     .returning({ id: reports.id });
+  const id = randomUUID();
+  const path = `${userId}/${report!.id}/0.pdf`;
   await db.insert(reportFiles).values({
+    id,
     reportId: report!.id,
-    storagePath: `${userId}/${report!.id}/0.pdf`,
+    storagePath: path,
     mime: "application/pdf",
     size: 1,
     name: cipher.encrypt("asha-cbc.pdf"),
   });
 
   expect((await exportByOwner(userId, true)).files).toEqual([
-    { reportId: report!.id, path: `${userId}/${report!.id}/0.pdf`, name: "asha-cbc.pdf" },
+    { id, reportId: report!.id, path, name: "asha-cbc.pdf", skipReason: null },
   ]);
+  await db.update(reportFiles).set({ storagePath: "trimmed.pdf" }).where(eq(reportFiles.id, id));
+  expect(await listFilePathsByOwner(userId)).toEqual([
+    { id, path: "trimmed.pdf", skipReason: null },
+  ]);
+  expect(await listFilePathsByOwner(randomUUID())).toEqual([]);
 });
 
 test("account deletion counts deleted file rows including skipped files", async () => {

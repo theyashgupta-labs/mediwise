@@ -1,8 +1,11 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { deleteMe } from "./me.service.js";
+import { deleteMe, exportMe } from "./me.service.js";
 
 const edge = vi.hoisted(() => ({
   list: vi.fn(),
+  snapshot: vi.fn(),
+  current: vi.fn(),
+  sign: vi.fn(),
   order: [] as string[],
   queued: ["earlier"],
   files: Array.from({ length: 1001 }, (_, i) => String(i)),
@@ -10,6 +13,8 @@ const edge = vi.hoisted(() => ({
 }));
 
 vi.mock("./me.repo.js", () => ({
+  exportByOwner: edge.snapshot,
+  listFilePathsByOwner: edge.current,
   deleteAllByOwner: async () => {
     edge.order.push("rows");
     edge.queued.push(...edge.files);
@@ -29,7 +34,10 @@ vi.mock("../../lib/supabase.js", () => ({
   },
 }));
 
-vi.mock("../../lib/storage.js", () => ({ remove: edge.remove }));
+vi.mock("../../lib/storage.js", () => ({
+  remove: edge.remove,
+  createSignedDownloadUrls: edge.sign,
+}));
 
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
   listRemovablePaths: edge.list,
@@ -40,9 +48,80 @@ beforeEach(() => {
   edge.order.length = 0;
   edge.queued = ["earlier"];
   edge.remove.mockReset();
+  edge.snapshot.mockResolvedValue({ data: {}, files: [original] });
+  edge.current.mockReset();
+  edge.sign
+    .mockReset()
+    .mockImplementation(async (files: { path: string }[]) =>
+      files.map((file) => ({ ...file, url: `https://signed.example/${file.path}` })),
+    );
   edge.list.mockImplementation(async (after?: string) =>
     edge.queued.slice(after ? edge.queued.indexOf(after) + 1 : 0).slice(0, 1000),
   );
+});
+
+const original = {
+  id: "f1",
+  reportId: "r1",
+  name: "report.pdf",
+  path: "old.pdf",
+  skipReason: null,
+};
+const trimmed = { ...original, path: "trimmed.pdf" };
+const download = { reportId: "r1", name: "report.pdf", url: "https://signed.example/trimmed.pdf" };
+
+test("the export includes the trimmed PDF when storage can no longer sign the original", async () => {
+  edge.sign.mockResolvedValueOnce([]);
+  edge.current.mockResolvedValue([trimmed]);
+  expect((await exportMe("owner", true)).files).toEqual([download]);
+});
+
+test("the export replaces a signed original when the trim finishes during signing", async () => {
+  edge.current.mockResolvedValue([trimmed]);
+  expect((await exportMe("owner", true)).files).toEqual([download]);
+});
+
+test("the export never signs a file marked as duplicate in the first snapshot", async () => {
+  const duplicate = { ...original, skipReason: "duplicate" };
+  edge.snapshot.mockResolvedValue({ data: {}, files: [duplicate] });
+  edge.current.mockResolvedValue([duplicate]);
+  expect((await exportMe("owner", true)).files).toEqual([]);
+  expect(edge.sign).not.toHaveBeenCalled();
+});
+
+test("the export discards the link for a file marked as duplicate during signing", async () => {
+  edge.current.mockResolvedValue([{ ...original, skipReason: "duplicate" }]);
+  expect((await exportMe("owner", true)).files).toEqual([]);
+});
+
+test("the export omits a file marked as identity during signing", async () => {
+  edge.current.mockResolvedValue([{ ...original, skipReason: "identity" }]);
+  expect((await exportMe("owner", true)).files).toEqual([]);
+});
+
+test("the export signs unchanged paths once and omits a missing object", async () => {
+  const missing = { ...original, id: "f2", path: "missing.pdf" };
+  edge.snapshot.mockResolvedValue({ data: {}, files: [trimmed, missing] });
+  edge.current.mockResolvedValue([trimmed, missing]);
+  edge.sign.mockResolvedValueOnce([{ ...trimmed, ...download }]);
+  expect((await exportMe("owner", true)).files).toEqual([download]);
+  expect(edge.sign).toHaveBeenCalledTimes(1);
+});
+
+test("the export excludes a later upload to the same report when retrying a trim", async () => {
+  edge.current.mockResolvedValue([{ ...original, id: "f2", path: "later.pdf" }, trimmed]);
+  expect((await exportMe("owner", true)).files).toEqual([download]);
+});
+
+test("the export rechecks every file when another trim finishes during a retry", async () => {
+  const second = { ...original, id: "f2", path: "second.pdf" };
+  edge.snapshot.mockResolvedValue({ data: {}, files: [original, second] });
+  edge.current
+    .mockResolvedValueOnce([trimmed, second])
+    .mockResolvedValue([{ ...trimmed, path: "final.pdf" }]);
+  expect((await exportMe("owner", true)).files).toEqual([
+    { ...download, url: "https://signed.example/final.pdf" },
+  ]);
 });
 
 test("account deletion still deletes the auth user when the queue cannot be read", async () => {
