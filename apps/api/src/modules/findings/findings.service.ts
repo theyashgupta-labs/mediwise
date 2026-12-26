@@ -73,7 +73,9 @@ export function statesSettledAsCurrent(
     settled.some(
       ({ alertKeys: keys, subject, markerKey }) =>
         keys.some((key) => stated.has(key)) ||
-        (markerKey !== undefined && namedIn(lower, subject.toLowerCase())),
+        (markerKey !== undefined &&
+          (namedIn(lower, subject.toLowerCase()) ||
+            catalogNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)))),
     )
   );
 }

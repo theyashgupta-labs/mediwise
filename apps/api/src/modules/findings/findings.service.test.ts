@@ -243,6 +243,20 @@ describe("validateFindingBody", () => {
     expect(problems.map(({ rule }) => rule)).toEqual(["settled_as_current"]);
   });
 
+  test.each([
+    ["tc_hdl_ratio", "Total cholesterol to HDL ratio", "TC/HDL"],
+    ["ldl_hdl_ratio", "LDL to HDL ratio", "LDL/HDL"],
+  ])("a settled %s is checked by short name", (markerKey, subject, shortName) => {
+    const keys = new Set([markerKey, "tsh"]);
+    const rules = (body: string, key = markerKey) =>
+      validateFindingBody({ body, citedKeys: [key] }, keys, [
+        { markerKey, subject, alertKeys: [] },
+      ]).map(({ rule }) => rule);
+    expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
+    expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
   test("the example bodies in the prompt pass every rule", () => {
     const keys = new Set([...allowed, "study_1"]);
     for (const example of findingExamples) expect(validateFindingBody(example, keys)).toEqual([]);

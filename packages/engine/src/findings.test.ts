@@ -279,6 +279,38 @@ describe("reopened findings", () => {
     studies: [{ ...ultrasound, impression: "A complex mass in the left adnexa." }],
   };
 
+  test.each<[string, boolean]>([
+    ["8 Feb 2025", true],
+    ["January 2025", true],
+    ["10 February 2025", false],
+    ["3 Feb 2025", false],
+    ["5 Dec 2024", false],
+    ["December 2024", false],
+    ["Nov 2024", false],
+    ["6 Nov 2024", true],
+    ["12 Feb 2025", true],
+  ])("a scan alert naming %s has stale status %s", (date, stale) => {
+    const scan = {
+      ...ultrasound,
+      performedAt: "2025-02-03",
+      result: "Comparison with 5 December 2024. Review on 12 Feb 2025.",
+      impression: "A complex mass in the left adnexa. Unchanged since November 2024.",
+    };
+    const body = `The scan of ${date} also reports a mass. ${note}`;
+    const finding = { kind: "study_alert" as const, citedStudyIds: [scan.id], body };
+    const result = reopenedAlert(finding, { ...current, studies: [scan] });
+    const text = `Your ultrasound report prints this line. ${note}`;
+    expect(result?.body).toBe(stale ? text : undefined);
+  });
+
+  test("a scan alert keeps the date of a confirmed repeat before the report date", () => {
+    const body = `The scan of 8 Feb 2025 also reports a mass. ${note}`;
+    const finding = { kind: "study_alert" as const, citedStudyIds: [ultrasound.id], body };
+    expect(
+      reopenedAlert(finding, visitWithAlert, { ...confirmed, date: "2025-02-08" }),
+    ).toBeUndefined();
+  });
+
   test("a reopened change keeps the caution about different labs", () => {
     const caution =
       "Different labs measured these values, so the method may differ. Compare them with care.";

@@ -273,17 +273,35 @@ function alertFindings(current: Visit) {
   });
 }
 
-function namesStaleDate(body: string, date: string, confirmed?: string) {
+function namedDates(body: string) {
+  const printed: string[] = [];
   const dates = /\b(?:(\d{1,2})\s+)?([a-z]{3,9})\s+(\d{4})\b/gi;
   for (const [, day, name, year] of body.matchAll(dates)) {
     const names = name?.length === 3 ? months : monthNames;
     const month = names.findIndex((item) => item.toLowerCase() === name?.toLowerCase()) + 1;
     if (!month) continue;
     const period = `${year}-${String(month).padStart(2, "0")}`;
-    const printed = day ? `${period}-${day.padStart(2, "0")}` : period;
-    if (printed > date && printed !== confirmed?.slice(0, printed.length)) return true;
+    printed.push(day ? `${period}-${day.padStart(2, "0")}` : period);
   }
-  return false;
+  return printed;
+}
+
+function namesStaleDate(
+  body: string,
+  date: string,
+  confirmed?: string,
+  study?: Visit["studies"][number],
+) {
+  const dates = namedDates(body).filter((printed) => !confirmed?.startsWith(printed));
+  if (dates.some((printed) => printed > date)) return true;
+  if (!study || !dates.length) return false;
+  const sources = [
+    date,
+    study.performedAt,
+    ...namedDates(study.result ?? ""),
+    ...namedDates(study.impression ?? ""),
+  ];
+  return dates.some((printed) => !sources.some((source) => source?.startsWith(printed)));
 }
 
 /** A stored body can still refer to a later report that no longer settles the finding. */
@@ -293,9 +311,13 @@ export function reopenedAlert(
   settlement?: Pick<Settlement, "state" | "date">,
 ) {
   const { kind, body } = finding;
+  const study =
+    kind === "study_alert"
+      ? current.studies.find(({ id }) => id === finding.citedStudyIds[0])
+      : undefined;
   const stale =
     /\bsettl/i.test(body) ||
-    namesStaleDate(body, current.date, settlement?.date) ||
+    namesStaleDate(body, current.date, settlement?.date, study) ||
     (!settlement &&
       (kind === "risk" || kind === "change" || kind === "study_alert") &&
       /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));

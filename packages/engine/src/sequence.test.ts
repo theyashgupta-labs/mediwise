@@ -6,7 +6,14 @@ import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
 import { alertKeys, alertLine, sentencesOf } from "./patterns/study-alerts.js";
-import { repeatGap, repeatsMarker, sameStudy, settleFinding, typicalGapDays } from "./sequence.js";
+import {
+  openQuestions,
+  repeatGap,
+  repeatsMarker,
+  sameStudy,
+  settleFinding,
+  typicalGapDays,
+} from "./sequence.js";
 import type { LaterVisit, Visit, VisitStudy } from "./types.js";
 
 const earlier = fixture.earlier as Visit;
@@ -21,6 +28,38 @@ const emptyVisit = laterWith({
   studies: [emptyStudy],
 });
 const alert = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [earlierStudy!.id] };
+
+describe("openQuestions", () => {
+  test.each([
+    ["HDL cholesterol", "Non-HDL cholesterol"],
+    ["LDL cholesterol", "VLDL cholesterol"],
+  ])("settling %s keeps the question about %s", (subject, other) => {
+    const keep = `What does my ${other} result mean?`;
+    expect(openQuestions([keep, `What does my ${subject} result mean?`], [{ subject }])).toEqual([
+      keep,
+    ]);
+  });
+
+  test("a recovered question cannot displace an open question at the display limit", () => {
+    const recovered = "What does my Non-HDL cholesterol result mean?";
+    const open = ["A?", "B?", "C?", "D?", "E?", "F?"];
+    const questions = openQuestions([recovered, ...open], [{ subject: "HDL cholesterol" }]);
+    expect(questions).toEqual([...open, recovered]);
+  });
+
+  test("a pattern question closes only when it names a settled marker separately", () => {
+    const keep = "How do Non-HDL cholesterol and VLDL cholesterol relate?";
+    const close = "How do Non-HDL cholesterol and HDL cholesterol relate?";
+    expect(openQuestions([keep, close], [{ subject: "HDL cholesterol" }])).toEqual([keep]);
+  });
+
+  test("a scan question must quote the literal alert line", () => {
+    const subject = "Mass (left) 2.5 cm.";
+    const keep = 'My report says "Mass left 215 cm." What does this mean?';
+    const close = `My report says "${subject}" What does this mean?`;
+    expect(openQuestions([keep, close], [{ subject }])).toEqual([keep]);
+  });
+});
 
 function laterWith(changes: Partial<LaterVisit>, impression?: string): LaterVisit {
   const studies = impression ? [{ ...laterStudy!, impression }] : later.studies;

@@ -397,8 +397,18 @@ export function settleFinding(
  * Lists the questions for the doctor that do not name a settled finding.
  *
  * @remarks
- * Each engine question quotes the alert line or names the marker, so the subject alone finds it.
+ * Put partial matches last so they cannot displace other questions at the display limit.
  */
 export function openQuestions(questions: string[], settled: Pick<Settlement, "subject">[]) {
-  return questions.filter((question) => !settled.some(({ subject }) => question.includes(subject)));
+  const subjects = settled.map(({ subject }) => {
+    const escaped = subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{Nd}-])${escaped}(?![\\p{L}\\p{Nd}])`, "u");
+  });
+  const open: string[] = [];
+  const partial: string[] = [];
+  for (const question of questions) {
+    if (!settled.some(({ subject }) => question.includes(subject))) open.push(question);
+    else if (!subjects.some((pattern) => pattern.test(question))) partial.push(question);
+  }
+  return [...open, ...partial];
 }
