@@ -45,11 +45,17 @@ const catalogNames = [...markers, ...derived, ...studyMarkers].flatMap((entry) =
 );
 
 const derivedNames = catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key));
+const ratioAliases = derived
+  .filter(({ formula }) => formula.kind === "ratio")
+  .flatMap(({ key, aliases }) =>
+    aliases.filter((name) => name !== "a g").map((name) => ({ key, name: name.toLowerCase() })),
+  );
 const longestFirst = catalogNames.toSorted((a, b) => b.name.length - a.name.length);
 
-function namedIn(text: string, name: string) {
+function namedIn(text: string, name: string, aliasKey?: string) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
+  const prefix = aliasKey === "tc_hdl_ratio" ? "(?<!\\b(?:ldl|vldl|non-hdl)\\s+)" : "";
+  return new RegExp(`${prefix}(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
 }
 
 /** Remove allowed names first so fasting glucose cannot trigger a bare glucose match. */
@@ -73,6 +79,7 @@ export function statesSettledAsCurrent(
 ) {
   const stated = alertKeys([sentence]);
   const lower = sentence.toLowerCase();
+  const spaced = lower.replaceAll(/[/:]/g, " ");
   return (
     !/\bsettle/i.test(sentence) &&
     settled.some(
@@ -80,7 +87,13 @@ export function statesSettledAsCurrent(
         keys.some((key) => stated.has(key)) ||
         (markerKey !== undefined &&
           (namedIn(lower, subject.toLowerCase()) ||
-            derivedNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)))),
+            derivedNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)) ||
+            ratioAliases.some(
+              ({ key, name }) =>
+                key === markerKey &&
+                (namedIn(lower, name, key) ||
+                  (name.includes("ratio") && namedIn(spaced, name, key))),
+            ))),
     )
   );
 }
