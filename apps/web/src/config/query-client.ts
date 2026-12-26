@@ -21,6 +21,18 @@ export const queryClient = new QueryClient({
   }),
 });
 
+queryClient.getQueryCache().subscribe((event) => {
+  if (event.type !== "updated" || event.action.type !== "invalidate") return;
+  const { query } = event;
+  if (
+    query.getObserversCount() === 0 &&
+    query.state.fetchStatus === "fetching" &&
+    query.state.data === undefined
+  ) {
+    void query.cancel({ revert: true });
+  }
+});
+
 export function ensureLoaderQuery<TData, TKey extends QueryKey>(
   options: EnsureQueryDataOptions<TData, Error, TData, TKey>,
 ) {
