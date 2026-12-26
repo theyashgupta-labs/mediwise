@@ -451,6 +451,20 @@ test("simultaneous first asks share a call and the last question can be replayed
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
+test("an occupied question id reveals only the id across accounts", async () => {
+  const id = randomUUID();
+  expect(await repo.findQuestionId(id)).toBeUndefined();
+  await repo.insertQuestion({
+    id,
+    userId,
+    profileId,
+    question: "Which report?",
+    answer: { sentences: [] },
+  });
+  expect(await repo.findQuestion(otherUserId, id)).toBeUndefined();
+  expect(await repo.findQuestionId(id)).toEqual({ id });
+});
+
 test("a save on another instance wins the charge and the losing Claude call counts as spend", async () => {
   const { owner, profile } = await newAsker(1);
   const body = { questionId: randomUUID(), question: "What was my HbA1c?" };
@@ -473,6 +487,7 @@ test("a save on another instance wins the charge and the losing Claude call coun
   expect(await getQuestionsLeft(owner)).toBe(19);
   const usage = await db.select().from(schema.jobs).where(eq(schema.jobs.userId, owner));
   expect(usage).toMatchObject([{ kind: "lost_usage", inputTokens: 1, outputTokens: 1 }]);
+  expect(await repo.countQuestionsToday(owner)).toBe(1);
 });
 
 test("an id used for different text, a different profile or account, or a cleared row gets replaced", async () => {

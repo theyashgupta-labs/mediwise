@@ -1,11 +1,11 @@
 import repeat from "@mediwise/engine/fixtures/repeat-study.json" with { type: "json" };
 import type { AssistantCite } from "@mediwise/shared";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
 import { log } from "../../middleware/logger.js";
 import { dailyCapCopy, questionsPerDay, unavailableCopy } from "./assistant.copy.js";
-import type { StoredSnapshot } from "./assistant.repo.js";
+import type { insertQuestion, StoredSnapshot } from "./assistant.repo.js";
 
 const ids = vi.hoisted(() => ({
   report: "e1000000-0000-4000-8000-000000000001",
@@ -58,9 +58,12 @@ const store = vi.hoisted(() => {
     reviews: [] as { questionId: string; verdict: string }[],
     findVisits: vi.fn(),
     isOverBudget: vi.fn(),
+    recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
     repo: {
       countQuestionsToday: vi.fn(),
+      findQuestion: vi.fn(),
+      findQuestionId: vi.fn(),
       findSnapshot: vi.fn<() => Promise<StoredSnapshot>>(),
       listQuestions: vi.fn(),
       insertQuestion: vi.fn(),
@@ -85,9 +88,13 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 vi.mock("../spend/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../spend/index.js")>()),
   isOverBudget: store.isOverBudget,
+  recordUsage: store.recordUsage,
   stepCostCents: () => 0,
 }));
-vi.mock("../credits/index.js", () => ({ assertQuestionLeft: store.assertQuestionLeft }));
+vi.mock("../credits/index.js", () => ({
+  assertQuestionLeft: store.assertQuestionLeft,
+  questionsLeftOf: () => 1,
+}));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
   findProfileById: async () => ({ id: "profile" }),
@@ -414,4 +421,124 @@ test("a gated question skips caps, quota, snapshot and history", async () => {
   expect(store.assertQuestionLeft).not.toHaveBeenCalled();
   expect(store.repo.findSnapshot).not.toHaveBeenCalled();
   expect(store.repo.listQuestions).not.toHaveBeenCalled();
+});
+
+function paidQuestions(userId: string, earlier = 0) {
+  type Row = Parameters<typeof insertQuestion>[0];
+  const rows = new Map<string, Omit<Row, "userId">>();
+  const charges: boolean[] = [];
+  const { repo } = store;
+  repo.findSnapshot.mockResolvedValue(storedSnapshot());
+  repo.findQuestion.mockImplementation(async (owner: string, id: string) =>
+    owner === userId ? rows.get(id) : undefined,
+  );
+  repo.findQuestionId.mockImplementation(async (id: string) =>
+    id === "A" || rows.has(id) ? { id } : undefined,
+  );
+  repo.insertQuestion.mockImplementation(async (row: Row, charge?: () => boolean) => {
+    if (row.id === "A" || rows.has(row.id)) return { conflict: rows.get(row.id) };
+    charges.push(charge?.() ?? false);
+    const { id, question, answer, refusalKind, focusReportId } = row;
+    const item = { id, question, answer, refusalKind, focusReportId, flaggedAt: null };
+    rows.set(id, { ...item, profileId: row.profileId });
+    return item;
+  });
+  repo.insertClearedQuestion.mockImplementation(async (row: Row) => {
+    if (!rows.has(row.id)) charges.push(false);
+  });
+  repo.countQuestionsToday.mockImplementation(async () => earlier + charges.length);
+  store.create.mockResolvedValue({
+    usage: { input_tokens: 1, output_tokens: 1 },
+    content: [
+      {
+        type: "tool_use",
+        name: "answer_question",
+        input: {
+          kind: "answer",
+          sentences: [{ text: "Your report is from 4 Aug 2026.", cites: ["R1"] }],
+        },
+      },
+    ],
+  });
+  const ask = (questionId: string, question = "When was my report?") =>
+    askQuestion(userId, "profile", { questionId, question });
+  return { ask, rows, charges, count: () => repo.countQuestionsToday(userId) };
+}
+
+test("a retry with another account's id replays the owner's replacement", async () => {
+  const { ask, rows, charges, count } = paidQuestions("foreign");
+  const item = await ask("6b7c53aa-58e4-874f-8d1e-b3853f29d12a");
+  expect(await ask("A")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect([...rows.keys()]).toEqual([item.id]);
+  expect(charges).toEqual([true]);
+  expect(await count()).toBe(1);
+});
+
+test("a lost reply after a reload replays the kept answer under the new id", async () => {
+  const { ask, rows, charges, count } = paidQuestions("reload");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  const item = await ask("reload");
+  expect(await ask("reload")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect([...rows.keys()]).toEqual(["original"]);
+  expect(charges).toEqual([true]);
+  expect(await count()).toBe(1);
+});
+
+test("the original id and both ids sharing a kept save replay the same answer", async () => {
+  const { ask, rows, charges, count } = paidQuestions("tabs");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  const [item, other] = await Promise.all([ask("B"), ask("C")]);
+  expect(other).toEqual(item);
+  expect(await ask("original")).toEqual(item);
+  expect(await ask("B")).toEqual(item);
+  expect(await ask("C")).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect([...rows.keys()]).toEqual(["original"]);
+  expect(charges).toEqual([true]);
+  expect(await count()).toBe(1);
+});
+
+test("a kept answer saves at the paid call limit and replays after an hour", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { ask, rows, charges, count } = paidQuestions("kept", 28);
+  const retry = () => ask("Q", "What date is on my report?");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(retry()).rejects.toMatchObject({ status: 500 });
+  const replacement = "3dbcffca-3ee2-8265-863d-3c225f246f96";
+  await Promise.all([ask("A"), ask(replacement)]);
+
+  const item = await retry();
+  expect(item.id).toBe("Q");
+  expect(store.create).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(3_600_001);
+  expect(await retry()).toEqual(item);
+  expect(store.create).toHaveBeenCalledTimes(3);
+  expect([...rows.keys()]).toEqual([replacement, "Q"]);
+  expect(charges).toEqual([true, true]);
+  expect(await count()).toBe(30);
+});
+
+test("two paid calls store one answer and block new paid calls at the daily limit", async () => {
+  const { ask, rows, charges, count } = paidQuestions("race", 28);
+  const replacement = "20b11b1a-8fb4-8b65-81ec-3759b4dcc2a6";
+  const [item, other] = await Promise.all([ask("A"), ask(replacement)]);
+  expect(other).toEqual(item);
+  for (let i = 0; i < 6; i++) {
+    await expect(ask("new", "What date is on my report?")).rejects.toMatchObject({
+      status: 429,
+      message: dailyCapCopy,
+    });
+  }
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect([...rows.keys()]).toEqual([replacement]);
+  expect(await count()).toBe(29);
+  expect(charges).toEqual([true]);
+  expect(store.recordUsage).toHaveBeenCalledTimes(1);
 });

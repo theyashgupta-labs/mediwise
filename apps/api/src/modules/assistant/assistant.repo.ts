@@ -243,6 +243,14 @@ export async function isProfileReport(profileId: string, reportId: string) {
   return row !== undefined;
 }
 
+export async function findQuestionId(id: string) {
+  const [row] = await db
+    .select({ id: assistantQuestions.id })
+    .from(assistantQuestions)
+    .where(eq(assistantQuestions.id, id));
+  return row;
+}
+
 export async function findQuestion(
   userId: string,
   id: string,

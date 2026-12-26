@@ -4,6 +4,7 @@ import { hedgeStoredFinding, patterns } from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
 import type { AssistantReviewVerdict } from "../../db/schema.js";
 import { AppError } from "../../common/errors.js";
+import { dayMs } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
@@ -48,6 +49,7 @@ const historyPairs = 3;
 const historyRows = 10;
 const minuteMs = 60 * 1000;
 const askedAt = new Map<string, number[]>();
+const lostCalls = new Map<string, number[]>();
 
 type StoredQuestion = Awaited<ReturnType<typeof repo.listQuestions>>[number];
 
@@ -259,7 +261,10 @@ async function store(
     if (!existing) {
       return store({ ...row, id: nextQuestionId(row.userId, row.id) }, canCharge, kept);
     }
-    if (row.usage) await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    if (row.usage) {
+      recordLostCall(row.userId);
+      await recordUsage(row.userId, { ...reportUsage(), narrative: row.usage });
+    }
     return existing;
   } catch (error) {
     const deleted = error instanceof AppError && error.status === 401;
@@ -300,6 +305,20 @@ function recentAsks(userId: string) {
   return (askedAt.get(userId) ?? []).filter((at) => at > Date.now() - minuteMs);
 }
 
+function recentLostCalls(userId: string) {
+  const calls = lostCalls.get(userId);
+  if (!calls) return [];
+  const recent = calls.filter((at) => at > Date.now() - dayMs);
+  if (!recent.length) lostCalls.delete(userId);
+  else if (recent.length !== calls.length) lostCalls.set(userId, recent);
+  return recent;
+}
+
+function recordLostCall(userId: string) {
+  lostCalls.set(userId, [...recentLostCalls(userId), Date.now()]);
+  setTimeout(recentLostCalls, dayMs, userId).unref();
+}
+
 function recordAsk(userId: string) {
   const at = Date.now();
   askedAt.set(userId, [...recentAsks(userId), at]);
@@ -327,9 +346,16 @@ async function assertCanAsk(userId: string) {
       isOverBudget(),
       assertQuestionLeft(userId),
     ]);
-    if (unwrap(daily) >= questionsPerDay) throw new AppError(429, dailyCapCopy);
+    const stored = unwrap(daily);
+    if (stored >= questionsPerDay) throw new AppError(429, dailyCapCopy);
     if (unwrap(budget) || atClaudeFailureLimit(userId)) throw new AppError(503, unavailableCopy);
     unwrap(quota);
+    return () => {
+      if (stored + recentLostCalls(userId).length >= questionsPerDay) {
+        releaseAsk(userId, at);
+        throw new AppError(429, dailyCapCopy);
+      }
+    };
   } catch (error) {
     releaseAsk(userId, at);
     throw error;
@@ -343,6 +369,8 @@ function chargeRule(answer: AssistantAnswer, refusalKind: AssistantRefusalKind |
   return (counts: QuestionCounts) => questionsLeftOf(counts) >= 1;
 }
 
+const maxReplayIds = 1024;
+const replayIds = new Map<string, string>();
 const inFlight = new Map<string, ReturnType<typeof answerQuestion>>();
 
 export function askQuestion(userId: string, profileId: string, body: AskQuestionInput) {
@@ -371,11 +399,19 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   ]);
   if (!unwrap(consent)) throw new AppError(403, reviewConsentCopy);
   const { questionId } = body;
+  const key = JSON.stringify([userId, questionId]);
+  const match = async (id: string) =>
+    matchingQuestion(await repo.findQuestion(userId, id), profileId, body.question);
   const lookup = async (start: string) => {
+    const remembered = replayIds.get(key);
+    if (remembered) {
+      const replay = await match(remembered);
+      if (replay) return { id: remembered, replay };
+    }
     for (let id = start; ; id = nextQuestionId(userId, id)) {
-      const existing = await repo.findQuestion(userId, id);
-      const replay = matchingQuestion(existing, profileId, body.question);
-      if (!existing || replay) return { id, replay };
+      if (!(await repo.findQuestionId(id))) return { id, replay: undefined };
+      const replay = await match(id);
+      if (replay) return { id, replay };
     }
   };
   let asked = questionId ? await lookup(questionId) : undefined;
@@ -403,7 +439,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     logQuestion(row.id, `gate:${gated}`, [], null, started);
     return withChip(userId, row);
   }
-  await assertCanAsk(userId);
+  const assertCanCall = await assertCanAsk(userId);
 
   const [profile, questions] = await Promise.allSettled([
     repo.findSnapshot(profileId),
@@ -468,6 +504,7 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
   }
   const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
+  if (!written) assertCanCall();
   let failure: string | undefined;
   try {
     written ??= await writeAnswer(context, ask, usage);
@@ -504,6 +541,11 @@ async function answerQuestion(userId: string, profileId: string, body: AskQuesti
     });
   const row = await (kept ? (kept.saving ??= save()) : save());
   pending.drop();
+  if (kept && questionId && row.id !== questionId) {
+    replayIds.delete(key);
+    replayIds.set(key, row.id);
+    if (replayIds.size > maxReplayIds) replayIds.delete(replayIds.keys().next().value!);
+  }
   const outcome = failure
     ? `error:${failure}`
     : !input
