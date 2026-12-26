@@ -203,9 +203,12 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
   const id = ids[11]!;
   await prepareTranslation(id);
   const cipher = await cipherFor(userId);
-  const answer = Promise.withResolvers<void>();
+  let releaseAnswer!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    releaseAnswer = resolve;
+  });
   create.mockImplementationOnce(async () => {
-    await answer.promise;
+    await answer;
     return hindiAnswer("मुझे दोबारा जाँच कब करानी चाहिए?");
   });
   const result = Promise.allSettled([translateReport(userId, id)]);
@@ -217,7 +220,7 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
         .set({ doctorQuestions: cipher.encryptJson(["What do my results mean?"]) })
         .where(eq(reports.id, id))
         .returning({ pid: sql<number>`pg_backend_pid()` });
-      answer.resolve();
+      releaseAnswer();
       await vi.waitFor(
         async () => {
           const waiting = await db.select({ pid: sql<number>`pid` }).from(sql`pg_stat_activity`)
@@ -229,7 +232,7 @@ test("Hindi waits for a report change to commit before it checks the text", asyn
       );
     });
   } finally {
-    answer.resolve();
+    releaseAnswer();
     await result;
   }
   expect(await result).toMatchObject([

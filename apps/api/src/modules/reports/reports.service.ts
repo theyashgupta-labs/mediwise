@@ -676,31 +676,34 @@ async function deleteStaleDrafts(userId: string) {
 }
 
 export async function translateReport(userId: string, id: string) {
+  const unfinished = "MediWise can write the Hindi text only after it reads the report";
   const report = await getReport(userId, id);
-  if (report.status !== "done") {
-    throw new AppError(409, "MediWise can write the Hindi text only after it reads the report");
-  }
-  const stored = (await repo.findReportInsights(id))?.translations?.hi;
+  if (report.status !== "done") throw new AppError(409, unfinished);
+  const insights = await repo.findReportInsights(id);
+  if (!insights) throw new AppError(404, "We could not find this report");
+  const stored = insights.translations?.hi;
   if (stored) return { status: stored.status };
   return runPaidCall(userId, async () => {
+    const current = await getReport(userId, id);
+    if (current.status !== "done") throw new AppError(409, unfinished);
     const stamp = await repo.translationStamp(id);
-    const insights = await repo.findReportInsights(id);
-    if (!insights) throw new AppError(404, "We could not find this report");
-    if (insights.translations?.hi) return { status: insights.translations.hi.status };
-    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
-      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
-    }
-    const [storedFindings, rows] = await Promise.all([
+    const [fresh, storedFindings, rows] = await Promise.all([
+      repo.findReportInsights(id),
       listFindings(id),
       repo.listReportMarkers(id),
     ]);
+    if (!fresh) throw new AppError(404, "We could not find this report");
+    if (fresh.translations?.hi) return { status: fresh.translations.hi.status };
+    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
+      throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
+    }
     const english = [
       ...new Set([
-        ...(insights.narrative?.sections ?? [])
+        ...(fresh.narrative?.sections ?? [])
           .flatMap((section) => section.sentences.map((sentence) => sentence.text))
           .filter((text) => !text.startsWith(alertHeadlineStart)),
         ...storedFindings.flatMap((finding) => [finding.title, finding.body]),
-        ...(insights.doctorQuestions ?? []).map(hedgeStoredQuestion),
+        ...(fresh.doctorQuestions ?? []).map(hedgeStoredQuestion),
       ]),
     ];
     const printedNames = [
@@ -719,9 +722,9 @@ export async function translateReport(userId: string, id: string) {
         : { status: "failed" as const, text: {} };
       const saved = await repo.saveTranslation(
         id,
-        { ...insights.translations, hi: translation },
+        { ...fresh.translations, hi: translation },
         usage,
-        (current) => current !== stamp,
+        (latest) => latest !== stamp,
       );
       if (!saved) throw new AppError(409, "The report changed. Try again.");
       return { status: translation.status };
