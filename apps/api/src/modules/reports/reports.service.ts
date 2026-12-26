@@ -323,8 +323,8 @@ function describeFiles(
       const film = classes.length > 0 && classes.every((pageClass) => pageClass === "raw_image");
       return name && film && !skipReason && !attached.has(id) ? [name] : [];
     }),
-    duplicates: files.flatMap(({ name, skipReason }) =>
-      name && skipReason === "duplicate" ? [name] : [],
+    duplicates: files.flatMap(({ name, skipReason, hasStoredCopy }) =>
+      name && skipReason === "duplicate" && hasStoredCopy ? [name] : [],
     ),
     identityRemoved: files.some(
       ({ pageClasses, skipReason }) =>

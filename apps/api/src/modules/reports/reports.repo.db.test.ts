@@ -1,3 +1,4 @@
+import { reportStatuses } from "@mediwise/shared";
 import { eq, inArray } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
@@ -15,11 +16,13 @@ import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
 import {
+  deleteReport,
   findDetailById,
   findReportById,
   findReportInsights,
   findTitleFacts,
   insertDraftReport,
+  listProfileFileHashes,
   listReportFiles,
   listReportsByProfile,
   listReportSiblings,
@@ -168,6 +171,89 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
   );
   const [saved] = await db.select().from(reportFiles).where(eq(reportFiles.id, file!.id));
   expect(saved).toMatchObject({ ...update, skipReason: "identity" });
+});
+
+test("deleting the last stored copy leaves a duplicate row that permits another upload", async () => {
+  const { userId, profileId, id } = await draft();
+  const second = randomUUID();
+  const third = randomUUID();
+  const sha256 = "a".repeat(64);
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, id));
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.insert(reports).values([
+    { id: second, profileId, sourceKind: "pdf", status: "done" },
+    { id: third, profileId, sourceKind: "pdf", status: "processing" },
+  ]);
+  const file = { reportId: second, mime: "application/pdf", size: 1 };
+  await db.insert(reportFiles).values([
+    { ...file, storagePath: `${userId}/${second}/0.pdf`, sha256, skipReason: "duplicate" },
+    {
+      ...file,
+      storagePath: `${userId}/${second}/1.pdf`,
+      pageIndex: 1,
+      sha256: "b".repeat(64),
+      skipReason: "identity",
+    },
+  ]);
+
+  expect(await listProfileFileHashes(profileId, third)).toEqual([sha256]);
+  expect((await listReportFiles(second))[0]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: true,
+  });
+
+  expect(await deleteReport(userId, id, () => false)).toEqual({ deletedCount: 1 });
+  expect(await listProfileFileHashes(profileId, third)).toEqual([]);
+  expect((await listReportFiles(second))[0]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: false,
+  });
+});
+
+test.each(reportStatuses.filter((status) => status !== "done"))(
+  "a %s report cannot supply a stored copy for another report",
+  async (status) => {
+    const { userId, profileId, id } = await draft();
+    const second = randomUUID();
+    const sha256 = "d".repeat(64);
+    await db.update(reports).set({ status }).where(eq(reports.id, id));
+    await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+    await db.insert(reports).values({ id: second, profileId, sourceKind: "pdf", status: "done" });
+    await db.insert(reportFiles).values({
+      reportId: second,
+      storagePath: `${userId}/${second}/0.pdf`,
+      mime: "application/pdf",
+      size: 1,
+      sha256,
+      skipReason: "duplicate",
+    });
+
+    expect(await listProfileFileHashes(profileId, second)).toEqual([]);
+    expect((await listReportFiles(second))[0]).toMatchObject({
+      skipReason: "duplicate",
+      hasStoredCopy: false,
+    });
+  },
+);
+
+test("a duplicate has a stored copy in its own upload even while it is a draft", async () => {
+  const { userId, id } = await draft();
+  const sha256 = "c".repeat(64);
+  await db.update(reportFiles).set({ sha256 }).where(eq(reportFiles.reportId, id));
+  await db.insert(reportFiles).values({
+    reportId: id,
+    storagePath: `${userId}/${id}/1.pdf`,
+    mime: "application/pdf",
+    size: 1,
+    pageIndex: 1,
+    sha256,
+    skipReason: "duplicate",
+  });
+
+  expect((await listReportFiles(id))[1]).toMatchObject({
+    skipReason: "duplicate",
+    hasStoredCopy: true,
+  });
 });
 
 test("a draft stores its file names as v1: strings and lists them as uploaded", async () => {

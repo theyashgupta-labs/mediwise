@@ -11,7 +11,7 @@ import {
   lt,
   ne,
   not,
-  notInArray,
+  or,
   type SQL,
   sql,
 } from "drizzle-orm";
@@ -134,9 +134,34 @@ export async function saveRuleTitle(id: string, title: string) {
     .where(and(eq(reports.id, id), eq(reports.titleEdited, false)));
 }
 
+const storedFile = alias(reportFiles, "stored_file");
+const storedReport = alias(reports, "stored_report");
+
+function storedFileHashes(profileId: string | typeof reports.profileId, match: SQL, twin?: SQL) {
+  return db
+    .select({ sha256: storedFile.sha256 })
+    .from(storedFile)
+    .innerJoin(storedReport, eq(storedReport.id, storedFile.reportId))
+    .where(
+      and(
+        eq(storedReport.profileId, profileId),
+        isNull(storedFile.skipReason),
+        isNotNull(storedFile.sha256),
+        or(twin, eq(storedReport.status, "done")),
+        match,
+      ),
+    );
+}
+
 export async function listReportFiles(reportId: string, verifiedOwnerId?: string) {
+  const copies = storedFileHashes(
+    reports.profileId,
+    eq(storedFile.sha256, reportFiles.sha256),
+    eq(storedReport.id, reports.id),
+  );
   const query = db
     .select({
+      hasStoredCopy: sql<boolean>`exists (${copies})`,
       id: reportFiles.id,
       storagePath: reportFiles.storagePath,
       mime: reportFiles.mime,
@@ -146,6 +171,7 @@ export async function listReportFiles(reportId: string, verifiedOwnerId?: string
       skipReason: reportFiles.skipReason,
     })
     .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
     .where(eq(reportFiles.reportId, reportId))
     .orderBy(reportFiles.pageIndex);
   const [rows, cipher] = await Promise.all([query, cipherForReport(reportId, verifiedOwnerId)]);
@@ -372,20 +398,9 @@ export async function findReportForProcessing(id: string) {
   return { ...report, dateOfBirth: cipher.decrypt(report.dateOfBirth), files };
 }
 
-/** Exclude failed reports so users can upload those files again. */
+/** An unfinished report can still fail and lose its files during cleanup. */
 export async function listProfileFileHashes(profileId: string, exceptReportId: string) {
-  const rows = await db
-    .select({ sha256: reportFiles.sha256 })
-    .from(reportFiles)
-    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
-    .where(
-      and(
-        eq(reports.profileId, profileId),
-        ne(reports.id, exceptReportId),
-        notInArray(reports.status, ["draft", "failed"]),
-        isNotNull(reportFiles.sha256),
-      ),
-    );
+  const rows = await storedFileHashes(profileId, ne(storedReport.id, exceptReportId));
   return rows.flatMap((row) => (row.sha256 ? [row.sha256] : []));
 }
 

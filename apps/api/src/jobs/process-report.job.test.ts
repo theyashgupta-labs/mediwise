@@ -914,19 +914,41 @@ test("a second copy of a file in the same upload is skipped and removed, and the
   expect(edge.saved).toHaveLength(1);
 });
 
+test("a later file is kept when its previous copy is deleted during classification", async () => {
+  const later = textPdf([[...labPage, "Second panel"]]);
+  const file = addFile(1, later);
+  edge.hashes.push(sha256(later));
+  edge.create
+    .mockImplementationOnce(async () => {
+      edge.hashes = [];
+      return classified("lab_panel");
+    })
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+
+  await read();
+
+  expect(edge.objects.has(file.storagePath)).toBe(true);
+  expect(edge.fileUpdates).toContainEqual([
+    file.id,
+    { sha256: sha256(later), pageClasses: ["lab_panel"] },
+  ]);
+  expect(edge.saved).toHaveLength(1);
+});
+
 test("a file already in another report of the profile fails with the duplicate message and no Claude call", async () => {
   edge.hashes.push(sha256(labPdf));
 
   const error = await read().catch((caught: unknown) => caught);
+  const message =
+    "This file was already in your reports. If you deleted that report, upload the file again.";
+  expect(error).toMatchObject({ status: 409, message });
   await failProcessReport({ reportId }, error);
 
   expect(edge.create).not.toHaveBeenCalled();
   expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
-  expect(edge.statuses.at(-1)).toEqual([
-    reportId,
-    "failed",
-    "This file is already in your reports.",
-  ]);
+  expect(edge.statuses.at(-1)).toEqual([reportId, "failed", message]);
   expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 

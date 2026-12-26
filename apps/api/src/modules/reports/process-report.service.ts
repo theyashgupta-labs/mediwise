@@ -141,8 +141,9 @@ const studyClasses = new Set<PageClass>([
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
 async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
-  const known = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
-  for (const file of report.files) if (file.pageClasses && file.sha256) known.add(file.sha256);
+  const files = report.files.filter((file) => !file.skipReason);
+  const known = new Set<string>();
+  for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const studyFiles: StudyFile[] = [];
@@ -155,7 +156,6 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
     pages: ReportPage[];
   };
 
-  const files = report.files.filter((file) => !file.skipReason);
   let batchSize = 1;
   let windowEnd = 0;
   let firstFailure: { error: unknown } | undefined;
@@ -173,7 +173,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!file.pageClasses) {
-          if (known.has(sha256)) {
+          const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
+          if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" });
             await drainStorageDeletions();
@@ -337,7 +338,10 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (firstFailure) throw firstFailure.error;
   if (lab.length + studyFiles.length + films.length === 0) {
     if (duplicates === report.files.length) {
-      throw new AppError(409, "This file is already in your reports.");
+      throw new AppError(
+        409,
+        "This file was already in your reports. If you deleted that report, upload the file again.",
+      );
     }
     throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
   }

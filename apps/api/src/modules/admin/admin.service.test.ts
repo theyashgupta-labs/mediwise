@@ -112,6 +112,12 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
     "no_values",
   );
   expect(errorClass("This file is already in your reports.", null)).toBe("duplicate");
+  expect(
+    errorClass(
+      "This file was already in your reports. If you deleted that report, upload the file again.",
+      null,
+    ),
+  ).toBe("duplicate");
   expect(errorClass("You have no report credits left.", null)).toBe("no_credits");
   expect(
     errorClass("You reached your limit for reading reports today. Try again tomorrow.", null),
