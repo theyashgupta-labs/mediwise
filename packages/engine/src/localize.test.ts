@@ -76,9 +76,7 @@ describe("labels and alerts", () => {
     const english =
       "Your ultrasound report prints this line. Ask your doctor about this line of the report.";
     const hindi = localizeAlertText(english, "hi");
-    expect(hindi).toBe(
-      "आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।",
-    );
+    expect(hindi).toBe("आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।");
     expect(hindiCopyProblems(hindi, english)).toEqual([]);
     expect(localizeAlertText(english, "en")).toBe(english);
   });
@@ -87,9 +85,7 @@ describe("labels and alerts", () => {
     const line = "Left lung: 6.5 mm nodule.";
     const english = `My CT scan report says: "${line}" What does this line mean for me?`;
     const hindi = localizeAlertText(english, "hi");
-    expect(hindi).toBe(
-      `मेरी CT स्कैन रिपोर्ट में लिखा है: "${line}" मेरे लिए इस लाइन का क्या मतलब है?`,
-    );
+    expect(hindi).toBe(`मेरी CT स्कैन रिपोर्ट में लिखा है: "${line}" मेरे लिए इस लाइन का क्या मतलब है?`);
     expect(hindiCopyProblems(hindi, english)).toEqual([]);
     expect(localizeAlertText(english, "en")).toBe(english);
   });
