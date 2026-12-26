@@ -8,4 +8,4 @@ export {
   withHeadline,
   writeNarrative,
 } from "./narrative.service.js";
-export { type HindiUsage, writeHindi } from "./narrative.hindi.js";
+export { hindiSystem, type HindiUsage, writeHindi } from "./narrative.hindi.js";
