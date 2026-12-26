@@ -40,7 +40,7 @@ export async function endShare(userId: string, reportId: string, shareId: string
 async function sharedFirstName(ownerUserId: string, profile: { name: string; isSelf: boolean }) {
   if (profile.isSelf) {
     const email = await findSignInEmail(ownerUserId);
-    if (!email || profile.name === email.split("@")[0]) return "";
+    if (!email || profile.name.split("@")[0] === email.split("@")[0]) return "";
   }
   return profile.name.trim().split(/\s+/)[0] ?? "";
 }

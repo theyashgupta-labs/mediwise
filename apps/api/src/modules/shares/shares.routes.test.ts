@@ -230,6 +230,16 @@ test("a share omits a self profile name taken from the email address", async () 
   });
 });
 
+test("a share hides the full sign-in email supplied as the self profile name", async () => {
+  const email = "asha.rao1984@example.com";
+  await ensureSelfProfile("alice", email, email);
+  expect(store.profile.name).toBe(email);
+  const { body } = await share();
+  const res = await open(body.token);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ person: { firstName: "" } });
+});
+
 test("a share keeps a typed non-self name without looking up the owner", async () => {
   store.profile.isSelf = false;
   store.profile.name = "asha.rao1984";
