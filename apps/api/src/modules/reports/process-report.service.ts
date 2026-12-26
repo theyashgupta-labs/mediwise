@@ -20,7 +20,7 @@ import { claudeUser } from "../../lib/claude-user.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { download, upload } from "../../lib/storage.js";
-import { log } from "../../middleware/logger.js";
+import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
 import {
   checkedLabName,
@@ -775,8 +775,7 @@ async function readReportFiles(
       jobId,
     );
   const saved = await save().catch((error: unknown) => {
-    const name = error instanceof Error ? error.name : "Unknown";
-    log.error(`process_report report=${reportId} step=save_retry error=${name}`);
+    log.error(`process_report report=${reportId} step=save_retry error=${errorMessage(error)}`);
     return save();
   });
   if (saved === "skipped") return true;

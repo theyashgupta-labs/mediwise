@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import * as storage from "../../lib/storage.js";
 import { assertCanRetryReport } from "../credits/index.js";
+import { atClaudeFailureLimit, recordClaudeFailure } from "../spend/index.js";
 import * as repo from "./reports.repo.js";
 import {
   createReport,
@@ -201,6 +202,20 @@ test("five failed translations pause new calls for one user but keep stored Hind
   expect(edge.create).toHaveBeenCalledTimes(7);
 });
 
+test("a second Hindi save succeeds without another paid call or a counted failure", async () => {
+  const user = "translation-retry";
+  for (let i = 0; i < 4; i++) recordClaudeFailure(user);
+  edge.create.mockClear();
+  edge.saveTranslation.mockClear().mockRejectedValueOnce(new Error("Save failed"));
+  mockHindiDraft();
+
+  expect(await translateReport(user, "old")).toEqual({ status: "done" });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.saveTranslation).toHaveBeenCalledTimes(2);
+  expect(edge.translations.get("old")?.hi).toEqual({ status: "done", text: hindi });
+  expect(atClaudeFailureLimit(user)).toBe(false);
+});
+
 test("five failed Hindi saves retain usage and pause further calls", async ({ onTestFinished }) => {
   const failure = new Error("Save failed");
   edge.saveTranslation.mockRejectedValue(failure);
@@ -241,7 +256,7 @@ test("two concurrent Hindi misses both count even when one save fails", async ()
   mockHindiDraft();
   mockHindiDraft();
   const failure = new Error("Save failed");
-  edge.saveTranslation.mockRejectedValueOnce(failure);
+  edge.saveTranslation.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
 
   const results = await Promise.allSettled([
     translateReport("owner", "old"),
