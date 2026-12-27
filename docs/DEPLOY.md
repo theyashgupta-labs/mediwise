@@ -942,4 +942,4 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 
 To turn off payments, set both flags to `false`. A payment that arrives while the API flag is `false` gets a 404. Cashfree retries it 3 times in about 45 minutes and then stops. Give those credits with `credits:grant`.
 
-A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded.
+A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard.

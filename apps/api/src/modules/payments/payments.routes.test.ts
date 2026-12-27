@@ -8,6 +8,7 @@ import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { findOrderById } from "./payments.repo.js";
+import type { PaymentRule } from "./payments.repo.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
 type Order = {
@@ -27,6 +28,7 @@ const store = vi.hoisted(() => ({
     delta: number;
     reason: string;
     paymentRef: string;
+    note: string | null;
     orderId: string;
     amount: number;
   }[],
@@ -52,11 +54,14 @@ vi.mock("./payments.repo.js", () => {
       delta,
       reason,
       paymentRef,
+      note: null,
       orderId: order.id,
       amount,
     });
     return true;
   };
+  const purchaseFor = (order: Order) =>
+    store.ledger.find((row) => row.orderId === order.id && row.reason === "purchase");
   return {
     insertOrder: async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
@@ -66,8 +71,12 @@ vi.mock("./payments.repo.js", () => {
       return order && { id: order.id, status: order.status, credits: order.credits };
     },
     findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
-    recordPurchase: async (order: Order, paymentId: string) => {
-      if (!insertLedger(order, order.credits, "purchase", paymentId)) return false;
+    recordPurchase: async (order: Order, paymentId: string, rule: PaymentRule) => {
+      if (!insertLedger(order, order.credits, "purchase", paymentId)) {
+        const purchase = purchaseFor(order);
+        if (purchase) purchase.note = rule(purchase, 0).note ?? purchase.note;
+        return false;
+      }
       Object.assign(order, { status: "paid", providerPaymentId: paymentId });
       return true;
     },
@@ -75,16 +84,20 @@ vi.mock("./payments.repo.js", () => {
       order: Order,
       refundId: string,
       amount: number,
-      creditsOwed?: (totalPaise: number) => number,
+      creditsOwed: (totalPaise: number) => number,
+      rule: PaymentRule,
     ) => {
       const prior = store.ledger.filter(
         (row) => row.orderId === order.id && row.reason === "refund",
       );
       const total = prior.reduce((sum, row) => sum + row.amount, amount);
       const debited = prior.reduce((sum, row) => sum - row.delta, 0);
-      const debit = creditsOwed ? Math.max(0, creditsOwed(total) - debited) : amount;
+      const purchase = purchaseFor(order);
+      const result = purchase && rule(purchase, total);
+      const debit = Math.max(0, creditsOwed(result?.uncoveredPaise ?? total) - debited);
       if (!insertLedger(order, -debit, "refund", refundId, amount)) return undefined;
-      order.status = "refunded";
+      if (purchase && result?.note) purchase.note = result.note;
+      if (!result?.keepStatus) order.status = "refunded";
       return debit;
     },
   };
@@ -317,6 +330,17 @@ test("a refund debits the pack once, even when Cashfree delivers it twice", asyn
 
   expect(balance()).toBe(0);
   expect(store.ledger.filter((row) => row.reason === "refund")).toHaveLength(1);
+  expect(store.orders[0]?.status).toBe("refunded");
+});
+
+test("a refund without a payment ID still debits a single purchase", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  await sendWebhook(forOrder(paymentSuccess));
+  const body = JSON.parse(forOrder(refundSuccess));
+  delete body.data.refund.cf_payment_id;
+
+  expect((await sendWebhook(JSON.stringify(body))).status).toBe(200);
+  expect(balance()).toBe(0);
   expect(store.orders[0]?.status).toBe("refunded");
 });
 

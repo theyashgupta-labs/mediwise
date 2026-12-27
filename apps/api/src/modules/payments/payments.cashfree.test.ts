@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { expect, test, vi } from "vitest";
 import { cashfreeProvider } from "./payments.cashfree.js";
@@ -11,6 +12,40 @@ vi.mock("../../config/env.js", () => ({
     PAYMENTS_WEBHOOK_URL: "https://api.example.com/payments/webhook",
   },
 }));
+
+const refundBody = readFileSync(
+  new URL("../../../fixtures/cashfree/refund-success.json", import.meta.url),
+  "utf8",
+);
+
+test.each([
+  { value: '"5114910439041"', expected: "5114910439041" },
+  { value: "1463222168694445569", expected: "1463222168694445569" },
+])("a refund preserves payment ID $value exactly", ({ value, expected }) => {
+  const body = refundBody.replace("5114910439041", value);
+  expect(cashfreeProvider.parseEvent(body)).toMatchObject({
+    kind: "refunded",
+    refundId: "112233445",
+    paymentId: expected,
+  });
+});
+
+test("a refund with a null payment ID omits paymentId", () => {
+  const event = cashfreeProvider.parseEvent(refundBody.replace("5114910439041", "null"));
+  expect(event).toMatchObject({ kind: "refunded", refundId: "112233445", amount: 19900 });
+  expect(event).not.toHaveProperty("paymentId");
+});
+
+test("a refund without a payment ID still carries the refund details", () => {
+  const body = JSON.parse(refundBody);
+  delete body.data.refund.cf_payment_id;
+  expect(cashfreeProvider.parseEvent(JSON.stringify(body))).toEqual({
+    kind: "refunded",
+    orderId: "6f1c2d3e-4b5a-4c6d-8e7f-901234567890",
+    refundId: "112233445",
+    amount: 19900,
+  });
+});
 
 test("a stalled Cashfree order rejects after 30 seconds without a retry", async () => {
   const sdkRequire = createRequire(createRequire(import.meta.url).resolve("cashfree-pg"));
