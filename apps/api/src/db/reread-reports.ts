@@ -1,5 +1,6 @@
 import { and, eq, gte, isNotNull, notExists, or } from "drizzle-orm";
 import { parseArgs } from "node:util";
+import { env } from "../config/env.js";
 import { errorMessage, log } from "../middleware/logger.js";
 import { reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
@@ -14,7 +15,7 @@ import { unfinishedJobsOf } from "./fragments.js";
 import { jobs, profiles, reports } from "./schema.js";
 
 async function reachedCap(ownerUserId: string) {
-  if (await isOverBudget()) return "monthly";
+  if (await isOverBudget()) return env.CLAUDE_HARD_STOP ? "hard-stop" : "monthly";
   if ((await userCostCentsLastDay(ownerUserId)) >= userDailyCostCapCents) return "daily";
 }
 
