@@ -28,6 +28,15 @@ test("the English and Hindi message files have the same keys", () => {
   expect(shape(messages.hi)).toEqual(shape(messages.en));
 });
 
+test("an empty list says MediWise suggests no more markers in both languages", () => {
+  expect(messages.en.report.unmeasured.empty).toBe(
+    "MediWise suggests no more markers for this report.",
+  );
+  expect(messages.hi.report.unmeasured.empty).toBe(
+    "MediWise इस रिपोर्ट के लिए कोई और मार्कर नहीं सुझाता है।",
+  );
+});
+
 test("every Hindi string except a printed name contains Devanagari", () => {
   const latinOnly = shape(messages.hi)
     .filter((entry) => entry.endsWith(":string"))

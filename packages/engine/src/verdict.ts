@@ -1,13 +1,27 @@
+import { countsInScore } from "./catalog/index.js";
 import type { Assessed } from "./status.js";
 
-/** Writes the one-sentence verdict from the scored markers and the top move-first marker. */
-export function writeVerdict(assessed: Assessed[], top: Assessed | undefined): string {
-  const scored = assessed.filter(({ result }) => result.status !== "unknown");
-  if (scored.length === 0) {
+/** Writes the verdict from the assessed markers and the top move-first marker. */
+export function writeVerdict(
+  assessed: Assessed[],
+  top: Assessed | undefined,
+  hasUnmapped: boolean,
+): string {
+  const labs = assessed.filter(({ entry }) => countsInScore(entry));
+  const statusOnly = labs.length === 0 && !hasUnmapped;
+  const markers = statusOnly ? assessed : labs;
+  const checked = markers.filter(({ result }) => result.status !== "unknown");
+  if (checked.length === 0) {
     return "We could not check any marker on this report against a calibrated range.";
   }
-  if (!top)
-    return `All ${scored.length} markers sit in your calibrated ranges. Nothing needs to move first.`;
-  const optimal = scored.filter(({ result }) => result.status === "optimal").length;
-  return `${optimal} of ${scored.length} markers sit in your calibrated ranges. ${top.entry.name} is the one to move first.`;
+  const optimal = checked.filter(({ result }) => result.status === "optimal").length;
+  const unknown = markers.length - checked.length;
+  const unchecked = unknown ? ` Markers that we could not check: ${unknown}.` : "";
+  if (statusOnly) {
+    return `Markers in your calibrated ranges: ${optimal} of ${checked.length}. Ask your doctor to read the full report.${unchecked}`;
+  }
+  if (!top && !unknown)
+    return `All ${checked.length} markers sit in your calibrated ranges. Nothing needs to move first.`;
+  const first = top ? ` ${top.entry.name} is the one to move first.` : "";
+  return `${optimal} of ${checked.length} markers sit in your calibrated ranges.${first}${unchecked}`;
 }

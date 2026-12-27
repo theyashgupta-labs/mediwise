@@ -21,6 +21,28 @@ describe("verdict", () => {
     });
   });
 
+  test.each([
+    [
+      "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+      "2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। हम 1 मार्कर नहीं जाँच सके।",
+    ],
+    [
+      "1 of 3 markers sit in your calibrated ranges. LDL cholesterol is the one to move first. Markers that we could not check: 2.",
+      "3 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले LDL cholesterol पर काम करें। हम 2 मार्कर नहीं जाँच सके।",
+    ],
+    [
+      "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
+      "2 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
+    ],
+    [
+      "Markers in your calibrated ranges: 0 of 2. Ask your doctor to read the full report. Markers that we could not check: 3.",
+      "2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें। हम 3 मार्कर नहीं जाँच सके।",
+    ],
+  ])("Hindi preserves the counts and advice in %s", (english, hindi) => {
+    expect(localizeVerdict(english, "hi")).toBe(hindi);
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+  });
+
   test("an English verdict and an unknown text pass through unchanged", () => {
     const verdict = runEngine({
       profile,
@@ -51,6 +73,31 @@ describe("follow-ups", () => {
         expect(hindiCopyProblems(hindi[part], followUp[part])).toEqual([]);
       }
     }
+  });
+
+  test("children keep supplement, retest and text rule advice without adult lifestyle text", () => {
+    const values = [
+      { rawName: "Vitamin D", value: 8, unit: "ng/mL", labLow: 20 },
+      { rawName: "Anti HBs", markerKey: "anti_hbs", value: "<2.0", unit: "text" },
+    ];
+    const child = runEngine({ profile: { ...profile, ageYears: 17 }, values });
+    const adult = runEngine({ profile: { ...profile, ageYears: 18 }, values });
+    expect(adult.followUps).toEqual(followUps);
+    expect(child.followUps.map(({ kind }) => kind)).toEqual(["supplement", "retest", "retest"]);
+    expect(child.followUps[2]).toEqual(adult.followUps[2]);
+    expect(child.followUps.slice(0, 2).map(({ next }) => next)).toEqual([
+      "Ask your doctor whether a supplement suits you and what dose to take. Retest in 8 to 12 weeks.",
+      "Book a retest in 8 to 12 weeks. Take both reports to your doctor.",
+    ]);
+    const hindi = child.followUps.map((item) => localizeFollowUp(item, "hi"));
+    for (const item of adult.followUps.slice(0, 2)) {
+      expect(localizeFollowUp(item, "hi").next).toContain("खुली त्वचा पर दोपहर की धूप");
+    }
+    expect(hindi[2]).toEqual(localizeFollowUp(adult.followUps[2]!, "hi"));
+    expect(hindi.slice(0, 2).map(({ next }) => next)).toEqual([
+      "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
+      "8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें। दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।",
+    ]);
   });
 
   test("an English follow-up is returned as stored", () => {

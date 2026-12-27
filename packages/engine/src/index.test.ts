@@ -158,6 +158,9 @@ describe("runEngine", () => {
     const ruled = runEngine({ profile, values: [tsh, { rawName: "HBsAg", value: "Reactive" }] });
     expect(unruled.score).toEqual(base.score);
     expect(unruled.markers.map((item) => item.status)).toEqual(["optimal", "unknown", "unknown"]);
+    expect(unruled.verdict).toBe(
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 2.",
+    );
     expect(ruled.score.byCategory.other).toBe(20);
     expect(ruled.moveFirst).toEqual([
       {

@@ -2,6 +2,7 @@ import { catalogWithStudiesByKey, categories } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
 import { alertHeadlineStart } from "./findings.js";
+import { followUpTemplates } from "./follow-ups.js";
 import type { FollowUpKind } from "./types.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
@@ -31,6 +32,10 @@ export function categoryLabel(key: Category, locale: TextLocale): string {
   return categories.find((category) => category.key === key)?.label ?? key;
 }
 
+function hindiUnchecked(count?: string) {
+  return count ? ` हम ${count} मार्कर नहीं जाँच सके।` : "";
+}
+
 const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
   [
     /^We could not check any marker on this report against a calibrated range\.$/,
@@ -41,9 +46,19 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
     (count) => `सभी ${count} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। किसी मार्कर पर पहले काम करने की ज़रूरत नहीं है।`,
   ],
   [
-    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.$/,
-    (optimal, scored, name) =>
-      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।`,
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.(?: Markers that we could not check: (\d+)\.)?$/,
+    (optimal, scored, name, unknown) =>
+      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${hindiUnchecked(unknown)}`,
+  ],
+  [
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\. Markers that we could not check: (\d+)\.$/,
+    (optimal, checked, unknown) =>
+      `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं।${hindiUnchecked(unknown)}`,
+  ],
+  [
+    /^Markers in your calibrated ranges: (\d+) of (\d+)\. Ask your doctor to read the full report\.(?: Markers that we could not check: (\d+)\.)?$/,
+    (optimal, checked, unknown) =>
+      `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।${hindiUnchecked(unknown)}`,
   ],
 ];
 
@@ -63,21 +78,21 @@ export function localizeVerdict(verdict: string, locale: TextLocale): string {
   return verdict;
 }
 
-const hindiFollowUps: Record<FollowUpKind, (marker: Marker) => FollowUpText> = {
-  supplement: (marker) => {
+const hindiFollowUps: Record<FollowUpKind, (marker: Marker, isChild: boolean) => FollowUpText> = {
+  supplement: (marker, isChild) => {
     const text = markerText(marker, "hi");
     return {
       title: `कम ${marker.name} के लिए सप्लीमेंट के बारे में डॉक्टर से पूछें`,
       why: `आपका ${marker.name} आपकी कैलिब्रेटेड रेंज से कम है। ${text.whyItMatters}`,
-      next: `डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें। ${text.whatMovesIt}`,
+      next: `डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।${isChild ? "" : ` ${text.whatMovesIt}`}`,
     };
   },
-  retest: (marker) => {
+  retest: (marker, isChild) => {
     const text = markerText(marker, "hi");
     return {
       title: `8 से 12 हफ़्ते में ${marker.name} का दोबारा टेस्ट करें`,
       why: `आपका ${marker.name} आपकी कैलिब्रेटेड रेंज से काफ़ी बाहर है। ${text.whyItMatters}`,
-      next: `${text.whatMovesIt} 8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें। दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।`,
+      next: `${isChild ? "" : `${text.whatMovesIt} `}8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें। दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।`,
     };
   },
   measure: (marker) => {
@@ -104,10 +119,13 @@ export function localizeFollowUp<
   if (locale !== "hi" || !marker) return followUp;
   const rules = markerText(marker, "en").textRuleFollowUps ?? [];
   const rule = rules.findIndex(({ title }) => title === followUp.title);
+  const isChild =
+    followUp.kind !== "measure" &&
+    followUp.next === followUpTemplates[followUp.kind](marker, true).next;
   const hindi =
     rule >= 0
       ? markerText(marker, "hi").textRuleFollowUps?.[rule]
-      : hindiFollowUps[followUp.kind](marker);
+      : hindiFollowUps[followUp.kind](marker, isChild);
   return hindi ? { ...followUp, ...hindi } : followUp;
 }
 
