@@ -22,6 +22,7 @@ const store = vi.hoisted(() => {
     endedAt: Date | null;
     createdAt: Date;
   };
+  const question = "What should I ask my doctor?";
   const profile = { name: "Arjun Mehta", isSelf: true };
   const shares: Share[] = [];
   const opens: { shareId: string; openedAt: Date }[] = [];
@@ -73,7 +74,19 @@ const store = vi.hoisted(() => {
     reportsRepo: {
       async findDetailById(owner: string, id: string) {
         const report = await this.findReportById(owner, id);
-        return report && { report, date: report.collectedAt, insights: () => undefined };
+        const insights = () => ({
+          doctorQuestions: ["What changed since my last visit?"],
+          translations: {
+            hi: {
+              status: "done",
+              text: {
+                [question]: "मैं अपने डॉक्टर से क्या पूछूँ?",
+                "What changed since my last visit?": "पिछली बार से क्या बदला है?",
+              },
+            },
+          },
+        });
+        return report && { report, date: report.collectedAt, insights };
       },
       findReportById: async (owner: string, id: string) => {
         const report = findReport(owner, id);
@@ -104,7 +117,12 @@ const store = vi.hoisted(() => {
       listFollowUps: async () => [],
       findReportInsights: async () => undefined,
     },
-    findingsRepo: { listFindings: async () => [], findVisits: async () => new Map() },
+    findingsRepo: {
+      findVisit: async () => ({
+        visit: { date: "2026-09-01", markers: [], studies: [] },
+        patterns: [{ askDoctor: [question] }],
+      }),
+    },
     profilesRepo: {
       insertSelfProfileIfMissing: async (_owner: string, name: string) => {
         profile.name = name;
@@ -113,21 +131,6 @@ const store = vi.hoisted(() => {
         owner === "alice" && id === ids.profile
           ? { id, ...profile, dateOfBirth: "1990-05-20", sex: "male" }
           : undefined,
-    },
-    trendsRepo: {
-      findReportProfileId: async (owner: string, id: string) =>
-        findReport(owner, id) && ids.profile,
-      listDoneReports: async () => [
-        {
-          id: ids.done,
-          labName: "Made-up Labs",
-          collectedAt: "2026-09-01",
-          createdAt: new Date("2026-09-02T00:00:00Z"),
-          score: 80,
-          tier: "gold",
-        },
-      ],
-      listMarkerRows: async () => [],
     },
   };
 });
@@ -139,13 +142,6 @@ vi.mock("./shares.repo.js", () => store.sharesRepo);
 vi.mock("../reports/reports.repo.js", () => store.reportsRepo);
 vi.mock("../findings/findings.repo.js", () => store.findingsRepo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
-vi.mock("../trends/trends.repo.js", () => store.trendsRepo);
-vi.mock("../links/links.repo.js", () => ({
-  listProfileLinks: async () => [],
-  listLinks: async () => [],
-  listReportsAfter: async () => [],
-  listVisitDates: async () => [],
-}));
 
 const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
@@ -288,17 +284,29 @@ test("an open link returns the export without a session and counts each open", a
   expect(res.status).toBe(200);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
-  expect(await res.json()).toMatchObject({
+  const data = await res.json();
+  expect(data).not.toHaveProperty("earlier");
+  expect(data).toMatchObject({
     expiresAt: body.expiresAt,
     person: { firstName: "Arjun", age: 36 },
     report: {
       header: { labName: "Made-up Labs", collectedAt: "2026-09-01" },
       note: "Started walking daily.",
     },
-    earlier: [],
   });
   const links = await (await call("GET", `/reports/${ids.done}/share`)).json();
   expect(links).toEqual([expect.objectContaining({ id: body.id, openCount: 2 })]);
+});
+
+test("a Hindi share translates only questions from the shared visit", async () => {
+  const { body } = await share();
+  const res = await appWithoutSession.request(`/share/${body.token}`, {
+    headers: { "Accept-Language": "hi" },
+  });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
+    report: { doctorQuestions: ["मैं अपने डॉक्टर से क्या पूछूँ?"] },
+  });
 });
 
 test("the shared export never carries the full name, the date of birth or a file name", async () => {

@@ -55,7 +55,6 @@ test("a paused share offers retry and resumes when the connection returns", asyn
 const shared = {
   person: { firstName: "Asha", age: 35 },
   expiresAt: "2027-01-02T00:00:00Z",
-  earlier: [],
   report: {
     header: { title: "Sample panel" },
     labs: [],

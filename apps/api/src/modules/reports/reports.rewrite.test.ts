@@ -94,6 +94,7 @@ vi.mock("./reports.repo.js", () => ({
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
+  findVisit: async (id: string) => done(visits.get(id)!),
   listFindings: async (id: string) => stored.find((item) => item.id === id)?.findings ?? [],
   findVisits: async () => new Map(),
 }));
@@ -102,12 +103,6 @@ vi.mock("../links/links.repo.js", () => ({
   listLinks: async () => [],
   listReportsAfter: async () => [],
   listVisitDates: async () => [...visits.values()].map((row) => row.date),
-}));
-
-vi.mock("../trends/trends.repo.js", () => ({
-  findReportProfileId: async () => "p",
-  listDoneReports: async () => [...visits.keys()].map((id) => report("owner", id)),
-  listMarkerRows: async () => [...visits.keys()].flatMap(markers),
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
@@ -157,7 +152,7 @@ test("deleting A removes its TSH value from B's findings and questions in both v
   const shared = await getSharedExport(token);
   expect(detail.id).toBe("B");
   expect(shared.report.header.title).toBe("Panel B");
-  expect(shared.earlier).toEqual([]);
+  expect(shared).not.toHaveProperty("earlier");
   for (const [view, row] of Object.entries({ detail, shared: shared.report })) {
     expect(row.findings).toContainEqual(expect.objectContaining({ kind: "risk" }));
     expect.soft(row.findings.map((item) => item.title).join(" "), view).not.toContain("5.41");

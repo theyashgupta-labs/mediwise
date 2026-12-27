@@ -40,11 +40,10 @@ function Content() {
   }
   if (shared.isPending) return <LoadingState variant="page" />;
 
-  const { report, earlier, person, expiresAt } = shared.data;
+  const { report, person, expiresAt } = shared.data;
   return (
     <ReportExport
       report={report}
-      earlier={earlier}
       person={sharedPersonDetails(person)}
       generatedOn={formatShortLocalDate(new Date())}
       firstName={person.firstName}

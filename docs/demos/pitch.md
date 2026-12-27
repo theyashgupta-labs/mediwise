@@ -48,7 +48,7 @@ Twelve paragraphs. Each sentence is one caption of 20 words or fewer. The voice 
 
 **8. The doctor export.** Export for doctor gives one black and white summary of a report. Every marker shows the lab range, the calibrated range and the value from the report before. The questions for you and the patient's own note for the visit are on the page too. It prints, or saves as a PDF.
 
-**9. A report shared with a link.** A patient can also send a report to you as a link. You open it with no account, and see the same summary as the export. Each link ends on a set date, and the patient can end it at any time.
+**9. A report shared with a link.** A patient can also send a report to you as a link. You can open the link without an account. It shows only that report, with no earlier values. Each link ends on a set date, and the patient can end it at any time.
 
 **10. Due for retest.** For a few markers with a sourced retest interval, Home shows when the next test is due. Add to calendar puts the date in the patient's own calendar. The list asks them to check with their doctor before they book.
 
