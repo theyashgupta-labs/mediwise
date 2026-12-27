@@ -24,7 +24,10 @@ export function UploadActions({
   const t = reportsMessages(useT());
   return (
     <>
-      <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card px-4 py-2 text-sm">
+      <div
+        data-card
+        className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card px-4 py-2 text-sm"
+      >
         <span className="text-muted-foreground">{t.upload.reportFor}</span>
         <span className="ml-auto">{switcher}</span>
       </div>

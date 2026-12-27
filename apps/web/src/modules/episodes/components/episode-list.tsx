@@ -12,7 +12,7 @@ type EpisodeListProps = {
 export function EpisodeList({ episodes }: EpisodeListProps) {
   const t = episodesMessages(useT());
   return (
-    <ul className="divide-y rounded-xl border bg-card" data-testid="episode-list">
+    <ul data-card className="divide-y rounded-xl border bg-card" data-testid="episode-list">
       {episodes.map((episode) => (
         <li
           key={episode.id}

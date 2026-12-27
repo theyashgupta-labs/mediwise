@@ -55,6 +55,7 @@ export function ReportLinks({
             <li
               key={link.id}
               data-testid={`report-link-${link.role}`}
+              data-card
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"
             >
               <div className="space-y-1">

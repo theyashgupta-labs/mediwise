@@ -16,7 +16,7 @@ export function MarkerKnowledge({ knowledge }: MarkerKnowledgeProps) {
   ];
   return (
     <>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card lg:hidden">
+      <div data-card className="divide-y overflow-hidden rounded-xl border bg-card lg:hidden">
         {blocks.map((block) => (
           <details key={block.title} className="group">
             <summary className="grid min-h-14 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">

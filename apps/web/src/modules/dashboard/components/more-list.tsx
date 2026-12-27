@@ -21,7 +21,7 @@ export function MoreList({ yearReview, recent, ask }: MoreListProps) {
   if (!yearReview && !recent && !ask) return null;
   return (
     <Section id="more" title={text.more} className={cn(!yearReview && !ask && "lg:hidden")}>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {yearReview}
         {recent && (
           <li className="lg:hidden">

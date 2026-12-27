@@ -30,7 +30,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
         </Link>
       }
     >
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {groupVisits(reports).map((visit) => (
           <li key={visit.key} className="divide-y divide-dashed">
             {visit.reports.map((report) => (

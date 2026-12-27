@@ -31,6 +31,7 @@ export function EpisodeProposal({
     <form
       aria-labelledby="episode-proposal"
       data-testid="episode-proposal"
+      data-card
       className="space-y-4 rounded-xl border bg-card p-6"
       onSubmit={(event) => {
         event.preventDefault();

@@ -47,7 +47,11 @@ export function FilePreviewList({
   const t = reportsMessages(useT());
   const total = files.reduce((sum, file) => sum + file.size, 0);
   return (
-    <section aria-label={t.upload.selected} className="overflow-hidden rounded-xl border bg-card">
+    <section
+      aria-label={t.upload.selected}
+      data-card
+      className="overflow-hidden rounded-xl border bg-card"
+    >
       <p className="flex justify-between gap-4 border-b px-4 py-2 text-xs text-muted-foreground">
         <span>
           <MonoNumbers text={t.upload.fileCount(files.length, maxFiles)} />

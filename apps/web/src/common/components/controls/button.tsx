@@ -48,14 +48,16 @@ export function Button({
   ...props
 }: ButtonProps) {
   const Comp = asChild ? Slot.Root : "button";
+  const classes = cn(buttonVariants({ variant, size }), className);
   const blocked = loading || (asChild && disabled);
   return (
     <Comp
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size }), className)}
+      className={classes}
       {...props}
+      data-card={classes.split(" ").includes("bg-card") || undefined}
       disabled={asChild ? undefined : disabled}
       aria-disabled={blocked || props["aria-disabled"] || undefined}
       aria-busy={loading || props["aria-busy"] || undefined}

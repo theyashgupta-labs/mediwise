@@ -38,6 +38,7 @@ function Group({ id, title, count, statuses, labs = [], open, filter, children }
     <details
       ref={ref}
       open={open}
+      data-card
       className="group/markers overflow-hidden rounded-xl border bg-card"
     >
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">

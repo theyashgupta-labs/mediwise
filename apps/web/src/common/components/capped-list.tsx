@@ -26,6 +26,7 @@ type CappedListProps<T> = {
   itemKey: (item: T) => string;
   children: (item: T) => ReactNode;
   className?: string;
+  "data-card"?: boolean;
 };
 
 export function CappedList<T>({
@@ -33,7 +34,7 @@ export function CappedList<T>({
   first = 3,
   itemKey,
   children,
-  className,
+  ...props
 }: CappedListProps<T>) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -46,7 +47,7 @@ export function CappedList<T>({
   }, [open]);
 
   return (
-    <div className={className}>
+    <div {...props}>
       <ul className="divide-y">
         {(capped ? items.slice(0, first) : items).map((item, index) => (
           <li

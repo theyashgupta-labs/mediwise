@@ -31,7 +31,7 @@ export function ConsentPrompt({
     (permissionNames.length === 0 || permission) && (guardianNames.length === 0 || guardian);
 
   return (
-    <section className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+    <section data-card className="flex flex-col gap-4 rounded-xl border bg-card p-4">
       <div className="flex items-start gap-4">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
           <ShieldCheck className="size-4" aria-hidden />
