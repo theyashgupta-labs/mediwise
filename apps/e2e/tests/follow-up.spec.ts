@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { apiEnv } from "../local-env";
+import { apiEnv, apiPort } from "../local-env";
 import { runCommand } from "../run-command";
 
 const fixture = (path: string) => new URL(`../../api/fixtures/${path}`, import.meta.url).pathname;
@@ -90,6 +90,8 @@ test("the first report moves the mass to Settled with both study dates and the s
 
   await expect(page.getByTestId("report-link-earlier")).toBeVisible();
   const settled = page.getByTestId("settled-findings");
+  await expect(settled).toContainText("complex mass in the right adnexa");
+  await expect(settled).toContainText("No adnexal mass is seen");
   await expect(settled).toContainText("18 Mar 2025");
   await expect(settled).toContainText("22 Mar 2025");
   await expect(settled).toContainText("Riverside Diagnostics");
@@ -119,8 +121,25 @@ test("a share link opens the doctor export with no session", async ({ browser })
 
   const guest = await browser.newContext();
   const shared = await guest.newPage();
+  const opened = shared.waitForResponse((response) => {
+    const target = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      target.port === String(apiPort) &&
+      target.pathname === new URL(url).pathname
+    );
+  });
   await shared.goto(url);
+  const response = await opened;
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  const data = (await response.json()) as { person: unknown };
+  expect(data.person).toEqual({ firstName: "Follow", age: expect.any(Number) });
   await expect(shared.getByTestId("report-export")).toContainText("Sunrise Diagnostics");
+  const article = shared.getByTestId("report-export");
+  await expect(article.getByText("Follow", { exact: true })).toBeVisible();
+  await expect(article).not.toContainText(member);
+  await expect(article).not.toContainText("10 May 1983");
   await expect(shared.getByTestId("export-download-pdf")).toBeVisible();
   await expect(shared).toHaveTitle(/-mediwise$/);
   await expect(shared.getByTestId("profile-menu")).toHaveCount(0);

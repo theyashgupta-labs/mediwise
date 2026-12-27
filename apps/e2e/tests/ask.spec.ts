@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Request, test } from "@playwright/test";
-import { apiEnv } from "../local-env";
+import { apiEnv, apiPort } from "../local-env";
 import { runCommand } from "../run-command";
 
 const labPanel = new URL("../../api/fixtures/golden/sample-2025.pdf", import.meta.url).pathname;
@@ -19,6 +19,14 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   await page.close();
 });
+
+async function expectReply(scope: Page | Locator, question: string) {
+  const item = scope.getByTestId("assistant-item").filter({ hasText: question });
+  const answer = item.getByTestId("assistant-answer");
+  await expect(answer).toContainText("Your first report is in MediWise.");
+  const chip = answer.getByTestId("assistant-chip");
+  await expect(chip).toHaveAttribute("href", `/reports/${reportId}`);
+}
 
 /** Sends one question from the Ask page and waits for its stored answer. */
 async function ask(question: string) {
@@ -73,7 +81,9 @@ test("asking from the report page gives an answer with a chip, and back from the
   await page.getByTestId("report-ask-link").click();
   await expect(page).toHaveURL(new RegExp(`/ask\\?report=${reportId}$`));
 
-  await ask("Which reports do I have?");
+  const question = "Which reports do I have?";
+  await ask(question);
+  await expectReply(page, question);
   const answer = page.getByTestId("assistant-item").last();
   await expect(answer.getByTestId("assistant-answer")).toBeVisible();
   const chip = answer.getByTestId("assistant-chip").first();
@@ -81,10 +91,12 @@ test("asking from the report page gives an answer with a chip, and back from the
 
   await chip.click();
   await expect(page).toHaveURL(new RegExp(`/reports/${reportId}`));
+  await expect(page.getByTestId("report-done")).toBeVisible();
   await page.goBack();
 
   await expect(page).toHaveURL(/\/ask/);
   await expect(page.getByTestId("assistant-item")).toHaveCount(1);
+  await expectReply(page, question);
   await expect(
     page.getByTestId("assistant-item").last().getByTestId("assistant-chip"),
   ).toBeVisible();
@@ -105,6 +117,7 @@ async function doubleSend(scope: Page | Locator, question: string) {
   await input.press("Enter");
   await input.press("Enter");
   await expect(items).toHaveCount(before + 1, { timeout: 30_000 });
+  await expectReply(scope, question);
   page.off("request", count);
   return sent.length;
 }
@@ -130,7 +143,18 @@ test("with no questions left, one tap on Use 1 credit debits exactly one credit"
   await expect(page.getByTestId("credits-balance")).toHaveText(/\b2\b/);
   await page.goBack();
 
+  const purchased = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "POST" &&
+      url.port === String(apiPort) &&
+      url.pathname === "/me/question-packs"
+    );
+  });
   await page.getByTestId("assistant-use-credit").click();
+  const pack = await purchased;
+  expect(pack.status()).toBe(201);
+  expect(await pack.json()).toMatchObject({ credits: 1, questionsLeft: 20 });
   await expect(page.getByTestId("assistant-out")).toHaveCount(0);
   await expect(page.getByTestId("assistant-input")).toBeEnabled();
 

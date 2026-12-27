@@ -188,10 +188,38 @@ test("at 390 px every Trends filter combination shows its rows or the empty stat
   await page.setViewportSize({ width: 390, height: 844 });
   const rows = page.getByTestId("trend-row");
   const empty = page.getByTestId("trend-clear-filters");
+  const listed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.port === String(apiPort) &&
+      url.pathname === "/trends"
+    );
+  });
+  await page.goto("/trends");
+  await expect(rows.first()).toBeVisible();
+  const { markers } = (await (await listed).json()) as {
+    markers: { markerKey: string; direction: string; latestStatus: string }[];
+  };
+  expect(markers.length).toBeGreaterThan(10);
   for (const direction of ["worsening", "improving", "stable"]) {
     for (const status of ["risk", "watch", "optimal"]) {
       await page.goto(`/trends?direction=${direction}&status=${status}`);
       await expect(rows.or(empty).first()).toBeAttached();
+      const expected = markers
+        .filter((item) => item.direction === direction && item.latestStatus === status)
+        .map((item) => `/trends/${item.markerKey}`);
+      if (expected.length === 0) {
+        await expect(empty).toBeVisible();
+      } else {
+        await expect(rows.first()).toBeVisible();
+        if (expected.length > 10) await showAll(page, "All markers");
+        await expect(rows).toHaveCount(expected.length);
+        const links = await rows.evaluateAll((items) =>
+          items.map((item) => item.getAttribute("href")),
+        );
+        expect(links.toSorted()).toEqual(expected.toSorted());
+      }
       const shown = { rows: await rows.count(), empty: await empty.count() };
       expect(shown.rows > 0 !== shown.empty > 0, `${direction} and ${status}`).toBe(true);
     }
@@ -612,12 +640,35 @@ test("compare takes the first and the last report, and one report never sits on 
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  const listed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.port === String(apiPort) &&
+      url.pathname === "/compare"
+    );
+  });
   await page.goto("/compare");
+  const { reports } = (await (await listed).json()) as { reports: { id: string }[] };
+  expect(reports.length).toBeGreaterThan(1);
+  const a = reports[0]!.id;
+  const b = reports.at(-1)!.id;
+  expect(a).not.toBe(b);
   await page.getByTestId("report-a").click();
-  await page.getByTestId("report-a-option").last().click();
+  const oldest = page.getByTestId("report-a-option").last();
+  const labelA = await oldest.innerText();
+  await oldest.click();
+  await expect(page.getByTestId("report-a")).toHaveText(labelA);
   await page.getByTestId("report-b").click();
   await expect(page.getByTestId("report-b-option").last()).toHaveAttribute("data-disabled");
-  await page.getByTestId("report-b-option").first().click();
+  const newest = page.getByTestId("report-b-option").first();
+  const labelB = await newest.innerText();
+  await newest.click();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("a") === a && url.searchParams.get("b") === b,
+  );
+  await expect(page.getByTestId("report-a")).toHaveText(labelA);
+  await expect(page.getByTestId("report-b")).toHaveText(labelB);
   await expect(page.getByTestId("compare-summary")).toBeVisible();
 });
 
