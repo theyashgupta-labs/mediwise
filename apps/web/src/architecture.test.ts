@@ -813,15 +813,30 @@ test("focus rings and outlines use the ring colour at full opacity", () => {
 
 test("menu items, options and toasts have solid focus outlines", () => {
   function outlinedSelectors(css: string) {
-    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
+    const blocks = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)([{}])/g);
     const outline = /(?:^|;)\s*outline:\s*2px solid var\(--ring\)\s*;/;
-    return [...rules]
-      .filter(([, , body = ""]) => outline.test(body))
-      .flatMap(([, selectors = ""]) => selectors.split(",").map((selector) => selector.trim()));
+    const selectors: string[] = [];
+    let depth = 0;
+    let header = "";
+    for (const [, text = "", brace] of blocks) {
+      if (brace === "{") {
+        if (depth === 0) header = text;
+        depth++;
+      } else {
+        depth--;
+        if (depth === 0 && outline.test(text)) {
+          selectors.push(...header.split(",").map((selector) => selector.trim()));
+        }
+      }
+    }
+    return selectors;
   }
 
   const faded = '[role="option"]:focus-visible { outline: 2px solid var(--ring)/50; }';
+  const layered =
+    '@layer base { [role="option"]:focus-visible { outline: 2px solid var(--ring); } }';
   expect(outlinedSelectors(faded)).toEqual([]);
+  expect(outlinedSelectors(layered)).toEqual([]);
   expect(outlinedSelectors(read("styles/globals.css"))).toEqual(
     expect.arrayContaining([
       '[role^="menuitem"]:focus-visible',
