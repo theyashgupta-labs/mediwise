@@ -34,7 +34,7 @@ test.each(["SEND", "SEND_MULTIPLE"])(
     expect(shares[0]).toContain("android.intent.category.DEFAULT");
     expect(
       [...shares.join("").matchAll(/android:mimeType="([^"]+)"/g)].map((match) => match[1]).sort(),
-    ).toEqual(reportMimes.filter((mime) => mime !== "image/webp").sort());
+    ).toEqual([...reportMimes].sort());
   },
 );
 
