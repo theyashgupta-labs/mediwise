@@ -747,7 +747,8 @@ test("over the monthly cap a question answers 503 with the unavailable copy", as
     askQuestion(owner, profile, { question: "What was my HbA1c?" }),
   ).rejects.toMatchObject({
     status: 503,
-    message: "The assistant is not available now. Try again later.",
+    message:
+      "The assistant is not available now. Try again later. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
   });
   expect(edge.create).not.toHaveBeenCalled();
 });

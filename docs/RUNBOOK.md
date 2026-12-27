@@ -118,19 +118,19 @@ Each API process keeps database results for 5 minutes, including HTTP 503 for ab
 
 Do not release a credit or retry a read.
 
-## The worker stops, or jobs stay paused (daily budget)
+## The worker stops, or jobs stay paused (monthly cap or hard stop)
 
 ### How to see it
 
 - `worker tick failed:` means a worker step failed. Read the error.
 - `alert kind=queue` means an unfinished job is more than 30 minutes old. This includes paused jobs.
 - `alert kind=spend` starts at 80% of the monthly cap.
-- At the monthly cap, the report can show “Paused”.
+- The report can show “Paused” when spending reaches the monthly cap or the owner activates the hard stop.
 
 ### First 3 checks
 
 1. Open Render → `mediwise-api` → Logs.
-2. Prepare `ADMIN_TOKEN` with [steps 1 to 7 only](DEPLOY.md#return-a-held-credit). Run `curl -q -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API_URL/admin/spend" | jq '{costCents, capCents}'`.
+2. Prepare `ADMIN_TOKEN` with [steps 1 to 7 only](DEPLOY.md#return-a-held-credit). Run `curl -q -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API_URL/admin/spend" | jq '{costCents, capCents, hardStop}'`.
 3. In Supabase → `mediwise-prod` → SQL Editor, run `SELECT status, count(*) FROM jobs WHERE kind = 'process_report' GROUP BY status`.
 
 ### Safe action
@@ -140,10 +140,15 @@ The worker sleeps with the API. When the API wakes, it starts the worker if `RUN
 Check `RUN_WORKER` in Render → `mediwise-api` → Environment.
 The worker can claim an interrupted `running` job more than 10 minutes after its last update.
 
-Compare `costCents` with `capCents`. For `paused_budget`, search for `spend over cap`.
+For `paused_budget`, check `hardStop` first.
+If `hardStop` is `true`, the worker pauses queued reads and automatic retries even below the monthly cap.
+The hard stop does not produce a `spend over cap` log line.
+To resume, the owner sets `CLAUDE_HARD_STOP` to `false` in Render and the service restarts.
+
+If `hardStop` is `false`, compare `costCents` with `capCents`. Search the logs for `spend over cap`.
 The total starts again each calendar month.
 The owner can raise `CLAUDE_MONTHLY_CAP_CENTS`. The owner must then restart the service.
-The worker resumes jobs when the API is awake and spending is below the cap.
+The worker resumes jobs when the API is awake, the hard stop is off and spending is below the cap.
 
 Each user also has a limit of 200 cents in 24 hours.
 At this limit, the read fails without a pause.
@@ -196,11 +201,17 @@ The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
+The API also returns 503 for manual retries and new Hindi translations.
+The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
+Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report.
+The message includes emergency numbers.
+The engine supplies new episode summaries and year review intros. Stored text stays available.
+The worker pauses queued reads and automatic retries.
 The monthly cap or the hourly failure limit can also block new Hindi translations.
 
 ### Never do without the owner
 
-The owner can activate [`CLAUDE_HARD_STOP`](DEPLOY.md#api-render-service-environment) to stop new uploads.
+The owner can activate [`CLAUDE_HARD_STOP`](DEPLOY.md#api-render-service-environment) to stop new Claude calls.
 Do not replace keys, change limits or select “Re-read”. A manual retry uses a report credit.
 
 ## A payment webhook fails

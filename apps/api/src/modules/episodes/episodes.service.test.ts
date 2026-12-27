@@ -1,6 +1,7 @@
 import { buildEpisode, type EpisodeVisit } from "@mediwise/engine";
 import fixture from "@mediwise/engine/fixtures/episode-workup.json" with { type: "json" };
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { env } from "../../config/env.js";
 import { estimateTokens } from "../assistant/index.js";
 import { userCostCentsLastDay } from "../spend/index.js";
 import {
@@ -67,6 +68,24 @@ beforeEach(() => {
     stop_reason: "tool_use",
     usage: { input_tokens: 1200, output_tokens: 90 },
   });
+});
+
+test("the hard stop returns the engine summary without calling Claude or saving the summary", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  visits = [visits[1]!];
+
+  const page = await getEpisode("user", "episode");
+
+  expect(create).not.toHaveBeenCalled();
+  expect(page.summary).toEqual([
+    "This episode has 1 report from one day.",
+    "1 result has watch or risk status and one value only.",
+  ]);
+  expect(summaries.size).toBe(0);
 });
 
 test("the read-only summary hash matches generation and changes with the visits", async () => {

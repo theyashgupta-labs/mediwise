@@ -195,7 +195,7 @@ async function tick() {
     if (!job) return false;
     if (job.kind === "process_report" && (await finishedProcessReport(job.payload))) {
       await updateJob(job, { status: "done", error: null }, false);
-    } else if (job.attempts > lastFailureAttempt || !(await parkIfOverBudget(job))) {
+    } else if (job.attempts > maxAttempts || !(await parkIfOverBudget(job))) {
       await runJob(job);
     }
     return true;
