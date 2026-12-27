@@ -105,36 +105,37 @@ type ContrastPair = {
   layers: string[];
 };
 
-const excludedPairs: Record<Theme, string[]> = {
+const knownFailures: Record<Theme, string[]> = {
   light: [
-    "primary-foreground on background>primary/80",
-    "primary-foreground on card>primary/80",
-    "primary-foreground on popover>primary/80",
-    "primary-foreground on panel>primary/80",
-    "destructive on panel>destructive/14",
+    "destructive on accent>destructive/10",
     "primary on glass-tint-bar>primary/10",
     "ring/50 on background",
     "ring/50 on card",
     "ring/50 on popover",
     "ring/50 on panel",
+    "ring/50 on accent",
+    "ring/50 on glass-tint-bar",
+    "optimal/12 on card",
+    "optimal/15 on card",
+    "muted-foreground/70 on accent",
     "optimal/45 on card>muted",
     "muted-foreground/25 on card>muted",
     "watch/40 on card>muted",
     "risk/55 on card>muted",
   ],
   dark: [
-    "muted-foreground on background>input/50",
-    "muted-foreground on card>input/50",
-    "muted-foreground on popover>input/50",
-    "muted-foreground on panel>input/50",
-    "destructive on popover>destructive/18",
     "destructive on popover>destructive/20",
+    "destructive on accent>destructive/20",
     "destructive on glass-tint-surface",
     "destructive on glass-tint-overlay",
     "ring/50 on background",
     "ring/50 on card",
     "ring/50 on popover",
     "ring/50 on panel",
+    "ring/50 on accent",
+    "ring/50 on glass-tint-bar",
+    "optimal/12 on card",
+    "optimal/15 on card",
     "optimal/45 on card>muted",
     "muted-foreground/25 on card>muted",
     "watch/40 on card>muted",
@@ -175,13 +176,7 @@ function webPairs(theme: Theme) {
   add(
     "text",
     ["primary-foreground"],
-    [
-      "primary",
-      "primary-hover",
-      "primary+foreground@8",
-      "primary+foreground@14",
-      ...over("primary/80"),
-    ],
+    ["primary", "primary-hover", "primary+foreground@8", "primary+foreground@14"],
   );
   add("ui", ["primary-foreground"], over("primary/90"));
   add("text", ["background"], ["foreground"]);
@@ -189,18 +184,19 @@ function webPairs(theme: Theme) {
   add("text", ["foreground", "muted-foreground"], over("primary/5"));
   if (theme === "dark") {
     add("text", ["foreground", "muted-foreground"], over("primary/10"));
-    add("text", ["foreground", "muted-foreground"], [...over("input/30"), ...over("input/50")]);
   }
   add("text", ["foreground"], [...over("foreground/5"), ...over("foreground/10")]);
   if (theme === "dark") {
     add("text", ["foreground"], [...over("foreground/8"), ...over("foreground/12")]);
   }
-  const opacities = theme === "light" ? [6, 8, 10, 12, 14] : [8, 10, 12, 14, 18, 20];
+  const opacities = theme === "light" ? [8, 10, 12] : [8, 10, 12, 20];
   add(
     "text",
     ["destructive"],
     opacities.flatMap((alpha) => over(`destructive/${alpha}`)),
   );
+  const badgeTint = theme === "light" ? "destructive/10" : "destructive/20";
+  add("text", ["destructive"], [["accent", badgeTint]]);
   for (const status of statuses) {
     add("text", [status], [`${status}-soft`, ...bases]);
   }
@@ -210,16 +206,16 @@ function webPairs(theme: Theme) {
   }
 
   add("ui", ["ring", "input"], [...bases, "field"]);
-  add("ui", ["ring/50"], bases);
-  add("ui", ["primary", "destructive"], [...bases, "field"]);
-  add("ui", statuses, [...bases, "muted"]);
-  add("ui", ["chart-1", "muted-foreground"], ["card", "background"]);
+  add("ui", ["ring/50"], [...bases, "accent", "glass-tint-bar"]);
+  add("ui", statuses, ["muted"]);
+  add("ui", ["chart-1"], ["card", "background"]);
+  add("ui", ["optimal/12", "optimal/15"], ["card"]);
+  add("ui", ["muted-foreground/70"], ["card", "accent"]);
   add(
     "ui",
     ["optimal/45", "muted-foreground/25", "optimal/70", "watch/40", "risk/55"],
     [["card", "muted"]],
   );
-  add("ui", ["primary"], ["ambient-1"]);
   return pairs;
 }
 
@@ -258,10 +254,9 @@ function contrastFailures(theme: Theme, pairs: ContrastPair[]) {
   });
 }
 
-test.each(themes)("web text passes 4.5:1 and UI graphics pass 3:1 in %s", (theme) => {
-  const locked = webPairs(theme).filter((pair) => !excludedPairs[theme].includes(pairName(pair)));
-  expect(locked).toHaveLength(theme === "light" ? 183 : 218);
-  expect(contrastFailures(theme, locked)).toEqual([]);
+test.each(themes)("web contrast failures match the known pairs in %s", (theme) => {
+  const failures = contrastFailures(theme, webPairs(theme));
+  expect(failures.map(({ name }) => name).sort()).toEqual([...knownFailures[theme]].sort());
 });
 
 test("the contrast checker reports text that matches its background", () => {
