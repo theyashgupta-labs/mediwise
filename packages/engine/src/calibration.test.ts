@@ -286,6 +286,55 @@ test("a watch ECG measurement stays outside the lab score and ranking", () => {
   expect(output.moveFirst).toEqual([]);
 });
 
+test("an ECG reports checked measurements and asks for a doctor review", () => {
+  expect(assessPanel("male-ecg").verdict).toBe(
+    "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
+  );
+  expect(assessPanel("female-ecg").verdict).toBe(
+    "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report.",
+  );
+});
+
+test("a status-only report counts unchecked measurements unless a lab marker is present", () => {
+  const ecg = maleEcg as EngineInput;
+  const values = [...ecg.values, { rawName: "Height", value: 170, unit: "cm" }];
+  const output = runEngine({ ...ecg, values });
+  expect(output.verdict).toBe(
+    "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report. Markers that we could not check: 1.",
+  );
+  expect(output.followUps).toEqual(runEngine({ ...ecg, values: [] }).followUps);
+  const lab = { rawName: "TSH", value: 2, unit: "bananas" };
+  expect(runEngine({ ...ecg, values: [...values, lab] }).verdict).toBe(
+    "We could not check any marker on this report against a calibrated range.",
+  );
+});
+
+test("a checked heart rate cannot stand in for unmapped lab values", () => {
+  const ecg = maleEcg as EngineInput;
+  const lab = { rawName: "Serum Zonulin", value: 12, unit: "ng/mL" };
+  const output = runEngine({ profile: ecg.profile, values: [lab, ecg.values[1]!] });
+  expect(output.unmapped).toEqual([lab]);
+  expect(output.markers).toMatchObject([{ markerKey: "heart_rate", status: "optimal" }]);
+  expect(output.verdict).toBe(
+    "We could not check any marker on this report against a calibrated range.",
+  );
+});
+
+test("a child gets no suggestions to measure missing markers", () => {
+  const output = assessPanel("child-lab");
+  expect(output.unmeasured).toEqual([]);
+  expect(output.followUps).toEqual([]);
+  expect(output.verdict).toBe(
+    "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+  );
+});
+
+test("the verdict counts PSA as unchecked below its age threshold", () => {
+  expect(assessPanel("before-psa").verdict).toBe(
+    "3 of 3 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+  );
+});
+
 test("two optimal markers give the all-in-range verdict", () => {
   expect(assessPanel("teen-female").verdict).toBe(
     "All 2 markers sit in your calibrated ranges. Nothing needs to move first.",
