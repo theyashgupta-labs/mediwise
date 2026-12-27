@@ -19,7 +19,7 @@ export function MarkerRow({ reportId, marker }: MarkerRowProps) {
     <Link
       {...markerLink(reportId, marker.markerKey)}
       data-testid={`marker-row-${marker.markerKey}`}
-      className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset sm:flex-nowrap sm:items-center"
+      className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:flex-nowrap sm:items-center"
     >
       <span className="min-w-0 flex-1 basis-40 space-y-0.5">
         <span className="flex flex-wrap items-center gap-2">

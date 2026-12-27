@@ -108,7 +108,7 @@ export function CreditSection({
             <button
               type="button"
               onClick={() => setAllFor(userId)}
-              className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+              className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
             >
               {t.common.showAll(group.events.length)}
               <ChevronDown className="size-4 shrink-0" aria-hidden />

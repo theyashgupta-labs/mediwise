@@ -29,7 +29,7 @@ function WatchRow({ item }: { item: WatchItem }) {
       to="/trends/$markerKey"
       params={{ markerKey: item.markerKey }}
       data-testid="watch-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 font-medium">{item.name}</span>

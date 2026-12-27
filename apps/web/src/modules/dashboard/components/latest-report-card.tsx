@@ -27,7 +27,7 @@ export function LatestReportCard({ report }: LatestReportCardProps) {
         to="/reports/$reportId"
         params={{ reportId: report.id }}
         data-testid="latest-report-link"
-        className="flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:flex-col lg:p-6 lg:text-center"
+        className="flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring lg:flex-col lg:p-6 lg:text-center"
       >
         {report.score !== null && tier && (
           <ScoreRing score={report.score} tier={tier} size="sm" className="shrink-0 lg:hidden" />
