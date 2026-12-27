@@ -5,16 +5,20 @@ import { parkIfOverBudget, resumeIfUnderBudget } from "./budget.js";
 const edge = vi.hoisted(() => ({
   tokens: { inputTokens: 0, outputTokens: 0, reads: 0 },
   jobs: new Map<string, string>(),
+  listQuestionsThisMonth: vi.fn(async () => []),
+  listJobsThisMonth: vi.fn(),
+  parkReply: vi.fn(async () => true),
   updateReportStatus: vi.fn(async () => undefined),
   warnings: [] as string[],
 }));
 
 vi.mock("../modules/spend/spend.repo.js", () => ({
-  listQuestionsThisMonth: async () => [],
-  listJobsThisMonth: async () => [{ userId: null, status: "done", usage: null, ...edge.tokens }],
+  listQuestionsThisMonth: edge.listQuestionsThisMonth,
+  listJobsThisMonth: edge.listJobsThisMonth,
+  hasParkedJobs: async () => [...edge.jobs.values()].includes("paused_budget"),
   parkJob: async ({ id }: { id: string }) => {
     edge.jobs.set(id, "paused_budget");
-    return true;
+    return edge.parkReply();
   },
   resumeParkedJobs: async () => {
     const parked = [...edge.jobs].filter(([, status]) => status === "paused_budget");
@@ -41,7 +45,10 @@ beforeEach(() => {
   edge.tokens = { inputTokens: 10_000, outputTokens: 0, reads: 1 };
   edge.jobs.clear();
   edge.jobs.set(job.id, "running");
-  edge.updateReportStatus.mockClear();
+  vi.clearAllMocks();
+  edge.listJobsThisMonth.mockImplementation(async () => [
+    { userId: null, status: "done", usage: null, ...edge.tokens },
+  ]);
 });
 
 test("over the cap the job is parked, its report shows paused, and one warning is logged per hour", async () => {
@@ -84,4 +91,61 @@ test("a parked job resumes when spend drops below the cap even if pausing the re
   edge.tokens.inputTokens = 0;
   await resumeIfUnderBudget();
   expect(edge.jobs.get(job.id)).toBe("queued");
+});
+
+test("a later poll resumes a job parked by another worker", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
+  edge.jobs.set("earlier", "paused_budget");
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get("earlier")).toBe("queued");
+
+  edge.jobs.set(job.id, "paused_budget");
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("queued");
+});
+
+test("a job resumes after the database parks it but the reply is lost", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  edge.tokens.inputTokens = 0;
+  edge.jobs.set("earlier", "paused_budget");
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get("earlier")).toBe("queued");
+
+  edge.tokens.inputTokens = 10_000;
+  edge.parkReply.mockRejectedValueOnce(new Error("Connection lost"));
+  await expect(parkIfOverBudget(job)).rejects.toThrow("Connection lost");
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
+
+  edge.tokens.inputTokens = 0;
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("queued");
+});
+
+test("a poll with no parked jobs skips both monthly spend reads", async () => {
+  await resumeIfUnderBudget();
+
+  expect(edge.listJobsThisMonth).not.toHaveBeenCalled();
+  expect(edge.listQuestionsThisMonth).not.toHaveBeenCalled();
+});
+
+test("a job parked by another worker stays paused above the cap", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  edge.jobs.set(job.id, "paused_budget");
+
+  await resumeIfUnderBudget();
+
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
+});
+
+test("a resumed job is parked again if spend exceeds the cap before it runs", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  edge.tokens.inputTokens = 0;
+  edge.jobs.set(job.id, "paused_budget");
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("queued");
+
+  edge.jobs.set(job.id, "running");
+  edge.tokens.inputTokens = 10_000;
+  expect(await parkIfOverBudget(job)).toBe(true);
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
 });
