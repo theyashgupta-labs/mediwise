@@ -19,6 +19,7 @@ import {
   markerText,
   matchRange,
   mergeEcg,
+  noMarkersChecked,
   normaliseUnit,
   patternText,
   rankMoveFirst,
@@ -308,10 +309,11 @@ export async function getReportDetail(
         doctorQuestions: single?.doctorQuestions ?? read.doctorQuestions,
         narrative: read.narrative,
       };
+  const unchecked = noMarkersChecked(report.verdict);
   const detail = {
     ...read,
-    verdict: report.verdict && reportVerdict(report.verdict, settled.findings, locale),
-    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions),
+    verdict: report.verdict && reportVerdict(report.verdict, settled.findings, locale, unchecked),
+    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions, unchecked),
     studies: storedStudies.map((study) => toStudy(study, locale)),
     labs: [
       ...new Set([
@@ -344,14 +346,15 @@ function withClaudeText<T extends ClaudeText>(
   translations: StoredTranslations | undefined,
   alone: boolean,
   reopenedQuestions: string[],
+  unchecked: boolean,
 ): T {
   const stored = locale === "en" || alone ? undefined : translations?.[locale];
   const translate = locale !== "en" && (alone || stored?.status === "done");
   const put = (english: string) =>
     translate ? (stored?.text[english] ?? localizeSharedText(english)) : english;
   const translateSentence = (english: string) => {
-    if (!translate) return reportVerdict(english, text.findings, "en");
-    const verdict = reportVerdict(english.trim(), text.findings, locale);
+    if (!translate) return reportVerdict(english, text.findings, "en", unchecked);
+    const verdict = reportVerdict(english.trim(), text.findings, locale, unchecked);
     return verdict === english.trim() ? put(english) : verdict;
   };
   return {

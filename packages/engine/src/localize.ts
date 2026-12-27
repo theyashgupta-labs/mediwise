@@ -100,10 +100,18 @@ export function localizeVerdict(verdict: string, locale: TextLocale): string {
   return verdict;
 }
 
+export function noMarkersChecked(verdict: string | null | undefined) {
+  return (
+    verdict?.includes("We could not check any marker on this report against a calibrated range.") ??
+    false
+  );
+}
+
 export function reportVerdict(
   text: string,
   findings: { kind: FindingKind; severity: FindingSeverity }[],
   locale: TextLocale,
+  unchecked = noMarkersChecked(text),
 ) {
   const translated = localizeVerdict(text, locale);
   const visible = findings.some(
@@ -111,9 +119,6 @@ export function reportVerdict(
       (kind === "risk" || kind === "study" || kind === "change") && severity !== "optimal",
   );
   if (!text.includes(doctorAdvice)) return translated;
-  const unchecked = text.includes(
-    "We could not check any marker on this report against a calibrated range.",
-  );
   if (locale === "hi" && translated.includes(hindiDoctorAdvice)) {
     const other = unchecked ? "अन्य " : "";
     const warning = `कम से कम एक ${other}वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।`;

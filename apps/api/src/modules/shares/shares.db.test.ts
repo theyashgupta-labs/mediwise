@@ -1226,16 +1226,30 @@ test.each(ecgReadings)("all four views flag $name once with a $status lab copy",
   expect.soft(facts).toHaveLength(1);
 });
 
-test.each([false, true])(
-  "a saved verdict keeps both warnings with an unrelated finding present %s",
-  async (unrelated) => {
+const verdictCases = (["whole verdict", "one sentence at a time"] as const).flatMap((shape) =>
+  (["en", "hi"] as const).flatMap((locale) =>
+    [false, true].flatMap((finding) =>
+      [false, true].map((unchecked) => ({ shape, locale, finding, unchecked })),
+    ),
+  ),
+);
+
+test.each(verdictCases)(
+  "$shape in $locale with finding $finding and unchecked markers $unchecked",
+  async ({ shape, locale, finding, unchecked }) => {
     const rows = panel({ systolic_bp: 115 }, "optimal");
-    const { reportId, owner } = await sharePanel(unrelated ? [...rows, reactive] : rows);
+    const { reportId, owner } = await sharePanel(finding ? [...rows, reactive] : rows);
+    const first = unchecked
+      ? "We could not check any marker on this report against a calibrated range."
+      : "1 of 1 markers sit in your calibrated ranges.";
     const advice = "Ask your doctor about each other value outside its calibrated range.";
-    const verdict = `1 of 1 markers sit in your calibrated ranges. ${advice}`;
+    const sentences = [first, advice, "We could not check 1 study page."];
+    const verdict = sentences.join(" ");
     const cipher = await cipherFor(owner);
     const narrative = {
-      sections: [{ heading: "The headline", sentences: [{ text: advice, markerKeys: [] }] }],
+      sections: [
+        { heading: "The headline", sentences: sentences.map((text) => ({ text, markerKeys: [] })) },
+      ],
     };
     await db
       .update(reports)
@@ -1246,19 +1260,38 @@ test.each([false, true])(
       })
       .where(eq(reports.id, reportId));
 
-    const snapshot = emptySnapshot();
-    await addVisit(snapshot, reportId);
-    snapshot.reports[0]!.score = 85;
-    snapshot.reports[0]!.verdict = verdict;
-    const english = await getReportDetail(owner, reportId);
-    const hindi = await getReportDetail(owner, reportId, "hi");
-    const warning = "At least one value is outside its calibrated range.";
-    expect(english.verdict).toContain(warning);
-    expect(english.verdict).not.toMatch(/each other value|Nothing needs to move first/);
-    expect(english.narrative?.sections[0]?.sentences[0]?.text).toContain(warning);
-    expect(hindi.verdict).toContain("पूरी रिपोर्ट");
-    expect(hindi.narrative?.sections[0]?.sentences[0]?.text).toContain("पूरी रिपोर्ट");
-    expect(buildContext(snapshot).text).toContain(warning);
+    const detail = await getReportDetail(owner, reportId, locale);
+    const headline = detail.narrative?.sections[0]?.sentences.map(({ text }) => text);
+    const actual = shape === "whole verdict" ? detail.verdict : headline?.join(" ");
+    const other = unchecked ? "other " : "";
+    const hindiOther = unchecked ? "अन्य " : "";
+    const expected =
+      locale === "en"
+        ? [
+            first,
+            finding &&
+              `Ask your doctor about the ${other}values in the findings that are outside their calibrated ranges.`,
+            `At least one ${other}value is outside its calibrated range. Ask your doctor to read the full report.`,
+            "We could not check 1 study page.",
+          ]
+        : [
+            unchecked
+              ? "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके।"
+              : "1 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।",
+            finding &&
+              `नतीजों में दी गई जो ${hindiOther}वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर हैं, उनके बारे में अपने डॉक्टर से पूछें।`,
+            `कम से कम एक ${hindiOther}वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।`,
+            "हम रिपोर्ट का 1 पेज नहीं जाँच सके।",
+          ];
+    const text = expected.filter(Boolean).join(" ");
+    expect(actual).toBe(text);
+    if (shape === "whole verdict" && locale === "en") {
+      const snapshot = emptySnapshot();
+      await addVisit(snapshot, reportId);
+      snapshot.reports[0]!.score = 85;
+      snapshot.reports[0]!.verdict = verdict;
+      expect(buildContext(snapshot).text).toContain(text);
+    }
   },
 );
 
