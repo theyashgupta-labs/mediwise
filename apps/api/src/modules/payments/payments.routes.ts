@@ -20,7 +20,7 @@ export const paymentsWebhookRoutes = new Hono().use(paymentsEnabled).post("/webh
 
 export const paymentsRoutes = new Hono<AuthEnv>()
   .use(paymentsEnabled)
-  .get("/packs", (c) => c.json(listPacks()))
+  .get("/packs", async (c) => c.json(await listPacks()))
   .post("/orders", validate("json", createOrderSchema), async (c) =>
     c.json(await createOrder(c.var.userId, c.var.email, c.req.valid("json").packId), 201),
   )

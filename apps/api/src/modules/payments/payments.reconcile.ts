@@ -6,7 +6,7 @@ import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
 import { paymentCurrency } from "./payments.config.js";
 import * as repo from "./payments.repo.js";
-import { paymentRule } from "./payments.service.js";
+import { initialNote, paymentRule } from "./payments.service.js";
 
 const paymentSchema = z.record(z.string(), z.unknown());
 type Payment = z.infer<typeof paymentSchema>;
@@ -114,7 +114,7 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
   const ids = inspect(attempts, order, final);
   if (!ids.length) {
     log.info(`payment check order=${orderId} result=no_qualifying_payment`);
-    if (final && (order.providerPaymentId || (await repo.findPurchase(orderId)))) {
+    if (final && (order.paidAt || (await repo.findPurchase(orderId)))) {
       alert(orderId, "missing_payment");
     }
     return;
@@ -163,6 +163,8 @@ export async function recordReviewedPurchase(orderId: string, paymentId: string)
   if (!matches(payment, order) || !matchesDashboardId(payment.cf_payment_id, paymentId)) {
     throw new PaymentFailure("mismatch");
   }
-  if (!(await repo.recordPurchase(order, paymentId))) throw new PaymentFailure("ledger");
+  if (!(await repo.recordPurchase(order, paymentId, undefined, { initialNote }))) {
+    throw new PaymentFailure("ledger");
+  }
   log.info(`payment credited order=${orderId} source=operator`);
 }

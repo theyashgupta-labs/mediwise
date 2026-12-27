@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
+import { isOverBudget } from "../spend/index.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
 import {
   maxOrdersPerHour,
@@ -21,8 +22,14 @@ const stubProvider: PaymentProvider = {
 
 const checkMinutes = [15, 60, 24 * 60];
 
-export function listPacks() {
-  return paymentPacks;
+export async function listPacks() {
+  let readsPaused = false;
+  try {
+    readsPaused = await isOverBudget();
+  } catch (error) {
+    log.error("Could not check the report budget for credit packs", error);
+  }
+  return paymentPacks.map((pack) => ({ ...pack, readsPaused }));
 }
 
 export async function createOrder(userId: string, email: string, packId: string) {
@@ -75,10 +82,17 @@ export async function getOrder(userId: string, id: string) {
   const { status, credits, amount } = order;
   let partialRefund = false;
   if (status === "refunded") {
-    const { refunded, purchaseNote } = await repo.findRefundTotals(userId, id);
-    partialRefund = refunded - extraPaise(extraPayments(purchaseNote)) < amount;
+    const { refunded, purchaseNote, missingAmounts } = await repo.findRefundTotals(userId, id);
+    const extras = extraPayments(purchaseNote);
+    const earlyRefunds = Object.values(extras).filter((paise) => paise === 0).length;
+    const paid = amount * (1 + earlyRefunds) + extraPaise(extras);
+    partialRefund = missingAmounts === 0 && refunded < paid;
   }
   return { id: order.id, status, credits, partialRefund };
+}
+
+export function initialNote(storedId: string | null, paymentId: string) {
+  return storedId && storedId !== paymentId ? JSON.stringify({ [storedId]: 0 }) : null;
 }
 
 function extraPayments(note: string | null): Record<string, number> {
@@ -94,8 +108,16 @@ export function paymentRule(
   event: Exclude<PaymentEvent, { kind: "ignored" }>,
 ): repo.PaymentRule {
   return (purchase, totalPaise) => {
-    let extras = extraPayments(purchase.note);
     const { paymentId } = event;
+    if (!purchase) {
+      return {
+        note: null,
+        uncoveredPaise: totalPaise,
+        keepStatus: false,
+        providerPaymentId: event.kind === "refunded" ? paymentId || undefined : undefined,
+      };
+    }
+    let extras = extraPayments(purchase.note);
     let note = null;
     if (paymentId && paymentId !== purchase.paymentRef) {
       const previous = Object.hasOwn(extras, paymentId) ? extras[paymentId]! : 0;
@@ -136,7 +158,7 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
   }
   const rule = paymentRule(order.amount, event);
   if (event.kind === "paid") {
-    if (await repo.recordPurchase(order, event.paymentId, rule)) {
+    if (await repo.recordPurchase(order, event.paymentId, rule, { initialNote })) {
       log.info(`payment credited order=${order.id} credits=${order.credits}`);
     }
     return;

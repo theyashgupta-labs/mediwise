@@ -446,6 +446,40 @@ async function newOrder(...payments: string[]) {
   return { id, userId, deliver, deltas, expectState };
 }
 
+async function refundWithId(orderId: string, paymentId: string) {
+  const body = JSON.parse(refundBody);
+  body.data.refund.order_id = orderId;
+  body.data.refund.cf_payment_id = paymentId;
+  body.data.refund.cf_refund_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+}
+
+test.each(["shared", "blank"])(
+  "two early refunds with %s payment IDs preserve both ledgers",
+  async (scenario) => {
+    const first = await newOrder();
+    const second = await newOrder();
+    const paymentId = scenario === "blank" ? "" : `${second.id}-P2`;
+    await refundWithId(first.id, paymentId);
+    await refundWithId(second.id, paymentId);
+    for (const order of [first, second]) {
+      await order.expectState(-5, "refunded", [-5]);
+      if (!paymentId) expect((await findOrderById(order.id))?.providerPaymentId).toBeNull();
+    }
+    await second.deliver("P2");
+    await first.deliver("P1");
+    for (const order of [first, second]) {
+      await order.expectState(0, "refunded", [-5]);
+      const rows = await db
+        .select({ delta: creditsLedger.delta })
+        .from(creditsLedger)
+        .where(eq(creditsLedger.paymentOrderId, order.id))
+        .orderBy(creditsLedger.delta);
+      expect(rows).toEqual([{ delta: -5 }, { delta: 5 }]);
+    }
+  },
+);
+
 test("a paid order reports no partial refund and exposes no amounts", async () => {
   const { userId, id } = await newOrder("P1");
   expect(await getOrder(userId, id)).toEqual({
@@ -464,6 +498,61 @@ test.each([
   const { userId, id, deliver } = await newOrder("P1");
   for (const amount of amounts) await deliver(refund("P1", amount));
   expect(await getOrder(userId, id)).toEqual({ id, status: "refunded", credits: 5, partialRefund });
+});
+
+test.each([
+  { amount: 19900, balance: 0, delta: -5 },
+  { amount: 9950, balance: 2, delta: -3 },
+])("an early refund of $amount preserves the ledger", async ({ amount, balance, delta }) => {
+  for (const payments of [["P1"], ["P1", "P2"], ["P2", "P1"]]) {
+    const { userId, id, deliver, expectState } = await newOrder();
+    await deliver(refund("P2", amount));
+    for (const payment of payments) await deliver(payment);
+    await expectState(balance, "refunded", [delta]);
+    expect((await getOrder(userId, id)).partialRefund).toBe(true);
+  }
+
+  for (const payment of ["P1", undefined]) {
+    const { userId, id, deliver, expectState } = await newOrder();
+    await deliver(refund(payment, amount));
+    await deliver("P1");
+    await expectState(balance, "refunded", [delta]);
+    expect((await getOrder(userId, id)).partialRefund).toBe(amount < 19900);
+  }
+
+  const { userId, id, deliver, expectState } = await newOrder();
+  await deliver(refund("P2", amount));
+  await deliver("P1");
+  await deliver(refund("P1"));
+  await expectState(0, "refunded", [delta, -5 - delta]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(amount < 19900);
+});
+
+test("two half refunds on different payments leave half the money outstanding", async () => {
+  const { userId, id, deliver, expectState } = await newOrder();
+  await deliver(refund("P2", 9950));
+  await deliver("P1");
+  await deliver(refund("P1", 9950));
+  await expectState(0, "refunded", [-3, -2]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(true);
+  await deliver("P2");
+  await deliver(refund("P1", 9950));
+  await deliver(refund("P2", 9950));
+  await expectState(0, "refunded", [-3, -2, 0, 0]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(false);
+});
+
+test("one refund with no recorded amount suppresses the partial refund message", async () => {
+  const { userId, id, deliver, expectState } = await newOrder("P1");
+  const first = refund("P1", 9950);
+  await deliver(first);
+  await deliver(refund("P1", 9950));
+  await db
+    .update(creditsLedger)
+    .set({ note: null })
+    .where(eq(creditsLedger.paymentRef, first.refundId));
+  await expectState(0, "refunded", [-3, -2]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(false);
 });
 
 test("a partial refund before payment stays partial after the purchase posts", async () => {
