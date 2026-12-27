@@ -2731,6 +2731,76 @@ async function labWithoutBirthDate(
 const clearLab = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
 const uncheckedPage =
   "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.";
+const twoUncheckedPages =
+  "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.";
+
+test.each([
+  { pageFiles: ["a", "b"], page: 1, expected: uncheckedPage },
+  { pageFiles: ["a", "b"], page: 2, expected: uncheckedPage },
+  { pageFiles: ["a", "b", "b"], page: 1, expected: twoUncheckedPages },
+  { pageFiles: ["a", "a"], page: 2, expected: clearLab },
+  { pageFiles: ["a", "a"], page: 0, expected: clearLab },
+  { pageFiles: ["a", "a"], page: -1, expected: clearLab },
+  { pageFiles: ["a", "a"], page: 9, expected: clearLab },
+  { pageFiles: ["a", "b"], page: 9, expected: twoUncheckedPages },
+])(
+  "a marker on page $page covers only its lab file in $pageFiles",
+  async ({ pageFiles, page, expected }) => {
+    const read = await readLabRows([["Ferritin", 65, "ng/mL", null, page]], [], {
+      pageFiles,
+      vitals: [],
+      hasStudies: false,
+    });
+    expect(read.output.verdict).toBe(expected);
+  },
+);
+
+test.each([0, -1])(
+  "a marker citing page %i cannot clear the empty first lab file",
+  async (page) => {
+    const read = await readLabRows(
+      [
+        ["Ferritin", 65, "ng/mL", null, 2],
+        ["HbA1c", 5, "%", null, page],
+      ],
+      [],
+      { pageFiles: ["a", "b"], vitals: [], hasStudies: false },
+    );
+    expect(read.markerRows).toMatchObject([{ reportFileId: "b" }, { reportFileId: null }]);
+    expect(read.output.verdict).toContain("We could not check 1 study page.");
+  },
+);
+
+test("a population row leaves its lab file unchecked alongside an unread study page", async () => {
+  const read = await readLabRows(
+    [
+      ["Ferritin", 65, "ng/mL", null, 1],
+      ["> 60 years", 20, "ng/mL", null, 2],
+    ],
+    [],
+    { pageFiles: ["a", "b"], vitals: [], hasStudies: true, uncheckedStudyPages: 1 },
+  );
+  expect(read.output.verdict).toBe(twoUncheckedPages);
+});
+
+test("a vital cannot cover the first lab file when only the second has a marker", async () => {
+  const read = await readLabRows([["Ferritin", 65, "ng/mL", null, 2]], [], {
+    pageFiles: ["a", "b"],
+    vitals: [{ rawName: "Pulse", markerKey: "pulse", value: 70, unit: "bpm" }],
+    hasStudies: true,
+  });
+  expect(read.output.verdict).toContain("We could not check 1 study page.");
+});
+
+test("a job retry counts the empty lab file exactly once", async () => {
+  await labWithoutBirthDate(true, 42);
+  files.rows[1]!.pageClasses = ["lab_panel"];
+  files.earlier.mockRejectedValueOnce(new Error("Visit lookup failed"));
+  const usage = reportUsage();
+  await expect(studyJob("empty-lab", usage)).rejects.toThrow("Visit lookup failed");
+  await studyJob("empty-lab", usage, 2);
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
 
 test("a successful study read with no rows blocks the all-clear beside a scored lab", async () => {
   const input = studyResult(1);
@@ -2769,8 +2839,18 @@ test("a raw image inside a lab PDF blocks the all-clear", async () => {
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
 });
 
+test("a scan in another file cannot cover a film inside a lab PDF", async () => {
+  await labWithoutBirthDate(true, 42);
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  files.rows[0]!.mime = "application/pdf";
+  files.rows[0]!.pageClasses = ["lab_panel", "raw_image"];
+  files.raw.set("path-0", pdf);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
+
 test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
-  "a lab verdict counts a two-page film file once and checks it against a %s study",
+  "both pages of a separate film file remain unchecked beside a lab and a %s study",
   async (kind) => {
     const input = studyResult(1);
     input.studies[0]!.kind = kind;
@@ -2783,6 +2863,21 @@ test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
       pageClasses: ["raw_image", "raw_image"],
     });
     files.raw.set("film.pdf", pdf);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(twoUncheckedPages);
+  },
+);
+
+test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
+  "a lab verdict counts a film according to the %s study in the same file",
+  async (kind) => {
+    const input = studyResult(1);
+    input.studies[0]!.kind = kind;
+    await labWithoutBirthDate(true, 42, input);
+    files.rows[1]!.mime = "application/pdf";
+    files.rows[1]!.pageClasses = ["imaging_report", "raw_image"];
+    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+    files.raw.set("path-1", pdf);
     await processReport("r", reportUsage());
     expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
       kind === "other" || kind === "ecg" ? uncheckedPage : clearLab,
@@ -2802,19 +2897,17 @@ test("an empty scan leaves both its page and its film unchecked beside a lab", a
   });
   files.raw.set("film.jpg", files.raw.get("path-0")!);
   await processReport("r", reportUsage());
-  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.",
-  );
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(twoUncheckedPages);
 });
 
-test("one scan covers only one of two films in a study-only verdict", async () => {
+test("a study-only verdict counts both films in other files", async () => {
   await photos([2, 3, 4]);
   stubStudies(async () => studyResult(2));
   files.rows[1]!.pageClasses = ["raw_image"];
   files.rows[2]!.pageClasses = ["raw_image"];
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 2 study pages.",
   );
 });
 
@@ -2890,6 +2983,7 @@ test("a report keeps both empty study rows and counts both unchecked pages", asy
 function readLabRows(
   rows: (string | number | null)[][],
   mappings: { index: number; markerKey: string }[] = [],
+  facts?: Parameters<typeof readReport>[4],
 ) {
   edge.create.mockResolvedValueOnce({
     content: [
@@ -2906,9 +3000,10 @@ function readLabRows(
   edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
   return readReport(
     "r",
-    [{ text: "Blood panel" }],
+    (facts?.pageFiles ?? ["lab"]).map(() => ({ text: "Blood panel" })),
     { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
     reportUsage(),
+    facts,
   );
 }
 

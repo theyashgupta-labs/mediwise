@@ -76,6 +76,23 @@ async function doneReport(
   return { reportId: report!.id, studyId: stored!.id };
 }
 
+test("Home returns the unchecked flag without exposing the stored verdict", async () => {
+  const profileId = randomUUID();
+  await db.insert(schema.profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Mira Sample",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  const verdict = "We could not check 2 study pages.";
+  await db.insert(schema.reports).values({ profileId, sourceKind: "pdf", status: "done", verdict });
+  const res = await testClient(app).dashboard.$get({ query: { profileId } });
+  const page = await res.json();
+  expect(page).toMatchObject({ latestUnchecked: true });
+  expect(JSON.stringify(page)).not.toContain(verdict);
+});
+
 test("Home names the newest stored finding with its printed result", async () => {
   const profileId = randomUUID();
   await db.insert(schema.profiles).values({
