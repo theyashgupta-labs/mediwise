@@ -7,5 +7,5 @@ export {
   orderedLaterVisits,
   proposeLinks,
   removeDetectedLinks,
-  settleStored,
+  settleReport,
 } from "./links.service.js";

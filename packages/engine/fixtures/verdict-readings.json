@@ -1,5 +1,230 @@
 [
   {
+    "name": "a blank repeat weight keeps the checked BMI",
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" },
+      { "rawName": "Weight", "value": "", "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "a blank study height does not add an unchecked BMI",
+    "values": [{ "rawName": "Weight", "value": 65, "unit": "kg" }],
+    "measurements": [{ "rawName": "Height", "value": "  ", "unit": "cm" }],
+    "expected": "clear"
+  },
+  {
+    "name": "a printed BMI takes precedence over an unreadable height",
+    "values": [
+      { "rawName": "BMI", "value": 22.4, "unit": "kg/m²" },
+      { "rawName": "Height", "value": "unclear", "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "the printed BMI takes precedence over rounding a single pair",
+    "values": [
+      { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "a computed BMI 0.6 above the printed BMI blocks the all-clear",
+    "values": [
+      { "rawName": "BMI", "value": 24.4, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 81, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "a computed BMI below every printed BMI can block the all-clear",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "BMI", "value": 23, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": 50, "unit": "kg" }],
+    "expected": "outside"
+  },
+  {
+    "name": "one printed BMI within 0.5 of the computed BMI keeps precedence",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "BMI", "value": 24.5, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 81, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "a printed BMI takes precedence over an unreadable weight",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": "unclear", "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "an exact weight repeat keeps the printed BMI",
+    "values": [
+      { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "the same height in metres and centimetres keeps the printed BMI",
+    "values": [
+      { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Height", "value": 1.7, "unit": "m" }],
+    "expected": "clear"
+  },
+  {
+    "name": "a printed BMI still permits a second weight to block the all-clear",
+    "values": [
+      { "rawName": "BMI", "value": 22.4, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" },
+      { "rawName": "Weight", "value": 110, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "a printed BMI keeps an unreadable repeat weight unchecked",
+    "values": [
+      { "rawName": "BMI", "value": 22.4, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": "unclear", "unit": "kg" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a study page that we could not read blocks the all-clear",
+    "uncheckedStudyPages": 1,
+    "expected": "page"
+  },
+  {
+    "name": "a lab QTc uses the ECG range",
+    "values": [{ "rawName": "QTc", "value": 520, "unit": "ms" }],
+    "expected": "outside"
+  },
+  {
+    "name": "an optimal lab ECG alias preserves the all-clear",
+    "values": [{ "rawName": "Ventricular rate", "value": 76, "unit": "bpm" }],
+    "expected": "clear"
+  },
+  {
+    "name": "a lab QTc with an unknown unit stays unchecked",
+    "values": [{ "rawName": "Corrected QT", "value": 405, "unit": "unknown" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "an unreadable height and a weight count as one unchecked BMI",
+    "values": [
+      { "rawName": "Height", "value": "unclear", "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a study weight with an unknown unit blocks the all-clear with a lab height",
+    "values": [{ "rawName": "Height", "value": 170, "unit": "cm" }],
+    "measurements": [{ "rawName": "Weight", "value": 65, "unit": "unknown" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "the verdict includes BMI from a second lab weight",
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" },
+      { "rawName": "Weight", "value": 110, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "a study repeat changes the BMI verdict once across both inputs",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "measurements": [
+      { "rawName": "Weight", "value": 65, "unit": "kg" },
+      { "rawName": "Weight", "value": 110, "unit": "kg" }
+    ],
+    "expected": "study"
+  },
+  {
+    "name": "two heights with the same weight in kg and lbs keep both BMIs checked",
+    "values": [
+      { "rawName": "Height", "value": 175, "unit": "cm" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": 154, "unit": "lbs" }],
+    "expected": "clear"
+  },
+  {
+    "name": "weights 0.5 kg apart still give a BMI for the heavier reading at each height",
+    "values": [
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Height", "value": 168, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" },
+      { "rawName": "Weight", "value": 70.5, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "two heights with weights 0.6 kg apart leave BMI unchecked",
+    "values": [
+      { "rawName": "Height", "value": 175, "unit": "cm" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" },
+      { "rawName": "Weight", "value": 70.6, "unit": "kg" }
+    ],
+    "expected": "unchecked"
+  },
+  {
+    "name": "different heights and weights count as one unchecked BMI when pairings are unclear",
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" },
+      { "rawName": "Height", "value": 175, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" }
+    ],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a readable repeat keeps the unchecked BMI count for an unreadable study weight",
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": "65*", "unit": "kg" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a repeated height in metres keeps the same BMI",
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 65, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Height", "value": 1.7, "unit": "m" }],
+    "expected": "clear"
+  },
+  {
     "name": "an unmapped lab row cannot hide a risky QTc",
     "noDefaultLab": true,
     "values": [{ "rawName": "Serum Zonulin", "value": 12, "unit": "ng/mL" }],

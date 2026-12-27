@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import {
-  catalogByKey,
+  catalogWithStudiesByKey,
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
@@ -100,6 +100,8 @@ Content rules:
 14. Keep the medical names the report uses, for example HbA1c or LDL.
 15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
 - Markers that we could not check: N.
+- We could not check 1 study page.
+- We could not check N study pages.
 - Ask your doctor about each other value outside its calibrated range.
 - We could not check any marker on this report against a calibrated range.
 
@@ -250,7 +252,7 @@ function reportFacts(output: EngineOutput, profile: EngineProfile) {
     "Markers (key | name | value | status | optimal range):",
     ...results.map(
       (result) =>
-        `${result.markerKey} | ${catalogByKey.get(result.markerKey)?.name} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(result.calibrated?.optimalLow, result.calibrated?.optimalHigh)}`,
+        `${result.markerKey} | ${catalogWithStudiesByKey.get(result.markerKey)?.name} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(result.calibrated?.optimalLow, result.calibrated?.optimalHigh)}`,
     ),
   ];
   return lines.join("\n");

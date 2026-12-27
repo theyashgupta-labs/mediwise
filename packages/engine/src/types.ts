@@ -20,6 +20,7 @@ export type EngineInput = {
   profile: EngineProfile;
   values: EngineValue[];
   measurements?: EngineValue[];
+  uncheckedStudyPages?: number;
 };
 
 export type MarkerStatus = "optimal" | "watch" | "risk" | "unknown";
@@ -148,7 +149,13 @@ export type VisitStudy = PatternStudy & {
   performedAt?: string | null;
   labName?: string | null;
   result?: string | null;
-  measurements: { key: string; value: number | null; unit: string | null; status: StoredStatus }[];
+  measurements: {
+    key: string;
+    value: number | null;
+    valueText?: string | null;
+    unit: string | null;
+    status: StoredStatus;
+  }[];
 };
 
 export type Visit = {

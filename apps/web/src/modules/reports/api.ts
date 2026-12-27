@@ -15,6 +15,10 @@ export async function deleteReport(id: string) {
   return send(api.reports[":id"].$delete({ param: { id } }));
 }
 
+export async function deleteReportDraft(id: string) {
+  return send(api.reports[":id"].draft.$delete({ param: { id } }));
+}
+
 export async function endShare({ reportId, shareId }: { reportId: string; shareId: string }) {
   return send(
     api.reports[":id"].share[":shareId"].$delete({
@@ -76,8 +80,8 @@ export async function updateLink({
   );
 }
 
-export async function markReportUploaded(id: string) {
-  return request(api.reports[":id"].uploaded.$post({ param: { id } }));
+export async function markReportUploaded(id: string, profileId?: string) {
+  return request(api.reports[":id"].uploaded.$post({ param: { id }, query: { profileId } }));
 }
 
 export async function retryReport(id: string) {

@@ -1,3 +1,4 @@
+import { Cashfree } from "cashfree-pg";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
@@ -6,9 +7,12 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { paymentsWebhookRoutes } from "./payments.routes.js";
+import { createOrder } from "./payments.service.js";
 
 const secretKey = "test-cashfree-secret";
 const repo = vi.hoisted(() => ({
+  insertOrder: vi.fn(),
+  closeUnstartedOrder: vi.fn(),
   findOrderById: vi.fn(),
   recordPurchase: vi.fn(),
   recordRefund: vi.fn(),
@@ -74,6 +78,19 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+test("a failed write to close payment checks preserves the original Cashfree error", async () => {
+  const error = new Error("timeout");
+  vi.spyOn(Cashfree.prototype, "PGCreateOrder").mockRejectedValueOnce(error);
+  repo.closeUnstartedOrder.mockRejectedValueOnce(new Error("write failed"));
+  await expect(createOrder("buyer", "buyer@example.com", "pack_5")).rejects.toBe(error);
+  expect(repo.closeUnstartedOrder).toHaveBeenCalledTimes(1);
+  const [id] = repo.closeUnstartedOrder.mock.calls[0]!;
+  expect(vi.mocked(log.warn).mock.calls).toEqual([
+    [`payment order create failed order=${id}`],
+    [`payment order close failed order=${id}`],
+  ]);
 });
 
 test.each([

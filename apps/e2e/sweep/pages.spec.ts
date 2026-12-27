@@ -275,7 +275,11 @@ async function firstLink(page: Page, path: string, pattern: RegExp) {
 test("every web page at each width and theme", async ({ browser }) => {
   const password = process.env.MEDIWISE_DEMO_PASSWORD;
   if (!label) throw new Error("Set SWEEP_LABEL, for example before-medi-191.");
-  if (!password) throw new Error("MEDIWISE_DEMO_PASSWORD is not set. Run through with-env.sh.");
+  if (!password)
+    throw new Error(
+      "MEDIWISE_DEMO_PASSWORD is not set. " +
+        "Run through ~/.dispatch/vault-run --keys MEDIWISE_DEMO_PASSWORD -- <command>.",
+    );
   mkdirSync(resultsDir, { recursive: true });
 
   checkSelection(only, [

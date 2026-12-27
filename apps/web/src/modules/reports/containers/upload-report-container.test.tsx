@@ -1,9 +1,18 @@
 /** @vitest-environment jsdom */
 import { policyVersion } from "@mediwise/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
-import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
+import {
+  familyNetwork,
+  memberProfile,
+  never,
+  problem,
+  renderApp,
+  resetApp,
+  selfProfile,
+} from "@/test/render-app";
 
 const forget = vi.hoisted(() => vi.fn<() => void>());
 
@@ -53,6 +62,55 @@ function pickPdf() {
   const file = new File(["report"], "manual.pdf", { type: "application/pdf" });
   fireEvent.change(screen.getByTestId("upload-input"), { target: { files: [file] } });
 }
+
+test("Upload confirms the original report for the profile selected on retry", async () => {
+  const id = "00000000-0000-4000-8000-000000000123";
+  const path = `/reports/${id}/uploaded`;
+  let attempts = 0;
+  const requests = familyNetwork({
+    "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
+    "POST /reports": () => ({ id, uploadUrls: ["https://storage.example/manual.pdf"] }),
+    [`POST ${path}`]: () => {
+      attempts++;
+      if (attempts <= 2) return problem(503, "Confirmation unavailable");
+      return { id, status: "queued", profileId: memberProfile.id };
+    },
+    [`GET /reports/${id}`]: never,
+  });
+  vi.stubGlobal(
+    "XMLHttpRequest",
+    class {
+      upload = {};
+      status = 200;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+      onload?: () => void;
+      send() {
+        this.onload?.();
+      }
+    },
+  );
+  await renderApp("/reports/upload");
+  const main = await screen.findByRole("main");
+  const switcher = await within(main).findByTestId("profile-switcher-inline");
+  await within(switcher).findByText(selfProfile.name);
+  pickPdf();
+  fireEvent.click(screen.getByTestId("upload-submit"));
+  await screen.findByText("Confirmation unavailable");
+
+  await userEvent.click(switcher);
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: /Ravi Rao/ }));
+  await within(switcher).findByText(memberProfile.name);
+  fireEvent.click(screen.getByTestId("upload-submit"));
+  await waitFor(() => expect(window.location.pathname).toBe(`/reports/${id}`));
+  const posts = requests.filter(({ method }) => method === "POST");
+  expect(posts).toMatchObject([
+    { path: "/reports", body: { profileId: selfProfile.id } },
+    { path },
+    { path },
+    { path: `${path}?profileId=${memberProfile.id}` },
+  ]);
+});
 
 test("Upload retries a failed create with the selected file only when pressed again", async () => {
   const create = vi.fn(() => problem(503, "Upload unavailable"));

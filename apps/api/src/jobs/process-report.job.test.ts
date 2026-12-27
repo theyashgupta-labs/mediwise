@@ -609,7 +609,7 @@ test("a profile without a date of birth gets the collection date minus the print
   const engineAge = await readWithAge("24 Y 8 M 21 D /M", "2024-01-13");
 
   expect(edge.saved[0]?.[1]).toMatchObject({
-    birth: { dateOfBirth: "1999-04-22", approximate: false },
+    birth: { dateOfBirth: "1999-04-22", approximate: true },
   });
   expect(engineAge).toBe("24");
 });
@@ -1380,6 +1380,28 @@ type Saved = [
   SavedStudy[],
 ];
 
+test("an empty lab and an unreadable study fail with the original available for retry", async () => {
+  edge.files.length = 0;
+  addFile(0, textPdf([labPage, xrayPage]));
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_extraction", { panels: [] }));
+
+  const error = await read().catch((reason: unknown) => reason);
+  expect(error).toMatchObject({ status: 422 });
+  await failProcessReport({ reportId }, error);
+  expect(edge.statuses.at(-1)).toEqual([
+    reportId,
+    "failed",
+    "We found no lab values in this report. Upload a lab report.",
+  ]);
+  expect(edge.saved).toEqual([]);
+  expect(edge.removed).toEqual([]);
+  expect(edge.objects.has(edge.files[0]!.storagePath)).toBe(true);
+});
+
 test("an imaging page goes to the study reader, never to lab extraction, and its film sits with it", async () => {
   edge.files.length = 0;
   addFile(0, textPdf([labPage, xrayPage]));
@@ -1491,6 +1513,74 @@ test("examination vitals alone cannot replace a scored lab report without a narr
   expect(edge.fileUpdates).toEqual([]);
 });
 
+test("an examination stores a risk finding for high systolic pressure", async () => {
+  const exam = { ...examStudy, measurements: [["systolic_bp", 164, "mmHg", null]] };
+  edge.create
+    .mockResolvedValueOnce(classified("examination_form"))
+    .mockResolvedValueOnce(studies(exam));
+
+  await read();
+
+  expect(edge.saved[0]?.[2]).toContainEqual(
+    expect.objectContaining({ markerKey: "systolic_bp", status: "risk" }),
+  );
+  expect(edge.saved[0]?.[6]).toContainEqual(
+    expect.objectContaining({ kind: "risk", severity: "risk", citedKeys: ["systolic_bp"] }),
+  );
+});
+
+test("the stored pressure risk and its question precede a watch measurement", async () => {
+  const measurements = [
+    ["systolic_bp", 164, "mmHg", null],
+    ["heart_rate", 105, "bpm", null],
+  ];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }))
+    .mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: "The ECG lists this value.", citedKeys: ["study_1"] }],
+      }),
+    );
+  await read();
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    { kind: "risk", severity: "risk", rank: 0, citedKeys: ["systolic_bp"] },
+    { kind: "study", severity: "watch", rank: 1 },
+  ]);
+  expect(edge.saved[0]?.[1]).toMatchObject({
+    doctorQuestions: ["My Systolic blood pressure is 164 mmHg. Should we retest or investigate?"],
+  });
+});
+
+test.each([true, false])("a risk measurement is stored once (body supplied %s)", async (body) => {
+  const measurements = [["heart_rate", 125, "bpm", null]];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }));
+  const text = "The ECG lists this value.";
+  if (body) {
+    edge.create.mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: text, citedKeys: ["study_1"] }],
+      }),
+    );
+  } else {
+    edge.create.mockRejectedValueOnce(new Error("overloaded"));
+  }
+  await read();
+  const [[, , , , , scans]] = edge.saved as [Saved];
+  expect(edge.saved[0]?.[1]).toMatchObject({ doctorQuestions: [] });
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    {
+      kind: "study",
+      severity: "risk",
+      title: "Heart rate on the ECG 125 bpm has risk status",
+      citedStudyIds: [scans[0]!.study.id],
+      body: body ? text : "This report has this result. Ask your doctor about this result.",
+    },
+  ]);
+});
+
 test("examination form vitals become markers with a BMI and leave the lab score alone", async () => {
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
@@ -1576,7 +1666,10 @@ test("a film uploaded alone is kept with no study and the report is done", async
   expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.removed).toEqual([]);
   const [[, report, , , , stored]] = edge.saved as [Saved];
-  expect(report).toMatchObject({ score: null });
+  expect(report).toMatchObject({
+    score: null,
+    verdict: "We could not check any marker on this report against a calibrated range.",
+  });
   expect(stored).toEqual([]);
 });
 

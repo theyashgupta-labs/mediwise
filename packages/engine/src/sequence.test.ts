@@ -30,6 +30,41 @@ const emptyVisit = laterWith({
 });
 const alert = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [earlierStudy!.id] };
 
+test("a repeat lab QTc settles the question with the catalog name", () => {
+  const row = {
+    markerKey: "qtc_interval",
+    unit: "ms",
+    valueText: null,
+    calibratedLow: null,
+    calibratedHigh: 449,
+  };
+  const result = settleFinding(
+    { kind: "risk", citedKeys: ["qtc_interval"], citedStudyIds: [] },
+    { ...earlier, markers: [{ ...row, value: 520, status: "risk" }] },
+    [{ ...later, date: "2025-02-20", markers: [{ ...row, value: 420, status: "optimal" }] }],
+  );
+  expect(result).toMatchObject({ subject: "QTc interval", state: "settled" });
+  expect(openQuestions(["My QTc interval is 520 ms. Should we retest?"], [result!])).toEqual([]);
+});
+
+test("a settled derived marker keeps the stored Non-HDL cholesterol question", () => {
+  const row = {
+    markerKey: "non_hdl_cholesterol",
+    unit: "mg/dL",
+    valueText: null,
+    calibratedLow: null,
+    calibratedHigh: 130,
+  };
+  const result = settleFinding(
+    { kind: "risk", citedKeys: [row.markerKey], citedStudyIds: [] },
+    { ...earlier, markers: [{ ...row, value: 210, status: "risk" }] },
+    [{ ...later, date: "2025-02-20", markers: [{ ...row, value: 110, status: "optimal" }] }],
+  );
+  expect(result).toMatchObject({ subject: row.markerKey, state: "settled" });
+  const question = "What does my Non-HDL cholesterol result mean?";
+  expect(openQuestions([question], [result!])).toEqual([question]);
+});
+
 describe("openQuestions", () => {
   test.each([
     ["HDL cholesterol", "Non-HDL cholesterol"],

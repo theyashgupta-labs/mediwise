@@ -1,30 +1,42 @@
 import { reportFilesSchema } from "@mediwise/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
-import { createReport, deleteReport, markReportUploaded, uploadFile } from "../api";
+import {
+  createReport,
+  deleteReport,
+  deleteReportDraft,
+  markReportUploaded,
+  uploadFile,
+} from "../api";
 import { toReportFile } from "./use-selected-files";
 
 const pendingDeletes = new Set<string>();
 
-async function deleteDraft(id: string) {
+async function withDeleteTimeout(request: Promise<void>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      deleteReport(id),
+      request,
       new Promise<never>((_, reject) => {
         timer = setTimeout(reject, 10_000);
       }),
     ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function deleteDraft(id: string) {
+  try {
+    await withDeleteTimeout(deleteReport(id));
   } catch (error) {
-    if (!(error instanceof ProblemError && error.status === 404)) {
+    if (!(error instanceof ProblemError && [404, 409].includes(error.status))) {
       pendingDeletes.add(id);
       return;
     }
-  } finally {
-    clearTimeout(timer);
   }
   pendingDeletes.delete(id);
 }
@@ -38,12 +50,51 @@ async function deleteDraft(id: string) {
 export function useUploadReport() {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<number[]>([]);
+  const pending = useRef<{ id: string; files: File[] } | null>(null);
+
+  async function confirmUpload(id: string, files: File[], profileId?: string) {
+    setProgress(files.map(() => 1));
+    try {
+      await markReportUploaded(id, profileId).catch((error: unknown) => {
+        if (error instanceof ProblemError && error.status < 500) throw error;
+        return markReportUploaded(id, profileId);
+      });
+    } catch (error) {
+      if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
+        pending.current = null;
+        await deleteDraft(id);
+      } else {
+        pending.current = { id, files: [...files] };
+      }
+      throw error;
+    }
+    pending.current = null;
+    return id;
+  }
+
   const upload = useMutation({
     mutationFn: async ({ profileId, files }: { profileId: string; files: File[] }) => {
       const described = reportFilesSchema.parse(files.map(toReportFile));
+      const previous = pending.current;
+      const sameFiles =
+        previous !== null &&
+        files.length === previous.files.length &&
+        files.every((file, index) => file === previous.files[index]);
+      if (sameFiles) {
+        try {
+          return await confirmUpload(previous.id, files, profileId);
+        } catch (error) {
+          if (!(error instanceof ProblemError && [404, 409].includes(error.status))) throw error;
+        }
+      }
+
       setProgress(files.map(() => 0));
+      if (previous && !sameFiles) {
+        await withDeleteTimeout(deleteReportDraft(previous.id)).catch(() => undefined);
+      }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });
+      pending.current = null;
       const controller = new AbortController();
       try {
         await Promise.all(
@@ -62,18 +113,7 @@ export function useUploadReport() {
         await deleteDraft(id);
         throw error;
       }
-      try {
-        await markReportUploaded(id).catch((error: unknown) => {
-          if (error instanceof ProblemError && error.status < 500) throw error;
-          return markReportUploaded(id);
-        });
-      } catch (error) {
-        if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
-          await deleteDraft(id);
-        }
-        throw error;
-      }
-      return id;
+      return confirmUpload(id, files);
     },
     onSuccess: () =>
       Promise.all([

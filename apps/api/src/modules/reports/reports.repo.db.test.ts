@@ -22,6 +22,7 @@ import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { removeDetectedLinks } from "../links/index.js";
 import { sweepIfDue } from "../retention/index.js";
+import { createShare, getSharedExport } from "../shares/index.js";
 import { queueStorageDeletion, releaseReservation } from "../storage-deletions/index.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import {
@@ -833,6 +834,23 @@ test("page classes commit with the result and preserve a lab omitted from the up
   expect(await saveReportResult(id, {}, [], [], [], [], [], updates)).toBe(true);
   expect(await read()).toEqual([{ ...file, ...updates[0] }]);
 });
+
+test.each([true, false])(
+  "a share keeps age empty when a second report supplies a birth date (approximate %s)",
+  async (approximate) => {
+    const { userId, profileId, id } = await draft();
+    expect(await saveReportResult(id, { collectedAt: "2025-02-01" }, [], [], [])).toBe(true);
+    const { token } = await createShare(userId, id, 7);
+    expect((await getSharedExport(token)).person.age).toBeNull();
+
+    const otherId = randomUUID();
+    await db.insert(reports).values({ id: otherId, profileId, sourceKind: "pdf" });
+    const birth = { dateOfBirth: "1999-04-22", approximate };
+    const result = { collectedAt: "2025-04-22", birth };
+    expect(await saveReportResult(otherId, result, [], [], [])).toBe(true);
+    expect((await getSharedExport(token)).person.age).toBeNull();
+  },
+);
 
 test("a worker result stores title, narrative, doctor questions and findings encrypted and keeps a user title", async () => {
   const { userId, id, profileId } = await draft();

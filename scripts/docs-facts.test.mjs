@@ -73,12 +73,36 @@ function checkVault(path, text) {
   if (retired) throw new Error(`${path} still uses ${retired[0]}`);
 }
 
-test("the README and documentation omit retired vault names", () => {
+const skippedDirs = [
+  "node_modules",
+  "test-results",
+  "playwright-report",
+  "blob-report",
+  "coverage",
+  "dist",
+];
+
+function checkVaultCode(dir) {
+  const entries = readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true });
+  for (const entry of entries) {
+    const path = `${dir}/${entry.name}`;
+    if (path === "scripts/docs-facts.test.mjs") continue;
+    if (entry.isDirectory()) {
+      if (!skippedDirs.includes(entry.name)) checkVaultCode(path);
+    } else if (entry.isFile() && /\.(ts|js|mjs|sh)$/.test(path)) {
+      checkVault(path, read(path));
+    }
+  }
+}
+
+test("the README, documentation, end-to-end tests and scripts omit retired vault names", () => {
   checkVault("README.md", read("README.md"));
   const files = readdirSync(new URL("../docs/", import.meta.url), { recursive: true });
   for (const file of files) {
     if (file.endsWith(".md")) checkVault(`docs/${file}`, read(`docs/${file}`));
   }
+  checkVaultCode("apps/e2e");
+  checkVaultCode("scripts");
 });
 
 test("the vault check rejects each retired name", () => {

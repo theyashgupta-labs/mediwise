@@ -124,6 +124,17 @@ vi.mock("./reports.repo.js", () => ({
     hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
     insights: () => ({
+      narrative:
+        id === "ecg"
+          ? {
+              sections: [
+                {
+                  heading: "The headline",
+                  sentences: [{ text: "We could not check 1 study page.", markerKeys: [] }],
+                },
+              ],
+            }
+          : null,
       doctorQuestions: id === "risk" ? sixQuestions : id === "reopened" ? [] : [oldQuestion],
       translations: edge.translations.get(id),
     }),
@@ -131,7 +142,12 @@ vi.mock("./reports.repo.js", () => ({
   findReportById: async () => ({ profileId: "profile", ...(await edge.findReportById()) }),
   listReportFiles: edge.listReportFiles,
   listStudies: async (id: string) => (id === "reopened" ? [study] : []),
-  listReportMarkers: async (id: string) => (id === "risk" ? markerRepeat.earlier.markers : []),
+  listReportMarkers: async (id: string) => {
+    if (id === "ecg") {
+      return [{ markerKey: "qtc_interval", value: 410, unit: "ms", status: "optimal" }];
+    }
+    return id === "risk" ? markerRepeat.earlier.markers : [];
+  },
   listFollowUps: async () => [],
   findReportInsights: async (id: string) => ({
     doctorQuestions: [oldQuestion],
@@ -355,6 +371,21 @@ test("report detail hedges the stored link and doctor question with a visit sequ
   expect(await getReportDetail("owner", "old")).toMatchObject({
     findings: [{ title, body }],
     doctorQuestions: [question],
+  });
+});
+
+test("Hindi detail keeps the lab ECG status and the engine page warning", async () => {
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  edge.listReportFiles.mockResolvedValueOnce([]);
+  edge.translations.set("ecg", {
+    hi: { status: "done", text: { "We could not check 1 study page.": "पूरा" } },
+  });
+  expect(await getReportDetail("owner", "ecg", "hi")).toMatchObject({
+    categories: [{ key: "studies", markers: [{ markerKey: "qtc_interval", status: "optimal" }] }],
+    unmapped: [],
+    narrative: {
+      sections: [{ sentences: [{ text: "हम रिपोर्ट का 1 पेज नहीं जाँच सके।" }] }],
+    },
   });
 });
 

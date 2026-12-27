@@ -1,4 +1,4 @@
-import { derived, markers } from "./catalog/index.js";
+import { catalogWithStudiesByKey, markers, studyMarkers } from "./catalog/index.js";
 import {
   absent,
   alertKeys,
@@ -27,8 +27,8 @@ export const repeatStudyDays = 90;
 export const repeatMarkerDays = 30;
 const cadenceDates = 5;
 
-const names = new Map(markers.map((entry) => [entry.key, entry.name]));
-const catalogNames = [...markers, ...derived]
+const names = new Map([...markers, ...studyMarkers].map((entry) => [entry.key, entry.name]));
+const catalogNames = [...catalogWithStudiesByKey.values()]
   .map(({ name }) => name)
   .sort((a, b) => b.length - a.length);
 
