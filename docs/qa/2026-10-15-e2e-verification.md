@@ -162,21 +162,24 @@ Both engines support `animation-timeline: view()` and run the timeline path. Evi
 
 ## 8. Commands for the next run
 
-Ports: the local stack uses 3101 (API), 5273 (web) and 3100 (landing) so that another session can keep 3001, 5173 and 3000. Supabase is the shared e2e project in `apps/e2e/supabase` (never stop it).
+Ports: the local stack uses 3101 (API), 5273 (web) and 3100 (landing) so that another session can keep 3001, 5173 and 3000. MEDI-214 later removed the landing app, so skip port 3100 and step 5. Supabase is the shared e2e project in `apps/e2e/supabase` (never stop it).
 
 ```bash
 # 1. Feature list
 git log --merges --first-parent --oneline <MEDI-96 merge>..HEAD
 curl -s "http://localhost:4710/api/cards?board=MEDI"
 
-# 2. Local stack (values from `supabase status --workdir apps/e2e --output json`)
+# 2. Start each server from the repo root in a separate shell.
+# Use the local Supabase fields from `supabase status --workdir apps/e2e --output json`.
+# Export the Supabase fields in each shell. Use the same local API settings for seeds.
+# Export DATA_KEY_V1 to the test key in apps/e2e/local-env.ts.
 cd apps/api && PORT=3101 CORS_ORIGINS=http://localhost:5273 WEB_ORIGIN=http://localhost:5273 \
-  DATABASE_URL=$DB_URL SUPABASE_URL=$SB_URL SUPABASE_SERVICE_ROLE_KEY=$SERVICE_KEY SUPABASE_JWT_SECRET=$JWT_SECRET \
+  DATABASE_URL=$DB_URL SUPABASE_URL=$API_URL SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY SUPABASE_JWT_SECRET=$JWT_SECRET \
   NODE_ENV=development RUN_WORKER=true CLAUDE_STUB=true ANTHROPIC_API_KEY= ADMIN_USER_ID=00000000-0000-4000-8000-00000000ad01 \
   PAYMENTS_ENABLED=true CASHFREE_STUB=true CASHFREE_APP_ID=e2e-app-id CASHFREE_SECRET_KEY=e2e-secret-key CASHFREE_ENV=sandbox \
   ASSISTANT_ENABLED=true pnpm exec tsx --conditions=development src/index.ts
-cd apps/web && VITE_API_URL=http://localhost:3101 VITE_SUPABASE_URL=$SB_URL VITE_SUPABASE_ANON_KEY=$ANON_KEY \
-  VITE_PAYMENTS_ENABLED=true VITE_CASHFREE_MODE=sandbox VITE_APP_ORIGIN=http://localhost:5273 VITE_LANDING_URL=http://localhost:3100 \
+cd apps/web && VITE_API_URL=http://localhost:3101 VITE_SUPABASE_URL=$API_URL VITE_SUPABASE_ANON_KEY=$ANON_KEY \
+  VITE_PAYMENTS_ENABLED=true VITE_CASHFREE_MODE=sandbox VITE_APP_ORIGIN=http://localhost:5273 \
   pnpm exec vite --port 5273 --strictPort
 
 # 3. Seeds
@@ -185,17 +188,16 @@ pnpm -F @mediwise/api db:seed-history <email>
 
 # 4. API variants: restart the API with one value changed
 #    ASSISTANT_ENABLED=false | ADMIN_USER_ID= | ASSISTANT_REVIEW=true | CLAUDE_MONTHLY_CAP_CENTS=0
-#    live model for the international fixtures: CLAUDE_STUB=false CLAUDE_MONTHLY_CAP_CENTS=300
+#    For a live model run, supply ANTHROPIC_API_KEY instead of the empty value.
+#    Use CLAUDE_STUB=false CLAUDE_MONTHLY_CAP_CENTS=300.
 
-# 5. Landing as shipped (static export with the nearest 404.html)
-NEXT_PUBLIC_SITE_URL=http://localhost:3100 NEXT_PUBLIC_APP_URL=http://localhost:5273 pnpm turbo run build -F @mediwise/landing
-node apps/e2e/perf/serve.ts 3102 3100
+# 5. Skip the landing build. MEDI-214 removed the landing app.
 
 # 6. WebKit
 cd apps/e2e && pnpm exec playwright install webkit
 
-# 7. Static checks (never together with the dev servers on an 8 GB machine)
-pnpm check
+# 7. Read the static checks in the lint-and-test job in GitHub CI.
+# Stop the dev servers before these runs on an 8 GB machine.
 pnpm coverage
 pnpm -F @mediwise/engine test
 pnpm -F @mediwise/api test:db -t "<test name>"

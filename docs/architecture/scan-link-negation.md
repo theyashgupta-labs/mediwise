@@ -16,7 +16,7 @@ The owner reviews the pull request. Do not merge it without that review.
 
 ## Rule
 
-The matcher reads one sentence at a time. A sentence ends at a full stop or at a line break.
+The matcher reads one sentence at a time. A line break ends a sentence. A full stop ends one only before whitespace or the end of the text.
 
 A sentence never gives a link when one of these is true:
 
