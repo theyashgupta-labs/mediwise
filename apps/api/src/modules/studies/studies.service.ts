@@ -238,6 +238,8 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           for (let i = page - 1; i < end && i < pages.length; i++) {
             if (pages[i]?.pageClass === start.pageClass) target.add(i);
           }
+        } else if (!hasStudyContent(row)) {
+          empty.add(Math.min(Math.max(page - 1, 0), pages.length - 1));
         }
         return row;
       });

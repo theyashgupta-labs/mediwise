@@ -139,6 +139,17 @@ test("an empty study keeps its full range unchecked inside a longer report", asy
   expect(result.uncheckedStudyPages).toBe(2);
 });
 
+test("an empty study past the end of the file keeps the last page unchecked", async () => {
+  const result = await readScans(
+    [
+      { ...scan, lastPage: 2, findings: "Clear lungs" },
+      { ...scan, page: 3, bodyRegion: null, performedAt: null },
+    ],
+    ["imaging_report", "imaging_report"],
+  );
+  expect(result.uncheckedStudyPages).toBe(1);
+});
+
 test("a null lastPage keeps the study and covers only its start page", async () => {
   const result = await readScans(
     [{ ...scan, lastPage: null, findings: "Clear lungs" }],
