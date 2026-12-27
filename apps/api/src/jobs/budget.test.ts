@@ -5,14 +5,19 @@ import { parkIfOverBudget, resumeIfUnderBudget } from "./budget.js";
 const edge = vi.hoisted(() => ({
   tokens: { inputTokens: 0, outputTokens: 0, reads: 0 },
   jobs: new Map<string, string>(),
-  updateReportStatus: vi.fn(async () => undefined),
+  attempts: 1,
+  report: "queued",
+  updateReportStatus: vi.fn(),
   warnings: [] as string[],
 }));
 
 vi.mock("../modules/spend/spend.repo.js", () => ({
+  hasParkedJobs: async () => [...edge.jobs.values()].includes("paused_budget"),
   listQuestionsThisMonth: async () => [],
   listJobsThisMonth: async () => [{ userId: null, status: "done", usage: null, ...edge.tokens }],
-  parkJob: async ({ id }: { id: string }) => {
+  parkJob: async ({ id, attempts }: { id: string; attempts: number }) => {
+    if (edge.jobs.get(id) !== "running" || edge.attempts !== attempts) return false;
+    edge.attempts = Math.max(0, attempts - 1);
     edge.jobs.set(id, "paused_budget");
     return true;
   },
@@ -24,7 +29,7 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
 }));
 vi.mock("../modules/reports/reports.repo.js", () => ({
   updateReportStatus: edge.updateReportStatus,
-  findReportStatus: async () => "paused",
+  findReportStatus: async () => edge.report,
 }));
 vi.mock("../middleware/logger.js", () => ({
   log: {
@@ -41,7 +46,17 @@ beforeEach(() => {
   edge.tokens = { inputTokens: 10_000, outputTokens: 0, reads: 1 };
   edge.jobs.clear();
   edge.jobs.set(job.id, "running");
-  edge.updateReportStatus.mockClear();
+  edge.attempts = job.attempts;
+  edge.report = "queued";
+  edge.updateReportStatus
+    .mockReset()
+    .mockImplementation(
+      async (_id: string, status: string, _error: null, skip: (current: string) => boolean) => {
+        if (skip(edge.report)) return "skipped";
+        edge.report = status;
+        return "updated";
+      },
+    );
 });
 
 test("over the cap the job is parked, its report shows paused, and one warning is logged per hour", async () => {
@@ -84,4 +99,41 @@ test("a parked job resumes when spend drops below the cap even if pausing the re
   edge.tokens.inputTokens = 0;
   await resumeIfUnderBudget();
   expect(edge.jobs.get(job.id)).toBe("queued");
+});
+
+test("parking twice returns one attempt and pauses one report", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  const running = { ...job, attempts: 3 };
+  edge.attempts = running.attempts;
+
+  expect(await parkIfOverBudget(running)).toBe(true);
+  expect(await parkIfOverBudget(running)).toBe(true);
+
+  expect([...edge.jobs]).toEqual([[job.id, "paused_budget"]]);
+  expect(edge.attempts).toBe(2);
+  expect(edge.report).toBe("paused");
+  expect(edge.updateReportStatus).toHaveBeenCalledTimes(1);
+});
+
+test("two polls release only parked jobs", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  await parkIfOverBudget(job);
+  edge.jobs.set("other", "paused_budget");
+  edge.jobs.set("active", "running");
+  edge.jobs.set("finished", "done");
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
+
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("queued");
+  edge.jobs.set(job.id, "running");
+  await resumeIfUnderBudget();
+
+  expect([...edge.jobs]).toEqual([
+    [job.id, "running"],
+    ["other", "queued"],
+    ["active", "running"],
+    ["finished", "done"],
+  ]);
+  expect(edge.report).toBe("paused");
 });
