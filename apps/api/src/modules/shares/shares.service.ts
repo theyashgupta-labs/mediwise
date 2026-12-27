@@ -61,9 +61,10 @@ export async function getSharedExport(token: string, locale: TextLocale = "en") 
     expiresAt: share.expiresAt,
     person: {
       firstName,
-      age: profile.dateOfBirth
-        ? ageOn(profile.dateOfBirth, new Date().toISOString().slice(0, 10))
-        : null,
+      age:
+        profile.dateOfBirth && !profile.dateOfBirthApproximate
+          ? ageOn(profile.dateOfBirth, new Date().toISOString().slice(0, 10))
+          : null,
     },
     report: {
       header: {

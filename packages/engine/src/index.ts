@@ -86,9 +86,11 @@ export {
   alertHeadlineStart,
   buildFindings,
   maxDoctorQuestions,
+  rankReportFindings,
   openFindingFallback,
   reopenedAlert,
   restoreMissingRisks,
+  restoreReportFindings,
   storedFindingQuestion,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
@@ -117,5 +119,11 @@ export {
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
 export { alertKeys } from "./patterns/study-alerts.js";
-export { categoryLabel, localizeAlertText, localizeFollowUp, localizeVerdict } from "./localize.js";
+export {
+  categoryLabel,
+  localizeAlertText,
+  localizeFollowUp,
+  localizeSharedText,
+  localizeVerdict,
+} from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";

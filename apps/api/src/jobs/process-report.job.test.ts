@@ -609,7 +609,7 @@ test("a profile without a date of birth gets the collection date minus the print
   const engineAge = await readWithAge("24 Y 8 M 21 D /M", "2024-01-13");
 
   expect(edge.saved[0]?.[1]).toMatchObject({
-    birth: { dateOfBirth: "1999-04-22", approximate: false },
+    birth: { dateOfBirth: "1999-04-22", approximate: true },
   });
   expect(engineAge).toBe("24");
 });
@@ -1475,6 +1475,78 @@ test("examination vitals alone cannot replace a scored lab report without a narr
   expect(edge.create).toHaveBeenCalledTimes(2);
   expect(edge.saved).toEqual([]);
   expect(edge.fileUpdates).toEqual([]);
+});
+
+test("an examination stores a risk finding for high systolic pressure", async () => {
+  const exam = { ...examStudy, measurements: [["systolic_bp", 164, "mmHg", null]] };
+  edge.create
+    .mockResolvedValueOnce(classified("examination_form"))
+    .mockResolvedValueOnce(studies(exam));
+
+  await read();
+
+  expect(edge.saved[0]?.[2]).toContainEqual(
+    expect.objectContaining({ markerKey: "systolic_bp", status: "risk" }),
+  );
+  expect(edge.saved[0]?.[6]).toContainEqual(
+    expect.objectContaining({ kind: "risk", severity: "risk", citedKeys: ["systolic_bp"] }),
+  );
+});
+
+test("the stored pressure risk and its question precede a watch measurement", async () => {
+  const measurements = [
+    ["systolic_bp", 164, "mmHg", null],
+    ["heart_rate", 105, "bpm", null],
+  ];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }))
+    .mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: "The ECG lists this value.", citedKeys: ["study_1"] }],
+      }),
+    );
+  await read();
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    { kind: "risk", severity: "risk", rank: 0, citedKeys: ["systolic_bp"] },
+    { kind: "study", severity: "watch", rank: 1 },
+  ]);
+  expect(edge.saved[0]?.[1]).toMatchObject({
+    doctorQuestions: ["My Systolic blood pressure is 164 mmHg. Should we retest or investigate?"],
+  });
+});
+
+test.each([true, false])("a risk measurement is stored once (body supplied %s)", async (body) => {
+  const measurements = [["heart_rate", 125, "bpm", null]];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }));
+  const text = "The ECG lists this value.";
+  if (body) {
+    edge.create.mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: text, citedKeys: ["study_1"] }],
+      }),
+    );
+  } else {
+    edge.create.mockRejectedValueOnce(new Error("overloaded"));
+  }
+  await read();
+  const [[, , , , , scans]] = edge.saved as [Saved];
+  if (!body) {
+    expect(edge.saved[0]?.[1]).toMatchObject({
+      doctorQuestions: ["My Heart rate on the ECG is 125 bpm. Should we retest or investigate?"],
+    });
+  }
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    {
+      kind: "study",
+      severity: "risk",
+      title: "Heart rate on the ECG 125 bpm has risk status",
+      citedStudyIds: [scans[0]!.study.id],
+      body: body ? text : "This report has this result. Ask your doctor about this result.",
+    },
+  ]);
 });
 
 test("examination form vitals become markers with a BMI and leave the lab score alone", async () => {

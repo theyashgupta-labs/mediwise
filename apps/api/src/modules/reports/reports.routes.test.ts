@@ -1417,6 +1417,109 @@ test("a Hindi report with no translation keeps the Claude text in English and sa
   expect(detail.findings[0]?.title).toBe("TSH 12 has risk status");
 });
 
+const pressureRisk = stored({
+  markerKey: "systolic_bp",
+  value: 164,
+  unit: "mmHg",
+  status: "risk",
+});
+
+test("an open pressure risk precedes six watch findings and keeps stored questions", async () => {
+  const id = await doneReport();
+  store.markerRows.push(pressureRisk);
+  const titles = Array.from({ length: 6 }, (_, i) => `Measurement ${i + 1}`);
+  const questions = titles.map((title) => `What does ${title} mean?`);
+  store.insights.current = { doctorQuestions: questions };
+  for (const title of titles) {
+    store.findingRows.push({
+      kind: "study",
+      severity: "watch",
+      title,
+      body: "Review this result.",
+      citedKeys: [],
+      citedStudyIds: ["scan"],
+    });
+  }
+  const detail = await readJson(`/reports/${id}`);
+  expect(detail.findings.map(({ title }) => title)).toEqual([
+    "TSH 12 has risk status",
+    "Systolic blood pressure 164 mmHg has risk status",
+    ...titles,
+  ]);
+  expect(detail.doctorQuestions).toEqual(questions);
+  store.insights.current = { doctorQuestions: questions.slice(0, 5) };
+  expect((await readJson(`/reports/${id}`)).doctorQuestions).toEqual([
+    "My Systolic blood pressure is 164 mmHg. Should we retest or investigate?",
+    ...questions.slice(0, 5),
+  ]);
+});
+
+test("the owner sees each risk measurement once per study and keeps its stored body", async () => {
+  const id = await doneReport();
+  const liver = { key: "liver_length", value: 19, unit: "cm", status: "risk" };
+  const spleen = { key: "spleen_length", value: 18, unit: "cm", status: "risk" };
+  store.studyRows.push(
+    { id: "a", kind: "ultrasound", pageIndex: 0, measurements: [liver, spleen] },
+    { id: "b", kind: "ultrasound", pageIndex: 1, measurements: [liver] },
+  );
+  const title = "Liver length 19 cm has risk status";
+  const body = "The first scan lists a liver length of 19 cm.";
+  store.findingRows.push({
+    kind: "study",
+    severity: "risk",
+    title,
+    body,
+    citedKeys: [],
+    citedStudyIds: ["a"],
+  });
+  const detail = await readJson(`/reports/${id}`);
+  expect(detail.findings).toMatchObject([
+    { title: "TSH 12 has risk status" },
+    { title, body, citedStudyIds: ["a"] },
+    { title: "Spleen length 18 cm has risk status", citedStudyIds: ["a"] },
+    { title, citedStudyIds: ["b"] },
+  ]);
+  expect(detail.doctorQuestions.slice(0, 2)).toEqual([
+    "My Spleen length is 18 cm. Should we retest or investigate?",
+    "My Liver length is 19 cm. Should we retest or investigate?",
+  ]);
+});
+
+test("a translated owner report uses Hindi for restored and repaired risk text", async () => {
+  const id = await doneReport();
+  const name = "Hepatitis B surface antigen";
+  const title = `${name} null has risk status`;
+  store.markerRows.push(
+    pressureRisk,
+    stored({ markerKey: "hbsag", valueText: "Reactive", status: "risk" }),
+  );
+  store.findingRows.push({
+    kind: "risk",
+    severity: "risk",
+    title,
+    body: "This report has this result. Ask your doctor about this result.",
+    citedKeys: ["hbsag"],
+    citedStudyIds: [],
+  });
+  store.insights.current = {
+    doctorQuestions: [`My ${name} is  text. Should we retest or investigate?`],
+  };
+  expect((await readJson(`/reports/${id}`, "hi")).translation).toBe("missing");
+  store.insights.current = {
+    ...store.insights.current,
+    translations: { hi: { status: "done", text: { ...hindiText, [title]: "पुराना नतीजा" } } },
+  };
+  const detail = await readJson(`/reports/${id}`, "hi");
+  expect(detail.findings[0]?.title).toBe(hindiText["TSH 12 has risk status"]);
+  expect(detail.findings[1]?.title).toContain(`${name} Reactive जोखिम`);
+  expect(detail.findings[2]?.title).toContain("Systolic blood pressure 164 mmHg जोखिम");
+  for (const finding of detail.findings.slice(1)) expect(finding.body).toContain("नतीजा");
+  expect(detail.doctorQuestions).toHaveLength(2);
+  for (const question of detail.doctorQuestions) expect(question).toContain("जाँच");
+  expect(detail.doctorQuestions.join(" ")).toContain("Reactive");
+  expect(detail.doctorQuestions.join(" ")).toContain("164 mmHg");
+});
+
 const hindiResponse = {
   content: [
     {

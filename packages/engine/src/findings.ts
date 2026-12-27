@@ -201,7 +201,7 @@ function toResult({ entry, row, value }: Picked): MarkerResult {
   return {
     markerKey: entry.key,
     value: value ?? row.value ?? row.valueText ?? "",
-    unit: value === undefined ? (row.unit ?? "") : entry.unit,
+    unit: value === undefined ? printedUnit(row.unit) : entry.unit,
     status: row.status ?? "unknown",
     calibrated: null,
     deviation: value === undefined || !row.status ? 0 : deviation(value, optimal),
@@ -231,12 +231,17 @@ function linkFinding(match: PatternMatch, current: Visit): Draft {
   };
 }
 
-function studyFindings(current: Visit): Draft[] {
+function printedUnit(unit: string | null) {
+  return unit === "text" ? "" : (unit ?? "");
+}
+
+function studyFindings(current: Visit, includeQuestions = false): Draft[] {
   return current.studies.flatMap((study) =>
-    study.measurements.flatMap(({ key, value, unit, status }) => {
+    study.measurements.flatMap(({ key, value, valueText, unit, status }) => {
       if (status !== "watch" && status !== "risk") return [];
       const name = studyNames.get(key) ?? key;
-      const printed = withUnit(value, unit ?? "");
+      const result = { markerKey: key, value: value ?? valueText ?? "", unit: printedUnit(unit) };
+      const printed = withUnit(result.value, result.unit);
       return [
         {
           kind: "study" as const,
@@ -244,6 +249,7 @@ function studyFindings(current: Visit): Draft[] {
           title: `${name} ${printed} has ${status} status`,
           citedKeys: [],
           citedStudyIds: [study.id],
+          ...(includeQuestions && status === "risk" && { askDoctor: riskQuestion(result) }),
           facts: [`The ${study.kind} printed ${name} as ${printed}, which has ${status} status.`],
         },
       ];
@@ -434,8 +440,10 @@ function withSettlement(draft: Draft, settlement: Settlement | undefined): Draft
 
 const isSettled = ({ settlement }: Draft) => settlement?.state === "settled";
 
-function riskFinding({ entry, row, value }: Picked): Draft {
-  const printed = withUnit(value ?? row.value, value === undefined ? (row.unit ?? "") : entry.unit);
+function riskFinding(item: Picked): Draft {
+  const { entry } = item;
+  const result = toResult(item);
+  const printed = withUnit(result.value, result.unit);
   return {
     kind: "risk",
     severity: "risk",
@@ -443,11 +451,116 @@ function riskFinding({ entry, row, value }: Picked): Draft {
     citedKeys: [entry.key],
     citedStudyIds: [],
     facts: [`${entry.name} (${entry.key}) is ${printed} with risk status on this visit.`],
-    askDoctor: riskQuestion({
-      markerKey: entry.key,
-      value: value ?? row.value ?? "",
-      unit: entry.unit,
+    askDoctor: riskQuestion(result),
+  };
+}
+
+export function restorePrintedResults<T extends StoredFinding & { title: string }>(
+  current: Visit,
+  findings: T[],
+  doctorQuestions: string[],
+) {
+  const replacements = new Map<string, string>();
+  const questions = new Map<string, string>();
+  for (const item of pickMarkers(current).values()) {
+    const { entry, row } = item;
+    if (row.value !== null || !row.valueText || row.status !== "risk") continue;
+    const draft = riskFinding(item);
+    replacements.set(entry.key, draft.title);
+    const old = riskQuestion({ markerKey: entry.key, value: "", unit: entry.unit });
+    if (draft.askDoctor) questions.set(old, draft.askDoctor);
+  }
+  return {
+    findings: findings.map((finding) => {
+      const { kind, title, citedKeys, citedStudyIds } = finding;
+      const status = /\bnull\b.* has (risk|watch) status$/.exec(title);
+      if (!status) return finding;
+      if (kind === "risk") {
+        const corrected = replacements.get(citedKeys?.[0] ?? "");
+        if (corrected) return { ...finding, title: corrected };
+      }
+      if (kind === "study") {
+        const study = current.studies.find(({ id }) => id === citedStudyIds[0]);
+        const row = study?.measurements.find(
+          ({ key, valueText }) =>
+            valueText && title.startsWith(`${studyNames.get(key) ?? key} null `),
+        );
+        if (row?.valueText) {
+          const printed = withUnit(row.valueText, printedUnit(row.unit));
+          const name = studyNames.get(row.key) ?? row.key;
+          return { ...finding, title: `${name} ${printed} has ${status[1]} status` };
+        }
+      }
+      return finding;
     }),
+    doctorQuestions: doctorQuestions.map((text) => questions.get(text) ?? text),
+  };
+}
+
+type ReportFinding = Pick<
+  FindingDraft,
+  "kind" | "severity" | "title" | "citedKeys" | "citedStudyIds"
+> & { body: string };
+
+export function restoreReportFindings(
+  current: Visit,
+  existing: ReportFinding[],
+  doctorQuestions: string[],
+  later: LaterVisit[],
+  typicalGap: number | null,
+) {
+  const repaired = restorePrintedResults(current, existing, doctorQuestions);
+  const covered = new Set(
+    existing.flatMap(({ kind, citedKeys }) =>
+      kind === "risk" || kind === "change" ? citedKeys : [],
+    ),
+  );
+  const missing = [...pickMarkers(current).values()]
+    .filter(({ entry, row }) => row.status === "risk" && !covered.has(entry.key))
+    .map(riskFinding)
+    .map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  for (const draft of studyFindings(current, true)) {
+    if (draft.severity !== "risk") continue;
+    const found = repaired.findings.some(
+      (row) =>
+        row.kind === "study" &&
+        row.citedStudyIds.includes(draft.citedStudyIds[0]!) &&
+        row.title === draft.title,
+    );
+    if (!found) missing.push(draft);
+  }
+  const findings = [
+    ...repaired.findings,
+    ...missing.map(({ kind, severity, title, citedKeys, citedStudyIds, fallback }) => ({
+      kind,
+      severity,
+      title,
+      citedKeys,
+      citedStudyIds,
+      body: fallback ?? openFindingFallback,
+    })),
+  ];
+  return {
+    findings,
+    doctorQuestions: repaired.doctorQuestions,
+    restoredQuestions: missing.flatMap(({ askDoctor }) => askDoctor ?? []),
+  };
+}
+
+function priority(row: ReportFinding) {
+  return row.kind === "study_alert" ? 0 : row.severity === "risk" ? 1 : 2;
+}
+
+export function rankReportFindings<T extends ReportFinding>(
+  findings: T[],
+  questions: string[],
+  restored: string[],
+) {
+  const available = Math.max(0, maxDoctorQuestions - questions.length);
+  const extra = [...new Set(restored)].filter((question) => !questions.includes(question));
+  return {
+    findings: findings.toSorted((a, b) => priority(a) - priority(b)),
+    doctorQuestions: [...extra.slice(0, available), ...questions],
   };
 }
 
@@ -511,10 +624,10 @@ function goodNews(optimal: Picked[]): Draft[] {
       title: `${optimal.length} core markers are optimal`,
       citedKeys: optimal.map(({ entry }) => entry.key),
       citedStudyIds: [],
-      facts: optimal.map(
-        ({ entry, row, value }) =>
-          `${entry.name} (${entry.key}) is ${withUnit(value ?? row.value, entry.unit)} with optimal status.`,
-      ),
+      facts: optimal.map((item) => {
+        const { value, unit } = toResult(item);
+        return `${item.entry.name} (${item.entry.key}) is ${withUnit(value, unit)} with optimal status.`;
+      }),
     },
   ];
 }

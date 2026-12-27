@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
-import { buildFindings, reopenedAlert, restoreMissingRisks } from "./findings.js";
+import {
+  buildFindings,
+  reopenedAlert,
+  restoreMissingRisks,
+  restorePrintedResults,
+} from "./findings.js";
 import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
@@ -118,6 +123,65 @@ describe("buildFindings on the 2024 and 2025 visits", () => {
 });
 
 describe("buildFindings rules", () => {
+  test("a text risk uses the printed result in the title, facts and doctor question", () => {
+    const report = visit("2025-02-01", [
+      {
+        markerKey: "hbsag",
+        value: null,
+        valueText: "Reactive",
+        unit: null,
+        status: "risk",
+        calibratedLow: null,
+        calibratedHigh: null,
+      },
+    ]);
+    const { findings, doctorQuestions } = buildFindings(report, [], []);
+    expect(findings).toMatchObject([
+      {
+        kind: "risk",
+        severity: "risk",
+        citedKeys: ["hbsag"],
+        title: "Hepatitis B surface antigen Reactive has risk status",
+        facts: [expect.stringContaining("is Reactive with risk status")],
+      },
+    ]);
+    expect(doctorQuestions).toContainEqual(expect.stringContaining("is Reactive."));
+  });
+
+  test("stored and new study findings use the printed measurement from the cited study", () => {
+    const measurement = {
+      key: "liver_length",
+      value: null,
+      valueText: "17 x 11",
+      unit: "cm",
+      status: "watch" as const,
+    };
+    const report = visit("2025-02-01", []);
+    report.studies = [{ ...ultrasound, impression: null, measurements: [measurement] }];
+    const { findings } = buildFindings(report, [], []);
+    const title = "Liver length 17 x 11 cm has watch status";
+    expect(findings).toContainEqual(
+      expect.objectContaining({ title, facts: [expect.stringContaining("17 x 11 cm")] }),
+    );
+    const stored = {
+      kind: "study" as const,
+      citedStudyIds: [ultrasound.id],
+      title: "Liver length null cm has watch status",
+      body: "Review the measurement.",
+    };
+    expect(restorePrintedResults(report, [stored], []).findings).toEqual([{ ...stored, title }]);
+  });
+
+  test("good news uses the printed text of an optimal result", () => {
+    const report = visit("2025-02-01", [
+      { ...marker("tsh", 1, "µIU/mL", "optimal"), value: null, valueText: "<2" },
+      marker("hemoglobin", 14, "g/dL", "optimal"),
+      marker("creatinine", 0.8, "mg/dL", "optimal"),
+    ]);
+    const { findings } = buildFindings(report, [], []);
+    expect(findings[0]?.facts).toContainEqual(expect.stringContaining("is <2 µIU/mL"));
+  });
+
   test("a value in a unit the catalog cannot convert gives no change finding", () => {
     const { findings } = buildFindings(
       visit("2025-02-01", [marker("alt", 80, "mg/dL", null)]),

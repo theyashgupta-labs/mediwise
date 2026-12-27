@@ -1,7 +1,8 @@
 import { catalogWithStudiesByKey, categories } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
-import { alertHeadlineStart } from "./findings.js";
+import { alertHeadlineStart, openFindingFallback } from "./findings.js";
+import { links } from "./patterns/catalog.js";
 import type { FollowUpKind } from "./types.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
@@ -154,17 +155,155 @@ export function localizeAlertText(sentence: string, locale: TextLocale): string 
   if (body?.[1] && Object.hasOwn(hindiStudyKinds, body[1])) {
     return `आपकी ${hindiStudyKinds[body[1]]} रिपोर्ट में यह लाइन छपी है। इस लाइन के बारे में अपने डॉक्टर से पूछें।`;
   }
-  const question = /^My ([A-Za-z -]+) report says: "(.+)" What does this line mean for me\?$/.exec(
+  const title = /^Your ([A-Za-z -]+) report says: "(.+)"$/s.exec(sentence);
+  if (title?.[1] && Object.hasOwn(hindiStudyKinds, title[1])) {
+    return `आपकी ${hindiStudyKinds[title[1]]} रिपोर्ट में लिखा है: "${title[2]}"`;
+  }
+  const question = /^My ([A-Za-z -]+) report says: "(.+)" What does this line mean for me\?$/s.exec(
     sentence,
   );
   if (question?.[1] && Object.hasOwn(hindiStudyKinds, question[1])) {
     return `मेरी ${hindiStudyKinds[question[1]]} रिपोर्ट में लिखा है: "${question[2]}" मेरे लिए इस लाइन का क्या मतलब है?`;
   }
-  if (!sentence.startsWith(alertHeadlineStart)) return sentence;
+  if (!sentence.startsWith(alertHeadlineStart) || !/ reports?\.$/.test(sentence)) return sentence;
   const names = sentence
     .slice(alertHeadlineStart.length)
     .replace(/ reports?\.$/, "")
     .split(" and ")
     .map((name) => hindiStudyKinds[name] ?? name);
   return `अपनी ${names.join(" और ")} रिपोर्ट की एक लाइन के बारे में डॉक्टर से पूछें।`;
+}
+
+const hindiQuestions = new Map([
+  ["What should I ask my doctor?", "मैं अपने डॉक्टर से क्या पूछूँ?"],
+  [
+    "Could my high homocysteine come from low vitamin B12?",
+    "क्या कम vitamin B12 की वजह से मेरा homocysteine ज़्यादा हो सकता है?",
+  ],
+  [
+    "Should I have a methylmalonic acid test to check my B12 status?",
+    "क्या मुझे B12 की जाँच के लिए methylmalonic acid टेस्ट कराना चाहिए?",
+  ],
+  ["What could cause my low iron stores?", "मेरे शरीर में आयरन कम होने की क्या वजह हो सकती है?"],
+  [
+    "Do I need tests to look for a source of blood loss?",
+    "क्या मुझे रक्तस्राव का स्रोत जानने के लिए टेस्ट कराने चाहिए?",
+  ],
+  [
+    "What could cause the inflammation in my blood tests?",
+    "मेरे ब्लड टेस्ट में सूजन के संकेत की क्या वजह हो सकती है?",
+  ],
+  [
+    "Could inflammation explain my low haemoglobin?",
+    "क्या सूजन की वजह से मेरा haemoglobin कम हो सकता है?",
+  ],
+  [
+    "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?",
+    "मेरा TSH ज़्यादा है लेकिन मेरा free T4 रेंज में है। क्या हमें 8 से 12 हफ़्ते में दोबारा टेस्ट करना चाहिए?",
+  ],
+  ["Should I have an anti-TPO antibody test?", "क्या मुझे anti-TPO एंटीबॉडी टेस्ट कराना चाहिए?"],
+  [
+    "Could my TSH and free T4 values point to an underactive thyroid?",
+    "क्या मेरा TSH और free T4 थायरॉइड की कम सक्रियता का संकेत दे सकते हैं?",
+  ],
+  ["What should we do next about my thyroid?", "थायरॉइड के लिए अब हमें क्या करना चाहिए?"],
+  [
+    "Could my TSH and thyroid hormone values point to an overactive thyroid?",
+    "क्या मेरे TSH और थायरॉइड हॉर्मोन की वैल्यू थायरॉइड की ज़्यादा सक्रियता का संकेत दे सकती हैं?",
+  ],
+  [
+    "Which tests can find the cause of my thyroid values?",
+    "कौन से टेस्ट मेरी थायरॉइड वैल्यू की वजह बता सकते हैं?",
+  ],
+  [
+    "Should we check my waist size and blood pressure for metabolic syndrome?",
+    "क्या हमें मेटाबॉलिक सिंड्रोम के लिए मेरी कमर का नाप और blood pressure जाँचना चाहिए?",
+  ],
+  [
+    "How often should I retest my lipids and HbA1c?",
+    "क्या आप बता सकते हैं कि मुझे lipids और HbA1c का दोबारा टेस्ट कितनी बार कराना चाहिए?",
+  ],
+  [
+    "Do my values suggest insulin resistance?",
+    "क्या मेरी वैल्यू इंसुलिन रेज़िस्टेंस का संकेत देती हैं?",
+  ],
+  [
+    "Should I have a fasting insulin test with my next HbA1c?",
+    "क्या मुझे अगले HbA1c टेस्ट के साथ fasting insulin टेस्ट कराना चाहिए?",
+  ],
+  [
+    "My blood sugar is in the prediabetes range. How often should I retest it?",
+    "मेरी blood sugar प्रीडायबिटीज़ की रेंज में है। क्या आप बता सकते हैं कि मुझे दोबारा टेस्ट कितनी बार कराना चाहिए?",
+  ],
+  [
+    "Could my liver values point to a fatty liver?",
+    "क्या मेरी लिवर वैल्यू फ़ैटी लिवर का संकेत दे सकती हैं?",
+  ],
+  ["Should I have a liver ultrasound?", "क्या मुझे लिवर का अल्ट्रासाउंड कराना चाहिए?"],
+  [
+    "Should we retest my eGFR and urine albumin in 3 months?",
+    "क्या हमें 3 महीने में eGFR और urine albumin का दोबारा टेस्ट करना चाहिए?",
+  ],
+  ["What could cause albumin in my urine?", "मेरे पेशाब में albumin की क्या वजह हो सकती है?"],
+  [
+    "Do my bone markers show an effect of low vitamin D?",
+    "क्या मेरी हड्डियों के मार्कर पर कम vitamin D का असर दिखता है?",
+  ],
+  [
+    "When should I retest vitamin D and calcium?",
+    "मुझे vitamin D और calcium का दोबारा टेस्ट कब कराना चाहिए?",
+  ],
+  [
+    "Could low fluid intake explain my high haematocrit and urea?",
+    "क्या कम तरल पदार्थ लेने से मेरा haematocrit और urea बढ़ सकते हैं?",
+  ],
+  ["When should I retest CRP and ESR?", "मुझे CRP और ESR का दोबारा टेस्ट कब कराना चाहिए?"],
+  [
+    "My uric acid is high. What is my risk of gout?",
+    "मेरा uric acid ज़्यादा है। मुझे गाउट का कितना जोखिम है?",
+  ],
+  [
+    "My scan report mentions a fatty liver. What does it say, and do I need more tests?",
+    "मेरी स्कैन रिपोर्ट में फ़ैटी लिवर का ज़िक्र है। रिपोर्ट में क्या लिखा है? क्या मुझे और टेस्ट कराने चाहिए?",
+  ],
+  [
+    "My scan report mentions a kidney stone. What does it say, and do I need more tests?",
+    "मेरी स्कैन रिपोर्ट में किडनी की पथरी का ज़िक्र है। रिपोर्ट में क्या लिखा है? क्या मुझे और टेस्ट कराने चाहिए?",
+  ],
+]);
+
+const hindiScanFindings = new Map([
+  ["fatty_liver_on_scan", "स्कैन रिपोर्ट में फ़ैटी लिवर का ज़िक्र है"],
+  ["kidney_stone_on_scan", "स्कैन रिपोर्ट में किडनी की पथरी का ज़िक्र है"],
+]);
+
+export function localizeSharedText(text: string): string {
+  if (!text) return text;
+  const fallback = "इस रिपोर्ट में यह नतीजा है। इस नतीजे के बारे में अपने डॉक्टर से पूछें।";
+  if (text === openFindingFallback) return fallback;
+  const question = hindiQuestions.get(text);
+  if (question) return question;
+  for (const link of links) {
+    const title = hindiScanFindings.get(link.key);
+    if (!title) continue;
+    if (text === link.name) return title;
+    if (text === `${openFindingFallback} ${link.description}`) {
+      return `${fallback} ${title}। पूरी जानकारी के लिए स्कैन रिपोर्ट पढ़ें।`;
+    }
+  }
+  const alert = localizeAlertText(text, "hi");
+  if (alert !== text) return alert;
+  const status = /^(.+) has (risk|watch) status$/s.exec(text);
+  if (status) {
+    return status[2] === "risk"
+      ? `${status[1]} जोखिम की श्रेणी में है`
+      : `${status[1]} पर ध्यान दें`;
+  }
+  const good = /^(\d+) core markers are optimal$/.exec(text);
+  if (good) return `${good[1]} मुख्य मार्कर ऑप्टिमल रेंज में हैं`;
+  const risk = /^My (.+?) is (.+)\. Should we retest or investigate\?$/s.exec(text);
+  if (risk) {
+    return `मेरे ${risk[1]} का नतीजा ${risk[2]} है। क्या हमें दोबारा टेस्ट या और जाँच करनी चाहिए?`;
+  }
+  return text;
 }

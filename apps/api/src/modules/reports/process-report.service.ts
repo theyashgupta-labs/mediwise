@@ -8,7 +8,9 @@ import {
   type EngineValue,
   isPopulationRow,
   joinWrappedNames,
+  rankReportFindings,
   restoreMissingRisks,
+  restoreReportFindings,
   runEngine,
   type Visit,
 } from "@mediwise/engine";
@@ -558,7 +560,7 @@ export function ageOn(dateOfBirth: string, on: string) {
  * Clamp to month end after subtracting years and months, then subtract days.
  *
  * @remarks
- * 13 Jan 2024 minus 24 Y 8 M 21 D gives 22 Apr 1999. Years alone yield an approximate birth date.
+ * 13 Jan 2024 minus 24 Y 8 M 21 D gives an estimated birth date of 22 Apr 1999.
  */
 function birthFromAge(collectedAt: string, age: NonNullable<ExtractedReport["patient"]>) {
   const { ageYears = 0, ageMonths, ageDays } = age;
@@ -569,7 +571,7 @@ function birthFromAge(collectedAt: string, age: NonNullable<ExtractedReport["pat
   const birth = new Date(Date.UTC(birthYear, birthMonth, Math.min(day, monthEnd) - (ageDays ?? 0)));
   return {
     dateOfBirth: birth.toISOString().slice(0, 10),
-    approximate: ageMonths === undefined || ageDays === undefined,
+    approximate: true,
   };
 }
 
@@ -1208,9 +1210,10 @@ async function readReportFiles(
       labName: labOf.get(study.reportFileId) ?? null,
       impression: study.impressionText ?? null,
       result: study.resultText ?? null,
-      measurements: measurements.map(({ key, value, unit, status }) => ({
+      measurements: measurements.map(({ key, value, valueText, unit, status }) => ({
         key,
         value: value ?? null,
+        valueText,
         unit: unit ?? null,
         status,
       })),
@@ -1234,7 +1237,7 @@ async function readReportFiles(
       pending !== undefined &&
       (earlier.length > 0 || later.length > 0) &&
       JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
-    const findings = first
+    const described = first
       ? engineFindings(drafts, first)
       : await describeFindings(
           reportId,
@@ -1244,12 +1247,18 @@ async function readReportFiles(
           usesOtherReports,
           pending,
         );
+    const restored = restoreReportFindings(current, described, doctorQuestions, later, typicalGap);
+    const ranked = rankReportFindings(
+      restored.findings,
+      restored.doctorQuestions,
+      restored.restoredQuestions,
+    );
     step(
       "findings",
-      ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
+      ` drafts=${drafts.length} kept=${ranked.findings.length} earlier=${earlier.length} later=${later.length}`,
     );
     const historyIds = [...new Set([...earlier, ...later].map((visit) => visit.reportId))];
-    return { drafts, findings, doctorQuestions, headline, historyIds };
+    return { drafts, findings: described, ranked, headline, historyIds };
   };
   let result = await build();
   const title = ruleTitle({
@@ -1259,7 +1268,7 @@ async function readReportFiles(
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
   const emptyFiles = emptyResultFiles(labFiles, read?.markerFiles, studyFiles, studies);
-  const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
+  const persist = ({ ranked, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
       {
@@ -1277,7 +1286,7 @@ async function readReportFiles(
         coverage: scored ? Math.round(scored.output.score.coverage.pct) : null,
         verdict,
         patterns: scored ? scored.output.patterns : [],
-        doctorQuestions,
+        doctorQuestions: ranked.doctorQuestions,
         narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
         narrativeStatus: scored?.narrativeStatus ?? null,
       },
@@ -1285,7 +1294,7 @@ async function readReportFiles(
       read?.suggestions ?? [],
       read?.followUpRows ?? [],
       studyRows,
-      findings.map((finding) => ({ ...finding, reportId })),
+      ranked.findings.map((finding, rank) => ({ ...finding, reportId, rank })),
       fileUpdates,
       skip,
       pending?.jobId,
