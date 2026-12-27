@@ -114,6 +114,7 @@ test("Upload creates a new report for the profile selected on retry", async () =
   expect(uploadRequests).toMatchObject([
     { method: "POST", path: "/reports", body: { profileId: selfProfile.id } },
     { method: "POST", path: `/reports/${id}/uploaded` },
+    { method: "POST", path: `/reports/${id}/uploaded` },
     { method: "GET", path: `/reports/${id}` },
     { method: "DELETE", path: `/reports/${id}` },
     { method: "POST", path: "/reports", body: { profileId: memberProfile.id } },

@@ -935,6 +935,20 @@ test("a file with no test results fails without asking about the profile", async
   ]);
 });
 
+test("a queued report counts pages across its PDFs before the first read", async () => {
+  addFile(1, textPdf(Array.from({ length: 100 }, () => labPage)));
+  const error = await read().catch((caught: unknown) => caught);
+  await failProcessReport({ reportId }, error);
+
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(edge.statuses.at(-1)).toEqual([
+    reportId,
+    "failed",
+    "This report has more than 100 pages. Upload 100 pages or fewer.",
+  ]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
+});
+
 test("a file that is not a PDF fails before Claude is called, with a readable error", async () => {
   edge.objects.set(edge.files[0]?.storagePath ?? "", Buffer.from("PK\u0003\u0004 not a pdf"));
 

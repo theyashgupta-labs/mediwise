@@ -178,7 +178,9 @@ export async function retireJobs(tx: Tx, match: SQL | undefined, userId: string 
     .set({
       id: sql`default`,
       userId,
-      payload: sql`jsonb_strip_nulls(jsonb_build_object('userId', ${userId}::text))`,
+      payload: sql`jsonb_strip_nulls(jsonb_build_object(
+        'userId', ${userId}::text, 'operatorRetry', ${jobs.payload}->'operatorRetry'
+      ))`,
       error: null,
     })
     .where(match)

@@ -4,6 +4,7 @@ import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js"
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
 
 const thirtyDaysAgo = sql`now() - interval '30 days'`;
+const operatorRetry = sql`${jobs.payload} @> '{"operatorRetry": true}'::jsonb`;
 const monthStart = sql`date_trunc('month', now())`;
 
 export async function countDraftsLastDay(userId: string) {
@@ -30,6 +31,7 @@ function listUserJobsSince(userId: string, since: SQL, excludeJobId: string | nu
       and(
         eq(jobs.userId, userId),
         gte(jobs.updatedAt, since),
+        sql`not (${operatorRetry})`,
         sql`${jobs.id} is distinct from ${excludeJobId}`,
       ),
     );
