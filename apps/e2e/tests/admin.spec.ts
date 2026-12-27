@@ -264,13 +264,18 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
       res.request().method() === "POST" &&
       new URL(res.url()).pathname === `/admin/reports/${failedReportId}/retry`,
   );
-  const refreshed = adminPage.waitForResponse((response) => {
+  const refreshed = adminPage.waitForResponse(async (response) => {
     const url = new URL(response.url());
-    return (
-      response.request().method() === "GET" &&
-      url.port === String(apiPort) &&
-      url.pathname === "/admin/failed-reports"
-    );
+    if (
+      response.request().method() !== "GET" ||
+      url.port !== String(apiPort) ||
+      url.pathname !== "/admin/failed-reports" ||
+      response.status() !== 200
+    ) {
+      return false;
+    }
+    const reports = (await response.json()) as { id: string }[];
+    return !reports.some(({ id }) => id === failedReportId);
   });
   await adminPage.getByTestId(`admin-retry-${failedReportId}`).click();
   expect((await retried).status()).toBe(204);

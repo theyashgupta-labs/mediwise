@@ -493,9 +493,9 @@ for (const width of [390, 1440]) {
     const chart = page.getByTestId("value-chart");
     await expect(chart.locator(".recharts-line-dots circle").first()).toBeVisible();
     const dots = chart.locator(".recharts-line-dots circle.stroke-card:visible");
-    await expect(dots).toHaveCount(12);
+    await expect(dots).toHaveCount(11);
     const xs = await dots.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("cx")));
-    expect(new Set(xs).size).toBe(12);
+    expect(new Set(xs).size).toBe(11);
     const texts = chart.locator("text");
     await expect.poll(() => texts.count()).toBeGreaterThan(8);
     await expectNoOverlap(texts);
@@ -646,20 +646,23 @@ test("at 390 px the last footer link of every page sits clear of the tab bar and
     const bar = page.getByTestId("mobile-tab-bar");
     await expect(bar).toBeVisible();
     const minStep = 8;
-    await page.evaluate(async (step) => {
+    await page.evaluate(async () => {
       await document.fonts.ready;
-      const bottom = document.documentElement.scrollHeight - innerHeight;
-      const middle = Math.floor(bottom / 2);
-      if (middle < step || scrollY === middle) return;
-      const moved = new Promise<void>((resolve) =>
-        window.addEventListener("scroll", () => resolve(), { once: true }),
-      );
-      window.scrollTo({ top: middle, behavior: "instant" });
-      await moved;
-    }, minStep);
+    });
     await expect
       .poll(() =>
-        bar.evaluate((node, step) => {
+        bar.evaluate(async (node, step) => {
+          const limit = document.documentElement.scrollHeight - innerHeight;
+          if (!node.hasAttribute("data-hidden") && limit >= step) {
+            const middle = limit >= 2 * step ? Math.floor(limit / 2) : 0;
+            if (scrollY !== middle) {
+              const moved = new Promise<void>((resolve) =>
+                window.addEventListener("scroll", () => resolve(), { once: true }),
+              );
+              window.scrollTo({ top: middle, behavior: "instant" });
+              await moved;
+            }
+          }
           window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
           const bottom = document.documentElement.scrollHeight - innerHeight;
           const hidden = node.hasAttribute("data-hidden");

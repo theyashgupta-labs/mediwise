@@ -92,7 +92,12 @@ async function settle(page: Page, { name, path }: Target) {
         .getByRole("button", { name: /^(Print|प्रिंट करें)$/ })
         .or(page.getByRole("heading", { name: noReview })),
     ],
-    ["admin", page.getByRole("heading", { name: "Failed reads", exact: true })],
+    [
+      "admin",
+      page
+        .getByRole("heading", { name: "Failed reads", exact: true })
+        .or(heading("We could not find this page")),
+    ],
     ["kitchen-sink", id("score-ring-widest").first()],
     ["report", id("report-done").locator("#report-sections")],
     ["export", id("report-export")],

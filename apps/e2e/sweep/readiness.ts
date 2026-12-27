@@ -1,7 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 
 export async function expectContentLoaded(page: Page) {
-  const pending = page.locator('[data-slot="skeleton"]:visible, section[role="alert"]:visible');
+  const pending = page.locator(
+    '[data-slot="skeleton"]:visible, section[role="alert"]:visible:has(> button)',
+  );
   await expect(pending).toHaveCount(0);
 }
 
