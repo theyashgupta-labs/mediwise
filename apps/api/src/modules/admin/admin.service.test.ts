@@ -252,6 +252,7 @@ test.each([
   ["402 Payment Required", "unexpected"],
   ["403 Forbidden", "unexpected"],
 ])("the job error '%s' is classified as %s", (jobError, expected) => {
+  expect(errorClass(uncheckedFilesMessage, jobError)).toBe(expected);
   const reportError = "We could not read this report. Try again in a few minutes.";
   expect(errorClass(reportError, jobError)).toBe(expected);
 });
