@@ -92,6 +92,7 @@ const auth = vi.hoisted(() => {
   const listeners = new Set<(event: string, session: Session) => void>();
   return {
     getSession: async () => ({ data: { session } }),
+    forgetRefreshFailure: vi.fn(),
     updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
       listeners.add(listener);
@@ -323,6 +324,26 @@ test.each(["/auth/callback", "/admin", "/credits"])("loading appears on cold %s"
   }
 });
 
+test("Try again on the export clears the refresh failure before checking the session", async () => {
+  auth.enter("sample");
+  familyNetwork({ "GET /reports/r1": () => problem(500) });
+  renderStartup("/reports/r1/export");
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("heading", { name: "We could not load this report." })).toBeTruthy();
+
+  familyNetwork({ "GET /reports/r1": () => ({ status: "failed" }) });
+  auth.forgetRefreshFailure.mockClear();
+  const session = vi.spyOn(auth, "getSession");
+  try {
+    await userEvent.click(retry);
+    expect(await screen.findByRole("heading", { name: "This report is not ready" })).toBeTruthy();
+    expect(auth.forgetRefreshFailure).toHaveBeenCalledOnce();
+    expect(auth.forgetRefreshFailure).toHaveBeenCalledBefore(session);
+  } finally {
+    session.mockRestore();
+  }
+});
+
 test("retry loads the failed route again without going home", async () => {
   let failing = true;
   fakeNetwork({ "GET /sample": () => (failing ? problem(500) : {}) });
@@ -341,7 +362,11 @@ test("retry loads the failed route again without going home", async () => {
   const retry = await screen.findByRole("button", { name: "Try again" });
   expect(screen.getByRole("link", { name: "Go to Home" })).toBeTruthy();
   failing = false;
+  auth.forgetRefreshFailure.mockClear();
+  const invalidate = vi.spyOn(app, "invalidate");
   await userEvent.click(retry);
+  expect(auth.forgetRefreshFailure).toHaveBeenCalledOnce();
+  expect(auth.forgetRefreshFailure).toHaveBeenCalledBefore(invalidate);
   expect(await screen.findByRole("heading", { name: "Sample recovered" })).toBeTruthy();
 });
 

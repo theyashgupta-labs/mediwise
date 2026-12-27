@@ -318,6 +318,79 @@ test.each([503, "throws"])(
   },
 );
 
+function blocked(status: number) {
+  return new Response("<html>Access denied</html>", {
+    status,
+    headers: { "Content-Type": "text/html" },
+  });
+}
+
+const limited = { message: "Too many requests" };
+
+test.each([
+  { reply: "JSON 429", respond: () => Response.json(limited, { status: 429 }) },
+  { reply: "empty 429", respond: () => new Response(null, { status: 429 }) },
+  { reply: "HTML 429", respond: () => blocked(429) },
+  { reply: "HTML 403", respond: () => blocked(403) },
+  { reply: "empty 403", respond: () => new Response(null, { status: 403 }) },
+  {
+    reply: "invalid JSON 403",
+    respond: () =>
+      new Response("{", { status: 403, headers: { "Content-Type": "application/json" } }),
+  },
+])("a $reply on refresh keeps the session and allows a retry", async ({ respond }) => {
+  const { auth, listener } = await prepareSignOut();
+  const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return respond();
+  });
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
+  expect(stored()).toStrictEqual(expired);
+  expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+  expect(requests.length).toBeGreaterThan(1);
+  for (const request of requests) {
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe(host + "/auth/v1/token?grant_type=refresh_token");
+  }
+});
+
+test.each([
+  { status: 403, message: "Forbidden" },
+  { status: 400, message: "Invalid refresh token" },
+])("a JSON $status rejecting a refresh removes the session", async ({ status, message }) => {
+  const { auth, listener } = await prepareSignOut();
+  localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
+  vi.stubGlobal("fetch", async () => Response.json({ message }, { status }));
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error).toMatchObject({ status, message });
+  expect(stored()).toBeNull();
+  expect(listener).toHaveBeenCalledExactlyOnceWith("SIGNED_OUT", null);
+});
+
+test.each([
+  {
+    reply: "JSON 429",
+    respond: () => Response.json(limited, { status: 429 }),
+    error: { status: 429, message: limited.message },
+  },
+  {
+    reply: "HTML 403",
+    respond: () => blocked(403),
+    error: { name: "AuthUnknownError" },
+  },
+])("password sign-in preserves a $reply response", async ({ respond, error }) => {
+  const auth = await loadClient();
+  vi.stubGlobal("fetch", async () => respond());
+  expect((await auth.signInWithPassword(credentials)).error).toMatchObject(error);
+});
+
 test("forgetting a cached refresh failure lets a recovered service renew the session", async () => {
   const { auth } = await prepareSignOut();
   const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };

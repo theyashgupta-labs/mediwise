@@ -1,5 +1,6 @@
 import { Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useT } from "@/common/hooks/use-locale";
+import { userRetry } from "@/common/utils/user-retry";
 
 type RouteMessageProps = {
   title: string;
@@ -27,7 +28,10 @@ function RouteMessage({ title, body, retry }: RouteMessageProps) {
           <button
             type="button"
             className="rounded-md border px-4 py-2"
-            onClick={() => void router.invalidate()}
+            onClick={() => {
+              userRetry.notify();
+              void router.invalidate();
+            }}
           >
             {t.common.retry}
           </button>

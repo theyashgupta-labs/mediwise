@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { router } from "@/app/router";
 import { queryClient } from "@/config/query-client";
-import * as auth from "@/modules/auth";
 import { messages } from "@/test/messages";
 import { formatCount } from "@/config/messages/locales";
 import {
@@ -18,6 +17,16 @@ import {
   resetApp,
   selfProfile,
 } from "@/test/render-app";
+
+const forget = vi.hoisted(() => vi.fn<() => void>());
+
+vi.mock("@/lib/supabase", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/supabase")>();
+  const { auth } = original.supabase;
+  forget.mockImplementation(auth.forgetRefreshFailure.bind(auth));
+  auth.forgetRefreshFailure = forget;
+  return original;
+});
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
 vi.setConfig({ testTimeout: 15_000 });
@@ -46,7 +55,7 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     const alert = screen.getAllByRole("alert").find((node) => node.contains(message));
     if (!alert) throw new Error("Missing sign-in alert");
     const requests = familyNetwork();
-    const forget = vi.spyOn(auth, "forgetRefreshFailure");
+    forget.mockClear();
     const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
     const invalidateRouter = vi.spyOn(router, "invalidate");
     await userEvent.click(within(alert).getByRole("button", { name: t.common.retry }));
@@ -168,7 +177,7 @@ test("reconnecting forgets the cached refresh failure before rerunning the guard
   familyNetwork();
   await renderApp("/settings");
   await screen.findByTestId("app-top-bar");
-  const forget = vi.spyOn(auth, "forgetRefreshFailure");
+  forget.mockClear();
   const invalidate = vi.spyOn(router, "invalidate");
   await act(async () => {
     window.dispatchEvent(new Event("online"));

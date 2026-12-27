@@ -1,6 +1,7 @@
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
 import { isSignInOutage } from "@/common/utils/problem-error";
+import { userRetry } from "@/common/utils/user-retry";
 import { env } from "@/config/env";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -18,6 +19,8 @@ export function wakeApi() {
 export function forgetRefreshFailure() {
   supabase.auth.forgetRefreshFailure();
 }
+
+userRetry.subscribe(forgetRefreshFailure);
 
 /**
  * Route guard: sends a visitor without a session to `/login`, and keeps the page they asked for.

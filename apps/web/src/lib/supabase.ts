@@ -11,6 +11,27 @@ const baseUrl = new URL(url.endsWith("/") ? url : url + "/");
 const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
 
+async function isRefreshOutage(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  response: Response,
+) {
+  if (response.status !== 429 && response.status !== 403) return false;
+  const request = input instanceof Request ? input : undefined;
+  if ((init?.method ?? request?.method) !== "POST") return false;
+  const url = new URL(request?.url ?? String(input));
+  if (!url.pathname.endsWith("/token") || url.searchParams.get("grant_type") !== "refresh_token") {
+    return false;
+  }
+  if (response.status === 429) return true;
+  try {
+    await response.clone().json();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 class BrowserAuthClient extends AuthClient {
   private readonly verifierKey = this.storageKey + "-code-verifier";
   private readonly verifiers = new WeakMap<Error, string>();
@@ -21,6 +42,9 @@ class BrowserAuthClient extends AuthClient {
       ...options,
       fetch: async (input, init) => {
         const response = await fetch(input, init);
+        if (await isRefreshOutage(input, init, response)) {
+          return new Response(null, { status: 503 });
+        }
         if (
           response.ok &&
           init?.method === "PUT" &&

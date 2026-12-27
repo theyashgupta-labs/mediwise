@@ -80,7 +80,6 @@ function ShellContent() {
   const router = useRouter();
 
   function retry() {
-    forgetRefreshFailure();
     void queryClient.invalidateQueries();
     void router.invalidate();
   }
