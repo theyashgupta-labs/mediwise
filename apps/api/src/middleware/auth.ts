@@ -37,6 +37,7 @@ function hasInvalidClaims(token: string) {
   }
 }
 
+/** HS256 uses the JWT secret. All lookup errors except key mismatches are outages so users stay signed in. */
 const getKey: JWTVerifyGetKey = (header, token) => {
   if (header.alg === "HS256" && secret) return secret;
   return jwks(header, token).catch((error: unknown) => {
