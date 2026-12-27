@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { policyVersion } from "@mediwise/shared";
 import { afterEach, expect, test, vi } from "vitest";
 import { log } from "../../middleware/logger.js";
@@ -14,8 +15,22 @@ import {
 
 const now = new Date("2026-10-14T05:00:00Z");
 const at = (iso: string) => new Date(iso);
-const claudeError = (status: number, type: string, message: string) =>
-  `${status} ${JSON.stringify({ type: "error", error: { type, message } })}`;
+
+function claudeError(
+  status: number,
+  type: string,
+  message: string,
+  details?: Record<string, string>,
+) {
+  return Anthropic.APIError.generate(
+    status,
+    { type: "error", error: { type, message, details } },
+    undefined,
+    new Headers({ "request-id": "req_x" }),
+    { request: { method: "post", url: "https://api.anthropic.com/v1/messages" } },
+  ).message;
+}
+
 const ledgerRow = (reason: string, delta: number, createdAt: string, extra = {}) => ({
   id: `${reason}-${createdAt}`,
   createdAt: at(createdAt),
@@ -155,31 +170,52 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
     errorClass("These files are larger than 40 MB together. Upload a smaller PDF.", null),
   ).toBe("too_large");
   const generic = "We could not read this report. Try again in a few minutes.";
-  expect(errorClass(generic, "529 Overloaded")).toBe("upstream");
   expect(errorClass(generic, "The worker stopped while running this job")).toBe("worker_stopped");
   expect(errorClass(generic, "Cannot read properties of undefined")).toBe("unexpected");
   expect(errorClass(null, null)).toBe("unexpected");
 });
 
 test.each([
-  [401, "authentication_error", "invalid x-api-key", "claude_key"],
-  [403, "permission_error", "Access denied", "claude_key"],
-  [402, "billing_error", "Billing failed", "claude_billing"],
-  [400, "invalid_request_error", "Your credit balance is too low.", "claude_billing"],
-  [400, "invalid_request_error", "You reached your specified API usage limits.", "claude_billing"],
-  [429, "rate_limit_error", "Too many requests", "upstream"],
-  [400, "invalid_request_error", "Missing messages", "unexpected"],
-])("a %i %s job error with message '%s' is classified as %s", (status, type, message, expected) => {
+  [claudeError(401, "authentication_error", "invalid x-api-key"), "claude_key"],
+  [claudeError(403, "permission_error", "Access denied"), "claude_key"],
+  [claudeError(402, "billing_error", "Billing failed"), "claude_billing"],
+  [claudeError(400, "invalid_request_error", "Your credit balance is too low."), "claude_billing"],
+  [
+    claudeError(400, "invalid_request_error", "You reached your specified API usage limits."),
+    "claude_billing",
+  ],
+  [
+    claudeError(
+      400,
+      "invalid_request_error",
+      "You reached your specified workspace API usage limits.",
+    ),
+    "claude_billing",
+  ],
+  [
+    claudeError(429, "rate_limit_error", "Limit reached", {
+      error_code: "contract_spend_limit_reached",
+    }),
+    "claude_billing",
+  ],
+  [
+    claudeError(429, "rate_limit_error", "Limit reached", {
+      error_code: "enforced_spend_limit_reached",
+      scope: "workspace",
+    }),
+    "claude_billing",
+  ],
+  [claudeError(429, "rate_limit_error", "Too many requests"), "upstream"],
+  [claudeError(529, "overloaded_error", "Overloaded"), "upstream"],
+  [claudeError(400, "invalid_request_error", "Missing messages"), "unexpected"],
+  ["401 Unauthorized", "unexpected"],
+  ["Invalid API key", "unexpected"],
+  ["402 Payment Required", "unexpected"],
+  ["403 Forbidden", "unexpected"],
+])("the job error '%s' is classified as %s", (jobError, expected) => {
   const reportError = "We could not read this report. Try again in a few minutes.";
-  expect(errorClass(reportError, claudeError(status, type, message))).toBe(expected);
+  expect(errorClass(reportError, jobError)).toBe(expected);
 });
-
-test.each(["401 Unauthorized", "Invalid API key", "402 Payment Required", "403 Forbidden"])(
-  "a generic job error of '%s' stays unexpected",
-  (message) => {
-    expect(errorClass(null, message)).toBe("unexpected");
-  },
-);
 
 test("only job errors can identify a Claude key or billing problem", () => {
   expect(errorClass(claudeError(401, "authentication_error", "invalid x-api-key"), null)).toBe(

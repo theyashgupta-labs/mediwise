@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { errorClassLabels, formatCreditChange, formatCredits } from "./admin";
 
 test.each([
-  ["claude_key", "Claude refused the API key"],
+  ["claude_key", "Claude refused the API key or its access"],
   ["claude_billing", "Claude billing or usage limit problem"],
 ])("failed reads show the %s error as '%s'", (errorClass, label) => {
   expect(errorClassLabels[errorClass]).toBe(label);

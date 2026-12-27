@@ -40,13 +40,16 @@ export function errorClass(reportError: string | null, jobError: string | null) 
   if (known) return known[1];
   const job = jobError ?? "";
   if (
-    /^401\b.*"type"\s*:\s*"authentication_error"/.test(job) ||
-    /^403\b.*"type"\s*:\s*"permission_error"/.test(job)
+    /^401\b.*(?:\(|, )type: authentication_error\)/s.test(job) ||
+    /^403\b.*(?:\(|, )type: permission_error\)/s.test(job)
   )
     return "claude_key";
   if (
-    /^402\b.*"type"\s*:\s*"billing_error"/.test(job) ||
-    /^400\b.*(credit balance is too low|reached your specified API usage limits)/i.test(job)
+    /^402\b.*(?:\(|, )type: billing_error\)/s.test(job) ||
+    /^429\b.*\(error_code: (contract|enforced)_spend_limit_reached[,)]/s.test(job) ||
+    /^400\b.*(credit balance is too low|reached your specified (workspace )?API usage limits)/i.test(
+      job,
+    )
   )
     return "claude_billing";
   if (/worker stopped/i.test(job)) return "worker_stopped";

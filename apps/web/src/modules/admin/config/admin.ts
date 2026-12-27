@@ -9,7 +9,7 @@ export const errorClassLabels: Record<string, string> = {
   read_stopped: "Report not readable",
   missing_birth_date: "No date of birth",
   no_credits: "No credits left",
-  claude_key: "Claude refused the API key",
+  claude_key: "Claude refused the API key or its access",
   claude_billing: "Claude billing or usage limit problem",
   upstream: "Upstream or network error",
   worker_stopped: "Worker stopped",
