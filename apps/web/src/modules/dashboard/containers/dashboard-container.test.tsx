@@ -555,6 +555,27 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
       .getAllByTestId("attention-row")
       .map((row) => row.textContent);
 
+  test("an empty list warns about unchecked pages instead of giving the all-clear", async () => {
+    network(me, { ...dashboard, attention: [], latestUnchecked: true });
+    await renderApp("/", { locale });
+    const list = await screen.findByRole("region", { name: new RegExp(text.title) });
+    expect(within(list).queryByText(text.none)).toBeNull();
+    const warning =
+      locale === "en"
+        ? "We could not check every page of your newest report."
+        : "हम आपकी सबसे नई रिपोर्ट का हर पेज नहीं जाँच सके।";
+    expect(within(list).getByText(warning)).toBeTruthy();
+  });
+
+  test.each([{}, { latestUnchecked: false }])(
+    "an empty list keeps the all-clear for %j",
+    async (flags) => {
+      network(me, { ...dashboard, attention: [], ...flags });
+      await renderApp("/", { locale });
+      expect(await screen.findByText(text.none)).toBeTruthy();
+    },
+  );
+
   test("rows from every report show their date and change, worsening is text, and the chips filter them", async () => {
     network(me, { ...dashboard, attention: [...dashboard.attention, watchMarker(1)] });
     await renderApp("/", { locale });

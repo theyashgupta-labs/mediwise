@@ -1415,7 +1415,10 @@ test("an imaging page goes to the study reader, never to lab extraction, and its
   expect(JSON.stringify(extractCall?.messages)).toContain("Haemoglobin");
   expect(JSON.stringify(extractCall?.messages)).not.toContain("X-RAY");
   const [[, report, , , , stored]] = edge.saved as [Saved];
-  expect(report).toMatchObject({ score: expect.any(Number), verdict: expect.any(String) });
+  expect(report).toMatchObject({
+    score: expect.any(Number),
+    verdict: expect.stringContaining("We could not check 1 study page."),
+  });
   expect(stored).toEqual([
     {
       study: expect.objectContaining({
@@ -1640,6 +1643,36 @@ test("a report with only an ECG is done with no score, and its values get a stat
       status: null,
     }),
   ]);
+});
+
+test("one scan covers only one of two film pages in its own file", async () => {
+  edge.files.length = 0;
+  addFile(0, textPdf([xrayPage, ["Film A"], ["Film B"]]));
+  edge.create
+    .mockResolvedValueOnce(classified("imaging_report", "raw_image", "raw_image"))
+    .mockResolvedValueOnce(studies(xrayStudy));
+
+  await read();
+
+  const [[, report]] = edge.saved as [Saved];
+  expect(report.verdict).toBe(
+    "We could not check any marker on this report against a calibrated range. We could not check 1 study page.",
+  );
+});
+
+test("a blank scan leaves its own page and the film in the same file unchecked", async () => {
+  edge.files.length = 0;
+  addFile(0, textPdf([xrayPage, ["Film"]]));
+  edge.create
+    .mockResolvedValueOnce(classified("imaging_report", "raw_image"))
+    .mockResolvedValueOnce(studies({ ...xrayStudy, findings: null, impression: null }));
+
+  await read();
+
+  const [[, report]] = edge.saved as [Saved];
+  expect(report.verdict).toBe(
+    "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+  );
 });
 
 test("a film uploaded alone is kept with no study and the report is done", async () => {

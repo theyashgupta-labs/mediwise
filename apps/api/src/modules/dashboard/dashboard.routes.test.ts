@@ -19,6 +19,7 @@ const store = vi.hoisted(() => {
     tier: string | null;
     coverage: number | null;
     mappedCount: number;
+    verdict?: string | null;
   };
   type Marker = {
     markerKey: string | null;
@@ -56,7 +57,11 @@ const store = vi.hoisted(() => {
     },
     repo: {
       listRecentReports: async (owner: string, id: string, limit: number) =>
-        owned(owner, id) ? newestFirst().slice(0, limit) : [],
+        owned(owner, id)
+          ? newestFirst()
+              .slice(0, limit)
+              .map(({ verdict: _verdict, ...report }) => report)
+          : [],
       listLatestDoneReports: async (owner: string, id: string, limit: number) =>
         owned(owner, id)
           ? newestFirst()
@@ -265,6 +270,7 @@ test("a profile with no reports gets an empty dashboard", async () => {
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({
     latest: null,
+    latestUnchecked: false,
     newSince: [],
     moveFirst: [],
     attention: [],
@@ -275,6 +281,31 @@ test("a profile with no reports gets an empty dashboard", async () => {
     recent: [],
     processingCount: 0,
   });
+});
+
+test.each([
+  ["1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.", true],
+  ["We could not check 12 study pages.", true],
+  ["We could not check any marker on this report against a calibrated range.", true],
+  ["Markers that we could not check: 1.", false],
+  ["Ask your doctor about each other value outside its calibrated range.", false],
+  ["All 1 markers sit in your calibrated ranges. Nothing needs to move first.", false],
+  [null, false],
+] as const)("Home flags the newest done verdict %j", async (verdict, expected) => {
+  store.reports.push(
+    {
+      ...done("panel", "2026-10-10", 80),
+      verdict: expected ? null : "We could not check 3 study pages.",
+    },
+    { ...glucoseOnly("newest", "2026-10-11"), verdict },
+    { ...done("pending", "2026-10-12", 0), status: "processing" },
+  );
+  const page = await body();
+  expect(page).toMatchObject({ latest: { id: "panel" }, latestUnchecked: expected });
+  const json = JSON.stringify(page);
+  expect(json).not.toContain('"verdict"');
+  expect(json).not.toContain("We could not check 3 study pages.");
+  if (verdict) expect(json).not.toContain(verdict);
 });
 
 test("the newest finding is the top open finding of the newest report that has one", async () => {
