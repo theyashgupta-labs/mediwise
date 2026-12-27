@@ -25,7 +25,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   }
   return (
     <section className="space-y-6">
-      {packs.data.length === 0 ? (
+      {!packs.data.length ? (
         <EmptyState icon={CreditCard} title={t.payments.buy.title} body={t.payments.buy.empty} />
       ) : (
         <>
