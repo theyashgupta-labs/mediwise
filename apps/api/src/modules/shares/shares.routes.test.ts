@@ -343,6 +343,26 @@ test("only a well-formed unknown token reaches the lookup and all return the sam
   expect(lookup).toHaveBeenCalledOnce();
 });
 
+test("an unknown token answers 404", async () => {
+  const { res, body } = await share();
+  expect(res.status).toBe(201);
+  const unknown = (body.token.startsWith("a") ? "b" : "a") + body.token.slice(1);
+  const missing = await open(unknown);
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toEqual({
+    type: "about:blank",
+    title: "This link has ended",
+    status: 404,
+  });
+
+  const valid = await open(body.token);
+  expect(valid.status).toBe(200);
+  expect(await valid.json()).toMatchObject({
+    expiresAt: body.expiresAt,
+    report: { header: { title: "Panel B" } },
+  });
+});
+
 test("another user cannot list, make or end the links of a report", async () => {
   const { body } = await share();
   expect((await call("GET", `/reports/${ids.done}/share`, "bob")).status).toBe(404);
