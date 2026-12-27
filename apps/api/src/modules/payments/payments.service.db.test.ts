@@ -454,6 +454,36 @@ async function refundWithId(orderId: string, paymentId: string) {
   await sendWebhook(JSON.stringify(body));
 }
 
+test.each(["paid", "refunded"])(
+  "a %s order ends refunded when the second refund follows account deletion",
+  async (status) => {
+    const { buy, removeAccount } = availableCheckout();
+    const { id } = await buy();
+    const first = randomUUID();
+    const second = randomUUID();
+    const body = JSON.parse(paymentBody);
+    body.data.order.order_id = id;
+    body.data.payment.cf_payment_id = first;
+    await sendWebhook(JSON.stringify(body));
+    body.data.payment.cf_payment_id = second;
+    if (status === "paid") await sendWebhook(JSON.stringify(body));
+    await refundWithId(id, first);
+    await removeAccount();
+    if (status === "refunded") await sendWebhook(JSON.stringify(body));
+    expect(await findOrderById(id)).toMatchObject({ userId: null, status });
+
+    await refundWithId(id, second);
+    expect(await findOrderById(id)).toMatchObject({ userId: null, status: "refunded" });
+    const refunds = await db
+      .select({ note: creditsLedger.note })
+      .from(creditsLedger)
+      .where(and(eq(creditsLedger.paymentOrderId, id), eq(creditsLedger.reason, "refund")));
+    expect(refunds).toHaveLength(2);
+    expect(refunds).toContainEqual({ note: null });
+    expect(refunds).toContainEqual({ note: `19900:${second}` });
+  },
+);
+
 test.each(["shared", "blank"])(
   "two early refunds with %s payment IDs preserve both ledgers",
   async (scenario) => {

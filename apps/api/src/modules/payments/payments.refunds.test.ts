@@ -60,6 +60,18 @@ test.each([
     adjustments: [],
   },
   {
+    name: "a named refund after a cleared amount reports a refund without a purchase status write",
+    refunds: [
+      { ...refund, note: null },
+      { ...refund, paymentRef: "R2", note: "19900:P2" },
+    ],
+    successId: undefined,
+    status: "refunded",
+    debit: 0,
+    purchaseNotes: [],
+    adjustments: [],
+  },
+  {
     name: "the first purchase restores five credits after another payment was refunded",
     refunds: [{ ...refund, note: "19900:P2", delta: -5 }],
     successId: "P1",

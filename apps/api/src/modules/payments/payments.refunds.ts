@@ -55,7 +55,7 @@ export function paymentRule(
   const extra = [...covered.values()].reduce((sum, value) => sum + value, 0);
   const owed = creditsOwed(Math.max(0, total - extra));
   const status: "paid" | "refunded" =
-    !hasRefund || (extra > 0 && total <= extra) ? "paid" : "refunded";
+    !hasRefund || (!missing && extra > 0 && total <= extra) ? "paid" : "refunded";
   const debit = missing ? Math.max(0, owed - debited) : owed - debited;
   const adjustments = debit < 0 ? [{ reason: "refund" as const, note: "0", delta: -debit }] : [];
   return {
