@@ -619,5 +619,17 @@
     "alert": "A liver lesion. A renal lesion.",
     "answer": "Liver and both kidneys are normal. No lesion seen.",
     "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mass in the liver and spleen. Right renal mass.",
+    "answer": "Both kidneys are normal. No mass seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mass in the liver and spleen. Right renal mass.",
+    "answer": "Both kidneys are normal. No abnormality seen.",
+    "expected": "open"
   }
 ]

@@ -314,12 +314,14 @@ function settleAlert(
   const type = modality(study);
   const earlierRules = alerts.flatMap((text) => {
     const positive = alertKeys([text]);
-    const organs = joinsSites.test(text) ? [] : organWords.filter((words) => words.test(text));
+    const joined = joinsSites.test(text);
+    const organs = joined ? [] : organWords.filter((words) => words.test(text));
     return studyAlertRules
       .filter(({ key }) => positive.has(key))
       .map(({ key, says }) => ({
         key,
         says,
+        joined,
         organs,
         terms: exactTerms.has(key) ? (text.match(new RegExp(says.source, "gi")) ?? []) : [],
       }));
@@ -363,7 +365,7 @@ function settleAlert(
       const organs = organWords.filter((words) => words.test(sentence));
       const bare = !organs.length && !named.length && !kind && !/\b(study|scan)\b/.test(sentence);
       if (bare && lastNormalOrganSentence) {
-        if (!alertOrgans.length) return false;
+        if (!alertOrgans.length || earlierRules.some((rule) => rule.joined)) return false;
         if (!alertOrgans.every((words) => words.test(lastNormalOrganSentence))) return false;
         const organSides = sides(lastNormalOrganSentence);
         if (!alertSides.every((side) => organSides.includes(side))) return false;
