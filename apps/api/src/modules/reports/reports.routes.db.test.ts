@@ -61,26 +61,26 @@ async function uploadAccount(credits: number) {
     userId,
     profileId,
     app,
-    rows: () =>
+    rows: (targetProfileId = profileId) =>
       db
         .select({ id: reports.id, status: reports.status })
         .from(reports)
-        .where(eq(reports.profileId, profileId))
+        .where(eq(reports.profileId, targetProfileId))
         .orderBy(reports.id),
-    create: () =>
+    create: (targetProfileId = profileId) =>
       app.request("/reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          profileId,
+          profileId: targetProfileId,
           files: [{ name: "report.pdf", mime: "application/pdf", size: fileSize }],
         }),
       }),
   };
 }
 
-async function draft(minutes: 0 | 59 | 61) {
-  const upload = await uploadAccount(1);
+async function draft(minutes: 0 | 59 | 61, credits = 1) {
+  const upload = await uploadAccount(credits);
   const { userId, profileId, app } = upload;
   const id = randomUUID();
   await db.insert(reports).values({
@@ -217,6 +217,63 @@ test("a fresh draft holds the only credit until deletion without changing the le
   expect((await upload.create()).status).toBe(201);
   expect(await upload.ledger()).toEqual(before);
 });
+
+test.each([
+  { credits: 1, first: "draft", status: 402 },
+  { credits: 1, first: "queued", status: 402 },
+  { credits: 2, first: "draft", status: 201 },
+  { credits: 2, first: "queued", status: 201 },
+])(
+  "each confirmed report costs one credit when the first is $first and the balance is $credits",
+  async ({ credits, first, status }) => {
+    const upload = await draft(0, credits);
+    const { userId, id, app } = upload;
+    const profileId = randomUUID();
+    await db.insert(profiles).values({
+      id: profileId,
+      ownerUserId: userId,
+      name: "Test parent",
+      relation: "parent",
+      ancestry: "unknown",
+    });
+    if (first === "queued") expect((await upload.confirm()).status).toBe(200);
+
+    const second = await upload.create(profileId);
+    expect(second.status).toBe(status);
+    expect(await upload.rows()).toEqual([{ id, status: first }]);
+    expect(await upload.ledger()).toMatchObject([{ reason: "grant", delta: credits }]);
+    expect(await upload.queued()).toHaveLength(first === "queued" ? 1 : 0);
+
+    const rows = await upload.rows(profileId);
+    expect(rows).toHaveLength(status === 201 ? 1 : 0);
+    const reportId = rows[0]?.id ?? id;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await app.request(`/reports/${reportId}/uploaded`, { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ id: reportId, status: "queued" });
+      await chargeReport(reportId, "job");
+    }
+
+    const expectedIds = [reportId];
+    if (first === "queued" && status === 201) {
+      await chargeReport(id, "job");
+      expectedIds.push(id);
+    }
+    const queued = await upload.queued();
+    expect(queued).toHaveLength(expectedIds.length);
+    const debits = (await upload.ledger()).filter((row) => row.reason === "upload");
+    expect(debits).toHaveLength(expectedIds.length);
+    for (const expectedId of expectedIds) {
+      expect(queued).toContainEqual(
+        expect.objectContaining({
+          kind: "process_report",
+          payload: { reportId: expectedId, userId },
+        }),
+      );
+      expect(debits).toContainEqual(expect.objectContaining({ reportId: expectedId, delta: -1 }));
+    }
+  },
+);
 
 test("a failed upload URL leaves the only credit available for the next report", async () => {
   const upload = await draft(0);
