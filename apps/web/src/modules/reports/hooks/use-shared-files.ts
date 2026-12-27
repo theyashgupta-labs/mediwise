@@ -7,7 +7,6 @@ import { takeSharedFiles } from "../config/shared-files";
  *
  * @remarks
  * The ref stops the StrictMode second effect from reading the cache again before the first read deletes it.
- * Dismissing the read warning preserves the count of files added from the share.
  */
 export function useSharedFiles(add: (files: File[]) => void) {
   const { shared } = useSearch({ from: "/_app/reports/upload" });
