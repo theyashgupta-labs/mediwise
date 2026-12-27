@@ -1,4 +1,5 @@
 import type * as CashfreeSdk from "cashfree-pg";
+import { z } from "zod";
 import { env } from "../../config/env.js";
 import { loadCashfreeSdk } from "../../lib/cashfree.js";
 import type { PaymentProvider } from "./payments.provider.js";
@@ -31,6 +32,14 @@ function cashfree({ Cashfree, CFEnvironment }: typeof CashfreeSdk) {
 const toRupees = (paise: number) => paise / 100;
 const toPaise = (rupees: number) => Math.round(rupees * 100);
 
+const missingOrder = z.object({ response: z.object({ status: z.literal(404) }) });
+const readOptions = () => ({ signal: AbortSignal.timeout(5_000) });
+
+function readList(data: unknown): unknown[] {
+  if (!Array.isArray(data)) throw new Error("Invalid Cashfree list");
+  return data;
+}
+
 export const cashfreeProvider: PaymentProvider = {
   /**
    * Cashfree requires a phone and an alphanumeric customer ID, so use a placeholder and strip UUID dashes.
@@ -61,6 +70,40 @@ export const cashfreeProvider: PaymentProvider = {
     });
     if (!data.payment_session_id) throw new Error("Cashfree returned no payment session");
     return { sessionId: data.payment_session_id };
+  },
+
+  async fetchPayments(orderId) {
+    const client = cashfree(await loadCashfreeSdk());
+    try {
+      const { data } = await client.PGOrderFetchPayments(
+        orderId,
+        undefined,
+        undefined,
+        readOptions(),
+      );
+      return readList(data);
+    } catch (error) {
+      if (missingOrder.safeParse(error).success) return undefined;
+      throw error;
+    }
+  },
+
+  async fetchRefunds(orderId) {
+    const client = cashfree(await loadCashfreeSdk());
+    const { data } = await client.PGOrderFetchRefunds(orderId, undefined, undefined, readOptions());
+    return readList(data);
+  },
+
+  async fetchPayment(orderId, paymentId) {
+    const client = cashfree(await loadCashfreeSdk());
+    const { data } = await client.PGOrderFetchPayment(
+      orderId,
+      paymentId,
+      undefined,
+      undefined,
+      readOptions(),
+    );
+    return data;
   },
 
   async verifyWebhook(rawBody, header) {

@@ -79,3 +79,26 @@ test("a stalled Cashfree order rejects after 30 seconds without a retry", async 
     limit.mockRestore();
   }
 });
+
+test("each Cashfree read has a separate five second deadline", async () => {
+  const sdkRequire = createRequire(createRequire(import.meta.url).resolve("cashfree-pg"));
+  const { defaults } = sdkRequire("axios") as { defaults: { adapter: unknown } };
+  const original = defaults.adapter;
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const requests = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  defaults.adapter = requests;
+  try {
+    await expect(cashfreeProvider.fetchPayments("test")).rejects.toThrow();
+    await expect(cashfreeProvider.fetchRefunds("test")).rejects.toThrow();
+    await expect(cashfreeProvider.fetchPayment("test", "123")).rejects.toThrow();
+    expect(timeout.mock.calls).toEqual([[5000], [5000], [5000]]);
+    expect(requests.mock.calls).toMatchObject(
+      timeout.mock.results.map(({ value }) => [{ method: "get", signal: value }]),
+    );
+  } finally {
+    defaults.adapter = original;
+    timeout.mockRestore();
+  }
+});

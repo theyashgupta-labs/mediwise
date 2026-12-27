@@ -65,6 +65,11 @@ test("admin spend includes refunded purchases but excludes unpaid and prior mont
   };
   const job = { userId, kind: "process_report", payload: { userId } } as const;
   await db.insert(jobs).values([
+    ...Array.from({ length: 3 }, () => ({
+      ...job,
+      kind: "reconcile_payment",
+      status: "done" as const,
+    })),
     { ...job, status: "done", usage },
     { ...job, status: "failed", inputTokens: 500_000 },
   ]);

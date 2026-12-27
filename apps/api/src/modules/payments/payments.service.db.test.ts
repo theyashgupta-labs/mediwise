@@ -1,16 +1,21 @@
 import { Cashfree } from "cashfree-pg";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
-import { hashUserId } from "../../db/deleted-accounts.js";
-import { creditsLedger } from "../../db/schema.js";
+import { creditsLedger, jobs } from "../../db/schema.js";
+import type { AuthEnv } from "../../middleware/auth.js";
 import { getCreditSummary } from "../credits/index.js";
-import { deleteAllByOwner } from "../me/me.repo.js";
+import { meRoutes } from "../me/index.js";
 import { findOrderById, insertOrder } from "./payments.repo.js";
 import { createOrder, handleWebhook } from "./payments.service.js";
+
+vi.mock("../../lib/delete-sign-in.js", () => ({ deleteSignIn: async () => undefined }));
+vi.mock("../../lib/storage.js", () => ({ remove: async () => undefined }));
 
 const secretKey = "test-cashfree-secret";
 const fixture = (name: string) =>
@@ -46,11 +51,29 @@ function checkout() {
   const create = vi
     .spyOn(Cashfree.prototype, "PGCreateOrder")
     .mockRejectedValue(new Error("offline"));
-  onTestFinished(() => {
+  onTestFinished(async () => {
+    const requests = create.mock.calls.slice();
     create.mockRestore();
+    for (const [request] of requests) {
+      await db.delete(jobs).where(sql`${jobs.payload}->>'orderId' = ${request.order_id}`);
+    }
   });
   const buy = () => createOrder(userId, "buyer@example.com", "pack_5");
-  const removeAccount = () => deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
+  async function removeAccount() {
+    const app = new Hono<AuthEnv>()
+      .use(async (c, next) => {
+        c.set("userId", userId);
+        await next();
+      })
+      .route("/me", meRoutes)
+      .onError(handleError);
+    const response = await app.request("/me", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    expect(response.status).toBe(204);
+  }
   function orderId() {
     expect(create).toHaveBeenCalledTimes(1);
     return create.mock.calls[0]![0].order_id!;
@@ -64,9 +87,26 @@ function reply(sessionId?: string) {
   >;
 }
 
+async function expectSchedule(orderId: string) {
+  const checks = await db
+    .select()
+    .from(jobs)
+    .where(sql`${jobs.payload}->>'orderId' = ${orderId}`)
+    .orderBy(jobs.runAfter);
+  const order = (await findOrderById(orderId))!;
+  const start = order.createdAt.getTime();
+  const minutes = checks.map((row) => (row.runAfter.getTime() - start) / 60_000);
+  expect(minutes).toEqual([15, 60, 1440]);
+  for (const check of checks) {
+    expect(check).toMatchObject({ kind: "reconcile_payment", status: "queued", userId: null });
+    expect(check.payload).toEqual({ orderId });
+  }
+}
+
 test("Cashfree receives the committed order ID and price once", async () => {
   const { userId, create, buy } = checkout();
   create.mockImplementationOnce(async (request) => {
+    await expectSchedule(request.order_id!);
     expect(await findOrderById(request.order_id!)).toMatchObject({
       userId,
       packId: "pack_5",
@@ -92,6 +132,7 @@ test.each(["offline", "missing session"])(
       failure === "offline" ? "offline" : "Cashfree returned no payment session",
     );
     const id = orderId();
+    await expectSchedule(id);
     expect(await findOrderById(id)).toMatchObject({
       status: "created",
       paidAt: null,
@@ -124,6 +165,7 @@ test.each(["success", "failure"])(
     if (result === "failure") await expect(buy()).rejects.toThrow("offline");
     else await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
     const id = orderId();
+    await expectSchedule(id);
     expect(await findOrderById(id)).toMatchObject({ status: "paid", providerPaymentId: paymentId });
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ reason: "purchase", delta: 5, paymentRef: paymentId }]);
@@ -138,6 +180,7 @@ test("deletion during create removes ownership and prevents a checkout session",
   });
   await expect(buy()).rejects.toMatchObject({ status: 404 });
   const id = orderId();
+  await expectSchedule(id);
   expect(await findOrderById(id)).toMatchObject({ userId: null, status: "created" });
 });
 
@@ -332,4 +375,33 @@ test.each([
     expect(debit).toBeLessThanOrEqual(Math.min(5, Math.round((5 * totalRefunded) / 19900)));
   }
   expect(debit).toBe(expected);
+});
+
+test("a stub checkout never schedules provider reads", async () => {
+  const { buy, create } = checkout();
+  env.CASHFREE_STUB = true;
+  try {
+    const { id, sessionId } = await buy();
+    expect(sessionId).toBe(`session_stub_${id}`);
+    expect(create).not.toHaveBeenCalled();
+    expect(await db.$count(jobs, sql`${jobs.payload}->>'orderId' = ${id}`)).toBe(0);
+  } finally {
+    env.CASHFREE_STUB = false;
+  }
+});
+
+test("another checkout has its own ID and requires its own payment", async () => {
+  const { buy, create, userId } = checkout();
+  create.mockResolvedValue(reply("session_test"));
+  const first = await buy();
+  const second = await buy();
+  expect(first.id).not.toBe(second.id);
+  for (const [index, order] of [first, second].entries()) {
+    await expectSchedule(order.id);
+    const body = JSON.parse(paymentBody);
+    body.data.order.order_id = order.id;
+    body.data.payment.cf_payment_id = randomUUID();
+    await sendWebhook(JSON.stringify(body));
+    expect((await getCreditSummary(userId, false)).credits).toBe((index + 1) * 5);
+  }
 });

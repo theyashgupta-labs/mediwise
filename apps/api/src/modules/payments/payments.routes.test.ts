@@ -389,3 +389,49 @@ test("a user cannot read another user's order", async () => {
   Object.assign(store.orders[0] ?? {}, { userId: "someone-else" });
   expect((await app.request(`/payments/orders/${body.id}`)).status).toBe(404);
 });
+
+test("both webhook types stay disabled during a payment pause", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  env.PAYMENTS_ENABLED = false;
+  expect((await sendWebhook(forOrder(paymentSuccess))).status).toBe(404);
+  expect((await sendWebhook(forOrder(refundSuccess))).status).toBe(404);
+  expect(store.ledger).toEqual([]);
+});
+
+test("signed success still credits without payment status or currency", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  const body = JSON.parse(forOrder(paymentSuccess));
+  delete body.data.payment.payment_status;
+  delete body.data.payment.payment_currency;
+  expect((await sendWebhook(JSON.stringify(body))).status).toBe(200);
+  expect(balance()).toBe(5);
+});
+
+test.each(["RUNBOOK", "DEPLOY"])("%s requires order review instead of a grant", (guide) => {
+  const text = readFileSync(new URL(`../../../../../docs/${guide}.md`, import.meta.url), "utf8");
+  const title = guide === "RUNBOOK" ? "## A payment webhook fails" : "## Payments (Cashfree)";
+  const section = text.split(title)[1]!;
+  const instructions = section.split("\n## ")[0]!;
+  expect(instructions).toContain("Do not grant credits manually");
+  expect(instructions).toContain("payments:record-purchase");
+  expect(instructions).not.toContain("credits:grant");
+});
+
+test("a lost commit reply prevents checkout even when the order was saved", async () => {
+  vi.mocked(insertOrder).mockImplementationOnce(async (order, delays) => {
+    expect(delays).toEqual([15, 60, 1440]);
+    store.orders.push({
+      id: order.id,
+      userId: order.userId,
+      amount: order.amount,
+      credits: order.credits,
+      packId: order.packId,
+      providerPaymentId: null,
+      status: "created",
+    });
+    throw new Error("commit reply lost");
+  });
+  expect((await buyPack("pack_5")).res.status).toBe(500);
+  expect(store.orders).toHaveLength(1);
+  expect(cashfreeOrders).toEqual([]);
+});

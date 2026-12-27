@@ -17,6 +17,7 @@ vi.mock("./spend.repo.js", () => {
     listJobsThisMonth: async () => [
       {
         userId: "alice",
+        kind: "process_report",
         status: "done",
         usage: null,
         inputTokens: 1_000_000,
@@ -24,6 +25,7 @@ vi.mock("./spend.repo.js", () => {
       },
       {
         userId: "bob",
+        kind: "process_report",
         status: "done",
         usage: {
           extract: {

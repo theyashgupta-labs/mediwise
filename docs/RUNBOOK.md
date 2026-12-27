@@ -239,9 +239,20 @@ Another `orderPaise` value shows a wrong payment amount.
 If this message appears, give the order ID to the owner privately.
 Check for `payment credited` or `refund debited`.
 
-If payments are off, Cashfree retries webhook delivery after HTTP 404. It makes 3 retries in about 45 minutes.
-Then Cashfree stops. Give the order ID to the owner privately.
-The owner can use [`credits:grant`](DEPLOY.md#report-credits) for missing credits.
+Do not grant credits manually for a Cashfree order.
+The worker checks each new order after 15 minutes, 60 minutes and 24 hours.
+Keep the worker and Cashfree keys active during a payment pause.
+Review `alert kind=reconcile_payment` in the private API logs each day.
+
+1. Compare the order, payment attempts and refunds in Cashfree with the order and credit history in the same environment.
+2. Send the order ID privately to Yash for a missing order, deleted account, prior compensation or conflicting records.
+3. For another check, get approval from Yash for one order. Bind its UUID to `$1` in [the single-order query](runbooks/reconcile-payment.sql).
+4. For a blocked purchase, Yash must confirm that the buyer qualifies for the pack after all refunds.
+   Copy the exact payment ID as text from Cashfree. In `apps/api`, run `pnpm payments:record-purchase <orderId> <paymentId>`.
+   The command verifies the payment again and skips the refund check. It only adds a purchase.
+5. Check for `source=operator` and verify the ledger. If the command fails, investigate the original reference. Never substitute another ID.
+
+Review missed refunds separately with Yash, including refunds during a payment pause.
 
 If only refunds fail, compare the registered events with the [Cashfree checklist](DEPLOY.md#payments-go-live-checklist).
 `PAYMENTS_WEBHOOK_URL` sends payment events only.

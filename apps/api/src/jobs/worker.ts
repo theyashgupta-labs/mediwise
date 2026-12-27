@@ -29,18 +29,23 @@ import {
   handleProcessReport,
   processReportState,
 } from "./process-report.job.js";
+import { failReconcilePayment, handleReconcilePayment } from "./reconcile-payment.job.js";
 
 type Handler = {
   run: (
     payload: unknown,
     usage: ReportUsage,
-    claim: JobClaim,
+    claim: Job,
     saveUsage: () => Promise<void>,
   ) => Promise<void>;
   fail: (payload: unknown, error: unknown, claim: JobClaim) => Promise<void>;
 };
 
 const handlers: Record<string, Handler> = {
+  reconcile_payment: {
+    run: (payload, _usage, job) => handleReconcilePayment(payload, job.runAfter),
+    fail: failReconcilePayment,
+  },
   process_report: { run: handleProcessReport, fail: failProcessReport },
 };
 

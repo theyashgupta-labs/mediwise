@@ -44,6 +44,7 @@ export async function listJobsThisMonth() {
   return db
     .select({
       userId: sql<string | null>`coalesce(${jobs.payload}->>'userId', ${profiles.ownerUserId})`,
+      kind: jobs.kind,
       status: jobs.status,
       usage: jobs.usage,
       inputTokens: jobs.inputTokens,

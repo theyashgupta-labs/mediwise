@@ -18,6 +18,9 @@ import {
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { giveConsents } from "../consents/index.js";
+import { log } from "../../middleware/logger.js";
+import { findQueue } from "./admin.repo.js";
+import { logAlerts } from "./admin.service.js";
 import { adminRoutes } from "./admin.routes.js";
 import type { getCreditHistory, listFailedReads } from "./admin.service.js";
 
@@ -156,6 +159,37 @@ beforeAll(async () => {
 });
 
 afterAll(emptyTables);
+
+test("queue alerts count a waiting report and ignore payment checks", async () => {
+  const now = Date.now();
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+  const userId = randomUUID();
+  onTestFinished(async () => {
+    warn.mockRestore();
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+  });
+  const check = {
+    userId,
+    kind: "reconcile_payment",
+    payload: { orderId: randomUUID() },
+    createdAt: new Date(now - 3_600_000),
+  };
+  await db.insert(jobs).values([
+    { ...check, runAfter: new Date(now - 60_000) },
+    { ...check, runAfter: new Date(now + 60_000) },
+    { ...check, status: "running" },
+    { ...check, status: "paused_budget" },
+  ]);
+  expect(await findQueue()).toEqual({ depth: 0, oldestAt: null });
+  await logAlerts(new Date(now));
+  expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("kind=queue"));
+  const next = now + 16 * 60_000;
+  const createdAt = new Date(next - 31 * 60_000);
+  await db.insert(jobs).values({ userId, kind: "process_report", payload: {}, createdAt });
+  expect(await findQueue()).toEqual({ depth: 1, oldestAt: createdAt });
+  await logAlerts(new Date(next));
+  expect(warn).toHaveBeenCalledWith("alert kind=queue depth=1 oldest_minutes=31");
+});
 
 test("the credit history totals each kind, prices purchases in paise, and counts the profiles of each user", async () => {
   const { reportCredits, questionPacks } = await history();

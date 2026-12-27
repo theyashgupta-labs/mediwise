@@ -849,6 +849,8 @@ Then enter the app URL at securityheaders.com. The grade must be A or better.
 
 ## Report credits
 
+For a Cashfree order, follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails). Do not grant credits manually.
+
 Each read uses one credit. A new account has 0 credits. To give credits, run this from a checkout with the production `apps/api/.env`:
 
 1. `pnpm --filter @mediwise/api credits:grant <email> <n> <reason>`. Example: `credits:grant asha@example.com 5 beta tester`.
@@ -918,6 +920,11 @@ Apply migrations `0013_payment_orders` and `0014_one_purchase_per_order` to `med
 
 ### Payments go-live checklist
 
+Keep new orders off until all worker instances support `reconcile_payment`. Deploy the worker before enabling the API that queues checks.
+Set `RUN_WORKER=true` and keep `CASHFREE_STUB` off. Use one Cashfree environment per database.
+Verify payment and refund reads, webhook delivery and the three scheduled checks in the sandbox.
+Confirm capacity for three checks per order and review the private worker alerts daily.
+
 Do the steps in this order. Do not set a flag to `true` before step 6 is complete.
 
 1. Policy pages. Open `/terms`, `/privacy`, `/refunds` and `/contact` on `https://app.mediwise.theyashgupta.me`. Make sure that the contact page shows the legal name of the proprietor, the email and the phone in the +91 form. Make sure that no square brackets show. No page shows a postal address. If Cashfree asks for one, add it to the contact page in the CMS and publish it.
@@ -940,6 +947,10 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 8. Web flag. In GitHub, Settings, Secrets and variables, Actions, Variables, set `VITE_PAYMENTS_ENABLED` to `true` and `VITE_CASHFREE_MODE` to `production`. Run the deploy again: Actions, `deploy-web`, Run workflow.
 9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Check `purchases` in `GET /admin/spend` with the admin account. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Check `purchases` again. It includes the refunded order and any other orders paid this month.
 
-To turn off payments, set both flags to `false`. A payment that arrives while the API flag is `false` gets a 404. Cashfree retries it 3 times in about 45 minutes and then stops. Give those credits with `credits:grant`.
+To pause payments, set both flags to `false`. Both webhook types return 404 during the pause.
+Leave the worker and Cashfree keys active for scheduled checks. Review refunds from the pause with Yash.
+
+Do not grant credits manually for a Cashfree order. Follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
+Only Yash can approve another check for an older order or use `payments:record-purchase` after review.
 
 A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard.

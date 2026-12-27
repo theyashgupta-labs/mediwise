@@ -9,6 +9,7 @@ import {
   isNotNull,
   lt,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -57,7 +58,7 @@ export async function findQueue() {
       oldestAt: sql<string | null>`min(${jobs.createdAt})`,
     })
     .from(jobs)
-    .where(unfinished);
+    .where(and(unfinished, ne(jobs.kind, "reconcile_payment")));
   return { depth: row?.depth ?? 0, oldestAt: row?.oldestAt ? new Date(row.oldestAt) : null };
 }
 
