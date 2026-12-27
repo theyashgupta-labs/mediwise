@@ -81,6 +81,7 @@ test("a repeat ultrasound four days later links to the first one with no form", 
 
   const link = page.getByTestId("report-link-later");
   await expect(link).toBeVisible();
+  await expect(link.getByRole("link")).toHaveAttribute("href", `/reports/${reportIds[0]}`);
   await expect(link.getByTestId("report-link-detected")).toBeVisible();
   await expect(link.getByTestId("report-link-dismiss")).toBeVisible();
 });
@@ -88,7 +89,9 @@ test("a repeat ultrasound four days later links to the first one with no form", 
 test("the first report moves the mass to Settled with both study dates and the second lab", async () => {
   await page.goto(`/reports/${reportIds[0]}`);
 
-  await expect(page.getByTestId("report-link-earlier")).toBeVisible();
+  const link = page.getByTestId("report-link-earlier");
+  await expect(link).toBeVisible();
+  await expect(link.getByRole("link")).toHaveAttribute("href", `/reports/${reportIds[1]}`);
   const settled = page.getByTestId("settled-findings");
   await expect(settled).toContainText("complex mass in the right adnexa");
   await expect(settled).toContainText("No adnexal mass is seen");
@@ -108,8 +111,15 @@ test("a third report within 45 days makes the profile propose an episode, and sa
   await proposal.getByTestId("episode-proposal-name").fill("Pelvis workup");
   await proposal.getByTestId("episode-proposal-save").click();
 
-  await expect(page.getByTestId("episode-list")).toContainText("Pelvis workup");
+  const episodes = page.getByTestId("episode-list");
+  await expect(episodes).toContainText("Pelvis workup");
   await expect(page.getByTestId("episode-proposal")).toHaveCount(0);
+  await episodes.getByRole("link", { name: "Pelvis workup" }).click();
+  const links = page.getByTestId("episode-timeline").getByRole("link");
+  await expect(links).toHaveCount(3);
+  const paths = await links.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")));
+  const expected = reportIds.map((id) => `/reports/${id}`);
+  expect(paths.toSorted()).toEqual(expected.toSorted());
 });
 
 test("a share link opens the doctor export with no session", async ({ browser }) => {
@@ -173,5 +183,14 @@ test("in Hindi the report page keeps its values and shows Hindi text", async () 
   await expect(page.getByTestId("report-done")).toBeVisible();
   await expect(page.getByTestId("score-value")).toHaveText("88");
   await expect(page.getByTestId("marker-row-vitamin_d")).toContainText("13");
+  await expect(page.locator("#report-sections")).toHaveText("रिपोर्ट के हिस्से");
+  await expect(page.locator("#markers > summary h3")).toHaveText(/^मार्कर\s*\d+$/);
+  await expect(page.locator("#follow-ups > summary h3")).toHaveText(/^अगले कदम\s*\d+$/);
+  const compare = page.getByTestId("report-compare-link");
+  const exportLink = page.getByTestId("report-export-link");
+  const share = page.getByTestId("report-share");
+  await expect(compare).toHaveAccessibleName("रिपोर्ट की तुलना करें");
+  await expect(exportLink).toHaveAccessibleName("डॉक्टर के लिए एक्सपोर्ट करें");
+  await expect(share).toHaveAccessibleName("अपने डॉक्टर के साथ शेयर करें");
   await expect(page.getByTestId("report-done")).toContainText(/[ऀ-ॿ]/);
 });

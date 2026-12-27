@@ -51,4 +51,6 @@ test("the built app is installable, and after one visit its shell opens offline 
 
   await context.setOffline(false);
   await expect(app.getByTestId("shell-offline")).toBeHidden();
+  await expect(app.getByRole("heading", { name: "Upload your first report" })).toBeVisible();
+  await expect(app.getByTestId("profile-menu")).toBeVisible();
 });

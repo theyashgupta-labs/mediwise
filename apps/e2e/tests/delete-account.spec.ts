@@ -14,7 +14,8 @@ for (const [lang, title, signIn] of [
     await expect(page.locator("main li").first()).toHaveText(signIn);
     const email = page.locator('main a[href^="mailto:"]');
     await expect(email).toBeVisible();
-    await expect(email).toHaveAttribute("href", `mailto:${await email.innerText()}`);
+    await expect(email).toHaveText("yashguptaab66@gmail.com");
+    await expect(email).toHaveAttribute("href", "mailto:yashguptaab66@gmail.com");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );

@@ -8,6 +8,8 @@ const email = `e2e-${Date.now()}@example.com`;
 const password = "e2e-Password-1";
 const member = "Test Member";
 
+const policyVersion = "2026-10-15";
+
 let page: Page;
 
 test.describe.configure({ mode: "serial" });
@@ -74,6 +76,9 @@ test("a new user signs up with one request after a double click and two Enter pr
     env: { ...process.env, ...apiEnv },
     stdio: ["ignore", "ignore", "pipe"],
   });
+  const { status, body } = await callApi("GET", "/me");
+  expect(status).toBe(200);
+  expect(body.credits).toBe(1);
 });
 
 test("both consents are stored with the policy version right after the sign-up", async () => {
@@ -81,7 +86,8 @@ test("both consents are stored with the policy version right after the sign-up",
   const consents = body.consents as { kind: string; policyVersion: string }[];
   expect(status).toBe(200);
   expect(consents.map(({ kind }) => kind).toSorted()).toEqual(["health_data", "terms"]);
-  for (const consent of consents) expect(consent.policyVersion).toBe(body.policyVersion);
+  expect(body.policyVersion).toBe(policyVersion);
+  for (const consent of consents) expect(consent.policyVersion).toBe(policyVersion);
   expect(body.missing).toEqual([]);
 });
 
@@ -131,7 +137,7 @@ test("the data download holds both consents with the policy version", async () =
   ]);
   const consents = body.consents as { kind: string; policyVersion: string }[];
   expect(consents.map(({ kind }) => kind).toSorted()).toEqual(["health_data", "terms"]);
-  for (const consent of consents) expect(consent.policyVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  for (const consent of consents) expect(consent.policyVersion).toBe(policyVersion);
 });
 
 test("the data download with files gives a 5-minute link that downloads the uploaded PDF", async () => {
@@ -182,9 +188,19 @@ test("the data download with files gives a 5-minute link that downloads the uplo
 
 test("the report shows the score and the golden marker values", async () => {
   await expect(page.getByTestId("score-value")).toHaveText("89");
-  await expect(page.getByTestId("marker-row-vitamin_d")).toContainText("13");
-  await expect(page.getByTestId("marker-row-ldl_cholesterol")).toContainText("150");
-  await expect(page.getByTestId("marker-row-tsh")).toContainText("5.3");
+  await page.locator("details#markers > summary").click();
+  for (const [key, reading] of [
+    ["vitamin_d", "13ng/mL"],
+    ["ldl_cholesterol", "150mg/dL"],
+    ["tsh", "5.3µIU/mL"],
+  ] as const) {
+    const row = page.getByTestId(`marker-row-${key}`);
+    const group = page.locator("#markers details").filter({ has: row });
+    await group.locator("summary").click();
+    const value = row.locator(":scope > .font-mono");
+    await expect(value).toHaveText(reading);
+    await expect(value).toBeVisible();
+  }
 });
 
 test("the doctor export opens with the report values", async () => {
