@@ -1,4 +1,4 @@
-import { problemError } from "@/common/utils/problem-error";
+import { problemError, requestFailed } from "@/common/utils/problem-error";
 import { api, request, send } from "@/lib/api";
 import type { ProfileInput, ProfileUpdate } from "@mediwise/shared";
 
@@ -19,7 +19,7 @@ export async function deleteProfile(id: string) {
 export async function exportProfileCsv(id: string) {
   const res = await api.profiles[":id"]["export.csv"].$get({ param: { id } });
   if (!res.ok) throw await problemError(res);
-  return res.blob();
+  return res.blob().catch(requestFailed);
 }
 
 export async function getProfiles() {

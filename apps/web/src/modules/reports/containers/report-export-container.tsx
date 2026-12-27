@@ -38,11 +38,22 @@ function Content() {
   const report = useReport(reportId);
   const profiles = useProfiles();
   const earlier = useEarlierValues(reportId, report.data?.status === "done");
-  const { translating } = useReportTranslation(reportId, report.data?.translation);
+  const { translating, failed } = useReportTranslation(reportId, report.data?.translation);
   const ready =
     report.data?.status === "done" && profiles.isSuccess && earlier.isSuccess && !translating;
   const printOnce = usePrintOnce(ready);
 
+  const reads = report.data?.status === "done" ? [report, profiles, earlier] : [report, profiles];
+  const paused = reads.filter((read) => read.isPending && read.isPaused);
+  if (paused.length > 0) {
+    return (
+      <ErrorState
+        level={1}
+        message={t.reports.export.loadError}
+        onRetry={() => paused.forEach((read) => void read.refetch())}
+      />
+    );
+  }
   if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
     return (
@@ -90,6 +101,7 @@ function Content() {
       firstName={profile?.name}
       onPrint={() => window.print()}
       onPaged={printOnce}
+      notice={failed ? t.report.translation.failed : undefined}
       actions={<ShareReportContainer reportId={reportId} />}
     />
   );

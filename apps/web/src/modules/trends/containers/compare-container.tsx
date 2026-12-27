@@ -19,11 +19,12 @@ const route = getRouteApi("/_app/compare");
 function Content() {
   const { a, b } = route.useSearch();
   const navigate = useNavigate();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const comparison = useComparison({ a, b, profileId: b ? undefined : profile?.id });
   const [changedOnly, setChangedOnly] = useState(true);
   const t = useT();
 
+  if (!b && profileError) return <ErrorState {...profileError} />;
   if (comparison.isPending) return <LoadingState variant="list" />;
   if (comparison.isError) {
     return <ErrorState message={t.trends.compare.loadError} onRetry={() => comparison.refetch()} />;

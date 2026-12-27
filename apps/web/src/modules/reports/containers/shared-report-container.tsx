@@ -18,7 +18,6 @@ function Content() {
   const { token } = route.useParams();
   const shared = useSharedReport(token);
 
-  if (shared.isPending) return <LoadingState variant="page" />;
   if (shared.error instanceof ProblemError && shared.error.status === 404) {
     return (
       <EmptyState
@@ -29,11 +28,12 @@ function Content() {
       />
     );
   }
-  if (shared.isError) {
+  if (shared.isError || (shared.isPending && shared.isPaused)) {
     return (
       <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => shared.refetch()} />
     );
   }
+  if (shared.isPending) return <LoadingState variant="page" />;
 
   const { report, earlier, person, expiresAt } = shared.data;
   return (

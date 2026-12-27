@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/common/components/error-state";
+import { FormError } from "@/common/components/form-error";
 import { LoadingState } from "@/common/components/loading-state";
 import { useLocale, useT } from "@/common/hooks/use-locale";
 import type { MascotState } from "@/modules/mascot";
@@ -32,16 +33,12 @@ type AskThreadContainerProps = {
   onProfileSwitch: () => void;
 };
 
-export function AskThreadContainer({
-  variant,
-  reportId,
-  prefill,
-  onProfileSwitch,
-}: AskThreadContainerProps) {
+export function AskThreadContainer(props: AskThreadContainerProps) {
+  const { variant, reportId, prefill, onProfileSwitch } = props;
   const t = useT().assistant;
   const me = useMe();
   const enabled = me.data?.assistant.enabled ?? false;
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const questions = useQuestions(profile?.id, enabled);
   const ask = useAskQuestion(profile?.id ?? "");
   const flag = useFlagQuestion(profile?.id ?? "");
@@ -119,7 +116,9 @@ export function AskThreadContainer({
         : "idle";
   const thread = (
     <>
-      {questions.isPending ? (
+      {profileError ? (
+        <ErrorState {...profileError} />
+      ) : questions.isPending ? (
         <LoadingState variant="list" />
       ) : questions.isError ? (
         <ErrorState message={t.loadError} onRetry={() => void questions.refetch()} />
@@ -127,12 +126,13 @@ export function AskThreadContainer({
         <AskThread
           items={items}
           pending={ask.isPending ? ask.variables.question : null}
-          error={ask.isError ? ask.error.message : undefined}
+          error={ask.error?.message}
           flagging={flag.isPending ? flag.variables : undefined}
           onFact={setFact}
           onFlag={(id) => flag.mutate(id)}
         />
       )}
+      {!questions.isSuccess && <FormError message={ask.error?.message} />}
       <div ref={end} className={variant === "page" ? "scroll-mb-44 md:scroll-mb-36" : undefined} />
     </>
   );

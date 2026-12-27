@@ -463,6 +463,10 @@ describe("loading reports for the link picker", () => {
   const text = messages.en.report.links;
   const loadError = "We could not load all your reports.";
   const retry = { name: messages.en.common.retry };
+  const otherSections = {
+    [`GET /reports/${report.id}/share`]: () => [],
+    [`GET /profiles/${report.profileId}/episodes`]: () => ({ episodes: [] }),
+  };
   const picker = { name: text.otherReport };
   const newer = {
     id: "00000000-0000-4000-8000-0000000000c2",
@@ -487,6 +491,7 @@ describe("loading reports for the link picker", () => {
   test("retry replaces the load error with the available reports", async () => {
     let available = false;
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () =>
         available ? { items: [newer, older] } : new Response(null, { status: 500 }),
@@ -505,6 +510,7 @@ describe("loading reports for the link picker", () => {
 
   test("the links section offers retry without a picker when loading siblings fails", async () => {
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });
@@ -519,6 +525,7 @@ describe("loading reports for the link picker", () => {
     });
     let retrying = false;
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () =>
         retrying ? new Promise<never>(() => startRetry()) : new Response(null, { status: 500 }),
@@ -548,6 +555,7 @@ describe("loading reports for the link picker", () => {
       other: { id: newer.id, title: newer.title, date: "2026-07-01" },
     };
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
       "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });

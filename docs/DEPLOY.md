@@ -8,7 +8,7 @@ Production costs zero until users arrive. It runs in these places:
 | API and job worker (`apps/api`) | Render free web service `mediwise-api` (`srv-db6atpg473hc73dqkuo0`), `https://mediwise-api-ij2v.onrender.com`, Docker, region Singapore | `apps/api/Dockerfile`, `render.yaml` |
 | Postgres, Auth, Storage | Supabase project `mediwise-prod` (ref `adnvhcharmqykmlyrepq`, `ap-south-1` Mumbai) | `apps/api/src/db/migrations` |
 
-On draft pull requests, `.github/workflows/check.yml` runs `pnpm check` and `pnpm size`.
+On draft pull requests, except for the `edited` event, `.github/workflows/check.yml` runs `pnpm check` and `pnpm size`.
 Ready pull requests and main pushes run `pnpm check:static`, bundle size, coverage and e2e.
 The `check` gate on ready pull requests also requires the [applicable perf and Android jobs](testing.md#in-ci).
 On every main push, `deploy-web.yml` calls `check.yml` once. Only [web changes](#deploy-the-web)
@@ -47,9 +47,9 @@ In Supabase, add `me.theyashgupta.mediwise.test://auth/callback**` to the redire
 
 ## Build
 
-- `pnpm build` from the root builds `packages/engine` and `packages/shared` to `dist` first, then `apps/api` and `apps/web`. Turbo orders the builds through `dependsOn: ["^build"]`.
-- The Dockerfile runs the same build and starts the API with `node dist/index.js`. `tsx` is a dev dependency only.
-- Each package `exports` map sends `types` and the `development` condition to `src`, and every other import to `dist`. Plain `node` and `vite build` use `dist`. Vitest, Vite dev and the `tsx` scripts (which pass `--conditions=development`) use `src`, so they need no build first.
+- `pnpm build` from the root builds `packages/engine` and `packages/shared` to `dist`. It also builds `packages/design-tokens/build/tokens.css`. Each app builds after its dependencies. Turbo orders the builds through `dependsOn: ["^build"]`.
+- The Dockerfile builds the API and its dependencies and starts the API with `node dist/index.js`. `tsx` is a dev dependency only.
+- The main exports of `packages/engine` and `packages/shared` send `types` and the `development` condition to `src`, and every other import to `dist`. Plain `node` and `vite build` use `dist`. Vitest, Vite dev and the `tsx` scripts (which pass `--conditions=development`) use `src`, so they need no build first.
 - Check a build locally without Docker:
 
   ```sh
@@ -65,7 +65,7 @@ In Supabase, add `me.theyashgupta.mediwise.test://auth/callback**` to the redire
 - The next request wakes it. That first request can take up to a minute. The web waits for the answer. Render can refuse the wake (see below).
 - The job worker sleeps with the API. A report upload wakes the API, and the web asks for the report status while it waits, so the API stays awake until the report is done.
 - A job cut off by a stop is claimed again after 10 minutes.
-- The rate limits count in memory, so a stop resets them (see Production limits in the API).
+- The hourly middleware limits count in memory, so a stop resets them (see Production limits in the API).
 
 ### Render refuses to wake the API
 
@@ -138,7 +138,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `SUPABASE_URL` | yes | `https://adnvhcharmqykmlyrepq.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Service role key of `mediwise-prod`. Server only. |
 | `ANTHROPIC_API_KEY` | yes | Anthropic key for production. Without it, every report fails. |
-| `ANTHROPIC_USER_SALT` | yes | Random string of 32 or more characters, for example `openssl rand -hex 32`. Server only. Each Claude call sends an HMAC-SHA256 of the user id with this key as `metadata.user_id`. When it is empty, the calls send no user id. Do not change it, because a new value gives each user a new id at Anthropic. |
+| `ANTHROPIC_USER_SALT` | yes | Random string of 32 or more characters, for example `openssl rand -hex 32`. Server only. A Claude call with a user ID sends an HMAC-SHA256 of the user id with this key as `metadata.user_id`. When it is empty, the calls send no user id. Do not change it, because a new value gives each user a new id at Anthropic. |
 | `DATA_KEY_V1` | yes, until a rotation ends | Master key of the field encryption: 32 random bytes as base64, from `openssl rand -base64 32`. Server only. The API does not start without it. Keep a copy in the password manager: without this key, the encrypted columns cannot be read again. Never change it in place. To rotate, see "Field encryption (MEDI-166)". |
 | `DATA_KEY_V2` | no | Newer master key during a rotation, same format. When it is set, new user keys are wrapped with it. |
 | `CORS_ORIGINS` | yes | `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`, set by `render.yaml`. Origins that CORS allows, separated by commas. The first one is the main app origin, and Cashfree sends the buyer back there. |
@@ -153,7 +153,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. Cached Hindi stays available. Queued reads and automatic worker retries continue subject to the monthly cap. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
-| `ASSISTANT_REVIEW` | no | Default `false`. With `ASSISTANT_ENABLED=true`, only accounts that agree to the review on the Ask page can ask. The web reads it from `GET /me`, so no web variable exists. |
+| `ASSISTANT_REVIEW` | no | Default `false`. With `ASSISTANT_ENABLED=true` and `ASSISTANT_REVIEW=true`, only accounts that agree to the review on the Ask page can ask. The web reads it from `GET /me`, so no web variable exists. |
 | `PAYMENTS_ENABLED` | no | Default `false`. When `false`, every `/payments` route answers 404. Set `true` only when the maintainer says enable. |
 | `CASHFREE_APP_ID` | when payments are on | Cashfree app id. The API does not start with `PAYMENTS_ENABLED=true` and no app id. |
 | `CASHFREE_SECRET_KEY` | when payments are on | Cashfree secret key. It also verifies the webhook signature. Server only. |
@@ -162,7 +162,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `PORT` | no | Render sets it. Do not set it. |
 | `NODE_ENV`, `NO_COLOR` | no | The Dockerfile sets `production` and `1`. |
 | `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
-| `DEV_USER_ID` | no | Used only when `NODE_ENV=test`. Do not set it. |
+| `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
@@ -193,7 +193,7 @@ Do the steps in this order. The API URL must exist before the web build, and the
 ### 1. GitHub
 
 1. Push `main` to `github.com/theyashgupta/mediwise` (through `/ship`).
-2. Open the Actions tab. Make sure the `check` workflow is green.
+2. Open the Actions tab. Make sure the `check` job in `deploy-web` is green.
 
 ### 2. Render (API)
 
@@ -211,7 +211,7 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 
 1. Set the GitHub secrets and variables from the table above.
 2. Create the project with one manual deploy (see "Manual fallback" in Deploy the web). Log in first with `npx wrangler login`. Wrangler asks for the production branch. Enter `main`. The workflow cannot answer this question, so it needs a project that exists.
-3. After that, each push to `main` deploys the web.
+3. After that, pushes to `main` with [web changes](#deploy-the-web) deploy after checks pass.
 4. `apps/web/public/_redirects` sends every path to `index.html`, so a deep link such as `/reports/upload` loads the app.
 
 ### 4. Connect the parts
@@ -226,12 +226,12 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 ### 5. Verify
 
 1. Create a smoke test user in Supabase, Authentication, Users, Add user. Select Auto Confirm User.
-2. Run the smoke test (next section). Every line must say `PASS`.
-3. Open the web URL. Sign in. Upload a report. Make sure the report goes to `done` and shows a score.
+2. Run the smoke test (next section). Check each result through `GET /me`. Follow the manual steps for the profile checks.
+3. Open the web URL. Sign in. [Give the account a credit](#report-credits). Upload a report with lab results. Make sure the report goes to `done` and shows a score.
 
 ## Google sign-in
 
-The sign-in and sign-up pages always show "Continue with Google". When the Google provider is off in a Supabase project, the button shows "Google sign-in is not available yet" and the email form still works.
+The web and Android sign-in and sign-up pages show "Continue with Google". When the Google provider is off in a Supabase project, the button shows "Google sign-in is not available yet" and the email form still works.
 
 Flow: the web calls `signInWithOAuth` with `redirectTo` = `<web origin>/auth/callback?next=<page>`. Google returns to Supabase, Supabase returns to `/auth/callback` with a PKCE code, and the Supabase client swaps the code for a session. The callback route then opens `<page>`, or `/`. A cancel or an error opens `/login` with a message.
 
@@ -274,7 +274,7 @@ skip_nonce_check = false
 ### 3. Verify
 
 1. Open `/login`. Click Continue with Google. Select an account. The dashboard opens.
-2. Open Settings. The name is the name on the Google account. Security says "Your account is linked to Google."
+2. Open Settings. The name is the name on the Google account. Under Security, the Google row shows "Linked".
 3. Sign out. Click Continue with Google, then close the Google page with Cancel or Back. The sign-in page shows "You stopped the Google sign-in." The browser console shows no error.
 
 ## Auth email
@@ -387,8 +387,11 @@ After the API returns 200 with `status` set to `ok`, the script continues.
 1. If you set `WEB_URL`, it checks CORS with another `GET /health` request. It also checks the SPA rewrite and the `noindex` header on `/share/*`.
 2. It checks that `GET /share/:token` returns 404 for an unknown token without sign-in.
 3. It signs in through Supabase and checks `GET /me`.
-4. It creates a profile, lists its reports and downloads its CSV file. It checks that `GET /profiles/:id/export.csv` starts with the BOM and the first column name.
-5. It deletes the profile.
+4. The script stops at `POST /profiles` with HTTP 400. Its sample omits `permissionConfirmed` for a family member. The script prints `FAIL  POST /profiles` and hides the response body. To see the field, send the same request without `curl -f`.
+5. Use the smoke account to create a fictional adult family profile with the required permission confirmation.
+6. Check that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
+7. Check that `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
+8. Delete the test profile. Check that `DELETE /profiles/:id` returns 204.
 
 ```sh
 API_URL=https://mediwise-api-ij2v.onrender.com \
@@ -423,7 +426,7 @@ To see Cache Storage, connect the phone with USB and open `chrome://inspect` on 
 
 ## Install and offline on a phone
 
-`sw.js` keeps the app shell of one build in the cache `mediwise-shell-<version>`: `/` and the content-hashed files in `/assets`. It never keeps an API response. The build writes the version and the file list at the top of `sw.js`, so each deploy that changes a file gives a new worker and a new cache. The new worker waits until the user selects "Update". Then it deletes the caches of earlier builds, except the cache of the build before it.
+`sw.js` keeps the app shell of one build in the cache `mediwise-shell-<version>`: `/` and the content-hashed files in `/assets`. It never keeps an API response. The build writes the version and the file list at the top of `sw.js`, so a change to the bundle file list or `index.html` gives a new cache. The new worker waits until the user selects "Update". Then it deletes the caches of earlier builds, except the cache of the build before it.
 
 Do this test on an Android phone after each deploy that changes `sw.js`, the manifest or `index.html`:
 
@@ -436,7 +439,7 @@ Do this test on an Android phone after each deploy that changes `sw.js`, the man
 7. In Cache Storage (see the section above), make sure that `mediwise-shell-<version>` holds only `/`, `/assets/...`, `site.webmanifest`, `robots.txt` and `sitemap.xml`.
 8. After the next deploy, open the installed app. Make sure that "Update available" shows. Select "Update". The app loads the new build.
 
-On an iPhone, open the app in Safari on two different days. On the second visit, Home shows the hint sheet with the Share and Add to Home Screen steps one time only.
+On an iPhone, open the app in Safari in a new tab for each of two visits. On the second visit, Home shows the hint sheet with the Share and Add to Home Screen steps one time only.
 
 ## Deploy a change
 
@@ -536,8 +539,8 @@ The orchestrator did steps 1 to 4 on 2026-10-13. Do them again only for a new do
    - `mediwise-prod`: Site URL `https://app.mediwise.theyashgupta.me`. Redirect URLs `https://app.mediwise.theyashgupta.me/**` and `https://mediwise.pages.dev/**`.
    - `mediwise-dev`: keep Site URL `http://localhost:5173` and Redirect URL `http://localhost:5173/**`.
 4. Google Cloud, Credentials, `mediwise-web`, Authorised JavaScript origins: add `https://app.mediwise.theyashgupta.me`. Keep `https://mediwise.pages.dev` and `http://localhost:5173`. The redirect URIs do not change, because Google returns to Supabase.
-5. Render, `mediwise-api`, Environment: set `CORS_ORIGINS` to `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`. Do this after the merge of MEDI-50. Until then the API reads `WEB_ORIGIN`.
-6. Run the smoke test with `WEB_URL=https://app.mediwise.theyashgupta.me`. Every line must say `PASS`.
+5. Render, `mediwise-api`, Environment: set `CORS_ORIGINS` to `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`.
+6. Run the smoke test with `WEB_URL=https://app.mediwise.theyashgupta.me`. Complete the manual checks in [Smoke test](#smoke-test).
 
 ### Values for each deploy
 
@@ -588,7 +591,7 @@ Do these steps in this order on `mediwise-prod`:
    (set -a; . ./.env.prod; set +a; pnpm db:backfill-titles)
    ```
 
-4. Make sure that the log line gives the number of done reports.
+4. Make sure that the log line gives the number of `done` reports without a user-edited title.
 
 A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. Run `pnpm db:reread-reports` to get the lab for each file and study. The command uses stored page classes by default. It costs one read per report.
 
@@ -748,11 +751,11 @@ Run these from `apps/api` with the target environment loaded.
 
 The command retries reports in `processing` with saved results. It skips a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts them as failures. After a failure, the command restores `done` only if the report has no unfinished job.
 
-The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
+The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for classification retries, study reads and lab processing. Only reports with extracted lab results need a narrative.
 
 A re-read fails if Claude identifies a page as an identity document. One such flag blocks every later re-read of that report, even without `--reclassify`. A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
 
-Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
+Check each `step=identity_check` warning manually. Use the report ID and file ID to check the stored file. If the warning lists pages, the numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
 
 A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
 
@@ -776,10 +779,10 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 
 - Security headers on every response (`hono/secure-headers`), with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and HSTS for one year. See Security headers.
 - Request body limit of 100 KB. Files go to Supabase Storage through signed URLs, so the API receives JSON only.
-- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`.
+- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Current drafts, and queued or paused reports that have not used a credit yet, also count.
 - `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing, blank or invalid header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
-- Each rate limit counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
+- Each hourly limit above counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
 - Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
 - Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.
 - Only the API process that keeps an unsaved result can retry the save without another Claude call.
@@ -918,7 +921,7 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 6. Database. Make sure that `0013` and `0014` are on `mediwise-prod` (see Before you merge MEDI-33).
 7. API flag. On `mediwise-api` in Render, set `PAYMENTS_ENABLED=true`. Restart the service.
 8. Web flag. In GitHub, Settings, Secrets and variables, Actions, Variables, set `VITE_PAYMENTS_ENABLED` to `true` and `VITE_CASHFREE_MODE` to `production`. Run the deploy again: Actions, `deploy-web`, Run workflow.
-9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Call `GET /admin/spend` and make sure that `purchases` is 1.
+9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Check `purchases` in `GET /admin/spend` with the admin account. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Check `purchases` again. It includes the refunded order and any other orders paid this month.
 
 To turn off payments, set both flags to `false`. A payment that arrives while the API flag is `false` gets a 404. Cashfree retries it 3 times in about 45 minutes and then stops. Give those credits with `credits:grant`.
 
