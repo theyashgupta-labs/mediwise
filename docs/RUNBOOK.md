@@ -201,8 +201,10 @@ The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
-The API also returns 503 for manual retries, new Hindi translations and assistant questions that need a Claude call.
-The assistant still shows the emergency message.
+The API also returns 503 for manual retries and new Hindi translations.
+The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
+All other new questions return 503, even if the profile has no finished report.
+The message includes emergency numbers.
 The engine supplies new episode summaries and year review intros. Stored text stays available.
 The worker pauses queued reads and automatic retries.
 The monthly cap or the hourly failure limit can also block new Hindi translations.

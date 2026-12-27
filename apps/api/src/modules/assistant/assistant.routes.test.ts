@@ -351,6 +351,22 @@ describe("assistant routes", () => {
     expect(store.create).not.toHaveBeenCalled();
   });
 
+  test("the hard stop gives emergency numbers when the word check misses a symptom", async () => {
+    const previous = env.CLAUDE_HARD_STOP;
+    onTestFinished(() => {
+      env.CLAUDE_HARD_STOP = previous;
+    });
+    env.CLAUDE_HARD_STOP = true;
+
+    const response = await ask({ question: "My chest hurts" });
+
+    expect(response.status).toBe(503);
+    const { title } = (await response.json()) as { title: string };
+    expect(title).toContain("112");
+    expect(title).toContain("14416");
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
   test("over the monthly cap the question answers 503 with the fixed copy and stores nothing", async () => {
     store.state.overCap = true;
     const response = await ask({ question: "What was my HbA1c?" });

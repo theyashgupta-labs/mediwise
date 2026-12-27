@@ -37,7 +37,7 @@ Stop the access first. Then rotate each secret that the breach may have exposed.
 ### 2.1 Stop new uploads and worker reads
 
 1. Open Render, `mediwise-api`, Environment.
-2. Set `CLAUDE_HARD_STOP` to `true`. The API then refuses each new upload with a 503.
+2. Set `CLAUDE_HARD_STOP` to `true`. The API then refuses each new upload with a 503. The flag also stops the app's other new Claude calls.
 3. Set `RUN_WORKER` to `false` to stop the worker after deployment.
 4. Click Save, rebuild, and deploy.
 
