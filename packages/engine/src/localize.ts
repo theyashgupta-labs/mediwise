@@ -45,6 +45,11 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
     (count) => `सभी ${count} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। किसी मार्कर पर पहले काम करने की ज़रूरत नहीं है।`,
   ],
   [
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\. Ask your doctor about each other value outside its calibrated range\.(?: Markers that we could not check: (\d+)\.)?$/,
+    (optimal, checked, unknown) =>
+      `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।${hindiUnchecked(unknown)}`,
+  ],
+  [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.(?: Markers that we could not check: (\d+)\.)?$/,
     (optimal, scored, name, unknown) =>
       `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${hindiUnchecked(unknown)}`,

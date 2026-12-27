@@ -4,6 +4,7 @@ import {
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
+  verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
 import { z } from "zod";
@@ -82,7 +83,7 @@ const system = `You explain one lab report to an adult in plain English. The use
 
 Form rules:
 1. Write the sections in this order: "The headline", "What stands out", "What looks good", "What to do next".
-2. Start with "The headline". Write one or two sentences there. Base it on the verdict.
+2. Start with "The headline". Write one or two sentences based on the verdict unless rule 15 applies.
 3. Write 6 to 10 sentences in total. Never write more than ${maxSentences}.
 4. Each sentence has ${maxWords} words or fewer. Aim for 15 words. Name three markers or fewer in one sentence.
 5. Each sentences item holds one sentence. Do not use a semicolon. Use active voice. Do not use a phrasal verb.
@@ -97,6 +98,10 @@ Content rules:
 12. Do not name a drug. Do not give a supplement dose.
 13. Use these words: report, marker, value, doctor, test, retest, calibrated range. Use the status names optimal, watch and risk.
 14. Keep the medical names the report uses, for example HbA1c or LDL.
+15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
+- Markers that we could not check: N.
+- Ask your doctor about each other value outside its calibrated range.
+- We could not check any marker on this report against a calibrated range.
 
 Two narratives that pass every rule, as write_narrative input:
 ${narrativeExamples.map((sentences) => JSON.stringify({ sentences })).join("\n")}`;
@@ -115,6 +120,8 @@ function narrativeTool(keys: string[]): Anthropic.Tool {
 export type NarrativeRule =
   | "invalid_call"
   | "sections"
+  | "missing_caveat"
+  | "headline_not_verdict"
   | "too_many_sentences"
   | "long_sentence"
   | "reversed_count"
@@ -128,10 +135,32 @@ export type NarrativeProblem = { rule: NarrativeRule; message: string; index?: n
 export type NarrativeUsage = StepUsage & { rejections?: NarrativeRule[] };
 
 /** Indexed problems isolate sentences for retry. */
-export function validateNarrative(sentences: DraftSentence[], allowedKeys: Set<string>) {
+export function validateNarrative(
+  sentences: DraftSentence[],
+  allowedKeys: Set<string>,
+  verdict = "",
+) {
   const problems: NarrativeProblem[] = [];
-  if (!sentences.some(({ section }) => section === "The headline")) {
+  const headline = sentences
+    .filter(({ section }) => section === "The headline")
+    .map(({ text }) => text.trim());
+  if (headline.length === 0) {
     problems.push({ rule: "sections", message: "Write a headline sentence." });
+  }
+  const caveats = verdictCaveats(verdict);
+  if (caveats.length > 0) {
+    const permitted = hindiSentences(verdict);
+    if (headline.some((text) => !permitted.includes(text))) {
+      problems.push({
+        rule: "headline_not_verdict",
+        message: `Use only these sentences in "The headline": ${permitted.join(" ")}`,
+      });
+    }
+    for (const caveat of caveats) {
+      if (!headline.includes(caveat)) {
+        problems.push({ rule: "missing_caveat", message: `Add "${caveat}" to "The headline".` });
+      }
+    }
   }
   if (sentences.length > maxSentences) {
     problems.push({
@@ -256,6 +285,7 @@ export async function writeNarrative(
     ...output.patterns.map((match) => match.key),
   ]);
   if (allowed.size === 0) return null;
+  const { verdict } = output;
   const tool = narrativeTool([...allowed]);
   const facts: Anthropic.TextBlockParam = {
     type: "text",
@@ -276,7 +306,7 @@ export async function writeNarrative(
   };
 
   const first = await draft(ask);
-  const problems = Array.isArray(first) ? validateNarrative(first, allowed) : [first];
+  const problems = Array.isArray(first) ? validateNarrative(first, allowed, verdict) : [first];
   if (Array.isArray(first) && problems.length === 0) return toNarrative(first);
   reject(problems);
 
@@ -289,6 +319,7 @@ export async function writeNarrative(
       `${ask}\n\nWe rejected your previous write_narrative call:\n${reasons.map((reason) => `- ${reason}`).join("\n")}\nCall it again and fix every problem.`,
     );
   } else {
+    const hasCaveats = verdictCaveats(verdict).length > 0;
     const indexes = [...new Set(problems.map(({ index }) => index!))];
     const fixes = await draft(fixRequest(first, indexes, problems));
     next =
@@ -297,11 +328,15 @@ export async function writeNarrative(
         : Array.isArray(fixes)
           ? first.map((sentence, index) => {
               const fix = fixes[indexes.indexOf(index)];
-              return fix ? { ...fix, section: sentence.section } : sentence;
+              if (!fix) return sentence;
+              if (hasCaveats && sentence.section === "The headline") {
+                return { ...sentence, citedKeys: fix.citedKeys };
+              }
+              return { ...fix, section: sentence.section };
             })
           : fixes;
   }
-  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed) : [next];
+  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, verdict) : [next];
   if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next);
   reject(nextProblems);
   return null;

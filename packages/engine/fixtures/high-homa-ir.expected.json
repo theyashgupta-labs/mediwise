@@ -1,0 +1,276 @@
+{
+  "markers": [
+    {
+      "markerKey": "glucose_fasting",
+      "value": 90,
+      "unit": "mg/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 70,
+        "optimalHigh": 99,
+        "watchLow": 54,
+        "watchHigh": 125,
+        "source": "ada2025"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "insulin_fasting",
+      "value": 10,
+      "unit": "µIU/mL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 2,
+        "optimalHigh": 12,
+        "watchLow": 2,
+        "watchHigh": 25,
+        "source": "tietz2022"
+      },
+      "deviation": 0
+    }
+  ],
+  "derived": [
+    {
+      "markerKey": "homa_ir",
+      "value": 2.22,
+      "unit": "index",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 2,
+        "watchLow": null,
+        "watchHigh": 2.85,
+        "source": "endukuru2020"
+      },
+      "deviation": 0.11,
+      "inputs": [
+        "glucose_fasting",
+        "insulin_fasting"
+      ]
+    }
+  ],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": 100,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": null,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": null
+    },
+    "coverage": {
+      "measured": 2,
+      "core": 16,
+      "pct": 13
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+  "moveFirst": [],
+  "followUps": [
+    {
+      "kind": "measure",
+      "markerKey": "hba1c",
+      "rank": 1
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ldl_cholesterol",
+      "rank": 2
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hdl_cholesterol",
+      "rank": 3
+    },
+    {
+      "kind": "measure",
+      "markerKey": "triglycerides",
+      "rank": 4
+    },
+    {
+      "kind": "measure",
+      "markerKey": "apolipoprotein_b",
+      "rank": 5
+    },
+    {
+      "kind": "measure",
+      "markerKey": "lipoprotein_a",
+      "rank": 6
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hs_crp",
+      "rank": 7
+    },
+    {
+      "kind": "measure",
+      "markerKey": "alt",
+      "rank": 8
+    },
+    {
+      "kind": "measure",
+      "markerKey": "creatinine",
+      "rank": 9
+    },
+    {
+      "kind": "measure",
+      "markerKey": "tsh",
+      "rank": 10
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_d",
+      "rank": 11
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_b12",
+      "rank": 12
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ferritin",
+      "rank": 13
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hemoglobin",
+      "rank": 14
+    }
+  ],
+  "unmeasured": [
+    {
+      "markerKey": "hba1c",
+      "name": "HbA1c",
+      "description": "Your average blood sugar over the last two to three months."
+    },
+    {
+      "markerKey": "ldl_cholesterol",
+      "name": "LDL cholesterol",
+      "description": "The main cholesterol that collects in artery walls."
+    },
+    {
+      "markerKey": "hdl_cholesterol",
+      "name": "HDL cholesterol",
+      "description": "The cholesterol that removes fat from your arteries."
+    },
+    {
+      "markerKey": "triglycerides",
+      "name": "Triglycerides",
+      "description": "The main form of fat stored and carried in your blood."
+    },
+    {
+      "markerKey": "apolipoprotein_b",
+      "name": "Apolipoprotein B",
+      "description": "A count of the particles that can build plaque in arteries."
+    },
+    {
+      "markerKey": "lipoprotein_a",
+      "name": "Lipoprotein(a)",
+      "description": "An inherited cholesterol particle that raises heart risk."
+    },
+    {
+      "markerKey": "hs_crp",
+      "name": "High-sensitivity CRP",
+      "description": "Low-grade inflammation linked with heart and metabolic risk."
+    },
+    {
+      "markerKey": "alt",
+      "name": "ALT (SGPT)",
+      "description": "The enzyme that best reflects strain on liver cells."
+    },
+    {
+      "markerKey": "creatinine",
+      "name": "Creatinine",
+      "description": "A muscle waste product that shows how well kidneys filter."
+    },
+    {
+      "markerKey": "tsh",
+      "name": "Thyroid stimulating hormone",
+      "description": "The brain's signal to the thyroid, the best single thyroid marker."
+    },
+    {
+      "markerKey": "vitamin_d",
+      "name": "Vitamin D (25-OH)",
+      "description": "Your vitamin D stores, key for bones, muscles and immunity."
+    },
+    {
+      "markerKey": "vitamin_b12",
+      "name": "Vitamin B12",
+      "description": "A vitamin for nerves and red blood cells, found in animal foods."
+    },
+    {
+      "markerKey": "ferritin",
+      "name": "Ferritin",
+      "description": "Your body's iron stores."
+    },
+    {
+      "markerKey": "hemoglobin",
+      "name": "Hemoglobin",
+      "description": "The oxygen-carrying protein in red blood cells."
+    }
+  ],
+  "patterns": [
+    {
+      "key": "insulin_resistance",
+      "name": "Insulin resistance signal",
+      "description": "High HOMA-IR, or a triglyceride to HDL ratio above 3.",
+      "severity": "watch",
+      "whatItSuggests": "Your body may need more insulin than usual to control blood sugar. This often comes before blood sugar rises.",
+      "whatToDo": "Ask your doctor about a fasting insulin test and an HbA1c retest in 3 months.",
+      "askDoctor": [
+        "Do my values suggest insulin resistance?",
+        "Should I have a fasting insulin test with my next HbA1c?"
+      ],
+      "sources": [
+        {
+          "id": "matthews1985",
+          "title": "Homeostasis model assessment: insulin resistance and beta-cell function from fasting plasma glucose and insulin concentrations in man. Matthews DR et al., Diabetologia",
+          "year": 1985,
+          "url": "https://doi.org/10.1007/BF00280883"
+        },
+        {
+          "id": "mclaughlin2003",
+          "title": "Use of metabolic markers to identify overweight individuals who are insulin resistant. McLaughlin T et al., Ann Intern Med",
+          "year": 2003,
+          "url": "https://doi.org/10.7326/0003-4819-139-10-200311180-00007"
+        },
+        {
+          "id": "endukuru2020",
+          "title": "Cut-off Values and Clinical Utility of Surrogate Markers for Insulin Resistance and Beta-Cell Function to Identify Metabolic Syndrome and Its Components among Southern Indian Adults. Endukuru CK et al., J Obes Metab Syndr",
+          "year": 2020,
+          "url": "https://doi.org/10.7570/jomes20071"
+        }
+      ],
+      "matched": [
+        {
+          "markerKey": "homa_ir",
+          "name": "HOMA-IR",
+          "value": 2.22,
+          "unit": "index"
+        }
+      ]
+    }
+  ],
+  "doctorQuestions": [
+    "Do my values suggest insulin resistance?",
+    "Should I have a fasting insulin test with my next HbA1c?"
+  ]
+}
