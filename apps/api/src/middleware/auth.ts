@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { problem } from "../common/problem.js";
 import { env } from "../config/env.js";
 import { isAccountDeleted } from "../db/deleted-accounts.js";
@@ -10,7 +10,40 @@ import { errorMessage, log } from "./logger.js";
 export type AuthEnv = { Variables: { userId: string; email: string; name?: string } };
 
 const secret = env.SUPABASE_JWT_SECRET && new TextEncoder().encode(env.SUPABASE_JWT_SECRET);
-const jwks = createRemoteJWKSet(new URL("/auth/v1/.well-known/jwks.json", env.SUPABASE_URL));
+const issuer = new URL("/auth/v1", env.SUPABASE_URL).href;
+
+class KeyFetchError extends Error {}
+
+function keyFetchFailed(): never {
+  log.error("Sign-in key fetch failed");
+  throw new KeyFetchError();
+}
+
+const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
+  async [customFetch](url, options) {
+    const response = await fetch(url, options).catch(keyFetchFailed);
+    if (response.status >= 500 && response.status < 600) keyFetchFailed();
+    if (response.status !== 200) return response;
+    const bytes = await response.arrayBuffer().catch(keyFetchFailed);
+    return new Response(bytes);
+  },
+});
+
+function hasInvalidClaims(token: string) {
+  try {
+    const { exp, nbf, iss, aud, sub } = decodeJwt(token);
+    const now = Math.floor(Date.now() / 1000);
+    return (
+      !sub ||
+      iss !== issuer ||
+      !(Array.isArray(aud) ? aud.includes("authenticated") : aud === "authenticated") ||
+      (nbf !== undefined && (typeof nbf !== "number" || nbf > now)) ||
+      (exp !== undefined && (typeof exp !== "number" || exp <= now))
+    );
+  } catch {
+    return true;
+  }
+}
 
 /** Legacy HS256 uses the JWT secret while ES256 and RS256 projects publish verification keys via JWKS. */
 const getKey: JWTVerifyGetKey = (header, token) =>
@@ -30,14 +63,25 @@ async function authenticate(c: Context<AuthEnv>) {
   }
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   if (!token) return problem(c, 401, "Unauthorized", "Sign in to continue.");
-  const payload = await jwtVerify(token, getKey, {
-    algorithms: secret ? ["HS256", "ES256", "RS256"] : ["ES256", "RS256"],
-    audience: "authenticated",
-    issuer: new URL("/auth/v1", env.SUPABASE_URL).href,
-  }).then(
-    (result) => result.payload,
-    () => undefined,
-  );
+  let payload;
+  try {
+    const verified = await jwtVerify(token, getKey, {
+      algorithms: secret ? ["HS256", "ES256", "RS256"] : ["ES256", "RS256"],
+      audience: "authenticated",
+      issuer,
+    });
+    payload = verified.payload;
+  } catch (error) {
+    if (error instanceof KeyFetchError && !hasInvalidClaims(token)) {
+      return problem(
+        c,
+        503,
+        "Service Unavailable",
+        "We cannot check your session. Try again later.",
+        { code: "sign_in_unavailable" },
+      );
+    }
+  }
   if (!payload?.sub)
     return problem(c, 401, "Unauthorized", "Your session is not valid. Sign in again.");
   if (c.req.method !== "DELETE" || c.req.path !== "/me") {

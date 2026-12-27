@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { api, request, send } from "./api";
 
 const auth = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ function stubFetch(status: number, body = "{}") {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  signInUnavailable.set(undefined);
   auth.session = null;
   auth.signOut.mockClear();
 });
@@ -79,3 +81,37 @@ for (const read of [request, send]) {
     });
   });
 }
+
+test("a sign-in outage keeps the session and body until the next success", async () => {
+  auth.session = { access_token: "token-1" };
+  const detail = "We cannot check your session. Try again later.";
+  const body = { code: "sign_in_unavailable", title: "Service Unavailable", detail };
+  stubFetch(503, JSON.stringify(body));
+  const response = await api.me.$get();
+  expect(auth.signOut).not.toHaveBeenCalled();
+  expect(signInUnavailable.get()).toBe(detail);
+  expect(await response.text()).toBe(JSON.stringify(body));
+
+  stubFetch(503, "invalid");
+  await api.me.$get();
+  expect(signInUnavailable.get()).toBe(detail);
+  stubFetch(200);
+  await api.me.$get();
+  expect(signInUnavailable.get()).toBeUndefined();
+});
+
+test.each([
+  "invalid",
+  "null",
+  JSON.stringify({ title: "Unavailable", code: "uploads_paused", detail: "Paused" }),
+  JSON.stringify({
+    title: "Service Unavailable",
+    detail: "We cannot check your session. Try again later.",
+  }),
+  JSON.stringify({ title: "Unavailable", code: "sign_in_unavailable", detail: 123 }),
+])("an unrelated or invalid 503 body leaves the shell alone (%s)", async (body) => {
+  stubFetch(503, body);
+  await api.me.$get();
+  expect(auth.signOut).not.toHaveBeenCalled();
+  expect(signInUnavailable.get()).toBeUndefined();
+});

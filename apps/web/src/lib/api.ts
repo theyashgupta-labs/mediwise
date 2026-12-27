@@ -1,7 +1,8 @@
 import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
 import { getLocale } from "@/common/hooks/use-locale";
-import { problemError, requestFailed } from "@/common/utils/problem-error";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { problemError, requestFailed, signInUnavailableDetail } from "@/common/utils/problem-error";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
@@ -30,6 +31,11 @@ async function authHeaders(): Promise<Record<string, string>> {
 async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
   const res = await fetch(input, init).catch(requestFailed);
   if (res.status === 401) await supabase.auth.signOut({ scope: "local" });
+  if (res.ok) signInUnavailable.set(undefined);
+  if (res.status === 503) {
+    const detail = await signInUnavailableDetail(res.clone());
+    if (detail) signInUnavailable.set(detail);
+  }
   return res;
 }
 
