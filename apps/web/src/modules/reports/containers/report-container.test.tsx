@@ -87,6 +87,19 @@ function network(assistantMe: object) {
 
 afterEach(resetApp);
 
+test("a report without a score shows its verdict without score details", async () => {
+  const verdict =
+    "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report.";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, verdict }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByRole("heading", { name: verdict });
+  expect(screen.queryByTestId("score-ring")).toBeNull();
+  expect(screen.queryByText(/core markers/)).toBeNull();
+  expect(screen.queryByText(/We capped the score/)).toBeNull();
+});
+
 test("a dropped original leaves the failure message without a retry button", async () => {
   const error = "The sample report could not be read.";
   familyNetwork({

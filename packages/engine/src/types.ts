@@ -16,7 +16,11 @@ export type EngineValue = {
   labHigh?: number;
 };
 
-export type EngineInput = { profile: EngineProfile; values: EngineValue[] };
+export type EngineInput = {
+  profile: EngineProfile;
+  values: EngineValue[];
+  measurements?: EngineValue[];
+};
 
 export type MarkerStatus = "optimal" | "watch" | "risk" | "unknown";
 

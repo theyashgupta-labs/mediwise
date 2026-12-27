@@ -2521,7 +2521,7 @@ function deletionApp() {
     .onError(handleError);
 }
 
-async function labWithoutBirthDate(withStudy = false, age?: number) {
+async function labWithoutBirthDate(withStudy = false, age?: number, studyInput = studyResult(1)) {
   onTestFinished(() => purgePendingSaves("owner"));
   await photos(withStudy ? [1, 2] : [1]);
   files.rows[0]!.pageClasses = ["lab_panel"];
@@ -2529,7 +2529,7 @@ async function labWithoutBirthDate(withStudy = false, age?: number) {
   files.person = { sex: "male", ancestry: "unknown" };
   const calls: string[] = [];
   const inputs: Record<string, object> = {
-    record_studies: studyResult(1),
+    record_studies: studyInput,
     record_extraction: {
       age,
       panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }],
@@ -2546,6 +2546,122 @@ async function labWithoutBirthDate(withStudy = false, age?: number) {
   });
   return calls;
 }
+
+const firstPressure = ["systolic_bp", 110, "mmHg", null];
+const highPressure = ["systolic_bp", 160, "mmHg", null];
+const outsideAdvice = "Ask your doctor about each other value outside its calibrated range.";
+
+test.each([
+  { readings: ["160*"], first: 160 },
+  { readings: [110, 160], first: 110 },
+])("lab BP readings $readings block the all-clear", async ({ readings, first }) => {
+  const rows = [
+    ["Hemoglobin", 14, "g/dL", null, 1],
+    ...readings.map((value) => ["Systolic BP", value, "mmHg", null, 1]),
+  ];
+  edge.create.mockResolvedValueOnce({
+    content: [
+      { type: "tool_use", name: "record_extraction", input: { panels: [{ name: null, rows }] } },
+    ],
+    usage: { input_tokens: 10, output_tokens: 10 },
+  });
+  edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
+  const read = await readReport(
+    "r",
+    [{ text: "Blood panel" }],
+    { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
+    reportUsage(),
+  );
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "hemoglobin" },
+    { markerKey: "systolic_bp", value: first },
+  ]);
+  expect(read.output.verdict).toContain(outsideAdvice);
+});
+
+test.each([
+  { name: "ECG", groups: [[["qtc_interval", 520, "ms", null]]], advice: outsideAdvice },
+  { name: "scan", groups: [[["liver_length", 19, "cm", null]]], advice: outsideAdvice },
+  { name: "one form", groups: [[firstPressure, highPressure]], advice: outsideAdvice },
+  { name: "two forms", groups: [[firstPressure], [highPressure]], advice: outsideAdvice },
+  {
+    name: "flagged BP",
+    groups: [[["systolic_bp", "160*", "mmHg", null]]],
+    advice: "Markers that we could not check: 1.",
+  },
+])(
+  "a mixed report includes readings from $name in its verdict",
+  async ({ name, groups, advice }) => {
+    const input = studyResult(1);
+    input.studies = groups.map((measurements) => ({
+      ...input.studies[0]!,
+      kind: name === "ECG" ? "ecg" : name === "scan" ? "ultrasound" : "examination",
+      measurements,
+    }));
+    await labWithoutBirthDate(true, 42, input);
+    await processReport("r", reportUsage());
+    const [, report, markers, , , studies] = files.saveResult.mock.calls[0]!;
+    expect(report.verdict).toContain(advice);
+    if (name === "one form" || name === "two forms") {
+      expect(markers).toMatchObject([
+        { markerKey: "ferritin" },
+        { markerKey: "systolic_bp", value: 110 },
+      ]);
+      expect(studies).toMatchObject(groups.map(() => ({ measurements: [] })));
+    }
+    if (name === "flagged BP") {
+      expect(studies).toMatchObject([{ measurements: [{ value: null, valueText: "160*" }] }]);
+    }
+  },
+);
+
+test.each([
+  { name: "scan", measurements: [["liver_length", 13, "cm", null]], ageYears: 42 },
+  { name: "empty scan", measurements: [], ageYears: 42 },
+  { name: "vitals", measurements: [firstPressure], ageYears: 42 },
+  {
+    name: "scan without age",
+    measurements: [["liver_length", 13, "cm", null]],
+    ageYears: undefined,
+  },
+])("a study-only report saves $name without a score", async ({ measurements, ageYears }) => {
+  await photos([1]);
+  stubStudies(async () => ({
+    ageYears,
+    studies: [{ ...studyResult(1).studies[0]!, measurements }],
+  }));
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    verdict:
+      ageYears === undefined
+        ? null
+        : measurements.length
+          ? "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report."
+          : "We could not check any marker on this report against a calibrated range.",
+    score: null,
+    tier: null,
+    coverage: null,
+    patterns: [],
+    narrative: null,
+  });
+});
+
+test("vitals without an age require a birth date and reuse the study after it is added", async () => {
+  onTestFinished(() => purgePendingSaves("owner"));
+  await photos([1]);
+  const reads = stubStudies(async () => ({
+    studies: [
+      { ...studyResult(1).studies[0]!, kind: "examination", measurements: [firstPressure] },
+    ],
+  }));
+  await expect(studyJob("vitals-missing-age")).rejects.toMatchObject({
+    status: 422,
+    message: "Add a date of birth to this profile. Then try again.",
+  });
+  files.person.dateOfBirth = "1988-01-01";
+  await expect(studyJob("vitals-with-age")).resolves.toBe(true);
+  expect(reads.scan).toHaveLength(1);
+});
 
 async function expectMissingAge(id: string) {
   const error = await studyJob(id).catch((reason: unknown) => reason);

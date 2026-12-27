@@ -892,7 +892,7 @@ The range buttons show only when three values or more fall in the last 90 days. 
 
 **Slug:** `open-shared-link`
 
-**What it is.** The page a doctor opens from a shared link: the same summary as the doctor export, with no sign-in. After the link ends, the page says "This link has ended" and asks for a new link. It matters because the doctor needs nothing but the link.
+**What it is.** A doctor can open the link without an account. The link shows only the shared report. It shows no earlier values. After the link ends, the page says "This link has ended" and asks for a new link. It matters because the doctor needs nothing but the link.
 
 **Entry point.** `/share/<token>` from feature 30.
 

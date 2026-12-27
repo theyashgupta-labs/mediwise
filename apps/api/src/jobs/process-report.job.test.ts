@@ -1533,7 +1533,7 @@ test("a report with only an ECG is done with no score, and its values get a stat
   expect(report).toMatchObject({
     score: null,
     tier: null,
-    verdict: null,
+    verdict: "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report.",
     collectedAt: "2025-02-01",
     narrativeStatus: null,
   });

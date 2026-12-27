@@ -1,5 +1,6 @@
 import {
   alertHeadlineStart,
+  buildFindings,
   categories,
   categoryLabel,
   coreMarkerKeys,
@@ -18,6 +19,7 @@ import {
   normaliseUnit,
   patternText,
   rankMoveFirst,
+  restoreMissingRisks,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -46,7 +48,7 @@ import { createSignedUploadUrl, download, list, readFileHeader } from "../../lib
 import { errorMessage, log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
-import { findVisits, listFindings } from "../findings/index.js";
+import { findVisit, findVisits, listFindings } from "../findings/index.js";
 import { loadReportLinks, settleStored } from "../links/index.js";
 import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { hindiSystem, writeHindi } from "../narrative/index.js";
@@ -66,7 +68,7 @@ import {
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import { readableClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
-import { rewriteHistory } from "./reports.rewrite.js";
+import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
@@ -243,8 +245,37 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
   return (await getReportWithExpiry(userId, id, locale)).report;
 }
 
+async function singleReportFindings(id: string) {
+  const current = await findVisit(id);
+  if (!current) throw new AppError(404, "We could not find this report");
+  const { visit, patterns } = current;
+  const built = buildFindings(visit, [], patterns);
+  const previous = visit.markers
+    .filter((marker) => marker.status === "risk")
+    .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
+  const restored = restoreMissingRisks(visit, previous, built);
+  const { findings } = restored;
+  findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
+  return {
+    findings: engineFindings(findings).map((finding) => ({
+      kind: finding.kind,
+      severity: finding.severity,
+      title: finding.title,
+      body: finding.kind === "good_news" ? "" : finding.body,
+      citedKeys: finding.citedKeys,
+      citedStudyIds: finding.citedStudyIds,
+    })),
+    doctorQuestions: [...new Set([...built.doctorQuestions, ...restored.doctorQuestions])],
+  };
+}
+
 /** Stored scores and statuses survive catalog changes, but settlement must reflect current links. */
-export async function getReportDetail(userId: string, id: string, locale: TextLocale = "en") {
+export async function getReportDetail(
+  userId: string,
+  id: string,
+  locale: TextLocale = "en",
+  { alone = false } = {},
+) {
   const row = await repo.findDetailById(userId, id);
   if (!row) throw new AppError(404, "We could not find this report");
   if (row.hasStorageDeletions) void drainStorageDeletions(`${userId}/${row.report.id}/`);
@@ -254,15 +285,16 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
   };
   const done = report.status === "done";
   const insights = done ? row.insights() : undefined;
-  const [storedFiles, storedStudies, storedFindings, related, rows, followUps, costCents] =
+  const [storedFiles, storedStudies, storedFindings, related, rows, followUps, costCents, single] =
     await Promise.all([
       repo.listReportFiles(id, userId),
       done ? repo.listStudies(id, userId) : [],
-      done ? listFindings(id, userId) : [],
-      done ? loadReportLinks(userId, report.profileId, id, row.date) : undefined,
+      done && !alone ? listFindings(id, userId) : [],
+      done && !alone ? loadReportLinks(userId, report.profileId, id, row.date) : undefined,
       done ? repo.listReportMarkers(id) : [],
       done ? repo.listFollowUps(id) : [],
       env.ADMIN_USER_ID && userId === env.ADMIN_USER_ID ? reportCostCents(id) : undefined,
+      done && alone ? singleReportFindings(id) : undefined,
     ]);
   const sequence = related && {
     current: {
@@ -279,7 +311,13 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
     typicalGap: related.typicalGap,
   };
   const files = describeFiles(storedFiles, storedStudies, done);
-  const read = buildReportDetail(report, rows, followUps, insights, locale);
+  const read = buildReportDetail(
+    report,
+    rows,
+    followUps,
+    alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
+    locale,
+  );
   const settled = sequence
     ? settleStored(id, sequence, {
         findings: storedFindings,
@@ -287,9 +325,12 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
         narrative: read.narrative,
       })
     : {
-        findings: storedFindings.map((finding) => ({ ...finding, sequence: null })),
+        findings: (single?.findings ?? storedFindings).map((finding) => ({
+          ...finding,
+          sequence: null,
+        })),
         settled: [],
-        doctorQuestions: read.doctorQuestions,
+        doctorQuestions: single?.doctorQuestions ?? read.doctorQuestions,
         narrative: read.narrative,
       };
   const detail = {

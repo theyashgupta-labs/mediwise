@@ -5,7 +5,6 @@ import { dayMs } from "../../config/constants.js";
 import { findSignInEmail } from "../../lib/supabase-users.js";
 import { getOwnedProfile, limitProfileName } from "../profiles/index.js";
 import { ageOn, getReport, getReportDetail } from "../reports/index.js";
-import { listEarlierValues } from "../trends/index.js";
 import * as repo from "./shares.repo.js";
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -53,11 +52,8 @@ export async function getSharedExport(token: string, locale: TextLocale = "en") 
     ? await repo.findOpenShare(hashToken(token))
     : undefined;
   if (!share) throw new AppError(404, "This link has ended");
-  const report = await getReportDetail(share.ownerUserId, share.reportId, locale);
-  const [profile, earlier] = await Promise.all([
-    getOwnedProfile(share.ownerUserId, report.profileId),
-    listEarlierValues(share.ownerUserId, share.reportId),
-  ]);
+  const report = await getReportDetail(share.ownerUserId, share.reportId, locale, { alone: true });
+  const profile = await getOwnedProfile(share.ownerUserId, report.profileId);
   const firstName = await sharedFirstName(share.ownerUserId, profile);
   await repo.insertShareOpen(share.id);
   const { header } = report;
@@ -90,6 +86,5 @@ export async function getSharedExport(token: string, locale: TextLocale = "en") 
       studies: report.studies.map((study) => ({ ...study, fileName: null, filmName: null })),
       files: { images: report.files.images.map((_name, index) => `Image ${index + 1}`) },
     },
-    earlier,
   };
 }

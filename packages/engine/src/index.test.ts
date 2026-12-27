@@ -7,13 +7,16 @@ import usQuestStyle from "../fixtures/intl-us-quest-style.json";
 import lipidOnly from "../fixtures/lipid-only.json";
 import thyroidOnly from "../fixtures/thyroid-only.json";
 import unknownUnits from "../fixtures/unknown-units.json";
+import verdictReadings from "../fixtures/verdict-readings.json";
 import {
   ancestrySchema,
   assessMeasurements,
   derived,
   findMarker,
+  localizeVerdict,
   markers,
   runEngine,
+  verdictCaveats,
   type EngineInput,
 } from "./index.js";
 
@@ -317,6 +320,50 @@ describe("determinism", () => {
 });
 
 describe("vitals and study measurements", () => {
+  const verdicts: Record<string, string> = {
+    twoCheckedWithRepeat:
+      "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    riskWithRepeat:
+      "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    oneOfTwo: "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
+    outside:
+      "1 of 1 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    unchecked: "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    clear: "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+    study: "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report.",
+    partial:
+      "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    none: "We could not check any marker on this report against a calibrated range.",
+    noneOutside:
+      "We could not check any marker on this report against a calibrated range. Ask your doctor about each other value outside its calibrated range.",
+    exam: "Markers in your calibrated ranges: 3 of 3. Ask your doctor to read the full report.",
+  };
+
+  test.each(verdictReadings)("$name", (fixture) => {
+    const profile: EngineInput["profile"] = {
+      ageYears: fixture.ageYears ?? 34,
+      sex: fixture.sex === "other" ? "other" : "male",
+      ancestry: "unknown",
+    };
+    const labs = fixture.noDefaultLab ? [] : [{ rawName: "Hemoglobin", value: 14, unit: "g/dL" }];
+    const values = [...labs, ...(fixture.values ?? [])];
+    const input = { profile, values, measurements: fixture.measurements };
+    const output = runEngine(input);
+    expect(output).toEqual({
+      ...runEngine({ profile, values }),
+      verdict: verdicts[fixture.expected],
+    });
+    if (fixture.expected === "noneOutside") {
+      expect(verdictCaveats(output.verdict)).toEqual([
+        "We could not check any marker on this report against a calibrated range.",
+        "Ask your doctor about each other value outside its calibrated range.",
+      ]);
+      expect(localizeVerdict(output.verdict, "hi")).toBe(
+        "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।",
+      );
+    }
+  });
+
   const vitals = [
     { rawName: "Height", markerKey: "height", value: 166, unit: "cm" },
     { rawName: "Weight", markerKey: "weight", value: 73, unit: "kg" },
