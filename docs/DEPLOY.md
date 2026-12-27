@@ -248,7 +248,7 @@ Flow: the web calls `signInWithOAuth` with `redirectTo` = `<web origin>/auth/cal
 9. Authorised redirect URIs: add these two URIs.
    - `https://wjdbyuzwefmsmnbvgrdt.supabase.co/auth/v1/callback` (dev, `mediwise-dev`)
    - `https://adnvhcharmqykmlyrepq.supabase.co/auth/v1/callback` (prod, `mediwise-prod`)
-10. Click Create. Open the Dispatch vault (Settings → Vault). Enter the client ID in `GOOGLE_CLIENT_ID`. Enter the client secret in `GOOGLE_CLIENT_SECRET`. Do not paste them in chat.
+10. Click Create. Open the Dispatch vault (Settings, Vault). Enter the client ID in `GOOGLE_CLIENT_ID`. Enter the client secret in `GOOGLE_CLIENT_SECRET`. Do not paste them in chat.
 
 ### 2. Turn on the provider in Supabase (orchestrator)
 
@@ -299,7 +299,7 @@ When you run the app locally against dev, never sign up or ask for a reset link 
 1. Open resend.com. Make an account. Open Domains and click Add Domain.
 2. Enter `mediwise.theyashgupta.me`. Select the region Tokyo (`ap-northeast-1`), the nearest region to the Supabase projects in Mumbai.
 3. Open the domain settings. Make sure that Click tracking and Open tracking are off.
-4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. In the Dispatch vault (Settings → Vault), enter the key in `SMTP_PASS`. Do not paste it in chat.
+4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. In the Dispatch vault (Settings, Vault), enter the key in `SMTP_PASS`. Do not paste it in chat.
 5. Enter the other three values from the table above in the vault.
 
 ### 2. DNS at GoDaddy (orchestrator)
@@ -364,7 +364,7 @@ subject = "You are invited to MediWise"
 content_path = "./supabase/templates/invite.html"
 ```
 
-The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The push fails with a parse error when an `SMTP_*` value is missing from the environment.
+The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The runner stops when an `SMTP_*` name is not in the vault. Make sure that no value is empty.
 
 1. Preview dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.email.smtp.*`, `auth.email.template.*.subject` and `auth.rate_limit.email_sent` show as `update` or `local_only`. Lines that show as `remote_only` do not change.
 2. Push dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
@@ -705,7 +705,7 @@ No plan backs up the files in the `reports` storage bucket. A database restore g
 
 Take a dump before each risky migration and on the first day of each month.
 
-1. In the Dispatch vault (Settings → Vault), set the value of `MEDIWISE_PROD_DB_URL` once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
+1. In the Dispatch vault (Settings, Vault), set the value of `MEDIWISE_PROD_DB_URL` once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
 2. Make sure that Docker runs. The Supabase CLI runs `pg_dump` in a container.
 3. Run the three dumps from an empty folder outside the repository:
 
