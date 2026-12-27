@@ -278,6 +278,71 @@ test("a question goes out with the open report, and its answer joins the end of 
   );
 });
 
+test("a question pack retry reuses its request id until the purchase succeeds", async () => {
+  const ids: unknown[] = [];
+  const requests = network([answered], {
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId?: unknown } | undefined)?.requestId);
+      if (ids.length === 1) return problem(500);
+      return { credits: 3 - ids.length, questionsLeft: 20 };
+    },
+  });
+  await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  await userEvent.click(buy);
+  await within(screen.getByTestId("assistant-out")).findByRole("alert");
+  const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meRequests();
+  await userEvent.click(buy);
+  await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  await waitFor(() => expect(buy.hasAttribute("disabled")).toBe(false));
+  await userEvent.click(buy);
+  await waitFor(() => expect(ids).toHaveLength(3));
+
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  expect(ids[0]).toMatch(uuid);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).toMatch(uuid);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
+test("a pack confirmed by me after a lost response gets a new purchase id once spent", async () => {
+  const ids: string[] = [];
+  let questionsLeft = 0;
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      credits: 2 - ids.length,
+      questionsLeft,
+      assistant: { ...meOn.assistant, outOfQuestions: questionsLeft ? null : "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      questionsLeft = 20;
+      if (ids.length === 1) return problem(500);
+      return { credits: 0, questionsLeft };
+    },
+    [`POST /profiles/${selfProfile.id}/questions`]: () => {
+      questionsLeft = 0;
+      return answered;
+    },
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+  await userEvent.type(screen.getByTestId("assistant-input"), `${answered.question}{Enter}`);
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(ids).toHaveLength(2));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
 test("an answer cleared while waiting leaves the thread empty and resets the draft", async () => {
   const t = messages.en.assistant;
   const ids: string[] = [];
