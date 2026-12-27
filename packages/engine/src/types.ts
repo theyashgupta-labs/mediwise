@@ -149,7 +149,13 @@ export type VisitStudy = PatternStudy & {
   performedAt?: string | null;
   labName?: string | null;
   result?: string | null;
-  measurements: { key: string; value: number | null; unit: string | null; status: StoredStatus }[];
+  measurements: {
+    key: string;
+    value: number | null;
+    valueText?: string | null;
+    unit: string | null;
+    status: StoredStatus;
+  }[];
 };
 
 export type Visit = {

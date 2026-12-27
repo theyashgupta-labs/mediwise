@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { hindiCopyProblems } from "./catalog/index.js";
 import { runEngine } from "./index.js";
-import { categoryLabel, localizeAlertText, localizeFollowUp, localizeVerdict } from "./localize.js";
+import {
+  categoryLabel,
+  localizeAlertText,
+  localizeFollowUp,
+  localizeSharedText,
+  localizeVerdict,
+} from "./localize.js";
+import { links, patterns } from "./patterns/catalog.js";
 
 const profile = { ageYears: 40, sex: "male" as const, ancestry: "south_asian" as const };
 
@@ -119,6 +126,24 @@ describe("follow-ups", () => {
   test("an English follow-up is returned as stored", () => {
     for (const followUp of followUps) expect(localizeFollowUp(followUp, "en")).toBe(followUp);
   });
+});
+
+test.each([...patterns, ...links])("a Hindi share keeps the questions for $key", (pattern) => {
+  for (const english of pattern.askDoctor) {
+    const hindi = localizeSharedText(english);
+    expect(hindi).not.toBe(english);
+    expect(hindi).not.toBe("मैं अपने डॉक्टर से क्या पूछूँ?");
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+  }
+});
+
+test.each([
+  "A printed title",
+  "The lab printed 14 mg/dL.",
+  "What does this line mean?",
+  "Ask your doctor about a line in your notes.",
+])("the Hindi templates preserve unrecognized text %s", (text) => {
+  expect(localizeSharedText(text)).toBe(text);
 });
 
 describe("labels and alerts", () => {
