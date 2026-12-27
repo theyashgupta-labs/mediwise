@@ -7,6 +7,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
+import { findOrderById } from "./payments.repo.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
 type Order = {
@@ -50,7 +51,7 @@ vi.mock("./payments.repo.js", () => {
       const order = store.orders.find((row) => row.id === id && row.userId === userId);
       return order && { id: order.id, status: order.status, credits: order.credits };
     },
-    findOrderById: async (id: string) => store.orders.find((order) => order.id === id),
+    findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
     recordPurchase: async (order: Order, paymentId: string) => {
       if (!insertLedger(order, order.credits, "purchase", paymentId)) return false;
       Object.assign(order, { status: "paid", providerPaymentId: paymentId });
@@ -122,6 +123,7 @@ async function buyPack(packId: string, extra: Record<string, unknown> = {}) {
 const balance = () => store.ledger.reduce((sum, row) => sum + row.delta, 0);
 
 beforeEach(() => {
+  vi.mocked(findOrderById).mockClear();
   store.orders.length = 0;
   store.ledger.length = 0;
   cashfreeOrders.length = 0;
@@ -175,58 +177,68 @@ test("a webhook with a wrong or missing signature answers 400 and credits nothin
   expect(balance()).toBe(0);
 });
 
-async function expectInvalidWebhook(body: string) {
-  const res = await sendWebhook(body);
+test("a signed webhook with invalid JSON returns a 400 problem", async () => {
+  const res = await sendWebhook("{");
   expect(res.status).toBe(400);
   expect(res.headers.get("Content-Type")).toContain("application/problem+json");
   expect(await res.json()).toMatchObject({ status: 400 });
+  expect(findOrderById).not.toHaveBeenCalled();
   expect(store.ledger).toEqual([]);
-}
+});
 
 test.each([
-  ["invalid JSON", "{"],
   ["missing event type", "{}"],
   ["missing payment data", '{"type":"PAYMENT_SUCCESS_WEBHOOK"}'],
   ["missing refund ID", refundSuccess.replace("cf_refund_id", "missing")],
-])("a signed webhook with %s returns a 400 problem", async (_, body) => {
-  await expectInvalidWebhook(body);
+  [
+    "a string payment amount",
+    paymentSuccess.replace('"payment_amount": 199.0', '"payment_amount": "199"'),
+  ],
+  ["a numeric refund order ID", refundSuccess.replace(`"${fixtureOrderId}"`, "123")],
+])("a signed webhook with %s returns a 500 problem", async (_, body) => {
+  const res = await sendWebhook(body);
+  expect(res.status).toBe(500);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 500 });
+  expect(findOrderById).not.toHaveBeenCalled();
+  expect(store.ledger).toEqual([]);
 });
 
-test("a signed webhook parse failure logs only issue paths and codes", async () => {
+async function expectInvalidWebhook(body: string, path: string, code: string) {
   const errors = vi.spyOn(log, "error").mockImplementation(() => undefined);
   try {
-    const body = paymentSuccess
-      .replace(fixtureOrderId, "private-order")
-      .replace('"payment_amount": 199.0', '"payment_amount": "private-amount"');
-    await expectInvalidWebhook(body);
-    expect(errors.mock.calls).toEqual([
-      [
-        "Could not parse signed webhook",
-        [
-          { path: "data.order.order_id", code: "invalid_format" },
-          { path: "data.payment.payment_amount", code: "invalid_type" },
-        ],
-      ],
-    ]);
+    const res = await sendWebhook(body);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    expect(findOrderById).not.toHaveBeenCalled();
+    expect(store.ledger).toEqual([]);
+    expect(errors.mock.calls).toStrictEqual([["Could not parse signed webhook", [{ path, code }]]]);
   } finally {
     errors.mockRestore();
   }
-});
+}
 
 for (const [kind, fixtureBody] of [
   ["payment", paymentSuccess],
   ["refund", refundSuccess],
 ] as const) {
-  test(`a signed ${kind} rejects a non-UUID order ID`, async () => {
-    await expectInvalidWebhook(fixtureBody.replace(fixtureOrderId, "invalid"));
+  test(`a signed ${kind} with a non-UUID order ID is acknowledged and logged`, async () => {
+    const body = fixtureBody.replace(fixtureOrderId, "private-order");
+    await expectInvalidWebhook(body, "orderId", "invalid_format");
   });
 
-  test.each(["0", "-199", "90071992547409.92"])(
-    `a signed ${kind} rejects %s rupees without a ledger entry`,
-    async (amount) => {
+  test.each([
+    ["0", "too_small"],
+    ["-199", "too_small"],
+    ["90071992547409.92", "too_big"],
+    ["1e400", "invalid_type"],
+  ])(
+    `a signed ${kind} for %s rupees is acknowledged without an order lookup`,
+    async (amount, code) => {
       const { forOrder } = await buyPack("pack_5");
       const field = `"${kind}_amount": `;
-      await expectInvalidWebhook(forOrder(fixtureBody).replace(field + "199.0", field + amount));
+      const body = forOrder(fixtureBody).replace(field + "199.0", field + amount);
+      await expectInvalidWebhook(body, "amount", code);
     },
   );
 }

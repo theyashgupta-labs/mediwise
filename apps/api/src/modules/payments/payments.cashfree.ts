@@ -5,7 +5,6 @@ import type { PaymentProvider } from "./payments.provider.js";
 import {
   cashfreePaymentSuccessSchema,
   cashfreeRefundSchema,
-  cashfreeRefundStatusSchema,
   cashfreeWebhookTypeSchema,
 } from "./payments.schemas.js";
 
@@ -30,6 +29,7 @@ function cashfree({ Cashfree, CFEnvironment }: typeof CashfreeSdk) {
 }
 
 const toRupees = (paise: number) => paise / 100;
+const toPaise = (rupees: number) => Math.round(rupees * 100);
 
 export const cashfreeProvider: PaymentProvider = {
   /**
@@ -90,18 +90,17 @@ export const cashfreeProvider: PaymentProvider = {
         kind: "paid",
         orderId: order.order_id,
         paymentId: payment.cf_payment_id,
-        amount: payment.payment_amount,
+        amount: toPaise(payment.payment_amount),
       };
     }
     if (type === "REFUND_STATUS_WEBHOOK") {
-      const { refund_status } = cashfreeRefundStatusSchema.parse(body).data.refund;
-      if (refund_status !== "SUCCESS") return { kind: "ignored", type };
       const { refund } = cashfreeRefundSchema.parse(body).data;
+      if (refund.refund_status !== "SUCCESS") return { kind: "ignored", type };
       return {
         kind: "refunded",
         orderId: refund.order_id,
         refundId: refund.cf_refund_id,
-        amount: refund.refund_amount,
+        amount: toPaise(refund.refund_amount),
       };
     }
     return { kind: "ignored", type };
