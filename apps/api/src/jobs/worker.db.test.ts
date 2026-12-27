@@ -642,8 +642,8 @@ test("classification at 60% of the daily limit still allows extraction", async (
   expect(create.mock.calls[1]![0]).toMatchObject({ tools: [{ name: "record_extraction" }] });
 });
 
-test("lost usage at the daily limit stops the first attempt before Claude and refunds it", async () => {
-  const film = await unclassifiedFilm(spend.userDailyCostCapCents);
+test.each([0, 0.5])("the worker refunds a read with %f cents left", async (left) => {
+  const film = await unclassifiedFilm(spend.userDailyCostCapCents - left);
   await startWorker().stop();
 
   expect(create).not.toHaveBeenCalled();
@@ -654,7 +654,7 @@ test("lost usage at the daily limit stops the first attempt before Claude and re
 });
 
 test.each(["no", "near-limit"])("a user with %s prior spend finishes the read", async (prior) => {
-  const cents = prior === "no" ? 0 : spend.userDailyCostCapCents - 0.5;
+  const cents = prior === "no" ? 0 : spend.userDailyCostCapCents - 1;
   const film = await unclassifiedFilm(cents);
   await startWorker().stop();
 
