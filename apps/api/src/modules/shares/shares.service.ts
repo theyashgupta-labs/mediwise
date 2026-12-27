@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { AppError } from "../../common/errors.js";
 import { dayMs } from "../../config/constants.js";
 import { findSignInEmail } from "../../lib/supabase-users.js";
-import { getOwnedProfile } from "../profiles/index.js";
+import { getOwnedProfile, limitProfileName } from "../profiles/index.js";
 import { ageOn, getReport, getReportDetail } from "../reports/index.js";
 import { listEarlierValues } from "../trends/index.js";
 import * as repo from "./shares.repo.js";
@@ -40,14 +40,18 @@ export async function endShare(userId: string, reportId: string, shareId: string
 async function sharedFirstName(ownerUserId: string, profile: { name: string; isSelf: boolean }) {
   if (profile.isSelf) {
     const email = await findSignInEmail(ownerUserId);
-    if (!email || profile.name.includes("@") || profile.name === email.split("@")[0]) return "";
+    if (!email || profile.name.includes("@")) return "";
+    const prefix = email.split("@")[0] ?? "";
+    if (profile.name === prefix || profile.name === limitProfileName(prefix)) return "";
   }
   return profile.name.trim().split(/\s+/)[0] ?? "";
 }
 
 /** Limit identity to first name and age and replace filenames that could identify patients. */
 export async function getSharedExport(token: string, locale: TextLocale = "en") {
-  const share = await repo.findOpenShare(hashToken(token));
+  const share = /^[A-Za-z0-9_-]{43}$/.test(token)
+    ? await repo.findOpenShare(hashToken(token))
+    : undefined;
   if (!share) throw new AppError(404, "This link has ended");
   const report = await getReportDetail(share.ownerUserId, share.reportId, locale);
   const [profile, earlier] = await Promise.all([

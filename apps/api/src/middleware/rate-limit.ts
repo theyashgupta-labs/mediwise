@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { TextLocale } from "@mediwise/engine";
 import type { Context, Next } from "hono";
 import {
@@ -53,17 +54,16 @@ export function hourlyLimit<C extends Context>({ perHour, method, key, detail }:
 
 /** Cloudflare sets CF-Connecting-IP on public requests to Render and rejects client-supplied copies. */
 function clientIp(c: Context) {
-  const ip = c.req.header("CF-Connecting-IP")?.trim() || "unknown";
-  if (!ip.includes(":")) return ip;
-  try {
-    const address = convertIPv6ToBinary(ip);
-    if (isIPv4MappedIPv6(address)) {
-      return convertIPv4BinaryToString(convertIPv4MappedIPv6ToIPv4(address));
-    }
-    return `ipv6:${address >> 64n}`;
-  } catch {
-    return ip;
+  const ip = c.req.header("CF-Connecting-IP");
+  if (!ip || ip.includes("%")) return "unknown";
+  const version = isIP(ip);
+  if (!version) return "unknown";
+  if (version === 4) return ip;
+  const address = convertIPv6ToBinary(ip);
+  if (isIPv4MappedIPv6(address)) {
+    return convertIPv4BinaryToString(convertIPv4MappedIPv6ToIPv4(address));
   }
+  return `ipv6:${address >> 64n}`;
 }
 
 /** Each report costs a Claude call, so limit spend per account. */

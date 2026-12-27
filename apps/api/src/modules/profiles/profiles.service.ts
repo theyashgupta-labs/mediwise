@@ -2,6 +2,7 @@ import { catalogWithStudiesByKey } from "@mediwise/engine";
 import {
   guardianMessage,
   isMinor,
+  maxProfileNameLength,
   maxProfilesPerUser,
   type ProfileInput,
   type ProfileUpdate,
@@ -12,9 +13,17 @@ import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./profiles.repo.js";
 
+export function limitProfileName(name: string) {
+  return name
+    .slice(0, maxProfileNameLength)
+    .replace(/[\uD800-\uDBFF]$/u, "")
+    .trimEnd();
+}
+
 /** Use the email prefix as a temporary name when Google supplies none. */
 export async function ensureSelfProfile(userId: string, email: string, name?: string) {
-  await repo.insertSelfProfileIfMissing(userId, name || email.split("@")[0] || userId);
+  const initialName = name || email.split("@")[0] || userId;
+  await repo.insertSelfProfileIfMissing(userId, limitProfileName(initialName));
 }
 
 /** Profile lists may load before /me creates the self profile. */
