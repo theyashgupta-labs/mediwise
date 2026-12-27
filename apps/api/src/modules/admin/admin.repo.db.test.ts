@@ -11,6 +11,7 @@ import {
   userKeys,
 } from "../../db/schema.js";
 import { forgetUserKey } from "../../db/user-keys.js";
+import { reportUsage } from "../extraction/index.js";
 import { listAbandonedReportIds, listFailedReports } from "./admin.repo.js";
 
 test("only a failed report with a dropped original cannot be retried", async () => {
@@ -53,6 +54,109 @@ test("only a failed report with a dropped original cannot be retried", async () 
   const failed = await listFailedReports(50);
   expect(failed.find(({ id }) => id === dropped)?.canRetry).toBe(false);
   expect(failed.find(({ id }) => id === retryable)?.canRetry).toBe(true);
+});
+
+test("failed reads and failed steps have separate limits and share newest-first order", async () => {
+  const userId = randomUUID();
+  const profileId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Test profile",
+    relation: "self",
+    ancestry: "south_asian",
+  });
+  onTestFinished(async () => {
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(userKeys).where(eq(userKeys.userId, userId));
+    forgetUserKey(userId);
+  });
+  const report = (day: number, status: "done" | "failed"): typeof reports.$inferInsert => ({
+    id: randomUUID(),
+    profileId,
+    sourceKind: "pdf",
+    createdAt: new Date(Date.UTC(2031, 0, day)),
+    status,
+    narrativeStatus: status === "done" ? "failed" : null,
+  });
+  const newest = report(6, "done");
+  const retryable = report(5, "failed");
+  const step = report(4, "done");
+  const older = report(2, "failed");
+  await db
+    .insert(reports)
+    .values([newest, retryable, step, report(3, "done"), older, report(1, "failed")]);
+
+  expect(await listFailedReports(2)).toMatchObject([
+    { id: newest.id },
+    { id: retryable.id, canRetry: true },
+    { id: step.id },
+    { id: older.id, canRetry: true },
+  ]);
+});
+
+test("done reports show failed steps only from the current read", async () => {
+  const userId = randomUUID();
+  const profileId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Test profile",
+    relation: "self",
+    ancestry: "south_asian",
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(userKeys).where(eq(userKeys.userId, userId));
+    forgetUserKey(userId);
+  });
+  const narrative = randomUUID();
+  const findings = randomUUID();
+  const both = randomUUID();
+  const recovered = randomUUID();
+  const pending = randomUUID();
+  const report = { profileId, sourceKind: "pdf", status: "done" } as const;
+  const at = (day: number) => new Date(Date.UTC(2030, 0, day));
+  await db.insert(reports).values([
+    { ...report, id: narrative, narrativeStatus: "failed", createdAt: at(1) },
+    { ...report, id: findings, createdAt: at(2) },
+    { ...report, id: both, narrativeStatus: "failed", createdAt: at(3) },
+    { ...report, id: recovered, createdAt: at(4) },
+    { ...report, id: pending, status: "processing", narrativeStatus: "failed", createdAt: at(5) },
+  ]);
+  const usage = reportUsage();
+  Object.assign(usage.findings, { failed: 1 });
+  const read = (reportId: string) => ({
+    kind: "process_report",
+    userId,
+    payload: { reportId },
+    status: "done" as const,
+    createdAt: at(1),
+    usage,
+  });
+  await db
+    .insert(jobs)
+    .values([
+      read(findings),
+      read(both),
+      read(pending),
+      { ...read(recovered), updatedAt: at(4) },
+      { ...read(recovered), createdAt: at(2), usage: reportUsage() },
+      { ...read(recovered), kind: "other", createdAt: at(3) },
+      { ...read(findings), kind: "other", createdAt: at(3), usage: null },
+    ]);
+
+  const done = (await listFailedReports(3)).filter((row) => row.status === "done");
+  expect(done).toMatchObject([
+    { id: both, findingsFailed: true, narrativeStatus: "failed" },
+    { id: findings, findingsFailed: true, narrativeStatus: null },
+    { id: narrative, narrativeStatus: "failed" },
+  ]);
+  await db.delete(jobs).where(eq(jobs.userId, userId));
+  const ids = (await listFailedReports(50)).map(({ id }) => id);
+  expect(ids).not.toContain(findings);
+  expect(ids).toContain(both);
 });
 
 test("only unfinished reports whose newest read job failed are abandoned", async () => {

@@ -308,7 +308,7 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
   expect(failed.map(({ id }) => id)).not.toContain(failedReportId);
   await expect(adminPage.getByTestId(`admin-failed-${failedReportId}`)).toHaveCount(0);
   if (failed.length === 0) {
-    await expect(adminPage.getByText("No read failed.", { exact: true })).toBeVisible();
+    await expect(adminPage.getByText("No reads or steps failed.", { exact: true })).toBeVisible();
   } else {
     await expect(adminPage.getByTestId("admin-failed").getByRole("listitem")).toHaveCount(
       failed.length,
@@ -334,6 +334,7 @@ test("the deleted files notice wraps inside the failed read on a phone", async (
           id: "deleted",
           createdAt: "2026-10-14T05:00:00.000Z",
           errorClass: "unexpected",
+          failedSteps: [],
           canRetry: false,
         },
       ],

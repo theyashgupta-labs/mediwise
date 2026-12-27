@@ -199,7 +199,13 @@ test("the failed reads show an error class and no title, profile name or raw err
   const res = await app.request("/admin/failed-reports", admin);
   const failed = (await res.json()) as Awaited<ReturnType<typeof listFailedReads>>;
   expect(failed.map((report) => report.errorClass)).toEqual(["upstream", "duplicate"]);
-  expect(Object.keys(failed[0]!).toSorted()).toEqual(["canRetry", "createdAt", "errorClass", "id"]);
+  expect(Object.keys(failed[0]!).toSorted()).toEqual([
+    "canRetry",
+    "createdAt",
+    "errorClass",
+    "failedSteps",
+    "id",
+  ]);
   const text = JSON.stringify(failed);
   expect(text).not.toContain(reportTitle);
   expect(text).not.toContain("529 Overloaded");

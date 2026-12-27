@@ -44,6 +44,7 @@ export function errorClass(reportError: string | null, jobError: string | null) 
     /^403\b.*(?:\(|, )type: permission_error\)/s.test(job)
   )
     return "claude_key";
+  if (/^400\b.*\(error_code: organization_on_hold[,)]/s.test(job)) return "claude_on_hold";
   if (
     /^402\b.*(?:\(|, )type: billing_error\)/s.test(job) ||
     /^429\b.*\(error_code: (contract|enforced)_spend_limit_reached[,)]/s.test(job) ||
@@ -126,12 +127,20 @@ export async function getCreditHistory(query: CreditsQuery) {
 
 export async function listFailedReads() {
   const failed = await repo.listFailedReports(failedReportLimit);
-  return failed.map((report) => ({
-    id: report.id,
-    createdAt: report.createdAt.toISOString(),
-    canRetry: report.canRetry,
-    errorClass: errorClass(report.reportError, report.jobError),
-  }));
+  return failed.map((report) => {
+    const failedSteps: ("narrative" | "findings")[] = [];
+    if (report.status === "done") {
+      if (report.narrativeStatus === "failed") failedSteps.push("narrative");
+      if (report.findingsFailed) failedSteps.push("findings");
+    }
+    return {
+      id: report.id,
+      createdAt: report.createdAt.toISOString(),
+      canRetry: report.status === "failed" && report.canRetry,
+      errorClass: errorClass(report.reportError, report.jobError),
+      failedSteps,
+    };
+  });
 }
 
 /** The worker logs alerts so they remain visible when the admin page is closed. */
