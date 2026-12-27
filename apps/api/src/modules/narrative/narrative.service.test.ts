@@ -64,6 +64,7 @@ function toolUse(sentences: Sentence[]) {
 
 type Request = {
   model: string;
+  system: { text: string }[];
   tools: { input_schema: unknown }[];
   messages: { content: { text: string; cache_control?: unknown }[] }[];
 };
@@ -102,18 +103,20 @@ describe("validateNarrative", () => {
     }
   });
 
-  test.each([unchecked, advice, "We could not check 2 study pages."])(
-    "the headline must include the exact sentence %s",
-    (text) => {
-      const sentences = draft([
-        { ...headline, text: summary },
-        { ...next, text },
-      ]);
-      expect(validateNarrative(sentences, allowed, `${summary} ${text}`)).toStrictEqual([
-        { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
-      ]);
-    },
-  );
+  test.each([
+    unchecked,
+    advice,
+    "We could not check 2 study pages.",
+    "We could not check 2 pages.",
+  ])("the headline must include the exact sentence %s", (text) => {
+    const sentences = draft([
+      { ...headline, text: summary },
+      { ...next, text },
+    ]);
+    expect(validateNarrative(sentences, allowed, `${summary} ${text}`)).toStrictEqual([
+      { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
+    ]);
+  });
 
   test("a draft that cites only keys in the report passes", () => {
     expect(validateNarrative(draft(valid), allowed)).toEqual([]);
@@ -249,6 +252,17 @@ describe("writeNarrative", () => {
 
     expect(await writeNarrative(report, profile, usage)).toBeNull();
     expect(usage.rejections).toEqual(["missing_caveat", "missing_caveat"]);
+  });
+
+  test("the headline instructions use page warnings for both lab and study reports", async () => {
+    edge.create.mockResolvedValueOnce(toolUse(valid));
+    await writeNarrative(output, profile, stepUsage("stub"));
+    const instructions = request(0)
+      .system.map(({ text }) => text)
+      .join("\n");
+    expect(instructions).toContain("We could not check 1 page.");
+    expect(instructions).toContain("We could not check N pages.");
+    expect(instructions).not.toContain("study page");
   });
 
   test("the report facts omit the not measured line when no markers are suggested", async () => {

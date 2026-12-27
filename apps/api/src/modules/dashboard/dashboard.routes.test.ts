@@ -290,6 +290,7 @@ test("a profile with no reports gets an empty dashboard", async () => {
 test.each([
   ["1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.", true],
   ["We could not check 12 study pages.", true],
+  ["We could not check 1 page.", true],
   ["We could not check any marker on this report against a calibrated range.", true],
   ["Markers that we could not check: 1.", false],
   ["Ask your doctor about each other value outside its calibrated range.", false],
@@ -297,7 +298,6 @@ test.each([
   [null, false],
 ] as const)("Home flags the newest done verdict %j", async (verdict, expected) => {
   store.reports.push(
-    { ...done("older", "2026-10-09", 80), verdict: "We could not check 3 study pages." },
     { ...done("panel", "2026-10-10", 80), verdict: null },
     { ...glucoseOnly("newest", "2026-10-11"), verdict },
     { ...done("pending", "2026-10-12", 0), status: "processing" },
@@ -306,16 +306,16 @@ test.each([
   expect(page).toMatchObject({ latest: { id: "panel" }, latestUnchecked: expected });
   const json = JSON.stringify(page);
   expect(json).not.toContain('"verdict"');
-  expect(json).not.toContain("We could not check 3 study pages.");
   if (verdict) expect(json).not.toContain(verdict);
 });
 
-test.each(["panel", "middle"])(
+test.each(["older", "panel", "middle"])(
   "Home flags unchecked pages in the %s report under a clean newer report",
   async (unchecked) => {
     const warning = "We could not check 2 study pages.";
     const clear = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
     store.reports.push(
+      { ...done("older", "2026-10-09", 80), verdict: unchecked === "older" ? warning : clear },
       { ...done("panel", "2026-10-10", 80), verdict: unchecked === "panel" ? warning : clear },
       { ...glucoseOnly("middle", "2026-10-11"), verdict: unchecked === "middle" ? warning : clear },
       { ...glucoseOnly("newest", "2026-10-12"), verdict: clear },

@@ -5,7 +5,9 @@ import { expect, test } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import * as schema from "../../db/schema.js";
+import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { trendsRoutes } from "../trends/index.js";
 import { dashboardRoutes } from "./dashboard.routes.js";
 
 const userId = randomUUID();
@@ -14,7 +16,8 @@ const app = new Hono<AuthEnv>()
     c.set("userId", userId);
     await next();
   })
-  .route("/dashboard", dashboardRoutes);
+  .route("/dashboard", dashboardRoutes)
+  .route("/trends", trendsRoutes);
 app.onError(handleError);
 
 const fullPanel = [
@@ -75,6 +78,71 @@ async function doneReport(
     );
   return { reportId: report!.id, studyId: stored!.id };
 }
+
+test.each([
+  ["dashboard", "latestUnchecked"],
+  ["trends", "unchecked"],
+] as const)("%s checks all 61 done reports of this profile only", async (route, flag) => {
+  const profileId = randomUUID();
+  const otherId = randomUUID();
+  await db.insert(schema.profiles).values(
+    [profileId, otherId].map((id) => ({
+      id,
+      ownerUserId: userId,
+      name: "Mira Sample",
+      relation: "self" as const,
+      ancestry: "unknown" as const,
+    })),
+  );
+  const warning = "We could not check 2 study pages.";
+  const verdict = (await cipherFor(userId)).encrypt(warning);
+  const report = { profileId, sourceKind: "pdf", status: "done" } as const;
+  await db
+    .insert(schema.reports)
+    .values([
+      { ...report, profileId: otherId, verdict },
+      { ...report, status: "processing", verdict },
+      ...Array.from({ length: 59 }, () => ({ ...report, collectedAt: "2025-01-01" })),
+    ]);
+  const lead = await doneReport(
+    profileId,
+    "2025-03-18",
+    { bodyRegion: "Abdomen", impressionText: "Normal." },
+    fullPanel,
+  );
+  const read = async () => {
+    const res = await testClient(app)[route].$get({ query: { profileId } });
+    expect(res.status).toBe(200);
+    const page = await res.json();
+    if (route === "dashboard") expect(page).toMatchObject({ latest: { id: lead.reportId } });
+    expect(JSON.stringify(page)).not.toContain(warning);
+    expect(JSON.stringify(page)).not.toContain(verdict);
+    return page;
+  };
+  expect.soft(await read()).toMatchObject({ [flag]: false });
+  await db.insert(schema.reports).values({ ...report, collectedAt: "2024-12-31", verdict });
+  expect(await read()).toMatchObject({ [flag]: true });
+});
+
+test.each([
+  "We could not check 1 page.",
+  "We could not check any marker on this report against a calibrated range.",
+])("Trends flags a report without marker rows when its verdict says %s", async (verdict) => {
+  const profileId = randomUUID();
+  await db.insert(schema.profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Mira Sample",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  await db.insert(schema.reports).values({ profileId, sourceKind: "pdf", status: "done", verdict });
+  const res = await testClient(app).trends.$get({ query: { profileId } });
+  expect(res.status).toBe(200);
+  const page = await res.json();
+  expect(page).toMatchObject({ unchecked: true });
+  expect(JSON.stringify(page)).not.toContain(verdict);
+});
 
 test("Home returns the unchecked flag without exposing the stored verdict", async () => {
   const profileId = randomUUID();

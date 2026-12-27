@@ -562,8 +562,8 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
     expect(within(list).queryByText(text.none)).toBeNull();
     const warning =
       locale === "en"
-        ? "We could not check every page of your recent reports."
-        : "हम आपकी हाल की रिपोर्टों का हर पेज नहीं जाँच सके।";
+        ? "We could not check every page of your reports."
+        : "हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।";
     expect(within(list).getByText(warning)).toBeTruthy();
   });
 
