@@ -5,7 +5,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { assistantEnabled } from "../assistant/index.js";
 import { getConsents, giveConsents } from "../consents/index.js";
 import { takeQuestionPack } from "../credits/index.js";
-import { exportQuerySchema } from "./me.schemas.js";
+import { exportQuerySchema, questionPackSchema } from "./me.schemas.js";
 import { deleteMe, exportMe, getMe, updateMe } from "./me.service.js";
 
 export const meRoutes = new Hono<AuthEnv>()
@@ -17,8 +17,8 @@ export const meRoutes = new Hono<AuthEnv>()
     await deleteMe(c.var.userId);
     return c.body(null, 204);
   })
-  .post("/question-packs", assistantEnabled, async (c) =>
-    c.json(await takeQuestionPack(c.var.userId), 201),
+  .post("/question-packs", assistantEnabled, validate("json", questionPackSchema), async (c) =>
+    c.json(await takeQuestionPack(c.var.userId, c.req.valid("json").requestId), 201),
   )
   .get("/consents", async (c) => c.json(await getConsents(c.var.userId)))
   .post("/consents", validate("json", giveConsentsSchema), async (c) =>

@@ -260,12 +260,22 @@ test.each([
       env.ASSISTANT_ENABLED = packs;
       const status = packs ? 402 : 400;
       const headers = { Origin: "https://mediwise.pages.dev" };
+      const request = (url: string, init: RequestInit) => {
+        if (!packs) return app.request(url, init);
+        const jsonHeaders = new Headers(init.headers);
+        jsonHeaders.set("Content-Type", "application/json");
+        return app.request(url, {
+          ...init,
+          headers: jsonHeaders,
+          body: JSON.stringify({ requestId: crypto.randomUUID() }),
+        });
+      };
       for (let i = 0; i < count; i++) {
         const verb = i === 0 && method === "GET" ? "HEAD" : method;
-        expect((await app.request(path, { method: verb })).status).toBe(status);
+        expect((await request(path, { method: verb })).status).toBe(status);
       }
       const next = path.replace("/x", "/y") + "?attempt=1";
-      const res = await app.request(next, { method, headers });
+      const res = await request(next, { method, headers });
       expect(res.status).toBe(429);
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe(headers.Origin);
       expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
@@ -274,24 +284,24 @@ test.each([
       expect(await res.json()).toMatchObject({
         detail: `You can do this ${count} times in one hour. Try again later.`,
       });
-      const hindi = await app.request(path, { method, headers: { "Accept-Language": "hi" } });
+      const hindi = await request(path, { method, headers: { "Accept-Language": "hi" } });
       expect(await hindi.json()).toMatchObject({
         detail: `आप यह एक घंटे में ${count} बार कर सकते हैं। बाद में फिर से कोशिश करें।`,
       });
       if (method === "GET") expect((await app.request(path, { method: "HEAD" })).status).toBe(429);
-      expect((await app.request(path + "/", { method })).status).toBe(404);
-      expect((await app.request(path + "/extra", { method })).status).toBe(404);
-      expect((await app.request(path, { method: "PUT" })).status).toBe(404);
+      expect((await request(path + "/", { method })).status).toBe(404);
+      expect((await request(path + "/extra", { method })).status).toBe(404);
+      expect((await request(path, { method: "PUT" })).status).toBe(404);
       expect((await app.request(neighbour, { method: other })).status).toBe(expected);
       if (packs || path.startsWith("/admin/")) {
         env.ASSISTANT_ENABLED = false;
         env.ADMIN_USER_ID = undefined;
-        expect((await app.request(path, { method })).status).toBe(404);
+        expect((await request(path, { method })).status).toBe(404);
       }
       env.DEV_USER_ID = "another-user";
       env.ADMIN_USER_ID = env.DEV_USER_ID;
       env.ASSISTANT_ENABLED = packs;
-      expect((await app.request(path, { method })).status).toBe(status);
+      expect((await request(path, { method })).status).toBe(status);
     } finally {
       env.DEV_USER_ID = user;
       env.ADMIN_USER_ID = admin;

@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
 import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
@@ -115,7 +115,7 @@ test("credit summaries match separate reads across billing events", async () => 
   await compare(1);
   await refundReport(reportId);
   await compare(2);
-  await takeQuestionPack(userId);
+  await takeQuestionPack(userId, randomUUID());
   await compare(1);
   await db.insert(creditsLedger).values({ userId, reason: "refund", delta: -1 });
   await compare(0);
@@ -160,10 +160,43 @@ test("two parallel spends of the last credit debit it once", async () => {
   expect((await getCreditSummary(userId, false)).credits).toBe(0);
 });
 
+test("parallel deliveries of one purchase spend one credit and store only a hashed reference", async () => {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  await insertGrant(userId, 2, "test grant");
+  const buy = () => takeQuestionPack(userId, requestId);
+  expect(await Promise.all([buy(), buy()])).toEqual([
+    { credits: 1, questionsLeft: 20 },
+    { credits: 1, questionsLeft: 20 },
+  ]);
+  expect(await packRows(userId)).toEqual([{ delta: -1, note: "20 questions" }]);
+  const rows = await db
+    .select({ paymentRef: creditsLedger.paymentRef })
+    .from(creditsLedger)
+    .where(and(eq(creditsLedger.userId, userId), eq(creditsLedger.reason, "questions")));
+  const hash = createHash("sha256").update(`${userId}:${requestId}`).digest("hex");
+  expect(rows).toEqual([{ paymentRef: `questions:${hash}` }]);
+  expect(rows[0]?.paymentRef).not.toContain(userId);
+});
+
+test("replaying the first purchase after a second returns the current zero balance", async () => {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  await insertGrant(userId, 2, "test grant");
+  expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 20 });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 40 });
+  expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 0, questionsLeft: 40 });
+  expect(await packRows(userId)).toHaveLength(2);
+  expect((await findCreditUsage(userId)).balance).toBe(0);
+});
+
 test("two parallel question packs with a balance of 1 debit one credit", async () => {
   const userId = randomUUID();
   await insertGrant(userId, 1, "test grant");
-  const results = await Promise.allSettled([takeQuestionPack(userId), takeQuestionPack(userId)]);
+  const results = await Promise.allSettled([
+    takeQuestionPack(userId, randomUUID()),
+    takeQuestionPack(userId, randomUUID()),
+  ]);
   expect(results.map((result) => result.status).toSorted()).toEqual(["fulfilled", "rejected"]);
   expect(results.find((result) => result.status === "rejected")).toMatchObject({
     reason: { status: 402 },
@@ -177,7 +210,7 @@ test("a queued report keeps its credit when the user takes a question pack", asy
   const userId = randomUUID();
   await insertGrant(userId, 1, "test grant");
   await newReport(userId, "queued");
-  await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({ status: 402 });
   expect(await packRows(userId)).toEqual([]);
   expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
@@ -189,7 +222,7 @@ test("a user can spend the last credit on a question pack after a charged report
   await chargeReport(reportId, "job");
   await pauseReport(reportId);
 
-  expect(await takeQuestionPack(userId)).toEqual({ credits: 0, questionsLeft: 25 });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 25 });
 });
 
 async function expectDailyPlaces(userId: string, places: number, waiting: number) {
@@ -308,7 +341,7 @@ test("a charged report leaves the last credit available while it is still queued
   const reportId = await newReport(userId, "queued");
   await chargeReport(reportId, "job");
 
-  expect(await takeQuestionPack(userId)).toEqual({ credits: 0, questionsLeft: 25 });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 25 });
 });
 
 test("a report paused before the charge reserves the last credit", async () => {
@@ -317,7 +350,7 @@ test("a report paused before the charge reserves the last credit", async () => {
   const reportId = await newReport(userId, "queued");
   await pauseReport(reportId);
 
-  await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({ status: 402 });
   expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
 
@@ -329,7 +362,7 @@ test("a report paused after a refund reserves the last credit", async () => {
   await refundReport(reportId);
   await pauseReport(reportId);
 
-  await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({ status: 402 });
   expect((await getCreditSummary(userId, false)).credits).toBe(1);
 });
 
@@ -342,7 +375,7 @@ test("a report charged again after a refund leaves the last credit free when pau
   await chargeReport(reportId, "job");
   await pauseReport(reportId);
 
-  expect(await takeQuestionPack(userId)).toEqual({ credits: 0, questionsLeft: 25 });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 25 });
 });
 
 test("a charge that commits during a credit usage read leaves no free credit", async () => {
@@ -397,7 +430,7 @@ test("a 61-minute draft leaves the last credit available for questions", async (
 
 test("a question pack spends the last credit once with a 61-minute draft", async () => {
   const userId = await draftWithOneCredit(61);
-  expect(await takeQuestionPack(userId)).toEqual({ credits: 0, questionsLeft: 20 });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 20 });
   expect(await ledgerOf(userId)).toEqual([
     { delta: -1, reason: "questions", reportId: null },
     { delta: 1, reason: "grant", reportId: null },
@@ -406,7 +439,7 @@ test("a question pack spends the last credit once with a 61-minute draft", async
 
 test("a 59-minute draft reserves the last credit against a question pack", async () => {
   const userId = await draftWithOneCredit(59);
-  await expect(takeQuestionPack(userId)).rejects.toMatchObject({ status: 402 });
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({ status: 402 });
   expect(await ledgerOf(userId)).toEqual([{ delta: 1, reason: "grant", reportId: null }]);
 });
 
@@ -437,7 +470,7 @@ test("questions left is 5 per read not refunded, plus 20 per pack, minus the cha
   await chargeReport(first!);
   await chargeReport(second!);
   await refundReport(second!);
-  await takeQuestionPack(userId);
+  await takeQuestionPack(userId, randomUUID());
   await chargedQuestions(userId, 3);
   await chargedQuestions(randomUUID(), 4);
   await db
