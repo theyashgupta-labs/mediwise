@@ -13,6 +13,7 @@ import {
   patternText,
   restoreStudyAlerts,
   retestDueDate,
+  reviewStoredAlert,
   sameScoreScale,
   settleFinding,
   type TextLocale,
@@ -96,8 +97,16 @@ function settleAlerts(stored: AlertRows, sequences: Sequences): AttentionAlert[]
   for (const [reportId, { current, later, typicalGap }] of sequences) {
     const { kept, missing } = restoreStudyAlerts(current, byReport.get(reportId) ?? []);
     for (const finding of [...kept, ...missing]) {
-      const settlement = settleFinding(finding, current, later, typicalGap);
-      alerts.push({ reportId, date: current.date, title: finding.title, settlement });
+      const alert = reviewStoredAlert(finding, current);
+      if (alert?.state === "omit") continue;
+      const settlement =
+        alert?.state === "keep" ? undefined : settleFinding(finding, current, later, typicalGap);
+      alerts.push({
+        reportId,
+        date: current.date,
+        title: alert?.title ?? finding.title,
+        settlement,
+      });
     }
   }
   return alerts;

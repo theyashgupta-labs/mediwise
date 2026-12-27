@@ -12,7 +12,7 @@ import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
-import { openQuestions, settleFinding } from "./sequence.js";
+import { clearStudy, openQuestions, settleFinding } from "./sequence.js";
 import { deviation, trendDirection } from "./status.js";
 import type {
   FindingDraft,
@@ -232,6 +232,15 @@ function studyFindings(current: Visit, restoreOnly = false): Draft[] {
   );
 }
 
+function alertText(name: string, line: string) {
+  return {
+    title: `Your ${name} report says: "${line}"`,
+    note: "Ask your doctor about this line of the report.",
+    fallback: `Your ${name} report prints this line.`,
+    askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
+  };
+}
+
 /**
  * Builds a risk finding for each study whose result or impression prints a line the alert table marks.
  *
@@ -249,16 +258,13 @@ function alertFindings(current: Visit) {
       {
         kind: "study_alert" as const,
         severity: "risk" as const,
-        title: `Your ${name} report says: "${line}"`,
+        ...alertText(name, line),
         citedKeys: [],
         citedStudyIds: [study.id],
         facts: [
           `The ${name} report prints this line: ${line}`,
           "Say that the report prints this line. Do not explain what it may mean.",
         ],
-        note: "Ask your doctor about this line of the report.",
-        fallback: `Your ${name} report prints this line.`,
-        askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
       },
     ];
   });
@@ -322,6 +328,49 @@ function alertDraft(finding: StoredFinding, current: Visit) {
   return alertFindings(current).find(
     ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
   );
+}
+
+/**
+ * Recheck a stored alert that quotes a resolution.
+ *
+ * @remarks
+ * A qualifier can change the meaning of the quote, so only a complete match permits retirement.
+ */
+export function reviewStoredAlert(
+  finding: Pick<FindingDraft, "kind" | "title" | "citedStudyIds">,
+  current?: Visit,
+) {
+  if (finding.kind !== "study_alert") return undefined;
+  const match =
+    /^Your (ultrasound|X-ray|CT scan|MRI scan|ECG|pathology|test) report says: "(.*)"$/.exec(
+      finding.title,
+    );
+  if (!match) return undefined;
+  const quote = match[2]!;
+  if (!resolved.test(quote.replace(/\s+/g, " "))) return undefined;
+  const study = current?.studies.find(({ id }) => id === finding.citedStudyIds[0]);
+  const name = study ? (studyKindNames[study.kind] ?? "test") : match[1]!;
+  const original = alertText(name, quote);
+  const fallback = {
+    state: "keep" as const,
+    title: finding.title,
+    body: `${original.fallback} ${original.note}`,
+    askDoctor: original.askDoctor,
+  };
+  if (!current || !study || match[1] !== name || finding.citedStudyIds.length !== 1) {
+    return fallback;
+  }
+  const [draft] = alertFindings({ ...current, studies: [study] });
+  if (draft) {
+    return {
+      state: "replace" as const,
+      replacedQuestion: original.askDoctor,
+      title: draft.title,
+      body: `${draft.fallback} ${draft.note}`,
+      askDoctor: draft.askDoctor,
+    };
+  }
+  return clearStudy(study) ? { state: "omit" as const, askDoctor: original.askDoctor } : fallback;
 }
 
 export function storedFindingQuestion(finding: StoredFinding, current: Visit) {
@@ -487,28 +536,37 @@ type ReportFinding = Pick<
   "kind" | "severity" | "title" | "citedKeys" | "citedStudyIds"
 > & { body: string; id?: string };
 
-function resolvedQuestion(row: Pick<ReportFinding, "kind" | "title">) {
-  if (row.kind !== "study_alert") return;
-  const match = /^Your ([A-Za-z -]+) report says: "(.+)"$/s.exec(row.title);
-  if (!match || !resolved.test(match[2]!.replace(/\s+/g, " "))) return;
-  return `My ${match[1]} report says: "${match[2]}" What does this line mean for me?`;
-}
-
-type AlertSource = Pick<ReportFinding, "kind" | "title" | "citedStudyIds">;
+type AlertSource = Pick<ReportFinding, "kind" | "title" | "citedStudyIds" | "id">;
 
 export function restoreStudyAlerts<T extends AlertSource>(current: Visit, stored: T[]) {
   const obsolete = new Set<string>();
+  const replacements = new Map<string, T>();
+  const covered = new Set<string>();
   const kept = stored.filter((row) => {
-    const question = resolvedQuestion(row);
-    if (!question) return true;
-    obsolete.add(question);
+    if (row.kind !== "study_alert") return true;
+    const review = reviewStoredAlert(row, current);
+    if (!review) {
+      for (const id of row.citedStudyIds) covered.add(id);
+      return true;
+    }
+    if (review.state === "keep") return true;
+    if (review.state === "replace") {
+      obsolete.add(review.replacedQuestion);
+      replacements.set(row.citedStudyIds[0]!, row);
+    } else {
+      obsolete.add(review.askDoctor);
+    }
     return false;
   });
-  const covered = new Set(
-    kept.flatMap((row) => (row.kind === "study_alert" ? row.citedStudyIds : [])),
-  );
-  const missing = alertFindings(current).filter((draft) => !covered.has(draft.citedStudyIds[0]!));
-  return { kept, missing, obsolete };
+  const missing = alertFindings(current).filter(({ title, citedStudyIds }) => {
+    const id = citedStudyIds[0]!;
+    if (!covered.has(id)) return true;
+    if (!replacements.has(id)) return false;
+    return !kept.some(
+      (row) => row.kind === "study_alert" && row.citedStudyIds.includes(id) && row.title === title,
+    );
+  });
+  return { kept, missing, obsolete, replacements };
 }
 
 function findingReadings(current: Visit, later: LaterVisit[], gap: number | null) {
@@ -565,6 +623,7 @@ function repairStored(
     picked,
     findings,
     alerts: alerts.missing,
+    replacements: alerts.replacements,
     questions: [...new Set(kept)],
   };
 }
@@ -630,14 +689,18 @@ export function restoreReportFindings(
   }
   const findings: ReportFinding[] = [
     ...repaired.findings,
-    ...missing.map(({ kind, severity, title, citedKeys, citedStudyIds, fallback, note }) => ({
-      kind,
-      severity,
-      title,
-      citedKeys,
-      citedStudyIds,
-      body: note ? `${fallback} ${note}` : (fallback ?? openFindingFallback),
-    })),
+    ...missing.map(({ kind, severity, title, citedKeys, citedStudyIds, fallback, note }) => {
+      const id = kind === "study_alert" && repaired.replacements.get(citedStudyIds[0]!)?.id;
+      return {
+        ...(id && { id }),
+        kind,
+        severity,
+        title,
+        citedKeys,
+        citedStudyIds,
+        body: note ? `${fallback} ${note}` : (fallback ?? openFindingFallback),
+      };
+    }),
   ];
   return {
     findings,
@@ -684,6 +747,23 @@ export function restoreStoredRepeats(
   const questions = new Set(built.doctorQuestions);
   const covered = new Set(built.findings.flatMap(({ citedKeys }) => citedKeys));
   for (const row of stored) {
+    if (row.kind === "study_alert") {
+      const alert = reviewStoredAlert(row, current);
+      if (alert?.state !== "keep") continue;
+      findings.push({
+        kind: "study_alert",
+        severity: "risk",
+        title: alert.title,
+        fallback: alert.body,
+        askDoctor: alert.askDoctor,
+        facts: [],
+        citedKeys: [],
+        citedStudyIds: row.citedStudyIds,
+        rank: findings.length,
+      });
+      questions.add(alert.askDoctor);
+      continue;
+    }
     if (titles.has(row.title)) continue;
     const repeat = repeatReading(row, picked);
     const draft = repeat

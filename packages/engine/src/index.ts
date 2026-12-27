@@ -178,6 +178,7 @@ export {
   restoreStoredRepeats,
   restoreReportFindings,
   restoreStudyAlerts,
+  reviewStoredAlert,
   storedFindingQuestion,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";

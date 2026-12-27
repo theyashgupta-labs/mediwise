@@ -1414,3 +1414,46 @@ test.each([
     expect(await listFindings(reportId, owner)).toMatchObject(expected);
   },
 );
+
+test("an inadequate sample keeps the saved resolution open on all four views", async () => {
+  const { owner, profileId, reportId, studyId, token } = await sharePanel([], resolvedLine);
+  await db.update(studies).set({ adequacy: "Inadequate" }).where(eq(studies.id, studyId));
+  const cipher = await cipherFor(owner);
+  const title = scanTitle(resolvedLine);
+  const row = {
+    id: randomUUID(),
+    reportId,
+    kind: "study_alert" as const,
+    severity: "risk" as const,
+    title,
+    body: "Private comparison with an earlier report.",
+    citedKeys: [],
+    citedStudyIds: [studyId],
+    rank: 0,
+  };
+  await db.insert(findings).values({
+    ...row,
+    title: cipher.encrypt(title),
+    body: cipher.encrypt(row.body),
+  });
+  const detail = await getReportDetail(owner, reportId);
+  const shared = await getSharedExport(token);
+  for (const view of [detail, shared.report]) {
+    expect(view.findings).toMatchObject([
+      { title, body: expect.stringContaining("Ask your doctor") },
+    ]);
+    expect(view.doctorQuestions).toEqual([expect.stringContaining(resolvedLine)]);
+  }
+  expect(JSON.stringify(shared.report)).not.toContain(row.body);
+  const home = await signedIn(owner).request(`/dashboard?profileId=${profileId}`);
+  expect(await home.json()).toMatchObject({
+    newestFinding: { reportId, title },
+    attention: [{ kind: "alert", title }],
+  });
+  const snapshot = emptySnapshot();
+  await addVisit(snapshot, reportId);
+  snapshot.findings.push(row);
+  const fact = buildContext(snapshot).refs.get("F1");
+  expect(fact?.fact).toContain(title);
+  expect(fact?.fact).not.toContain(row.body);
+});
