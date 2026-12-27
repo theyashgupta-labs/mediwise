@@ -135,7 +135,7 @@ type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
 
 const duplicateMessage =
-  "This file was already in your reports. If you deleted that report, upload the file again.";
+  "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.";
 
 function isPdfTrimFailure(error: unknown) {
   return (
@@ -431,7 +431,7 @@ async function sortFiles(
     if (duplicates === report.files.length) {
       throw new AppError(409, duplicateMessage);
     }
-    throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
+    throw new AppError(422, "We found no lab values in this report. Upload a lab report.");
   }
   const size = lab.reduce(
     (total, page) => total + ("text" in page ? page.text.length : page.image.length),
@@ -578,7 +578,7 @@ export async function readReport(
   );
   step("extract", ` markers=${extracted.length}`);
   if (extracted.length === 0 && facts.vitals.length === 0 && !facts.hasStudies) {
-    throw new AppError(422, "We found no lab values in this file. Upload a lab report.");
+    throw new AppError(422, "We found no lab values in this report. Upload a lab report.");
   }
 
   const { completed } = facts;

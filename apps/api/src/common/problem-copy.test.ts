@@ -20,6 +20,23 @@ test("the trim failure explains that every file of the report was deleted", () =
   );
 });
 
+test("stored and new report errors use the same Hindi translations", () => {
+  const duplicate =
+    "This file was already in your reports. If you deleted that report, upload the file again.";
+  const duplicateUpload =
+    "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.";
+  const noValues = "We found no lab values in this file. Upload a lab report.";
+  const noReportValues = "We found no lab values in this report. Upload a lab report.";
+
+  const duplicateHindi =
+    "यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।";
+  const noValuesHindi = "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।";
+  expect(problemText(duplicate, "hi")).toBe(duplicateHindi);
+  expect(problemText(duplicateUpload, "hi")).toBe(duplicateHindi);
+  expect(problemText(noValues, "hi")).toBe(noValuesHindi);
+  expect(problemText(noReportValues, "hi")).toBe(noValuesHindi);
+});
+
 test("stored trim failures keep their original Hindi translation", () => {
   const message =
     "We could not remove the ID page, so we deleted your file. Upload the report again.";

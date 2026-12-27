@@ -69,7 +69,12 @@ const hindi = {
   "This file is already in your reports.": review("यह फ़ाइल पहले से आपकी रिपोर्ट में है।"),
   "This file was already in your reports. If you deleted that report, upload the file again.":
     review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
+  "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.":
+    review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
   "We found no lab values in this file. Upload a lab report.": review(
+    "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
+  ),
+  "We found no lab values in this report. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
   ),
   "These files are larger than 40 MB together. Upload a smaller PDF.": review(
