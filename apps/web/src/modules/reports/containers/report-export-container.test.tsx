@@ -22,3 +22,11 @@ test("the standalone export opens the share tooltip on hover", async () => {
   expect(await screen.findByRole("tooltip")).toBeTruthy();
   expect(trigger.getAttribute("data-state")).toBe("delayed-open");
 });
+
+test("an unavailable export has a page heading", async () => {
+  familyNetwork({ "GET /reports/r1": () => ({ status: "failed", profileId: selfProfile.id }) });
+  await renderApp("/reports/r1/export");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "This report is not ready" }),
+  ).toBeTruthy();
+});

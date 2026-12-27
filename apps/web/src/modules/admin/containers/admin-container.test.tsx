@@ -72,7 +72,9 @@ test("a user who is not the admin gets not found on /admin", async () => {
   });
   await renderApp("/admin");
 
-  expect(await screen.findByRole("heading", { name: "We could not find this page" })).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
+  ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByText("Operator")).toBeNull();
 });

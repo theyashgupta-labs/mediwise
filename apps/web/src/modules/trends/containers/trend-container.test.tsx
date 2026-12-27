@@ -73,6 +73,7 @@ test("a direct visit to a trend with no values shows the empty state and stays",
   await renderApp("/trends/tsh");
 
   expect(await screen.findByText(text.emptyTitle)).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: text.emptyTitle })).toBeTruthy();
   expect(window.location.pathname).toBe("/trends/tsh");
 });
 

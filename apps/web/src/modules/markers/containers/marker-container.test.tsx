@@ -74,6 +74,9 @@ test("opening a family member's marker page makes that member the active profile
 test("a marker page that returns 404 keeps the active profile", async () => {
   network(() => problem(404));
   await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "This marker is not in this report" }),
+  ).toBeTruthy();
 
   await waitFor(() => expect(switcherText()).toContain(selfProfile.name));
   expect(switcherText()).not.toContain(memberProfile.name);
