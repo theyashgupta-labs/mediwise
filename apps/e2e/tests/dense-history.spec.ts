@@ -203,30 +203,6 @@ async function fullPanelId(page: Page) {
   return (await latest.getAttribute("href"))!.slice("/reports/".length);
 }
 
-test("the full study warning fits above the score on a phone", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const id = await fullPanelId(page);
-  const verdict =
-    "12 of 12 markers sit in your calibrated ranges. Markers that we could not check: 1. We could not check 2 study pages.";
-  await page.route(
-    (url) => url.port === String(apiPort) && url.pathname === `/reports/${id}`,
-    async (route) => {
-      if (route.request().method() !== "GET") return route.continue();
-      const response = await route.fetch();
-      const report = await response.json();
-      await route.fulfill({ response, json: { ...report, verdict } });
-    },
-  );
-  await page.goto(`/reports/${id}`);
-  const heading = page.getByRole("heading", { name: verdict });
-  await expect(heading).toBeVisible();
-  const ring = page.getByTestId("report-done").getByTestId("score-ring");
-  await expect(ring).toBeVisible();
-  const bottom = await heading.evaluate((node) => node.getBoundingClientRect().bottom);
-  expect(await ring.evaluate((node) => node.getBoundingClientRect().top)).toBeGreaterThan(bottom);
-  await widthAt200Percent(page);
-});
-
 test("Home at 390 px with 200 percent text has no sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");

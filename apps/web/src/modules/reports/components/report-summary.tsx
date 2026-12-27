@@ -19,11 +19,8 @@ export function ReportSummary({ header, verdict }: ReportSummaryProps) {
   const [formulaOpen, setFormulaOpen] = useState(false);
   if (header.score === null && !verdict) return null;
   return (
-    <section
-      aria-labelledby="verdict"
-      className="flex max-w-3xl flex-col items-start gap-5 sm:flex-row sm:gap-8"
-    >
-      <div className="min-w-0 max-w-full space-y-2 sm:flex-1">
+    <section aria-labelledby="verdict" className="flex max-w-3xl items-start gap-5 sm:gap-8">
+      <div className="min-w-0 flex-1 space-y-2">
         <h2 id="verdict" className="max-w-measure text-xl text-pretty sm:text-2xl">
           {verdict ?? t.summary.score(header.score)}
         </h2>
