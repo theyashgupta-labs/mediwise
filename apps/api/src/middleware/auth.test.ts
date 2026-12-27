@@ -242,8 +242,51 @@ async function keyServer() {
     return request(token);
   }
 
-  return { fetchKeys, handler, visit, visitPayload, jwk };
+  return { fetchKeys, handler, visit, visitPayload, jwk, request };
 }
+
+test("a 429 pauses key requests for ten seconds from the failure", async () => {
+  const { fetchKeys, visit, request } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  fetchKeys.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  expect((await visit()).status).toBe(503);
+  expect((await visit()).status).toBe(503);
+  expect((await visit({ exp: "-1m" })).status).toBe(401);
+  expect((await request(await sign())).status).toBe(200);
+  vi.setSystemTime(Date.now() + 9_999);
+  const response = await visit();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ code: "sign_in_unavailable" });
+  expect(fetchKeys).toHaveBeenCalledOnce();
+
+  vi.setSystemTime(Date.now() + 1);
+  expect((await visit()).status).toBe(200);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+});
+
+test("a failed refresh pauses new fetches while fresh keys still verify signatures", async () => {
+  const { fetchKeys, visit } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  expect((await visit()).status).toBe(200);
+  vi.setSystemTime(Date.now() + 31_000);
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visit({ kid: "new" })).status).toBe(503);
+  expect((await visit({ kid: "new" })).status).toBe(503);
+  expect((await visit()).status).toBe(200);
+  expect((await visit({ forged: true })).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+});
+
+test("an expired key cache stays unusable throughout a refresh outage", async () => {
+  const { fetchKeys, visit } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  expect((await visit()).status).toBe(200);
+  vi.setSystemTime(Date.now() + 601_000);
+  fetchKeys.mockImplementationOnce(async () => interruptedBody());
+  expect((await visit()).status).toBe(503);
+  expect((await visit()).status).toBe(503);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+});
 
 function interruptedBody() {
   return new Response(

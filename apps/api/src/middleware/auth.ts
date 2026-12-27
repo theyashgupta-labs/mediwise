@@ -1,6 +1,13 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createRemoteJWKSet, decodeJwt, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
+import {
+  createRemoteJWKSet,
+  customFetch,
+  decodeJwt,
+  errors,
+  jwtVerify,
+  type JWTVerifyGetKey,
+} from "jose";
 import { problem } from "../common/problem.js";
 import { env } from "../config/env.js";
 import { isAccountDeleted } from "../db/deleted-accounts.js";
@@ -14,12 +21,24 @@ const issuer = new URL("/auth/v1", env.SUPABASE_URL).href;
 
 class KeyFetchError extends Error {}
 
+const keyFetchCooldownMs = 10_000;
+let retryKeysAt = 0;
+
 function keyFetchFailed(): never {
-  log.error("Sign-in key fetch failed");
+  const now = Date.now();
+  if (now >= retryKeysAt) {
+    retryKeysAt = now + keyFetchCooldownMs;
+    log.error("Sign-in key fetch failed");
+  }
   throw new KeyFetchError();
 }
 
-const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
+  async [customFetch](url, options) {
+    if (Date.now() < retryKeysAt) throw new KeyFetchError();
+    return fetch(url, options);
+  },
+});
 
 function hasInvalidClaims(token: string) {
   try {
@@ -37,10 +56,11 @@ function hasInvalidClaims(token: string) {
   }
 }
 
-/** HS256 uses the JWT secret. All lookup errors except key mismatches are outages so users stay signed in. */
+/** HS256 uses the JWT secret. All lookup errors except key mismatches are outages so users stay signed in. Only fetches pause so jose can still verify tokens with fresh keys. */
 const getKey: JWTVerifyGetKey = (header, token) => {
   if (header.alg === "HS256" && secret) return secret;
   return jwks(header, token).catch((error: unknown) => {
+    if (error instanceof KeyFetchError) throw error;
     if (error instanceof errors.JWKSNoMatchingKey) throw error;
     if (error instanceof errors.JWKSMultipleMatchingKeys) throw error;
     return keyFetchFailed();

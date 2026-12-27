@@ -2,14 +2,17 @@ import type { ParsedLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { finishOAuth, requireSession } from "./api";
 
-const auth = vi.hoisted(() => ({ session: null as object | null }));
+const auth = vi.hoisted(() => ({ session: null as object | null, error: null as Error | null }));
 
 vi.mock("@/lib/supabase", () => ({
-  supabase: { auth: { getSession: async () => ({ data: { session: auth.session } }) } },
+  supabase: {
+    auth: { getSession: async () => ({ data: { session: auth.session }, error: auth.error }) },
+  },
 }));
 
 beforeEach(() => {
   auth.session = null;
+  auth.error = null;
   vi.stubGlobal("window", { location: { origin: "http://localhost:5173" } });
 });
 
@@ -95,6 +98,18 @@ test("a visitor without a session goes to sign in with the page they asked for",
     search: { next: "/trends?range=1y" },
   });
   expect(await redirectOf(requireSession(at("/")))).toMatchObject({ to: "/login", search: {} });
+});
+
+test("an online visitor stays in the shell when session refresh can retry", async () => {
+  vi.stubGlobal("navigator", { onLine: true });
+  auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
+  await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
+});
+
+test("a rejected session still sends an online visitor to sign in", async () => {
+  vi.stubGlobal("navigator", { onLine: true });
+  auth.error = new Error("Invalid refresh token");
+  expect(await redirectOf(requireSession(at("/reports")))).toMatchObject({ to: "/login" });
 });
 
 test("offline, a visitor without a session stays in the shell and its offline state", async () => {

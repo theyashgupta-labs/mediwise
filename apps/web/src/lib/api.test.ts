@@ -1,10 +1,11 @@
+import { AuthRetryableFetchError } from "@supabase/auth-js";
 import { afterEach, expect, test, vi } from "vitest";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { api, request, send } from "./api";
 
 const auth = vi.hoisted(() => ({
   session: null as { access_token: string } | null,
-  signOut: vi.fn(async () => ({ error: null })),
+  signOut: vi.fn(async () => ({ error: null as Error | null })),
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -51,9 +52,41 @@ test("api client sends the access token of the current session", async () => {
 });
 
 test("a 401 answer signs the user out", async () => {
-  stubFetch(401);
-  await api.me.$get();
+  stubFetch(401, JSON.stringify({ title: "Unauthorized", detail: "Sign in to continue." }));
+  await expect(request(api.me.$get())).rejects.toMatchObject({
+    status: 401,
+    message: "Unauthorized. Sign in to continue.",
+  });
   expect(auth.signOut).toHaveBeenCalledOnce();
+  expect(signInUnavailable.get()).toBeUndefined();
+});
+
+test("a late 401 for a tokenless request preserves a session refreshed in flight", async () => {
+  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    auth.session = { access_token: "refreshed" };
+    return new Response(null, { status: 401 });
+  });
+
+  expect((await api.me.$get()).status).toBe(401);
+  expect(auth.signOut).not.toHaveBeenCalled();
+});
+
+test("a 401 for a request with a token still signs out the current session", async () => {
+  auth.session = { access_token: "token-1" };
+  const calls = stubFetch(401);
+  await api.me.$get();
+  expect(calls[0]?.get("Authorization")).toBe("Bearer token-1");
+  expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+});
+
+test("a retryable local sign-out failure replaces the 401 with the outage message", async () => {
+  auth.signOut.mockResolvedValueOnce({ error: new AuthRetryableFetchError("Unavailable", 503) });
+  stubFetch(401, JSON.stringify({ title: "Unauthorized", detail: "Sign in to continue." }));
+  const message = "We cannot check your session. Try again later.";
+  await expect(request(api.me.$get())).rejects.toThrow(new Error(message));
+  expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  expect(signInUnavailable.get()).toBe(message);
 });
 
 test("a 200 answer keeps the user signed in", async () => {
@@ -81,6 +114,29 @@ for (const read of [request, send]) {
     });
   });
 }
+
+test("only an outage request started after the last success can restore the message", async () => {
+  const detail = "Try later.";
+  const body = { code: "sign_in_unavailable", title: "Service Unavailable", detail };
+  const outage = () => Response.json(body, { status: 503 });
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetchMock = vi.fn<typeof fetch>().mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", fetchMock);
+  const late = api.me.$get();
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  fetchMock.mockResolvedValueOnce(Response.json({}));
+  await api.me.$get();
+  release(outage());
+  expect((await late).status).toBe(503);
+  expect(signInUnavailable.get()).toBeUndefined();
+
+  fetchMock.mockResolvedValueOnce(outage());
+  await api.me.$get();
+  expect(signInUnavailable.get()).toBe(detail);
+});
 
 test("a sign-in outage keeps the session and body until the next success", async () => {
   auth.session = { access_token: "token-1" };

@@ -1,8 +1,13 @@
 import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
-import { getLocale } from "@/common/hooks/use-locale";
+import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { problemError, requestFailed, signInUnavailableDetail } from "@/common/utils/problem-error";
+import {
+  isSignInOutage,
+  problemError,
+  requestFailed,
+  signInUnavailableDetail,
+} from "@/common/utils/problem-error";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
@@ -22,19 +27,35 @@ async function authHeaders(): Promise<Record<string, string>> {
     : language;
 }
 
+let successCount = 0;
+
 /**
  * Calls `fetch` and signs the user out when the API answers 401.
  *
  * @remarks
- * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`.
+ * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late 503 must not restore a message cleared by a success.
  */
 async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
+  const successesAtStart = successCount;
   const res = await fetch(input, init).catch(requestFailed);
-  if (res.status === 401) await supabase.auth.signOut({ scope: "local" });
-  if (res.ok) signInUnavailable.set(undefined);
-  if (res.status === 503) {
+  if (res.ok) {
+    successCount++;
+    signInUnavailable.set(undefined);
+  } else if (res.status === 401) {
+    const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+    if (!new Headers(headers).has("Authorization")) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) return res;
+    }
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (isSignInOutage(error)) {
+      const message = getT().common.signInUnavailable;
+      signInUnavailable.set(message);
+      throw new Error(message);
+    }
+  } else if (res.status === 503) {
     const detail = await signInUnavailableDetail(res.clone());
-    if (detail) signInUnavailable.set(detail);
+    if (detail && successesAtStart === successCount) signInUnavailable.set(detail);
   }
   return res;
 }
