@@ -348,6 +348,22 @@ beforeEach(() => {
   env.CLAUDE_HARD_STOP = false;
 });
 
+test("GET /reports rejects a cursor longer than the stored microsecond timestamp", async () => {
+  const path = `/reports?profileId=${aliceProfile}&cursor=2026-01-01T00:00:00`;
+  expect((await call("GET", `${path}.123456Z`)).status).toBe(200);
+  const res = await call("GET", `${path}.1234567Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
+test("GET /reports rejects a cursor with year 0000", async () => {
+  const res = await call("GET", `/reports?profileId=${aliceProfile}&cursor=0000-01-01T00:00:00Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
 test("the picker requires a profile UUID and returns only the caller's reports", async () => {
   const item = {
     id: "00000000-0000-4000-8000-000000000123",

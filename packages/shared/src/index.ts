@@ -271,7 +271,10 @@ export type RequiredConsentKind = (typeof requiredConsentKinds)[number];
  * The client names the kinds only. The API stamps the policy version, so no consent is stored with a version it did not set.
  */
 export const giveConsentsSchema = z.object({
-  kinds: z.array(z.enum(consentKinds)).min(1, "Choose at least one consent"),
+  kinds: z
+    .array(z.enum(consentKinds))
+    .min(1, "Choose at least one consent")
+    .max(consentKinds.length),
 });
 
 /** Removes zero-width characters and outer whitespace, so a question of only invisible characters reads as empty. */
