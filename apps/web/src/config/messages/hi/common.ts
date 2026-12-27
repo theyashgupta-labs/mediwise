@@ -6,6 +6,7 @@ export const common: Messages["common"] = {
   close: "बंद करें",
   localeSaveError: review("हम आपके खाते में आपकी चुनी हुई भाषा सेव नहीं कर सके।"),
   requestFailed: review("हम आपका अनुरोध पूरा नहीं कर सके। कुछ मिनट बाद फिर से कोशिश करें।"),
+  signInUnavailable: review("हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।"),
   httpError: (status: number) => review(`कुछ गड़बड़ हुई (HTTP ${status})`),
   retry: "फिर से कोशिश करें",
   newVersion: review("MediWise का नया संस्करण आ गया है।"),

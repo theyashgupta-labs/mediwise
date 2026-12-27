@@ -1,9 +1,17 @@
 /** @vitest-environment jsdom */
 import { setLocale } from "@/common/hooks/use-locale";
 import { expect, test } from "vitest";
-import { problemError, signInUnavailableDetail } from "./problem-error";
+import { isSignInOutage, problemError, signInUnavailableDetail } from "./problem-error";
 
 const response = (status: number, body: unknown) => ({ status, json: async () => body });
+
+test("only the retryable fetch error name identifies a sign-in outage", () => {
+  expect(isSignInOutage({ name: "AuthRetryableFetchError" })).toBe(true);
+  expect(isSignInOutage(new Error("AuthRetryableFetchError"))).toBe(false);
+  expect(isSignInOutage({ name: "AuthApiError", status: 503 })).toBe(false);
+  expect(isSignInOutage(null)).toBe(false);
+  expect(isSignInOutage(undefined)).toBe(false);
+});
 
 test("a problem body becomes its title and detail", async () => {
   const error = await problemError(response(409, { title: "Conflict", detail: "Try again." }));

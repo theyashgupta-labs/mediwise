@@ -8,6 +8,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { OfflineState } from "@/common/components/offline-state";
 import { queryClient } from "@/config/query-client";
 import { AskWidgetContainer } from "@/modules/assistant";
+import { forgetRefreshFailure } from "@/modules/auth";
 import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
 import { AppTopBar } from "./app-top-bar";
@@ -52,7 +53,10 @@ function useShellShortcuts(setShowShortcuts: (open: boolean) => void) {
 function useRecheckOnReconnect() {
   const router = useRouter();
   useEffect(() => {
-    const recheck = () => void router.invalidate();
+    const recheck = () => {
+      forgetRefreshFailure();
+      void router.invalidate();
+    };
     window.addEventListener("online", recheck);
     return () => window.removeEventListener("online", recheck);
   }, [router]);
@@ -76,6 +80,7 @@ function ShellContent() {
   const router = useRouter();
 
   function retry() {
+    forgetRefreshFailure();
     void queryClient.invalidateQueries();
     void router.invalidate();
   }
