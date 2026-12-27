@@ -19,6 +19,7 @@ import {
   normaliseUnit,
   patternText,
   rankMoveFirst,
+  restoreMissingRisks,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -188,17 +189,26 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
 async function singleReportFindings(id: string) {
   const current = await findVisit(id);
   if (!current) throw new AppError(404, "We could not find this report");
-  const { findings, doctorQuestions } = buildFindings(current.visit, [], current.patterns);
+  const { visit, patterns } = current;
+  const built = buildFindings(visit, [], patterns);
+  const previous = visit.markers
+    .filter((marker) => marker.status === "risk")
+    .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
+  const { findings, doctorQuestions } = restoreMissingRisks(visit, previous, built);
+  findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
+  const studyQuestions = findings.flatMap(({ kind, askDoctor }) =>
+    kind === "study_alert" && askDoctor ? [askDoctor] : [],
+  );
   return {
     findings: engineFindings(findings).map((finding) => ({
       kind: finding.kind,
       severity: finding.severity,
       title: finding.title,
-      body: finding.body,
+      body: finding.kind === "good_news" ? "" : finding.body,
       citedKeys: finding.citedKeys,
       citedStudyIds: finding.citedStudyIds,
     })),
-    doctorQuestions,
+    doctorQuestions: [...new Set([...studyQuestions, ...doctorQuestions])],
   };
 }
 

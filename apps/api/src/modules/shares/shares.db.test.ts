@@ -1,3 +1,4 @@
+import { derived, markers } from "@mediwise/engine";
 import { createHash, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -21,7 +22,7 @@ import { ensureSelfProfile, getOwnedProfile } from "../profiles/index.js";
 import { getReportDetail } from "../reports/index.js";
 import { listEarlierValues } from "../trends/index.js";
 import { sharedExportRoutes, sharesRoutes } from "./shares.routes.js";
-import { createShare, endShare, listShares } from "./shares.service.js";
+import { createShare, endShare, type getSharedExport, listShares } from "./shares.service.js";
 
 vi.mock("../../lib/supabase.js", () => ({
   supabase: {
@@ -262,14 +263,25 @@ test("an anonymous link hides earlier and later visits on the same profile", asy
   for (const finding of data.report.findings) {
     expect.soft(finding.sequence).toBeNull();
   }
-  for (const other of [older, newer]) {
-    for (const hidden of Object.values(other)) {
-      expect.soft(body).not.toContain(String(hidden));
-    }
+  const hindi = await appWithoutSession.request(`/share/${token}`, {
+    headers: { "Accept-Language": "hi" },
+  });
+  expect(hindi.status).toBe(200);
+  const hindiBody = await hindi.text();
+  expect(hindiBody).toContain(String(shared.value));
+  for (const hidden of [
+    ...Object.values(older),
+    ...Object.values(newer),
+    "17 Nov 2024",
+    "Nov 2024",
+    "21 Mar 2025",
+    title,
+    comparison,
+    question,
+  ]) {
+    expect.soft(body).not.toContain(String(hidden));
+    expect.soft(hindiBody).not.toContain(String(hidden));
   }
-  expect.soft(body).not.toContain(title);
-  expect.soft(body).not.toContain(comparison);
-  expect.soft(body).not.toContain(question);
   expect(body).toContain(String(shared.value));
   expect(body).toContain(shared.impression);
   expect
@@ -278,6 +290,141 @@ test("an anonymous link hides earlier and later visits on the same profile", asy
   expect(data.report.findings).toContainEqual(
     expect.objectContaining({ kind: "risk", citedKeys: [markerKey] }),
   );
+  expect(data.report.findings).toContainEqual(
+    expect.objectContaining({ kind: "study_alert", citedStudyIds: [shared.studyId] }),
+  );
+});
+
+function panel(values: Record<string, number>, status: "risk" | "optimal") {
+  return Object.entries(values).map(([markerKey, value]) => {
+    const { name, unit } = [...markers, ...derived].find((entry) => entry.key === markerKey)!;
+    return { markerKey, rawName: name, value, unit, status };
+  });
+}
+
+async function sharePanel(rows: ReturnType<typeof panel>, impressionText?: string) {
+  const owner = randomUUID();
+  const profileId = await insertProfile(owner, "Mira Sample");
+  const reportId = randomUUID();
+  const reportFileId = randomUUID();
+  const studyId = randomUUID();
+  await db.insert(reports).values({
+    id: reportId,
+    profileId,
+    sourceKind: "pdf",
+    status: "done",
+    collectedAt: "2025-03-04",
+  });
+  await db.insert(reportFiles).values({
+    id: reportFileId,
+    reportId,
+    storagePath: `${owner}/${reportId}/panel.pdf`,
+    mime: "application/pdf",
+    size: 1024,
+  });
+  await db.insert(reportMarkers).values(rows.map((row) => ({ ...row, reportId, reportFileId })));
+  if (impressionText) {
+    await db.insert(studies).values({
+      id: studyId,
+      reportId,
+      reportFileId,
+      pageIndex: 0,
+      kind: "ultrasound",
+      bodyRegion: "Abdomen",
+      impressionText,
+    });
+  }
+  const { token } = await createShare(owner, reportId, 7);
+  const response = await open(token);
+  expect(response.status).toBe(200);
+  const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
+  return { report, studyId };
+}
+
+const optimal = panel({ hemoglobin: 14, creatinine: 0.8, tsh: 1.6 }, "optimal");
+const risks = panel(
+  { systolic_bp: 164, diastolic_bp: 102, pulse: 121, bmi: 34.2, hba1c: 8.7, ldl_cholesterol: 201 },
+  "risk",
+);
+
+const cappedQuestionRows = risks.filter(({ markerKey }) =>
+  ["systolic_bp", "diastolic_bp", "pulse", "bmi", "hba1c"].includes(markerKey),
+);
+
+test.each([
+  {
+    name: "alongside good news",
+    riskRows: risks,
+    questionRows: cappedQuestionRows,
+    optimalRows: optimal,
+  },
+  {
+    name: "beyond twelve findings",
+    riskRows: [
+      ...risks,
+      ...panel(
+        {
+          hemoglobin: 8.1,
+          hs_crp: 12.3,
+          ferritin: 6,
+          creatinine: 2.4,
+          hdl_cholesterol: 25,
+          apolipoprotein_b: 165,
+          lipoprotein_a: 82,
+          insulin_fasting: 38,
+          tsh: 14.6,
+          vitamin_d: 9,
+          vitamin_b12: 115,
+        },
+        "risk",
+      ),
+    ],
+    questionRows: cappedQuestionRows,
+    optimalRows: [],
+  },
+])(
+  "a share keeps every risk and study question $name",
+  async ({ riskRows, questionRows, optimalRows }) => {
+    const alert = "A 3.2 cm mass in the right kidney.";
+    const { report, studyId } = await sharePanel(
+      [...riskRows, ...optimalRows],
+      `Grade 1 fatty liver. ${alert}`,
+    );
+    const { findings, doctorQuestions } = report;
+    expect
+      .soft(findings)
+      .toContainEqual(expect.objectContaining({ kind: "study_alert", citedStudyIds: [studyId] }));
+    expect
+      .soft(doctorQuestions)
+      .toContain(`My ultrasound report says: "${alert}" What does this line mean for me?`);
+    for (const { markerKey } of riskRows) {
+      expect
+        .soft(findings)
+        .toContainEqual(
+          expect.objectContaining({ kind: "risk", severity: "risk", citedKeys: [markerKey] }),
+        );
+    }
+    for (const { rawName, value, unit } of questionRows) {
+      expect
+        .soft(doctorQuestions)
+        .toContain(`My ${rawName} is ${value} ${unit}. Should we retest or investigate?`);
+    }
+    if (optimalRows.length) {
+      expect
+        .soft(findings)
+        .toContainEqual(
+          expect.objectContaining({ kind: "link", citedKeys: ["hba1c"], citedStudyIds: [studyId] }),
+        );
+      expect.soft(findings).toContainEqual(expect.objectContaining({ kind: "good_news" }));
+    }
+    const riskFindings = findings.filter((finding) => finding.severity === "risk");
+    expect(findings.slice(0, riskFindings.length)).toEqual(riskFindings);
+  },
+);
+
+test("good news on a healthy shared report has an empty body", async () => {
+  const { report } = await sharePanel(optimal);
+  expect(report.findings).toContainEqual(expect.objectContaining({ kind: "good_news", body: "" }));
 });
 
 test("each share stores only the hash of its distinct 32 byte token", async () => {
