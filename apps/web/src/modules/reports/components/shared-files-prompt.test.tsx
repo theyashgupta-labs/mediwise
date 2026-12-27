@@ -23,6 +23,9 @@ test("the prompt shows each file name and waits for Add", async () => {
   const longName = `${"a".repeat(240)}.pdf`;
   const { onAdd, onRemove } = await showPrompt([longName, "second.pdf"]);
   expect(screen.getByText(upload.sharedPrompt(2))).toBeTruthy();
+  expect(
+    screen.getByText(upload.sharedPrompt(2)).closest("section")?.hasAttribute("data-card"),
+  ).toBe(true);
   expect(screen.getByText(longName)).toBeTruthy();
   expect(screen.getByText("second.pdf")).toBeTruthy();
   expect(onAdd).not.toHaveBeenCalled();
