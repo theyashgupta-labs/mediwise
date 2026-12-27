@@ -17,6 +17,7 @@ vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
 vi.mock("../modules/reports/index.js", () => ({ failReport: vi.fn() }));
 vi.mock("../modules/retention/retention.repo.js", () => ({
   listExpiredReports: async () => [],
+  listUncheckedReports: async () => [],
   dropExpiredOriginals: vi.fn(),
   deleteFinishedJobs: vi.fn(),
   blankJobErrors: vi.fn(),

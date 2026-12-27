@@ -1,6 +1,6 @@
 import { AppError } from "../../common/errors.js";
-import { trimFailureMessage } from "../../common/problem-copy.js";
-import { dayMs } from "../../config/constants.js";
+import { trimFailureMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
+import { dayMs, untrimmedOriginalMs } from "../../config/constants.js";
 import { log } from "../../middleware/logger.js";
 import { failReport } from "../reports/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
@@ -28,6 +28,14 @@ export async function sweepIfDue() {
         }
       } catch {
         log.warn(`retention sweep report=${id} failed to remove untrimmed original`);
+      }
+    }
+    const before = new Date(now - untrimmedOriginalMs);
+    for (const { id, owner } of await repo.listUncheckedReports(before)) {
+      try {
+        await repo.dropUncheckedOriginals(owner, id, before, uncheckedFilesMessage);
+      } catch {
+        log.warn(`retention sweep report=${id} failed to remove unchecked originals`);
       }
     }
     const jobs = await repo.deleteFinishedJobs(daysAgo(30));
