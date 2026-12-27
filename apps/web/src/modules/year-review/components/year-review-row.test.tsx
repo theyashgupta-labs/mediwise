@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { memberProfile, renderInApp, resetApp } from "@/test/render-app";
 import type { YearReview } from "../types";
 import { YearReviewRow } from "./year-review-row";

@@ -5,6 +5,7 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { formatDelta } from "@/modules/markers";
@@ -19,7 +20,7 @@ type AttentionListProps = {
 };
 
 function AttentionRow({ item }: { item: AttentionItem }) {
-  const text = useT().dashboard.attention;
+  const text = dashboardMessages(useT()).attention;
   const date = formatShortPlainDate(item.date);
   const change =
     item.kind === "marker" && item.previous
@@ -66,8 +67,8 @@ function AttentionRow({ item }: { item: AttentionItem }) {
 }
 
 export function AttentionList({ items, first }: AttentionListProps) {
-  const t = useT();
-  const text = t.dashboard.attention;
+  const t = dashboardMessages(useT());
+  const text = t.attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
   const filterable = items.length > first;
   const filter = filterable ? picked : "all";

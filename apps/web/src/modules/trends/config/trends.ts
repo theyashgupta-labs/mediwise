@@ -1,17 +1,17 @@
 import { getT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
+import { markersMessages } from "@/config/messages/markers";
 import { formatValue } from "@/modules/markers";
 import { formatReportDate } from "@/modules/reports";
 import type {
   Change,
   Comparison,
-  ComparisonQuery,
   CompareRow,
   Direction,
   ReportHeader,
   TrendItem,
   TrendSearch,
   TrendSort,
-  TrendStatus,
 } from "../types";
 
 export const directionStyles: Record<Direction, { text: string; badge: string }> = {
@@ -41,7 +41,9 @@ export function displayUnit(unit: string | null) {
  */
 export function formatChange(change: Change, precision: number, unit: string | null) {
   const digits = Math.max(precision, 2);
-  if (!change || Number(change.absolute.toFixed(digits)) === 0) return getT().markers.noChange;
+  if (!change || Number(change.absolute.toFixed(digits)) === 0) {
+    return markersMessages(getT()).noChange;
+  }
   const sign = change.absolute > 0 ? "+" : "−";
   const shown = displayUnit(unit);
   const absolute = `${sign}${formatValue(Math.abs(change.absolute), digits)}${shown ? ` ${shown}` : ""}`;
@@ -99,7 +101,7 @@ export function activeFilterCount(search: TrendSearch, withCategory: boolean) {
 }
 
 export function summaryLine(summary: Comparison["summary"]) {
-  const t = getT().trends.summary;
+  const t = trendsMessages(getT()).summary;
   const parts = [
     t.improved(summary.improved),
     t.worsened(summary.worsened),
@@ -110,40 +112,12 @@ export function summaryLine(summary: Comparison["summary"]) {
   return parts.join(", ");
 }
 
-export const trendDirections: Direction[] = ["worsening", "improving", "stable"];
-
-export const trendStatuses: TrendStatus[] = ["risk", "watch", "optimal"];
-
-/**
- * Reads the Trends filters from the URL, so a shared link opens the same view.
- *
- * @remarks
- * An unknown value drops out, so an old or edited link never filters on a value no chip can clear.
- */
-export function validateTrendsSearch(search: Record<string, unknown>): TrendSearch {
-  const pick = <T extends string>(value: unknown, allowed: T[]) =>
-    allowed.find((item) => item === value);
-  return {
-    category: typeof search.category === "string" && search.category ? search.category : undefined,
-    direction: pick(search.direction, trendDirections),
-    status: pick(search.status, trendStatuses),
-    sort: search.sort === "name" ? "name" : undefined,
-  };
-}
-
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
   return (
     (!category || item.category === category) &&
     (!direction || item.direction === direction) &&
     (!status || item.latestStatus === status)
   );
-}
-
-export function validateCompareSearch(
-  search: Record<string, unknown>,
-): Pick<ComparisonQuery, "a" | "b"> {
-  const id = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  return { a: id(search.a), b: id(search.b) };
 }
 
 /**

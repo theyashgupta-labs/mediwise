@@ -2,7 +2,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, problem, renderApp, resetApp } from "@/test/render-app";
 

@@ -1,6 +1,7 @@
 import { Field } from "@/common/components/controls/field";
 import { Select, SelectItem } from "@/common/components/controls/select";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { reportLabels } from "../config/trends";
 import type { ReportHeader } from "../types";
 
@@ -12,19 +13,19 @@ type ComparePickerProps = {
 };
 
 export function ComparePicker({ reports, a, b, onChange }: ComparePickerProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   const labels = reportLabels(reports);
   const pickers = [
     {
       id: "report-a",
-      label: t.trends.compare.reportA,
+      label: t.compare.reportA,
       value: a,
       other: b,
       set: (id: string) => onChange({ a: id, b }),
     },
     {
       id: "report-b",
-      label: t.trends.compare.reportB,
+      label: t.compare.reportB,
       value: b,
       other: a,
       set: (id: string) => onChange({ a, b: id }),
@@ -38,7 +39,7 @@ export function ComparePicker({ reports, a, b, onChange }: ComparePickerProps) {
             id={picker.id}
             value={picker.value ?? ""}
             onValueChange={picker.set}
-            placeholder={t.trends.compare.select}
+            placeholder={t.compare.select}
             className="w-full"
             data-testid={picker.id}
           >

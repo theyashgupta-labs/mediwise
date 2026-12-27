@@ -2,6 +2,7 @@ import { maxFileBytes, maxFiles, maxTotalBytes, reportMimes } from "@mediwise/sh
 import { FileUp } from "lucide-react";
 import { useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { cn } from "@/lib/utils";
 
 type DropZoneProps = {
@@ -24,7 +25,7 @@ export function MonoNumbers({ text }: { text: string }) {
 }
 
 export function DropZone({ disabled, onFiles }: DropZoneProps) {
-  const t = useT();
+  const t = reportsMessages(useT());
   const [dragging, setDragging] = useState(false);
   return (
     <label
@@ -48,11 +49,9 @@ export function DropZone({ disabled, onFiles }: DropZoneProps) {
         <FileUp className="size-6" aria-hidden />
       </span>
       <span className="space-y-1">
-        <span className="block text-lg font-medium">{t.reports.upload.drop}</span>
+        <span className="block text-lg font-medium">{t.upload.drop}</span>
         <span className="block text-sm text-balance text-muted-foreground">
-          <MonoNumbers
-            text={t.reports.upload.limits(maxFiles, maxFileBytes / mb, maxTotalBytes / mb)}
-          />
+          <MonoNumbers text={t.upload.limits(maxFiles, maxFileBytes / mb, maxTotalBytes / mb)} />
         </span>
       </span>
       <input

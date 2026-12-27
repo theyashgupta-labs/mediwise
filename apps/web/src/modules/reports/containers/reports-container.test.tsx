@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 afterEach(resetApp);

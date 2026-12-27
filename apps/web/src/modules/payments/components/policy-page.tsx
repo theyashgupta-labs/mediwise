@@ -14,6 +14,7 @@ import { Logo } from "@/common/components/brand/logo";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { PageHeader } from "@/common/components/page-header";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { env } from "@/config/env";
 import { cn } from "@/lib/utils";
 import {
@@ -207,7 +208,7 @@ function useDisclosure(sections: PolicySection[], hash: string) {
 }
 
 export function PolicyPage({ page }: PolicyPageProps) {
-  const t = useT();
+  const t = paymentsMessages(useT());
   const policy = policies[page];
   const updated = new Intl.DateTimeFormat(getIntlTag(), {
     day: "numeric",
@@ -225,7 +226,7 @@ export function PolicyPage({ page }: PolicyPageProps) {
       <main onClick={revealOnClick}>
         <PageHeader
           title={policy.title}
-          description={`${t.payments.policy.version(policyVersion)} ${t.payments.policy.lastChange(updated)}`}
+          description={`${t.policy.version(policyVersion)} ${t.policy.lastChange(updated)}`}
         />
         {page === "privacy" && (
           <p className="-mt-4 mb-10 flex flex-col items-start gap-3">
@@ -233,10 +234,10 @@ export function PolicyPage({ page }: PolicyPageProps) {
               href={`#${washingtonSectionId}`}
               className="font-medium underline underline-offset-4"
             >
-              {t.payments.policy.washingtonLink}
+              {t.policy.washingtonLink}
             </a>
             <Link to="/delete-account" className="font-medium underline underline-offset-4">
-              {t.payments.deletion.title}
+              {t.deletion.title}
             </Link>
           </p>
         )}
@@ -288,6 +289,7 @@ export function PolicyPage({ page }: PolicyPageProps) {
 
 export function PolicyFrame({ children }: { children: ReactNode }) {
   const t = useT();
+  const paymentsText = paymentsMessages(t);
   return (
     <div
       data-testid="policy-frame"
@@ -309,14 +311,14 @@ export function PolicyFrame({ children }: { children: ReactNode }) {
             {policyLinks.map((link) => (
               <li key={link.page} className="inline">
                 <Link to={link.to} className={footerLink}>
-                  {t.payments.policyLinks[link.page]}
+                  {paymentsText.policyLinks[link.page]}
                 </Link>
               </li>
             ))}
           </ul>
         </nav>
         <p className="text-xs text-muted-foreground">
-          {t.payments.policy.copyright(new Date().getFullYear(), contact.businessName)}
+          {paymentsText.policy.copyright(new Date().getFullYear(), contact.businessName)}
         </p>
       </footer>
     </div>

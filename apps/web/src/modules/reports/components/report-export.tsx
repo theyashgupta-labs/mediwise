@@ -5,6 +5,7 @@ import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
 import { ErrorState } from "@/common/components/error-state";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
@@ -102,7 +103,7 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
           <tr className="text-muted-foreground">
             {shown.map(({ key, width }) => (
               <th key={key} scope="col" className={cn(cell, "font-medium", width)}>
-                {t.reports.export.columns[key]}
+                {reportsMessages(t).export.columns[key]}
               </th>
             ))}
           </tr>
@@ -226,7 +227,7 @@ function ExportBody({
   printDisabled,
 }: ExportBodyProps) {
   const t = useT();
-  const text = t.reports.export;
+  const text = reportsMessages(t).export;
   const id = useId();
   const [allMarkers, setAllMarkers] = useState(false);
   const [allFindings, setAllFindings] = useState(false);
@@ -544,7 +545,7 @@ export function ReportExport({
   actions,
   notice,
 }: ReportExportProps) {
-  const text = useT().reports.export;
+  const text = reportsMessages(useT()).export;
   const [failure, setFailure] = useState<PrintFailure>();
   usePdfTitle(pdfFileName(firstName, report.header.title));
 

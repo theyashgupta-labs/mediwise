@@ -2,7 +2,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { localeNames, messages } from "@/config/messages";
+import { localeNames } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   me,

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { MarkerValue, markerLink, studiesLink } from "@/modules/reports";
 import type { TrendDetail } from "../types";
@@ -17,6 +18,7 @@ const cell = "px-3 py-3 sm:p-4";
 
 export function TrendPoints({ markerKey, category, points, unit, precision }: TrendPointsProps) {
   const t = useT();
+  const trendsText = trendsMessages(t);
   const rows = points
     .toReversed()
     .flatMap((point) => [point, ...point.sameDay.map((other) => ({ ...other, date: point.date }))]);
@@ -26,7 +28,7 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
         <thead className="border-b text-sm text-muted-foreground">
           <tr>
             <th scope="col" className={cn(cell, "font-medium")}>
-              {t.trends.columns.date}
+              {trendsText.columns.date}
             </th>
             <th scope="col" className={cn(cell, "hidden font-medium sm:table-cell")}>
               {t.common.chart.lab}
@@ -35,7 +37,7 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
               {t.common.chart.value}
             </th>
             <th scope="col" className={cn(cell, "font-medium")}>
-              {t.trends.columns.status}
+              {trendsText.columns.status}
             </th>
           </tr>
         </thead>

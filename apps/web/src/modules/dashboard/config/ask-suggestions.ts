@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import type { Dashboard, RetestDate } from "../types";
 
 /**
@@ -11,7 +12,7 @@ export function askSuggestions(
   { moveFirst, newestFinding }: Pick<Dashboard, "moveFirst" | "newestFinding">,
   retests: RetestDate[],
 ) {
-  const t = getT().dashboard.ask;
+  const t = dashboardMessages(getT()).ask;
   return [
     moveFirst[0] && t.changed(moveFirst[0].name),
     newestFinding && t.finding(newestFinding.title),

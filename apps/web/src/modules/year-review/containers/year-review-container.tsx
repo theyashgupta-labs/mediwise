@@ -6,6 +6,7 @@ import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useInFlight } from "@/common/hooks/use-in-flight";
 import { useT } from "@/common/hooks/use-locale";
+import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
 import { YearReviewView } from "../components/year-review-view";
@@ -20,24 +21,24 @@ export function YearReviewContainer() {
   const profile = profiles.find((p) => p.id === search.profileId) ?? active;
   const review = useYearReview(profile?.id);
   const data = review.data;
-  const t = useT();
+  const t = yearReviewMessages(useT());
   const writeIntro = useWriteYearReviewIntro();
   const write = useInFlight(() => writeIntro.mutateAsync(profile?.id ?? ""));
 
   return (
     <>
       <PageHeader
-        title={t.yearReview.title}
+        title={t.title}
         description={
           data && profile
-            ? `${profile.name} · ${t.yearReview.period(formatReviewDate(data.from), formatReviewDate(data.to))}`
+            ? `${profile.name} · ${t.period(formatReviewDate(data.from), formatReviewDate(data.to))}`
             : profile?.name
         }
         actions={
           data && (
             <Button variant="outline" className="print:hidden" onClick={() => window.print()}>
               <Printer aria-hidden />
-              {t.yearReview.page.print}
+              {t.page.print}
             </Button>
           )
         }
@@ -47,19 +48,17 @@ export function YearReviewContainer() {
       ) : (
         review.isPending && <LoadingState variant="list" />
       )}
-      {review.isError && (
-        <ErrorState message={t.yearReview.page.loadError} onRetry={() => review.refetch()} />
-      )}
+      {review.isError && <ErrorState message={t.page.loadError} onRetry={() => review.refetch()} />}
       {data === null && (
         <EmptyState
           icon={CalendarRange}
-          title={t.yearReview.page.emptyTitle}
-          body={t.yearReview.page.emptyBody}
+          title={t.page.emptyTitle}
+          body={t.page.emptyBody}
           action={
             <Button asChild>
               <Link to="/reports/upload">
                 <Upload aria-hidden />
-                {t.yearReview.page.upload}
+                {t.page.upload}
               </Link>
             </Button>
           }

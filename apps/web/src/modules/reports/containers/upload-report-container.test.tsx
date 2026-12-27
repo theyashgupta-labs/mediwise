@@ -2,7 +2,7 @@
 import { policyVersion } from "@mediwise/shared";
 import { screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
 const upload = messages.en.reports.upload;
