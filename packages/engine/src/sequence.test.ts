@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import clear from "../fixtures/repeat-study-clear.json";
 import empty from "../fixtures/repeat-study-empty.json";
 import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
@@ -253,6 +254,21 @@ test("no pair of fixture studies settles an alert that the original report rule 
 });
 
 describe("linked scans", () => {
+  test.each(clear)(
+    "the alert is $expected after $answer ($detail)",
+    ({ region = "Pelvis", alert: impression = "Right mass.", answer, detail, expected }) => {
+      const scan =
+        region === "ECG"
+          ? { kind: "ecg", bodyRegion: null }
+          : { kind: "ultrasound", bodyRegion: region };
+      const studies = [{ ...earlierStudy!, ...scan, impression }];
+      const match = { ...laterStudy!, ...scan, impression: answer, result: detail ?? null };
+      const visit = laterWith({ studies: [match] });
+      const result = settleFinding(alert, { ...earlier, studies }, [visit]);
+      expect(result?.state ?? "open").toBe(expected);
+    },
+  );
+
   test.each(quotes)("$name", ({ region, alert: impression, scan, answer, expected }) => {
     const studies = [{ ...earlierStudy!, bodyRegion: region, impression }];
     const match = { ...laterStudy!, bodyRegion: scan, impression: answer };
@@ -270,6 +286,14 @@ describe("linked scans", () => {
     const studies = [{ ...repeat, performedAt: "2025-03-05" }];
     const last = laterWith({ reportId: "last", date: "2025-04-02", studies });
     expect(settleFinding(alert, earlier, [first, last])).toBeUndefined();
+  });
+
+  test("a report that says only See findings cannot override a repeat in report order", () => {
+    const first = laterWith({ studies: [normal] });
+    const studies = [{ ...repeat, performedAt: "2025-03-05" }];
+    const second = laterWith({ reportId: "second", date: "2025-04-02", studies });
+    const last = laterWith({ reportId: "last", date: "2025-04-03" }, "See findings.");
+    expect(settleFinding(alert, earlier, [first, second, last])).toBeUndefined();
   });
 
   test("a pelvic nodule on the first scan prevents a second normal scan from settling", () => {
