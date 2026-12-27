@@ -1847,5 +1847,115 @@
     "prior": true,
     "findings": "A renal nodule.",
     "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovary is not seen\ndue to a large pelvic mass.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary is not seen\ndue to a large pelvic mass.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass.",
+    "answer": "Right kidney not visualised\nsecondary to a large renal mass",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass.",
+    "answer": "Normal study.",
+    "findings": "Right kidney not visualised\nsecondary to a large renal mass",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The left ovarian mass has resolved\npartially.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "The left ovarian mass has resolved\npartially.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Left ovarian lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Hepatic nodule. Left ovarian lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Hepatic nodule. Left ovary is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Right ovarian lesion.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG",
+    "prior": true,
+    "findings": "Hepatic nodule.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": null,
+    "prior": true,
+    "findings": "Hepatic nodule.",
+    "expected": "open"
   }
 ]

@@ -144,16 +144,26 @@ export function alertLine(texts: (string | null | undefined)[]) {
   );
 }
 
-/** Splits printed texts into trimmed lines and sentences. */
+const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;
+
+/** A continuation may qualify a resolution, but joining alone can hide a separate positive finding. */
 export function sentencesOf(texts: (string | null | undefined)[]) {
-  return texts
-    .flatMap((text) =>
-      (text ?? "")
-        .replace(/\r?\n[ \t]*(?=(?:due to|because|secondary to|owing to)\b)/gi, " ")
-        .split(/\n|(?<=\.)\s+/),
-    )
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
+  return texts.flatMap((text) => {
+    const lines = (text ?? "").split("\n").map((line) => line.trim());
+    return lines.flatMap((line, index) => {
+      if (!line) return [];
+      const sentences = line.split(/(?<=\.)\s+/);
+      const next = lines[index + 1];
+      if (
+        next &&
+        (/^[a-z]/.test(next) || continuation.test(next)) &&
+        resolved.test(line.replace(/\s+/g, " "))
+      ) {
+        sentences.push(line + " " + next);
+      }
+      return sentences;
+    });
+  });
 }
 
 /** Lists the keys of every alert rule that the texts state as positive, so two studies can be compared rule by rule. */

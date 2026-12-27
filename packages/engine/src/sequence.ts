@@ -334,19 +334,25 @@ function settleAlert(
     );
   }
 
-  function conflicts(match: VisitStudy) {
-    if (!match.findings) return false;
-    const found = alertKeys([match.findings]);
-    if (!found.size) return false;
-    if (rules.some((key) => found.has(key)) || sameScan(match) || type === "ecg") return true;
-    const scan = scanSites(match);
+  function overlapsAlert(sites: Sites) {
     return required.some(({ site, areas, sides }) =>
-      scan.some(
+      sites.some(
         (other) =>
           (site === other.site || areas.includes(other.site) || other.areas.includes(site)) &&
           sides.some((side) => other.sides.includes(side)),
       ),
     );
+  }
+
+  function conflicts(match: VisitStudy) {
+    if (!match.findings) return false;
+    const scan = scanSites(match);
+    const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
+    return sentencesOf([match.findings]).some((sentence) => {
+      const found = alertKeys([sentence]);
+      if (!found.size) return false;
+      return relevant || rules.some((key) => found.has(key)) || overlapsAlert(sitesOf(sentence));
+    });
   }
 
   /**

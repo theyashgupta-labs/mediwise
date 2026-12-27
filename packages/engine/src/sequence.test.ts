@@ -267,6 +267,22 @@ describe("linked scans", () => {
     },
   );
 
+  test.each(["Separately from the uterus.", "Partially.", "As before.", "On review.", "only."])(
+    "a resolution followed by %s retains both original lines",
+    (next) => {
+      const line = "Left ovarian mass is no longer seen";
+      expect(sentencesOf([`${line}\n${next}`])).toEqual([line, `${line} ${next}`, next]);
+    },
+  );
+
+  test("an unrelated line or a new finding remains separate", () => {
+    const text = "Left ovary is not seen\ndue to a large pelvic mass.";
+    expect(sentencesOf([text])).toEqual(text.split("\n"));
+    expect(alertLine([text])).toBe("due to a large pelvic mass.");
+    const separate = "The mass has resolved\nNew nodule.";
+    expect(sentencesOf([separate])).toEqual(separate.split("\n"));
+  });
+
   test.each(clear)(
     "the alert is $expected after $answer ($detail, $findings)",
     ({
@@ -288,7 +304,7 @@ describe("linked scans", () => {
       const match = {
         ...laterStudy!,
         ...scan,
-        bodyRegion: name ?? scan.bodyRegion,
+        bodyRegion: name === undefined ? scan.bodyRegion : name,
         impression: answer,
         result: detail ?? null,
         findings: findings ?? null,
