@@ -9,8 +9,12 @@ const minPageChars = 100;
 const minRepeatPages = 3;
 const minRepeatChars = 30;
 
-export function runPdfTool(tool: string, args: string[], options?: { maxBuffer: number }) {
-  return execute(tool, args, { ...options, timeout: 60_000, killSignal: "SIGKILL" });
+export function runPdfTool(
+  tool: string,
+  args: string[],
+  options?: { maxBuffer: number; timeout?: number },
+) {
+  return execute(tool, args, { timeout: 60_000, ...options, killSignal: "SIGKILL" });
 }
 
 async function withPdf<T>(data: Buffer, read: (path: string, dir: string) => Promise<T>) {
@@ -24,13 +28,23 @@ async function withPdf<T>(data: Buffer, read: (path: string, dir: string) => Pro
   }
 }
 
+export function parsePdfPageCount(stdout: string) {
+  let pages = -1;
+  for (const match of stdout.matchAll(/^Pages:[ \t]+(\d+)[ \t]*$/gm)) {
+    pages = Math.max(pages, Number(match[1]));
+  }
+  if (pages < 0) throw new Error("pdfinfo did not return a page count");
+  return pages;
+}
+
 export async function pdfPageCount(data: Buffer) {
   return withPdf(data, async (path) => {
     try {
-      const { stdout } = await runPdfTool("pdfinfo", [path]);
-      const match = /^Pages:[ \t]+(\d+)[ \t]*$/m.exec(stdout);
-      if (!match) throw new Error("pdfinfo did not return a page count");
-      return Number(match[1]);
+      const { stdout } = await runPdfTool("pdfinfo", [path], {
+        timeout: 10_000,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return parsePdfPageCount(stdout);
     } catch (error) {
       if (
         error instanceof Error &&

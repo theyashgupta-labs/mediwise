@@ -43,7 +43,7 @@ import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { jobQueued } from "../../lib/job-wake.js";
 import { pdfPageCount } from "../../lib/poppler.js";
 import { createSignedUploadUrl, download, list, readFileHeader } from "../../lib/storage.js";
-import { log } from "../../middleware/logger.js";
+import { errorMessage, log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { findVisits, listFindings } from "../findings/index.js";
@@ -138,7 +138,7 @@ async function assertReportFileTypes(files: Awaited<ReturnType<typeof repo.listR
 
 let pdfQueue = Promise.resolve();
 
-async function countStoredPdf(path: string) {
+async function countStoredPdf(reportId: string, path: string) {
   const count = pdfQueue.then(async () => {
     const bytes = await download(path);
     try {
@@ -153,16 +153,31 @@ async function countStoredPdf(path: string) {
   );
   try {
     return await count;
-  } catch {
+  } catch (error) {
+    const name = error instanceof Error && /^\w{1,64}$/.test(error.name) ? error.name : "unknown";
+    let code = "unknown";
+    if (error instanceof Error) {
+      const value = "code" in error ? error.code : undefined;
+      if (typeof value === "number") code = String(value);
+      else if (typeof value === "string" && /^[A-Z0-9_-]{1,64}$/.test(value)) code = value;
+      else if ("killed" in error && error.killed) code = "KILLED";
+      else if (errorMessage(error) === "pdfinfo did not return a page count") {
+        code = "NO_PAGE_COUNT";
+      }
+    }
+    log.error(`report=${reportId} step=pdf_page_count error=${name} code=${code}`);
     throw new AppError(503, "MediWise cannot read reports at the moment. Try again later.");
   }
 }
 
-async function assertReportPageLimit(files: Awaited<ReturnType<typeof repo.listReportFiles>>) {
+async function assertReportPageLimit(
+  reportId: string,
+  files: Awaited<ReturnType<typeof repo.listReportFiles>>,
+) {
   let pages = 0;
   for (const file of files) {
     if (file.skipReason) continue;
-    pages += file.mime === "application/pdf" ? await countStoredPdf(file.storagePath) : 1;
+    pages += file.mime === "application/pdf" ? await countStoredPdf(reportId, file.storagePath) : 1;
     if (pages > maxReportPages) {
       throw new AppError(422, "This report has more than 100 pages. Upload 100 pages or fewer.");
     }
@@ -184,7 +199,7 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   );
   if (complete) {
     await assertReportFileTypes(files);
-    await assertReportPageLimit(files);
+    await assertReportPageLimit(id, files);
     await repo.queueDraftReport(userId, id);
     jobQueued.emit("queued");
   }
@@ -743,7 +758,7 @@ export async function retryReport(
   if (source === "operator") {
     await repo.requeueFailedReport(userId, id, () => {}, true);
   } else {
-    await assertReportPageLimit(files);
+    await assertReportPageLimit(id, files);
     await repo.requeueFailedReport(userId, id, assertCanRetryReport);
   }
   jobQueued.emit("queued");

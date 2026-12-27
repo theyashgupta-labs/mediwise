@@ -202,6 +202,8 @@ Read the text after `error=`. Compare failure times with Anthropic Console → U
 The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
+A failed PDF download or page count returns HTTP 503.
+At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The global monthly cap, the user’s 30-day limit or the hourly failure limit can block new Hindi translations.
 

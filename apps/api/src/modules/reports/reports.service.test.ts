@@ -6,6 +6,7 @@ import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
 import * as storage from "../../lib/storage.js";
+import { log } from "../../middleware/logger.js";
 import { assertCanRetryReport } from "../credits/index.js";
 import { atClaudeFailureLimit, pendingSave, recordClaudeFailure } from "../spend/index.js";
 import * as repo from "./reports.repo.js";
@@ -911,12 +912,22 @@ const readUnavailable = "MediWise cannot read reports at the moment. Try again l
 
 test.each(["download", "count"])("a failed PDF %s allows the next confirmation", async (step) => {
   const bytes = Buffer.alloc(1, 1);
-  if (step === "download") edge.download.mockRejectedValueOnce(new Error("Storage offline"));
+  const logged = vi.spyOn(log, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    logged.mockRestore();
+  });
+  const failure = Object.assign(new Error("pdfinfo /tmp/private.pdf: private text"), {
+    code: "ENOENT",
+  });
+  if (step === "download") edge.download.mockRejectedValueOnce(failure);
   else {
     edge.download.mockResolvedValueOnce(bytes);
-    edge.pdfPageCount.mockRejectedValueOnce(new Error("Timeout"));
+    edge.pdfPageCount.mockRejectedValueOnce(failure);
   }
   await expectReportLimit(markReportUploaded("owner", "id"), 503, readUnavailable);
+  expect(logged).toHaveBeenCalledExactlyOnceWith(
+    "report=id step=pdf_page_count error=Error code=ENOENT",
+  );
   expect(repo.queueDraftReport).not.toHaveBeenCalled();
   if (step === "count") expect(bytes.byteLength).toBe(0);
 
