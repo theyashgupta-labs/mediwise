@@ -152,8 +152,14 @@ Do not raise the cap, change `RUN_WORKER` or edit jobs.
 
 ### How to see it
 
-Users report failures across accounts. Several reads show “Upstream or network error” or “Unexpected error”.
-Neither message identifies the provider.
+Users report failures across accounts. Failed reads shows one of these labels for several reads:
+
+- “Claude refused the API key or its access”
+- “Claude billing or usage limit problem”
+- “Upstream or network error”
+- “Unexpected error”
+
+The first two labels name Claude. The last two labels do not identify the provider.
 
 ### First 3 checks
 
