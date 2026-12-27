@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
+import { countsInScore } from "../packages/engine/src/catalog/index.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const guide = read("../CLAUDE.md");
+
+test.each([
+  ["vitals", false],
+  ["studies", false],
+  ["metabolic", true],
+])("the guide matches score eligibility for %s", (category, expected) => {
+  assert.equal(countsInScore({ category }), expected);
+  assert.ok(guide.split("\n")[2].includes("each lab marker with a known status scored."));
+});
 
 function checkExtraction(text) {
   const source = read("../apps/api/src/eval/eval-extraction.ts");

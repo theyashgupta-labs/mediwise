@@ -1,6 +1,6 @@
 # MediWise
 
-Upload a lab report, get each recognised marker explained and tracked, and scored when the engine can give it a status. Turborepo + pnpm monorepo, Node 24, pnpm 11.
+Upload a lab report, get each recognised marker explained and tracked, and each lab marker with a known status scored. Turborepo + pnpm monorepo, Node 24, pnpm 11.
 
 ## Repo map
 
