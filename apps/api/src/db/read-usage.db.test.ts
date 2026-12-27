@@ -221,6 +221,25 @@ test.each([false, true])(
   },
 );
 
+test("the field migration blocks job writes until its transaction ends", async () => {
+  const migration = new URL("./migrations/0037_read_usage_fields.sql", import.meta.url);
+  const statements = readFileSync(migration, "utf8").split("--> statement-breakpoint");
+  const transaction = db.transaction(async (tx) => {
+    for (const statement of statements) await tx.execute(sql.raw(statement));
+    const write = db.transaction(async (writer) => {
+      await writer.execute(sql`SET LOCAL lock_timeout = '250ms'`);
+      await writer.insert(jobs).values({ id: randomUUID(), kind: "other", payload: {} });
+      writer.rollback();
+    });
+    await expect(write).rejects.toSatisfy((error: unknown) => {
+      const cause = error instanceof Error ? (error.cause ?? error) : error;
+      return cause instanceof Error && "code" in cause && cause.code === "55P03";
+    });
+    tx.rollback();
+  });
+  await expect(transaction).rejects.toBeInstanceOf(TransactionRollbackError);
+});
+
 test("the backfill restores counts and preserves translations and unrelated rows", async () => {
   const migration = new URL("./migrations/0037_read_usage_fields.sql", import.meta.url);
   const backfill = readFileSync(migration, "utf8")

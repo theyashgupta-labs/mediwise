@@ -1,3 +1,7 @@
+SET LOCAL lock_timeout = '10s';
+--> statement-breakpoint
+LOCK TABLE public.jobs IN SHARE ROW EXCLUSIVE MODE;
+--> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.read_usage_numbers(usage jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
   SELECT coalesce(jsonb_object_agg(step.key, jsonb_strip_nulls(jsonb_build_object(
