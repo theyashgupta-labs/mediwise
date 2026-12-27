@@ -16,8 +16,8 @@ export function usePacks() {
 export function useBuyPack() {
   return useMutation({
     mutationFn: async (packId: string) => {
-      const order = await createOrder(packId);
       const cashfree = await loadCashfree();
+      const order = await createOrder(packId);
       const result = await cashfree.checkout({
         paymentSessionId: order.sessionId,
         redirectTarget: "_modal",
