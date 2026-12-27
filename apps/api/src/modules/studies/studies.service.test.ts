@@ -115,7 +115,53 @@ test("lastPage covers matching pages through the end of the study only", async (
   expect(result.uncheckedStudyPages).toBe(2);
 });
 
-test("the study tool asks for an optional lastPage", async () => {
+test("an empty study keeps a shared page unchecked in either row order", async () => {
+  const xray = { ...scan, findings: "Clear lungs" };
+  const empty = { ...scan, kind: "ultrasound" };
+  for (const rows of [
+    [xray, empty],
+    [empty, xray],
+  ]) {
+    const result = await readScans(rows);
+    expect(result.studies).toHaveLength(2);
+    expect(result.uncheckedStudyPages).toBe(1);
+  }
+});
+
+test("an empty study keeps its full range unchecked inside a longer report", async () => {
+  const result = await readScans(
+    [
+      { ...scan, page: 2, lastPage: 3, kind: "ultrasound" },
+      { ...scan, lastPage: 3, findings: "Clear lungs" },
+    ],
+    ["imaging_report", "imaging_report", "imaging_report"],
+  );
+  expect(result.uncheckedStudyPages).toBe(2);
+});
+
+test("a null lastPage keeps the study and covers only its start page", async () => {
+  const result = await readScans(
+    [{ ...scan, lastPage: null, findings: "Clear lungs" }],
+    ["imaging_report", "imaging_report"],
+  );
+  expect(result).toMatchObject({
+    studies: [{ findingsText: "Clear lungs" }],
+    uncheckedStudyPages: 1,
+  });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("a printed page 3 covers the only page of a single-page file", async () => {
+  const study = { ...scan, page: 3, findings: "Clear lungs" };
+  expect(await readScans([study])).toMatchObject({
+    studies: [{ pageIndex: 3 }],
+    uncheckedStudyPages: 0,
+  });
+  const longer = await readScans([study], ["imaging_report", "imaging_report"]);
+  expect(longer).toMatchObject({ studies: [{ pageIndex: 4 }], uncheckedStudyPages: 2 });
+});
+
+test("the study tool accepts an omitted or null lastPage", async () => {
   await readScans([]);
   expect(edge.create.mock.calls[0]![0]).toMatchObject({
     system: expect.arrayContaining([
@@ -127,7 +173,7 @@ test("the study tool asks for an optional lastPage", async () => {
           properties: {
             studies: {
               items: {
-                properties: { lastPage: { type: "integer" } },
+                properties: { lastPage: { anyOf: [{ type: "integer" }, { type: "null" }] } },
                 required: expect.not.arrayContaining(["lastPage"]),
               },
             },

@@ -54,7 +54,7 @@ const studiesSchema = z.object({
   studies: z.array(
     z.object({
       page: z.number().int(),
-      lastPage: z.number().int().optional(),
+      lastPage: z.number().int().nullish(),
       kind: z.enum(studyKinds),
       bodyRegion: printed,
       performedAt: z.iso.date().nullable(),
@@ -205,6 +205,7 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
     const parsed = studiesSchema.safeParse(input);
     if (parsed.success) {
       const covered = new Set<number>();
+      const empty = new Set<number>();
       const studies = parsed.data.studies.map((study): StudyDraft => {
         const seen = new Set<string>();
         const measurements: StudyMeasurement[] = [];
@@ -214,9 +215,11 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           target.push(toMeasurement(key, value, unit, range));
           seen.add(key);
         }
+        const page = pages.length === 1 ? 1 : study.page;
+        const start = pages[page - 1];
         const row: StudyDraft = {
           kind: study.kind,
-          pageIndex: pages[Math.min(Math.max(study.page - 1, 0), pages.length - 1)]?.pageIndex ?? 0,
+          pageIndex: pages[Math.min(Math.max(page - 1, 0), pages.length - 1)]?.pageIndex ?? 0,
           bodyRegion: blank(study.bodyRegion),
           findingsText: blank(study.findings),
           impressionText: blank(withoutLabel(study.impression)),
@@ -229,16 +232,17 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           measurements,
           ...(repeats.length && { repeats }),
         };
-        const start = pages[study.page - 1];
-        if (start && hasStudyContent(row)) {
-          const end = Math.max(study.page, study.lastPage ?? study.page);
-          for (let i = study.page - 1; i < end && i < pages.length; i++) {
-            if (pages[i]?.pageClass === start.pageClass) covered.add(i);
+        if (start) {
+          const target = hasStudyContent(row) ? covered : empty;
+          const end = Math.max(page, study.lastPage ?? page);
+          for (let i = page - 1; i < end && i < pages.length; i++) {
+            if (pages[i]?.pageClass === start.pageClass) target.add(i);
           }
         }
         return row;
       });
       const { ageYears, labName } = parsed.data;
+      for (const index of empty) covered.delete(index);
       const uncheckedStudyPages = pages.length - covered.size;
       return { value: { studies, ageYears, labName, uncheckedStudyPages } };
     }
