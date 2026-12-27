@@ -78,11 +78,11 @@ Why these choices:
 - From `md` one 64 px top bar holds the navigation (MEDI-209). Below `md`, a bottom tab bar replaces it. See [Navigation](#navigation).
 - Radius scale (MEDI-191, see [component-layer.md](research/component-layer.md)): `rounded-lg` (12 px) for buttons, inputs, selects and menu items, `rounded-xl` (16 px) for cards, panels, popovers and empty states, `rounded-2xl` (24 px) for dialogs and sheets. One approved exception (Yash, MEDI-209): the desktop content panel under the top bar uses 32 px top corners, for this one frame only. `sm` is 8 and `md` is 10. Badges and avatars keep `rounded-full`. Use the step names: `cn` merges only Tailwind's own names, so a named alias would not replace a caller's class.
 - Control heights: `h-8` (32 px), `h-10` (40 px, the default), `h-12` (48 px, one main action), `size-11` (44 px, icon button target under `md`).
-- Focus: a solid 2 px outline in `--ring` with a 2 px offset on control layer buttons. The ring passes 3:1 on every surface in both themes.
+- Focus: a solid 2 px outline in `--ring` with a 2 px offset on every control. The ring passes 3:1 on every surface in both themes.
 
 ## Elevation
 
-- Surfaces separate with a 1 px border or ring. Primary buttons also use a control shadow. `shadow-xs` and `shadow-sm` render nothing.
+- Surfaces separate with a 1 px border or ring, never a shadow. `shadow-xs` and `shadow-sm` render nothing.
 - Only overlays (menus, select lists, toasts, sheets) use `shadow-md` and up, which map to one soft overlay shadow.
 - A card is one step lighter than the page in both themes. In dark, a popover is one more step lighter.
 - Glass panels (`GlassCard`, the glass `PageHeader`, `GlassDialogContent`) use `shadow-(--shadow-glass)`: a lit top edge and one soft shadow. Glass bars (the phone header) have no shadow. The desktop top bar is solid `bg-card` (MEDI-209). The phone tab bar floats over the page, so it also uses `shadow-(--shadow-glass)`.
@@ -447,8 +447,8 @@ New tokens:
 - **Fallbacks.** Solid when the browser has no `backdrop-filter` (Safari 17 and older), when `prefers-reduced-transparency: reduce` is on, when `index.html` marks the device slow (`navigator.deviceMemory` under 4 GB sets `data-glass="off"` on the root), and in print.
 - **Contrast rule.** Text on glass must pass 4.5:1 with the tint composited over pure black (light theme) or pure white (dark theme), whatever is behind it. `src/color.test.ts` checks foreground, muted-foreground and primary on every tint.
 - **No colour wash (MEDI-203).** The page background is plain paper. The two radial washes behind the shell and the auth pages are gone. The `ambient-1` and `ambient-2` tokens stay, because the mascot uses `ambient-1`.
-- **No glass on glass.** Use `GlassButton` or the transparent `glassControl` style on glass. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
-- **Bar blur.** The phone header after scroll, the phone tab bar, the Ask launcher and the Ask page composer use bar blur. The desktop top bar has no blur.
+- **No glass on glass.** Use `GlassButton` or the transparent `glassControl` style on glass, not a second glass layer. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
+- **At most two blurred layers in one view:** the phone header after scroll and one panel. The desktop top bar has no blur.
 - **Motion.** The glass never animates. The header fill fades in 150 ms when the page scrolls. `motion-reduce` turns transitions off.
 
 ### Components
