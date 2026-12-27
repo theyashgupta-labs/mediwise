@@ -1,4 +1,5 @@
-import { catalogWithStudiesByKey, markers, studyMarkers } from "./catalog/index.js";
+import { catalogWithStudiesByKey, isLabEcg, markers, studyMarkers } from "./catalog/index.js";
+import { mergeEcg } from "./ecg.js";
 import {
   absent,
   alertKeys,
@@ -12,6 +13,7 @@ import {
 } from "./patterns/study-alerts.js";
 import { covers, sides, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
+import { pickMarkers, repeatReading } from "./readings.js";
 import type {
   FindingDraft,
   FindingSeverity,
@@ -575,7 +577,10 @@ function settleAlert(
 }
 
 function scored(visit: Visit, key: string) {
-  return visit.markers.find(
+  const rows = isLabEcg(key)
+    ? mergeEcg(visit.markers, visit.studies, visit.date).markers
+    : visit.markers;
+  return rows.find(
     (row): row is VisitMarker & { value: number; status: FindingSeverity } =>
       row.markerKey === key && row.status !== null && row.value !== null,
   );
@@ -627,7 +632,7 @@ function settleMarker(
  * Marker repeats require `later` in report date order, linked or not.
  */
 export function settleFinding(
-  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds">,
+  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds"> & { title?: string },
   current: Visit,
   later: LaterVisit[],
   typicalGap: number | null = null,
@@ -638,6 +643,7 @@ export function settleFinding(
   }
   const [key] = finding.citedKeys;
   if ((finding.kind === "risk" || finding.kind === "change") && key) {
+    if (finding.title && later.length && repeatReading(finding, pickMarkers(current))) return;
     return settleMarker(key, current, later, typicalGap);
   }
   return undefined;

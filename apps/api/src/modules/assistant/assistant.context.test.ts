@@ -194,7 +194,9 @@ describe("buildContext", () => {
       reportId: earlierId,
       target: earlierStudy!.id,
     });
-    expect(refs.get("F1")?.cite.kind).toBe("finding");
+    expect(refs.get("F1")?.fact).toContain("Thyroid stimulating hormone 6.1");
+    expect(refs.get("F1")?.cite).toEqual({ kind: "report", reportId: earlierId, target: null });
+    expect(refs.get("F2")?.cite.kind).toBe("finding");
     expect(refs.get("P:prediabetes")?.names).toEqual(["Prediabetes range"]);
     expect(refs.get("U:1")?.cite).toEqual({
       kind: "follow_up",
@@ -272,9 +274,10 @@ describe("buildContext", () => {
 
     const { text, refs } = buildContext(data);
     expect(text).not.toContain(body);
-    expect(refs.get("F1")?.fact).toContain("This report has this result.");
-    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
-    expect(refs.get("F1")?.numbers).toEqual([]);
+    const risk = [...refs.values()].find(({ cite }) => cite.target === data.findings[0]!.id);
+    expect(risk?.fact).toContain("This report has this result.");
+    expect(risk?.fact).toContain("4 Aug 2025, risk");
+    expect(risk?.numbers).toEqual([]);
   });
 
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
