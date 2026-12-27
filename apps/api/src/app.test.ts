@@ -1,6 +1,7 @@
 import { healthResponseSchema } from "@mediwise/shared";
 import { expect, test, vi } from "vitest";
 import { app } from "./app.js";
+import { env } from "./config/env.js";
 import { findSelfName } from "./modules/me/me.repo.js";
 
 const id = "0b6f1f9e-3f57-4a0e-9a53-6f6b1d2c9e01";
@@ -45,8 +46,12 @@ vi.mock("./modules/links/links.repo.js", () => ({
   listReportsAfter: async () => [],
   listVisitDates: async () => [],
 }));
-vi.mock("./modules/shares/shares.repo.js", () => ({ findOpenShare: async () => undefined }));
+vi.mock("./modules/shares/shares.repo.js", () => ({
+  findOpenShare: async () => undefined,
+  endShare: async () => true,
+}));
 vi.mock("./modules/credits/credits.repo.js", () => ({
+  debitQuestionPack: async () => undefined,
   findCreditSummary: async () => ({ balance: 0, waiting: 0, reads: 0, packs: 0, charged: 0 }),
 }));
 
@@ -230,3 +235,68 @@ test("the 6th account export in one hour returns a 429 problem", async () => {
     vi.useRealTimers();
   }
 });
+
+test.each([
+  ["POST", "/reports/x/uploaded", 120, "DELETE", "/reports/x", 400],
+  ["POST", "/reports/x/retry", 120, "POST", "/reports/x/uploaded", 400],
+  ["POST", "/reports/x/translation", 300, "GET", "/reports/x", 400],
+  ["POST", "/reports/x/share", 120, "DELETE", `/reports/${id}/share/${profileId}`, 204],
+  ["GET", "/profiles/x/export.csv", 120, "GET", "/profiles/x/year-review", 400],
+  ["POST", "/profiles/x/year-review/intro", 120, "GET", "/profiles/x/year-review", 400],
+  ["GET", "/episodes/x", 1200, "DELETE", "/episodes/x", 400],
+  ["POST", "/admin/reports/x/retry", 300, "POST", "/admin/reports/x/release", 400],
+  ["POST", "/me/question-packs", 60, "GET", "/me/export", 200],
+] as const)(
+  "%s %s allows %i requests per user each hour",
+  async (method, path, count, other, neighbour, expected) => {
+    const user = env.DEV_USER_ID;
+    const admin = env.ADMIN_USER_ID;
+    const enabled = env.ASSISTANT_ENABLED;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      env.DEV_USER_ID = `user-${path}`;
+      env.ADMIN_USER_ID = env.DEV_USER_ID;
+      const packs = path === "/me/question-packs";
+      env.ASSISTANT_ENABLED = packs;
+      const status = packs ? 402 : 400;
+      const headers = { Origin: "https://mediwise.pages.dev" };
+      for (let i = 0; i < count; i++) {
+        const verb = i === 0 && method === "GET" ? "HEAD" : method;
+        expect((await app.request(path, { method: verb })).status).toBe(status);
+      }
+      const next = path.replace("/x", "/y") + "?attempt=1";
+      const res = await app.request(next, { method, headers });
+      expect(res.status).toBe(429);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe(headers.Origin);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(await res.json()).toMatchObject({
+        detail: `You can do this ${count} times in one hour. Try again later.`,
+      });
+      const hindi = await app.request(path, { method, headers: { "Accept-Language": "hi" } });
+      expect(await hindi.json()).toMatchObject({
+        detail: `आप यह एक घंटे में ${count} बार कर सकते हैं। बाद में फिर से कोशिश करें।`,
+      });
+      if (method === "GET") expect((await app.request(path, { method: "HEAD" })).status).toBe(429);
+      expect((await app.request(path + "/", { method })).status).toBe(404);
+      expect((await app.request(path + "/extra", { method })).status).toBe(404);
+      expect((await app.request(path, { method: "PUT" })).status).toBe(404);
+      expect((await app.request(neighbour, { method: other })).status).toBe(expected);
+      if (packs || path.startsWith("/admin/")) {
+        env.ASSISTANT_ENABLED = false;
+        env.ADMIN_USER_ID = undefined;
+        expect((await app.request(path, { method })).status).toBe(404);
+      }
+      env.DEV_USER_ID = "another-user";
+      env.ADMIN_USER_ID = env.DEV_USER_ID;
+      env.ASSISTANT_ENABLED = packs;
+      expect((await app.request(path, { method })).status).toBe(status);
+    } finally {
+      env.DEV_USER_ID = user;
+      env.ADMIN_USER_ID = admin;
+      env.ASSISTANT_ENABLED = enabled;
+      log.mockRestore();
+    }
+  },
+);
