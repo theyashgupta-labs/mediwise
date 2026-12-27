@@ -1,5 +1,8 @@
+/** @vitest-environment jsdom */
+import { renderHook } from "@testing-library/react";
 import type { ParsedLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { queryClient } from "@/config/query-client";
 import { finishOAuth, requireSession } from "./api";
 
@@ -14,10 +17,10 @@ vi.mock("@/lib/supabase", () => ({
 beforeEach(() => {
   auth.session = null;
   auth.error = null;
-  vi.stubGlobal("window", { location: { origin: "http://localhost:5173" } });
 });
 
 afterEach(() => {
+  clearCrumbLabels();
   queryClient.clear();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -102,29 +105,32 @@ test("a visitor without a session goes to sign in with the page they asked for",
   expect(await redirectOf(requireSession(at("/")))).toMatchObject({ to: "/login", search: {} });
 });
 
-test("an online visitor stays in the shell when session refresh can retry", async () => {
-  vi.stubGlobal("navigator", { onLine: true });
-  auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
-  queryClient.setQueryData(["reports"], ["private-report"]);
-  await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
-  expect(queryClient.getQueryData(["reports"])).toBeUndefined();
-});
+test.each([
+  { online: true, error: "outage", redirects: false, keepsData: false, keepsLabel: false },
+  { online: true, error: "rejected", redirects: true, keepsData: true, keepsLabel: true },
+  { online: true, error: "none", redirects: true, keepsData: true, keepsLabel: true },
+  { online: false, error: "outage", redirects: false, keepsData: true, keepsLabel: true },
+  { online: false, error: "rejected", redirects: false, keepsData: true, keepsLabel: true },
+  { online: false, error: "none", redirects: false, keepsData: true, keepsLabel: true },
+])(
+  "the guard handles a missing session with online=$online and error=$error",
+  async ({ online, error, redirects, keepsData, keepsLabel }) => {
+    vi.stubGlobal("navigator", { onLine: online });
+    if (error === "outage")
+      auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
+    if (error === "rejected") auth.error = new Error("Invalid refresh token");
+    const path = "/reports/r1";
+    queryClient.setQueryData(["reports"], ["private-report"]);
+    renderHook(() => useCrumbLabel(path, "Report title")).unmount();
 
-test("an offline refresh failure keeps cached reports", async () => {
-  vi.stubGlobal("navigator", { onLine: false });
-  auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
-  queryClient.setQueryData(["reports"], ["private-report"]);
-  await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
-  expect(queryClient.getQueryData(["reports"])).toEqual(["private-report"]);
-});
+    const guard = requireSession(at(path));
+    if (redirects) expect(await redirectOf(guard)).toMatchObject({ to: "/login" });
+    else await expect(guard).resolves.toBeUndefined();
 
-test("a rejected session still sends an online visitor to sign in", async () => {
-  vi.stubGlobal("navigator", { onLine: true });
-  auth.error = new Error("Invalid refresh token");
-  expect(await redirectOf(requireSession(at("/reports")))).toMatchObject({ to: "/login" });
-});
-
-test("offline, a visitor without a session stays in the shell and its offline state", async () => {
-  vi.stubGlobal("navigator", { onLine: false });
-  await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
-});
+    const reports = queryClient.getQueryData(["reports"]);
+    expect(reports).toEqual(keepsData ? ["private-report"] : undefined);
+    const { result, unmount } = renderHook(useCrumbLabels);
+    expect(result.current.get(path)).toBe(keepsLabel ? "Report title" : undefined);
+    unmount();
+  },
+);

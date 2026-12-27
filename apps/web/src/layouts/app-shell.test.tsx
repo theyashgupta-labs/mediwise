@@ -164,6 +164,21 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
   });
 });
 
+test("reconnecting forgets the cached refresh failure before rerunning the guards", async () => {
+  familyNetwork();
+  await renderApp("/settings");
+  await screen.findByTestId("app-top-bar");
+  const forget = vi.spyOn(auth, "forgetRefreshFailure");
+  const invalidate = vi.spyOn(router, "invalidate");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await invalidate.mock.results[0]?.value;
+  });
+  expect(forget).toHaveBeenCalledOnce();
+  expect(invalidate).toHaveBeenCalled();
+  expect(forget).toHaveBeenCalledBefore(invalidate);
+});
+
 test("the shell opens the profile tooltip on hover", async () => {
   familyNetwork();
   await renderApp("/settings");

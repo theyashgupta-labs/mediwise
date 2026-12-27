@@ -1,3 +1,4 @@
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
 import { isSignInOutage } from "@/common/utils/problem-error";
 import { env } from "@/config/env";
@@ -28,6 +29,7 @@ export async function requireSession({ location }: { location: ParsedLocation })
   const { data, error } = await supabase.auth.getSession();
   if (!data.session && navigator.onLine !== false) {
     if (isSignInOutage(error)) {
+      clearCrumbLabels();
       void queryClient.resetQueries();
       return;
     }

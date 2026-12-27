@@ -53,7 +53,10 @@ function useShellShortcuts(setShowShortcuts: (open: boolean) => void) {
 function useRecheckOnReconnect() {
   const router = useRouter();
   useEffect(() => {
-    const recheck = () => void router.invalidate();
+    const recheck = () => {
+      forgetRefreshFailure();
+      void router.invalidate();
+    };
     window.addEventListener("online", recheck);
     return () => window.removeEventListener("online", recheck);
   }, [router]);
