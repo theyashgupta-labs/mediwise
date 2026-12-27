@@ -1,5 +1,5 @@
 import { derived } from "./derived.js";
-import { createMarkerFinder } from "./find-marker.js";
+import { createMarkerFinder, normalizeName } from "./find-marker.js";
 import { bloodCountMarkers } from "./markers/blood-count.js";
 import { boneMarkers } from "./markers/bone.js";
 import { cardiacMarkers } from "./markers/cardiac.js";
@@ -63,6 +63,17 @@ export function countsInScore(entry: Pick<Marker, "category">): boolean {
 }
 
 const findAnyMarker = createMarkerFinder([...markers, ...derived]);
+const findEcg = createMarkerFinder(
+  studyMarkers.filter(({ key }) => key === "heart_rate" || key === "qtc_interval"),
+);
+
+function findLabEcg(rawName: string) {
+  const name = normalizeName(rawName);
+  if (/\becg\b/.test(name)) return findEcg(rawName) ?? findEcg(name.replace(/\becg\b/g, " "));
+  const entry = findEcg(rawName);
+  if (entry?.key === "qtc_interval" || /^(ventricular|vent) rate$/.test(name)) return entry;
+}
+
 const findUrineMarker = createMarkerFinder(
   [...markers, ...derived].filter((entry) => entry.key.startsWith("urine_")),
 );
@@ -99,7 +110,7 @@ export function findMarker(
       .map(findUrineMarker)
       .find((entry) => entry !== undefined);
   }
-  const entry = findAnyMarker(rawName);
+  const entry = findAnyMarker(rawName) ?? findLabEcg(rawName);
   if (typeof value !== "string" || !/smear/i.test(panel ?? "") || entry?.unit === "text") {
     return entry;
   }

@@ -100,6 +100,45 @@ test("a report without a score shows its verdict without score details", async (
   expect(screen.queryByText(/We capped the score/)).toBeNull();
 });
 
+test("a scored report shows the study warning with its score", async () => {
+  const verdict = "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.";
+  const header = { ...report.header, score: 50, tier: "bronze" };
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, header, verdict }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByRole("heading", { name: verdict });
+  expect(screen.getByTestId("score-ring")).toBeTruthy();
+});
+
+test.each([
+  {
+    source: "a film",
+    images: ["Image 1"],
+    verdict: "We could not check any marker on this report against a calibrated range.",
+  },
+  {
+    source: "a study without an age",
+    images: [],
+    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके।",
+  },
+  {
+    source: "unreadable pages",
+    images: [],
+    verdict:
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+  },
+])("$source shows the verdict without a score", async ({ images, verdict }) => {
+  const files = { ...report.files, images };
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, files, verdict }),
+  });
+  await renderApp(`/reports/${report.id}`, { locale: images.length ? "en" : "hi" });
+  await screen.findByRole("heading", { name: verdict });
+  expect(screen.queryByTestId("score-ring")).toBeNull();
+  expect(screen.queryByText(messages.hi.report.summary.verdictHint)).toBeNull();
+});
+
 test("a dropped original leaves the failure message without a retry button", async () => {
   const error = "The sample report could not be read.";
   familyNetwork({

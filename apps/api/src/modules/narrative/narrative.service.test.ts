@@ -102,15 +102,18 @@ describe("validateNarrative", () => {
     }
   });
 
-  test.each([unchecked, advice])("the headline must include the exact sentence %s", (text) => {
-    const sentences = draft([
-      { ...headline, text: summary },
-      { ...next, text },
-    ]);
-    expect(validateNarrative(sentences, allowed, `${summary} ${text}`)).toStrictEqual([
-      { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
-    ]);
-  });
+  test.each([unchecked, advice, "We could not check 2 study pages."])(
+    "the headline must include the exact sentence %s",
+    (text) => {
+      const sentences = draft([
+        { ...headline, text: summary },
+        { ...next, text },
+      ]);
+      expect(validateNarrative(sentences, allowed, `${summary} ${text}`)).toStrictEqual([
+        { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
+      ]);
+    },
+  );
 
   test("a draft that cites only keys in the report passes", () => {
     expect(validateNarrative(draft(valid), allowed)).toEqual([]);

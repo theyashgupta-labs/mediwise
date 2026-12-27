@@ -30,6 +30,23 @@ const emptyVisit = laterWith({
 });
 const alert = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [earlierStudy!.id] };
 
+test("a repeat lab QTc settles the question with the catalog name", () => {
+  const row = {
+    markerKey: "qtc_interval",
+    unit: "ms",
+    valueText: null,
+    calibratedLow: null,
+    calibratedHigh: 449,
+  };
+  const result = settleFinding(
+    { kind: "risk", citedKeys: ["qtc_interval"], citedStudyIds: [] },
+    { ...earlier, markers: [{ ...row, value: 520, status: "risk" }] },
+    [{ ...later, date: "2025-02-20", markers: [{ ...row, value: 420, status: "optimal" }] }],
+  );
+  expect(result).toMatchObject({ subject: "QTc interval", state: "settled" });
+  expect(openQuestions(["My QTc interval is 520 ms. Should we retest?"], [result!])).toEqual([]);
+});
+
 describe("openQuestions", () => {
   test.each([
     ["HDL cholesterol", "Non-HDL cholesterol"],

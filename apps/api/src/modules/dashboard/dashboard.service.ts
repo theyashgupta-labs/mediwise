@@ -4,7 +4,7 @@ import {
   buildAttention,
   buildPatternTrends,
   buildSuggestions,
-  catalogByKey,
+  catalogWithStudiesByKey,
   deviation,
   markerText,
   patternText,
@@ -53,7 +53,7 @@ function listRetests(rows: LatestByMarker[]) {
           ? retestDueDate(markerKey, status, collectedAt)
           : undefined;
       if (!markerKey || !collectedAt || !dueOn) return [];
-      const name = catalogByKey.get(markerKey)?.name ?? rawName;
+      const name = catalogWithStudiesByKey.get(markerKey)?.name ?? rawName;
       return [{ markerKey, name, dueOn, measuredOn: collectedAt }];
     })
     .sort((a, b) => a.dueOn.localeCompare(b.dueOn));
@@ -67,7 +67,7 @@ async function listReportMarkers(newer: { id: string; date: string; labName: str
       labName,
       markers: (await repo.listAssessedMarkers(id)).map((row) => ({
         markerKey: row.markerKey,
-        name: catalogByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
+        name: catalogWithStudiesByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
         value: row.value,
         unit: row.unit,
         status: row.status,
@@ -117,7 +117,7 @@ function nameAttention(visits: AttentionVisit[], alerts: AttentionAlert[]) {
   return buildAttention(visits, alerts).map((item) =>
     item.kind === "alert"
       ? { ...item, markerKey: null, name: item.title }
-      : { ...item, name: catalogByKey.get(item.markerKey)?.name ?? item.markerKey },
+      : { ...item, name: catalogWithStudiesByKey.get(item.markerKey)?.name ?? item.markerKey },
   );
 }
 
@@ -217,7 +217,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       ? { score: latest.score - previous.score, since: previous.date }
       : null;
   const moveFirst = rankStoredMoveFirst(rows, moveFirstLimit).map((row) => {
-    const entry = row.markerKey ? catalogByKey.get(row.markerKey) : undefined;
+    const entry = row.markerKey ? catalogWithStudiesByKey.get(row.markerKey) : undefined;
     return {
       reportId: latest.id,
       markerKey: row.markerKey,

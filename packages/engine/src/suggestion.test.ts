@@ -15,6 +15,12 @@ const input = (overrides: Partial<TrendSuggestionInput>): TrendSuggestionInput =
 });
 
 describe("trendSuggestion", () => {
+  test("a QTc trend names the ECG marker", () => {
+    const latest = input({ markerKey: "qtc_interval", value: 420, optimalHigh: 449 });
+    expect(trendSuggestion(latest)).toContain("QTc interval");
+    expect(trendSuggestion(latest, "hi")).toContain("QTc interval");
+  });
+
   test("a marker without a status gets a measure suggestion", () => {
     expect(trendSuggestion(input({ status: "unknown" }))).toBe(
       "Measure LDL cholesterol again at your next blood test. Ask your doctor before you act on this.",
