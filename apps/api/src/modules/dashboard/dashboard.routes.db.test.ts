@@ -126,3 +126,27 @@ test("the newest finding and the attention list drop a study alert that a confir
   expect(await newestFinding()).toBeNull();
   expect(await alerts()).toEqual([]);
 });
+
+test("a resolved quote drops out of Home attention, suggestions and the newest finding", async () => {
+  const [profile] = await db
+    .insert(schema.profiles)
+    .values({ ownerUserId: userId, name: "Test Profile", relation: "child", ancestry: "unknown" })
+    .returning({ id: schema.profiles.id });
+  const profileId = profile!.id;
+  const { reportId, studyId } = await doneReport(profileId, "2025-04-12", {
+    bodyRegion: "Pelvis",
+    impressionText: "The mass has resolved.",
+  });
+  await db.insert(schema.findings).values({
+    reportId,
+    kind: "study_alert",
+    severity: "risk",
+    title: 'Your ultrasound report says: "The mass has resolved."',
+    body: "Old body.",
+    citedKeys: [],
+    citedStudyIds: [studyId],
+    rank: 1,
+  });
+  const res = await testClient(app).dashboard.$get({ query: { profileId } });
+  expect(await res.json()).toMatchObject({ newestFinding: null, attention: [], suggestions: [] });
+});

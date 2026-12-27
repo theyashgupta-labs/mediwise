@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
-import { buildFindings, reopenedAlert, restoreMissingRisks } from "./findings.js";
+import {
+  buildFindings,
+  reopenedAlert,
+  restoreMissingRisks,
+  reviewStoredAlert,
+} from "./findings.js";
 import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
@@ -525,6 +530,67 @@ describe("study alerts", () => {
       });
     },
   );
+
+  const resolvedTitle = 'Your ultrasound report says: "The mass has resolved."';
+  const old = { ...stored, title: resolvedTitle };
+  const resolvedStudy = { impression: "The mass has resolved." };
+
+  test.each([
+    { impression: "The mass has resolved, new nodule." },
+    { impression: "The mass has resolved\npartially." },
+    { impression: "The mass has resolved. Residual thickening." },
+    { findings: "No significant interval change in the right breast mass." },
+    { findings: "No hydronephrosis, 4 cm mass persists." },
+    { findings: "Residual soft tissue thickening at the previous site." },
+    { findings: "4 cm mass persists" },
+    { findings: "Limited study" },
+    { findings: "No hydronephrosis\nOvarian cyst\nmeasuring\n4.5 x 3 cm" },
+    { result: "Unrecognised text" },
+    { adequacy: "Insufficient material" },
+    { impression: null, result: null },
+  ])("uncertainty keeps the stored alert open for %j", (changes) => {
+    expect(reviewStoredAlert(old, withStudy(resolvedStudy))?.state).toBe("omit");
+    const visit = withStudy({ ...resolvedStudy, ...changes });
+    expect(reviewStoredAlert(old, visit)).toMatchObject({
+      body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+    });
+  });
+
+  test("a small cyst still contradicts a stored resolution", () => {
+    const finding = { ...old, title: 'Your ultrasound report says: "The cyst has resolved."' };
+    const impression = "The cyst has resolved.";
+    expect(reviewStoredAlert(finding, withStudy({ impression }))?.state).toBe("omit");
+    const visit = withStudy({ impression, findings: "Right ovarian cyst measuring 22 mm." });
+    expect(reviewStoredAlert(finding, visit)?.state).toBe("keep");
+  });
+
+  test("clear findings alone cannot replace an empty impression and result", () => {
+    const findings = "No mass. Normal study.";
+    const clear = withStudy({ ...resolvedStudy, findings });
+    expect(reviewStoredAlert(old, clear)?.state).toBe("omit");
+    const empty = withStudy({ impression: null, result: null, findings });
+    expect(reviewStoredAlert(old, empty)?.state).toBe("keep");
+  });
+
+  test("a quoted qualifier prevents a resolved prefix from retiring the alert", () => {
+    const title = 'Your ultrasound report says: "The mass has resolved "partially"."';
+    expect(reviewStoredAlert({ ...old, title }, withStudy(resolvedStudy))).toBeUndefined();
+  });
+
+  test("only a resolved quote with clear evidence can disappear", () => {
+    const visit = withStudy({ ...resolvedStudy, result: "No mass. Normal study." });
+    expect(reviewStoredAlert(old, visit)?.state).toBe("omit");
+    expect(reviewStoredAlert(old, { ...visit, studies: [] })).toMatchObject({
+      title: resolvedTitle,
+      body: expect.stringContaining("Ask your doctor"),
+    });
+    const truncated = { ...old, title: resolvedTitle.slice(0, -1) };
+    expect(reviewStoredAlert(truncated, visit)).toBeUndefined();
+    const different = { ...old, title: 'Your CT scan report says: "The mass has resolved."' };
+    expect(reviewStoredAlert(different, visit)?.state).toBe("keep");
+    const ordinary = { ...old, title: 'Your ultrasound report says: "Mass."' };
+    expect(reviewStoredAlert(ordinary, visit)).toBeUndefined();
+  });
 
   test("an open alert and a study without an alert keep their stored bodies", () => {
     const body = "This line is printed. Ask your doctor about this line of the report.";

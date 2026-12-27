@@ -100,6 +100,7 @@ const store = vi.hoisted(() => {
     insights,
     credits,
     findingsRepo: {
+      findVisit: async (id: string) => ({ visit: visits.get(id) }),
       listFindings: async () => [...findingRows],
       findVisits: async (ids: string[]) =>
         new Map(
@@ -1560,4 +1561,97 @@ test("report detail and list translate a stored failure only for Hindi reads", a
   });
   expect(await uploaded.json()).toMatchObject({ error });
   expect(await (await read(path)).json()).toMatchObject({ error: report.error });
+});
+
+test("a clear resolved quote leaves no card, question or headline on report detail", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((r) => r.id === body.id)!.status = "done";
+  const line = "The mass has resolved.";
+  const study = {
+    id: "scan",
+    kind: "ultrasound",
+    impressionText: line,
+    measurements: [],
+    pageIndex: 0,
+    adequacy: "Inadequate" as string | null,
+  };
+  store.studyRows.push(study);
+  store.findingRows.push({
+    kind: "study_alert",
+    severity: "risk",
+    title: 'Your ultrasound report says: "The mass has resolved."',
+    body: "Old body.",
+    citedKeys: [],
+    citedStudyIds: ["scan"],
+  });
+  const text = "Ask your doctor about a line in your ultrasound report.";
+  store.insights.current = {
+    patterns: [],
+    doctorQuestions: [
+      'My ultrasound report says: "The mass has resolved." What does this line mean for me?',
+      "Other?",
+    ],
+    narrative: { sections: [{ heading: "The headline", sentences: [{ text, markerKeys: [] }] }] },
+  };
+  const path = `/reports/${body.id}`;
+  expect(await readJson(path)).toMatchObject({
+    findings: [
+      {
+        body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+      },
+    ],
+    narrative: { sections: [{ sentences: [{ text }] }] },
+  });
+  study.adequacy = null;
+  expect(await readJson(path)).toMatchObject({
+    findings: [],
+    settled: [],
+    doctorQuestions: ["Other?"],
+    narrative: { sections: [{ sentences: [] }] },
+  });
+});
+
+test("translation removes only the exact question of a retired alert", async () => {
+  const id = await doneReport();
+  const impression = "The mass has resolved";
+  const study = { id: "scan", kind: "ultrasound", impression, measurements: [] };
+  const ct = { ...study, id: "ct", kind: "ct", impression: "The mass has resolved, new nodule." };
+  store.visits.set(id, { date: "2025-03-01", markers: [], studies: [study, ct] });
+  const alert = {
+    kind: "study_alert",
+    severity: "risk",
+    title: 'Your ultrasound report says: "The mass has resolved"',
+    body: "Old body.",
+    citedKeys: [],
+    citedStudyIds: ["scan"],
+  };
+  store.findingRows.push(alert, {
+    ...alert,
+    title: 'Your CT scan report says: "The mass has resolved, new nodule."',
+    body: "Ask your doctor about this line of the report.",
+    citedStudyIds: ["ct"],
+  });
+  const retired =
+    'My ultrasound report says: "The mass has resolved" What does this line mean for me?';
+  const keep =
+    'My CT scan report says: "The mass has resolved, new nodule." What does this line mean for me?';
+  store.insights.current = { ...store.insights.current, doctorQuestions: [retired, keep] };
+  const translated = structuredClone(hindiResponse);
+  translated.content[0]!.input.items.splice(
+    3,
+    1,
+    { n: 4, text: 'आपकी CT स्कैन रिपोर्ट में लिखा है: "गांठ ठीक हो गई है, नई छोटी गांठ।"' },
+    { n: 5, text: "रिपोर्ट की इस पंक्ति के बारे में अपने डॉक्टर से पूछें।" },
+    {
+      n: 6,
+      text: 'मेरी CT स्कैन रिपोर्ट में लिखा है: "गांठ ठीक हो गई है, नई छोटी गांठ।" इसका क्या मतलब है?',
+    },
+  );
+  edge.create.mockResolvedValueOnce(translated);
+  const response = await call("POST", `/reports/${id}/translation`);
+  expect(await response.json()).toEqual({ status: "done" });
+  const english = edge.create.mock.calls[0]![0].messages[0].content[1].text;
+  expect(english).not.toContain(alert.title);
+  expect(english).not.toContain(retired);
+  expect(english).toContain(keep);
 });

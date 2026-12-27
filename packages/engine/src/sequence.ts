@@ -231,6 +231,77 @@ function statement(text: string) {
     .replace(/^impression: */, "");
 }
 
+const adequate =
+  /^(?:(?:smear|specimen|sample) is )?(?:(?:satisfactory|adequate)(?: for evaluation)?|satisfactory for evaluation; endocervical\/transformation zone component present)\.?$/i;
+
+function adequateSample(study: VisitStudy) {
+  const text = study.adequacy?.trim().replace(/\s+/g, " ");
+  return !text || adequate.test(text);
+}
+
+const sizedRules = studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined);
+const sizedKeys = new Set(sizedRules.map(({ key }) => key));
+const unfinishedLine = /(?:[,:-]|\b(?:and|another|in|of|the|a))$/i;
+const organStatement =
+  /^(?:(?:right|left|both)\s+)?(?:uterus|endometrium|ovary|ovaries|liver|spleen|kidneys?|prostate|gall\s+bladder|urinary\s+bladder|pancreas|thyroid)\s+(?:measures|is|are)\b/i;
+
+/** A new organ's dimensions must not replace a size already printed for the finding. */
+function startsSeparateOrgan(previous: string, next: string) {
+  return (
+    /^[A-Z]/.test(next) &&
+    organStatement.test(next) &&
+    !unfinishedLine.test(previous) &&
+    /\d\s*(?:mm|cm)\b/i.test(previous) &&
+    sizedRules.some(({ says }) => says.test(previous))
+  );
+}
+
+/** Start at each line so a negation cannot hide a measurement on subsequent lines. */
+function findingCandidates(text: string) {
+  const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
+  const singles = sentencesOf([normalized]);
+  if (normalized !== text) singles.push(...sentencesOf([text]));
+  const candidates = singles.map((sentence) => ({
+    sentence,
+    found: alertKeys([sentence]),
+  }));
+  const lines = normalized
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let start = 0; start < lines.length; start++) {
+    let joined = lines[start]!;
+    for (let next = start + 1; next < lines.length && next <= start + 2; next++) {
+      if (startsSeparateOrgan(lines[next - 1]!, lines[next]!)) break;
+      joined += " " + lines[next]!;
+      for (const sentence of sentencesOf([joined])) {
+        const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
+        if (found.size) candidates.push({ sentence, found });
+      }
+    }
+  }
+  return candidates;
+}
+
+export function clearStudy(study: VisitStudy) {
+  if (!adequateSample(study)) return false;
+  const sentences = sentencesOf([study.impression, study.result]);
+  if (!sentences.length) return false;
+  const type = modality(study);
+  return [...sentences, ...sentencesOf([study.findings])].every((sentence) => {
+    const text = statement(sentence);
+    return (
+      resolved.test(text) ||
+      absent.test(text) ||
+      normalStudy.test(text) ||
+      normalOrgans.test(text) ||
+      otherClear.test(text) ||
+      (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
+      (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
+    );
+  });
+}
+
 const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
 
 type Scan = { visit: LaterVisit; match: VisitStudy };
@@ -348,8 +419,7 @@ function settleAlert(
     if (!match.findings) return false;
     const scan = scanSites(match);
     const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
-    return sentencesOf([match.findings]).some((sentence) => {
-      const found = alertKeys([sentence]);
+    return findingCandidates(match.findings).some(({ sentence, found }) => {
       if (!found.size) return false;
       return relevant || rules.some((key) => found.has(key)) || overlapsAlert(sitesOf(sentence));
     });
@@ -362,6 +432,7 @@ function settleAlert(
    * An unrecognised sentence may limit what the scan could show, so the alert stays open.
    */
   function saysClear(match: VisitStudy, sentences: string[]) {
+    if (!adequateSample(match)) return false;
     if (modality(match) !== type || (type === null && match.kind !== study.kind)) return false;
     if (type !== "ecg") {
       if (earlierRules.some((rule) => !rule.required.length)) return false;

@@ -459,3 +459,28 @@ describe("buildContext", () => {
     expect(buildContext(open).refs.get("R3")?.numbers).toEqual([81, 100, 3]);
   });
 });
+
+test("the assistant checks adequacy before settlement", () => {
+  const data = snapshot();
+  expect(buildContext(data).settled).toHaveLength(1);
+  data.studies[1]!.adequacy = "Unsatisfactory";
+  expect(buildContext(data).settled).toEqual([]);
+});
+
+test("assistant facts omit clear alerts and follow the current printed line", () => {
+  const data = snapshot();
+  data.links = [];
+  const scan = data.studies[0]!;
+  scan.impression = "The mass has resolved.";
+  scan.findingsText = null;
+  const finding = data.findings[0]!;
+  finding.title = 'Your ultrasound report says: "The mass has resolved."';
+  const facts = () =>
+    [...buildContext(data).refs.values()].filter(
+      ({ cite }) => cite.kind === "finding" && cite.target === finding.id,
+    );
+  expect(facts()).toEqual([]);
+  scan.result = "New nodule.";
+  expect(facts()[0]?.fact).toContain('Your ultrasound report says: "New nodule."');
+  expect(facts()[0]?.fact).not.toContain(finding.body);
+});

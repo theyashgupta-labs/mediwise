@@ -9,6 +9,7 @@ import {
   markerText,
   patternText,
   retestDueDate,
+  reviewStoredAlert,
   sameScoreScale,
   settleFinding,
   type TextLocale,
@@ -91,10 +92,15 @@ type AlertRows = Awaited<ReturnType<typeof repo.listAlertFindings>>;
 type Sequences = Awaited<ReturnType<typeof loadSequences>>;
 
 function settleAlerts(stored: AlertRows, sequences: Sequences) {
-  return stored.map(({ reportId, date, title, ...finding }) => {
+  return stored.flatMap(({ reportId, date, ...finding }) => {
     const sequence = sequences.get(reportId);
+    const alert = sequence && reviewStoredAlert(finding, sequence.current);
+    if (alert?.state === "omit") return [];
+    const title = alert?.title ?? finding.title;
     const settlement =
-      sequence && settleFinding(finding, sequence.current, sequence.later, sequence.typicalGap);
+      sequence && alert?.state !== "keep"
+        ? settleFinding(finding, sequence.current, sequence.later, sequence.typicalGap)
+        : undefined;
     return { reportId, date, title, ...(settlement && { settlement }) };
   });
 }
