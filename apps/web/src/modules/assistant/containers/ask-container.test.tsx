@@ -1001,3 +1001,19 @@ test("a failed questions request stays inline on the assistant page", async () =
   await renderApp("/ask");
   expect((await screen.findByText(messages.en.assistant.loadError)).tagName).toBe("P");
 });
+
+test("the pack alert shows the paused purchase message", async () => {
+  const title =
+    "You cannot get more questions at the moment. We did not use your credit. Try again later.";
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "use_credit" },
+    }),
+    "POST /me/question-packs": () => new Response(JSON.stringify({ title }), { status: 503 }),
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  expect(await screen.findByText(title)).toBeTruthy();
+});

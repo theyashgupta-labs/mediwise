@@ -67,6 +67,7 @@ const store = vi.hoisted(() => {
     listEpisodeReports: vi.fn(),
     saveSummary: vi.fn(),
     isOverBudget: vi.fn(),
+    atMonthlyLimit: false,
     recordUsage: vi.fn(),
     assertQuestionLeft: vi.fn(),
     questionsLeftOf: vi.fn(() => 1),
@@ -103,7 +104,9 @@ vi.mock("../episodes/episodes.repo.js", () => ({
 }));
 vi.mock("../spend/spend.repo.js", () => ({
   listUserJobsLast30Days: async (userId: string) =>
-    userId === "month-limit" ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }] : [],
+    userId === "month-limit" || store.atMonthlyLimit
+      ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }]
+      : [],
   listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
@@ -129,7 +132,7 @@ vi.mock("../profiles/profiles.repo.js", () => ({
   findProfileById: store.findProfileById,
 }));
 
-const { purgePendingSaves } = await import("../spend/index.js");
+const { purgePendingSaves, recordClaudeFailure } = await import("../spend/index.js");
 const {
   askQuestion,
   clearQuestions,
@@ -159,6 +162,7 @@ function question(id: string, userId: string, cites: AssistantCite[], extra = {}
 }
 
 beforeEach(() => {
+  store.atMonthlyLimit = false;
   store.day = [];
   store.facts = [];
   store.reviews = [];
@@ -1262,6 +1266,25 @@ test("a kept answer saves when stored questions fill the day", async () => {
   expect(store.create).toHaveBeenCalledOnce();
 });
 
+test("a kept answer at the daily cap saves during a failure pause with zero balance", async () => {
+  const userId = "full-day-recovery";
+  const { ask, charges } = paidQuestions(userId);
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+  store.repo.countQuestionsToday.mockResolvedValue(questionsPerDay);
+  store.isOverBudget.mockResolvedValue(true);
+  for (let i = 0; i < 5; i++) recordClaudeFailure(userId);
+  store.assertQuestionLeft.mockRejectedValueOnce(
+    new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+  );
+  store.questionsLeftOf.mockReturnValueOnce(0);
+
+  expect((await ask("retry")).id).toBe("original");
+  expect(store.questionsLeftOf).toHaveBeenCalledOnce();
+  expect(charges).toEqual([false]);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
 function loseCommitReply() {
   const insert = store.repo.insertQuestion.getMockImplementation()!;
   store.repo.insertQuestion.mockImplementationOnce(async (...args) => {
@@ -1610,4 +1633,95 @@ test("at the 30-day limit gate answers still work and paid questions get a 503",
   });
   expect(store.create).not.toHaveBeenCalled();
   expect(charges).not.toContain(true);
+});
+
+test.each(["monthly", "global"])(
+  "a kept answer remains available at the %s limit without a new debit",
+  async (limit) => {
+    const userId = `recovery-${limit}`;
+    const { ask, charges } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    if (limit === "monthly") store.atMonthlyLimit = true;
+    if (limit === "global") store.isOverBudget.mockResolvedValue(true);
+
+    const answer = await ask("retry");
+    expect(answer.id).toBe("original");
+    expect(answer.sentences).toHaveLength(1);
+    expect(await ask("retry")).toEqual(answer);
+    await expect(ask("another", "What was my HbA1c?")).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(charges).toEqual([false]);
+  },
+);
+
+test.each([false, true])(
+  "a kept answer with no questions left returns 402 (budget limited %s)",
+  async (limited) => {
+    const { ask, charges } = paidQuestions(`quota-recovery-${limited}`);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    store.isOverBudget.mockResolvedValue(limited);
+    store.assertQuestionLeft.mockRejectedValueOnce(
+      new AppError(402, "You have no questions left. Buy credits to ask more questions."),
+    );
+
+    await expect(ask("retry")).rejects.toMatchObject({ status: 402 });
+    expect(charges).toEqual([]);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["daily count", "budget"])(
+  "a kept answer preserves a %s read error without a debit",
+  async (source) => {
+    const { ask, charges } = paidQuestions(`read-error-${source}`);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    const error = new Error("Read failed");
+    if (source === "daily count") store.repo.countQuestionsToday.mockRejectedValueOnce(error);
+    else store.isOverBudget.mockRejectedValueOnce(error);
+
+    await expect(ask("retry")).rejects.toBe(error);
+    expect(charges).toEqual([]);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([false, true])(
+  "the failure limit pauses kept answers (budget limited %s)",
+  async (limited) => {
+    const userId = `paused-recovery-${limited}`;
+    const { ask, charges } = paidQuestions(userId);
+    store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+    await expect(ask("original")).rejects.toMatchObject({ status: 500 });
+    for (let i = 0; i < 5; i++) recordClaudeFailure(userId);
+    store.isOverBudget.mockResolvedValue(limited);
+
+    await expect(ask("retry")).rejects.toMatchObject({ status: 503, message: unavailableCopy });
+    expect(charges).toEqual([]);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test("a budget-limited save preserves the paid retry after report deletion", async () => {
+  const userId = "paid-recovery";
+  const { ask, charges } = paidQuestions(userId);
+  await ask("same");
+  await clearQuestions(userId, "profile");
+  store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
+  await expect(ask("same")).rejects.toMatchObject({ status: 500 });
+  store.isOverBudget.mockResolvedValue(true);
+  expect((await ask("same")).sentences).toHaveLength(1);
+  expect(charges).toEqual([true, false]);
+  expect(store.create).toHaveBeenCalledTimes(2);
+
+  purgePendingSaves(ids.report, "reports:profile");
+  await clearQuestions(userId, "profile");
+  store.isOverBudget.mockResolvedValue(false);
+  await ask("same");
+  expect(store.create).toHaveBeenCalledTimes(3);
+  expect(charges).toEqual([true, false, false]);
 });

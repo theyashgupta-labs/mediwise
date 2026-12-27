@@ -105,20 +105,18 @@ export async function assertQuestionLeft(userId: string) {
   if (nextStep) throw new AppError(402, noQuestionsMessage[nextStep]);
 }
 
+async function questionPacksPaused(userId: string) {
+  return atClaudeFailureLimit(userId) || (await isOverBudget()) || isAtMonthlyCostLimit(userId);
+}
+
 export async function takeQuestionPack(userId: string, requestId: string) {
-  let paused = atClaudeFailureLimit(userId);
-  let spendError: { error: unknown } | undefined;
-  try {
-    paused ||= (await isOverBudget()) || (await isAtMonthlyCostLimit(userId));
-  } catch (error) {
-    spendError = { error };
-  }
+  const [paused] = await Promise.allSettled([questionPacksPaused(userId)]);
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
     (usage) => {
-      if (spendError) throw spendError.error;
-      if (paused) {
+      if (paused.status === "rejected") throw paused.reason;
+      if (paused.value) {
         throw new AppError(
           503,
           "You cannot get more questions at the moment. We did not use your credit. Try again later.",
