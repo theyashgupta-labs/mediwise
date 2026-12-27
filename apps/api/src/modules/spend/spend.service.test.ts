@@ -64,12 +64,14 @@ test("the second daily cost read error propagates without a third read", async (
   const error = new Error("Still offline");
   vi.mocked(listUserJobsLastDay)
     .mockRejectedValueOnce(new Error("Offline"))
-    .mockRejectedValue(error);
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce([{ usage: null, inputTokens: 1_000_000, outputTokens: 0 }])
+    .mockResolvedValue([]);
 
   const failed = expect(isAtDailyCostLimit("owner", reportUsage())).rejects.toBe(error);
   await vi.runAllTimersAsync();
   await failed;
-  expect(listUserJobsLastDay).toHaveBeenCalledTimes(2);
+  expect(await isAtDailyCostLimit("owner", reportUsage())).toBe(true);
 });
 
 test("only thrown Claude steps count and each failure expires after one hour", async () => {

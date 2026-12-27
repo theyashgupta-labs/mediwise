@@ -36,10 +36,15 @@ test("the intro hash follows review facts independently of stored text", async (
   listDoneReports.mockResolvedValue([first, last]);
   const hash = await currentYearReviewIntroHash("owner", "p");
   expect(hash).toMatch(/^[a-f0-9]{64}$/);
-  expect(findIntro).not.toHaveBeenCalled();
   const sentences = ["Two visits."];
   findIntro.mockResolvedValue({ hash, sentences });
   expect((await getYearReview("owner", "p")).intro).toEqual(sentences);
+  expect(await currentYearReviewIntroHash("owner", "p")).toBe(hash);
+  findIntro.mockResolvedValue({ hash, sentences: ["Two reports."] });
+  expect(await currentYearReviewIntroHash("owner", "p")).toBe(hash);
   listDoneReports.mockResolvedValue([first, { ...last, score: 90 }]);
-  expect(await currentYearReviewIntroHash("owner", "p")).not.toBe(hash);
+  expect((await getYearReview("owner", "p")).intro).toBeNull();
+  const changed = await currentYearReviewIntroHash("owner", "p");
+  expect(changed).toMatch(/^[a-f0-9]{64}$/);
+  expect(changed).not.toBe(hash);
 });
