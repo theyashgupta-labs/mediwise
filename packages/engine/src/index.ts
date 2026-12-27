@@ -21,8 +21,7 @@ export function runEngine(input: EngineInput): EngineOutput {
   const assessed = normalised.map((item) => assess(item, input.profile));
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
-  const isChild = input.profile.ageYears < adultAge;
-  const unmeasured = isChild ? [] : findUnmeasured(assessed);
+  const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
   const derivedResults = deriveMarkers(assessed, input.profile);
   const patterns = runPatterns({ markers: results, derived: derivedResults });
@@ -31,9 +30,9 @@ export function runEngine(input: EngineInput): EngineOutput {
     derived: derivedResults,
     unmapped,
     score: scorePanel(scored),
-    verdict: writeVerdict(assessed, moveFirst[0], unmapped.length > 0),
+    verdict: writeVerdict(assessed, moveFirst[0], unmapped.length),
     moveFirst: moveFirst.map(toMoveFirst),
-    followUps: buildFollowUps(scored, unmeasured, isChild),
+    followUps: buildFollowUps(scored, unmeasured),
     unmeasured: unmeasured.map(({ key, name, description }) => ({
       markerKey: key,
       name,

@@ -329,6 +329,12 @@ test("a child gets no suggestions to measure missing markers", () => {
   );
 });
 
+test("the verdict counts PSA as unchecked below its age threshold", () => {
+  expect(assessPanel("before-psa").verdict).toBe(
+    "3 of 3 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+  );
+});
+
 test("two optimal markers give the all-in-range verdict", () => {
   expect(assessPanel("teen-female").verdict).toBe(
     "All 2 markers sit in your calibrated ranges. Nothing needs to move first.",
