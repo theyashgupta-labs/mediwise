@@ -34,7 +34,7 @@ export function ReportSummary({ header, verdict }: ReportSummaryProps) {
               event.preventDefault();
               setFormulaOpen((open) => !open);
             }}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-left text-sm text-muted-foreground underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-0"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-left text-sm text-muted-foreground underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring md:min-h-0"
           >
             {t.summary.coverage(panelLabel(header.coverage, header.capped), measured, core)}
             <Info className="size-3.5 shrink-0" aria-hidden />

@@ -29,7 +29,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
       data-testid="trend-row"
       className={cn(
         columns,
-        "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
+        "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
       )}
     >
       <span className="min-w-0">

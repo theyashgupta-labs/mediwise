@@ -18,7 +18,7 @@ type FamilyListProps = {
 };
 
 const textLink =
-  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring";
 
 function MemberSummary({ member, today }: { member: FamilyMember; today: Date }) {
   const t = useT();
@@ -85,7 +85,7 @@ export function FamilyList({ members, activeId, today, onSelect }: FamilyListPro
                 type="button"
                 aria-current={member.id === activeId || undefined}
                 onClick={() => onSelect(member.id)}
-                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-accent/60"
+                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-accent/60"
               >
                 <MemberSummary member={member} today={today} />
               </button>

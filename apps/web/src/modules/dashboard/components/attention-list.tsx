@@ -38,7 +38,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
         ? markerLink(item.reportId, item.markerKey)
         : studiesLink(item.reportId))}
       data-testid="attention-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 lg:gap-x-4">
         <span className="min-w-0 flex-1 basis-24">

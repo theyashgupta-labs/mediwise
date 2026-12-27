@@ -28,7 +28,7 @@ function MoveFirstRow({
     <li>
       <Link
         {...markerLink(reportId, item.markerKey)}
-        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="w-4 shrink-0 font-mono text-sm text-muted-foreground">{rank}</span>
         <span className="min-w-0 flex-1">
@@ -64,7 +64,7 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
         </ol>
         {rest.length > 0 && (
           <details className="group/more border-t">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
               <ChevronDown
                 className="size-4 transition-transform duration-(--duration-fast) group-open/more:rotate-180 motion-reduce:transition-none"
                 aria-hidden

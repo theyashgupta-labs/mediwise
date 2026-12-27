@@ -37,7 +37,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
       id={`study-${study.id}`}
       className="group/study scroll-mt-28 rounded-xl border bg-card open:flex open:h-full open:flex-col"
     >
-      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1 space-y-1.5">
           <h4 className="text-sm font-medium text-muted-foreground">
             {studyTitle(study)}

@@ -96,7 +96,7 @@ export function CreditsSettings({ credits }: { credits: number }) {
       </div>
       <Link
         to="/credits"
-        className="flex min-h-14 items-center gap-3 px-4 py-3 text-primary transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-12 lg:py-2"
+        className="flex min-h-14 items-center gap-3 px-4 py-3 text-primary transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:min-h-12 lg:py-2"
       >
         <span className="flex-1">
           {import.meta.env.MODE === "native" ? t.credits.title : copy.credits.more}

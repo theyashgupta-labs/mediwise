@@ -109,15 +109,6 @@ const knownFailures: Record<Theme, string[]> = {
   light: [
     "destructive on accent>destructive/10",
     "primary on glass-tint-bar>primary/10",
-    "ring/50 on background",
-    "ring/50 on card",
-    "ring/50 on popover",
-    "ring/50 on panel",
-    "ring/50 on accent",
-    "ring/50 on muted",
-    "ring/50 on glass-tint-bar",
-    "ring/50 on card>muted/50",
-    "ring/50 on card>accent/60",
     "input on glass-tint-surface",
     "input on glass-tint-bar",
     "optimal/12 on card",
@@ -135,15 +126,6 @@ const knownFailures: Record<Theme, string[]> = {
     "destructive on accent>destructive/20",
     "destructive on glass-tint-surface",
     "destructive on glass-tint-overlay",
-    "ring/50 on background",
-    "ring/50 on card",
-    "ring/50 on popover",
-    "ring/50 on panel",
-    "ring/50 on accent",
-    "ring/50 on muted",
-    "ring/50 on glass-tint-bar",
-    "ring/50 on card>muted/50",
-    "ring/50 on card>accent/60",
     "input on glass-tint-surface",
     "input on glass-tint-bar",
     "optimal/12 on card",
@@ -210,12 +192,15 @@ function webPairs(theme: Theme) {
     add("text", ["primary"], [[tint, "primary/10"]]);
   }
 
-  add("ui", ["ring", "input"], [...bases, "field"]);
-  add("ui", ["input"], ["glass-tint-surface", "glass-tint-bar"]);
+  add("ui", ["input"], [...bases, "field", "glass-tint-surface", "glass-tint-bar"]);
+  add("ui", ["ring"], [...surfaces, "accent", "field", "secondary", ...glassTints]);
   add(
     "ui",
-    ["ring/50"],
-    [...bases, "accent", "muted", "glass-tint-bar", ["card", "muted/50"], ["card", "accent/60"]],
+    ["ring"],
+    [
+      ["card", "muted/50"],
+      ["card", "accent/60"],
+    ],
   );
   add("ui", statuses, ["muted"]);
   add("ui", ["chart-1"], ["card", "background"]);
@@ -275,4 +260,11 @@ test("the contrast checker reports text that matches its background", () => {
     { kind: "text", foreground: "card", layers: ["card"] },
   ]);
   expect(failures).toEqual([{ name: "card on card", ratio: 1, minimum: 4.5 }]);
+});
+
+test.each(themes)("the half-opacity focus ring fails 3:1 in %s", (theme) => {
+  const failures = contrastFailures(theme, [
+    { kind: "ui", foreground: "ring/50", layers: ["background"] },
+  ]);
+  expect(failures).toMatchObject([{ name: "ring/50 on background", minimum: 3 }]);
 });
