@@ -14,8 +14,6 @@ test("an empty state can title a page or a section", () => {
     expect(screen.getByRole("heading", { level: 2, name: props.title })).toBeTruthy();
     view.rerender(<EmptyState {...props} level={4} />);
     expect(screen.getByRole("heading", { level: 4, name: props.title })).toBeTruthy();
-    view.rerender(<EmptyState icon={Inbox} title={props.title} level={1} />);
-    expect(view.container.querySelector("p")).toBeNull();
   } finally {
     view.unmount();
   }

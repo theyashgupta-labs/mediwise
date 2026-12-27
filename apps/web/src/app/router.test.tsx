@@ -201,6 +201,7 @@ test("an unknown URL shows a page heading and one link home", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
   ).toBeTruthy();
+  expect(screen.getByText("The page does not exist, or your account cannot open it.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.getAllByRole("link")).toHaveLength(1);
 });
@@ -225,6 +226,7 @@ test("a route error shows a page heading and a link home without error details",
   ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(screen.queryByRole("paragraph")).toBeNull();
   expect(screen.queryByText(/Sample loader failure/)).toBeNull();
 });
 
