@@ -237,10 +237,11 @@ async function sendToolRequest(
   body: Anthropic.MessageCreateParamsNonStreaming,
   usage: StepUsage,
   job: JobRead | undefined,
+  retryOnServerError = false,
 ) {
   const canRetry = job
     ? usage === job.usage.narrative || usage === job.usage.findings
-    : claudeUser.getStore() !== undefined;
+    : retryOnServerError || claudeUser.getStore() !== undefined;
   for (let attempt = 1; ; attempt++) {
     if (attempt === 2) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     await assertJobClaim("paid");
@@ -283,10 +284,11 @@ export async function callTool(
   system: string,
   content: Anthropic.ContentBlockParam[],
   usage: StepUsage,
+  options?: { retryOnServerError: true },
 ) {
   const job = jobRead.getStore();
   const body = toolRequest(tool, system, content, usage);
-  const response = await sendToolRequest(body, usage, job);
+  const response = await sendToolRequest(body, usage, job, options?.retryOnServerError);
   if (job && (response.stop_reason === "refusal" || response.stop_reason === "max_tokens")) {
     throw new ReadStoppedError(response.stop_reason);
   }

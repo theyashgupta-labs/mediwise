@@ -216,7 +216,9 @@ export async function writeAnswer(
   };
   const problems: AnswerProblem[] = [];
   const attempt = async (text: string) => {
-    const raw = await callTool(answerTool, answerSystem, [profile, { type: "text", text }], usage);
+    const raw = await callTool(answerTool, answerSystem, [profile, { type: "text", text }], usage, {
+      retryOnServerError: true,
+    });
     const { input, problems: found } = validateAnswer(raw, context);
     problems.push(...found);
     return { raw, input, problems: found };

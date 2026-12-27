@@ -195,8 +195,9 @@ It also skips retries if the connection fails after it sends the request.
 It can resend requests after HTTP 429 and 529.
 
 After HTTP 500, 502 or 503, report jobs can retry a narrative or findings call once.
-For these errors, script re-reads can retry any step once.
-Both jobs and scripts wait 1 second before the second attempt.
+For these errors, the assistant retries each answer draft once.
+Script re-reads can retry any step once for the same errors.
+Each retry starts after a 1-second wait.
 The failed call and the second attempt both count toward the applicable spending limits.
 
 The API removes the saved estimate when the call finishes.
