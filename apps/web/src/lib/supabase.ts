@@ -57,7 +57,7 @@ class BrowserAuthClient extends AuthClient {
 
     const refreshAccessToken = this["_refreshAccessToken"].bind(this);
     const notifiedTokens = new Set<string>();
-    this["_refreshAccessToken"] = async (refreshToken) => {
+    this["_refreshAccessToken"] = async (refreshToken: string) => {
       const result = await refreshAccessToken(refreshToken);
       if (result.error?.status !== 429) return result;
       result.error = new AuthRetryableFetchError(result.error.message, 429);
