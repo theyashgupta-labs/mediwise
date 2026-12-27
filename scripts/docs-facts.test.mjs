@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   maxFileBytes,
@@ -66,4 +66,23 @@ test("the decisions match the PDF text threshold and worker attempt limit", () =
   const attempts = read("apps/api/src/jobs/worker.ts").match(/const maxAttempts = (\d+)/)[1];
   expect(decisions).toContain(`fewer than ${chars} non-whitespace characters`);
   expect(decisions).toContain(`up to ${attempts} processing attempts per job`);
+});
+
+function checkVault(path, text) {
+  const retired = text.match(/with-env\.sh|env[- ]vault/i);
+  if (retired) throw new Error(`${path} still uses ${retired[0]}`);
+}
+
+test("the README and documentation omit retired vault names", () => {
+  checkVault("README.md", read("README.md"));
+  const files = readdirSync(new URL("../docs/", import.meta.url), { recursive: true });
+  for (const file of files) {
+    if (file.endsWith(".md")) checkVault(`docs/${file}`, read(`docs/${file}`));
+  }
+});
+
+test("the vault check rejects each retired name", () => {
+  for (const name of ["with-env.sh", "env-vault", "Env Vault"]) {
+    expect(() => checkVault("example.md", `Use ${name}.`)).toThrow("example.md");
+  }
 });

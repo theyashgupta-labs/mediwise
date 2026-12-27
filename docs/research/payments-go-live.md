@@ -67,7 +67,7 @@ The business name Codegenix is also present. The production site builds from the
 3. Yash: in the Cashfree production dashboard, set the business name and logo for the checkout.
 4. Yash: decide whether the placeholder phone is acceptable, or ask for a ticket that collects a real phone in the buy flow.
 5. Orchestrator: merge this branch before any flag goes on. Without the CSP fix the production checkout opens empty.
-6. Orchestrator: set `CASHFREE_APP_ID` and `CASHFREE_SECRET_KEY` on Render from the env-vault keys `CASHFREE_PROD_APP_ID` and `CASHFREE_PROD_SECRET_KEY`. Set `CASHFREE_ENV=production` and `PAYMENTS_WEBHOOK_URL=https://mediwise-api-ij2v.onrender.com/payments/webhook`.
+6. Orchestrator: set `CASHFREE_APP_ID` and `CASHFREE_SECRET_KEY` on Render from the Dispatch vault keys `CASHFREE_PROD_APP_ID` and `CASHFREE_PROD_SECRET_KEY`. Set `CASHFREE_ENV=production` and `PAYMENTS_WEBHOOK_URL=https://mediwise-api-ij2v.onrender.com/payments/webhook`.
 7. Yash or the orchestrator: register the webhook URL in the Cashfree production dashboard for the payment success event and the refund event. Without it a refund does not remove credits.
 8. Orchestrator: make sure that migrations `0013` and `0014` are on `mediwise-prod`.
 9. Orchestrator: set `PAYMENTS_ENABLED=true` on Render and restart. Set the GitHub variables `VITE_PAYMENTS_ENABLED=true` and `VITE_CASHFREE_MODE=production`, then run `deploy-web`.
