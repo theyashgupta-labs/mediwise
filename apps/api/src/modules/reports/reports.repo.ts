@@ -1132,6 +1132,21 @@ async function deleteOwnedReports(
   });
 }
 
+function reportNotInWork(id: string) {
+  return and(
+    eq(reports.id, id),
+    or(
+      ne(reports.status, "processing"),
+      notExists(
+        db
+          .select({ id: jobs.id })
+          .from(jobs)
+          .where(unfinishedJobsOf([id])),
+      ),
+    ),
+  );
+}
+
 export async function deleteReport(
   ownerUserId: string,
   id: string,
@@ -1139,29 +1154,13 @@ export async function deleteReport(
   history: HistoryRewrite,
 ) {
   const cipher = await cipherFor(ownerUserId);
-  return deleteOwnedReports(
-    ownerUserId,
-    and(
-      eq(reports.id, id),
-      or(
-        ne(reports.status, "processing"),
-        notExists(
-          db
-            .select({ id: jobs.id })
-            .from(jobs)
-            .where(unfinishedJobsOf([id])),
-        ),
-      ),
-    ),
-    isUnfinished,
-    { ...history, cipher },
-  );
+  return deleteOwnedReports(ownerUserId, reportNotInWork(id), isUnfinished, { ...history, cipher });
 }
 
 export function deleteDraftReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
   return deleteOwnedReports(
     ownerUserId,
-    and(eq(reports.id, id), eq(reports.status, "draft")),
+    and(reportNotInWork(id), ne(reports.status, "done")),
     isUnfinished,
   );
 }

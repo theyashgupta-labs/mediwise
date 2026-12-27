@@ -303,16 +303,64 @@ test("draft cleanup leaves another account's draft in place", async () => {
   expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
 });
 
-test.each(["queued", "done"] as const)("draft cleanup preserves a %s report", async (status) => {
+test("draft cleanup cancels a queued job without a debit", async () => {
   const upload = await draft(0);
   expect((await upload.confirm()).status).toBe(200);
-  if (status === "done") {
-    await db.update(reports).set({ status }).where(eq(reports.id, upload.id));
+  expect(await upload.queued()).toMatchObject([{ status: "queued" }]);
+  expect((await upload.removeDraft()).status).toBe(204);
+  expect(await upload.rows()).toEqual([]);
+  expect(await upload.queued()).toEqual([]);
+  expect(await upload.ledger()).toMatchObject([{ reason: "grant", delta: 1 }]);
+});
+
+async function chargedUpload() {
+  const upload = await draft(0);
+  expect((await upload.confirm()).status).toBe(200);
+  await chargeReport(upload.id, "job");
+  expect(await upload.ledger()).toContainEqual(
+    expect.objectContaining({ reportId: upload.id, reason: "upload", delta: -1 }),
+  );
+  return upload;
+}
+
+test.each([
+  { status: "done", job: "done" },
+  { status: "processing", job: "running" },
+  { status: "done", job: "running" },
+] as const)("draft cleanup keeps a $status report with a $job job", async ({ status, job }) => {
+  const upload = await chargedUpload();
+  const { id, userId } = upload;
+  await db.update(jobs).set({ status: job }).where(eq(jobs.userId, userId));
+  if (job === "running") {
+    await db.update(reports).set({ status: "processing" }).where(eq(reports.id, id));
   }
-  expect((await upload.removeDraft()).status).toBe(409);
-  expect(await upload.rows()).toEqual([{ id: upload.id, status }]);
-  expect(await upload.queued()).toHaveLength(1);
+  if (status === "done") await db.update(reports).set({ status }).where(eq(reports.id, id));
+  const response = await upload.removeDraft();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ title: "This file is already in your reports." });
+  expect(await upload.rows()).toEqual([{ id, status }]);
+  expect(await upload.queued()).toMatchObject([{ status: job }]);
+  expect(await upload.ledger()).toHaveLength(2);
   if (status === "done") expect((await upload.remove()).status).toBe(204);
+});
+
+test.each([
+  { status: "paused", job: "paused_budget" },
+  { status: "failed", job: "failed" },
+  { status: "processing", job: "failed" },
+  { status: "processing", job: null },
+] as const)("draft cleanup refunds a $status report (job: $job)", async ({ status, job }) => {
+  const upload = await chargedUpload();
+  const { id, userId } = upload;
+  if (job) await db.update(jobs).set({ status: job }).where(eq(jobs.userId, userId));
+  else await db.delete(jobs).where(eq(jobs.userId, userId));
+  await db.update(reports).set({ status }).where(eq(reports.id, id));
+  expect((await upload.removeDraft()).status).toBe(204);
+  expect(await upload.rows()).toEqual([]);
+  const entries = (await upload.ledger()).filter((row) => row.reportId === id);
+  expect(entries).toHaveLength(2);
+  expect(entries).toContainEqual(expect.objectContaining({ reason: "refund", delta: 1 }));
+  expect(entries.reduce((sum, row) => sum + row.delta, 0)).toBe(0);
 });
 
 test("invalid profile and draft IDs leave the draft unchanged", async () => {

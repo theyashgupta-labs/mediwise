@@ -36,6 +36,7 @@ export const reports: Messages["reports"] = {
     fileSize: (size: string) => `${size} MB`,
     uploadingFile: (name: string) => `${name} अपलोड हो रही है`,
     uploaded: "अपलोड हो गई",
+    earlierUploadKept: "आपका पिछला अपलोड आपकी रिपोर्टों में रहेगा। उसके लिए भी 1 क्रेडिट लगता है।",
     remove: (name: string) => `${name} हटाएँ`,
     sharedPrompt: (count: number) =>
       plural("hi", count, {

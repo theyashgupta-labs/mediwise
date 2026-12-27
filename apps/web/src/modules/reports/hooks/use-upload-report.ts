@@ -1,6 +1,7 @@
 import { reportFilesSchema } from "@mediwise/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
@@ -16,10 +17,10 @@ import { toReportFile } from "./use-selected-files";
 
 const pendingDeletes = new Set<string>();
 
-async function withDeleteTimeout(request: Promise<void>) {
+async function withDeleteTimeout<T>(request: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    return await Promise.race([
       request,
       new Promise<never>((_, reject) => {
         timer = setTimeout(reject, 10_000);
@@ -43,14 +44,34 @@ async function deleteDraft(id: string) {
 }
 
 async function deleteUnlessRead(id: string) {
-  try {
-    const report = await getReport(id);
-    if (report.status !== "done") await withDeleteTimeout(deleteReport(id));
-  } catch (error) {
+  const report = await getReport(id).catch((error: unknown) => {
     if (error instanceof ProblemError && [404, 409].includes(error.status)) return;
+    throw error;
+  });
+  if (!report) return false;
+  if (report.status === "done") return true;
+  await deleteReport(id);
+  return false;
+}
+
+async function deleteReplacedUpload(id: string) {
+  try {
+    await deleteReportDraft(id);
+    return false;
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 404) return deleteUnlessRead(id);
+    throw error;
+  }
+}
+
+async function cleanupReplacement(id: string) {
+  const kept = await withDeleteTimeout(deleteReplacedUpload(id)).catch((error: unknown) => {
+    if (error instanceof ProblemError && error.status === 404) return false;
+    if (error instanceof ProblemError && error.status === 409) return true;
     if (error instanceof Error && error.message) throw error;
     throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
-  }
+  });
+  if (kept) toast.info(reportsMessages(getT()).upload.earlierUploadKept);
 }
 
 /**
@@ -90,7 +111,7 @@ export function useUploadReport() {
         files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
       if (sameFiles && previous.profileId !== profileId) {
-        await deleteUnlessRead(previous.id);
+        await cleanupReplacement(previous.id);
       } else if (sameFiles) {
         try {
           return await confirmUpload(previous.id, files, profileId, true);
@@ -101,14 +122,7 @@ export function useUploadReport() {
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        await withDeleteTimeout(
-          deleteReportDraft(previous.id).catch((error: unknown) => {
-            if (error instanceof ProblemError && error.status === 404) {
-              return deleteUnlessRead(previous.id);
-            }
-            throw error;
-          }),
-        ).catch(() => undefined);
+        await cleanupReplacement(previous.id).catch(() => undefined);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });

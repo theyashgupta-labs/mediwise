@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { Hono } from "hono";
 import { createElement } from "react";
+import { toast } from "sonner";
 import { afterEach, expect, test, vi } from "vitest";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
@@ -61,6 +62,7 @@ function network(putStatus: number, handlers: Parameters<typeof fakeNetwork>[0] 
   const requests = fakeNetwork({
     "POST /reports": () => draft,
     [remove]: () => deleteReply(),
+    [removeDraft]: () => problem(404),
     ...handlers,
   });
   return () => requests.map(({ method, path }) => `${method} ${path}`);
@@ -253,6 +255,24 @@ async function failedConfirmation() {
 const getOriginal = `GET /reports/${id}`;
 const memberInput = { ...input, profileId: memberProfile.id };
 
+function expectKeptToast(kept: boolean) {
+  const title = "Your earlier upload stays in your reports. It also uses 1 credit.";
+  expect(toast.getToasts()).toMatchObject(kept ? [{ type: "info", title }] : []);
+}
+
+test.each([204, 409])(
+  "a profile change uses only draft cleanup when it returns %i",
+  async (status) => {
+    const result = await failedConfirmation();
+    const requests = replacementNetwork({ [removeDraft]: () => deleteReply(status) });
+    await act(async () => {
+      await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
+    });
+    expect(requests()).toEqual([removeDraft, "POST /reports", replacementConfirm]);
+    expectKeptToast(status === 409);
+  },
+);
+
 test.each([
   { status: "draft", deletion: 204 },
   { status: "queued", deletion: 204 },
@@ -272,7 +292,14 @@ test.each([
     await act(async () => {
       await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
     });
-    expect(requests()).toEqual([getOriginal, remove, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([
+      removeDraft,
+      getOriginal,
+      remove,
+      "POST /reports",
+      replacementConfirm,
+    ]);
+    expectKeptToast(deletion === 409);
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ body: expect.objectContaining({ profileId: memberProfile.id }) }),
     );
@@ -289,7 +316,8 @@ test.each(["done", 404, 409])(
     await act(async () => {
       await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
     });
-    expect(requests()).toEqual([getOriginal, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([removeDraft, getOriginal, "POST /reports", replacementConfirm]);
+    expectKeptToast(status === "done");
   },
 );
 
@@ -308,7 +336,9 @@ test.each(["done", "queued", "draft"])(
       });
     });
     expect(changed()).toEqual(
-      status === "done" ? [getOriginal, "POST /reports"] : [getOriginal, remove, "POST /reports"],
+      status === "done"
+        ? [removeDraft, getOriginal, "POST /reports"]
+        : [removeDraft, getOriginal, remove, "POST /reports"],
     );
 
     const retry = replacementNetwork({
@@ -338,13 +368,21 @@ test.each(["GET", "DELETE"])(
         message: "Request failed",
       });
     });
-    expect(first()).toEqual(method === "GET" ? [getOriginal] : [getOriginal, remove]);
+    expect(first()).toEqual(
+      method === "GET" ? [removeDraft, getOriginal] : [removeDraft, getOriginal, remove],
+    );
 
     const retry = replacementNetwork({ [getOriginal]: () => ({ id, status: "draft" }) });
     await act(async () => {
       await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
     });
-    expect(retry()).toEqual([getOriginal, remove, "POST /reports", replacementConfirm]);
+    expect(retry()).toEqual([
+      removeDraft,
+      getOriginal,
+      remove,
+      "POST /reports",
+      replacementConfirm,
+    ]);
 
     const laterId = "00000000-0000-4000-8000-000000000128";
     const laterConfirm = `POST /reports/${laterId}/uploaded`;
@@ -361,23 +399,30 @@ test.each(["GET", "DELETE"])(
   },
 );
 
-test("a stalled deletion on profile change shows an upload error after ten seconds", async () => {
-  const result = await failedConfirmation();
-  const requests = network(200, {
-    [getOriginal]: () => ({ id, status: "draft" }),
-    [remove]: never,
-  });
-  vi.useFakeTimers();
-  await act(async () => {
-    const attempt = result.current.upload.mutateAsync(memberInput).catch((error: unknown) => error);
-    await vi.waitFor(() => expect(requests()).toEqual([getOriginal, remove]));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await Promise.race([attempt, "still pending"])).toEqual(
-      new Error(reportsMessages(getT()).upload.errors.failed),
-    );
-  });
-  expect(requests()).toEqual([getOriginal, remove]);
-});
+test.each([removeDraft, remove])(
+  "a profile change shows an error after ten seconds when %s stalls",
+  async (stalled) => {
+    const result = await failedConfirmation();
+    const requests = network(200, {
+      [getOriginal]: () => ({ id, status: "draft" }),
+      [stalled]: never,
+    });
+    const expected = stalled === removeDraft ? [removeDraft] : [removeDraft, getOriginal, remove];
+    vi.useFakeTimers();
+    await act(async () => {
+      const attempt = result.current.upload
+        .mutateAsync(memberInput)
+        .catch((error: unknown) => error);
+      await vi.waitFor(() => expect(requests()).toEqual(expected));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await Promise.race([attempt, "still pending"])).toEqual(
+        new Error(reportsMessages(getT()).upload.errors.failed),
+      );
+    });
+    expect(requests()).toEqual(expected);
+    expectKeptToast(false);
+  },
+);
 
 test.each(["processing", "done", "failed"])(
   "a retry returns the original id for a %s report and completes the upload",
@@ -473,6 +518,7 @@ test.each([204, 409, 500])(
       await expect(next).resolves.toBe(replacementId);
     });
     expect(requests()).toEqual([removeDraft, "POST /reports", replacementConfirm]);
+    expectKeptToast(status === 409);
 
     const later = network(200, { [confirm]: () => ({ id, status: "queued" }) });
     await act(async () => {
@@ -509,6 +555,7 @@ test.each([
       "POST /reports",
       replacementConfirm,
     ]);
+    expectKeptToast(status === "done");
 
     const later = network(200, { [confirm]: () => ({ id, status: "queued" }) });
     await act(async () => {
