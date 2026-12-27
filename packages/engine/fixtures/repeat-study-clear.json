@@ -1957,5 +1957,41 @@
     "prior": true,
     "findings": "Hepatic nodule.",
     "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Uterus is normal. The left ovarian mass has resolved\npartially.",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterus is normal. The left ovarian mass has resolved\npartially.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Uterus is normal. Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterus is normal. Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovarian mass is no longer seen\n(limited view).",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovarian mass is no longer seen\n(limited view).",
+    "prior": true,
+    "expected": "open"
   }
 ]
