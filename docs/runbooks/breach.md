@@ -20,9 +20,9 @@ A breach can show in these places. Check each place when you get a signal.
 | Signal | Where to look |
 |---|---|
 | A security report | GitHub, `theyashgupta/mediwise`, Security, Advisories. The email inbox of the contact address in `SECURITY.md`. |
-| An error or a request pattern that you do not expect | Render, `mediwise-api`, Logs. Each line starts with the request id. |
+| An error or a request pattern that you do not expect | Render, `mediwise-api`, Logs. Request logs start with the request ID. Worker logs have no request ID. |
 | Database or storage access that you do not expect | Supabase, `mediwise-prod`, Logs, Logs Explorer. Select the Postgres, API Gateway and Storage sources. |
-| A Claude spend that you do not expect | Anthropic Console, Usage. The MediWise operator page, `/admin`. |
+| A Claude spend that you do not expect | Anthropic Console, Usage. The admin API, `GET /admin/spend`. |
 | A payment event that you do not expect | Cashfree Merchant Dashboard, Transactions. |
 | A secret in a commit | GitHub, `theyashgupta/mediwise`, Security, Secret scanning alerts. |
 
@@ -34,11 +34,11 @@ A breach can show in these places. Check each place when you get a signal.
 
 Stop the access first. Then rotate each secret that the breach may have exposed. If you do not know which secret leaked, rotate all of them.
 
-### 2.1 Stop new uploads and reads
+### 2.1 Stop new uploads and worker reads
 
 1. Open Render, `mediwise-api`, Environment.
 2. Set `CLAUDE_HARD_STOP` to `true`. The API then refuses each new upload with a 503.
-3. If the job worker is part of the breach, set `RUN_WORKER` to `false`.
+3. Set `RUN_WORKER` to `false` to stop the worker after deployment.
 4. Click Save, rebuild, and deploy.
 
 ### 2.2 Rotate SUPABASE_SERVICE_ROLE_KEY
@@ -48,7 +48,7 @@ This key gives full access to the database and the storage bucket.
 1. Open Supabase, `mediwise-prod`, Project Settings, API Keys.
 2. If the project uses the new secret keys: create a new secret key. Copy it with the copy button.
 3. If the project uses the legacy `service_role` key: open Project Settings, JWT Keys, and rotate the JWT secret. This also changes the anon key and signs out every user.
-4. Open Render, `mediwise-api`, Environment. Paste the new key into `SUPABASE_SERVICE_ROLE_KEY`. Click Save, rebuild, and deploy.
+4. Open Render, `mediwise-api`, Environment. Paste the new key into `SUPABASE_SERVICE_ROLE_KEY`. For legacy HS256 tokens, also update `SUPABASE_JWT_SECRET` if the JWT secret changed. Click Save, rebuild, and deploy.
 5. If the anon key changed: open GitHub, `theyashgupta/mediwise`, Settings, Secrets and variables, Actions. Update `VITE_SUPABASE_ANON_KEY`. Run the `deploy-web` workflow.
 6. Make sure that `curl https://mediwise-api-ij2v.onrender.com/health` returns status 200.
 7. Delete the old secret key in Project Settings, API Keys.
@@ -82,11 +82,11 @@ Do not change `ANTHROPIC_USER_SALT`. A new value gives each user a new id at Ant
 4. Click Save, rebuild, and deploy. The webhook signature check uses the new key from this time.
 5. Make sure that the old key no longer shows in the Cashfree dashboard.
 
-### 2.6 Rotate the data key, if present
+### 2.6 Rotate the master key
 
-Do this step only when Render, `mediwise-api`, Environment, has `DATA_KEY_V1` or a later version.
+Check `DATA_KEY_V1` and `DATA_KEY_V2` in Render, `mediwise-api`, Environment.
 
-1. Do the data key rotation steps in `docs/DEPLOY.md`.
+1. For a rotation from `DATA_KEY_V1` to `DATA_KEY_V2`, follow the master key steps in `docs/DEPLOY.md`.
 2. Keep the old key until those steps tell you to remove it. A removed key makes its encrypted rows unreadable.
 
 ### 2.7 Close other access
@@ -113,7 +113,7 @@ Find which data, which users and which time window. Save the logs first, because
 
 ### 3.3 Find the tables and the files
 
-These tables hold health data or personal data: `profiles`, `reports`, `report_files`, `report_markers`, `studies`, `study_measurements`, `findings`, `follow_ups`, `episodes`, `report_links`, `report_shares`, `assistant_questions`, `consent_records`, `payment_orders`, `credits_ledger`, `jobs`. The storage bucket `reports` holds the report files.
+These tables hold health data or personal data: `profiles`, `reports`, `report_files`, `report_markers`, `studies`, `study_measurements`, `findings`, `follow_ups`, `episodes`, `report_links`, `report_shares`, `assistant_questions`, `consent_records`, `payment_orders`, `credits_ledger`, `jobs`. Also check `report_share_opens`, `read_usage`, `marker_alias_suggestions`, `assistant_reviews`, `user_keys`, `deletion_log` and `storage_deletions` for related records. The storage bucket `reports` holds the report files.
 
 1. In the logs, find each table and each storage path that the access read or changed.
 2. A storage path is `<user id>/<report id>/<index>.<ext>`. After identity pages are trimmed, the PDF path is `<user id>/<report id>/<uuid>.pdf`.
@@ -150,7 +150,7 @@ Send each notice before its deadline. Count each deadline from the time in part 
 ### 4.1 Users
 
 1. Write one email. Say what happened, which data, which window, what MediWise did, what the user can do, and the contact address.
-2. Send it from the contact address in `apps/web/src/modules/payments/config/policies.ts`.
+2. Send it from the contact address in `packages/shared/src/index.ts` (`contact`).
 3. Put the addresses in Bcc. Never put the addresses of other users in To or Cc.
 4. Write down the time that you sent each email.
 
