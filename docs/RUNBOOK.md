@@ -74,6 +74,11 @@ Search for `api listening on` after the start time of the new deploy. Ignore ear
 A missing or invalid required variable prevents startup.
 Remove private data from the last error line. Send the line to the owner.
 
+After `api listening on`, the new instance logs `alive uptime=` each 30 seconds for 15 minutes. In the Render logs, select only the new instance.
+
+- If the `alive` lines continue and there is no `GET /health` line, no health check got to the app. Tell the owner.
+- If the `alive` lines stop or come late, the process stopped, had too little CPU or lost its logs. Send the last lines to the owner.
+
 For the web, read the result of the [`check` job](DEPLOY.md#deploy-the-web).
 If the job is in progress, wait. A wait of 5 minutes alone does not indicate failure. If the job failed, the web does not deploy. Send the name of the failed step to the owner.
 

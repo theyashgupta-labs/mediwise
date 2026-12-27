@@ -4,6 +4,8 @@ import type { RequestIdVariables } from "hono/request-id";
 import { env } from "../config/env.js";
 
 const maxMessage = 500;
+const heartbeatIntervalMs = 30_000;
+const maxHeartbeats = 30;
 
 /** Worker logs have no request ID. */
 function withRequestId(args: unknown[]) {
@@ -43,5 +45,15 @@ export const log = {
   warn: (...args: unknown[]) => console.warn(...prepare(args)),
   error: (...args: unknown[]) => console.error(...prepare(args)),
 };
+
+export function startHeartbeat() {
+  let count = 0;
+  const timer = setInterval(() => {
+    log.info(`alive uptime=${Math.floor(process.uptime())}s`);
+    count += 1;
+    if (count === maxHeartbeats) clearInterval(timer);
+  }, heartbeatIntervalMs);
+  timer.unref();
+}
 
 export const requestLogger = logger((message, ...rest) => log.info(message, ...rest));
