@@ -340,9 +340,11 @@ function alertDraft(finding: StoredFinding, current: Visit) {
 }
 
 export function storedFindingQuestion(finding: StoredFinding, current: Visit) {
-  return finding.kind === "study_alert"
-    ? alertDraft(finding, current)?.askDoctor
-    : markerQuestion(finding, current);
+  if (finding.kind === "study_alert") return alertDraft(finding, current)?.askDoctor;
+  const question = markerQuestion(finding, current);
+  if (question || finding.kind !== "change") return question;
+  const marker = pickMarkers(current).get(finding.citedKeys?.[0] ?? "");
+  return marker?.row.status === "risk" ? riskFinding(marker).askDoctor : undefined;
 }
 
 /** A stored body can still refer to a later report that no longer settles the finding. */

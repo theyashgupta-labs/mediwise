@@ -275,6 +275,55 @@ test("a reopened risk replaces the fifth open risk and keeps the stored alert", 
   expect(result.doctorQuestions).toEqual([...lipidQuestions.slice(0, 4), question, riskQuestion]);
 });
 
+test("a reopened risk replaces the last watch change and keeps the stored B12 pattern", () => {
+  const names = [
+    "Non-HDL cholesterol",
+    "LDL cholesterol",
+    "HDL cholesterol",
+    "Triglycerides",
+    "Total cholesterol",
+  ];
+  const changes = lipids.map((marker, i) => ({
+    ...reopenedChange,
+    citedKeys: [marker.markerKey],
+    title: `${names[i]} worsening: 60 mg/dL in Jan 2025, ${marker.value} mg/dL in Feb 2025`,
+  }));
+  const markers = lipids.map((marker) => ({ ...marker, status: "watch" as const }));
+  const current = { ...risk, markers: [...markers, ...risk.markers] };
+  const watch = changes.map((finding) => reopenedAlert(finding, current)!.askDoctor!);
+  const pattern = "Could my high homocysteine come from low vitamin B12?";
+  const sequence = { ...unlinked, current };
+  const result = settleStored(earlierId, sequence, {
+    findings: [
+      ...changes.map((finding) => ({ ...finding, body: "Review this change." })),
+      ...storedRisk.findings,
+    ],
+    doctorQuestions: [...watch, pattern],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([...watch.slice(0, 4), pattern, riskQuestion]);
+});
+
+test("an improving marker still at risk keeps its first stored question when TSH reopens", () => {
+  const vldl = lipid("vldl_cholesterol", 55);
+  const current = { ...lipidVisit, markers: [vldl, ...lipidVisit.markers] };
+  const improving = {
+    ...lipidFinding(vldl),
+    kind: "change" as const,
+    title: "VLDL cholesterol improving: 70 mg/dL in Jan 2025, 55 mg/dL in Feb 2025",
+    body: "Review this change.",
+  };
+  const first = reopenedAlert(lipidFinding(vldl), current)!.askDoctor!;
+  const openRisks = lipidRisks.map((finding) => ({ ...finding, body: "Review this result." }));
+  const sequence = { ...unlinked, current };
+  const result = settleStored(earlierId, sequence, {
+    findings: [improving, ...openRisks, ...storedRisk.findings],
+    doctorQuestions: [first, ...lipidQuestions],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([first, ...lipidQuestions.slice(0, 4), riskQuestion]);
+});
+
 test("settling HDL moves the open Non-HDL risk behind watch questions but keeps its slot", () => {
   const hdl = lipid("hdl_cholesterol", 30);
   const repeatHdl = { ...hdl, value: 60, status: "optimal" as const };

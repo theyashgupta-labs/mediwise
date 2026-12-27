@@ -204,11 +204,13 @@ export function settleStored(
   if (alerts.length || markers.length) {
     const openAlerts = new Set<string>();
     const openRisks = new Set<string>();
+    const openNonRisks = new Set<string>();
     for (const { finding, severity, reopened } of open) {
-      const alert = finding.kind === "study_alert";
-      if (!alert && severity !== "risk") continue;
       const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
-      if (question) (alert ? openAlerts : openRisks).add(question);
+      if (!question) continue;
+      if (finding.kind === "study_alert") openAlerts.add(question);
+      else if (severity === "risk") openRisks.add(question);
+      else openNonRisks.add(question);
     }
     const riskMarkers = open
       .filter(({ severity }) => severity === "risk")
@@ -220,6 +222,7 @@ export function settleStored(
       ...available.filter((question) => openAlerts.has(question)),
       ...riskMarkers,
       ...available.filter((question) => openRisks.has(question)),
+      ...available.filter((question) => !openNonRisks.has(question)),
       ...available,
       ...markers,
     ]);
