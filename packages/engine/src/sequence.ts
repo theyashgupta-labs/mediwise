@@ -243,7 +243,7 @@ const sizedKeys = new Set(
   studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined).map(({ key }) => key),
 );
 const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
-const measurementStart = /^(?:it )?(?:measur|size|dimension)/i;
+const measurementStart = /^[-–•*(~\s]*(?:\d|approx|largest|(?:it )?(?:measur|size|dimension))/i;
 
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
 function findingCandidates(text: string) {

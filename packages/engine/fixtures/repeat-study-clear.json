@@ -1,6 +1,30 @@
 [
   {
     "answer": "Normal study.",
+    "findings": "Cyst in right ovary.\n45 x 40 mm.",
+    "withoutSize": "Cyst in right ovary.\n12 x 10 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n- 45 mm.",
+    "withoutSize": "Right ovarian cyst.\n- 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nApprox. size 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nApprox. size 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nLargest diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nLargest diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
     "findings": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is 45 mm.",
     "withoutSize": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is",
     "expected": "open"
