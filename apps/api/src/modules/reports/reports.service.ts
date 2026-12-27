@@ -39,6 +39,7 @@ import {
   pdfTrimFailureMessage,
   problemText,
   trimFailureMessage,
+  uncheckedFilesMessage,
 } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
@@ -785,7 +786,9 @@ export async function retryReport(
   const files = await repo.listReportFiles(id, userId);
   if (files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
     const message =
-      report.error === pdfTrimFailureMessage ? pdfTrimFailureMessage : trimFailureMessage;
+      report.error === pdfTrimFailureMessage || report.error === uncheckedFilesMessage
+        ? report.error
+        : trimFailureMessage;
     throw new AppError(409, message);
   }
   if (report.status !== "failed")

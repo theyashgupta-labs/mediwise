@@ -5,6 +5,8 @@ const review = (text: string) => text;
 
 export const trimFailureMessage =
   "We could not remove the ID page, so we deleted every file of this report. Upload the report again.";
+export const uncheckedFilesMessage =
+  "We could not check every file for an ID page, so we deleted the unchecked files. Upload the report again.";
 export const pdfTrimFailureMessage =
   "We could not remove the ID page from this PDF. Upload the report without that page.";
 
@@ -50,6 +52,9 @@ const hindi = {
     "MediWise अभी रिपोर्ट नहीं पढ़ सकता। बाद में फिर कोशिश करें।",
   ),
   [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
+  [uncheckedFilesMessage]: review(
+    "हम हर फ़ाइल में पहचान पत्र वाले पेज की जाँच नहीं कर सके। इसलिए हमने वे फ़ाइलें हटा दीं जिनकी जाँच नहीं हुई। रिपोर्ट फिर से अपलोड करें।",
+  ),
   [trimFailureMessage]: review(
     "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने इस रिपोर्ट की हर फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
   ),
