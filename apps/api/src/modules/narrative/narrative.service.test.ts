@@ -203,19 +203,23 @@ describe("writeNarrative", () => {
     expect(narrative?.sections[1]?.sentences).toEqual([{ text: body.text, markerKeys: ["tsh"] }]);
   });
 
-  test("a citation correction keeps the exact verdict caveat in the headline", async () => {
-    const report = { ...output, verdict: `${output.verdict} ${unchecked}` };
-    const original = { ...headline, text: unchecked, citedKeys: ["ldl_cholesterol"] };
-    const fix = { ...headline, text: "One marker was unchecked.", citedKeys: ["tsh"] };
-    edge.create
-      .mockResolvedValueOnce(toolUse([headline, original]))
-      .mockResolvedValueOnce(toolUse([fix]));
-    const usage: NarrativeUsage = stepUsage("stub");
+  test.each([unchecked, "Thyroid stimulating hormone is the one to move first.", headline.text])(
+    'a citation correction keeps the exact headline sentence "%s"',
+    async (text) => {
+      const report = { ...output, verdict: `${output.verdict} ${unchecked}` };
+      const original = { ...headline, text, citedKeys: ["ldl_cholesterol"] };
+      const other = text === unchecked ? headline : { ...headline, text: unchecked };
+      const fix = { ...headline, text: "One marker was unchecked.", citedKeys: ["tsh"] };
+      edge.create
+        .mockResolvedValueOnce(toolUse([other, original]))
+        .mockResolvedValueOnce(toolUse([fix]));
+      const usage: NarrativeUsage = stepUsage("stub");
 
-    const narrative = await writeNarrative(report, profile, usage);
-    expect(narrative?.sections[0]?.sentences[1]).toEqual({ text: unchecked, markerKeys: ["tsh"] });
-    expect(usage.rejections).toEqual(["unknown_key"]);
-  });
+      const narrative = await writeNarrative(report, profile, usage);
+      expect(narrative?.sections[0]?.sentences[1]).toEqual({ text, markerKeys: ["tsh"] });
+      expect(usage.rejections).toEqual(["unknown_key"]);
+    },
+  );
 
   test("a rewritten headline with both verdict caveats passes", async () => {
     const report = { ...output, verdict: `${summary} ${advice} ${unchecked}` };

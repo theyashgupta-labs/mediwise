@@ -319,7 +319,7 @@ export async function writeNarrative(
       `${ask}\n\nWe rejected your previous write_narrative call:\n${reasons.map((reason) => `- ${reason}`).join("\n")}\nCall it again and fix every problem.`,
     );
   } else {
-    const caveats = verdictCaveats(verdict);
+    const hasCaveats = verdictCaveats(verdict).length > 0;
     const indexes = [...new Set(problems.map(({ index }) => index!))];
     const fixes = await draft(fixRequest(first, indexes, problems));
     next =
@@ -329,7 +329,9 @@ export async function writeNarrative(
           ? first.map((sentence, index) => {
               const fix = fixes[indexes.indexOf(index)];
               if (!fix) return sentence;
-              if (caveats.includes(sentence.text)) return { ...sentence, citedKeys: fix.citedKeys };
+              if (hasCaveats && sentence.section === "The headline") {
+                return { ...sentence, citedKeys: fix.citedKeys };
+              }
               return { ...fix, section: sentence.section };
             })
           : fixes;
