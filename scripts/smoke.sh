@@ -16,16 +16,18 @@ has_header() {
 }
 
 delete_profile() {
+  trap '' HUP INT QUIT TERM
   local id=$pending_profile
   pending_profile=
-  call -X DELETE "$API_URL/profiles/$id" >/dev/null || fail "DELETE /profiles/$id"
+  call -X DELETE --max-time 30 "$API_URL/profiles/$id" >/dev/null || fail "DELETE /profiles/$id"
 }
 
 pending_profile=
 wake=$(mktemp -d)
-trap 'rm -rf "$wake"; if [ -n "$pending_profile" ]; then delete_profile; fi' EXIT
+trap 'rm -rf "$wake" || true; if [ -n "$pending_profile" ]; then delete_profile; fi' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
 trap 'exit 143' TERM
 guide='See docs/DEPLOY.md, "Render free: sleep and wake".'
 code=$(curl -q -sS --max-time 120 -D "$wake/headers" \
@@ -76,9 +78,9 @@ email=$(call "$API_URL/me" | jq -esr 'if length == 1 then .[0].email else false 
 [ "$email" = "$SMOKE_EMAIL" ] || fail "GET /me"
 pass "GET /me"
 
-profile=$(call -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian","permissionConfirmed":true}' |
-  jq -esr '(select(length == 1) | .[0].id | strings | select(test("^[a-zA-Z0-9-]+$"))) // false') || fail "POST /profiles"
-pending_profile=$profile
+pending_profile=$(call -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian","permissionConfirmed":true}' |
+  jq -esr '(select(length == 1) | .[0].id | strings | select(test("^[a-zA-Z0-9-]+$"))) // empty') || fail "POST /profiles"
+profile=$pending_profile
 pass "POST /profiles"
 
 call "$API_URL/reports?profileId=$profile" | jq -es 'length == 1 and .[0].items == []' >/dev/null || fail "GET /reports"

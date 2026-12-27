@@ -17,6 +17,10 @@ function smoke(fault) {
 case "$*" in
   *DELETE*)
     echo "\${!#}" >> "$deletes"
+    if [[ $fault == deleteTerm ]]; then
+      kill -TERM "$smoke_pid" "$$"
+      echo complete >> "$deletes"
+    fi
     if [[ $fault == cleanup || $fault == delete ]]; then exit 22; fi ;;
   */health)
     while [[ $# -gt 0 && $1 != -D ]]; do shift; done
@@ -28,7 +32,9 @@ case "$*" in
     if [[ $fault == token ]]; then echo '{}'; else echo '{"access_token":"abc"}'; fi ;;
   */me) echo '{"email":"demo@example.invalid"}'; if [[ $fault == me ]]; then exit 18; fi ;;
   *POST*)
-    if [[ $fault == profile ]]; then echo '{}'; else echo '{"id":"sample"}'; fi ;;
+    if [[ $fault == profile ]]; then echo '{}'; else echo '{"id":"sample"}'; fi
+    if [[ $fault == postTerm ]]; then kill -TERM "$smoke_pid"; fi
+    if [[ $fault == post ]]; then exit 18; fi ;;
   */reports*)
     if [[ $fault == empty ]]; then exit 0; fi
     if [[ $fault == reports || $fault == cleanup ]]; then echo '{}'; else echo '{"items":[]}'; fi ;;
@@ -53,7 +59,8 @@ PATH="$original" exec jq "$@"
       { mode: 0o700 },
     );
   }
-  const result = spawnSync("bash", [join(import.meta.dirname, "smoke.sh")], {
+  const script = join(import.meta.dirname, "smoke.sh");
+  const result = spawnSync("bash", ["-c", 'export smoke_pid=$$; exec bash "$0"', script], {
     encoding: "utf8",
     env: {
       PATH: dir + ":" + process.env.PATH,
@@ -105,4 +112,23 @@ test("TERM after profile creation deletes the profile once", () => {
   const result = smoke("term");
   expect(result.status).toBe(143);
   expect(result.deletes).toBe(sampleDelete);
+});
+
+test("TERM during POST deletes the returned profile once", () => {
+  const result = smoke("postTerm");
+  expect(result.status).toBe(143);
+  expect(result.deletes).toBe(sampleDelete);
+});
+
+test("a failed POST with a valid id deletes the returned profile once", () => {
+  const result = smoke("post");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("FAIL  POST /profiles");
+  expect(result.deletes).toBe(sampleDelete);
+});
+
+test("DELETE completes once when the script and curl receive TERM", () => {
+  const result = smoke("deleteTerm");
+  expect(result.status).toBe(0);
+  expect(result.deletes).toBe(sampleDelete + "complete\n");
 });
