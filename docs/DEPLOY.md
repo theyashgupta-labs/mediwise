@@ -750,7 +750,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the hard stop, the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -770,7 +770,7 @@ A re-read also fails if the new results lose all markers, all studies, the score
 
 A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
 
-The command stops the entire run when spending reaches either cap. The warning gives the cap, the first unread report ID and the number of unread reports. When the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
+The command stops the entire run when spending reaches either cap or `CLAUDE_HARD_STOP` is `true`. The warning gives the reason (`monthly`, `daily` or `hard-stop`), the first unread report ID and the number of unread reports. When the hard stop is off and the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 
