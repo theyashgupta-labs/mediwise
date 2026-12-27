@@ -17,6 +17,7 @@ import {
   notInArray,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -619,8 +620,14 @@ async function lockBirthProfile(tx: Tx, profileId: string, birth: ReportResult["
     .for("no key update");
 }
 
-function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL, required?: SQL) {
-  const copies = storedFileHashes(profileId, ne(storedReport.id, id), alsoInclude);
+function uncoveredFiles(
+  id: string,
+  profileId: string,
+  alsoInclude?: SQL,
+  required?: SQL,
+  eligible?: SQL,
+) {
+  const copies = storedFileHashes(profileId, and(ne(storedReport.id, id), eligible)!, alsoInclude);
   return db
     .select({ id: reportFiles.id })
     .from(reportFiles)
@@ -634,11 +641,22 @@ function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL, requir
     );
 }
 
+function paidReport(id: SQLWrapper, userId: string) {
+  return sql`(select ${balance} from ${creditsLedger}
+    where ${creditsLedger.userId} = ${userId} and ${creditsLedger.reportId} = ${id}) < 0`;
+}
+
+function coveredHash() {
+  const reportId = sql`(${jobs.payload}->>'reportId')`;
+  return sql`encode(sha256(convert_to(${reportId} || ${reportFiles.sha256}, 'UTF8')), 'hex')`;
+}
+
 async function refundCoveredUpload(
   tx: Tx,
   userId: string,
   profileId: string,
   id: string,
+  emptyLabs: string[],
   jobId?: string,
 ) {
   if (!jobId) return;
@@ -668,14 +686,38 @@ async function refundCoveredUpload(
     exists(classified),
     exists(additionalFiles),
   );
-  const required = or(
-    isNull(reportFiles.pageClasses),
-    arrayOverlaps(reportFiles.pageClasses, readableClasses),
+  const deletedCopy = tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.userId, userId),
+        eq(jobs.kind, "process_report"),
+        sql`${jobs.payload}->>'reportId' = ${id}`,
+        sql`(${jobs.payload}->'covered') ? ${coveredHash()}`,
+      ),
+    );
+  const required = and(
+    notExists(deletedCopy),
+    or(isNull(reportFiles.pageClasses), arrayOverlaps(reportFiles.pageClasses, readableClasses)),
   );
+  const withResults = and(required, notInArray(reportFiles.id, emptyLabs));
+  const paid = paidReport(storedReport.id, userId);
   const rows = await tx
     .select({ id: reportFiles.id })
     .from(reportFiles)
-    .where(and(kept, notExists(uncoveredFiles(id, profileId, unfinished, required))))
+    .where(
+      and(
+        kept,
+        or(
+          notExists(uncoveredFiles(id, profileId, unfinished, required)),
+          and(
+            inArray(reportFiles.id, emptyLabs),
+            notExists(uncoveredFiles(id, profileId, unfinished, withResults, paid)),
+          ),
+        ),
+      ),
+    )
     .limit(1);
   if (rows.length) await refundHeldCredits(tx, userId, [id]);
 }
@@ -702,6 +744,7 @@ export async function saveReportResult(
   jobId?: string,
   onDuplicate?: (tx: Tx, reportId: string) => Promise<void>,
   historyIds: string[] = [],
+  emptyLabs: string[] = [],
 ): Promise<boolean | "skipped" | "stale" | "duplicate"> {
   const cipher = await cipherForReport(id);
   if (!cipher) return false;
@@ -759,7 +802,7 @@ export async function saveReportResult(
     await clearReportText(tx, [
       { profileId: owner.profileId, episodeId: locked.episodeId, affectsText: true },
     ]);
-    await refundCoveredUpload(tx, owner.userId, owner.profileId, id, jobId);
+    await refundCoveredUpload(tx, owner.userId, owner.profileId, id, emptyLabs, jobId);
     for (const { id: fileId, ...patch } of fileUpdates) {
       await tx.update(reportFiles).set(patch).where(eq(reportFiles.id, fileId));
     }
@@ -835,11 +878,25 @@ export async function requeueFailedReport(
       return;
     }
     check(uploads, waiting);
-    await retireJobs(tx, unfinishedJobsOf([id]), ownerUserId);
+    const unfinished = unfinishedJobsOf([id]);
+    const covered = sql<string[]>`${jobs.payload}->'covered'`;
+    const [previous] = await tx
+      .select({ covered })
+      .from(jobs)
+      .where(
+        and(
+          unfinished,
+          eq(jobs.userId, ownerUserId),
+          eq(jobs.kind, "process_report"),
+          isNotNull(covered),
+        ),
+      )
+      .limit(1);
+    await retireJobs(tx, unfinished, ownerUserId);
     await tx.insert(jobs).values({
       kind: "process_report",
       userId: ownerUserId,
-      payload: { reportId: id, userId: ownerUserId, operatorRetry },
+      payload: { reportId: id, userId: ownerUserId, operatorRetry, covered: previous?.covered },
     });
   });
 }
@@ -1033,6 +1090,47 @@ async function deleteOwnedReports(
       await tx.delete(findings).where(eq(findings.reportId, id));
       if (rows.length) await tx.insert(findings).values(rows);
     }
+    const pending = alias(reports, "pending");
+    const file = alias(reportFiles, "pending_file");
+    const coverage = tx
+      .select({
+        jobId: jobs.id,
+        hashes: sql`jsonb_agg(distinct ${coveredHash()})`.as("hashes"),
+      })
+      .from(reports)
+      .innerJoin(reportFiles, eq(reportFiles.reportId, reports.id))
+      .innerJoin(pending, eq(pending.profileId, reports.profileId))
+      .innerJoin(file, eq(file.reportId, pending.id))
+      .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${pending.id}::text`)
+      .where(
+        and(
+          match,
+          or(
+            eq(reports.status, "done"),
+            and(eq(reports.status, "processing"), isNotNull(reports.patterns)),
+          ),
+          paidReport(reports.id, ownerUserId),
+          isNull(reportFiles.skipReason),
+          isNotNull(reportFiles.sha256),
+          isNull(file.skipReason),
+          or(isNull(file.sha256), eq(file.sha256, reportFiles.sha256)),
+          inArray(pending.status, ["queued", "processing", "paused"]),
+          eq(jobs.userId, ownerUserId),
+          eq(jobs.kind, "process_report"),
+          inArray(jobs.status, ["queued", "running", "paused_budget"]),
+          paidReport(pending.id, ownerUserId),
+        ),
+      )
+      .groupBy(jobs.id)
+      .as("coverage");
+    await tx
+      .update(jobs)
+      .set({
+        payload: sql`jsonb_set(${jobs.payload}, '{covered}',
+          coalesce(${jobs.payload}->'covered', '[]'::jsonb) || ${coverage.hashes})`,
+      })
+      .from(coverage)
+      .where(eq(jobs.id, coverage.jobId));
     const deleted = await tx
       .delete(reports)
       .where(match)
