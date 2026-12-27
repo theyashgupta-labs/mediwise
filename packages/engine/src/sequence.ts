@@ -218,31 +218,43 @@ const organWords = [
   /\bthyroid\b/i,
   /\bbrain\b/i,
   /\bpancreas\b/i,
+  /\burinary bladder\b/i,
+  /\bspleen\b/i,
+  /\bprostate\b/i,
+  /\badrenals?\b/i,
 ];
 
 const separateFromFinding = /\bseparate(?:ly)? from (?:it|(?:the|this) (mass|lesion))\.?$/;
-const uncertain =
-  /\?|\b(not (?:(?:well |fully |adequately )?(?:seen|visuali[sz]ed|assessed|evaluated|examined|imaged|included|scanned|studied)|ruled out|excluded)|non[- ]visuali[sz](?:ed|ation)|incomplete|inadequate|could not|couldn[’']t|can ?not|obscured|limited|suboptimal|poor(?:ly)?|bowel gas|suspected|possible|partial(?:ly)?|persist(?:s|ent|ing)|still|residual|unchanged)\b/;
-const region = "(?:abdomen(?: and pelvis)?|pelvis|breasts?|chest|neck|head|limbs?|knee|whole body)";
+const region =
+  "(?:(?:whole )?abdomen(?: and pelvis)?|pelvis|breasts?|chest|neck|head|limbs?|knee|whole body)";
 const side = "(?:left|right|lt|rt|both|either|bilateral)";
-const anatomy = `(?:${region}|adnexal?|ovarian|ovaries|ovary|uterus|renal|kidneys?|liver|hepatic|gall ?bladder|pelvic|abdominal|lungs?|thyroid|brain)`;
+const organ =
+  "(?:adnexa|ovaries|ovary|uterus|kidneys?|liver|gall ?bladder|lungs?|thyroid|brain|pancreas|urinary bladder|spleen|prostate|adrenals?)";
+const anatomy = `(?:${region}|${organ}|adnexal|ovarian|renal|hepatic|pelvic|abdominal)`;
+const namedOrgan = `(?:${side} )?${organ}`;
+const normalOrgans = new RegExp(
+  `^${namedOrgan}(?:, ${namedOrgan})*(?: and ${namedOrgan})? (?:is|are) normal(?: in size(?: and echotexture)?)?\\.?$`,
+);
+const otherClear =
+  /^no (?:free fluid(?: in (?:the )?(?:pod|pelvis|abdomen))?|lymphadenopathy)(?: is seen)?\.?$/;
 const place = ` in (?:the )?(?:${side} )?${anatomy}`;
 const noun =
   "(?:mass(?:es)?|lesions?|nodules?|cysts?|calcul(?:us|i)|(?:gall)?stones?|hydronephrosis|effusions?|consolidation|cardiomegaly|st[- ](?:segment[- ])?(?:elevation|depression)|(?:atrial )?(?:fibrillation|flutter)|complete heart block|atypia|malignancy|carcinoma|neoplasms?)";
-const findingNoun = `(?:(?:focal|solid|cystic|pleural|${side}|${anatomy}) )*${noun}`;
+const findingNoun = `(?:(?:focal|pleural|${side}|${anatomy}) )*${noun}`;
 const findings = `${findingNoun}(?:(?:, ?| )(?:and |or )?${findingNoun})*`;
 const observed = " (?:is |was )?(?:seen|noted|detected|identified)";
 const absent = new RegExp(
   `^no (?:evidence of )?${findings}(?:${place}(?:${observed})?|${observed}(?:${place})?)?\\.?$`,
 );
 const resolved = new RegExp(
-  `^(?:the )?(?:previously (?:seen|noted) )?${findingNoun}(?:${place})? (?:has (?:resolved|disappeared)|is no longer (?:seen|present|visible))\\.?$`,
+  `^(?:the )?(?:previously (?:seen|noted) )?cyst(?:${place})? (?:has (?:resolved|disappeared)|is no longer (?:seen|present|visible))\\.?$`,
 );
-const area = `(?:${side} )?${region}`;
+const area = `(?:${side} )?${region}(?: scan)?`;
 const studySubject = `(?:study|ecg|ekg|${area}|(?:usg|ultrasound|ct|mri|x-ray)(?: (?:of (?:the )?)?${area})?)`;
 const normalStudy = new RegExp(
-  `^(?:normal pelvis scan|normal ultrasound of the whole abdomen|no significant abnormality is seen|(?:normal|unremarkable)(?: ${studySubject})?|${studySubject} is (?:normal|unremarkable)|within normal limits|no (?:significant )?abnormality(?: detected| seen)?)\\.?$`,
+  `^(?:(?:normal|unremarkable)(?: ${studySubject})?|${studySubject} is (?:normal|unremarkable|within normal limits)|within normal limits|no (?:significant )?abnormality(?: (?:is )?(?:detected|seen))?)\\.?$`,
 );
+const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
 
 type Scan = { visit: LaterVisit; match: VisitStudy };
 type ScanDay = {
@@ -295,40 +307,71 @@ function settleAlert(
   const sentenceSides = alerts.map((text) => (mixed.test(text) ? fallback : sides(text, fallback)));
   const alertSides = [...new Set(sentenceSides.flat())];
   const type = modality(study);
-  const earlierRules = studyAlertRules.filter(({ key }) => keys.has(key));
+  const earlierRules = alerts.flatMap((text) => {
+    const positive = alertKeys([text]);
+    const organs = organWords.filter((words) => words.test(text));
+    return studyAlertRules
+      .filter(({ key }) => positive.has(key))
+      .map(({ key, says }) => ({
+        key,
+        says,
+        organs,
+        terms: exactTerms.has(key) ? (text.match(new RegExp(says.source, "gi")) ?? []) : [],
+      }));
+  });
+  const alertOrgans = earlierRules.flatMap((rule) => rule.organs);
 
+  /**
+   * Checks whether the later study answers the earlier alert.
+   *
+   * @remarks
+   * An unrecognised sentence may limit what the scan could show, so the alert stays open.
+   */
   function saysClear(sentences: string[]) {
     const gone = new Set<string>();
+    const precedingOrgans = new Set<RegExp>();
     let normal = false;
     for (const text of sentences) {
-      const sentence = text.toLowerCase().replace(/\s+/g, " ");
-      if (uncertain.test(sentence)) return false;
-      const mentioned = earlierRules.filter(({ says }) => says.test(sentence));
+      const sentence = text
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .replace(/^impression: */, "");
+      if (otherClear.test(sentence)) continue;
+      const organs = organWords.filter((words) => words.test(sentence));
+      if (normalOrgans.test(sentence)) {
+        for (const organ of organs) precedingOrgans.add(organ);
+        continue;
+      }
       const verdict =
         normalStudy.test(sentence) ||
         (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(sentence));
-      if (!mentioned.length && !verdict) continue;
+      if (!verdict && !absent.test(sentence) && !resolved.test(sentence)) return false;
+
       const named = regionWords.filter(([, words]) => words.test(sentence)).map(([key]) => key);
       if (named.length && (!wanted.length || !wanted.every((key) => named.includes(key)))) {
         return false;
       }
       const namedSides = sides(sentence, alertSides);
       if (!alertSides.every((side) => namedSides.includes(side))) return false;
+      const name = sentence.replace("x-ray", "x ray");
+      const kind = modalityWords.find(([, words]) => words.test(name))?.[0];
+      const bare = !organs.length && !named.length && !kind && !/\b(study|scan)\b/.test(sentence);
+      if (bare && precedingOrgans.size) {
+        if (!alertOrgans.length || !alertOrgans.every((words) => precedingOrgans.has(words))) {
+          return false;
+        }
+      }
       if (verdict) {
-        const kind = modalityWords.find(([, words]) => words.test(sentence))?.[0];
         if (kind && kind !== type) return false;
         normal = true;
+        continue;
       }
-      if (!mentioned.length) continue;
-      if (!absent.test(sentence) && !resolved.test(sentence)) return false;
-      const organs = organWords.filter((words) => words.test(sentence));
-      for (const { key } of mentioned) {
+      for (const { key, says, organs: required, terms } of earlierRules) {
+        if (!says.test(sentence)) continue;
         if (organs.length) {
-          const earlier = alerts.filter((alert) => alertKeys([alert]).has(key));
-          const required = organWords.filter((words) => earlier.some((alert) => words.test(alert)));
           if (!required.length || !required.every((words) => organs.includes(words))) return false;
         }
-        if (key === "cyst" && !/\bcysts?\b/.test(sentence)) return false;
+        if (!terms.every((term) => sentence.includes(term.toLowerCase()))) return false;
         gone.add(key);
       }
     }

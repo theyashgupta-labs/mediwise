@@ -4,7 +4,7 @@
   { "answer": "Ovaries not visualised", "expected": "open" },
   { "answer": "No mass.", "expected": "settled" },
   { "answer": "No evidence of mass.", "expected": "settled" },
-  { "answer": "No focal solid mass was noted.", "expected": "settled" },
+  { "answer": "No focal solid mass was noted.", "expected": "open" },
   {
     "answer": "No right adnexal mass is detected.",
     "expected": "settled",
@@ -25,7 +25,7 @@
     "expected": "settled",
     "alert": "A mass in the right adnexa."
   },
-  { "answer": "No cystic mass, lesion or nodule.", "expected": "settled" },
+  { "answer": "No cystic mass, lesion or nodule.", "expected": "open" },
   { "answer": "No change in the mass", "expected": "open" },
   { "answer": "No new mass", "expected": "open" },
   { "answer": "No other mass", "expected": "open" },
@@ -325,5 +325,191 @@
     "alert": "A lesion in the left adnexa. Left ovary could not be seen separate from this lesion.",
     "answer": "No adnexal lesion.",
     "expected": "settled"
-  }
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Gall bladder is well distended. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the right kidney.",
+    "answer": "Liver is normal in size. No focal lesion seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Urinary bladder is well distended. No abnormality seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus\nNormal\nRight adnexa\nBulky",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not clearly visualised.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not properly seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not identified.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not visible.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Nonvisualised right ovary.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Sub-optimal study.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Excessive bowel gases.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Difficult to assess.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Unable to assess.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Technical limitations.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. No change in the right adnexal lesion.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. No free fluid, 4 cm lesion in the right ovary.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the urinary bladder. A calculus in the right kidney.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the spleen. A lesion in the liver.",
+    "answer": "No liver lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right adrenal mass abutting the right kidney.",
+    "answer": "No right renal mass.",
+    "expected": "open"
+  },
+  { "region": "ECG", "alert": "ST elevation.", "answer": "No ST depression.", "expected": "open" },
+  {
+    "region": "ECG",
+    "alert": "Atrial fibrillation.",
+    "answer": "No atrial flutter.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "Mobitz type II block.",
+    "answer": "No complete heart block.",
+    "expected": "open"
+  },
+  {
+    "alert": "A complex cystic mass in the right adnexa.",
+    "answer": "No solid mass is seen.",
+    "expected": "open"
+  },
+  { "alert": "Right adnexal mass.", "answer": "No cystic mass.", "expected": "open" },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion. A renal lesion.",
+    "answer": "No renal lesion.",
+    "expected": "open"
+  },
+  {
+    "alert": "A lesion in the prostate. A lesion in the urinary bladder.",
+    "answer": "No prostate lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation. ST depression.",
+    "answer": "No ST elevation.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation.",
+    "answer": "No st ELEVATION.",
+    "expected": "settled"
+  },
+  {
+    "region": "ECG",
+    "alert": "Atrial fibrillation.",
+    "answer": "No atrial fibrillation.",
+    "expected": "settled"
+  },
+  { "answer": "Normal X-ray.", "expected": "open" },
+  { "region": "Chest X-ray", "answer": "Normal X-ray.", "expected": "settled" },
+  { "answer": "No abnormality is detected.", "expected": "settled" },
+  { "answer": "Study is within normal limits.", "expected": "settled" },
+  { "answer": "Uterus is normal. Normal.", "expected": "open" },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus is normal. No mass.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus is normal. Normal study.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No mass. Uterus is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the right kidney.",
+    "answer": "Liver, spleen and both kidneys are normal in size and echotexture. No focal lesion seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Impression: No adnexal mass. No free fluid in the POD is seen. No lymphadenopathy.",
+    "expected": "settled"
+  },
+  { "answer": "No free fluid. No lymphadenopathy is seen.", "expected": "open" },
+  {
+    "alert": "A mass in the urinary bladder.",
+    "answer": "No urinary bladder mass.",
+    "expected": "settled"
+  },
+  { "answer": "Normal study.", "detail": "See findings.", "expected": "open" }
 ]
