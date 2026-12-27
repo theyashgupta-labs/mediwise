@@ -150,7 +150,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `ANTHROPIC_NARRATIVE_MODEL` | no | Default `claude-haiku-5-5`. Writes the report narrative. |
 | `ANTHROPIC_FINDINGS_MODEL` | no | Default `claude-haiku-5-5`. Writes the text of each finding. |
 | `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. For a Claude call that may be billed but returns no usage, we count its estimated input (at most 100,000 tokens) and its output limit (at most 16,000 tokens) at the price of its model. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
-| `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check. Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report. The message includes emergency numbers. The engine supplies episode summaries and year review intros without calling Claude. The worker pauses queued reads and automatic retries. Stored text stays available. |
+| `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. For a new question pack, `POST /me/question-packs` returns 503 without using a credit. If the user retries a paid request, the API still returns 201. If the user has questions left, the API also returns 201. The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check. Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report. The message includes emergency numbers. The engine supplies episode summaries and year review intros without calling Claude. The worker pauses queued reads and automatic retries. Stored text stays available. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
 | `ASSISTANT_REVIEW` | no | Default `false`. With `ASSISTANT_ENABLED=true` and `ASSISTANT_REVIEW=true`, only accounts that agree to the review on the Ask page can ask. The web reads it from `GET /me`, so no web variable exists. |
@@ -163,6 +163,12 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `NODE_ENV`, `NO_COLOR` | no | The Dockerfile sets `production` and `1`. |
 | `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
 | `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
+
+The API accepts up to 100 pages per upload. Each photo counts as one page.
+Each user can spend up to 200 cents on jobs in any 24 hours.
+Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+Operator retries are exempt from the page limit and both user spending limits.
+The hard stop and the global monthly cap still apply.
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
@@ -751,7 +757,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the hard stop, the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the hard stop, the global monthly cap and both user spending limits. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -769,9 +775,15 @@ Before you run the command, check old `step=identity_check` warnings because it 
 
 A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
 
-A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
+A large run counts toward the monthly Claude cap and can pause user reads. Each re-read counts toward the owner's 24-hour and 30-day limits. At the 30-day limit, the API blocks new uploads. One report can exceed a cap by the cost of that read.
 
-The command stops the entire run when spending reaches either cap or `CLAUDE_HARD_STOP` is `true`. The warning gives the reason (`monthly`, `daily` or `hard-stop`), the first unread report ID and the number of unread reports. When the hard stop is off and the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
+Before each report, the command checks the hard stop, the global monthly cap and both user spending limits.
+The entire run stops if any check blocks the read.
+The warning gives the reason (`hard-stop`, `monthly`, `daily` or `30-day`).
+It lists the first unread report ID and the number of unread reports.
+
+Resume when the hard stop is off and the budget permits.
+Run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 

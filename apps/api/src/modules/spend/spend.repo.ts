@@ -1,8 +1,9 @@
-import { and, eq, gte, ne, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js";
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
 
+const thirtyDaysAgo = sql`now() - interval '30 days'`;
 const monthStart = sql`date_trunc('month', now())`;
 
 export async function countDraftsLastDay(userId: string) {
@@ -17,7 +18,7 @@ export async function countDraftsLastDay(userId: string) {
   );
 }
 
-export async function listUserJobsLastDay(userId: string, excludeJobId: string | null = null) {
+function listUserJobsSince(userId: string, since: SQL, excludeJobId: string | null) {
   return db
     .select({
       usage: jobs.usage,
@@ -28,9 +29,26 @@ export async function listUserJobsLastDay(userId: string, excludeJobId: string |
     .where(
       and(
         eq(jobs.userId, userId),
-        gte(jobs.updatedAt, sql`now() - interval '24 hours'`),
+        gte(jobs.updatedAt, since),
         sql`${jobs.id} is distinct from ${excludeJobId}`,
       ),
+    );
+}
+
+export async function listUserJobsLastDay(userId: string, excludeJobId: string | null = null) {
+  return listUserJobsSince(userId, sql`now() - interval '24 hours'`, excludeJobId);
+}
+
+export async function listUserJobsLast30Days(userId: string, excludeJobId: string | null = null) {
+  return listUserJobsSince(userId, thirtyDaysAgo, excludeJobId);
+}
+
+export async function listUserQuestionsLast30Days(userId: string) {
+  return db
+    .select({ usage: assistantQuestions.usage })
+    .from(assistantQuestions)
+    .where(
+      and(eq(assistantQuestions.userId, userId), gte(assistantQuestions.createdAt, thirtyDaysAgo)),
     );
 }
 

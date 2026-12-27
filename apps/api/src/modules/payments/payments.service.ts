@@ -63,7 +63,21 @@ export async function createOrder(userId: string, email: string, packId: string)
 export async function getOrder(userId: string, id: string) {
   const order = await repo.findUserOrder(userId, id);
   if (!order) throw new AppError(404, "We could not find this order");
-  return order;
+  const { status, credits, amount } = order;
+  let partialRefund = false;
+  if (status === "refunded") {
+    const { refunded, purchaseNote } = await repo.findRefundTotals(userId, id);
+    partialRefund = refunded - extraPaise(extraPayments(purchaseNote)) < amount;
+  }
+  return { id: order.id, status, credits, partialRefund };
+}
+
+function extraPayments(note: string | null): Record<string, number> {
+  return note ? JSON.parse(note) : {};
+}
+
+function extraPaise(extras: Record<string, number>) {
+  return Object.values(extras).reduce((sum, amount) => sum + amount, 0);
 }
 
 export function paymentRule(
@@ -71,7 +85,7 @@ export function paymentRule(
   event: Exclude<PaymentEvent, { kind: "ignored" }>,
 ): repo.PaymentRule {
   return (purchase, totalPaise) => {
-    let extras: Record<string, number> = purchase.note ? JSON.parse(purchase.note) : {};
+    let extras = extraPayments(purchase.note);
     const { paymentId } = event;
     let note = null;
     if (paymentId && paymentId !== purchase.paymentRef) {
@@ -82,7 +96,7 @@ export function paymentRule(
         note = JSON.stringify(extras);
       }
     }
-    const coveredPaise = Object.values(extras).reduce((sum, amount) => sum + amount, 0);
+    const coveredPaise = extraPaise(extras);
     return {
       note,
       uncoveredPaise: Math.max(0, totalPaise - coveredPaise),

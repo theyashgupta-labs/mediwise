@@ -43,10 +43,30 @@ export async function insertOrder(
 
 export async function findUserOrder(userId: string, id: string) {
   const [row] = await db
-    .select({ id: paymentOrders.id, status: paymentOrders.status, credits: paymentOrders.credits })
+    .select({
+      id: paymentOrders.id,
+      status: paymentOrders.status,
+      credits: paymentOrders.credits,
+      amount: paymentOrders.amount,
+    })
     .from(paymentOrders)
     .where(and(eq(paymentOrders.id, id), eq(paymentOrders.userId, userId)));
   return row;
+}
+
+export async function findRefundTotals(userId: string, orderId: string) {
+  const [row] = await db
+    .select({
+      refunded: sql`
+        coalesce(sum(${creditsLedger.note}::bigint) filter (where ${creditsLedger.reason} = 'refund'), 0)
+      `.mapWith(Number),
+      purchaseNote: sql<string | null>`
+        max(${creditsLedger.note}) filter (where ${creditsLedger.reason} = 'purchase')
+      `,
+    })
+    .from(creditsLedger)
+    .where(and(eq(creditsLedger.userId, userId), eq(creditsLedger.paymentOrderId, orderId)));
+  return row!;
 }
 
 export async function findOrderById(id: string) {
@@ -142,8 +162,12 @@ export async function recordPurchase(
     }
     await tx
       .update(paymentOrders)
-      .set({ status: "paid", providerPaymentId, paidAt: sql`now()` })
+      .set({ providerPaymentId, paidAt: sql`now()` })
       .where(eq(paymentOrders.id, order.id));
+    await tx
+      .update(paymentOrders)
+      .set({ status: "paid" })
+      .where(and(eq(paymentOrders.id, order.id), eq(paymentOrders.status, "created")));
     return true;
   });
 }

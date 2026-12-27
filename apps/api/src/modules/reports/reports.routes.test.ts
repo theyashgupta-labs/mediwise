@@ -119,6 +119,7 @@ const store = vi.hoisted(() => {
         owner === "alice" && id === aliceProfile ? { id, isSelf: true } : undefined,
     },
     storage: {
+      download: async () => readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url)),
       readFileHeader: vi.fn(async (path: string) =>
         path.endsWith(".jpg") ? Buffer.from([0xff, 0xd8, 0xff]) : Buffer.from("%PDF-"),
       ),
@@ -265,6 +266,8 @@ vi.mock("./reports.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../spend/spend.repo.js", () => ({
   insertLostUsage: edge.insertLostUsage,
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
 }));

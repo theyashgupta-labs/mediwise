@@ -814,7 +814,14 @@ export async function requeueFailedReport(
     const updated = await tx
       .update(reports)
       .set({ status: "queued", error: null })
-      .where(and(eq(reports.id, id), eq(reports.status, "failed"), ownedBy(ownerUserId)))
+      .where(
+        and(
+          eq(reports.id, id),
+          eq(reports.status, "failed"),
+          ownedBy(ownerUserId),
+          canRetryReport(tx),
+        ),
+      )
       .returning({ id: reports.id });
     if (updated.length === 0) {
       if (!operatorRetry) return;

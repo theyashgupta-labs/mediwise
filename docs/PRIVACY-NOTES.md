@@ -111,6 +111,7 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 - Trimming identity pages stores the PDF at a new path and queues the old path for deletion. The queue reserves the new path during upload and removes the file if the swap does not happen.
 - Before we remove an ID page, we mark the original file. If the last attempt fails while an untrimmed original remains, we delete every remaining file of that report and ask you to upload it again.
 - One hour is not a strict limit. The worker checks for untrimmed originals on its first sweep after that hour. If it finds one, it deletes every remaining file of that report. Retries do not restart the hour. If the report is paused, we mark it as failed and refund the credit. The sweep protects completed reports.
+- When a read fails, the hour starts at the first failure. The first hourly sweep after that hour deletes files we did not check for an ID page. A queued, running or paused read protects those files. A retry does not restart the hour. We keep the files we checked.
 - Signed uploads can recreate an object for two hours. The queue keeps each path until a removal succeeds in a pass started after the verification deadline. The normal delay is 130 minutes. A new upload reservation adds one hour. Storage failures leave the path queued.
 - The sweep logs counts of jobs, cleared job errors, questions, deletion records, drafts and failed reports. Storage failures log only the batch size.
 
