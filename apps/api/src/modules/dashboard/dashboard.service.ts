@@ -244,7 +244,9 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       counts,
       deltaSincePrevious,
     },
-    latestUnchecked: hasUncheckedPages(done[0]?.verdict ?? ""),
+    latestUnchecked: done
+      .slice(0, leadIndex + 1)
+      .some(({ verdict }) => hasUncheckedPages(verdict ?? "")),
     newSince,
     moveFirst,
     ...overview,

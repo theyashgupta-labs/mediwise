@@ -60,7 +60,11 @@ const store = vi.hoisted(() => {
         owned(owner, id)
           ? newestFirst()
               .slice(0, limit)
-              .map(({ verdict: _verdict, ...report }) => report)
+              .map((report) => {
+                const recent = { ...report };
+                delete recent.verdict;
+                return recent;
+              })
           : [],
       listLatestDoneReports: async (owner: string, id: string, limit: number) =>
         owned(owner, id)
@@ -293,10 +297,8 @@ test.each([
   [null, false],
 ] as const)("Home flags the newest done verdict %j", async (verdict, expected) => {
   store.reports.push(
-    {
-      ...done("panel", "2026-10-10", 80),
-      verdict: expected ? null : "We could not check 3 study pages.",
-    },
+    { ...done("older", "2026-10-09", 80), verdict: "We could not check 3 study pages." },
+    { ...done("panel", "2026-10-10", 80), verdict: null },
     { ...glucoseOnly("newest", "2026-10-11"), verdict },
     { ...done("pending", "2026-10-12", 0), status: "processing" },
   );
@@ -307,6 +309,22 @@ test.each([
   expect(json).not.toContain("We could not check 3 study pages.");
   if (verdict) expect(json).not.toContain(verdict);
 });
+
+test.each(["panel", "middle"])(
+  "Home flags unchecked pages in the %s report under a clean newer report",
+  async (unchecked) => {
+    const warning = "We could not check 2 study pages.";
+    const clear = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+    store.reports.push(
+      { ...done("panel", "2026-10-10", 80), verdict: unchecked === "panel" ? warning : clear },
+      { ...glucoseOnly("middle", "2026-10-11"), verdict: unchecked === "middle" ? warning : clear },
+      { ...glucoseOnly("newest", "2026-10-12"), verdict: clear },
+    );
+    const page = await body();
+    expect(page).toMatchObject({ latest: { id: "panel" }, latestUnchecked: true });
+    expect(JSON.stringify(page)).not.toContain(warning);
+  },
+);
 
 test("the newest finding is the top open finding of the newest report that has one", async () => {
   store.reports.push(

@@ -295,6 +295,19 @@ test("a PDF page with text goes to Claude as text, a page without text as an ima
   expect(report.markers[1]?.panel).toBeUndefined();
 });
 
+test("invalid page numbers keep the extracted values outside the supplied pages", async () => {
+  const pages = [{ text: "First" }, { text: "Second" }];
+  const rows = [0, -2, 3].map((page) => ["Ferritin", 65, "ng/mL", null, page]);
+  const report = await extractReport(pages, reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers).toHaveLength(3);
+  for (const marker of report.markers) {
+    expect(marker.value).toBe(65);
+    expect(pages[marker.pageIndex]).toBeUndefined();
+  }
+});
+
 test("a row with the wrong number of items is sent back for a retry", async () => {
   const call = (rows: unknown[]) => ({
     content: [

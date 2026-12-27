@@ -2564,6 +2564,8 @@ test.each([
   { pageFiles: ["a", "b"], page: 2, expected: uncheckedPage },
   { pageFiles: ["a", "b", "b"], page: 1, expected: twoUncheckedPages },
   { pageFiles: ["a", "a"], page: 2, expected: clearLab },
+  { pageFiles: ["a", "a"], page: 0, expected: clearLab },
+  { pageFiles: ["a", "a"], page: -1, expected: clearLab },
   { pageFiles: ["a", "a"], page: 9, expected: clearLab },
   { pageFiles: ["a", "b"], page: 9, expected: twoUncheckedPages },
 ])(
@@ -2575,6 +2577,22 @@ test.each([
       hasStudies: false,
     });
     expect(read.output.verdict).toBe(expected);
+  },
+);
+
+test.each([0, -1])(
+  "a marker citing page %i cannot clear the empty first lab file",
+  async (page) => {
+    const read = await readLabRows(
+      [
+        ["Ferritin", 65, "ng/mL", null, 2],
+        ["HbA1c", 5, "%", null, page],
+      ],
+      [],
+      { pageFiles: ["a", "b"], vitals: [], hasStudies: false },
+    );
+    expect(read.markerRows).toMatchObject([{ reportFileId: "b" }, { reportFileId: null }]);
+    expect(read.output.verdict).toContain("We could not check 1 study page.");
   },
 );
 
