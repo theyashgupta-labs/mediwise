@@ -143,19 +143,34 @@ function rowOf(id: string) {
 }
 
 test("a new family member without the permission tick is refused and not saved", async () => {
+  const initial = await call("GET", "/profiles");
+  expect(initial.status).toBe(200);
+  const profiles = await initial.json();
+  expect(profiles).toMatchObject([{ isSelf: true }]);
+  const originalRows = structuredClone(store.rows);
   for (const permissionConfirmed of [undefined, false]) {
-    const res = await call("POST", "/profiles", "alice", { ...member, permissionConfirmed });
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toContain("permission");
+    for (const input of [member, { ...child, guardianConfirmed: true }]) {
+      const res = await call("POST", "/profiles", "alice", { ...input, permissionConfirmed });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain("permission");
+      expect(store.rows).toEqual(originalRows);
+      const listed = await call("GET", "/profiles");
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toEqual(profiles);
+    }
   }
-  expect(store.rows).toEqual([]);
 });
 
 test("a saved family member stores the date of the permission tick", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(today);
   const { id } = await createMember();
-  expect(rowOf(id)).toMatchObject({ permissionConfirmedAt: today, guardianConfirmedAt: null });
+  vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
+  expect(await listedProfile(id)).toMatchObject({
+    name: member.name,
+    permissionConfirmedAt: today.toISOString(),
+    guardianConfirmedAt: null,
+  });
 });
 
 async function listedProfile(id: string) {
@@ -182,7 +197,11 @@ test("a child under 18 needs the guardian tick and stores its date", async () =>
 test("a guardian tick on an adult stores no guardian date", async () => {
   const res = await call("POST", "/profiles", "alice", { ...member, guardianConfirmed: true });
   const { id } = (await res.json()) as { id: string };
-  expect(rowOf(id).guardianConfirmedAt).toBeNull();
+  expect(res.status).toBe(201);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: member.dateOfBirth,
+    guardianConfirmedAt: null,
+  });
 });
 
 test("confirming an existing profile dates the tick once and keeps the first date", async () => {
