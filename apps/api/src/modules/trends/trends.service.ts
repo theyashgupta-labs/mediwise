@@ -14,7 +14,7 @@ import {
   typicalGapDays,
 } from "@mediwise/engine";
 import { AppError } from "../../common/errors.js";
-import { listAttention } from "../dashboard/index.js";
+import { hasUncheckedReports, listAttention } from "../dashboard/index.js";
 import { listLinkedPairs } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { preference, toRange } from "../reports/index.js";
@@ -223,6 +223,7 @@ export async function listTrends(userId: string, profileId: string, locale: Text
   const present = new Set(series.map((item) => item.category));
   return {
     reportCount: reports.length,
+    unchecked: hasUncheckedReports(reports),
     categories: categories
       .filter(({ key }) => present.has(key))
       .map(({ key }) => ({ key, label: categoryLabel(key, locale) })),

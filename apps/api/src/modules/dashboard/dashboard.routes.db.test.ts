@@ -5,7 +5,6 @@ import { expect, test } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import * as schema from "../../db/schema.js";
-import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { trendsRoutes } from "../trends/index.js";
 import { dashboardRoutes } from "./dashboard.routes.js";
@@ -94,8 +93,7 @@ test.each([
       ancestry: "unknown" as const,
     })),
   );
-  const warning = "We could not check 2 study pages.";
-  const verdict = (await cipherFor(userId)).encrypt(warning);
+  const verdict = "We could not check 2 study pages.";
   const report = { profileId, sourceKind: "pdf", status: "done" } as const;
   await db
     .insert(schema.reports)
@@ -115,7 +113,7 @@ test.each([
     expect(res.status).toBe(200);
     const page = await res.json();
     if (route === "dashboard") expect(page).toMatchObject({ latest: { id: lead.reportId } });
-    expect(JSON.stringify(page)).not.toContain(warning);
+    expect(JSON.stringify(page)).not.toContain('"verdict"');
     expect(JSON.stringify(page)).not.toContain(verdict);
     return page;
   };

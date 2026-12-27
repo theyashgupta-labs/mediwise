@@ -13,6 +13,7 @@ import type { WatchItem } from "../types";
 
 type WatchListProps = {
   items: WatchItem[];
+  unchecked?: boolean;
 };
 
 function WatchRow({ item }: { item: WatchItem }) {
@@ -53,7 +54,7 @@ function WatchRow({ item }: { item: WatchItem }) {
   );
 }
 
-export const WatchList = memo(function WatchList({ items }: WatchListProps) {
+export const WatchList = memo(function WatchList({ items, unchecked = false }: WatchListProps) {
   const t = trendsMessages(useT());
   return (
     <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
@@ -63,7 +64,7 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
           data-card
           className="rounded-xl border bg-card p-4 text-muted-foreground"
         >
-          {t.watch.none}
+          {unchecked ? t.watch.unchecked : t.watch.none}
         </p>
       ) : (
         <div className="space-y-3">

@@ -151,6 +151,10 @@ function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], local
   return { attention, suggestions, patterns };
 }
 
+export function hasUncheckedReports(reports: readonly { verdict: string | null }[]) {
+  return reports.some(({ verdict }) => hasUncheckedPages(verdict ?? ""));
+}
+
 export async function getDashboardStatus(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   return { processingCount: await repo.countReportsInProgress(userId, profileId) };
@@ -165,9 +169,9 @@ export async function getDashboardStatus(userId: string, profileId: string) {
  */
 export async function getDashboard(userId: string, profileId: string, locale: TextLocale = "en") {
   await getOwnedProfile(userId, profileId);
-  const [reports, done, processingCount, newestByMarker, history, alerts] = await Promise.all([
+  const [reports, allDone, processingCount, newestByMarker, history, alerts] = await Promise.all([
     repo.listRecentReports(userId, profileId, recentLimit),
-    repo.listLatestDoneReports(userId, profileId, latestLimit),
+    repo.listLatestDoneReports(userId, profileId),
     repo.countReportsInProgress(userId, profileId),
     repo.listLatestAssessedByMarker(userId, profileId),
     repo.listMarkerHistory(userId, profileId),
@@ -177,6 +181,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     ...report,
     error: report.error && problemText(report.error, locale),
   }));
+  const done = allDone.slice(0, latestLimit);
   const isFullPanel = (report: { mappedCount: number }) => report.mappedCount >= leadMinMarkers;
   const leadIndex = Math.max(
     done.findIndex((report) => report.score !== null && isFullPanel(report)),
@@ -244,9 +249,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       counts,
       deltaSincePrevious,
     },
-    latestUnchecked: done
-      .slice(0, leadIndex + 1)
-      .some(({ verdict }) => hasUncheckedPages(verdict ?? "")),
+    latestUnchecked: hasUncheckedReports(allDone),
     newSince,
     moveFirst,
     ...overview,

@@ -203,7 +203,7 @@ export function studyRequest(pages: StudyPage[], usage: StepUsage, text = studyP
   return [studiesTool, studiesSystem, content, usage] as const;
 }
 
-export function hasStudyContent(study: StudyDraft) {
+function hasStudyContent(study: StudyDraft) {
   return Boolean(
     study.findingsText ||
     study.impressionText ||

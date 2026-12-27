@@ -64,7 +64,6 @@ import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
   assertStudyPageLength,
-  hasStudyContent,
   readStudies,
   type StudyDraft,
   type StudyMeasurement,
@@ -245,7 +244,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
-  const imagePages = new Map<string, number>();
+  let imagePages = 0;
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -468,7 +467,7 @@ async function sortFiles(
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
         const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
         if (images > 0) {
-          imagePages.set(file.id, images);
+          imagePages += images;
           if (images === sorted.length) films.push(file.id);
         }
       } catch (error) {
@@ -1137,15 +1136,7 @@ async function readReportFiles(
   if (studyFiles.length && !studies.length && !lab.length && !films.length) {
     throw new AppError(422, readFailureMessage);
   }
-  let uncheckedStudyPages = unreadPages;
-  if (lab.length || studyFiles.length) {
-    for (const study of studies) {
-      const remaining = imagePages.get(study.reportFileId);
-      if (!remaining || !["xray", "ct", "mri", "ultrasound"].includes(study.kind)) continue;
-      if (hasStudyContent(study)) imagePages.set(study.reportFileId, remaining - 1);
-    }
-    for (const count of imagePages.values()) uncheckedStudyPages += count;
-  }
+  const uncheckedStudyPages = unreadPages + (lab.length || studyFiles.length ? imagePages : 0);
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {

@@ -76,7 +76,7 @@ export const dashboard: Messages["dashboard"] = {
   attention: {
     title: review("इन पर ध्यान दें"),
     none: review("स्कोर किए गए सभी मार्कर अपनी सबसे अच्छी रेंज में हैं।"),
-    unchecked: review("हम आपकी हाल की रिपोर्टों का हर पेज नहीं जाँच सके।"),
+    unchecked: review("हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।"),
     filter: review("सूची छाँटें"),
     filters: {
       all: "सभी",

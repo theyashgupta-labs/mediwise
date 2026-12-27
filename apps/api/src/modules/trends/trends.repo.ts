@@ -25,6 +25,7 @@ export async function listDoneReports(ownerUserId: string, profileId: string) {
       id: reports.id,
       labName: reports.labName,
       title: reports.title,
+      verdict: reports.verdict,
       collectedAt: reports.collectedAt,
       createdAt: reports.createdAt,
       score: reports.score,
