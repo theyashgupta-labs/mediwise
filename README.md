@@ -269,11 +269,13 @@ The build step `apps/web/scripts/pull-content.ts` reads `CMS_URL` from the shell
 apps/
   api/        Hono API and the report worker
   web/        React app
+  mobile/     Capacitor app for iOS and Android
   e2e/        Playwright tests
 packages/
-  engine/     marker library and scoring engine
-  shared/     zod schemas shared by web and api
-  config/     tsconfig, ESLint and Prettier presets
+  engine/         marker library and scoring engine
+  shared/         zod schemas shared by web and api
+  config/         tsconfig, ESLint and Prettier presets
+  design-tokens/  colour, type and motion tokens
 docs/
   PRODUCT.md     what v1 includes
   DECISIONS.md   why the stack looks like this

@@ -162,7 +162,7 @@ Both engines support `animation-timeline: view()` and run the timeline path. Evi
 
 ## 8. Commands for the next run
 
-This manual run uses port 3101 for the API and 5273 for the web. Playwright uses 5174 for the main web server. Supabase is the shared e2e project in `apps/e2e/supabase` (never stop it).
+Ports: the local stack uses 3101 (API), 5273 (web) and 3100 (landing) so that another session can keep 3001, 5173 and 3000. MEDI-214 later removed the landing app, so skip port 3100 and step 5. Supabase is the shared e2e project in `apps/e2e/supabase` (never stop it).
 
 ```bash
 # 1. Feature list

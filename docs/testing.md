@@ -178,7 +178,7 @@ supabase stop --workdir apps/e2e
 
 ### Selectors
 
-Prefer `data-testid` for translated controls. Some tests also use roles and visible text.
+Find elements by `data-testid`. Do not select by visible text, because the web text changes with translations. Some existing tests also use roles and visible text.
 
 - Give a new test id the form `<area>-<thing>`, for example `report-export-link` or `profile-sex`.
 - A list item adds its key: `marker-row-<markerKey>`, `profile-sex-<value>`.

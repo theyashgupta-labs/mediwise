@@ -203,7 +203,7 @@ Lighthouse accessibility on 2026-10-12 (desktop, dev server): 99 on `/` and the 
 
 Every screen uses the foundation above. The patterns below repeat across pages, so a new page starts from them.
 
-- **Page title.** Use `PageHeader` for standard titles. It puts actions below the title. The report uses `ReportToolbar`. The marker page and the auth card use the same display font for their title.
+- **Page title.** Use `PageHeader` for standard titles. Actions sit below the title until `xl`, then on the right. A header with `tools` keeps them below. The report uses `ReportToolbar`. The marker page and the auth card use the same display font for their title.
 - **Section.** `Section` from `common/components` gives every section one header: a `text-xl` title, an optional one-line description and an optional action link.
 - **Rows.** A list is one card with `divide-y`, rows at `px-4 py-3`, a status mark or badge, and the value right-aligned in `font-mono`.
 - **Insight card.** Patterns use `InsightCard` with a title, status badge, body and marker chips. Pattern chips show names and values. Findings use `FindingItem`. A single marker with no study gets a linked title. Other citations use chips.
@@ -216,7 +216,7 @@ Every screen uses the foundation above. The patterns below repeat across pages, 
 - **Score ring (MEDI-78).** `ScoreRing` takes a `size`: `sm` (48 px), `md` (112 px, 144 px from the `sm` breakpoint) or `lg` (144 px, 160 px from the `sm` breakpoint). `sm` shows the score only and puts the tier under the ring in `text-xs`. `md` and `lg` show the tier inside. "Platinum" is the widest tier name in English and Hindi. It measures 48.8 px at 12 px, wider than the 48 px ring. The e2e spec `score-ring.spec.ts` measures the tier box against the inner circle at each size, in both languages, at 1280 px and 390 px.
 - **Previous values on the export (MEDI-53).** The Move first and Markers tables add Previous between Value and Unit when earlier values exist. Each marker uses its latest comparable value from an earlier day. An arrow shows when the printed numbers differ. The mark has a screen reader label ("Higher now", "Lower now"). One line names the source report if all values share it. Otherwise each earlier value shows its date. A first report shows no column and no line. The page fits A4 portrait with the column.
 - **Year in review (MEDI-60).** `/year-review` opens from a profile card (two reports or more) and from More on Home. The page shows the intro or a button to request it. Four tiles show score, reports, labs and markers moved. Markers still at risk always appears. Markers that moved and Markers measured once appear when they have entries. The window ends at the latest report and starts 13 months before it, so a yearly test that comes a few weeks late still counts. A profile with fewer than two visits in the window gets a 404 from the API and has no review row on Home. The profile card link depends on the report count. Print hides both headers and the tab bar. The footer remains.
-- **Year in review cost (MEDI-60).** Only the intro POST can call Claude. The API uses `ANTHROPIC_NARRATIVE_MODEL`. It caches the result by profile, model, prompt and facts. Measured on the demo profile on 2026-10-13, 4 runs: 578 input tokens, 1,131 cached prompt tokens and 287 to 328 output tokens, 0.021 to 0.023 cents a call. Every run passed the validator on the first try. With no prompt cache and one retry, the worst case is about 0.07 cents, under the 0.2 cent limit. A cache hit needs no model call.
+- **Year in review cost (MEDI-60).** Only the intro POST can call Claude. The API uses `ANTHROPIC_NARRATIVE_MODEL`. It caches the result by profile, model, prompt and facts. Measured with `claude-haiku-5-5` on the demo profile on 2026-10-13, 4 runs: 578 input tokens, 1,131 cached prompt tokens and 287 to 328 output tokens, 0.021 to 0.023 cents a call. Every run passed the validator on the first try. With no prompt cache and one retry, the worst case is about 0.07 cents, under the 0.2 cent limit. A cache hit needs no model call.
 
 Decisions:
 
@@ -379,7 +379,7 @@ Every page fits the window from 390 px to 1920 px, with no sideways scroll.
 - **Tables and charts** take the full content width.
 - **Prose** stays at 72ch (`max-w-measure`).
 - **Forms.** Settings stops at 1024 px (`max-w-5xl`), so a text field is not 1200 px wide.
-- **768 to 1023 px.** With no sidebar (MEDI-209) the content is 704 to 959 px wide. Page headers keep actions below the title at all widths. The compare table keeps the phone columns until `lg`. Settings puts each title above its card until `lg`.
+- **768 to 1023 px.** With no sidebar (MEDI-209) the content is 704 to 959 px wide. Page headers put their actions under the title until `xl`. The compare table keeps the phone columns until `lg`. Settings puts each title above its card until `lg`.
 
 Checked on 2026-10-13 at 390, 768, 1024, 1440 and 1920 px: Home, Reports, report, marker, Trends, trend, Compare, Upload, Profiles, Settings and Credits.
 
@@ -448,7 +448,7 @@ New tokens:
 - **Contrast rule.** Text on glass must pass 4.5:1 with the tint composited over pure black (light theme) or pure white (dark theme), whatever is behind it. `src/color.test.ts` checks foreground, muted-foreground and primary on every tint.
 - **No colour wash (MEDI-203).** The page background is plain paper. The two radial washes behind the shell and the auth pages are gone. The `ambient-1` and `ambient-2` tokens stay, because the mascot uses `ambient-1`.
 - **No glass on glass.** Use `GlassButton` or the transparent `glassControl` style on glass. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
-- **Bar blur.** The phone header after scroll, the phone tab bar and the Ask launcher use bar blur. The desktop top bar has no blur.
+- **Bar blur.** The phone header after scroll, the phone tab bar, the Ask launcher and the Ask page composer use bar blur. The desktop top bar has no blur.
 - **Motion.** The glass never animates. The header fill fades in 150 ms when the page scrolls. `motion-reduce` turns transitions off.
 
 ### Components
@@ -530,7 +530,7 @@ The two CI runs of 2026-10-13, GitHub `ubuntu-latest`. Each cell is the median o
 | Trends | 72 (72, 73, 67) | 65 (65, 65, 67) | 65 |
 | INP on `/trends`, 4x throttle | 192 ms (208, 192, 192) | 176 ms (184, 176, 168) | |
 
-INP: the ticket limit is 200 ms. The median of three runs must stay below 250 ms. Each run must stay below 400 ms. INP uses 4x CPU slowdown at a benchmark index of 3100 and scales it with the index.
+INP: the ticket limit is 200 ms. The median of three runs must stay below 250 ms. The limit is not 200 ms, because one page load in run 1 took 208 ms. Each run must stay below 400 ms. INP uses 4x CPU slowdown at a benchmark index of 3100 and scales it with the index.
 
 The bundle sizes in both runs matched `scripts/bundle-size.json` within 0.1%: web first load 473.0 kB.
 

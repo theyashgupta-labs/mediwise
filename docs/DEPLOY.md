@@ -387,7 +387,7 @@ After the API returns 200 with `status` set to `ok`, the script continues.
 1. If you set `WEB_URL`, it checks CORS with another `GET /health` request. It also checks the SPA rewrite and the `noindex` header on `/share/*`.
 2. It checks that `GET /share/:token` returns 404 for an unknown token without sign-in.
 3. It signs in through Supabase and checks `GET /me`.
-4. The script stops at `POST /profiles` with HTTP 400. Its sample omits `permissionConfirmed` for a family member. Check that this field caused the error before you continue.
+4. The script stops at `POST /profiles` with HTTP 400. Its sample omits `permissionConfirmed` for a family member. The script prints `FAIL  POST /profiles` and hides the response body. To see the field, send the same request without `curl -f`.
 5. Use the smoke account to create a fictional adult family profile with the required permission confirmation.
 6. Check that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
 7. Check that `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
@@ -779,7 +779,7 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 
 - Security headers on every response (`hono/secure-headers`), with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and HSTS for one year. See Security headers.
 - Request body limit of 100 KB. Files go to Supabase Storage through signed URLs, so the API receives JSON only.
-- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Reports waiting for a credit also count.
+- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Current drafts, and queued or paused reports that have not used a credit yet, also count.
 - `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing or blank header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
 - Each hourly limit above counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
