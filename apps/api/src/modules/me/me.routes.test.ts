@@ -143,9 +143,15 @@ vi.mock("../consents/consents.repo.js", () => ({
     }
   },
 }));
+const spend = vi.hoisted(() => ({ global: false, user: false, offline: false }));
 vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => {
+    if (spend.offline) throw new Error("Spend unavailable");
+    return spend.global ? [{ outputTokens: 2_000_000 }] : [];
+  },
+  listQuestionsThisMonth: async () => [],
   listUserJobsLast30Days: async (userId: string) =>
-    userId === "limit" ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }] : [],
+    spend.user && userId === "alice" ? [{ outputTokens: 400_000 }] : [],
   listUserQuestionsLast30Days: async (userId: string) => {
     if (userId === "unavailable") throw new Error("Spend unavailable");
     return [];
@@ -213,6 +219,10 @@ function call(method: string, path: string, body?: object, user = "alice", name?
 }
 
 beforeEach(() => {
+  spend.offline = false;
+  spend.global = false;
+  spend.user = false;
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
   store.state.purchases.clear();
   store.state.names.clear();
   store.state.paths.clear();
@@ -324,6 +334,24 @@ test("a replay after spending the last credit still answers 201", async () => {
   const replay = await buyPack(requestId);
   expect(replay.status).toBe(201);
   expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 20 });
+  expect(store.state.packs).toBe(1);
+});
+
+test.each(["global", "user"] as const)("the %s monthly cap blocks only new packs", async (cap) => {
+  store.state.charged = 5;
+  const requestId = randomUUID();
+  expect((await buyPack(requestId)).status).toBe(201);
+  spend[cap] = true;
+  expect((await buyPack()).status).toBe(201);
+  store.state.charged += 20;
+  expect((await buyPack(requestId)).status).toBe(201);
+  const res = await buyPack();
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(store.state.credits).toBe(2);
   expect(store.state.packs).toBe(1);
 });
 
@@ -574,39 +602,30 @@ test("POST /me/consents answers 400 and stores nothing for an empty list or an u
   expect(consents).toEqual([]);
 });
 
-test("the question pack limit explains when to try again in Hindi", async () => {
-  store.state.charged = 5;
-  const res = await app.request("/me/question-packs", {
-    method: "POST",
-    headers: { "x-user": "limit", "Content-Type": "application/json", "Accept-Language": "hi" },
-    body: JSON.stringify({ requestId: randomUUID() }),
-  });
-  expect(res.status).toBe(429);
-  expect(await res.json()).toMatchObject({
-    title:
-      "पिछले 30 दिनों में आपके सवालों की सीमा पूरी हो गई है। हमने आपका क्रेडिट इस्तेमाल नहीं किया। बाद में फिर कोशिश करें।",
-  });
-  expect(store.state.packs).toBe(0);
+test.each([
+  { kind: "replay", source: "global" },
+  { kind: "remaining", source: "global" },
+  { kind: "purchase", source: "global" },
+  { kind: "replay", source: "user" },
+  { kind: "remaining", source: "user" },
+  { kind: "purchase", source: "user" },
+])("a pack $kind preserves the balance during a $source spend outage", async ({ kind, source }) => {
+  spend.offline = source === "global";
+  const userId = spend.offline ? "alice" : "unavailable";
+  const requestId = randomUUID();
+  if (kind !== "remaining") store.state.charged = 5;
+  if (kind === "replay") {
+    store.state.purchases.add(`${userId}:${requestId}`);
+    store.state.packs = 1;
+    store.state.charged = 25;
+  }
+  const response = await call("POST", "/me/question-packs", { requestId }, userId);
+  expect(response.status).toBe(kind === "purchase" ? 500 : 201);
+  if (kind !== "purchase") {
+    expect(await response.json()).toEqual({
+      credits: 3,
+      questionsLeft: kind === "replay" ? 0 : 3,
+    });
+  }
+  expect(store.state.credits).toBe(3);
 });
-
-test.each(["replay", "remaining", "purchase"])(
-  "a pack %s preserves the balance during a spend outage",
-  async (kind) => {
-    const requestId = randomUUID();
-    if (kind !== "remaining") store.state.charged = 5;
-    if (kind === "replay") {
-      store.state.purchases.add(`unavailable:${requestId}`);
-      store.state.packs = 1;
-      store.state.charged = 25;
-    }
-    const response = await call("POST", "/me/question-packs", { requestId }, "unavailable");
-    expect(response.status).toBe(kind === "purchase" ? 500 : 201);
-    if (kind !== "purchase") {
-      expect(await response.json()).toEqual({
-        credits: 3,
-        questionsLeft: kind === "replay" ? 0 : 3,
-      });
-    }
-    expect(store.state.credits).toBe(3);
-  },
-);

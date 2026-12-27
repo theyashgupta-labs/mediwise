@@ -7,8 +7,9 @@ import { download } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 
 let pdfQueue = Promise.resolve();
+const pdfQueuesByUser = new Map<string, Promise<void>>();
 
-async function countStoredPdf(reportId: string, path: string) {
+function queuePdf(path: string) {
   const count = pdfQueue.then(async () => {
     const bytes = await download(path);
     try {
@@ -21,6 +22,17 @@ async function countStoredPdf(reportId: string, path: string) {
     () => undefined,
     () => undefined,
   );
+  return count;
+}
+
+async function countStoredPdf(userId: string, reportId: string, path: string) {
+  const previous = pdfQueuesByUser.get(userId) ?? Promise.resolve();
+  const count = previous.then(() => queuePdf(path));
+  const finish = () => {
+    if (pdfQueuesByUser.get(userId) === tail) pdfQueuesByUser.delete(userId);
+  };
+  const tail = count.then(finish, finish);
+  pdfQueuesByUser.set(userId, tail);
   try {
     return await count;
   } catch (error) {
@@ -41,13 +53,17 @@ async function countStoredPdf(reportId: string, path: string) {
 }
 
 export async function assertReportPageLimit(
+  userId: string,
   reportId: string,
   files: { storagePath: string; mime: string; skipReason: string | null }[],
 ) {
   let pages = 0;
   for (const file of files) {
     if (file.skipReason) continue;
-    pages += file.mime === "application/pdf" ? await countStoredPdf(reportId, file.storagePath) : 1;
+    pages +=
+      file.mime === "application/pdf"
+        ? await countStoredPdf(userId, reportId, file.storagePath)
+        : 1;
     if (pages > maxReportPages) {
       throw new AppError(422, pageLimitMessage);
     }

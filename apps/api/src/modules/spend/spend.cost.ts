@@ -21,11 +21,13 @@ export function stepCostCents(step: StepUsage) {
     step.inputTokens +
     step.cacheWriteTokens * cacheWriteRate +
     step.cachedInputTokens * price.cacheRead +
-    (step.unrecordedInputTokens ?? 0);
+    (step.unrecordedInputTokens ?? 0) +
+    (step.unrecordedCacheWriteTokens ?? 0) * (cacheWriteRate - 1);
   let output = step.outputTokens + (step.unrecordedOutputTokens ?? 0);
   if (step.model === "claude-haiku-5-5") {
     const longInput =
       (step.longInputTokens ?? 0) +
+      (step.longUnrecordedCacheWriteTokens ?? 0) * (cacheWriteRate - 1) +
       (step.longCacheWriteTokens ?? 0) * cacheWriteRate +
       (step.longCachedInputTokens ?? 0) * price.cacheRead;
     input += 4 * longInput;

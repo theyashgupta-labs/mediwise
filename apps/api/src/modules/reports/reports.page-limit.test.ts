@@ -11,8 +11,8 @@ test("the page limit includes photos and active PDF pages", async () => {
   const pdf = { ...photo, mime: "application/pdf", storagePath: "two.pdf" };
   const photos = Array.from({ length: 98 }, () => photo);
   const files = [{ ...pdf, skipReason: "duplicate" }, pdf, ...photos];
-  await expect(assertReportPageLimit("report", files)).resolves.toBeUndefined();
-  await expect(assertReportPageLimit("report", [...files, photo])).rejects.toMatchObject({
+  await expect(assertReportPageLimit("owner", "report", files)).resolves.toBeUndefined();
+  await expect(assertReportPageLimit("owner", "report", [...files, photo])).rejects.toMatchObject({
     status: 422,
     message: "This report has more than 100 pages. Upload 100 pages or fewer.",
   });

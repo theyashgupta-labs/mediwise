@@ -14,9 +14,6 @@ export const pageLimitMessage = "This report has more than 100 pages. Upload 100
 export const monthLimitMessage =
   "You reached your limit for reading reports in the last 30 days. Try again later.";
 
-export const questionPackLimitMessage =
-  "You reached your limit for questions in the last 30 days. We did not use your credit. Try again later.";
-
 const hindi = {
   "Not Found": review("नहीं मिला"),
   Unauthorized: review("साइन इन ज़रूरी है।"),
@@ -89,6 +86,8 @@ const hindi = {
   "We found no lab values in this report. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
   ),
+  "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.":
+    review("एक पेज पर 30,000 से ज़्यादा अक्षर हैं। PDF की जगह पेजों के फ़ोटो अपलोड करें।"),
   "These files are larger than 40 MB together. Upload a smaller PDF.": review(
     "इन फ़ाइलों का कुल साइज़ 40 MB से ज़्यादा है। छोटी PDF अपलोड करें।",
   ),
@@ -96,9 +95,6 @@ const hindi = {
     "इस प्रोफ़ाइल में जन्म की तारीख डालें। फिर से कोशिश करें।",
   ),
   [pageLimitMessage]: review("इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।"),
-  [questionPackLimitMessage]: review(
-    "पिछले 30 दिनों में आपके सवालों की सीमा पूरी हो गई है। हमने आपका क्रेडिट इस्तेमाल नहीं किया। बाद में फिर कोशिश करें।",
-  ),
   [monthLimitMessage]: review(
     "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",
   ),

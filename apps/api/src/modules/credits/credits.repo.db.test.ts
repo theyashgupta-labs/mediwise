@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { expect, onTestFinished, test } from "vitest";
+import { beforeEach, expect, onTestFinished, test } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
@@ -16,6 +16,14 @@ import {
   refundReport,
   takeQuestionPack,
 } from "./credits.service.js";
+
+beforeEach(() => {
+  const cap = env.CLAUDE_MONTHLY_CAP_CENTS;
+  env.CLAUDE_MONTHLY_CAP_CENTS = Number.MAX_SAFE_INTEGER;
+  return () => {
+    env.CLAUDE_MONTHLY_CAP_CENTS = cap;
+  };
+});
 
 async function newReport(userId: string, status: "done" | "draft" | "queued" = "done") {
   const [profile] = await db
@@ -178,6 +186,24 @@ test("parallel deliveries of one purchase spend one credit and store only a hash
   const hash = createHash("sha256").update(`${userId}:${requestId}`).digest("hex");
   expect(rows).toEqual([{ paymentRef: `questions:${hash}` }]);
   expect(rows[0]?.paymentRef).not.toContain(userId);
+});
+
+test("another account's spending does not exhaust the question pack test budget", async () => {
+  const id = randomUUID();
+  const userId = randomUUID();
+  await db.insert(jobs).values({
+    id,
+    userId: randomUUID(),
+    kind: "lost_usage",
+    status: "done",
+    payload: {},
+    outputTokens: 100_000,
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, id));
+  });
+  await insertGrant(userId, 1, "test grant");
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 20 });
 });
 
 test("the hard stop blocks only new packs when no questions remain", async () => {
@@ -545,9 +571,9 @@ test("the monthly limit preserves existing purchases and the credit balance", as
   expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 0 });
   const before = await ledgerOf(userId);
   await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({
-    status: 429,
+    status: 503,
     message:
-      "You reached your limit for questions in the last 30 days. We did not use your credit. Try again later.",
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
   });
   expect(await ledgerOf(userId)).toEqual(before);
 });

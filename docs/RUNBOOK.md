@@ -152,11 +152,14 @@ The worker resumes jobs when the API is awake, the hard stop is off and spending
 
 Each user has a limit of 200 cents for jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
-At either limit, the read fails without a pause.
+Before each call or retry, the worker checks both limits with the estimated input and maximum output.
+The check includes other calls in progress for the same job.
+If a classification or study batch would reach a limit, the worker tries one file at a time.
+If a required call would reach either limit, the read fails without a pause.
 The admin page shows “Daily read limit reached” or “30-day read limit reached”.
 At the 30-day limit, new uploads and user retries return HTTP 429.
 If the hard stop is active, both return HTTP 503 instead.
-At the 30-day limit, a new question pack returns HTTP 429 and costs no credit.
+At the 30-day limit, a new question pack returns HTTP 503 and costs no credit.
 A repeat request for an existing purchase returns the current balance.
 
 Each upload can contain up to 100 pages. Each photo counts as one page.
@@ -168,6 +171,8 @@ The admin page shows “Report exceeds 100 pages”.
 Home and the report page ask for a smaller upload and hide Retry.
 About one hour later, the cleanup of unchecked files replaces this message with its own message. Retry stays hidden.
 If upload confirmation fails with a network error or HTTP 5xx, the web app sends the confirmation once more.
+For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
+If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
 Operator retries and script re-reads have no page limit and do not count toward either user spending limit.
 The hard stop and the global monthly cap still apply.
 If the owner requests a Hindi translation after a re-read, its cost counts toward both of the owner's spending limits.
@@ -229,6 +234,9 @@ A failed daily count or budget lookup still returns an error.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 For a new question pack, `POST /me/question-packs` returns 503 without using a credit.
+The same rule applies at the global monthly cap and the user's 30-day limit.
+During the hard stop or at the global monthly cap, the credits page says that report reads are paused.
+Users can still buy credits.
 If the user retries a paid request, the API still returns 201.
 If the user has questions left, the API also returns 201.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.

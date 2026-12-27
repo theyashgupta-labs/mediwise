@@ -161,7 +161,7 @@ export async function markReportUploaded(
   );
   if (complete) {
     await assertReportFileTypes(files);
-    await assertReportPageLimit(id, files);
+    await assertReportPageLimit(userId, id, files);
     await repo.queueDraftReport(userId, id, profileId);
     jobQueued.emit("queued");
   }
@@ -786,7 +786,7 @@ export async function retryReport(
     await repo.requeueFailedReport(userId, id, () => {}, true);
   } else {
     try {
-      await assertReportPageLimit(id, files);
+      await assertReportPageLimit(userId, id, files);
     } catch (error) {
       if (error instanceof AppError && error.status === 422 && error.message === pageLimitMessage) {
         await repo.updateReportStatus(

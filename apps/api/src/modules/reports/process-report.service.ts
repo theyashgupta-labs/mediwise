@@ -34,7 +34,7 @@ import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
-import { classifyPages } from "../classification/index.js";
+import { classificationAllowance, classifyPages } from "../classification/index.js";
 import {
   addUnrecordedCall,
   callTool,
@@ -64,6 +64,7 @@ import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/ind
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
+  assertStudyPageLength,
   hasStudyContent,
   readStudies,
   type StudyDraft,
@@ -305,35 +306,48 @@ async function sortFiles(
       }
     }
 
-    const results = await Promise.allSettled(
-      prepared.map(async (item) => {
-        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
-        const classes = await classifyPages(item.pages, usage);
-        if (classes.includes("identity_document")) {
-          const { file } = item;
-          if (reread) {
-            const flagged = classes.flatMap((pageClass, index) =>
-              pageClass === "identity_document" ? [index + 1] : [],
-            );
-            log.warn(
-              `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
-            );
-          } else {
-            rememberFlags(file.storagePath, item.wasQueued, classes);
-          }
-          await queueOriginal(report.id, file, reread);
-          if (reread) {
-            await dropOriginal(file);
-            throw new AppError(422, readFailureMessage);
-          }
+    const needsClassification = (item: (typeof prepared)[number]): item is PreparedFile =>
+      !("error" in item) && (!item.file.pageClasses || reclassify);
+    const pending = prepared.filter(needsClassification);
+    const planned = () =>
+      pending.flatMap(({ pages }) => {
+        const allowance = classificationAllowance(pages, usage);
+        return [allowance, allowance];
+      });
+    const sequential = pending.length > 1 && (await jobCostLimit(planned).catch(() => true));
+    const classify = async (item: (typeof prepared)[number]) => {
+      if (!needsClassification(item)) return undefined;
+      const classes = await classifyPages(item.pages, usage);
+      if (classes.includes("identity_document")) {
+        const { file } = item;
+        if (reread) {
+          const flagged = classes.flatMap((pageClass, index) =>
+            pageClass === "identity_document" ? [index + 1] : [],
+          );
+          log.warn(
+            `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+          );
+        } else {
+          rememberFlags(file.storagePath, item.wasQueued, classes);
         }
-        return classes;
-      }),
-    );
-    for (const result of results) {
-      if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
-        throw result.reason;
+        await queueOriginal(report.id, file, reread);
+        if (reread) {
+          await dropOriginal(file);
+          throw new AppError(422, readFailureMessage);
+        }
       }
+      return classes;
+    };
+    const results: PromiseSettledResult<PageClass[] | undefined>[] = [];
+    const batches = sequential ? prepared.map((item) => [item]) : [prepared];
+    for (const batch of batches) {
+      const settled = await Promise.allSettled(batch.map(classify));
+      for (const result of settled) {
+        if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
+          throw result.reason;
+        }
+      }
+      results.push(...settled);
     }
     for (const [i, result] of results.entries()) {
       const item = prepared[i]!;
@@ -822,6 +836,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
+  for (const file of files) assertStudyPageLength(file.pages);
   let uncheckedStudyPages = 0;
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
@@ -1056,7 +1071,7 @@ export async function processReport(
       return Boolean(saved);
     }
     if (source === "job" && !operatorRetry && !hasPaidWork(usage)) {
-      await assertReportPageLimit(reportId, report.files);
+      await assertReportPageLimit(report.ownerUserId, reportId, report.files);
     }
     return await claudeUser.run(report.ownerUserId, () => {
       if (reread) {

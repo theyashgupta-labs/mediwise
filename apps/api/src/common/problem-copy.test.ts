@@ -127,6 +127,10 @@ test("the Hindi upload error lists the supported file types", () => {
 
 test.each([
   [
+    "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+    "एक पेज पर 30,000 से ज़्यादा अक्षर हैं। PDF की जगह पेजों के फ़ोटो अपलोड करें।",
+  ],
+  [
     "This report has more than 100 pages. Upload 100 pages or fewer.",
     "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
   ],

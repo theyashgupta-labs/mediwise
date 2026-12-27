@@ -53,6 +53,7 @@ export const payments: Messages["payments"] = {
   },
   buy: {
     title: "रिपोर्ट क्रेडिट खरीदें",
+    readsPaused: review("अभी हम रिपोर्ट नहीं पढ़ सकते। आपके क्रेडिट आपके खाते में रहते हैं।"),
     loadError: "हम क्रेडिट पैक लोड नहीं कर सके।",
     empty: review("कोई क्रेडिट पैक उपलब्ध नहीं है।"),
     checkoutError: review("पेमेंट विंडो नहीं खुली। फिर से कोशिश करें।"),
