@@ -19,7 +19,7 @@ export function ReviewConsent({ pending, error, onAgree }: ReviewConsentProps) {
       <label className="flex min-h-11 cursor-pointer items-start gap-3">
         <Checkbox
           data-testid="assistant-consent-box"
-          className="mt-1"
+          className="mt-1 focus-visible:ring-ring"
           checked={pending}
           aria-disabled={pending || undefined}
           onCheckedChange={(checked) => checked === true && !pending && onAgree()}
