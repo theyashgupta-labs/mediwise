@@ -1132,9 +1132,10 @@ async function deleteOwnedReports(
   });
 }
 
-function reportNotInWork(id: string) {
+function reportNotInWork(id: string, required?: ReportStatus) {
   return and(
     eq(reports.id, id),
+    !required ? undefined : eq(reports.status, required),
     or(
       ne(reports.status, "processing"),
       notExists(
@@ -1152,15 +1153,45 @@ export async function deleteReport(
   id: string,
   isUnfinished: IsUnfinished,
   history: HistoryRewrite,
+  required?: ReportStatus,
 ) {
   const cipher = await cipherFor(ownerUserId);
-  return deleteOwnedReports(ownerUserId, reportNotInWork(id), isUnfinished, { ...history, cipher });
+  return deleteOwnedReports(ownerUserId, reportNotInWork(id, required), isUnfinished, {
+    ...history,
+    cipher,
+  });
 }
 
-export function deleteDraftReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
+export async function stopUpload(
+  ownerUserId: string,
+  id: string,
+  statuses: ReportStatus[],
+  message: string,
+) {
+  const cipher = await cipherFor(ownerUserId);
+  return db.transaction(async (tx) => {
+    await lockActiveAccount(tx, ownerUserId);
+    const stopped = await tx
+      .update(reports)
+      .set({ status: "failed", error: cipher.encrypt(message) })
+      .where(and(eq(reports.id, id), ownedBy(ownerUserId), inArray(reports.status, statuses)))
+      .returning({ id: reports.id });
+    if (!stopped.length) return false;
+    await retireJobs(tx, unfinishedJobsOf([id]), ownerUserId);
+    await refundHeldCredits(tx, ownerUserId, [id]);
+    return true;
+  });
+}
+
+export function deleteDraftReport(
+  ownerUserId: string,
+  id: string,
+  isUnfinished: IsUnfinished,
+  required?: ReportStatus,
+) {
   return deleteOwnedReports(
     ownerUserId,
-    and(reportNotInWork(id), sql`not (${savedReport(reports)})`),
+    and(reportNotInWork(id, required), sql`not (${savedReport(reports)})`),
     isUnfinished,
   );
 }

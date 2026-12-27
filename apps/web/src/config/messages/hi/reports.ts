@@ -37,7 +37,13 @@ export const reports: Messages["reports"] = {
     fileSize: (size: string) => `${size} MB`,
     uploadingFile: (name: string) => `${name} अपलोड हो रही है`,
     uploaded: "अपलोड हो गई",
-    earlierUploadKept: review("आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। उसके लिए भी 1 क्रेडिट लगता है।"),
+    earlierUploadKept: review(
+      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। अगर हम इसे पढ़ पाते हैं, तभी 1 क्रेडिट लगेगा।",
+    ),
+    earlierUploadNotStopped: review("हम आपका पिछला अपलोड रोक नहीं सके। इसके लिए 1 क्रेडिट लग सकता है।"),
+    earlierUploadStopped: review(
+      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। इसे पढ़ने के लिए इसे खोलें और फिर से पढ़ें चुनें।",
+    ),
     remove: (name: string) => `${name} हटाएँ`,
     sharedPrompt: (count: number) =>
       plural("hi", count, {

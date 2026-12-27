@@ -7,6 +7,7 @@ import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
 import {
   createReport,
+  deleteFailedReport,
   deleteReport,
   deleteReportDraft,
   getReport,
@@ -15,44 +16,88 @@ import {
 } from "../api";
 import { toReportFile } from "./use-selected-files";
 
+const pendingStops = new Set<string>();
+const stopped = new Set<string>();
 const pendingDeletes = new Set<string>();
 
 function hasStatus(error: unknown, ...statuses: number[]) {
   return error instanceof ProblemError && statuses.includes(error.status);
 }
 
-function deleteDraft(id: string) {
-  return cleanup(id).then(
-    () => {
-      pendingDeletes.delete(id);
-    },
-    () => {
-      pendingDeletes.add(id);
-    },
-  );
-}
-
-function cleanup(id: string, replacement?: boolean) {
-  const request = replacement
-    ? deleteReportDraft(id).catch(async (error: unknown) => {
-        if (!hasStatus(error, 404)) throw error;
-        const report = await getReport(id).catch((lookupError: unknown) => {
-          if (!hasStatus(lookupError, 409)) throw lookupError;
-        });
-        if (!report) return;
-        if (report.status === "done") return true;
-        return deleteReport(id);
-      })
-    : deleteReport(id);
-  return new Promise<boolean | void>((resolve, reject) => {
+function timed<T>(request: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(reject, 10_000);
     void request.then(resolve, reject).then(() => clearTimeout(timer));
-  }).catch((error: unknown) => {
-    if (hasStatus(error, 409)) return true;
-    if (hasStatus(error, 404)) return;
-    if (error instanceof Error && error.message) throw error;
-    throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
   });
+}
+
+async function deleteDraft(id: string) {
+  try {
+    await timed(deleteReport(id));
+  } catch (error) {
+    if (!hasStatus(error, 404, 409)) {
+      pendingDeletes.add(id);
+      return;
+    }
+  }
+  pendingDeletes.delete(id);
+}
+
+async function stopUpload(id: string) {
+  try {
+    await deleteReportDraft(id);
+    return "stopped";
+  } catch (error) {
+    if (hasStatus(error, 409)) return "saved";
+    if (!hasStatus(error, 404)) throw error;
+    const report = await getReport(id).catch((lookupError: unknown) => {
+      if (!hasStatus(lookupError, 409)) throw lookupError;
+    });
+    if (!report) return;
+    if (report.status === "done") return "kept";
+    await deleteReport(id);
+  }
+}
+
+async function stop(id: string, required = false) {
+  const messages = reportsMessages(getT()).upload;
+  pendingStops.delete(id);
+  try {
+    const result = await timed(stopUpload(id));
+    if (result === "stopped") stopped.add(id);
+    if (result === "saved") toast.info(messages.earlierUploadKept);
+    return result;
+  } catch (error) {
+    if (hasStatus(error, 409)) return "kept";
+    if (hasStatus(error, 404)) return;
+    pendingStops.add(id);
+    toast.info(messages.earlierUploadNotStopped);
+    if (required) {
+      if (error instanceof Error && error.message) throw error;
+      throw new Error(messages.errors.failed, { cause: error });
+    }
+  }
+}
+
+async function checkStopped(confirmed?: string) {
+  let failed = false;
+  await Promise.all(
+    [...stopped].map(async (id) => {
+      if (confirmed) stopped.delete(id);
+      if (id === confirmed) return;
+      const report = await timed(getReport(id)).catch((error: unknown) => {
+        if (hasStatus(error, 404)) stopped.delete(id);
+      });
+      if (!report) return;
+      if (report.status !== "failed") {
+        stopped.delete(id);
+        return;
+      }
+      if (confirmed) await timed(deleteFailedReport(id)).catch(() => undefined);
+      else failed = true;
+    }),
+  );
+  if (failed) toast.info(reportsMessages(getT()).upload.earlierUploadStopped);
 }
 
 /**
@@ -63,7 +108,12 @@ function cleanup(id: string, replacement?: boolean) {
  */
 export function useUploadReport() {
   const [progress, setProgress] = useState<number[]>([]);
-  const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
+  const pending = useRef<{
+    id: string;
+    files: File[];
+    profileId: string;
+    saved?: boolean;
+  } | null>(null);
 
   const upload = useMutation({
     mutationFn: async ({ files, profileId }: { profileId: string; files: File[] }) => {
@@ -73,20 +123,22 @@ export function useUploadReport() {
         previous &&
         files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
-      let kept: boolean | void = undefined;
-      if (sameFiles) {
-        if (previous.profileId === profileId) {
-          try {
-            return await confirmUpload(previous.id, profileId);
-          } catch (error) {
-            if (!hasStatus(error, 404, 409)) throw error;
-          }
-        } else {
-          kept = await cleanup(previous.id, true);
+      if (previous) pendingStops.delete(previous.id);
+      await Promise.all([...pendingStops].map((id) => stop(id)));
+      let kept = false;
+      if (sameFiles && previous.profileId === profileId) {
+        try {
+          return await confirmUpload(previous.id, profileId);
+        } catch (error) {
+          if (!hasStatus(error, 404, 409)) throw error;
         }
+      } else if (previous && !previous.saved) {
+        const result = await stop(previous.id, Boolean(sameFiles));
+        if (result === "stopped") pending.current = null;
+        if (result === "saved") previous.saved = true;
+        kept = result === "kept";
       }
       setProgress(files.map(() => 0));
-      if (!sameFiles && previous) kept = await cleanup(previous.id, true).catch(() => false);
       await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls: urls } = await createReport({ files: described, profileId });
       pending.current = null;
@@ -131,11 +183,13 @@ export function useUploadReport() {
         return id;
       }
     },
-    onSuccess: (_id, _input, _result, { client }) =>
-      Promise.all([
+    onSettled: async (id, _error, _input, _result, { client }) => {
+      await checkStopped(id);
+      await Promise.all([
         client.invalidateQueries({ queryKey: ["reports"] }),
         client.invalidateQueries({ queryKey: ["me"] }),
-      ]),
+      ]);
+    },
   });
   return { upload, progress };
 }

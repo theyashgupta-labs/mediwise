@@ -12,11 +12,15 @@ export async function createShare(reportId: string) {
 }
 
 export async function deleteReport(id: string) {
-  return send(api.reports[":id"].$delete({ param: { id } }));
+  return send(api.reports[":id"].$delete({ param: { id }, query: {} }));
+}
+
+export async function deleteFailedReport(id: string) {
+  return send(api.reports[":id"].$delete({ param: { id }, query: { ifFailed: "1" } }));
 }
 
 export async function deleteReportDraft(id: string) {
-  return send(api.reports[":id"].draft.$delete({ param: { id } }));
+  return send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
 }
 
 export async function endShare({ reportId, shareId }: { reportId: string; shareId: string }) {

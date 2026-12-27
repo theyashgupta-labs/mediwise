@@ -47,6 +47,7 @@ import {
   pageLimitMessage,
   pdfTrimFailureMessage,
   problemText,
+  stoppedUploadMessage,
   trimFailureMessage,
   uncheckedFilesMessage,
 } from "../../common/problem-copy.js";
@@ -821,35 +822,50 @@ export function isUnfinished(status: ReportStatus) {
   return status === "queued" || status === "paused" || status === "failed";
 }
 
-export function deleteReportById(userId: string, id: string) {
-  return repo.deleteReport(userId, id, isUnfinished, {
-    findVisits,
-    rewrite: rewriteHistory,
-  });
+export function deleteReportById(userId: string, id: string, required?: ReportStatus) {
+  return repo.deleteReport(
+    userId,
+    id,
+    isUnfinished,
+    { findVisits, rewrite: rewriteHistory },
+    required,
+  );
 }
 
 export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
 }
 
-export async function deleteDraftReport(userId: string, id: string) {
+export async function deleteDraftReport(userId: string, id: string, keep?: "1") {
   const report = await getReport(userId, id);
-  const { deletedCount } = await repo.deleteDraftReport(
-    userId,
-    id,
-    (status) => status === "processing" || isUnfinished(status),
-  );
-  if (deletedCount === 0) {
-    await getReport(userId, id);
+  if (keep && report.status === "failed") return;
+  if (keep && (report.status === "done" || report.status === "processing")) {
     throw new AppError(409, "This file is already in your reports.");
   }
-  purgePendingSaves(id, `reports:${report.profileId}`);
-  await drainStorageDeletions();
+  if (!keep || report.status === "draft") {
+    const { deletedCount } = await repo.deleteDraftReport(
+      userId,
+      id,
+      (status) => status === "processing" || isUnfinished(status),
+      keep ? "draft" : undefined,
+    );
+    if (deletedCount) {
+      purgePendingSaves(id, `reports:${report.profileId}`);
+      await drainStorageDeletions();
+      return;
+    }
+  }
+  if (keep && (await repo.stopUpload(userId, id, ["queued", "paused"], stoppedUploadMessage))) {
+    return;
+  }
+  const current = await getReport(userId, id);
+  if (keep && current.status === "failed") return;
+  throw new AppError(409, "This file is already in your reports.");
 }
 
-export async function deleteReport(userId: string, id: string) {
+export async function deleteReport(userId: string, id: string, ifFailed?: "1") {
   const report = await getReport(userId, id);
-  const { deletedCount } = await deleteReportById(userId, id);
+  const { deletedCount } = await deleteReportById(userId, id, ifFailed ? "failed" : undefined);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
   purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();

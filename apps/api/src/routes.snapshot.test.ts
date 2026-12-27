@@ -119,6 +119,8 @@ test("the app registers routes and middleware in the expected order", () => {
     GET /reports/:id/markers/:markerKey
     DELETE /reports/:id/draft
     DELETE /reports/:id/draft
+    DELETE /reports/:id/draft
+    DELETE /reports/:id
     DELETE /reports/:id
     DELETE /reports/:id
     GET /reports/:id/share

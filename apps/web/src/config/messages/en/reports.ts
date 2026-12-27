@@ -34,7 +34,11 @@ export const reports = {
     fileSize: (size: string) => `${size} MB`,
     uploadingFile: (name: string) => `Uploading ${name}`,
     uploaded: "Uploaded",
-    earlierUploadKept: "Your earlier upload stays in your reports. It also uses 1 credit.",
+    earlierUploadKept:
+      "Your earlier upload stays in your reports. It uses 1 credit only if we can read it.",
+    earlierUploadNotStopped: "We could not stop your earlier upload. It can use 1 credit.",
+    earlierUploadStopped:
+      "Your earlier upload stays in your reports. To read it, open it and select Read it again.",
     remove: (name: string) => `Remove ${name}`,
     sharedPrompt: (count: number) =>
       plural("en", count, {

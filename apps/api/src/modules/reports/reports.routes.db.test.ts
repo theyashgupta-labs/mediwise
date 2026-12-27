@@ -6,6 +6,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
+import { findCreditUsage } from "../../db/fragments.js";
 import { creditsLedger, jobs, profiles, reportFiles, reports } from "../../db/schema.js";
 import * as poppler from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
@@ -373,6 +374,91 @@ test.each([
   expect(entries).toHaveLength(2);
   expect(entries).toContainEqual(expect.objectContaining({ reason: "refund", delta: 1 }));
   expect(entries.reduce((sum, row) => sum + row.delta, 0)).toBe(0);
+});
+
+function stop(upload: Awaited<ReturnType<typeof draft>>) {
+  return upload.app.request(`/reports/${upload.id}/draft?keep=1`, { method: "DELETE" });
+}
+
+test("stopping a queued upload keeps its files and frees the waiting credit until retry", async () => {
+  const upload = await draft(0);
+  const { id, userId, app } = upload;
+  const path = `/reports/${id}`;
+  const files = () => db.select().from(reportFiles).where(eq(reportFiles.reportId, id));
+  expect((await upload.confirm()).status).toBe(200);
+  const before = await files();
+  expect(before).toHaveLength(1);
+  expect((await findCreditUsage(userId, db)).waiting).toBe(1);
+  expect((await stop(upload)).status).toBe(204);
+  expect(await files()).toEqual(before);
+  expect(await upload.queued()).toEqual([]);
+  expect((await findCreditUsage(userId, db)).waiting).toBe(0);
+  expect(await upload.ledger()).toHaveLength(1);
+  expect(await (await app.request(path)).json()).toMatchObject({
+    status: "failed",
+    canRetry: true,
+    error:
+      "We stopped this upload because you started another one. To read it, select Read it again.",
+  });
+  const hindi = await app.request(path, { headers: { "Accept-Language": "hi" } });
+  expect(await hindi.json()).toMatchObject({ error: expect.stringContaining("फिर से पढ़ें") });
+  const retry = await app.request(`${path}/retry`, { method: "POST" });
+  expect(retry.status).toBe(200);
+  expect(await upload.queued()).toMatchObject([{ status: "queued" }]);
+  expect((await app.request(`${path}?ifFailed=1`, { method: "DELETE" })).status).toBe(409);
+  expect(await upload.rows()).toEqual([{ id, status: "queued" }]);
+});
+
+test.each(["queued", "paused"] as const)(
+  "stopping a charged %s upload twice refunds only once",
+  async (status) => {
+    const upload = await chargedUpload();
+    const { id, userId } = upload;
+    if (status === "paused") {
+      await db.update(jobs).set({ status: "paused_budget" }).where(eq(jobs.userId, userId));
+      await db.update(reports).set({ status }).where(eq(reports.id, id));
+    }
+    expect((await stop(upload)).status).toBe(204);
+    expect((await stop(upload)).status).toBe(204);
+    expect(await upload.rows()).toEqual([{ id, status: "failed" }]);
+    expect(await upload.queued()).toEqual([]);
+    expect((await upload.ledger()).filter((row) => row.reason === "refund")).toMatchObject([
+      { reportId: id, delta: 1 },
+    ]);
+    const response = await upload.app.request(`/reports/${id}?ifFailed=1`, { method: "DELETE" });
+    expect(response.status).toBe(204);
+    expect(await upload.rows()).toEqual([]);
+  },
+);
+
+test("stopping a failed upload preserves the original failure and debit", async () => {
+  const upload = await chargedUpload();
+  await db.update(reports).set({ status: "failed" }).where(eq(reports.id, upload.id));
+  const rows = () => db.select().from(reports).where(eq(reports.id, upload.id));
+  const before = await rows();
+  const jobsBefore = await upload.queued();
+  expect((await stop(upload)).status).toBe(204);
+  expect(await rows()).toEqual(before);
+  expect(await upload.queued()).toEqual(jobsBefore);
+  expect(await upload.ledger()).toHaveLength(2);
+});
+
+test.each(["done", "processing"] as const)("keep protects a %s report", async (status) => {
+  const upload = await chargedUpload();
+  await db.update(reports).set({ status }).where(eq(reports.id, upload.id));
+  expect((await stop(upload)).status).toBe(409);
+  expect(await upload.rows()).toEqual([{ id: upload.id, status }]);
+  expect(await upload.ledger()).toHaveLength(2);
+});
+
+test("keep deletes only an owned draft and rejects an invalid flag", async () => {
+  const upload = await draft(0);
+  const other = await uploadAccount(1);
+  const path = `/reports/${upload.id}/draft`;
+  expect((await other.app.request(`${path}?keep=1`, { method: "DELETE" })).status).toBe(404);
+  expect((await upload.app.request(`${path}?keep=0`, { method: "DELETE" })).status).toBe(400);
+  expect((await stop(upload)).status).toBe(204);
+  expect(await upload.rows()).toEqual([]);
 });
 
 test("invalid profile and draft IDs leave the draft unchanged", async () => {

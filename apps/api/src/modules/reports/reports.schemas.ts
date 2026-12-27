@@ -12,6 +12,10 @@ export const listReportsQuerySchema = z.object({
 
 export const siblingsQuerySchema = listReportsQuerySchema.pick({ profileId: true });
 
+export const draftQuerySchema = z.object({ keep: z.literal("1").optional() });
+
+export const deleteQuerySchema = z.object({ ifFailed: z.literal("1").optional() });
+
 export const uploadQuerySchema = z.object({ profileId: uuidSchema.optional() });
 
 export const markerParamsSchema = z.object({
