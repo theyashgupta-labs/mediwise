@@ -370,7 +370,9 @@ export function printedAge(age: number | string | undefined) {
   };
 }
 
-function expandReport(report: CompactReport, firstPage: string | undefined): ExtractedReport {
+function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedReport {
+  const first = pages[0];
+  const firstPage = first && "text" in first ? first.text : undefined;
   const labName = checkedLabName(report, firstPage);
   return {
     lab: labName ? { name: labName } : undefined,
@@ -386,7 +388,7 @@ function expandReport(report: CompactReport, firstPage: string | undefined): Ext
         unit: unit && /[\p{L}\d%]/u.test(unit) ? unit.trim() : undefined,
         referenceText: range?.trim() || undefined,
         ...printedRange(range),
-        pageIndex: Math.max(page - 1, 0),
+        pageIndex: page > 0 ? page - 1 : pages.length,
       })),
     ),
   };
@@ -412,9 +414,7 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
       "We could not read the values in this report. Upload clearer photos or a PDF.",
     );
   }
-  const first = pages[0];
-  const firstPage = first && "text" in first ? first.text : undefined;
-  return extractedReportSchema.parse(expandReport(report, firstPage));
+  return extractedReportSchema.parse(expandReport(report, pages));
 }
 
 /** Send only alias misses by index with panel and unit, rejecting panel mismatches and incompatible units. */

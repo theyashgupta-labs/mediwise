@@ -6,6 +6,7 @@ import {
   buildSuggestions,
   catalogWithStudiesByKey,
   deviation,
+  hasUncheckedPages,
   markerText,
   patternText,
   retestDueDate,
@@ -193,6 +194,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
   if (!latest)
     return {
       latest: null,
+      latestUnchecked: false,
       newSince: [],
       moveFirst: [],
       ...overview,
@@ -230,7 +232,22 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     };
   });
   return {
-    latest: { ...latest, counts, deltaSincePrevious },
+    latest: {
+      id: latest.id,
+      labName: latest.labName,
+      title: latest.title,
+      collectedAt: latest.collectedAt,
+      date: latest.date,
+      score: latest.score,
+      tier: latest.tier,
+      coverage: latest.coverage,
+      mappedCount: latest.mappedCount,
+      counts,
+      deltaSincePrevious,
+    },
+    latestUnchecked: done
+      .slice(0, leadIndex + 1)
+      .some(({ verdict }) => hasUncheckedPages(verdict ?? "")),
     newSince,
     moveFirst,
     ...overview,
