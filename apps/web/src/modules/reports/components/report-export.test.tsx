@@ -131,7 +131,7 @@ test("the export shows a settled alert and the later report as one block, in dat
   expect(block).toContain("Your ultrasound report says:");
   expect(block.indexOf("10 Feb 2025")).toBeLessThan(block.indexOf("24 Mar 2025"));
   expect(block).toContain("No adnexal mass is seen.");
-  expect(block).toContain("Settled by the report of 24 Mar 2025.");
+  expect(block).toContain("The report of 24 Mar 2025 settles this result.");
   expect(html).not.toContain("export-findings");
 });
 
