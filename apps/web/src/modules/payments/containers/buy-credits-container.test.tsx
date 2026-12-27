@@ -93,8 +93,24 @@ async function advancePoll() {
   });
 }
 
+/** Native AbortSignal.timeout can use a clock outside Vitest's fake timers. */
+function useRequestClock() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubGlobal(
+    "AbortSignal",
+    class extends AbortSignal {
+      static override timeout(ms: number) {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+        return controller.signal;
+      }
+    },
+  );
+}
+
 afterEach(() => {
   observer?.disconnect();
+  vi.restoreAllMocks();
   app.resetApp();
   vi.useRealTimers();
 });
@@ -126,6 +142,82 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     if (!alert) throw new Error(`Missing alert for ${message}`);
     return within(alert).getByRole("button", { name: t.common.retry });
   }
+
+  test.each(["first check", "poll"])(
+    "a stalled %s aborts after ten seconds and retry checks the same order",
+    async (phase) => {
+      useRequestClock();
+      const stalledAttempt = phase === "poll" ? 2 : 1;
+      let startedAt = 0;
+      let abortedAt: number | undefined;
+      const orders = orderNetwork((attempt) => {
+        if (attempt < stalledAttempt) return { id: orderId, status: "created", credits: 5 };
+        if (attempt > stalledAttempt) return { id: orderId, status: "paid", credits: 5 };
+
+        const signal = fetchSpy.mock.lastCall?.[1]?.signal;
+        startedAt = Date.now();
+        return new Promise<never>((_, reject) => {
+          const abort = () => {
+            abortedAt = Date.now();
+            reject(signal?.reason);
+          };
+          if (signal?.aborted) abort();
+          else signal?.addEventListener("abort", abort, { once: true });
+        });
+      });
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      if (phase === "poll") {
+        await screen.findByText(t.payments.status.waiting);
+        await advancePoll();
+      }
+      await waitFor(() => expect(startedAt).toBeGreaterThan(0));
+      const main = within(screen.getByRole("main"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(startedAt + 9_900 - Date.now());
+      });
+      expect(abortedAt).toBeUndefined();
+      expect(main.queryByText(checkError)).toBeNull();
+      expect(
+        main.getByText(phase === "poll" ? t.payments.status.waiting : t.common.loading),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(abortedAt).toBeDefined();
+      expect(abortedAt).toBeLessThanOrEqual(startedAt + 10_000);
+      const retry = await retryButton();
+      expect(main.queryByText(t.payments.status.waiting)).toBeNull();
+      expect(main.queryByText(t.payments.status.late)).toBeNull();
+      const checks = phase === "poll" ? [checkOrder, checkOrder] : [checkOrder];
+      expect(orders()).toEqual(checks);
+
+      await userEvent.click(retry);
+      expect(await main.findByText(t.payments.status.paid(5))).toBeTruthy();
+      expect(main.queryByText(checkError)).toBeNull();
+      expect(orders()).toEqual([...checks, checkOrder]);
+    },
+  );
+
+  test("creating an order sends no timeout signal", async () => {
+    const sessions = fakeCashfree();
+    const orders = orderNetwork(() => ({ id: orderId, status: "paid", credits: 5 }));
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await app.renderApp("/credits", { locale });
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.payments.buy.buyPack("5 report credits") }),
+    );
+
+    await screen.findByText(t.payments.status.paid(5));
+    expect(orders()).toEqual(["POST /payments/orders", checkOrder]);
+    expect(sessions).toEqual(["session_test_1"]);
+    const posts = fetchSpy.mock.calls.filter(
+      ([url, init]) => init?.method === "POST" && String(url).endsWith("/payments/orders"),
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.[1]?.signal ?? null).toBeNull();
+  });
 
   describe.each(["loading", "failed"])("when the pack request is %s", (packState) => {
     test.each(["failed", "paid", "refunded"])(
