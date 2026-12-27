@@ -362,9 +362,9 @@ describe("linked scans", () => {
   ])("settlement takes less than 200 ms for 18 KB of repeated %j", (shape) => {
     const findings = repeatedFindings(shape, 18_000);
     const { current, visit } = kidneyStudies("Left kidney", findings);
-    const start = performance.now();
+    const start = Date.now();
     settleFinding(alert, current, [visit]);
-    expect(performance.now() - start).toBeLessThan(200);
+    expect(Date.now() - start).toBeLessThan(200);
   });
 
   test.each([
