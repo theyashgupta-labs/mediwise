@@ -1,0 +1,29 @@
+{
+  "profile": {
+    "ageYears": 36,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Ionized calcium",
+      "value": 1.14,
+      "unit": "mmol/L"
+    },
+    {
+      "rawName": "Magnesium",
+      "value": 1.6,
+      "unit": "mEq/L"
+    },
+    {
+      "rawName": "Phosphorus",
+      "value": 1.2,
+      "unit": "mmol/L"
+    },
+    {
+      "rawName": "PTH",
+      "value": 7,
+      "unit": "pmol/L"
+    }
+  ]
+}

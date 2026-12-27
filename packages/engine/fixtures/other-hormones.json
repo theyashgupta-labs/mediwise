@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 31,
+    "sex": "other",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Total testosterone",
+      "value": 9,
+      "unit": "nmol/L"
+    },
+    {
+      "rawName": "Free testosterone",
+      "value": 6,
+      "unit": "ng/dL"
+    }
+  ]
+}

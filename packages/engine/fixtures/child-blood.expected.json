@@ -1,0 +1,76 @@
+{
+  "markers": [
+    {
+      "markerKey": "hemoglobin",
+      "value": 11.7,
+      "unit": "g/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 12,
+        "optimalHigh": 16,
+        "watchLow": 11,
+        "watchHigh": 17,
+        "source": "whoAnaemia2024"
+      },
+      "deviation": -0.075
+    },
+    {
+      "markerKey": "zinc",
+      "value": 72,
+      "unit": "µg/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 70,
+        "optimalHigh": null,
+        "watchLow": 59,
+        "watchHigh": null,
+        "source": "izincg2012"
+      },
+      "deviation": 0
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": 60,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": 100
+    },
+    "coverage": {
+      "measured": 1,
+      "core": 16,
+      "pct": 6
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "1 of 2 markers sit in your calibrated ranges. Hemoglobin is the one to move first.",
+  "moveFirst": [
+    {
+      "markerKey": "hemoglobin",
+      "severity": "out_of_optimal",
+      "reason": "Hemoglobin is 11.7 g/dL, below your optimal range of 12 to 16 g/dL."
+    }
+  ],
+  "followUps": [],
+  "patterns": [],
+  "doctorQuestions": []
+}

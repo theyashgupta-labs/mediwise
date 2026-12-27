@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 8,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Anti-HBs",
+      "value": 10,
+      "unit": "IU/L"
+    },
+    {
+      "rawName": "Hemoglobin",
+      "value": 129,
+      "unit": "g/L"
+    }
+  ]
+}
