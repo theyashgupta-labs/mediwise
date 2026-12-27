@@ -469,7 +469,10 @@ test("report and assistant reads run without pipelining", async () => {
   const dashboard = () => getDashboard(userId, profileId);
   const empty = await measure("getDashboard (no findings)", dashboard);
   expect(empty.latest?.id).toBe(reportId);
-  expect(empty.newestFinding).toBeNull();
+  expect(empty.newestFinding).toEqual({
+    reportId,
+    title: "HDL cholesterol 36 mg/dL has risk status",
+  });
   await db.insert(findings).values({
     reportId: newest,
     kind: "risk",

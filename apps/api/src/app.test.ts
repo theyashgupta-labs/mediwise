@@ -39,6 +39,7 @@ vi.mock("./modules/findings/findings.repo.js", () => ({
 }));
 vi.mock("./modules/dashboard/dashboard.repo.js", () => ({
   listMarkerHistory: async () => [],
+  listLatestDoneReports: async () => [],
   listAlertFindings: async () => [],
 }));
 vi.mock("./modules/links/links.repo.js", () => ({

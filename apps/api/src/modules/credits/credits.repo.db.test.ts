@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { beforeEach, expect, onTestFinished, test } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
@@ -16,6 +16,19 @@ import {
   refundReport,
   takeQuestionPack,
 } from "./credits.service.js";
+
+const spend = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+
+vi.mock("../spend/spend.repo.js", async (importOriginal) => {
+  const original = await importOriginal<{ listJobsThisMonth: () => Promise<unknown> }>();
+  return {
+    ...original,
+    async listJobsThisMonth() {
+      if (spend.error) throw spend.error;
+      return original.listJobsThisMonth();
+    },
+  };
+});
 
 beforeEach(() => {
   const cap = env.CLAUDE_MONTHLY_CAP_CENTS;
@@ -204,6 +217,28 @@ test("another account's spending does not exhaust the question pack test budget"
   });
   await insertGrant(userId, 1, "test grant");
   expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 0, questionsLeft: 20 });
+});
+
+test.each(["paid", "new"])("a %s pack preserves the ledger on a spend read error", async (kind) => {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  await insertGrant(userId, 2, "test grant");
+  expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 20 });
+  await chargedQuestions(userId, 20);
+  const before = await ledgerOf(userId);
+  spend.error = new Error("Spend unavailable");
+  onTestFinished(() => {
+    spend.error = undefined;
+  });
+
+  if (kind === "paid") {
+    expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 0 });
+  } else {
+    await expect(takeQuestionPack(userId, randomUUID())).rejects.toThrow();
+  }
+  expect(await ledgerOf(userId)).toEqual(before);
+  expect(await packRows(userId)).toEqual([{ delta: -1, note: "20 questions" }]);
+  expect((await findCreditUsage(userId)).balance).toBe(1);
 });
 
 test("the hard stop blocks only new packs when no questions remain", async () => {

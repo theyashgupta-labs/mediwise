@@ -323,7 +323,8 @@ test("a late second payment updates the purchase without restoring the deleted a
 
   const extra = randomUUID();
   const note = JSON.stringify({ [extra]: order.amount });
-  await recordPurchase(order, extra, () => ({ note, uncoveredPaise: 0, keepStatus: true }));
+  await recordPurchase(order, extra);
+  expect((await findOrderById(id))?.providerPaymentId).toBe(paymentRef);
 
   const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
   expect(rows).toMatchObject([{ userId: null, reason: "purchase", paymentRef, note, delta: 5 }]);

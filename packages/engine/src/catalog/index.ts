@@ -63,9 +63,11 @@ export function countsInScore(entry: Pick<Marker, "category">): boolean {
 }
 
 const findAnyMarker = createMarkerFinder([...markers, ...derived]);
-const findEcg = createMarkerFinder(
-  studyMarkers.filter(({ key }) => key === "heart_rate" || key === "qtc_interval"),
-);
+export function isLabEcg(key: string) {
+  return key === "qtc_interval" || key === "heart_rate";
+}
+
+const findEcg = createMarkerFinder(studyMarkers.filter(({ key }) => isLabEcg(key)));
 
 function findLabEcg(rawName: string) {
   const name = normalizeName(rawName)

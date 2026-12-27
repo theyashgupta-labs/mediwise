@@ -1,5 +1,6 @@
 import {
   assessMeasurements,
+  assessReport,
   buildFindings,
   derived,
   type FindingDraft,
@@ -11,7 +12,6 @@ import {
   rankReportFindings,
   restoreMissingRisks,
   restoreReportFindings,
-  runEngine,
   uncheckedVerdict,
   type Visit,
 } from "@mediwise/engine";
@@ -728,7 +728,7 @@ export async function readReport(
   const fileIds = extracted.map((marker) => fileOfPage(facts.pageFiles, marker.pageIndex));
   const markerFiles = new Set(fileIds);
   const uncheckedLabPages = (facts.pageFiles ?? []).filter((id) => !markerFiles.has(id)).length;
-  const output = runEngine({
+  const { output, readings } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
@@ -815,6 +815,7 @@ export async function readReport(
     hasLab,
     profile,
     output,
+    readings,
     narrative: narrative ?? null,
     narrativeStatus,
     markerFiles,
@@ -1237,11 +1238,12 @@ async function readReportFiles(
   const profile =
     read?.profile ??
     engineProfile(report, collectedAt ?? new Date().toISOString().slice(0, 10), ageYears);
-  const verdict =
-    read?.output.verdict ??
+  const assessment =
+    read ??
     (profile && studies.length > 0
-      ? runEngine({ profile, values: [], measurements, uncheckedStudyPages }).verdict
-      : uncheckedVerdict(uncheckedStudyPages));
+      ? assessReport({ profile, values: [], measurements, uncheckedStudyPages })
+      : undefined);
+  const verdict = assessment?.output.verdict ?? uncheckedVerdict(uncheckedStudyPages);
   const filmOf = attachFilms(studies, films);
   const studyIds = completed?.studyIds ?? [];
   const studyRows = studies.map((study, index) => {
@@ -1320,6 +1322,7 @@ async function readReportFiles(
       labName: labOf.get(study.reportFileId) ?? null,
       impression: study.impressionText ?? null,
       findings: study.findingsText ?? null,
+      adequacy: study.adequacy ?? null,
       result: study.resultText ?? null,
       measurements: measurements.map(({ key, value, valueText, unit, status }) => ({
         key,
@@ -1358,7 +1361,14 @@ async function readReportFiles(
           usesOtherReports,
           pending,
         );
-    const restored = restoreReportFindings(current, described, doctorQuestions, later, typicalGap);
+    const restored = restoreReportFindings(
+      current,
+      described,
+      doctorQuestions,
+      later,
+      typicalGap,
+      assessment?.readings,
+    );
     const ranked = rankReportFindings(
       restored.findings,
       restored.doctorQuestions,

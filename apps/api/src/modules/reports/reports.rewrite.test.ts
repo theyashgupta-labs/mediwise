@@ -445,3 +445,56 @@ test("a stale save rejects changed facts or settlement even with the same title"
     { rank: 3, body: "The repeat was 12.87." },
   ]);
 });
+
+const repeats = [
+  { value: 164, severity: "risk" },
+  { value: 132, severity: "watch" },
+] as const;
+
+function savedRepeat(value: number, severity: "risk" | "watch") {
+  const marker = { ...a.markers[0]!, markerKey: "systolic_bp", unit: "mmHg" };
+  visits.set("A", { ...a, markers: [{ ...marker, value: 115, status: "optimal" }] });
+  visits.set("B", { ...b, date: "2024-03-11", markers: [{ ...marker, value: 118 }] });
+  const title = `Systolic blood pressure ${value} mmHg has ${severity} status`;
+  const questions =
+    severity === "risk"
+      ? [`My Systolic blood pressure is ${value} mmHg. Should we retest or investigate?`]
+      : [];
+  stored = [
+    {
+      id: "A",
+      findings: [
+        {
+          kind: "risk",
+          severity,
+          title,
+          body: "Private comparison with B.",
+          citedKeys: ["systolic_bp"],
+          citedStudyIds: [],
+          rank: 0,
+        },
+      ],
+      doctorQuestions: questions,
+    },
+  ];
+  return { title, questions };
+}
+
+test.each(repeats)("deletion keeps a printed $severity repeat", async ({ value, severity }) => {
+  const { title, questions } = savedRepeat(value, severity);
+  await deleteReport("owner", "B");
+  expect(stored[0]?.findings).toMatchObject([{ title, severity, body: openFindingFallback }]);
+  expect(stored[0]?.doctorQuestions).toEqual(questions);
+});
+
+test.each(repeats)(
+  "shares show the $severity repeat without history",
+  async ({ value, severity }) => {
+    const { title, questions } = savedRepeat(value, severity);
+    const { token } = await createShare("owner", "A", 1);
+    const { report } = await getSharedExport(token);
+    expect(report.findings).toMatchObject([{ title, severity }]);
+    expect(report.doctorQuestions).toEqual(questions);
+    expect(JSON.stringify(report)).not.toContain("Private comparison");
+  },
+);

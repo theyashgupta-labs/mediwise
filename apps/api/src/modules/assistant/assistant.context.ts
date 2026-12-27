@@ -4,11 +4,17 @@ import {
   type FindingKind,
   type FindingSeverity,
   markerText,
+  mergeEcg,
+  otherEcgReadings,
   type PatternMatch,
   patternText,
+  rankReportFindings,
   reopenedAlert,
   repeatMarkerDays,
+  reportVerdict,
+  restoreReportFindings,
   retestDueDate,
+  reviewStoredAlert,
   sameScoreScale,
   type Settlement,
   settleFinding,
@@ -57,6 +63,7 @@ export type SnapshotStudy = {
   performedAt: string | null;
   labName: string | null;
   impression: string | null;
+  adequacy?: string | null;
   findingsText: string | null;
   result: string | null;
   measurements: {
@@ -207,11 +214,13 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
         performedAt: study.performedAt,
         labName: study.labName,
         impression: study.impression,
+        adequacy: study.adequacy,
         findings: study.findingsText,
         result: study.result,
-        measurements: study.measurements.map(({ key, value, unit, status }) => ({
+        measurements: study.measurements.map(({ key, value, valueText, unit, status }) => ({
           key,
           value,
+          valueText,
           unit,
           status,
         })),
@@ -226,11 +235,19 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
     visits.set(report.id, { visit: visitOf(snapshot, report), createdAt: report.createdAt });
   }
   const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
-  const settlements = new Map<string, Settlement>();
-  const reopenedBodies = new Map<string, string>();
+  const prepared: Snapshot = { ...snapshot, markers: [], studies: [], findings: [] };
+  const extraEcg = new Map<string, ReturnType<typeof otherEcgReadings>>();
+  const settlements = new Map<SnapshotFinding, Settlement>();
   for (const report of ordered) {
-    const findings = snapshot.findings.filter(({ reportId }) => reportId === report.id);
-    if (findings.length === 0) continue;
+    const belongs = (row: { reportId: string }) => row.reportId === report.id;
+    const studies = snapshot.studies.filter(belongs);
+    const merged = mergeEcg(snapshot.markers.filter(belongs), studies, report.date);
+    prepared.studies.push(...studies);
+    prepared.markers.push(...merged.markers);
+    extraEcg.set(report.id, otherEcgReadings(merged.markers, merged.studies));
+    const stored = snapshot.findings
+      .filter(belongs)
+      .toSorted((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
     const linked = new Set(
       snapshot.links
         .filter(
@@ -245,15 +262,30 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
     }
     const later = orderedLaterVisits([...ids], linked, visits);
     const current = visits.get(report.id)!.visit;
-    for (const finding of findings) {
-      const settlement = settleFinding(finding, current, later, gap);
-      if (settlement) settlements.set(finding.id, settlement);
-      if (settlement?.state === "settled") continue;
-      const reopened = reopenedAlert(finding, current, settlement);
-      if (reopened) reopenedBodies.set(finding.id, reopened.body);
+    const restored = restoreReportFindings(current, stored, [], later, gap);
+    const { findings } = rankReportFindings(restored.findings, []);
+    for (const [rank, row] of findings.entries()) {
+      const alert = reviewStoredAlert(row, current);
+      if (alert?.state === "omit") continue;
+      const source = stored.find(
+        (item) => item.id === row.id && (row.kind === "study_alert" || item.title === row.title),
+      );
+      const settlement =
+        alert?.state === "keep" ? undefined : settleFinding(row, current, later, gap);
+      const reopened = alert ?? reopenedAlert(row, current, settlement);
+      const finding = {
+        ...row,
+        id: source?.id ?? "",
+        reportId: report.id,
+        rank,
+        title: alert?.title ?? row.title,
+        body: reopened?.body ?? row.body,
+      };
+      prepared.findings.push(finding);
+      if (settlement) settlements.set(finding, settlement);
     }
   }
-  return { settlements, reopenedBodies };
+  return { settlements, prepared, extraEcg };
 }
 
 function quoted(text: string | null) {
@@ -267,7 +299,7 @@ function quoted(text: string | null) {
 function render(
   snapshot: Snapshot,
   cuts: string[],
-  { settlements, reopenedBodies }: ReturnType<typeof settle>,
+  { settlements, extraEcg }: ReturnType<typeof settle>,
 ): AssistantContext {
   const refs = new Map<string, ContextRef>();
   const lines: string[] = [];
@@ -337,22 +369,42 @@ function render(
   const keys = [...values.keys()].toSorted();
   const valueRef = (reportId: string, key: string) => `${number.get(reportId)}:${key}`;
 
+  const studyRef = new Map<string, string>();
+  const studies = snapshot.studies.toSorted(
+    (a, b) =>
+      byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
+  );
+  const perReport = new Map<string, number>();
+  for (const study of studies) {
+    const count = (perReport.get(study.reportId) ?? 0) + 1;
+    perReport.set(study.reportId, count);
+    studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
+  }
+
   const engine = engineReport(ordered);
   if (engine) {
     const ref = number.get(engine.id)!;
     lines.push("", `MediWise summary of ${ref} (${day(engine.date)}):`);
-    if (engine.verdict) lines.push(`Verdict: ${engine.verdict}`);
+    if (engine.verdict) {
+      const open = snapshot.findings.filter(
+        (row) => row.reportId === engine.id && settlements.get(row)?.state !== "settled",
+      );
+      lines.push(`Verdict: ${reportVerdict(engine.verdict, open, "en")}`);
+    }
     const engineMarkers = snapshot.markers.filter(
       ({ reportId, markerKey }) => reportId === engine.id && markerKey,
     );
-    const moveFirst = rankStoredMoveFirst(engineMarkers, moveFirstLimit);
+    const ecg = extraEcg.get(engine.id) ?? [];
+    const moveFirst = rankStoredMoveFirst([...engineMarkers, ...ecg], moveFirstLimit);
     if (moveFirst.length > 0) {
       lines.push(
         `Move first: ${moveFirst
-          .map(
-            ({ markerKey, rawName, status }) =>
-              `${nameOf(markerKey!, rawName)} (${valueRef(engine.id, markerKey!)}, ${status})`,
-          )
+          .map((row) => {
+            const { markerKey, rawName, status } = row;
+            const ref =
+              "studyId" in row ? studyRef.get(row.studyId) : valueRef(engine.id, markerKey!);
+            return `${nameOf(markerKey!, rawName)} (${ref}, ${status})`;
+          })
           .join(", ")}.`,
       );
     }
@@ -453,20 +505,8 @@ function render(
     lines.push("", "Retest dates from the newest value of each marker:", ...retestLines);
   }
 
-  const studyRef = new Map<string, string>();
-  const studies = snapshot.studies.toSorted(
-    (a, b) =>
-      byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
-  );
-  const perReport = new Map<string, number>();
-  for (const study of studies) {
-    const count = (perReport.get(study.reportId) ?? 0) + 1;
-    perReport.set(study.reportId, count);
-    studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
-  }
-
   const findings = snapshot.findings
-    .filter(({ id }) => settlements.get(id)?.state !== "settled")
+    .filter((finding) => settlements.get(finding)?.state !== "settled")
     .toSorted(
       (a, b) => byPosition(a.reportId, b.reportId) || a.rank - b.rank || a.id.localeCompare(b.id),
     );
@@ -475,19 +515,23 @@ function render(
     const id = `F${index + 1}`;
     const report = reportOf.get(finding.reportId)!;
     const cites = [
-      ...finding.citedKeys.map((key) => valueRef(finding.reportId, key)),
+      ...finding.citedKeys
+        .map((key) => valueRef(finding.reportId, key))
+        .filter((ref) => refs.has(ref)),
       ...finding.citedStudyIds.flatMap((studyId) => studyRef.get(studyId) ?? []),
     ];
-    const confirmed = settlements.get(finding.id);
+    const confirmed = settlements.get(finding);
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
       : "";
-    const body = reopenedBodies.get(finding.id) ?? finding.body;
+    const { body } = finding;
     const severity = confirmed?.severity ?? finding.severity;
     const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${severity}): ${finding.title}. ${body}${later} Cites: ${cites.join(", ") || "none"}.`;
     lines.push(fact);
     add(id, {
-      cite: { kind: "finding", reportId: finding.reportId, target: finding.id },
+      cite: finding.id
+        ? { kind: "finding", reportId: finding.reportId, target: finding.id }
+        : { kind: "report", reportId: finding.reportId, target: null },
       fact,
       dates: [report.date, ...(confirmed ? [confirmed.date] : [])],
       numbers: numbersIn(`${finding.title} ${body}${later}`),
@@ -549,7 +593,7 @@ function render(
         a.id.localeCompare(b.id),
     );
   const settled = snapshot.findings.flatMap((finding) => {
-    const settlement = settlements.get(finding.id);
+    const settlement = settlements.get(finding);
     return settlement?.state === "settled" ? [{ finding, settlement }] : [];
   });
   if (links.length + settled.length > 0) lines.push("", "Linked reports and settled results:");
@@ -632,7 +676,7 @@ function render(
  */
 export function buildContext(snapshot: Snapshot): AssistantContext {
   const settlements = settle(snapshot, byReportOrder(snapshot.reports));
-  let current = snapshot;
+  let current = settlements.prepared;
   let cuts: string[] = [];
   let context = render(current, cuts, settlements);
   if (estimateTokens(context.text) <= maxContextTokens) return context;

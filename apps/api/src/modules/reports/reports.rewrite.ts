@@ -6,6 +6,7 @@ import {
   type PatternMatch,
   repeatMarkerDays,
   restoreMissingRisks,
+  restoreStoredRepeats,
   typicalGapDays,
   type Visit,
 } from "@mediwise/engine";
@@ -104,10 +105,11 @@ export function rewriteHistory(
     const later = orderedLaterVisits(laterIds, linked, history);
     const gap = typicalGapDays([...dates, visit.date]);
     const built = buildFindings(visit, earlier, patterns, later, gap);
-    const rebuilt = restoreMissingRisks(visit, findings, built, {
+    const restored = restoreMissingRisks(visit, findings, built, {
       keys,
       questions: doctorQuestions.filter((question) => !built.doctorQuestions.includes(question)),
     });
+    const rebuilt = restoreStoredRepeats(visit, findings, restored);
     if (!rewriteFindings) {
       const missingRisk = (key: string) =>
         keys.has(key) &&

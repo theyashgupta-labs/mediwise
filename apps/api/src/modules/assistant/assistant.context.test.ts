@@ -194,7 +194,9 @@ describe("buildContext", () => {
       reportId: earlierId,
       target: earlierStudy!.id,
     });
-    expect(refs.get("F1")?.cite.kind).toBe("finding");
+    expect(refs.get("F1")?.fact).toContain("Thyroid stimulating hormone 6.1");
+    expect(refs.get("F1")?.cite).toEqual({ kind: "report", reportId: earlierId, target: null });
+    expect(refs.get("F2")?.cite.kind).toBe("finding");
     expect(refs.get("P:prediabetes")?.names).toEqual(["Prediabetes range"]);
     expect(refs.get("U:1")?.cite).toEqual({
       kind: "follow_up",
@@ -272,9 +274,10 @@ describe("buildContext", () => {
 
     const { text, refs } = buildContext(data);
     expect(text).not.toContain(body);
-    expect(refs.get("F1")?.fact).toContain("This report has this result.");
-    expect(refs.get("F1")?.fact).toContain("4 Aug 2025, risk");
-    expect(refs.get("F1")?.numbers).toEqual([]);
+    const risk = [...refs.values()].find(({ cite }) => cite.target === data.findings[0]!.id);
+    expect(risk?.fact).toContain("This report has this result.");
+    expect(risk?.fact).toContain("4 Aug 2025, risk");
+    expect(risk?.numbers).toEqual([]);
   });
 
   test("a settled alert leaves the findings and shows both printed lines and both dates", () => {
@@ -458,4 +461,29 @@ describe("buildContext", () => {
     open.reports[0]!.coverage = null;
     expect(buildContext(open).refs.get("R3")?.numbers).toEqual([81, 100, 3]);
   });
+});
+
+test("the assistant checks adequacy before settlement", () => {
+  const data = snapshot();
+  expect(buildContext(data).settled).toHaveLength(1);
+  data.studies[1]!.adequacy = "Unsatisfactory";
+  expect(buildContext(data).settled).toEqual([]);
+});
+
+test("assistant facts omit clear alerts and follow the current printed line", () => {
+  const data = snapshot();
+  data.links = [];
+  const scan = data.studies[0]!;
+  scan.impression = "The mass has resolved.";
+  scan.findingsText = null;
+  const finding = data.findings[0]!;
+  finding.title = 'Your ultrasound report says: "The mass has resolved."';
+  const facts = () =>
+    [...buildContext(data).refs.values()].filter(
+      ({ cite }) => cite.kind === "finding" && cite.target === finding.id,
+    );
+  expect(facts()).toEqual([]);
+  scan.result = "New nodule.";
+  expect(facts()[0]?.fact).toContain('Your ultrasound report says: "New nodule."');
+  expect(facts()[0]?.fact).not.toContain(finding.body);
 });

@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import * as engine from "@mediwise/engine";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -2412,6 +2413,25 @@ test("studies and labs keep file order and the first printed age wins when a lat
   );
   expect(labs).toEqual(files.rows.map(({ id }, i) => ({ id, labName: `Fern Lab ${i + 1}` })));
   expect(finished).toEqual([1, 3, 2]);
+});
+
+test("the engine receives the printed sample adequacy of a pathology report", async () => {
+  const build = vi.spyOn(engine, "buildFindings");
+  onTestFinished(() => build.mockRestore());
+  await photos([1]);
+  const study = {
+    ...studyResult(1).studies[0]!,
+    kind: "pathology",
+    bodyRegion: "Breast",
+    adequacy: "Insufficient material",
+    result: "No mass.",
+    measurements: [],
+  };
+  stubStudies(async () => ({ studies: [study] }));
+  await processReport("r", reportUsage());
+  expect(build.mock.calls[0]![0].studies).toMatchObject([
+    { adequacy: study.adequacy, result: study.result },
+  ]);
 });
 
 test("study usage sums all four token counts just as sequential reads do", async () => {

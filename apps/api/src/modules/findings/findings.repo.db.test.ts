@@ -62,6 +62,7 @@ test("a visit batch keeps each report's markers, studies and measurements togeth
       reportFileId: fileId,
       kind: "ecg" as const,
       pageIndex: 0,
+      adequacy: "Inadequate",
       findingsText: "Limited study.",
     })),
   );
@@ -79,6 +80,7 @@ test("a visit batch keeps each report's markers, studies and measurements togeth
     expect(visit.studies).toMatchObject([
       {
         id: studyId,
+        adequacy: "Inadequate",
         findings: "Limited study.",
         measurements: [{ key: "heart_rate", value, unit: "bpm" }],
       },
