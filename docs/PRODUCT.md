@@ -2,7 +2,7 @@
 
 ## One line
 
-Upload any lab report. MediWise extracts every marker, explains it in plain language, scores it against ranges calibrated to age, sex and ancestry, and tracks it across reports for you and your family.
+Upload any lab report. MediWise extracts each marker it recognizes, explains it in plain language, scores it against ranges calibrated to age, sex and ancestry, and tracks it across reports for you and your family.
 
 ## Users
 
@@ -42,22 +42,24 @@ In:
 
 1. Auth: email + password and Google, via Supabase Auth.
 2. Profiles: self plus family members. Fields: name, relation, date of birth, sex, ancestry.
-3. Upload: one PDF (up to 25 MB) or up to 10 photos (4 MB each) per report, per profile.
-4. Extraction: Claude reads the file(s) and returns structured values. Values map to the marker library by alias.
+3. Upload: up to 20 files in any mix of PDF, JPEG, PNG and WebP (25 MB each, 100 MB total) per report, per profile.
+4. Extraction: Claude reads the file(s) and returns structured values. Values map to the marker library by alias. Claude tries to match the remaining names. Some tests remain unmatched.
 5. Engine: status per marker (optimal, watch, risk), overall score and tier, panel coverage cap, move-first ranking, derived ratios, follow-ups, unmeasured list.
 6. Dashboard: active profile, latest report, needs attention, reports list.
 7. Report page, marker page, trends across reports, comparison of two reports.
-8. Settings: account, self profile, delete report, sign out.
+8. Settings: account, self profile, delete account. Delete a report from its report page. Sign out from the user or profile menu.
 9. Doctor export: printable summary of one report.
 10. Deploy: web on Cloudflare Pages, API on Render free, Supabase hosted (see DECISIONS.md).
 11. Retest due dates and a calendar file: a due date for markers with a sourced retest interval, and an `.ics` file the user adds to the phone calendar. MediWise stores no reminder.
 12. Questions about your own reports: a person asks about the reports of one profile and gets 1 to 5 sentences that cite the report and date of every number. The assistant explains. It does not diagnose, treat or reassure (see `docs/research/assistant.md`).
 13. Suggestions for each profile: habits, retests, supplements to ask about and see-a-doctor flags. The engine makes them from the catalog by fixed rules, and each one carries the disclaimer "MediWise is for information. Ask your doctor before you act on this."
-14. Home is the health overview of a profile. First it shows what needs attention, see a doctor and patterns across reports. Next come retests due, and habits and questions for your doctor. The latest report card comes after them. Each block names where its data comes from and links to the detail.
+14. Home is the health overview of a profile. The latest report card and the attention list come before Next steps. The report card sits above the attention list on small screens and beside it on large screens. The tabs under Next steps are see a doctor, patterns across reports, habits, questions for your doctor and retests due. Each block names where its data comes from and links to the detail.
 
 Out of v1 (do not build, do not scaffold):
 
 - Medications, vitals, push, email and WhatsApp reminders, home blood draw booking, story recap, payments and plans, landing page, iOS app.
+
+Later tickets added vitals from examination reports, optional payments and iOS builds.
 
 ## Screens
 
@@ -65,7 +67,7 @@ Out of v1 (do not build, do not scaffold):
 - `/` dashboard
 - `/profiles` manage family members
 - `/reports/upload`
-- `/reports/:id` report page (tabs: markers, follow-ups, unmeasured)
+- `/reports/:id` report page (expandable sections: markers, follow-ups, unmeasured)
 - `/reports/:id/markers/:markerKey` marker page
 - `/trends` and `/trends/:markerKey`
 - `/compare?a=<reportId>&b=<reportId>`
@@ -74,7 +76,7 @@ Out of v1 (do not build, do not scaffold):
 ## Data model (sketch, final shape lives in `apps/api/src/db/schema.ts`)
 
 - `profiles`: id, owner_user_id, name, relation, date_of_birth, sex, ancestry, is_self, created_at
-- `reports`: id, profile_id, status (queued, processing, done, failed), lab_name, collected_at, reported_at, source_kind (pdf, photos), score, tier, coverage, verdict, error, created_at
+- `reports`: id, profile_id, status (draft, queued, processing, paused, done, failed), lab_name, collected_at, reported_at, source_kind (pdf, photos), score, tier, coverage, verdict, error, created_at
 - `report_files`: id, report_id, storage_path, mime, size, page_index
 - `report_markers`: id, report_id, marker_key (nullable when unmapped), raw_name, value, unit, lab_range_low, lab_range_high, status, calibrated_low, calibrated_high, note
 - `follow_ups`: id, report_id, kind (retest, supplement, measure), marker_key, title, why, next_action, rank
