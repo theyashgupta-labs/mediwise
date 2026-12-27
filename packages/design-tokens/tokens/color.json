@@ -35,7 +35,7 @@
       "primary": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.48, 0.075, 195]
+          "components": [0.473, 0.075, 195]
         }
       },
       "primary-foreground": {
@@ -95,7 +95,7 @@
       "input": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.64, 0.008, 70]
+          "components": [0.613, 0.008, 70]
         }
       },
       "field": {
@@ -329,7 +329,7 @@
       "input": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.54, 0.006, 70]
+          "components": [0.604, 0.006, 70]
         }
       },
       "field": {
