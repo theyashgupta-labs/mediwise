@@ -1,3 +1,4 @@
+import { Cashfree } from "cashfree-pg";
 import Anthropic from "@anthropic-ai/sdk";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,6 +11,7 @@ import {
   consentRecords,
   creditsLedger,
   jobs,
+  paymentOrders,
   profiles,
   readUsage,
   reportFiles,
@@ -28,6 +30,7 @@ import { assertCanRetryReport } from "../modules/credits/index.js";
 import { reportUsage, usageTotals } from "../modules/extraction/index.js";
 import { listFindings } from "../modules/findings/index.js";
 import { deleteMe } from "../modules/me/me.service.js";
+import { insertOrder } from "../modules/payments/payments.repo.js";
 import { deleteProfile } from "../modules/profiles/profiles.repo.js";
 import { failReport, processReport, retryReport } from "../modules/reports/index.js";
 import * as reportsRepo from "../modules/reports/reports.repo.js";
@@ -2193,3 +2196,123 @@ test.each([9, 10])(
     expect(later).toMatchObject({ status: "failed", attempts: attempt });
   },
 );
+
+test.each(["payments", "refunds", "recovery", "ledger"])(
+  "a payment check bounds retries across restarts and keeps later checks (%s)",
+  async (scenario) => {
+    const id = randomUUID();
+    const userId = randomUUID();
+    const original = {
+      CASHFREE_APP_ID: env.CASHFREE_APP_ID,
+      CASHFREE_SECRET_KEY: env.CASHFREE_SECRET_KEY,
+      CLAUDE_MONTHLY_CAP_CENTS: env.CLAUDE_MONTHLY_CAP_CENTS,
+    };
+    env.CASHFREE_APP_ID = "test-app";
+    env.CASHFREE_SECRET_KEY = "test-key";
+    env.CLAUDE_MONTHLY_CAP_CENTS = 0;
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const payments = vi.spyOn(Cashfree.prototype, "PGOrderFetchPayments");
+    const refunds = vi.spyOn(Cashfree.prototype, "PGOrderFetchRefunds");
+    const byOrder = sql`${jobs.payload}->>'orderId' = ${id}`;
+    onTestFinished(async () => {
+      Object.assign(env, original);
+      warn.mockRestore();
+      payments.mockRestore();
+      refunds.mockRestore();
+      await db.delete(jobs).where(byOrder);
+      await db.delete(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
+      await db.delete(paymentOrders).where(eq(paymentOrders.userId, userId));
+    });
+    await insertOrder({ id, userId, packId: "pack_5", credits: 5, amount: 19900 }, [15, 60, 1440]);
+    const list = () => db.select().from(jobs).where(byOrder).orderBy(jobs.runAfter);
+    const [first, ...later] = await list();
+    const target = eq(jobs.id, first!.id);
+    const payment = {
+      order_id: id,
+      cf_payment_id: randomUUID(),
+      payment_status: "SUCCESS",
+      payment_currency: "INR",
+      payment_amount: 199,
+    };
+    payments.mockResolvedValue({ data: [payment] } as Awaited<
+      ReturnType<Cashfree["PGOrderFetchPayments"]>
+    >);
+    refunds.mockResolvedValue({ data: [] } as unknown as Awaited<
+      ReturnType<Cashfree["PGOrderFetchRefunds"]>
+    >);
+    if (scenario === "ledger") {
+      await db.insert(paymentOrders).values({
+        id: randomUUID(),
+        userId,
+        packId: "pack_5",
+        credits: 5,
+        amount: 19900,
+        providerPaymentId: payment.cf_payment_id,
+      });
+    } else {
+      const read = scenario === "payments" ? payments : refunds;
+      read.mockRejectedValueOnce({ response: { status: 429 } });
+      read.mockRejectedValueOnce({ response: { status: 500 } });
+      if (scenario !== "recovery") read.mockRejectedValueOnce(new Error("private timeout"));
+    }
+    const category = scenario === "ledger" ? "ledger" : "provider";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await db
+        .update(jobs)
+        .set({ runAfter: new Date("1890-01-01") })
+        .where(target);
+      await startWorker().stop();
+      const [row, ...remaining] = await list();
+      expect(remaining).toEqual(later);
+      expect(row).toMatchObject({ attempts: attempt, inputTokens: 0, outputTokens: 0 });
+      expect(row!.error).toBe(row!.status === "done" ? null : category);
+      if (attempt < 3) {
+        expect(row!.status).toBe("queued");
+        expect(row!.runAfter.getTime() - row!.updatedAt.getTime()).toBe(30_000);
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining(id));
+      } else if (scenario === "recovery") {
+        expect(row!.status).toBe("done");
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining(id));
+      } else {
+        expect(row!.status).toBe("failed");
+        expect(warn).toHaveBeenCalledWith(
+          `alert kind=reconcile_payment order=${id} reason=attempts_exhausted category=${category}`,
+        );
+      }
+    }
+    expect(payments).toHaveBeenCalledTimes(3);
+    expect(await db.$count(creditsLedger, eq(creditsLedger.paymentOrderId, id))).toBe(
+      scenario === "recovery" ? 1 : 0,
+    );
+  },
+);
+
+test("a reclaimed payment check reports a safe category after the last attempt", async () => {
+  const id = randomUUID();
+  const orderId = randomUUID();
+  const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+  const warnings = vi.spyOn(log, "warn").mockImplementation(() => {});
+  onTestFinished(async () => {
+    errors.mockRestore();
+    warnings.mockRestore();
+    await db.delete(jobs).where(eq(jobs.id, id));
+  });
+  await db.insert(jobs).values({
+    id,
+    kind: "reconcile_payment",
+    payload: { orderId },
+    status: "running",
+    attempts: 3,
+    error: "private detail",
+    runAfter: new Date("1890-01-01"),
+    updatedAt: sql`now() - interval '11 minutes'`,
+  });
+  await startWorker().stop();
+  expect(errors).toHaveBeenCalledWith(
+    `worker job=${id} kind=reconcile_payment attempt=4 status=failed error=ledger`,
+  );
+  expect(warnings).toHaveBeenCalledWith(
+    `alert kind=reconcile_payment order=${orderId} reason=attempts_exhausted category=ledger`,
+  );
+  expect(JSON.stringify(errors.mock.calls)).not.toContain("private detail");
+});

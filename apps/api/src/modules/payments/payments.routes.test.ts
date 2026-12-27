@@ -7,7 +7,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
-import { findOrderById } from "./payments.repo.js";
+import { findOrderById, insertOrder } from "./payments.repo.js";
 import type { PaymentRule } from "./payments.repo.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
@@ -63,9 +63,9 @@ vi.mock("./payments.repo.js", () => {
   const purchaseFor = (order: Order) =>
     store.ledger.find((row) => row.orderId === order.id && row.reason === "purchase");
   return {
-    insertOrder: async (order: Order) => {
+    insertOrder: vi.fn(async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
-    },
+    }),
     findUserOrder: async (userId: string, id: string) => {
       const order = store.orders.find((row) => row.id === id && row.userId === userId);
       return order && { id: order.id, status: order.status, credits: order.credits };
@@ -203,6 +203,14 @@ test("an order takes its amount and credits from the pack config, never from the
 
 test("an unknown pack id answers 400 and creates no order", async () => {
   expect((await buyPack("pack_free")).res.status).toBe(400);
+  expect(cashfreeOrders).toEqual([]);
+});
+
+test("a failed order insert returns an error without starting checkout", async () => {
+  vi.mocked(insertOrder).mockRejectedValueOnce(new Error("insert failed"));
+  const { res, body } = await buyPack("pack_5");
+  expect(res.status).toBe(500);
+  expect(body).not.toHaveProperty("sessionId");
   expect(cashfreeOrders).toEqual([]);
 });
 
@@ -380,4 +388,50 @@ test("a user cannot read another user's order", async () => {
   const { body } = await buyPack("pack_5");
   Object.assign(store.orders[0] ?? {}, { userId: "someone-else" });
   expect((await app.request(`/payments/orders/${body.id}`)).status).toBe(404);
+});
+
+test("both webhook types stay disabled during a payment pause", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  env.PAYMENTS_ENABLED = false;
+  expect((await sendWebhook(forOrder(paymentSuccess))).status).toBe(404);
+  expect((await sendWebhook(forOrder(refundSuccess))).status).toBe(404);
+  expect(store.ledger).toEqual([]);
+});
+
+test("a signed payment success credits the matching order", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  const body = JSON.parse(forOrder(paymentSuccess));
+  delete body.data.payment.payment_status;
+  delete body.data.payment.payment_currency;
+  expect((await sendWebhook(JSON.stringify(body))).status).toBe(200);
+  expect(balance()).toBe(5);
+});
+
+test.each(["RUNBOOK", "DEPLOY"])("%s requires order review instead of a grant", (guide) => {
+  const text = readFileSync(new URL(`../../../../../docs/${guide}.md`, import.meta.url), "utf8");
+  const title = guide === "RUNBOOK" ? "## A payment webhook fails" : "## Payments (Cashfree)";
+  const section = text.split(title)[1]!;
+  const instructions = section.split("\n## ")[0]!;
+  expect(instructions).toContain("Do not grant credits manually");
+  expect(instructions).toContain("payments:record-purchase");
+  expect(instructions).not.toContain("credits:grant");
+});
+
+test("a lost commit reply prevents checkout even when the order was saved", async () => {
+  vi.mocked(insertOrder).mockImplementationOnce(async (order, delays) => {
+    expect(delays).toEqual([15, 60, 1440]);
+    store.orders.push({
+      id: order.id,
+      userId: order.userId,
+      amount: order.amount,
+      credits: order.credits,
+      packId: order.packId,
+      providerPaymentId: null,
+      status: "created",
+    });
+    throw new Error("commit reply lost");
+  });
+  expect((await buyPack("pack_5")).res.status).toBe(500);
+  expect(store.orders).toHaveLength(1);
+  expect(cashfreeOrders).toEqual([]);
 });

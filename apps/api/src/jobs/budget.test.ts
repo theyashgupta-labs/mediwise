@@ -224,3 +224,10 @@ test("two polls release only parked jobs", async () => {
   ]);
   expect(edge.report).toBe("paused");
 });
+
+test("payment checks run even when report spending reaches the cap", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  expect(await parkIfOverBudget({ ...job, kind: "reconcile_payment" })).toBe(false);
+  expect(edge.jobs.get(job.id)).toBe("running");
+  expect(edge.listJobsThisMonth).not.toHaveBeenCalled();
+});

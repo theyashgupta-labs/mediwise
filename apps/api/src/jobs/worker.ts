@@ -11,6 +11,7 @@ import {
   usageDifference,
   usageTotals,
 } from "../modules/extraction/index.js";
+import { PaymentFailure } from "../modules/payments/index.js";
 import { sweepIfDue } from "../modules/retention/index.js";
 import { recordUsage } from "../modules/spend/index.js";
 import { parkIfOverBudget, resumeIfUnderBudget } from "./budget.js";
@@ -29,18 +30,23 @@ import {
   handleProcessReport,
   processReportState,
 } from "./process-report.job.js";
+import { failReconcilePayment, handleReconcilePayment } from "./reconcile-payment.job.js";
 
 type Handler = {
   run: (
     payload: unknown,
     usage: ReportUsage,
-    claim: JobClaim,
+    claim: Job,
     saveUsage: () => Promise<void>,
   ) => Promise<void>;
   fail: (payload: unknown, error: unknown, claim: JobClaim) => Promise<void>;
 };
 
 const handlers: Record<string, Handler> = {
+  reconcile_payment: {
+    run: (payload, _usage, job) => handleReconcilePayment(payload, job.runAfter),
+    fail: failReconcilePayment,
+  },
   process_report: { run: handleProcessReport, fail: failProcessReport },
 };
 
@@ -57,6 +63,8 @@ const lastFailureAttempt = 9;
  */
 async function runJob(job: Job) {
   const handler = handlers[job.kind];
+  const describeError = (error: unknown) =>
+    job.kind === "reconcile_payment" ? PaymentFailure.from(error).category : errorMessage(error);
   let before = structuredClone(job.usage);
   const usage = job.usage ?? reportUsage();
   const tokens = () => ({ usage, ...usageTotals(usage) });
@@ -71,7 +79,7 @@ async function runJob(job: Job) {
         const saved = await saveJobUsage(job, { usage: snapshot, ...usageTotals(snapshot) });
         if (saved) before = snapshot;
       } catch (error) {
-        log.error(`${line} step=save_usage error=${errorMessage(error)}`);
+        log.error(`${line} step=save_usage error=${describeError(error)}`);
       }
     });
     return pending;
@@ -85,7 +93,7 @@ async function runJob(job: Job) {
         await finishPausedJob(job.id);
       }
     } catch (error) {
-      log.error(`${line} step=finish_paused error=${errorMessage(error)}`);
+      log.error(`${line} step=finish_paused error=${describeError(error)}`);
     }
     return false;
   };
@@ -98,13 +106,14 @@ async function runJob(job: Job) {
   try {
     if (!handler) throw new Error(`No handler for job kind ${job.kind}`);
     if (job.attempts > maxAttempts) {
+      if (job.kind === "reconcile_payment") throw PaymentFailure.from(job.error);
       const stored = job.error ?? "The worker stopped while running this job";
       if (isProblemText(stored)) throw new AppError(422, stored);
       throw new Error(stored);
     }
     const timer = setInterval(() => {
       void renewClaim(job).catch((error: unknown) => {
-        log.error(`${line} step=renew error=${errorMessage(error)}`);
+        log.error(`${line} step=renew error=${describeError(error)}`);
       });
     }, renewMs);
     try {
@@ -131,7 +140,7 @@ async function runJob(job: Job) {
       log.info(`${line} status=stale`);
       return;
     }
-    const message = errorMessage(error);
+    const message = describeError(error);
     if (ran) {
       log.warn(`${line} report=done error=${message}`);
       return finish(message);
@@ -150,10 +159,10 @@ async function runJob(job: Job) {
       } catch (failure) {
         if (job.attempts === lastFailureAttempt) {
           abandoned = true;
-          detail = `${message} failure=${errorMessage(failure)}`;
+          detail = `${message} failure=${describeError(failure)}`;
         } else {
           status = "running";
-          log.error(`${line} step=fail error=${errorMessage(failure)}`);
+          log.error(`${line} step=fail error=${describeError(failure)}`);
         }
       }
     }
@@ -178,7 +187,7 @@ async function runJob(job: Job) {
       try {
         await handler.fail(job.payload, error, job);
       } catch (failure) {
-        detail = `${message} failure=${errorMessage(failure)}`;
+        detail = `${message} failure=${describeError(failure)}`;
       }
     }
     const outcome = !written ? "stale" : abandoned ? "abandoned" : final ? status : "retry";

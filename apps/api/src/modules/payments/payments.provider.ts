@@ -14,6 +14,9 @@ export type CreateProviderOrder = {
 
 export type PaymentProvider = {
   createOrder: (order: CreateProviderOrder) => Promise<{ sessionId: string }>;
+  fetchPayments: (orderId: string) => Promise<unknown[] | undefined>;
+  fetchRefunds: (orderId: string) => Promise<unknown[]>;
+  fetchPayment: (orderId: string, paymentId: string) => Promise<unknown>;
   verifyWebhook: (
     rawBody: string,
     header: (name: string) => string | undefined,
