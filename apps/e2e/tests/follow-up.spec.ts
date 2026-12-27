@@ -135,6 +135,9 @@ test("a share link opens the doctor export with no session", async ({ browser })
   expect(response.headers()["cache-control"]).toBe("no-store");
   const data = (await response.json()) as { person: unknown };
   expect(data.person).toEqual({ firstName: "Follow", age: expect.any(Number) });
+  const payload = JSON.stringify(data);
+  expect(payload).not.toContain(member);
+  expect(payload).not.toContain("1983-05-10");
   await expect(shared.getByTestId("report-export")).toContainText("Sunrise Diagnostics");
   const article = shared.getByTestId("report-export");
   await expect(article.getByText("Follow", { exact: true })).toBeVisible();
@@ -155,6 +158,8 @@ test("Settings downloads the CSV of the active profile with the lab values", asy
   const csv = await readFile(await download.path(), "utf8");
 
   expect(download.suggestedFilename()).toMatch(/\.csv$/);
+  expect(csv).toContain("complex mass in the right adnexa");
+  expect(csv).toContain("No adnexal mass is seen");
   expect(csv.split("\n").find((row) => row.includes(",vitamin_d,"))).toContain(",13,");
 });
 

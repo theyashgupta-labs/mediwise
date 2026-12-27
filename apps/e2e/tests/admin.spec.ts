@@ -168,6 +168,10 @@ test("the owner gets the dense history and one failed read with its credit retur
       select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
   `);
   expect(await ownerCredits()).toBe(1);
+  expect(await reportStatus(failedReportId)).toBe("failed");
+  const denied = await callApi("POST", `/admin/reports/${failedReportId}/retry`, ownerToken);
+  expect(denied.status).toBe(404);
+  expect(await reportStatus(failedReportId)).toBe("failed");
 });
 
 test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async () => {
