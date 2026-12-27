@@ -226,7 +226,7 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 ### 5. Verify
 
 1. Create a smoke test user in Supabase, Authentication, Users, Add user. Select Auto Confirm User.
-2. Run the smoke test (next section). Check each result through `GET /me`. Follow the manual steps for the profile checks.
+2. Run the smoke test (next section). Check each result through `GET /me`.
 3. Open the web URL. Sign in. [Give the account a credit](#report-credits). Upload a report with lab results. Make sure the report goes to `done` and shows a score.
 
 ## Google sign-in
