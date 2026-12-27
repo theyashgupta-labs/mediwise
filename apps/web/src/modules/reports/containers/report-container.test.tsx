@@ -125,8 +125,7 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict:
-      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
