@@ -223,10 +223,7 @@ const hindiQuestions = new Map([
     "How often should I retest my lipids and HbA1c?",
     "क्या आप बता सकते हैं कि मुझे lipids और HbA1c का दोबारा टेस्ट कितनी बार कराना चाहिए?",
   ],
-  [
-    "Do my values suggest insulin resistance?",
-    "क्या मेरी वैल्यू इंसुलिन रेज़िस्टेंस का संकेत देती हैं?",
-  ],
+  ["Do my values suggest insulin resistance?", "क्या मेरी वैल्यू इंसुलिन रेज़िस्टेंस का संकेत देती हैं?"],
   [
     "Should I have a fasting insulin test with my next HbA1c?",
     "क्या मुझे अगले HbA1c टेस्ट के साथ fasting insulin टेस्ट कराना चाहिए?",
@@ -235,10 +232,7 @@ const hindiQuestions = new Map([
     "My blood sugar is in the prediabetes range. How often should I retest it?",
     "मेरी blood sugar प्रीडायबिटीज़ की रेंज में है। क्या आप बता सकते हैं कि मुझे दोबारा टेस्ट कितनी बार कराना चाहिए?",
   ],
-  [
-    "Could my liver values point to a fatty liver?",
-    "क्या मेरी लिवर वैल्यू फ़ैटी लिवर का संकेत दे सकती हैं?",
-  ],
+  ["Could my liver values point to a fatty liver?", "क्या मेरी लिवर वैल्यू फ़ैटी लिवर का संकेत दे सकती हैं?"],
   ["Should I have a liver ultrasound?", "क्या मुझे लिवर का अल्ट्रासाउंड कराना चाहिए?"],
   [
     "Should we retest my eGFR and urine albumin in 3 months?",
@@ -295,9 +289,7 @@ export function localizeSharedText(text: string): string {
   if (alert !== text) return alert;
   const status = /^(.+) has (risk|watch) status$/s.exec(text);
   if (status) {
-    return status[2] === "risk"
-      ? `${status[1]} जोखिम की श्रेणी में है`
-      : `${status[1]} पर ध्यान दें`;
+    return status[2] === "risk" ? `${status[1]} जोखिम की श्रेणी में है` : `${status[1]} पर ध्यान दें`;
   }
   const good = /^(\d+) core markers are optimal$/.exec(text);
   if (good) return `${good[1]} मुख्य मार्कर ऑप्टिमल रेंज में हैं`;
