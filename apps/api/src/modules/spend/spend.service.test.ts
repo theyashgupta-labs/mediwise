@@ -1,5 +1,5 @@
+import { format } from "node:util";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageDifference } from "../extraction/index.js";
 import { insertLostUsage, listUserJobsLastDay } from "./spend.repo.js";
 import {
@@ -102,7 +102,9 @@ function usageLedger(loseFirstReceipt = false) {
   let writes = 0;
   vi.mocked(insertLostUsage).mockImplementation(async (userId, tokens, translationOf) => {
     writes++;
-    jobs.set(tokens.id, structuredClone({ userId, ...tokens, translationOf }));
+    if (!jobs.has(tokens.id)) {
+      jobs.set(tokens.id, structuredClone({ userId, ...tokens, translationOf }));
+    }
     if (loseFirstReceipt && writes === 1) throw new Error("Connection lost after commit");
   });
   vi.mocked(listUserJobsLastDay).mockImplementation(async (userId, exclude) =>
@@ -141,32 +143,32 @@ test("a translation with only an unrecorded call writes a usage row with zero to
 });
 
 test("a stale attempt saves only its own unrecorded calls even without tokens", async () => {
+  const ledger = usageLedger();
   const before = reportUsage();
-  Object.assign(before.extract, { unrecordedCalls: 1 });
+  before.extract.unrecordedCalls = 1;
+  await recordUsage("owner", before);
   const usage = structuredClone(before);
-  Object.assign(usage.extract, { unrecordedCalls: 3 });
+  usage.extract.unrecordedCalls = 3;
 
   await recordUsage("owner", usageDifference(usage, before));
 
   const expected = reportUsage();
-  Object.assign(expected.extract, { unrecordedCalls: 2 });
-  expect(insertLostUsage).toHaveBeenCalledExactlyOnceWith(
-    "owner",
-    { id: expect.any(String), usage: expected, inputTokens: 0, outputTokens: 0 },
-    undefined,
-  );
-});
-
-function failFirstUsageWrite() {
-  vi.useFakeTimers();
-  const error = vi.spyOn(log, "error").mockImplementation(() => {});
-  onTestFinished(() => {
-    error.mockRestore();
-    vi.useRealTimers();
+  expected.extract.unrecordedCalls = 2;
+  const job = {
+    id: expect.any(String),
+    userId: "owner",
+    inputTokens: 0,
+    outputTokens: 0,
+    translationOf: undefined,
+  };
+  expect(ledger()).toStrictEqual({
+    writes: 2,
+    jobs: [
+      { ...job, usage: before },
+      { ...job, usage: expected },
+    ],
   });
-  vi.mocked(insertLostUsage).mockRejectedValueOnce(new Error("Offline"));
-  return error;
-}
+});
 
 test("a failed usage write retries with the same id after one second without logging", async () => {
   vi.useFakeTimers();
@@ -225,8 +227,23 @@ test("separate usage writes get different ids even when the usage is identical",
 });
 
 test("two failed usage writes log unrecorded calls across all steps once and resolve", async () => {
-  const error = failFirstUsageWrite();
-  vi.mocked(insertLostUsage).mockRejectedValueOnce(new Error("Still offline"));
+  vi.useFakeTimers();
+  const lines: string[] = [];
+  const error = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(format(...args));
+  });
+  onTestFinished(() => {
+    error.mockRestore();
+    vi.useRealTimers();
+  });
+  let writes = 0;
+  vi.mocked(insertLostUsage).mockImplementation(async () => {
+    writes++;
+    if (writes === 1) throw new Error("Offline");
+    throw Object.assign(new Error("Still offline\nparams: private-marker"), {
+      params: ["private-marker"],
+    });
+  });
   const usage = reportUsage();
   usage.classify.unrecordedCalls = 1;
   usage.extract.unrecordedCalls = 2;
@@ -235,10 +252,11 @@ test("two failed usage writes log unrecorded calls across all steps once and res
   await vi.runAllTimersAsync();
   await expect(result).resolves.toBeUndefined();
 
-  expect(insertLostUsage).toHaveBeenCalledTimes(2);
-  expect(error).toHaveBeenCalledExactlyOnceWith(
+  expect(writes).toBe(2);
+  expect(lines).toEqual([
     "spend step=lost_usage input_tokens=0 output_tokens=0 unrecorded_calls=3 error=Still offline",
-  );
+  ]);
+  expect(lines.join("\n")).not.toContain("private-marker");
 });
 
 test("a queued call runs after the previous call fails", async () => {

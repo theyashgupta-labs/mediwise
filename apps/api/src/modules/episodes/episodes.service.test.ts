@@ -2,39 +2,64 @@ import { buildEpisode, type EpisodeVisit } from "@mediwise/engine";
 import fixture from "@mediwise/engine/fixtures/episode-workup.json" with { type: "json" };
 import { beforeEach, expect, test, vi } from "vitest";
 import { estimateTokens } from "../assistant/index.js";
-import { currentEpisodeSummaryHash, getEpisode } from "./episodes.service.js";
+import { userCostCentsLastDay } from "../spend/index.js";
+import {
+  currentEpisodeSummary,
+  currentEpisodeSummaryHash,
+  getEpisode,
+} from "./episodes.service.js";
 
-const { create, insertLostUsage, saveSummary } = vi.hoisted(() => ({
-  create: vi.fn(),
-  insertLostUsage: vi.fn(),
-  saveSummary: vi.fn(),
-}));
+type Summary = { hash: string; sentences: string[] | null };
+type StoredSummary = { summary: Summary; owner: string; reportIds: string[]; writes: number };
+type Job = { userId: string; outputTokens: number; draft?: true };
+const { create } = vi.hoisted(() => ({ create: vi.fn() }));
+const jobs: Job[] = [];
+const summaries = new Map<string, StoredSummary>();
+const episodeKey = "user:episode";
 
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
-  countDraftsLastDay: async () => 0,
-  listJobsThisMonth: async () => [],
+  countDraftsLastDay: async (owner: string) =>
+    jobs.filter((job) => job.userId === owner && job.draft).length,
+  listJobsThisMonth: async () => structuredClone(jobs),
+  listUserJobsLastDay: async (owner: string) => jobs.filter((job) => job.userId === owner),
   listQuestionsThisMonth: async () => [],
-  insertLostUsage,
+  insertLostUsage: async (userId: string, tokens: { outputTokens: number }) => {
+    jobs.push(structuredClone({ userId, ...tokens }));
+  },
 }));
 vi.mock("../findings/findings.repo.js", () => ({
   findVisit: async (id: string) => ({ visit: visits.find(({ reportId }) => reportId === id) }),
 }));
 vi.mock("./episodes.repo.js", () => ({
-  findOwnedEpisode: async (_owner: string, id: string) =>
-    id === "episode" ? { id, summary: saveSummary.mock.calls.at(-1)?.[1] } : undefined,
+  findOwnedEpisode: async (owner: string, id: string) =>
+    owner === "user" && id === "episode"
+      ? {
+          id,
+          profileId: "profile",
+          summary: structuredClone(summaries.get(`${owner}:${id}`)?.summary ?? null),
+        }
+      : undefined,
   listEpisodeReports: async () => visits.map(({ reportId }) => ({ id: reportId })),
-  saveSummary,
+  saveSummary: async (id: string, summary: Summary, owner: string, reportIds: string[]) => {
+    const key = `${owner}:${id}`;
+    const present = visits.filter(({ reportId }) => reportIds.includes(reportId));
+    if (present.length !== reportIds.length) return;
+    const writes = (summaries.get(key)?.writes ?? 0) + 1;
+    summaries.set(key, structuredClone({ summary, owner, reportIds, writes }));
+  },
 }));
 
 let visits: EpisodeVisit[];
 const prose = "TSH moved from watch status to optimal status.";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  create.mockReset();
+  summaries.clear();
+  jobs.length = 0;
   visits = structuredClone(fixture.visits) as EpisodeVisit[];
   const input = { sentences: [{ text: prose, citedKeys: ["tsh"] }] };
   create.mockResolvedValue({
@@ -48,10 +73,14 @@ test("the read-only summary hash matches generation and changes with the visits"
   const hash = await currentEpisodeSummaryHash("user", "episode");
   expect(hash).toMatch(/^[a-f0-9]{64}$/);
   expect(create).not.toHaveBeenCalled();
-  expect(saveSummary).not.toHaveBeenCalled();
-  await getEpisode("user", "episode");
-  expect(saveSummary.mock.calls[0]![1]).toMatchObject({ hash });
+  expect(summaries.size).toBe(0);
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(summaries.get(episodeKey)?.summary).toEqual({ hash, sentences: [prose] });
+  await expect(currentEpisodeSummary("user", "episode")).resolves.toEqual([prose]);
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
   visits.shift();
+  await expect(currentEpisodeSummary("user", "episode")).resolves.toBeNull();
   expect(await currentEpisodeSummaryHash("user", "episode")).not.toBe(hash);
 });
 
@@ -113,8 +142,10 @@ test("Reversing marker and measurement rows keeps the facts, hash and cached sum
   expect(await currentEpisodeSummaryHash("user", "episode")).toBe(hash);
   expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
   expect(create).toHaveBeenCalledOnce();
+  expect(jobs).toMatchObject([{ userId: "user", outputTokens: 90 }]);
 
-  vi.clearAllMocks();
+  summaries.clear();
+  create.mockClear();
   await getEpisode("user", "episode");
   expect(sentPrompt().facts).toBe(facts);
 });
@@ -138,8 +169,10 @@ test("Reversing duplicate markers and measurements reuses one paid summary.", as
   expect(cached.summary).toEqual([prose]);
   expect(cached.repeated).toEqual(buildEpisode(visits).repeated);
   expect(create).toHaveBeenCalledOnce();
+  expect(jobs).toMatchObject([{ userId: "user", outputTokens: 90 }]);
 
-  vi.clearAllMocks();
+  summaries.clear();
+  create.mockClear();
   await getEpisode("user", "episode");
   expect(sentPrompt().facts).toContain("14 cm | watch");
 });
@@ -157,7 +190,7 @@ test.each([
     other: { value: null, valueText: "Detected" },
     expected: "4.6 µIU/mL (no status)",
   },
-])("Duplicate rows share one paid summary when $rule.", async ({ status, other, expected }) => {
+])("Duplicate rows share one paid summary when $rule", async ({ status, other, expected }) => {
   const markers = visits[0]!.markers;
   const tsh = markers.find(({ markerKey }) => markerKey === "tsh")!;
   tsh.status = status;
@@ -168,6 +201,7 @@ test.each([
   markers.reverse();
   expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
   expect(create).toHaveBeenCalledOnce();
+  expect(jobs).toMatchObject([{ userId: "user", outputTokens: 90 }]);
 });
 
 test.each([5, 4])(
@@ -192,16 +226,17 @@ test.each([5, 4])(
         ? "The summary does not include the 2 oldest reports."
         : "The summary does not include the oldest report.";
     expect(page.summary).toEqual([prose, notice]);
-    expect(saveSummary).toHaveBeenCalledWith(
-      "episode",
-      expect.objectContaining({ sentences: page.summary }),
-      "user",
-      visits.map(({ reportId }) => reportId),
-    );
-
+    const reportIds = visits.map(({ reportId }) => reportId);
+    expect(summaries.get(episodeKey)).toMatchObject({
+      owner: "user",
+      reportIds,
+      summary: { sentences: [prose, notice] },
+    });
+    expect(await currentEpisodeSummary("user", "episode")).toEqual([prose, notice]);
     const cached = await getEpisode("user", "episode");
     expect(cached.summary).toEqual(page.summary);
     expect(create).toHaveBeenCalledOnce();
+    expect(jobs).toMatchObject([{ userId: "user", outputTokens: 90 }]);
   },
 );
 
@@ -211,27 +246,43 @@ test("An oversized report gets an engine summary without a call, save or charge.
 
   const page = await getEpisode("user", "episode");
   expect(create).not.toHaveBeenCalled();
-  expect(saveSummary).not.toHaveBeenCalled();
-  expect(insertLostUsage).not.toHaveBeenCalled();
+  expect(summaries.size).toBe(0);
+  expect(jobs).toEqual([]);
+  await expect(userCostCentsLastDay("user")).resolves.toBe(0);
   expect(page.summary).toEqual(["This episode has 1 report from one day."]);
 });
 
 test("An oversized newest report clears the stored summary only once.", async () => {
-  saveSummary("episode", { hash: "old", sentences: [prose] });
-  visits.at(-1)!.studies[0]!.impression = "Newest study. ".repeat(2000);
+  const hash = await currentEpisodeSummaryHash("user", "episode");
+  expect(hash).toBeTruthy();
+  const reportIds = visits.map(({ reportId }) => reportId);
+  summaries.set(episodeKey, {
+    summary: { hash: hash!, sentences: [prose] },
+    owner: "user",
+    reportIds,
+    writes: 0,
+  });
+  await expect(currentEpisodeSummary("user", "episode")).resolves.toEqual([prose]);
+  const newest = visits.at(-1)!.studies[0]!;
+  const original = newest.impression;
+  newest.impression = "Newest study. ".repeat(2000);
 
   const page = await getEpisode("user", "episode");
   expect(page.summary[0]).toBe("This episode has 5 reports over 42 days.");
-  expect(saveSummary).toHaveBeenLastCalledWith(
-    "episode",
-    { hash: "", sentences: null },
-    "user",
-    visits.map(({ reportId }) => reportId),
-  );
+  const cleared = {
+    summary: { hash: "", sentences: null },
+    owner: "user",
+    reportIds,
+    writes: 1,
+  };
+  expect(summaries).toEqual(new Map([[episodeKey, cleared]]));
 
   const second = await getEpisode("user", "episode");
   expect(second.summary).toEqual(page.summary);
-  expect(saveSummary).toHaveBeenCalledTimes(2);
+  expect(summaries).toEqual(new Map([[episodeKey, cleared]]));
+  newest.impression = original;
+  await expect(currentEpisodeSummary("user", "episode")).resolves.toBeNull();
   expect(create).not.toHaveBeenCalled();
-  expect(insertLostUsage).not.toHaveBeenCalled();
+  expect(jobs).toEqual([]);
+  await expect(userCostCentsLastDay("user")).resolves.toBe(0);
 });
