@@ -143,14 +143,12 @@ export async function recordPurchase(
     }
     await tx
       .update(paymentOrders)
-      .set({
-        status: sql`
-          case when ${paymentOrders.status} = 'refunded' then ${paymentOrders.status} else 'paid' end
-        `,
-        providerPaymentId,
-        paidAt: sql`now()`,
-      })
+      .set({ providerPaymentId, paidAt: sql`now()` })
       .where(eq(paymentOrders.id, order.id));
+    await tx
+      .update(paymentOrders)
+      .set({ status: "paid" })
+      .where(and(eq(paymentOrders.id, order.id), eq(paymentOrders.status, "created")));
     return true;
   });
 }
