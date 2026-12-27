@@ -565,6 +565,7 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     test.each([
       { state: "refunded", before: refunded, after: null },
       { state: "loading", before: t.common.loading, after: null },
+      { state: "loading until an error", before: t.common.loading, after: refunded },
       { state: "failed", before: checkError, after: refunded },
       { state: "paid", before: t.payments.status.paid(5), after: t.payments.status.paid(5) },
       { state: "created", before: t.payments.status.waiting, after: t.payments.status.waiting },
@@ -586,6 +587,13 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
         "GET /payments/packs": () => packs.map((pack) => ({ ...pack, readsPaused: true })),
         "POST /payments/orders": () => createdOrderResponse(nextId),
         [checkOrder]: async () => {
+          if (state === "loading until an error") {
+            if (++checks === 1) {
+              await firstCheck.pending;
+              return app.problem(500);
+            }
+            return { id: orderId, status: "refunded", credits: 5 };
+          }
           if (state === "failed" && ++checks === 1) return app.problem(500);
           if (state === "loading") await firstCheck.pending;
           const status = state === "loading" || state === "failed" ? "refunded" : state;
@@ -606,10 +614,17 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
         firstCheck.finish();
         await waitFor(() => expect(main.queryByText(t.common.loading)).toBeNull());
       }
+      if (state === "loading until an error") {
+        firstCheck.finish();
+        await main.findByText(checkError);
+      }
       modal.finish();
       if (outcome === "failed") await main.findByText(t.payments.buy.checkoutError);
       await waitFor(() => expect(buy).toHaveProperty("disabled", false));
-      if (state === "failed") await userEvent.click(retryFor(checkError));
+      if (state === "failed" || state === "loading until an error") {
+        await userEvent.click(retryFor(checkError));
+        await waitFor(() => expect(checks).toBe(2));
+      }
       if (after === null) expect(main.queryByTestId(/^purchase-status-/)).toBeNull();
       else expect(await main.findByText(after)).toBeTruthy();
       expect(main.getByText(notice)).toBeTruthy();

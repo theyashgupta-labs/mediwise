@@ -9,7 +9,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { paymentPacks } from "./payments.config.js";
 import { findOrderById, insertOrder } from "./payments.repo.js";
-import type { PaymentRule } from "./payments.repo.js";
+import { paymentRule } from "./payments.refunds.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
 type Order = {
@@ -67,61 +67,43 @@ vi.mock("./payments.repo.js", () => {
     });
     return true;
   };
-  const purchaseFor = (order: Order) =>
-    store.ledger.find((row) => row.orderId === order.id && row.reason === "purchase");
+  const rowsFor = (order: Order) => store.ledger.filter((row) => row.orderId === order.id);
   return {
     insertOrder: vi.fn(async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
     }),
     findUserOrder: async (userId: string, id: string) =>
       store.orders.find((row) => row.id === id && row.userId === userId),
-    findRefundTotals: async (userId: string, id: string) => {
-      const rows = store.ledger.filter((row) => row.orderId === id && row.userId === userId);
-      return {
-        refunded: rows
-          .filter((row) => row.reason === "refund")
-          .reduce((total, row) => total + row.amount, 0),
-        purchaseNote: rows.find((row) => row.reason === "purchase")?.note ?? null,
-        missingAmounts: 0,
-      };
-    },
+    findOrderLedger: async (userId: string, id: string) =>
+      store.ledger.filter((row) => row.orderId === id && row.userId === userId),
     findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
-    recordPurchase: async (
-      order: Order,
-      paymentId: string,
-      rule: PaymentRule,
-      { initialNote }: { initialNote: (stored: string | null, paid: string) => string | null },
-    ) => {
-      if (!insertLedger(order, order.credits, "purchase", paymentId)) {
-        const purchase = purchaseFor(order);
-        if (purchase) purchase.note = rule(purchase, 0).note ?? purchase.note;
-        return false;
+    recordPurchase: async (order: Order, paymentId: string) => {
+      const inserted = insertLedger(order, order.credits, "purchase", paymentId);
+      const result = paymentRule(order, rowsFor(order), paymentId);
+      if (!result.purchase) return false;
+      for (const note of result.purchaseNotes) result.purchase.note = note;
+      for (const { delta, reason, note } of result.adjustments) {
+        insertLedger(order, delta, reason, `adjustment-${store.ledger.length}`);
+        store.ledger.at(-1)!.note = note;
       }
-      purchaseFor(order)!.note = initialNote(order.providerPaymentId, paymentId);
-      if (order.status === "created") order.status = "paid";
-      order.providerPaymentId = paymentId;
-      return true;
+      order.status = result.status;
+      if (inserted) order.providerPaymentId = paymentId;
+      return inserted;
     },
     recordRefund: async (
       order: Order,
       refundId: string,
       amount: number,
       creditsOwed: (totalPaise: number) => number,
-      rule: PaymentRule,
+      paymentId?: string,
     ) => {
-      const prior = store.ledger.filter(
-        (row) => row.orderId === order.id && row.reason === "refund",
-      );
-      const total = prior.reduce((sum, row) => sum + row.amount, amount);
-      const debited = prior.reduce((sum, row) => sum - row.delta, 0);
-      const purchase = purchaseFor(order);
-      const result = rule(purchase, total);
-      const debit = Math.max(0, creditsOwed(result.uncoveredPaise) - debited);
-      if (!insertLedger(order, -debit, "refund", refundId, amount)) return undefined;
-      if (purchase && result.note) purchase.note = result.note;
-      if (result.providerPaymentId) order.providerPaymentId = result.providerPaymentId;
-      if (!result.keepStatus) order.status = "refunded";
-      return debit;
+      if (!insertLedger(order, 0, "refund", refundId, amount)) return undefined;
+      const row = store.ledger.at(-1)!;
+      row.note = paymentId ? `${amount}:${paymentId}` : String(amount);
+      const result = paymentRule(order, rowsFor(order), undefined, creditsOwed);
+      row.delta = -result.debit;
+      order.status = result.status;
+      return result.debit;
     },
   };
 });

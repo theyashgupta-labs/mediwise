@@ -285,6 +285,7 @@ If Cashfree fails to create the order, MediWise skips all scheduled checks for t
 Follow step 3 below for a manual check of that order.
 Keep the worker and Cashfree keys active during a payment pause.
 Review `alert kind=reconcile_payment` in the private API logs each day.
+A check also adds the purchase when each refund names a payment and a successful payment has no refund.
 
 1. Compare the order, payment attempts and refunds in Cashfree with the order and credit history in the same environment.
 2. Send the order ID privately to Yash for a missing order, deleted account, prior compensation or conflicting records.

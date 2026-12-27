@@ -6,7 +6,7 @@ import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
 import { paymentCurrency } from "./payments.config.js";
 import * as repo from "./payments.repo.js";
-import { initialNote, paymentRule } from "./payments.service.js";
+import { refundPaymentId } from "./payments.refunds.js";
 
 const paymentSchema = z.record(z.string(), z.unknown());
 type Payment = z.infer<typeof paymentSchema>;
@@ -80,18 +80,21 @@ function inspect(attempts: Payment[], order: Order, final: boolean) {
   return [...ids].sort();
 }
 
-async function purchaseForCheck(order: Order, paymentId: string) {
+async function purchaseForCheck(order: Order, ids: string[]) {
   const existing = await repo.findPurchase(order.id);
   if (existing) return { purchase: existing, inserted: false };
 
   const refunds = await readProvider(() => cashfreeProvider.fetchRefunds(order.id));
-  if (refunds.length) {
-    alert(order.id, "refund");
-    return { purchase: await repo.findPurchase(order.id), inserted: false };
-  }
+  const refunded = new Set(
+    refunds.map((refund) => exactId(paymentSchema.safeParse(refund).data?.cf_payment_id)),
+  );
   await assertJobClaim("write");
-  const inserted = await repo.recordPurchase(order, paymentId, undefined, {
-    allowPriorRefund: false,
+  const inserted = await repo.recordPurchase(order, ids[0]!, (rows) => {
+    for (const row of rows) {
+      if (row.reason === "refund") refunded.add(refundPaymentId(row.note));
+    }
+    if (refunded.has(undefined)) return undefined;
+    return ids.find((id) => !refunded.has(id));
   });
   if (inserted) {
     log.info(`payment credited order=${order.id} source=reconcile_payment`);
@@ -120,7 +123,7 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
     return;
   }
 
-  const { purchase, inserted } = await purchaseForCheck(order, ids[0]!);
+  const { purchase, inserted } = await purchaseForCheck(order, ids);
   if (ids.length > 1 || (purchase && purchase.paymentRef !== ids[0])) {
     alert(orderId, "multiple_payments");
   }
@@ -129,13 +132,7 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
   for (const paymentId of ids) {
     if (paymentId === purchase.paymentRef) continue;
     await assertJobClaim("write");
-    const rule = paymentRule(order.amount, {
-      kind: "paid",
-      orderId,
-      paymentId,
-      amount: order.amount,
-    });
-    await repo.recordPurchase(order, paymentId, rule);
+    await repo.recordPurchase(order, paymentId);
   }
 }
 
@@ -163,7 +160,7 @@ export async function recordReviewedPurchase(orderId: string, paymentId: string)
   if (!matches(payment, order) || !matchesDashboardId(payment.cf_payment_id, paymentId)) {
     throw new PaymentFailure("mismatch");
   }
-  if (!(await repo.recordPurchase(order, paymentId, undefined, { initialNote }))) {
+  if (!(await repo.recordPurchase(order, paymentId))) {
     throw new PaymentFailure("ledger");
   }
   log.info(`payment credited order=${orderId} source=operator`);

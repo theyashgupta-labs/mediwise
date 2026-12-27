@@ -1,7 +1,8 @@
-import { and, eq, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
+import { paymentRule } from "./payments.refunds.js";
 
 type PaymentOrder = typeof paymentOrders.$inferSelect;
 type NewOrder = typeof paymentOrders.$inferInsert & { userId: string };
@@ -76,22 +77,18 @@ export async function findUserOrder(userId: string, id: string) {
   return row;
 }
 
-export async function findRefundTotals(userId: string, orderId: string) {
-  const [row] = await db
-    .select({
-      refunded: sql`
-        coalesce(sum(${creditsLedger.note}::bigint) filter (where ${creditsLedger.reason} = 'refund'), 0)
-      `.mapWith(Number),
-      missingAmounts: sql`
-        count(*) filter (where ${creditsLedger.reason} = 'refund' and ${creditsLedger.note} is null)
-      `.mapWith(Number),
-      purchaseNote: sql<string | null>`
-        max(${creditsLedger.note}) filter (where ${creditsLedger.reason} = 'purchase')
-      `,
-    })
+const ledgerFields = {
+  reason: creditsLedger.reason,
+  paymentRef: creditsLedger.paymentRef,
+  note: creditsLedger.note,
+  delta: creditsLedger.delta,
+};
+
+export function findOrderLedger(userId: string, orderId: string) {
+  return db
+    .select(ledgerFields)
     .from(creditsLedger)
     .where(and(eq(creditsLedger.userId, userId), eq(creditsLedger.paymentOrderId, orderId)));
-  return row!;
 }
 
 export async function findOrderById(id: string) {
@@ -107,10 +104,7 @@ export async function findOrderById(id: string) {
  */
 async function lockOrder(tx: Tx, id: string) {
   const [order] = await tx
-    .select({
-      userId: paymentOrders.userId,
-      providerPaymentId: paymentOrders.providerPaymentId,
-    })
+    .select({ userId: paymentOrders.userId })
     .from(paymentOrders)
     .where(eq(paymentOrders.id, id))
     .for("update");
@@ -125,87 +119,59 @@ export async function findPurchase(orderId: string) {
   return purchase;
 }
 
-export type PaymentRule = (
-  purchase: { paymentRef: string | null; note: string | null } | undefined,
-  totalPaise: number,
-) => {
-  note: string | null;
-  uncoveredPaise: number;
-  keepStatus: boolean;
-  providerPaymentId?: string;
-};
-
-async function applyPaymentRule(
-  tx: Tx,
-  orderId: string,
-  rule: PaymentRule | undefined,
-  totalPaise: number,
-) {
-  if (!rule) {
-    return {
-      uncoveredPaise: totalPaise,
-      keepStatus: false,
-      saveNote: undefined,
-      providerPaymentId: undefined,
-    };
-  }
-  const [purchase] = await tx
-    .select({
-      id: creditsLedger.id,
-      paymentRef: creditsLedger.paymentRef,
-      note: creditsLedger.note,
-    })
+function readLedger(tx: Tx, orderId: string) {
+  return tx
+    .select(ledgerFields)
     .from(creditsLedger)
-    .where(and(eq(creditsLedger.paymentOrderId, orderId), eq(creditsLedger.reason, "purchase")));
-  const { note, ...result } = rule(purchase, totalPaise);
-  if (!purchase) return { ...result, saveNote: undefined };
-  if (!note) return { ...result, saveNote: undefined };
-  const saveNote = () =>
-    tx.update(creditsLedger).set({ note }).where(eq(creditsLedger.id, purchase.id));
-  return { ...result, saveNote };
+    .where(eq(creditsLedger.paymentOrderId, orderId));
 }
 
 /** Serialize webhooks on the order so the unique purchase index suppresses duplicate credits. */
 export async function recordPurchase(
   order: PaymentOrder,
-  providerPaymentId: string,
-  rule?: PaymentRule,
-  {
-    allowPriorRefund = true,
-    initialNote,
-  }: {
-    allowPriorRefund?: boolean;
-    initialNote?: (storedId: string | null, paymentId: string) => string | null;
-  } = {},
+  paymentId: string,
+  choose: (rows: Awaited<ReturnType<typeof readLedger>>) => string | undefined = () => paymentId,
 ) {
   return db.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
     if (!locked) return false;
-    if (!allowPriorRefund) {
-      const refunds = await tx
-        .select({ id: creditsLedger.id })
-        .from(creditsLedger)
-        .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")))
-        .limit(1);
-      if (refunds.length) return undefined;
-    }
+    const rows = await readLedger(tx, order.id);
+    const providerPaymentId = choose(rows);
+    if (!providerPaymentId) return undefined;
     const inserted = await tx
       .insert(creditsLedger)
       .values({
         userId: locked.userId,
         delta: order.credits,
         reason: "purchase",
-        note: initialNote?.(locked.providerPaymentId, providerPaymentId),
         paymentOrderId: order.id,
         paymentRef: providerPaymentId,
       })
       .onConflictDoNothing()
-      .returning({ id: creditsLedger.id });
-    if (inserted.length === 0) {
-      const { saveNote } = await applyPaymentRule(tx, order.id, rule, 0);
-      await saveNote?.();
-      return false;
+      .returning(ledgerFields);
+    const { purchase, purchaseNotes, adjustments, status } = paymentRule(
+      order,
+      [...rows, ...inserted],
+      providerPaymentId,
+    );
+    if (!purchase) return false;
+    for (const note of purchaseNotes) {
+      await tx
+        .update(creditsLedger)
+        .set({ note })
+        .where(
+          and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "purchase")),
+        );
     }
+    for (const adjustment of adjustments) {
+      await tx.insert(creditsLedger).values({
+        userId: locked.userId,
+        paymentOrderId: order.id,
+        ...adjustment,
+      });
+    }
+    await tx.update(paymentOrders).set({ status }).where(eq(paymentOrders.id, order.id));
+    if (!inserted.length) return false;
     await tx
       .update(paymentOrders)
       .set({ providerPaymentId: null })
@@ -221,10 +187,6 @@ export async function recordPurchase(
       .update(paymentOrders)
       .set({ providerPaymentId, paidAt: sql`now()` })
       .where(eq(paymentOrders.id, order.id));
-    await tx
-      .update(paymentOrders)
-      .set({ status: "paid" })
-      .where(and(eq(paymentOrders.id, order.id), eq(paymentOrders.status, "created")));
     return true;
   });
 }
@@ -235,54 +197,29 @@ export async function recordRefund(
   providerRefundId: string,
   amountPaise: number,
   creditsOwed: (totalPaise: number) => number,
-  rule?: PaymentRule,
+  paymentId?: string,
 ) {
   return db.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
     if (!locked) return undefined;
-    const [prior] = await tx
-      .select({
-        paise: sql`coalesce(sum(${creditsLedger.note}::bigint), 0)`.mapWith(Number),
-        debited: sql`-coalesce(sum(${creditsLedger.delta}), 0)`.mapWith(Number),
-      })
-      .from(creditsLedger)
-      .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")));
-    const { uncoveredPaise, keepStatus, saveNote, providerPaymentId } = await applyPaymentRule(
-      tx,
-      order.id,
-      rule,
-      prior!.paise + amountPaise,
-    );
-    const debit = Math.max(0, creditsOwed(uncoveredPaise) - prior!.debited);
+    const rows = await readLedger(tx, order.id);
+    const note = !paymentId ? String(amountPaise) : `${amountPaise}:${paymentId}`;
+    const refund = { reason: "refund", note, paymentRef: providerRefundId, delta: 0 };
+    const { debit, status } = paymentRule(order, [...rows, refund], undefined, creditsOwed);
     const inserted = await tx
       .insert(creditsLedger)
       .values({
         userId: locked.userId,
         delta: -debit,
         reason: "refund",
-        note: String(amountPaise),
+        note,
         paymentOrderId: order.id,
         paymentRef: providerRefundId,
       })
       .onConflictDoNothing({ target: creditsLedger.paymentRef })
       .returning({ id: creditsLedger.id });
-    if (inserted.length === 0) return undefined;
-    await saveNote?.();
-    if (!keepStatus) {
-      await tx
-        .update(paymentOrders)
-        .set({ status: "refunded" })
-        .where(eq(paymentOrders.id, order.id));
-    }
-    if (!providerPaymentId) return debit;
-    const holder = tx
-      .select({ id: paymentOrders.id })
-      .from(paymentOrders)
-      .where(eq(paymentOrders.providerPaymentId, providerPaymentId));
-    await tx
-      .update(paymentOrders)
-      .set({ providerPaymentId })
-      .where(and(eq(paymentOrders.id, order.id), notExists(holder)));
+    if (!inserted.length) return undefined;
+    await tx.update(paymentOrders).set({ status }).where(eq(paymentOrders.id, order.id));
     return debit;
   });
 }

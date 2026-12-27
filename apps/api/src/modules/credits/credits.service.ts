@@ -3,7 +3,7 @@ import type { ProblemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
-import { isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
+import { atClaudeFailureLimit, isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
@@ -106,11 +106,18 @@ export async function assertQuestionLeft(userId: string) {
 }
 
 export async function takeQuestionPack(userId: string, requestId: string) {
-  const paused = (await isOverBudget()) || (await isAtMonthlyCostLimit(userId));
+  let paused = atClaudeFailureLimit(userId);
+  let spendError: { error: unknown } | undefined;
+  try {
+    paused ||= (await isOverBudget()) || (await isAtMonthlyCostLimit(userId));
+  } catch (error) {
+    spendError = { error };
+  }
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
     (usage) => {
+      if (spendError) throw spendError.error;
       if (paused) {
         throw new AppError(
           503,

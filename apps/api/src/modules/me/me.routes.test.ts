@@ -6,6 +6,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { QuestionCounts } from "../../db/fragments.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { atClaudeFailureLimit, recordClaudeFailure } from "../spend/index.js";
 import type { exportByOwner } from "./me.repo.js";
 import { meRoutes } from "./me.routes.js";
 
@@ -346,6 +347,21 @@ test.each(["global", "user"] as const)("the %s monthly cap blocks only new packs
   });
   expect(store.state.credits).toBe(2);
   expect(store.state.packs).toBe(1);
+});
+
+test("the hourly Claude pause returns 503 and keeps the credit", async () => {
+  store.state.charged = 5;
+  const userId = randomUUID();
+  for (let i = 0; i < 5; i++) recordClaudeFailure(userId);
+  expect(atClaudeFailureLimit(userId)).toBe(true);
+  const res = await call("POST", "/me/question-packs", { requestId: randomUUID() }, userId);
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(store.state.credits).toBe(3);
+  expect(store.state.packs).toBe(0);
 });
 
 test("a paused question pack returns a Hindi 503 problem without spending a credit", async () => {

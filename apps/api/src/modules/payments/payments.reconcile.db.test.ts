@@ -173,6 +173,72 @@ test.each([42, "00042", "9007199254740993"])("a payment preserves ID %s", async 
   expect(await ledger()).toMatchObject([{ paymentRef: String(ref), delta: 5 }]);
 });
 
+test.each(["provider", "ledger", "both"])(
+  "a ₹199 refund in %s leaves 5 credits for the other payment",
+  async (source) => {
+    const { id, userId, payment, paymentId, payments, refunds, ledger, check } = await setup();
+    const otherId = `0-${randomUUID()}`;
+    payments.mockResolvedValue(response([{ ...payment, cf_payment_id: otherId }, payment]));
+    const fixture = new URL("../../../fixtures/cashfree/refund-success.json", import.meta.url);
+    const body = JSON.parse(readFileSync(fixture, "utf8"));
+    body.data.refund.order_id = id;
+    body.data.refund.cf_payment_id = otherId;
+    body.data.refund.cf_refund_id = randomUUID();
+    if (source !== "ledger") {
+      refunds.mockResolvedValue({ data: [body.data.refund] } as Awaited<
+        ReturnType<Cashfree["PGOrderFetchRefunds"]>
+      >);
+    }
+    if (source !== "provider") await sendWebhook(JSON.stringify(body));
+    await check();
+    const expected = { id, status: "paid", credits: 5, partialRefund: false };
+    expect(await getOrder(userId, id)).toEqual(expected);
+    expect((await getCreditSummary(userId, false)).credits).toBe(5);
+    const purchase = {
+      paymentRef: paymentId,
+      delta: 5,
+      note: JSON.stringify({ [otherId]: 19900 }),
+    };
+    expect((await ledger()).filter((row) => row.reason === "purchase")).toMatchObject([purchase]);
+
+    await sendWebhook(JSON.stringify(body));
+    expect(await getOrder(userId, id)).toEqual(expected);
+    expect((await getCreditSummary(userId, false)).credits).toBe(5);
+    expect((await ledger()).filter((row) => row.reason === "purchase")).toMatchObject([purchase]);
+  },
+);
+
+test("a refund of the only successful payment leaves 0 credits", async () => {
+  const { id, userId, paymentId, check, refunds, ledger } = await setup();
+  const data = [{ refund_status: "SUCCESS", cf_payment_id: paymentId }];
+  refunds.mockResolvedValue({ data } as unknown as Awaited<
+    ReturnType<Cashfree["PGOrderFetchRefunds"]>
+  >);
+  await check();
+  expect(await ledger()).toEqual([]);
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
+  expectAlert(id, "refund");
+});
+
+test.each(["provider", "ledger"])(
+  "a %s refund without a payment ID requires review of both payments",
+  async (source) => {
+    const { id, payments, payment, check, refunds, ledger } = await setup();
+    payments.mockResolvedValue(response([payment, { ...payment, cf_payment_id: randomUUID() }]));
+    if (source === "provider") {
+      refunds.mockResolvedValue({
+        data: [{ refund_status: "SUCCESS" }],
+      } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>);
+    } else {
+      await recordRefund((await findOrderById(id))!, randomUUID(), 19900, () => 5);
+    }
+    const before = await ledger();
+    await check();
+    expect(await ledger()).toEqual(before);
+    expect(log.warn).toHaveBeenCalledWith(`alert kind=reconcile_payment order=${id} reason=refund`);
+  },
+);
+
 test.each(["PENDING", "CANCELLED", "SUCCESS"])("a %s refund blocks credit", async (status) => {
   const { id, check, refunds, ledger } = await setup();
   refunds.mockResolvedValue({
@@ -465,9 +531,9 @@ test("an early refund raises no missing payment alert before operator review", a
   await check();
   expect(log.warn).not.toHaveBeenCalled();
   await review();
-  expect((await getOrder(userId, id)).partialRefund).toBe(true);
-  expect((await ledger()).map((row) => row.delta).sort()).toEqual([-5, 5]);
-  expect((await getCreditSummary(userId, false)).credits).toBe(0);
+  expect(await getOrder(userId, id)).toMatchObject({ status: "paid", partialRefund: false });
+  expect((await ledger()).map((row) => row.delta).sort()).toEqual([-5, 5, 5]);
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
 });
 
 test.each(["webhook", "operator"])("a %s purchase can follow a ledger refund", async (path) => {
