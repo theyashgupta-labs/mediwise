@@ -119,10 +119,19 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
   expect(errorClass("We found no lab values in this file. Upload a lab report.", null)).toBe(
     "no_values",
   );
+  expect(errorClass("We found no lab values in this report. Upload a lab report.", null)).toBe(
+    "no_values",
+  );
   expect(errorClass("This file is already in your reports.", null)).toBe("duplicate");
   expect(
     errorClass(
       "This file was already in your reports. If you deleted that report, upload the file again.",
+      null,
+    ),
+  ).toBe("duplicate");
+  expect(
+    errorClass(
+      "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.",
       null,
     ),
   ).toBe("duplicate");

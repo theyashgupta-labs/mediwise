@@ -1164,7 +1164,7 @@ test("a retry that flags a different ID page removes both pages without extracti
   });
   await expect(processReport("r", reportUsage())).rejects.toMatchObject({
     status: 422,
-    message: "We found no lab values in this file. Upload a lab report.",
+    message: "We found no lab values in this report. Upload a lab report.",
   });
   expect(files.upload).toHaveBeenCalledTimes(1);
   expect(files.skipped.get(original.id)).toBe("identity");

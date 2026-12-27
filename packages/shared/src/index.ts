@@ -31,7 +31,7 @@ export const maxProfilesPerUser = 8;
  */
 const dateOfBirthSchema = z.iso
   .date("Enter a date of birth")
-  .refine((value) => value >= "1900-01-01", "Enter a date after 1900")
+  .refine((value) => value >= "1900-01-01", "Enter a date on or after 1 January 1900")
   .refine(
     (value) => Date.parse(value) <= Date.now() + 86_400_000,
     "Date of birth is in the future",

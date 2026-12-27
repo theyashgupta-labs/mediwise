@@ -837,7 +837,7 @@ test("a file with no test results fails without asking about the profile", async
   expect(edge.statuses.at(-1)).toEqual([
     reportId,
     "failed",
-    "We found no lab values in this file. Upload a lab report.",
+    "We found no lab values in this report. Upload a lab report.",
   ]);
 });
 
@@ -1033,7 +1033,7 @@ test.each(["initial save", "kept result"])(
     expect(error).toMatchObject({
       status: 409,
       message:
-        "This file was already in your reports. If you deleted that report, upload the file again.",
+        "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.",
     });
     expect(edge.credits).toEqual({ balance: 0, held: -1 });
     if (stage === "kept result") expect(edge.downloads).toBe(downloads);
@@ -1050,7 +1050,7 @@ test("a file already in another report of the profile fails with the duplicate m
 
   const error = await read().catch((caught: unknown) => caught);
   const message =
-    "This file was already in your reports. If you deleted that report, upload the file again.";
+    "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.";
   expect(error).toMatchObject({ status: 409, message });
   await failProcessReport({ reportId }, error);
 

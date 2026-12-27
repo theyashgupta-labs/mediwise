@@ -75,6 +75,19 @@ test("profileInputSchema rejects an unknown relation, a non ISO date and a futur
   );
 });
 
+test("profileInputSchema accepts 1 January 1900 and names it as the earliest date of birth", () => {
+  const parseBirthDate = (dateOfBirth: string) =>
+    profileInputSchema.safeParse({ ...validProfile, dateOfBirth });
+
+  expect(parseBirthDate("1900-01-01").success).toBe(true);
+  expect(parseBirthDate("1899-12-31").error?.issues).toEqual([
+    expect.objectContaining({
+      path: ["dateOfBirth"],
+      message: "Enter a date on or after 1 January 1900",
+    }),
+  ]);
+});
+
 const mb = 1024 * 1024;
 const pdf = { name: "report.pdf", mime: "application/pdf", size: 3 * mb };
 const photo = { name: "page.jpg", mime: "image/jpeg", size: 2 * mb };

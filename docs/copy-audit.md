@@ -102,7 +102,7 @@ Test change: modules/markers/config/marker.test.ts now also asserts the risk sen
 | apps/api/src/modules/reports/reports.service.ts | Strict | Report not found | We could not find this report |
 | apps/api/src/modules/reports/reports.service.ts | Strict | Only a report that failed can be retried | You can retry only a report that failed |
 | apps/api/src/modules/reports/reports.service.ts (2 sites) | Strict | This report is being read | We are reading this report |
-| apps/api/src/modules/reports/process-report.service.ts | Strict | We found no test results in this file. Upload a lab report. | We found no lab values in this file. Upload a lab report. |
+| apps/api/src/modules/reports/process-report.service.ts | Strict | We found no test results in this file. Upload a lab report. | We found no lab values in this report. Upload a lab report. |
 | apps/api/src/modules/reports/process-report.service.ts | Strict | Add a date of birth to this profile, then try again. | Add a date of birth to this profile. Then try again. |
 | apps/api/src/modules/extraction/extraction.service.ts | Strict | We could not read the tests in this report. Try clearer photos or a PDF. | We could not read the values in this report. Upload clearer photos or a PDF. |
 | packages/shared/src/index.ts (profile name max 80) | Strict | (zod default: Too big: expected string to have <=80 characters) | Enter a name of 80 characters or fewer |
