@@ -1,16 +1,23 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 
+const sampleDelete = "https://api.invalid/profiles/sample\n";
+
 function smoke(fault) {
   const dir = mkdtempSync(join(tmpdir(), "smoke-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const deletes = join(dir, "deletes");
+  writeFileSync(deletes, "");
   writeFileSync(
     join(dir, "curl"),
     `#!/bin/bash
 case "$*" in
+  *DELETE*)
+    echo "\${!#}" >> "$deletes"
+    if [[ $fault == cleanup || $fault == delete ]]; then exit 22; fi ;;
   */health)
     while [[ $# -gt 0 && $1 != -D ]]; do shift; done
     : > "$2"
@@ -24,9 +31,10 @@ case "$*" in
     if [[ $fault == profile ]]; then echo '{}'; else echo '{"id":"sample"}'; fi ;;
   */reports*)
     if [[ $fault == empty ]]; then exit 0; fi
-    if [[ $fault == reports ]]; then echo '{}'; else echo '{"items":[]}'; fi ;;
-  */export.csv) printf '\\357\\273\\277Type,'; if [[ $fault == csv ]]; then exit 18; fi ;;
-  *DELETE*) exit 0 ;;
+    if [[ $fault == reports || $fault == cleanup ]]; then echo '{}'; else echo '{"items":[]}'; fi ;;
+  */export.csv)
+    if [[ $fault == term ]]; then kill -TERM "$PPID"; fi
+    printf '\\357\\273\\277Type,'; if [[ $fault == csv ]]; then exit 18; fi ;;
   *) exit 2 ;;
 esac
 `,
@@ -45,7 +53,7 @@ PATH="$original" exec jq "$@"
       { mode: 0o700 },
     );
   }
-  return spawnSync("bash", [join(import.meta.dirname, "smoke.sh")], {
+  const result = spawnSync("bash", [join(import.meta.dirname, "smoke.sh")], {
     encoding: "utf8",
     env: {
       PATH: dir + ":" + process.env.PATH,
@@ -55,14 +63,17 @@ PATH="$original" exec jq "$@"
       SUPABASE_ANON_KEY: "fake",
       SMOKE_EMAIL: "demo@example.invalid",
       SMOKE_PASSWORD: "fake",
+      deletes,
       fault,
     },
   });
+  return { ...result, deletes: readFileSync(deletes, "utf8") };
 }
 
 test("complete responses pass the smoke test", () => {
   const result = smoke("");
   expect(result.status, result.stderr).toBe(0);
+  expect(result.deletes).toBe(sampleDelete);
 });
 
 test.each([
@@ -79,4 +90,19 @@ test.each([
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(step);
   expect(result.stdout).not.toContain("smoke test passed");
+  expect(result.deletes).toBe(["reports", "empty", "csv"].includes(fault) ? sampleDelete : "");
+});
+
+test.each(["cleanup", "delete"])("a failed %s request reports the profile path once", (fault) => {
+  const result = smoke(fault);
+  expect(result.status).toBe(1);
+  if (fault === "cleanup") expect(result.stderr).toContain("FAIL  GET /reports");
+  expect(result.stderr).toContain("FAIL  DELETE /profiles/sample");
+  expect(result.deletes).toBe(sampleDelete);
+});
+
+test("TERM after profile creation deletes the profile once", () => {
+  const result = smoke("term");
+  expect(result.status).toBe(143);
+  expect(result.deletes).toBe(sampleDelete);
 });
