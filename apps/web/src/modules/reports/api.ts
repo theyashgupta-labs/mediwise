@@ -1,3 +1,4 @@
+import { ProblemError } from "@/common/utils/problem-error";
 import type { Messages } from "@/config/messages";
 import { api, request, send } from "@/lib/api";
 import type { CreateReportInput, ReportNoteInput, ReportTitleInput } from "@mediwise/shared";
@@ -12,15 +13,30 @@ export async function createShare(reportId: string) {
 }
 
 export async function deleteReport(id: string) {
-  return send(api.reports[":id"].$delete({ param: { id }, query: {} }));
+  return send(api.reports[":id"].$delete({ param: { id } }));
 }
 
-export async function deleteFailedReport(id: string) {
-  return send(api.reports[":id"].$delete({ param: { id }, query: { ifFailed: "1" } }));
+function cleanupStatus(error: unknown) {
+  if (error instanceof ProblemError && [404, 409].includes(error.status)) return error.status;
+  throw error;
 }
 
-export async function deleteReportDraft(id: string) {
-  return send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
+export function cleanupDraft(id: string) {
+  return deleteReport(id).catch(cleanupStatus);
+}
+
+export async function stopUpload(id: string) {
+  try {
+    await send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
+    return "stopped";
+  } catch (error) {
+    if (cleanupStatus(error) === 409) return "kept";
+  }
+
+  const report = await getReport(id).catch(cleanupStatus);
+  if (typeof report === "number") return;
+  if (report.status === "done") return "kept";
+  if ((await cleanupDraft(id)) === 409) return "kept";
 }
 
 export async function endShare({ reportId, shareId }: { reportId: string; shareId: string }) {
@@ -84,8 +100,15 @@ export async function updateLink({
   );
 }
 
-export async function markReportUploaded(id: string, profileId?: string) {
-  return request(api.reports[":id"].uploaded.$post({ param: { id }, query: { profileId } }));
+export async function markReportUploaded(
+  id: string,
+  profileId: string | undefined,
+  stopped: ReadonlySet<string>,
+) {
+  const replaces = stopped.size ? [...stopped].slice(-20).join(",") : undefined;
+  return request(
+    api.reports[":id"].uploaded.$post({ param: { id }, query: { profileId, replaces } }),
+  );
 }
 
 export async function retryReport(id: string) {

@@ -405,7 +405,6 @@ test("stopping a queued upload keeps its files and frees the waiting credit unti
   const retry = await app.request(`${path}/retry`, { method: "POST" });
   expect(retry.status).toBe(200);
   expect(await upload.queued()).toMatchObject([{ status: "queued" }]);
-  expect((await app.request(`${path}?ifFailed=1`, { method: "DELETE" })).status).toBe(409);
   expect(await upload.rows()).toEqual([{ id, status: "queued" }]);
 });
 
@@ -425,9 +424,6 @@ test.each(["queued", "paused"] as const)(
     expect((await upload.ledger()).filter((row) => row.reason === "refund")).toMatchObject([
       { reportId: id, delta: 1 },
     ]);
-    const response = await upload.app.request(`/reports/${id}?ifFailed=1`, { method: "DELETE" });
-    expect(response.status).toBe(204);
-    expect(await upload.rows()).toEqual([]);
   },
 );
 
@@ -459,6 +455,101 @@ test("keep deletes only an owned draft and rejects an invalid flag", async () =>
   expect((await upload.app.request(`${path}?keep=0`, { method: "DELETE" })).status).toBe(400);
   expect((await stop(upload)).status).toBe(204);
   expect(await upload.rows()).toEqual([]);
+});
+
+async function replacement() {
+  const upload = await draft(0, 2);
+  expect((await upload.confirm()).status).toBe(200);
+  expect((await stop(upload)).status).toBe(204);
+  expect((await upload.create()).status).toBe(201);
+  const next = (await upload.rows()).find((row) => row.status === "draft");
+  if (!next) throw new Error("Expected a replacement draft");
+  const path = `/reports/${next.id}/uploaded`;
+  return {
+    ...upload,
+    nextId: next.id,
+    accept: (...ids: string[]) =>
+      upload.app.request(`${path}?replaces=${ids.join(",")}`, { method: "POST" }),
+    first: () => upload.app.request(path, { method: "POST" }),
+  };
+}
+
+test.each([false, true])(
+  "confirmation removes the stopped upload even when repeated (repeat: %s)",
+  async (repeat) => {
+    const upload = await replacement();
+    if (repeat) expect((await upload.first()).status).toBe(200);
+    expect((await upload.accept(upload.id)).status).toBe(200);
+    expect(await upload.rows()).toEqual([{ id: upload.nextId, status: "queued" }]);
+    expect(await db.$count(reportFiles, eq(reportFiles.reportId, upload.id))).toBe(0);
+    expect(await upload.queued()).toHaveLength(1);
+  },
+);
+
+test("a cleanup transaction failure leaves confirmation successful and allows another try", async () => {
+  const upload = await replacement();
+  expect((await upload.first()).status).toBe(200);
+  const transaction = vi.spyOn(db, "transaction").mockRejectedValueOnce(new Error("Unavailable"));
+  onTestFinished(() => transaction.mockRestore());
+  const response = await upload.accept(upload.id);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ id: upload.nextId, status: "queued" });
+  expect(await upload.rows()).toHaveLength(2);
+  expect((await upload.accept(upload.id)).status).toBe(200);
+  expect(await upload.rows()).toEqual([{ id: upload.nextId, status: "queued" }]);
+});
+
+test("rejected confirmation keeps the stopped report and its files", async () => {
+  const upload = await replacement();
+  const before = await upload.rows();
+  list.mockResolvedValueOnce([]);
+  expect((await upload.accept(upload.id)).status).toBe(409);
+  expect(await upload.rows()).toEqual(before);
+  expect(await db.$count(reportFiles, eq(reportFiles.reportId, upload.id))).toBe(1);
+});
+
+test.each(["queued", "done"] as const)(
+  "confirmation keeps a %s report and removes only the owned failure",
+  async (status) => {
+    const upload = await replacement();
+    const other = await draft(0);
+    expect((await other.confirm()).status).toBe(200);
+    expect((await stop(other)).status).toBe(204);
+    const { id, profileId, app, nextId } = upload;
+    const retry = await app.request(`/reports/${id}/retry`, { method: "POST" });
+    expect(retry.status).toBe(200);
+    if (status === "done") {
+      await db.update(reports).set({ status }).where(eq(reports.id, id));
+    }
+    const failed = randomUUID();
+    await db.insert(reports).values({ id: failed, profileId, sourceKind: "pdf", status: "failed" });
+    const response = await upload.accept(id, other.id, randomUUID(), nextId, failed, failed);
+    expect(response.status).toBe(200);
+    const rows = await upload.rows();
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual({ id, status });
+    expect(rows).toContainEqual({ id: nextId, status: "queued" });
+    expect(await other.rows()).toEqual([{ id: other.id, status: "failed" }]);
+  },
+);
+
+test("a repeated confirmation never deletes its own failed report", async () => {
+  const upload = await replacement();
+  expect((await upload.first()).status).toBe(200);
+  await db.update(reports).set({ status: "failed" }).where(eq(reports.id, upload.nextId));
+  expect((await upload.accept(upload.nextId.toUpperCase(), upload.id)).status).toBe(200);
+  expect(await upload.rows()).toEqual([{ id: upload.nextId, status: "failed" }]);
+});
+
+test("confirmation validates up to twenty replacement IDs before changing either report", async () => {
+  const upload = await replacement();
+  const before = await upload.rows();
+  const ids = Array.from({ length: 19 }, () => randomUUID());
+  expect((await upload.accept(upload.id, "invalid")).status).toBe(400);
+  expect((await upload.accept(upload.id, ...ids, randomUUID())).status).toBe(400);
+  expect(await upload.rows()).toEqual(before);
+  expect((await upload.accept(...ids, upload.id)).status).toBe(200);
+  expect(await upload.rows()).toEqual([{ id: upload.nextId, status: "queued" }]);
 });
 
 test("invalid profile and draft IDs leave the draft unchanged", async () => {

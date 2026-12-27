@@ -4,7 +4,6 @@ import { requestLocale } from "../../common/locale.js";
 import { idParamsSchema, validate } from "../../common/validate.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import {
-  deleteQuerySchema,
   draftQuerySchema,
   listReportsQuerySchema,
   markerParamsSchema,
@@ -48,6 +47,7 @@ export const reportsRoutes = new Hono<AuthEnv>()
           c.req.valid("param").id,
           requestLocale(c),
           c.req.valid("query").profileId,
+          c.req.valid("query").replaces,
         ),
       ),
   )
@@ -89,12 +89,7 @@ export const reportsRoutes = new Hono<AuthEnv>()
       return c.body(null, 204);
     },
   )
-  .delete(
-    "/:id",
-    validate("param", idParamsSchema),
-    validate("query", deleteQuerySchema),
-    async (c) => {
-      await deleteReport(c.var.userId, c.req.valid("param").id, c.req.valid("query").ifFailed);
-      return c.body(null, 204);
-    },
-  );
+  .delete("/:id", validate("param", idParamsSchema), async (c) => {
+    await deleteReport(c.var.userId, c.req.valid("param").id);
+    return c.body(null, 204);
+  });

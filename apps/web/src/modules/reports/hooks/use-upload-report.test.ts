@@ -29,7 +29,6 @@ const retryConfirm = `${confirm}?profileId=${selfProfile.id}`;
 const remove = `DELETE /reports/${id}`;
 const removeDraft = `${remove}/draft`;
 const stop = `${removeDraft}?keep=1`;
-const drop = `${remove}?ifFailed=1`;
 const deleteRoute = new Hono().delete("/reports/:id", (c) => c.body(null, 204));
 
 function deleteReply(status = 204) {
@@ -293,6 +292,7 @@ test.each([
 
 const replacementId = "00000000-0000-4000-8000-000000000127";
 const replacementConfirm = `POST /reports/${replacementId}/uploaded`;
+const replacesOriginal = `${replacementConfirm}?replaces=${id}`;
 
 function replacementNetwork(handlers: Parameters<typeof fakeNetwork>[0] = {}) {
   return network(200, {
@@ -345,7 +345,6 @@ test.each([204, 409])(
     const result = await failedConfirmation();
     const requests = replacementNetwork({
       [removeDraft]: () => deleteReply(status),
-      [getOriginal]: () => problem(404),
     });
     await act(async () => {
       await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
@@ -353,8 +352,7 @@ test.each([204, 409])(
     expect(requests()).toEqual([
       stop,
       "POST /reports",
-      replacementConfirm,
-      ...(status === 204 ? [getOriginal] : []),
+      status === 204 ? replacesOriginal : replacementConfirm,
     ]);
     expectKeptToast(status === 409);
   },
@@ -410,7 +408,7 @@ test.each([
     status: 402,
   },
 ])(
-  "a $change change reports a saved upload even when creation fails",
+  "a $change change shows no credit toast when creation fails",
   async ({ replacement, status }) => {
     const result = await failedConfirmation();
     const requests = replacementNetwork({
@@ -423,12 +421,7 @@ test.each([
       });
     });
     expect(requests()).toEqual([stop, "POST /reports"]);
-    expectKeptToast(true);
-    const retry = replacementNetwork();
-    await act(async () => {
-      await expect(result.current.upload.mutateAsync(replacement)).resolves.toBe(replacementId);
-    });
-    expect(retry()).toEqual(["POST /reports", replacementConfirm]);
+    expectKeptToast(false);
   },
 );
 
@@ -615,7 +608,6 @@ test.each([204, 409])(
     const result = await failedConfirmation();
     const requests = replacementNetwork({
       [removeDraft]: () => deleteReply(status),
-      [getOriginal]: () => problem(404),
     });
     const files = [new File(["x"], file.name, { type: file.type })];
     act(() => result.current.upload.reset());
@@ -626,8 +618,7 @@ test.each([204, 409])(
     expect(requests()).toEqual([
       stop,
       "POST /reports",
-      replacementConfirm,
-      ...(status === 204 ? [getOriginal] : []),
+      status === 204 ? replacesOriginal : replacementConfirm,
     ]);
     expectKeptToast(status === 409);
 
@@ -722,7 +713,6 @@ async function failedReplacement(status: "queued" | "draft") {
   const result = await failedConfirmation();
   const requests = network(200, {
     [removeDraft]: () => deleteReply(status === "draft" ? 204 : 409),
-    [getOriginal]: () => problem(404),
     "POST /reports": () => {
       if (status === "queued") return problem(402);
       throw new TypeError("Offline");
@@ -738,7 +728,7 @@ async function failedReplacement(status: "queued" | "draft") {
       await expect(next).rejects.toThrow(getT().common.requestFailed);
     }
   });
-  expect(requests()).toEqual([stop, "POST /reports", ...(status === "draft" ? [getOriginal] : [])]);
+  expect(requests()).toEqual([stop, "POST /reports"]);
   act(() => result.current.upload.reset());
   return result;
 }
@@ -758,11 +748,11 @@ test("the original files get a new report after a stopped draft is gone", async 
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
-  expect(retry()).toEqual(["POST /reports", replacementConfirm]);
+  expect(retry()).toEqual(["POST /reports", replacesOriginal]);
 });
 
-test("a 409 ends draft cleanup after a failed file upload", async () => {
-  const first = network(500, { [remove]: () => problem(409) });
+test.each([404, 409])("a %i ends draft cleanup after a failed file upload", async (status) => {
+  const first = network(500, { [remove]: () => problem(status) });
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toThrow();
@@ -884,15 +874,12 @@ function expectNotStopped() {
 
 async function retryStop() {
   vi.useRealTimers();
-  const retry = replacementNetwork({
-    [removeDraft]: () => deleteReply(),
-    [getOriginal]: () => ({ id, status: "failed" }),
-  });
+  const retry = replacementNetwork({ [removeDraft]: () => deleteReply() });
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(changed)).resolves.toBe(replacementId);
   });
-  expect(retry()).toEqual([stop, "POST /reports", replacementConfirm, getOriginal, drop]);
+  expect(retry()).toEqual([stop, "POST /reports", replacesOriginal]);
 }
 
 test.each([changed, memberInput])(
@@ -915,28 +902,35 @@ test.each([changed, memberInput])(
   },
 );
 
-test.each(["queued", "processing", "done", 404, 503, "failed"])(
-  "after confirmation cleanup tolerates %s and deletes only a failed report",
-  async (status) => {
-    const result = await failedConfirmation();
-    const requests = replacementNetwork({
-      [removeDraft]: () => deleteReply(),
-      [getOriginal]: () => (typeof status === "number" ? problem(status) : { id, status }),
-      [remove]: () => problem(503),
-    });
-    await act(async () => {
-      await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
-    });
-    expect(requests()).toEqual([
-      stop,
-      "POST /reports",
-      replacementConfirm,
-      getOriginal,
-      ...(status === "failed" ? [drop] : []),
-    ]);
-    expectKeptToast(false);
-  },
-);
+test("a retried stop that finds a saved report adds no toast", async () => {
+  const result = await failedConfirmation();
+  replacementNetwork({ [removeDraft]: () => problem(503) });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(changed)).resolves.toBe(replacementId);
+  });
+  expectNotStopped();
+  const retry = replacementNetwork({ [removeDraft]: () => problem(409) });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
+  });
+  expect(retry()).toEqual([stop, "POST /reports", replacementConfirm]);
+  expectNotStopped();
+});
+
+test("confirmation sends stopped IDs once without a separate lookup or delete", async () => {
+  const result = await failedConfirmation();
+  const requests = replacementNetwork({ [removeDraft]: () => deleteReply() });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(memberInput)).resolves.toBe(replacementId);
+  });
+  expect(requests()).toEqual([stop, "POST /reports", replacesOriginal]);
+  expectKeptToast(false);
+  const later = replacementNetwork();
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
+  });
+  expect(later()).toEqual(["POST /reports", replacementConfirm]);
+});
 
 test.each([402, 429, 503, "put", "confirm"])(
   "a replacement failure at %s keeps the stopped upload and refreshes reports",
@@ -949,7 +943,6 @@ test.each([402, 429, 503, "put", "confirm"])(
     const unsubscribe = observer.subscribe(() => {});
     const requests = network(failure === "put" ? 500 : 200, {
       [removeDraft]: () => deleteReply(),
-      [getOriginal]: () => ({ id, status: "failed" }),
       "POST /reports": () =>
         typeof failure === "number" ? problem(failure) : { ...draft, id: replacementId },
       [replacementConfirm]: () => problem(503),
@@ -973,8 +966,7 @@ test.each([402, 429, 503, "put", "confirm"])(
       stop,
       "POST /reports",
       ...(failure === "put" ? [`DELETE /reports/${replacementId}`] : []),
-      ...(failure === "confirm" ? [replacementConfirm, replacementConfirm] : []),
-      getOriginal,
+      ...(failure === "confirm" ? [replacesOriginal, replacesOriginal] : []),
     ]);
     expect(toast.getToasts()).toMatchObject([
       {
@@ -982,33 +974,26 @@ test.each([402, 429, 503, "put", "confirm"])(
           "Your earlier upload stays in your reports. To read it, open it and select Read it again.",
       },
     ]);
-    const retry = replacementNetwork({ [getOriginal]: () => ({ id, status: "failed" }) });
+    const retry = replacementNetwork();
     cleanup();
     const fresh = renderUpload();
     await act(async () => {
       await expect(fresh.result.current.mutateAsync(changed)).resolves.toBe(replacementId);
     });
-    expect(retry()).toEqual(["POST /reports", replacementConfirm, getOriginal, drop]);
+    expect(retry()).toEqual(["POST /reports", replacesOriginal]);
   },
 );
 
-test("two replacements remove both stopped reports only after the third confirms", async () => {
+test("the third upload sends both earlier IDs in one confirmation", async () => {
   const result = await failedConfirmation();
   const second = replacementNetwork({
     [removeDraft]: () => deleteReply(),
     [replacementConfirm]: () => problem(503),
-    [getOriginal]: () => ({ id, status: "failed" }),
   });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(changed)).rejects.toMatchObject({ status: 503 });
   });
-  expect(second()).toEqual([
-    stop,
-    "POST /reports",
-    replacementConfirm,
-    replacementConfirm,
-    getOriginal,
-  ]);
+  expect(second()).toEqual([stop, "POST /reports", replacesOriginal, replacesOriginal]);
   const last = "00000000-0000-4000-8000-000000000129";
   const accepted = `POST /reports/${last}/uploaded`;
   const other = `/reports/${replacementId}`;
@@ -1016,34 +1001,60 @@ test("two replacements remove both stopped reports only after the third confirms
     [`DELETE ${other}/draft`]: () => deleteReply(),
     "POST /reports": () => ({ ...draft, id: last }),
     [accepted]: () => ({ id: last, status: "queued" }),
-    [getOriginal]: () => ({ id, status: "failed" }),
-    [`GET ${other}`]: () => ({ id: replacementId, status: "failed" }),
-    [`DELETE ${other}`]: () => deleteReply(),
   });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(last);
   });
-  expect(third().slice(0, 3)).toEqual([`DELETE ${other}/draft?keep=1`, "POST /reports", accepted]);
-  expect(third().slice(3).sort()).toEqual(
-    [getOriginal, drop, `GET ${other}`, `DELETE ${other}?ifFailed=1`].sort(),
-  );
+  expect(third()).toEqual([
+    `DELETE ${other}/draft?keep=1`,
+    "POST /reports",
+    `${accepted}?replaces=${id}%2C${replacementId}`,
+  ]);
 });
 
-test("a manual confirmation retry never drops a report already retried by the user", async () => {
+test("a manual confirmation retry sends the profile and the stopped report together", async () => {
   const result = await failedConfirmation();
   const second = replacementNetwork({
     [removeDraft]: () => deleteReply(),
     [replacementConfirm]: () => problem(503),
-    [getOriginal]: () => ({ id, status: "queued" }),
   });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(changed)).rejects.toMatchObject({ status: 503 });
   });
-  expect(second().at(-1)).toBe(getOriginal);
-  expectKeptToast(false);
-  const retry = replacementNetwork({ [getOriginal]: () => ({ id, status: "failed" }) });
+  expect(second()).toEqual([stop, "POST /reports", replacesOriginal, replacesOriginal]);
+  const retry = replacementNetwork();
   await act(async () => {
     await expect(result.current.upload.mutateAsync(changed)).resolves.toBe(replacementId);
   });
-  expect(retry()).toEqual([`${replacementConfirm}?profileId=${selfProfile.id}`]);
+  expect(retry()).toEqual([`${replacementConfirm}?profileId=${selfProfile.id}&replaces=${id}`]);
+});
+
+test("more than twenty stopped uploads still allow confirmation", async () => {
+  const result = await failedConfirmation();
+  const stopped = [id];
+  let previous = id;
+  for (let i = 0; i < 20; i++) {
+    const next = `00000000-0000-4000-8000-0000000002${10 + i}`;
+    network(200, {
+      [`DELETE /reports/${previous}/draft`]: () => deleteReply(),
+      "POST /reports": () => ({ ...draft, id: next }),
+      [`POST /reports/${next}/uploaded`]: () => problem(429),
+    });
+    await act(async () => {
+      const files = [new File(["x"], file.name, { type: file.type })];
+      await expect(result.current.upload.mutateAsync({ ...input, files })).rejects.toMatchObject({
+        status: 429,
+      });
+    });
+    stopped.push(next);
+    previous = next;
+  }
+  const requests = replacementNetwork({
+    [`DELETE /reports/${previous}/draft`]: () => deleteReply(),
+  });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
+  });
+  const replaces = stopped.slice(-20).join("%2C");
+  expect(requests().at(-1)).toBe(`${replacementConfirm}?replaces=${replaces}`);
 });

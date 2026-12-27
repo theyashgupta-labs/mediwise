@@ -5,15 +5,7 @@ import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
-import {
-  createReport,
-  deleteFailedReport,
-  deleteReport,
-  deleteReportDraft,
-  getReport,
-  markReportUploaded,
-  uploadFile,
-} from "../api";
+import { cleanupDraft, createReport, markReportUploaded, stopUpload, uploadFile } from "../api";
 import { toReportFile } from "./use-selected-files";
 
 const pendingStops = new Set<string>();
@@ -31,32 +23,15 @@ function timed<T>(request: Promise<T>) {
   });
 }
 
-async function deleteDraft(id: string) {
-  try {
-    await timed(deleteReport(id));
-  } catch (error) {
-    if (!hasStatus(error, 404, 409)) {
+function deleteDraft(id: string) {
+  return timed(cleanupDraft(id)).then(
+    () => {
+      pendingDeletes.delete(id);
+    },
+    () => {
       pendingDeletes.add(id);
-      return;
-    }
-  }
-  pendingDeletes.delete(id);
-}
-
-async function stopUpload(id: string) {
-  try {
-    await deleteReportDraft(id);
-    return "stopped";
-  } catch (error) {
-    if (hasStatus(error, 409)) return "saved";
-    if (!hasStatus(error, 404)) throw error;
-    const report = await getReport(id).catch((lookupError: unknown) => {
-      if (!hasStatus(lookupError, 409)) throw lookupError;
-    });
-    if (!report) return;
-    if (report.status === "done") return "kept";
-    await deleteReport(id);
-  }
+    },
+  );
 }
 
 async function stop(id: string, required = false) {
@@ -65,39 +40,14 @@ async function stop(id: string, required = false) {
   try {
     const result = await timed(stopUpload(id));
     if (result === "stopped") stopped.add(id);
-    if (result === "saved") toast.info(messages.earlierUploadKept);
     return result;
   } catch (error) {
-    if (hasStatus(error, 409)) return "kept";
-    if (hasStatus(error, 404)) return;
     pendingStops.add(id);
     toast.info(messages.earlierUploadNotStopped);
     if (required) {
-      if (error instanceof Error && error.message) throw error;
-      throw new Error(messages.errors.failed, { cause: error });
+      throw error || new Error(messages.errors.failed);
     }
   }
-}
-
-async function checkStopped(confirmed?: string) {
-  let failed = false;
-  await Promise.all(
-    [...stopped].map(async (id) => {
-      if (confirmed) stopped.delete(id);
-      if (id === confirmed) return;
-      const report = await timed(getReport(id)).catch((error: unknown) => {
-        if (hasStatus(error, 404)) stopped.delete(id);
-      });
-      if (!report) return;
-      if (report.status !== "failed") {
-        stopped.delete(id);
-        return;
-      }
-      if (confirmed) await timed(deleteFailedReport(id)).catch(() => undefined);
-      else failed = true;
-    }),
-  );
-  if (failed) toast.info(reportsMessages(getT()).upload.earlierUploadStopped);
 }
 
 /**
@@ -108,12 +58,7 @@ async function checkStopped(confirmed?: string) {
  */
 export function useUploadReport() {
   const [progress, setProgress] = useState<number[]>([]);
-  const pending = useRef<{
-    id: string;
-    files: File[];
-    profileId: string;
-    saved?: boolean;
-  } | null>(null);
+  const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
 
   const upload = useMutation({
     mutationFn: async ({ files, profileId }: { profileId: string; files: File[] }) => {
@@ -132,10 +77,9 @@ export function useUploadReport() {
         } catch (error) {
           if (!hasStatus(error, 404, 409)) throw error;
         }
-      } else if (previous && !previous.saved) {
+      } else if (previous) {
         const result = await stop(previous.id, Boolean(sameFiles));
         if (result === "stopped") pending.current = null;
-        if (result === "saved") previous.saved = true;
         kept = result === "kept";
       }
       setProgress(files.map(() => 0));
@@ -163,12 +107,13 @@ export function useUploadReport() {
 
       async function confirmUpload(id: string, target?: string) {
         setProgress(files.map(() => 1));
+        const confirm = () => markReportUploaded(id, target, stopped);
         try {
           try {
-            await markReportUploaded(id, target);
+            await confirm();
           } catch (error) {
             if (error instanceof ProblemError && error.status < 500) throw error;
-            await markReportUploaded(id, target);
+            await confirm();
           }
         } catch (error) {
           if (hasStatus(error, 403, 409, 422)) {
@@ -179,12 +124,13 @@ export function useUploadReport() {
           }
           throw error;
         }
+        stopped.clear();
         pending.current = null;
         return id;
       }
     },
-    onSettled: async (id, _error, _input, _result, { client }) => {
-      await checkStopped(id);
+    onSettled: async (_id, error, _input, _result, { client }) => {
+      if (error && stopped.size) toast.info(reportsMessages(getT()).upload.earlierUploadStopped);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["reports"] }),
         client.invalidateQueries({ queryKey: ["me"] }),

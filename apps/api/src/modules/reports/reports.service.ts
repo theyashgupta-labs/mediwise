@@ -153,7 +153,28 @@ export async function markReportUploaded(
   id: string,
   locale: TextLocale = "en",
   profileId?: string,
+  replaces?: string,
 ) {
+  const confirmed = await confirmUpload(userId, id, locale, profileId);
+  for (const previousId of new Set(replaces?.split(","))) {
+    if (previousId === confirmed.id) continue;
+    try {
+      const previous = await repo.findReportById(userId, previousId);
+      if (previous?.status !== "failed") continue;
+      const { deletedCount } = await deleteReportById(userId, previousId, "failed");
+      if (deletedCount) {
+        purgePendingSaves(previousId, `reports:${previous.profileId}`);
+        await drainStorageDeletions(`${userId}/${previousId}/`);
+      }
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "unknown";
+      log.error(`confirm_upload report=${id} step=cleanup error=${name}`);
+    }
+  }
+  return confirmed;
+}
+
+async function confirmUpload(userId: string, id: string, locale: TextLocale, profileId?: string) {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
   if (profileId) await getOwnedProfile(userId, profileId);
@@ -863,9 +884,9 @@ export async function deleteDraftReport(userId: string, id: string, keep?: "1") 
   throw new AppError(409, "This file is already in your reports.");
 }
 
-export async function deleteReport(userId: string, id: string, ifFailed?: "1") {
+export async function deleteReport(userId: string, id: string) {
   const report = await getReport(userId, id);
-  const { deletedCount } = await deleteReportById(userId, id, ifFailed ? "failed" : undefined);
+  const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
   purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();
