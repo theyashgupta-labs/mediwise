@@ -37,6 +37,7 @@ export function useSharedReport(token: string) {
   return useQuery({
     queryKey: ["reports", "shared", token],
     queryFn: () => getSharedReport(token),
+    enabled: navigator.onLine !== false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

@@ -23,8 +23,8 @@ export function findEarlierVisits(profileId: string, reportId: string, date: str
   return repo.findEarlierVisits(profileId, reportId, date);
 }
 
-export function findVisits(reportIds: string[]) {
-  return repo.findVisits(reportIds);
+export function findVisits(reportIds: string[], tx?: Parameters<typeof repo.findVisits>[1]) {
+  return repo.findVisits(reportIds, tx);
 }
 
 export function findVisit(reportId: string) {
@@ -172,7 +172,11 @@ export type FindingRule =
   | "scan_claim"
   | "settled_as_current";
 type FindingProblem = { rule: FindingRule; message: string };
-export type FindingsUsage = StepUsage & { rejections?: FindingRule[]; dropped?: number };
+export type FindingsUsage = StepUsage & {
+  rejections?: FindingRule[];
+  dropped?: number;
+  failed?: number;
+};
 type Finding = Omit<FindingDraft, "facts" | "note" | "askDoctor" | "direction" | "settlement"> & {
   body: string;
 };
@@ -258,6 +262,7 @@ export async function writeFindings(
   visits: (Visit | undefined)[],
   usage: FindingsUsage,
 ): Promise<Finding[]> {
+  delete usage.failed;
   if (drafts.length === 0) return [];
   const allowedKeys = visits.flatMap((visit) => [
     ...(visit?.markers.map(({ markerKey }) => markerKey) ?? []),
@@ -321,6 +326,7 @@ export async function writeFindings(
             if (error instanceof ClaimLostError) throw error;
             await assertJobClaim("write");
             const name = error instanceof Error ? error.name : "unknown";
+            usage.failed = 1;
             log.error(`writeFindings step=retry error=${name}`);
             return [];
           }),

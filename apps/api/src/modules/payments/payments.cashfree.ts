@@ -40,7 +40,7 @@ export const cashfreeProvider: PaymentProvider = {
    */
   async createOrder(order) {
     const sdk = await loadCashfreeSdk();
-    const { data } = await cashfree(sdk).PGCreateOrder({
+    const request = {
       order_id: order.orderId,
       order_amount: toRupees(order.amount),
       order_currency: "INR",
@@ -55,6 +55,9 @@ export const cashfreeProvider: PaymentProvider = {
       },
       order_note: order.label,
       order_tags: { userId: order.userId, packId: order.packId },
+    };
+    const { data } = await cashfree(sdk).PGCreateOrder(request, undefined, undefined, {
+      signal: AbortSignal.timeout(30_000),
     });
     if (!data.payment_session_id) throw new Error("Cashfree returned no payment session");
     return { sessionId: data.payment_session_id };

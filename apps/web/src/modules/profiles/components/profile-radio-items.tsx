@@ -1,4 +1,5 @@
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import type { Profile } from "../types";
 import { ProfileInitial } from "./profile-initial";
@@ -10,7 +11,7 @@ type ProfileRadioItemsProps = {
 };
 
 export function ProfileRadioItems({ profiles, active, onSelect }: ProfileRadioItemsProps) {
-  const t = useT();
+  const t = profilesMessages(useT());
   return (
     <DropdownMenuRadioGroup value={active?.id} onValueChange={onSelect}>
       {profiles.map((profile) => (
@@ -18,7 +19,7 @@ export function ProfileRadioItems({ profiles, active, onSelect }: ProfileRadioIt
           <ProfileInitial name={profile.name} className="size-5 text-xs" />
           <span className="min-w-0 flex-1 wrap-anywhere">{profile.name}</span>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {t.profiles.relation[profile.relation]}
+            {t.relation[profile.relation]}
           </span>
         </DropdownMenuRadioItem>
       ))}

@@ -1,9 +1,13 @@
+import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
+import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
+import { profiles, reports } from "../../db/schema.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
 import { listSeries } from "../trends/index.js";
+import { findIntro, saveIntro } from "./year-review.repo.js";
 import { buildYearReview, writeYearReviewIntro } from "./year-review.service.js";
 
 const create = vi.hoisted(() => vi.fn());
@@ -85,4 +89,18 @@ test("The user's spend over the last day includes both rejected intro drafts.", 
   });
   const after = await userCostCentsLastDay(userId);
   expect(after - before).toBeCloseTo(cost, 6);
+});
+
+test("a late intro cannot restore text after an input report is deleted", async () => {
+  const userId = randomUUID();
+  const history = denseHistoryReports("2026-10-13").slice(0, 2);
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
+  const intro = { hash: "old", sentences: ["Two visits."] };
+  await saveIntro(profileId, intro, userId, reportIds);
+  expect(await findIntro(profileId)).toEqual(intro);
+  await db.delete(reports).where(eq(reports.id, reportIds[0]!));
+  await db.update(profiles).set({ yearReviewIntro: null }).where(eq(profiles.id, profileId));
+
+  await saveIntro(profileId, intro, userId, reportIds);
+  expect(await findIntro(profileId)).toBeNull();
 });

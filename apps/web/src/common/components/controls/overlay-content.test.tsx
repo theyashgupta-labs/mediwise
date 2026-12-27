@@ -78,6 +78,35 @@ for (const [Root, Title, Default, Content, Trigger] of [
     }
   });
 
+  test.each(["removed", "disabled", "absent"])(
+    `${Root.name} focuses main when the opener is %s`,
+    async (state) => {
+      const page = (open: boolean, closed = false) => (
+        <main id="content" tabIndex={-1}>
+          {state !== "absent" && !(closed && state === "removed") && (
+            <button disabled={closed}>Open</button>
+          )}
+          <Root open={open}>
+            <Content aria-describedby={undefined}>
+              <Title>Title</Title>
+            </Content>
+          </Root>
+        </main>
+      );
+      const view = render(page(false));
+      try {
+        const main = screen.getByRole("main");
+        if (state !== "absent") screen.getByRole("button", { name: "Open" }).focus();
+        view.rerender(page(true));
+        expect(screen.getByRole("dialog", { name: "Title" })).toBeTruthy();
+        view.rerender(page(false, true));
+        await waitFor(() => expect(document.activeElement).toBe(main));
+      } finally {
+        view.unmount();
+      }
+    },
+  );
+
   test(`${Root.name} gives focus to its trigger when a click did not focus it, as in Safari`, async () => {
     const view = render(
       <>

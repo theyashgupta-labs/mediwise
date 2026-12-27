@@ -132,6 +132,19 @@ describe("runEngine", () => {
     expect(output.moveFirst).toEqual([]);
   });
 
+  test("an optimal TSH and an unmapped name leave one marker unchecked", () => {
+    const output = runEngine({
+      profile: { ageYears: 30, sex: "female", ancestry: "european" },
+      values: [
+        { rawName: "TSH", value: 2, unit: "µIU/mL" },
+        { rawName: "Serum Zonulin", value: 12, unit: "ng/mL" },
+      ],
+    });
+    expect(output.verdict).toBe(
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    );
+  });
+
   test("a panel of unknown units says nothing could be checked and scores 0", () => {
     const output = runEngine({
       profile: { ageYears: 30, sex: "female", ancestry: "european" },
@@ -158,6 +171,9 @@ describe("runEngine", () => {
     const ruled = runEngine({ profile, values: [tsh, { rawName: "HBsAg", value: "Reactive" }] });
     expect(unruled.score).toEqual(base.score);
     expect(unruled.markers.map((item) => item.status)).toEqual(["optimal", "unknown", "unknown"]);
+    expect(unruled.verdict).toBe(
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 2.",
+    );
     expect(ruled.score.byCategory.other).toBe(20);
     expect(ruled.moveFirst).toEqual([
       {

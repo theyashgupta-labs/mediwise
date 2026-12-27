@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -63,4 +63,11 @@ test("compare starts with the changed rows only, and Show all adds the unchanged
   expect(screen.getByRole("link", { name: "Cholesterol" })).toBeTruthy();
   expect(screen.getByText("Kidney")).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.trends.compare.changedOnly })).toBeTruthy();
+});
+
+test("a failed profile request offers a retry on /compare", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/compare");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

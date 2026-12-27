@@ -32,7 +32,7 @@ for (const origin of [shellOrigin, nativeOrigin]) {
         const root = document.getElementById("root");
         if (
           root &&
-          /Sign in|Password|Forgot your password|Create an account/.test(root.innerText)
+          /Sign in|Password|Forgot your password|Create an account|Loading/.test(root.innerText)
         ) {
           document.documentElement.dataset.english = "seen";
         }
@@ -47,7 +47,8 @@ for (const origin of [shellOrigin, nativeOrigin]) {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      await expect(page.locator("#root")).toBeEmpty();
+      await expect(page.locator("#root").getByRole("status")).toBeVisible();
+      await expect(page.locator("#root")).toHaveText("");
     } finally {
       release();
     }

@@ -1,9 +1,30 @@
 import { expect, test, vi } from "vitest";
-import { addUnrecordedCall, callTool, stepUsage, type StepUsage } from "../extraction/index.js";
-import { stepCostCents } from "./spend.cost.js";
+import {
+  addUnrecordedCall,
+  callTool,
+  reportUsage,
+  stepUsage,
+  type StepUsage,
+  usageDifference,
+  usageTotals,
+} from "../extraction/index.js";
+import { claudeCostCents, stepCostCents } from "./spend.cost.js";
 
 const none = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
 const million = 1_000_000;
+
+test("a findings failure changes neither token accounting nor spend", () => {
+  const usage = reportUsage();
+  usage.findings.outputTokens = 500;
+  const before = structuredClone(usage);
+  const job = { usage, ...usageTotals(usage) };
+  const cost = claudeCostCents(job);
+  Object.assign(usage.findings, { failed: 1 });
+
+  expect(usageDifference(usage, before)).toStrictEqual(reportUsage());
+  expect(usageTotals(usage)).toEqual({ inputTokens: 0, outputTokens: 500 });
+  expect(claudeCostCents(job)).toBe(cost);
+});
 
 test("a Haiku 5.5 cache read costs 0.1 times input, 1 cent per million tokens", () => {
   expect(stepCostCents({ ...none, model: "claude-haiku-5-5", cachedInputTokens: million })).toBe(1);

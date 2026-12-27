@@ -8,12 +8,12 @@ export const refusalCopy: Record<AssistantRefusalKind, string> = {
   worry: "MediWise cannot tell you how serious this is. Ask your doctor about this result.",
   prediction: "MediWise cannot predict your health. Ask your doctor about your risk.",
   not_in_data: "Your reports do not show this. MediWise answers only from the reports you added.",
-  other_person: "Ask about one person at a time. Open their profile, then ask again.",
+  other_person: "Ask about one person at a time. Open their profile. Then ask again.",
   off_topic: "MediWise answers questions about your reports only.",
   emergency:
     "MediWise cannot help with symptoms. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
   fallback:
-    "MediWise could not write a safe answer. You were not charged for this question. Open the report to see the values.",
+    "MediWise could not write a safe answer. MediWise did not charge you for this question. Open the report to see the values.",
 };
 
 export const unavailableCopy = "The assistant is not available now. Try again later.";

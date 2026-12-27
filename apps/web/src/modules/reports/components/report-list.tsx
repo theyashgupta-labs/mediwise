@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
+import { reportMessages } from "@/config/messages/report";
 import { ScoreRing } from "@/common/components/score-ring";
 import { formatReportDate } from "../config/report";
 import { statusGroupOrder } from "../config/status";
@@ -14,6 +16,8 @@ type ReportListProps = {
 
 export function ReportList({ reports }: ReportListProps) {
   const t = useT();
+  const reportText = reportMessages(t);
+  const reportsText = reportsMessages(t);
   return (
     <div className="space-y-8">
       {statusGroupOrder.map((status) => {
@@ -22,9 +26,9 @@ export function ReportList({ reports }: ReportListProps) {
         return (
           <section key={status} aria-labelledby={`reports-${status}`} className="space-y-3">
             <h2 id={`reports-${status}`} className="text-sm font-medium text-muted-foreground">
-              {t.report.status[status]}
+              {reportText.status[status]}
             </h2>
-            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+            <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
               {groupVisits(group).map((visit) => (
                 <li key={visit.key} className="divide-y divide-dashed">
                   {visit.reports.map((report) => (
@@ -32,12 +36,12 @@ export function ReportList({ reports }: ReportListProps) {
                       key={report.id}
                       to="/reports/$reportId"
                       params={{ reportId: report.id }}
-                      className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                      className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
                     >
                       {report.score !== null && report.tier ? (
                         <ScoreRing
                           score={report.score}
-                          tier={t.report.summary.tiers[report.tier]}
+                          tier={reportText.summary.tiers[report.tier]}
                           size="sm"
                           className="shrink-0"
                         />
@@ -46,20 +50,20 @@ export function ReportList({ reports }: ReportListProps) {
                           {(report.status === "queued" || report.status === "processing") && (
                             <LoaderCircle
                               className="size-5 animate-spin"
-                              aria-label={t.reports.list.reading}
+                              aria-label={reportsText.list.reading}
                             />
                           )}
                         </span>
                       )}
                       <span className="min-w-0 flex-1">
                         <span className="block font-medium text-pretty">
-                          {report.title ?? t.reports.list.report}
+                          {report.title ?? reportsText.list.report}
                         </span>
                         {(!report.title || report.titleEdited) && (
                           <span className="block text-sm text-muted-foreground">
                             {formatReportDate(report.collectedAt, report.createdAt)}
                             {report.markerCount > 0 &&
-                              ` · ${t.report.markerCount(report.markerCount)}`}
+                              ` · ${reportText.markerCount(report.markerCount)}`}
                           </span>
                         )}
                         {report.fileNames.length > 0 && (

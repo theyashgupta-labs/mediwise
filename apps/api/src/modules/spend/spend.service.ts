@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import {
@@ -11,6 +12,7 @@ import * as repo from "./spend.repo.js";
 
 export const userDailyCostCapCents = 200;
 
+const draftsPerDay = 20;
 const maxQueueWaitMs = 10_000;
 const pendingCalls = new Map<string, Promise<void>>();
 
@@ -112,10 +114,18 @@ const warnEveryMs = hourMs;
 const topUserCount = 10;
 let warnedAt = 0;
 
+export async function isDraftLimited(userId: string) {
+  return (
+    atClaudeFailureLimit(userId) ||
+    (await repo.countDraftsLastDay(userId)) >= draftsPerDay ||
+    (await isOverBudget())
+  );
+}
+
 export async function recordUsage(
   ownerUserId: string | null,
   usage: ReportUsage,
-  translationOf?: string,
+  source?: string | { draft: true },
   context = "spend",
 ) {
   const totals = usageTotals(usage);
@@ -125,8 +135,10 @@ export async function recordUsage(
   );
   if (!totals.inputTokens && !totals.outputTokens && !unrecordedCalls) return;
   try {
-    const tokens = { usage: usageDifference(usage, null), ...totals };
-    await repo.insertLostUsage(ownerUserId, tokens, translationOf);
+    const translationOf = typeof source === "string" ? source : undefined;
+    const draft = typeof source === "object" ? source : undefined;
+    const tokens = { id: randomUUID(), usage: usageDifference(usage, null), ...totals, ...draft };
+    await retryAfterPause(() => repo.insertLostUsage(ownerUserId, tokens, translationOf));
   } catch (error) {
     log.error(
       `${context} step=lost_usage input_tokens=${totals.inputTokens} output_tokens=${totals.outputTokens} unrecorded_calls=${unrecordedCalls} error=${errorMessage(error)}`,
@@ -167,6 +179,10 @@ export async function isOverBudget() {
 
 export async function parkJob(job: { id: string; attempts: number }) {
   return repo.parkJob(job);
+}
+
+export async function hasParkedJobs() {
+  return repo.hasParkedJobs();
 }
 
 export async function resumeParkedJobs() {

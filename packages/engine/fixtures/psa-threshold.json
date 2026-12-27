@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 40,
+    "sex": "male",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "PSA",
+      "value": 4.2,
+      "unit": "µg/L"
+    },
+    {
+      "rawName": "NT-proBNP",
+      "value": 15,
+      "unit": "pmol/L"
+    }
+  ]
+}

@@ -22,7 +22,7 @@ export function listPacks() {
 /** Only server configuration can set prices and credits. */
 export async function createOrder(userId: string, email: string, packId: string) {
   const pack = paymentPacks.find((candidate) => candidate.id === packId);
-  if (!pack) throw new AppError(400, "This pack does not exist.");
+  if (!pack) throw new AppError(400, "This credit pack does not exist.");
   const id = randomUUID();
   const { sessionId } = await provider.createOrder({
     orderId: id,
@@ -44,7 +44,7 @@ export async function createOrder(userId: string, email: string, packId: string)
 
 export async function getOrder(userId: string, id: string) {
   const order = await repo.findUserOrder(userId, id);
-  if (!order) throw new AppError(404, "Order not found");
+  if (!order) throw new AppError(404, "We could not find this order");
   return order;
 }
 
@@ -56,13 +56,12 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
   const event = provider.parseEvent(rawBody);
   if (event.kind === "ignored") return;
   const order = await repo.findOrderById(event.orderId);
-  if (!order) return log.warn(`webhook ${event.kind} for unknown order=${event.orderId}`);
+  if (!order || (event.kind === "paid" && event.amount !== order.amount)) {
+    return log.error(
+      `webhook event=${event.kind} order=${event.orderId} webhookPaise=${event.amount} orderPaise=${order?.amount ?? "none"}`,
+    );
+  }
   if (event.kind === "paid") {
-    if (event.amount !== order.amount) {
-      return log.error(
-        `webhook payment amount does not match order=${order.id} paid=${event.amount} expected=${order.amount}`,
-      );
-    }
     if (await repo.recordPurchase(order, event.paymentId)) {
       log.info(`payment credited order=${order.id} credits=${order.credits}`);
     }

@@ -63,8 +63,9 @@ const store = vi.hoisted(() => {
         if (share) share.endedAt = new Date();
         return Boolean(share);
       },
-      findOpenShare: async (tokenHash: string) =>
+      findOpenShare: vi.fn(async (tokenHash: string) =>
         shares.find((s) => s.tokenHash === tokenHash && isOpen(s)),
+      ),
       insertShareOpen: async (shareId: string) => {
         opens.push({ shareId, openedAt: new Date() });
       },
@@ -259,6 +260,15 @@ test.each([
   },
 );
 
+test("a share hides a self name shortened from a long email prefix", async () => {
+  const email = `${"a".repeat(81)}@example.com`;
+  store.profile.name = "a".repeat(80);
+  store.getUserById.mockResolvedValueOnce({ data: { user: { email } }, error: null });
+  const { body } = await share();
+  const res = await open(body.token);
+  expect(await res.json()).toMatchObject({ person: { firstName: "" } });
+});
+
 test("a share keeps a typed non-self name without looking up the owner", async () => {
   store.profile.isSelf = false;
   store.profile.name = "asha.rao1984";
@@ -318,14 +328,39 @@ test("a link the owner ends early answers 404 and leaves the open list", async (
   expect((await call("DELETE", `/reports/${ids.done}/share/${body.id}`)).status).toBe(404);
 });
 
-test("a short token with encoded punctuation still reaches the share lookup", async () => {
-  const res = await open("a%2Bb");
+test("only a well-formed unknown token reaches the lookup and all return the same 404", async () => {
+  const lookup = store.sharesRepo.findOpenShare.mockClear();
+  const prefix = "a".repeat(42);
+  for (const token of ["a%2Bb", prefix, prefix + "aa", prefix + "%2B"]) {
+    const res = await open(token);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ title: "This link has ended" });
+    expect(lookup).not.toHaveBeenCalled();
+  }
+  const res = await open(prefix + "A");
   expect(res.status).toBe(404);
   expect(await res.json()).toMatchObject({ title: "This link has ended" });
+  expect(lookup).toHaveBeenCalledOnce();
 });
 
 test("an unknown token answers 404", async () => {
-  expect((await open("not-a-real-token")).status).toBe(404);
+  const { res, body } = await share();
+  expect(res.status).toBe(201);
+  const unknown = (body.token.startsWith("a") ? "b" : "a") + body.token.slice(1);
+  const missing = await open(unknown);
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toEqual({
+    type: "about:blank",
+    title: "This link has ended",
+    status: 404,
+  });
+
+  const valid = await open(body.token);
+  expect(valid.status).toBe(200);
+  expect(await valid.json()).toMatchObject({
+    expiresAt: body.expiresAt,
+    report: { header: { title: "Panel B" } },
+  });
 });
 
 test("another user cannot list, make or end the links of a report", async () => {

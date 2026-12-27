@@ -136,3 +136,19 @@ test("switching to a profile with no reports on an episode page opens home", asy
   expect(switcherText()).toContain(selfProfile.name);
   await waitFor(() => expect(screen.queryByRole("heading", { name: episode.name })).toBeNull());
 });
+
+test("a missing episode has a page heading", async () => {
+  familyNetwork({ [`GET ${path}`]: () => problem(404) });
+  await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this episode" }),
+  ).toBeTruthy();
+});
+
+test("a failed episode request has a page heading", async () => {
+  familyNetwork({ [`GET ${path}`]: () => problem(500) });
+  await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this episode." }),
+  ).toBeTruthy();
+});

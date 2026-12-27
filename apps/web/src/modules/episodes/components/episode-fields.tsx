@@ -1,5 +1,6 @@
 import { maxEpisodeNoteLength } from "@mediwise/shared";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Field } from "@/common/components/controls/field";
 import { Input } from "@/common/components/controls/input";
 
@@ -12,7 +13,7 @@ type EpisodeFieldsProps = {
 };
 
 export function EpisodeFields({ id, name, note, onNameChange, onNoteChange }: EpisodeFieldsProps) {
-  const t = useT().episodes.fields;
+  const t = episodesMessages(useT()).fields;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <Field label={t.name}>

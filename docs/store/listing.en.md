@@ -6,7 +6,7 @@ Understand your lab results and track changes across reports for your family.
 
 ## Full description
 
-What changed since your last blood test? MediWise lets you compare two reports and see how each result changed.
+What changed since your last blood test? Compare two reports to see how values changed for tests they have in common.
 
 Upload a PDF or a photo of your lab report. With your consent, MediWise sends the report to Anthropic to read it.
 
@@ -20,7 +20,7 @@ MediWise is not a medical device and does not diagnose, treat, cure, or prevent 
 
 ## What is new
 
-This is the first release of the MediWise app. Upload a lab report and see each result explained. Track changes across your reports.
+This is the first release of the MediWise app. Upload a lab report and read explanations for the tests MediWise recognizes. Track changes across your reports.
 
 ## Keywords
 

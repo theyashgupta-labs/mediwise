@@ -298,7 +298,16 @@ test("visit batches skip empty input and use four queries for multiple IDs", asy
 
   proxy.start();
   await findVisits([randomUUID(), randomUUID()]);
+  expect(proxy.snapshot().peak).toBeGreaterThan(1);
   expect(proxy.stop()).toEqual({ queries: 4, pipelined: [] });
+});
+
+test("a visit batch in a transaction runs four queries without pipelining", async () => {
+  await db.transaction(async (tx) => {
+    proxy.start();
+    await findVisits([randomUUID(), randomUUID()], tx);
+    expect(proxy.stop()).toEqual({ queries: 4, pipelined: [] });
+  });
 });
 
 async function measure<T>(path: string, run: () => Promise<T>, minPeak = 1) {

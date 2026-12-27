@@ -1,14 +1,24 @@
 /** @vitest-environment jsdom */
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
-import { router } from "./router";
+import { fakeNetwork, familyNetwork, never, problem } from "@/test/render-app";
+import { router, showStartupLoading } from "./router";
 import { routeTree } from "@/routeTree.gen";
 
 const token = "a".repeat(43);
@@ -82,6 +92,7 @@ const auth = vi.hoisted(() => {
   const listeners = new Set<(event: string, session: Session) => void>();
   return {
     getSession: async () => ({ data: { session } }),
+    updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
       listeners.add(listener);
       return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } };
@@ -116,6 +127,43 @@ async function signOut() {
   expect((await auth.getSession()).data.session).toBeNull();
 }
 
+test.each(["sign-out", "account language adopted", "successful save", "failure after sign-out"])(
+  "the language save warning is clear after %s",
+  async (event) => {
+    auth.enter("A");
+    const { result } = renderHook(useLocaleSaveError);
+    let failSave = () => {};
+    const pending = new Promise<never>((_, reject) => {
+      failSave = () => reject(new Error("Update unavailable"));
+    });
+    auth.updateUser.mockClear().mockReturnValueOnce(pending);
+    await act(async () => {
+      const save = setLocale("hi");
+      await vi.waitFor(() => expect(auth.updateUser).toHaveBeenCalled());
+      if (event === "failure after sign-out") await signOut();
+      failSave();
+      await save;
+    });
+
+    if (event === "failure after sign-out") {
+      expect(getLocale()).toBe("hi");
+    } else {
+      expect(result.current).toBe(messages.hi.common.localeSaveError);
+      if (event === "sign-out") await act(signOut);
+      if (event === "account language adopted") {
+        act(() => auth.enter("A"));
+        expect(getLocale()).toBe("en");
+      }
+      if (event === "successful save") {
+        await act(async () => {
+          await setLocale("hi");
+        });
+      }
+    }
+    expect(result.current).toBeUndefined();
+  },
+);
+
 function shareStorage() {
   const forms = new Map<string, FormData>();
   vi.stubGlobal("caches", {
@@ -135,6 +183,14 @@ function shareStorage() {
     names: () => [...forms.keys()],
   };
 }
+
+test("sign-out clears the sign-in outage message", async () => {
+  auth.enter("A");
+  signInUnavailable.set("Try later.");
+  expect(signInUnavailable.get()).toBe("Try later.");
+  await signOut();
+  expect(signInUnavailable.get()).toBeUndefined();
+});
 
 test("sign-out removes the pending report from the share cache", async () => {
   const storage = shareStorage();
@@ -184,4 +240,134 @@ test.each(["INITIAL_SESSION", "SIGNED_IN"])("%s removes an expired share", async
   storage.share("expired.pdf", Date.now() - 600_001);
   auth.enter(event === "SIGNED_IN" ? "B" : null, event);
   await vi.waitFor(() => expect(storage.names()).toEqual([]));
+});
+
+test("an unknown URL shows a page heading and one link home", async () => {
+  const app = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/unknown-page"] }),
+    defaultNotFoundComponent: router.options.defaultNotFoundComponent,
+  });
+  render(<RouterProvider router={app} />);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
+  ).toBeTruthy();
+  expect(screen.getByText("The page does not exist, or your account cannot open it.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+});
+
+function renderFailedRoute(message: string) {
+  const app = createRouter({
+    routeTree: createRootRoute({
+      loader: () => {
+        throw new Error(message);
+      },
+    }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    defaultErrorComponent: router.options.defaultErrorComponent,
+  });
+  render(<RouterProvider router={app} />);
+}
+
+test("a route error shows a page heading and a link home without error details", async () => {
+  renderFailedRoute("Sample loader failure");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not show this page" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(screen.queryByRole("paragraph")).toBeNull();
+  expect(screen.queryByText(/Sample loader failure/)).toBeNull();
+});
+
+test("a chunk error gives the update message a page heading", async () => {
+  renderFailedRoute("Failed to fetch dynamically imported module");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "MediWise has a new version." }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+function renderStartup(path: string) {
+  const app = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  showStartupLoading(app);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={app} />
+    </QueryClientProvider>,
+  );
+  return app;
+}
+
+test.each(["/auth/callback", "/admin", "/credits"])("loading appears on cold %s", async (path) => {
+  auth.enter("sample");
+  const requests = fakeNetwork({ "GET /admin/failed-reports": never });
+  const session = vi.spyOn(auth, "getSession");
+  if (path !== "/admin") session.mockImplementation(() => new Promise(() => {}));
+  try {
+    renderStartup(path);
+    if (path === "/admin") {
+      await vi.waitFor(() =>
+        expect(requests.some(({ path }) => path === "/admin/failed-reports")).toBe(true),
+      );
+    }
+    const loading = await screen.findAllByText("Loading", {}, { timeout: 500 });
+    expect(loading.length).toBeGreaterThan(0);
+  } finally {
+    session.mockRestore();
+  }
+});
+
+test("retry loads the failed route again without going home", async () => {
+  let failing = true;
+  fakeNetwork({ "GET /sample": () => (failing ? problem(500) : {}) });
+  const app = createRouter({
+    routeTree: createRootRoute({
+      loader: async () => {
+        const response = await fetch("https://example.test/sample");
+        if (!response.ok) throw new Error("Sample failure");
+      },
+      component: () => <h1>Sample recovered</h1>,
+    }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    defaultErrorComponent: router.options.defaultErrorComponent,
+  });
+  render(<RouterProvider router={app} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("link", { name: "Go to Home" })).toBeTruthy();
+  failing = false;
+  await userEvent.click(retry);
+  expect(await screen.findByRole("heading", { name: "Sample recovered" })).toBeTruthy();
+});
+
+test("a warm child navigation keeps the credits page while the admin guard waits", async () => {
+  auth.enter("sample");
+  let finish = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    finish = () => resolve(problem(404));
+  });
+  const requests = familyNetwork({ "GET /admin/failed-reports": () => pending });
+  const app = renderStartup("/credits");
+  const heading = await screen.findByRole("heading", { level: 1, name: "Report credits" });
+  let navigation: Promise<void> | undefined;
+  try {
+    await act(async () => {
+      navigation = app.navigate({ to: "/admin" });
+      await vi.waitFor(() =>
+        expect(requests.some(({ path }) => path === "/admin/failed-reports")).toBe(true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+  } finally {
+    finish();
+    await act(async () => {
+      await navigation;
+    });
+  }
 });

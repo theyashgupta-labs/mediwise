@@ -5,7 +5,8 @@ import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
 import { queryClient } from "@/config/query-client";
 import { familyNetwork, memberProfile, resetApp, selfProfile } from "@/test/render-app";
-import { loadActiveProfile, useActiveProfile } from "./use-active-profile";
+import { loadActiveProfile } from "./use-profile-selection";
+import { useActiveProfile } from "./use-active-profile";
 
 afterEach(resetApp);
 

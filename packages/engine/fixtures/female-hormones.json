@@ -1,0 +1,34 @@
+{
+  "profile": {
+    "ageYears": 31,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Total testosterone",
+      "value": 2,
+      "unit": "nmol/L"
+    },
+    {
+      "rawName": "Free testosterone",
+      "value": 24,
+      "unit": "pmol/L"
+    },
+    {
+      "rawName": "SHBG",
+      "value": 65,
+      "unit": "nmol/L"
+    },
+    {
+      "rawName": "Prolactin",
+      "value": 400,
+      "unit": "mIU/L"
+    },
+    {
+      "rawName": "Estradiol",
+      "value": 250,
+      "unit": "pmol/L"
+    }
+  ]
+}

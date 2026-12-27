@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   me,
@@ -276,6 +276,46 @@ test("a question goes out with the open report, and its answer joins the end of 
   await waitFor(() =>
     expect(requests.filter(({ path }) => path === "/me").length).toBeGreaterThan(1),
   );
+});
+
+test("an answer cleared while waiting leaves the thread empty and resets the draft", async () => {
+  const t = messages.en.assistant;
+  const ids: string[] = [];
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = network([worry], {
+    [`POST /profiles/${selfProfile.id}/questions`]: async ({ body }) => {
+      ids.push((body as { questionId: string }).questionId);
+      await waiting;
+      return ids.length === 1 ? { ...answered, cleared: true } : answered;
+    },
+    [`DELETE /profiles/${selfProfile.id}/questions`]: () => new Response(null, { status: 204 }),
+  });
+  await renderApp("/ask");
+  await screen.findByRole("article");
+  const input = screen.getByTestId("assistant-input") as HTMLTextAreaElement;
+  await userEvent.type(input, `${answered.question}{Enter}`);
+  await waitFor(() => expect(ids).toHaveLength(1));
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
+  await waitFor(() => expect(screen.queryByText(worry.question)).toBeNull());
+
+  const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meRequests();
+  release();
+  await waitFor(() => expect(input.value).toBe(""));
+  await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  expect(await screen.findByText(t.empty.title)).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
+
+  await userEvent.type(input, `${answered.question}{Enter}`);
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+  expect((await screen.findByTestId("assistant-item")).textContent).toContain(answered.question);
 });
 
 test("a retry after reopening reuses its id and leaves a refetched answer in the chat once", async () => {
@@ -763,3 +803,9 @@ test.each(["en", "hi"] as const)(
     expect(within(block).queryByRole("link")).toBeNull();
   },
 );
+
+test("a failed questions request stays inline on the assistant page", async () => {
+  network([], { [questionsPath(selfProfile.id)]: () => problem(500) });
+  await renderApp("/ask");
+  expect((await screen.findByText(messages.en.assistant.loadError)).tagName).toBe("P");
+});

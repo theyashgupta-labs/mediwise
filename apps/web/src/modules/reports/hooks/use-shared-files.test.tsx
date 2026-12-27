@@ -53,6 +53,7 @@ test("StrictMode reads and clears the share once and waits for Add", async () =>
   expect(match).toHaveBeenCalledTimes(1);
   expect(clear).toHaveBeenCalledTimes(1);
   expect(result.current.pending.map((file) => file.name)).toEqual(names);
+  expect(result.current.unreadable).toBe(false);
   expect(add).not.toHaveBeenCalled();
 });
 
@@ -63,5 +64,6 @@ test.each([
   const { result, add } = await openShare(names, age);
   expect(result.current.pending).toEqual([]);
   expect(result.current.count).toBe(0);
+  expect(result.current.unreadable).toBe(false);
   expect(add).not.toHaveBeenCalled();
 });

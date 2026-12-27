@@ -49,7 +49,7 @@ Every marker MediWise understands, with ranges, copy, aliases and sources. The c
 
 - Category `vitals` (`height`, `weight`, `systolic_bp`, `diastolic_bp`, `pulse` and the derived `bmi`) sits in `markers`, so vitals are stored with lab markers and trend like them. `height` and `weight` have no range.
 - Category `studies` holds `studyMarkers`. They are stored in `study_measurements`, not with the markers.
-- Both categories get a status only. `countsInScore` keeps them out of the score, the verdict, move first and follow-ups.
+- `countsInScore` keeps vitals and studies out of the score, move first and follow-ups. The verdict uses them only when the report has no lab marker and no unmapped value.
 - Only measurements with a published cut-off have a range: heart rate, QTc, liver length, pulse, blood pressure and BMI. Spleen length (Chow 2016 gives a limit by height and sex), kidney length (Emamian 1993 gives medians only), the other ECG intervals, the axes, Sokolow-Lyon, portal vein and CBD have no range and no status.
 - MediWise copies these values from printed text. It never measures an image or a trace.
 

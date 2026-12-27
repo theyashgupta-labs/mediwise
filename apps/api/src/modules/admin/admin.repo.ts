@@ -1,7 +1,20 @@
-import { type Column, type SQL, and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import {
+  type Column,
+  type SQL,
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
-import { prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
+import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
 import {
   assistantQuestions,
   creditReason,
@@ -9,6 +22,7 @@ import {
   jobs,
   paymentOrders,
   profiles,
+  reportMarkers,
   reports,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
@@ -74,25 +88,65 @@ export async function listAbandonedReportIds(
 
 /** Omit titles, labs and profile names to keep patient identities off the admin page. */
 export async function listFailedReports(limit: number) {
+  const reportId = sql<string>`${jobs.payload}->>'reportId'`;
+  const latest = db
+    .selectDistinctOn([reportId], {
+      reportId: reportId.as("report_id"),
+      findingsFailed: sql<boolean>`${jobs.usage}->'findings'->'failed' = '1'::jsonb`.as(
+        "findings_failed",
+      ),
+    })
+    .from(jobs)
+    .where(eq(jobs.kind, "process_report"))
+    .orderBy(reportId, desc(jobs.createdAt), desc(jobs.id))
+    .as("latest");
   const lastJobError = db
     .select({ error: jobs.error })
     .from(jobs)
     .where(and(sql`${jobs.payload}->>'reportId' = ${reports.id}::text`, eq(jobs.status, "failed")))
     .orderBy(desc(jobs.updatedAt))
     .limit(1);
+  const matchedMarker = db
+    .select({ id: reportMarkers.id })
+    .from(reportMarkers)
+    .where(and(eq(reportMarkers.reportId, reports.id), isNotNull(reportMarkers.markerKey)));
+  const narrativeFailed = sql<boolean>`(${reports.narrativeStatus} = 'failed') is true
+    and exists ${matchedMarker}`;
+  const ranked = db
+    .select({
+      id: reports.id,
+      narrativeFailed: narrativeFailed.as("narrative_failed"),
+      findingsFailed: latest.findingsFailed,
+      position: sql<number>`row_number() over (
+        partition by ${reports.status} order by ${reports.createdAt} desc, ${reports.id} desc
+      )`.as("position"),
+    })
+    .from(reports)
+    .leftJoin(latest, eq(latest.reportId, sql`${reports.id}::text`))
+    .where(
+      or(
+        eq(reports.status, "failed"),
+        and(eq(reports.status, "done"), or(narrativeFailed, eq(latest.findingsFailed, true))),
+      ),
+    )
+    .as("ranked");
   const rows = await db
     .select({
       id: reports.id,
       createdAt: reports.createdAt,
+      status: reports.status,
+      narrativeFailed: ranked.narrativeFailed,
+      findingsFailed: ranked.findingsFailed,
+      canRetry: canRetryReport(db),
       reportError: reports.error,
       jobError: sql<string | null>`(${lastJobError})`,
       ownerUserId: profiles.ownerUserId,
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(eq(reports.status, "failed"))
-    .orderBy(desc(reports.createdAt))
-    .limit(limit);
+    .innerJoin(ranked, eq(ranked.id, reports.id))
+    .where(lte(ranked.position, limit))
+    .orderBy(desc(reports.createdAt), desc(reports.id));
   return Promise.all(
     rows.map(async ({ ownerUserId, ...row }) => ({
       ...row,

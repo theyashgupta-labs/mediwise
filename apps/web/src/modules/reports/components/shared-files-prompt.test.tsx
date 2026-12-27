@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { renderInApp, resetApp } from "@/test/render-app";
 import { SharedFilesPrompt } from "./shared-files-prompt";
 

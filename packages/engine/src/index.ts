@@ -1,4 +1,5 @@
 import { countsInScore } from "./catalog/index.js";
+import { adultAge } from "./catalog/range.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
 import { normaliseValues } from "./normalise.js";
@@ -20,7 +21,7 @@ export function runEngine(input: EngineInput): EngineOutput {
   const assessed = normalised.map((item) => assess(item, input.profile));
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
-  const unmeasured = findUnmeasured(assessed);
+  const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
   const derivedResults = deriveMarkers(assessed, input.profile);
   const patterns = runPatterns({ markers: results, derived: derivedResults });
@@ -29,7 +30,7 @@ export function runEngine(input: EngineInput): EngineOutput {
     derived: derivedResults,
     unmapped,
     score: scorePanel(scored),
-    verdict: writeVerdict(scored, moveFirst[0]),
+    verdict: writeVerdict(assessed, moveFirst[0], unmapped.length),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
     unmeasured: unmeasured.map(({ key, name, description }) => ({
@@ -82,6 +83,7 @@ export {
   maxDoctorQuestions,
   openFindingFallback,
   reopenedAlert,
+  restoreMissingRisks,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {

@@ -687,6 +687,7 @@ export function runHistory(values) {
         )
         .map((name) => Number(name.slice(prefix.length, -5)))
         .sort((a, b) => a - b);
+      if (saved?.length === 0) throw new Error(`No records for ${id} (${label}).`);
       const limit = saved ? Math.min(saved.length, values.runs ? runs : Infinity) : runs;
       for (let index = 0; index < limit; index++) {
         const n = saved ? saved[index] : index + 1;

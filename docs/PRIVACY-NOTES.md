@@ -6,7 +6,7 @@ This file records what MediWise does with consent, with the data of family membe
 
 ### Sign-out on one device (MEDI-262)
 
-The app first deletes the session on the device. It then asks the server to revoke the session. If the access token expired, the app makes one refresh call. After a network or server error, this call can retry for about 30 seconds. If the refresh succeeds, the app repeats the request to revoke the session.
+The app first deletes the session on the device. It then asks the server to revoke the session. If revocation returns 401 or 403 and a refresh token exists, the app requests a refresh. After a network or server error, this call can retry for about 30 seconds. If the refresh succeeds, the app repeats the request to revoke the session.
 
 The server session can stay active if the device is offline, the server fails or the tab closes. The user sees no error. The app keeps no token for a later attempt.
 
@@ -18,13 +18,13 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
   - `terms`: "I am 18 or older and I accept the Terms".
   - `health_data`: "I agree MediWise stores my health reports and sends them to Anthropic's AI to read, as the Privacy policy describes." This is the explicit health data consent.
 - The `health_data` box names Anthropic to meet Apple guideline 5.1.2(i) (MEDI-218). It still names no country. A provider change needs a policy edit, a new policy version and a checkbox text change.
-- Each consent is one row in `consent_records`: user id, kind, policy version, accepted time, withdrawn time, and the SHA-256 of the browser user agent. Row level security is on, with no policies.
+- Each consent is one row in `consent_records`: user id, kind, policy version, accepted time, withdrawn time, and the SHA-256 of the user agent if available. Row level security is on, with no policies.
 - The third kind, `assistant_review`, is the review-month consent of the Ask page. Migration 0029 moved the rows of the old `assistant_consents` table here and dropped that table.
 - The API sets the policy version (`policyVersion` in `packages/shared`). The client sends only the kinds, so no row has a version that the API did not set. A database check refuses an empty version.
-- An email sign-up that starts a session stores the two rows right after the sign-up. The accepted time is the sign-up time.
-- An email sign-up also stores `consent_version` in the Supabase user metadata. When the sign-up waits for email confirmation, or the store fails, the first visit to the upload page turns it into the two rows, with no second prompt. The metadata counts only while the user has no `terms` or `health_data` row.
-- A Google or magic-link user has no metadata. The upload page shows the same two boxes before the first upload.
-- `POST /reports`, `POST /reports/:id/uploaded` and `POST /reports/:id/retry` answer 403 with `missingConsent: "health_data"` when the user has no health data consent for the current version. The admin retry goes through the same check for the report owner.
+- An email sign-up that starts a session stores the two rows right after the sign-up. The database sets the accepted time when it stores the rows.
+- An email sign-up also stores `consent_version` in the Supabase user metadata. If email confirmation delays the session or the store fails, the upload page checks this metadata. It stores both rows without another prompt when the metadata qualifies. The metadata must match the current policy version. It counts only while the user has no `terms` or `health_data` row.
+- After Google or magic-link sign-in, the upload page asks for any missing consents unless the sign-up metadata covers them.
+- The API checks current health data consent on `POST /reports`, draft confirmation (`POST /reports/:id/uploaded`) and eligible retries (`POST /reports/:id/retry`). If consent is missing at that check, it returns 403 with `missingConsent: "health_data"`. The admin retry goes through the same check for the report owner.
 - After a 403 on upload, the upload page shows the consent gate with the box clear. When the user agrees, the page sends the upload again with the same files.
 - The JSON data download has every consent row. Account deletion deletes the rows, and the deletion log keeps their count (`consents`).
 - The second box has 20 words, the limit of the copy rule.
@@ -47,8 +47,8 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 
 ### Child profiles
 
-- When the date of birth gives an age under 18, the form shows a second required checkbox: "I am this child's parent or guardian".
-- The API refuses a new child profile, or a new date of birth under 18, without that tick.
+- When a family member is under 18, the form shows a second required checkbox: "I am this child's parent or guardian".
+- The API requires the tick for a new child profile. For a new birth date under 18, an existing guardian confirmation also counts.
 - The API stores the time in `profiles.guardian_confirmed_at`.
 - The age is 18 from the day of the 18th birthday. `isMinor` in `packages/shared` holds the rule.
 - A child profile made before MEDI-61 also shows in the Home prompt, with a guardian line.
@@ -56,10 +56,10 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 ### Deletion log
 
 - Account deletion (`DELETE /me`) writes one row to `deletion_log` in the same transaction that deletes the profiles.
-- The row has the SHA-256 of the user id, the time, the scope (`account`) and the counts of profiles, reports, files and assistant questions. Rows from before MEDI-75 have no question count.
+- The row has the SHA-256 of the user id, the time, the scope (`account`) and the counts of profiles, reports, files, assistant questions and consents. Rows from before MEDI-75 have no question count.
 - The row has no name, email address, date of birth or report value.
 - Row level security is on, with no policies. Only the API role and the service role can read the table.
-- The retention sweep deletes a row 2 years after the deletion. Each row stays for at least one year and at most 2 years, so the policy line "We keep each deletion record for at least one year" stays true.
+- The retention sweep deletes rows older than 2 years.
 - The data download (`GET /me/export`) reads nothing from this table.
 
 ### Billing records after account deletion
@@ -77,14 +77,14 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 ### Visit notes
 
 - The owner can write one note per report, 1,000 characters or fewer, in `reports.note`. The note is free text and can hold health data.
-- Claude never gets the note. The read job loads no note, and every prompt is built from engine output only. `process-report.job.test.ts` fails when a note reaches a Claude request.
+- Claude never gets the note. The read job excludes the visit note from its prompts. `process-report.job.test.ts` fails when a note reaches a Claude request.
 - The note shows on the report page, the doctor export, the share-with-doctor page, the JSON data download and the CSV download (one `note` row per report).
 - Account deletion and report deletion remove the note with its report row.
 
 ### Assistant questions
 
 - A question to the assistant and its answer are health data. Each one is a row in `assistant_questions`, with row level security on and no policies.
-- The prompt holds the stored values, studies, findings, links and episodes of one profile. It never holds a report note, an episode note or name, family history, the doctor who signed a study, the profile name, the date of birth, a file name or another profile. `assistant.service.db.test.ts` fails when one of these fields reaches a Claude request.
+- The prompt holds the stored values, studies, findings, links and episodes of one profile. The app excludes these stored fields from the profile context. It omits visit notes, episode notes and names, family history, and the doctor who signed a study. It also omits the profile name, birth date, file names and other profiles. `assistant.service.db.test.ts` fails when one of these fields reaches a Claude request.
 - The server log holds the question id, the outcome, the rule names, the tokens and the cost. It never holds the question, the answer, a marker key or a value.
 - The JSON data download holds every question with its answer that the user did not clear.
 - "Clear chat", profile deletion and account deletion remove the question text, the answer text and the refusal kind.
@@ -92,7 +92,7 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 - The retention sweep deletes a cleared row 90 days after it was cleared. A charged row of an account that still has a profile stays, because questions left subtracts every charged question. A charged row of a deleted account goes after 90 days.
 - These counts keep the question quota, the daily limit and the monthly Claude spend correct. The kept row holds no text.
 - In the review month (`ASSISTANT_REVIEW=true`), an account asks only after it agrees to the review on the Ask page. `consent_records` keeps an `assistant_review` row with the time and the policy version.
-- The maintainer reads a sample of questions and answers with `pnpm --filter @mediwise/api assistant:review`. The sample holds only questions asked after the account agreed. The command never shows a profile name or an email.
+- The maintainer reads a sample of questions and answers with `pnpm --filter @mediwise/api assistant:review`. The sample holds only questions asked after the account agreed. The command shows the question, answer and cited facts.
 - Each verdict is a row in `assistant_reviews` with the question id, the verdict and the time. Account deletion removes the consent and all verdicts, including those for previously cleared questions. The data download includes the consent.
 - Questions go to Anthropic, the same as report text. MediWise is built to follow the DPDP Act 2023 and Rules 2025. This note gives no legal advice.
 
@@ -108,9 +108,9 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 - Deleting or skipping a file queues its storage path in the same transaction. After commit, the API or worker attempts removal. If removal fails, it retries once after one second.
 - Opening a report directly or through a share link triggers a background retry for that report's queued paths only. The worker checks the full queue at startup and hourly. Each pass skips live files and reserved uploads.
 - Trimming identity pages stores the PDF at a new path and queues the old path for deletion. The queue reserves the new path during upload and removes the file if the swap does not happen.
-- Before we remove an ID page, we mark the original PDF. If the last attempt fails, we delete the untrimmed original and ask you to upload the report again.
-- One hour is not a strict limit. The worker deletes the untrimmed original on its first sweep after that hour. Retries do not restart the hour. If the report is paused, we mark it as failed and refund the credit. The sweep protects completed reports.
-- Signed uploads can recreate an object for two hours. The queue keeps each path until a removal succeeds in a pass started more than 130 minutes after queueing. Storage failures leave the path queued.
+- Before we remove an ID page, we mark the original file. If the last attempt fails while an untrimmed original remains, we delete every remaining file of that report and ask you to upload it again.
+- One hour is not a strict limit. The worker checks for untrimmed originals on its first sweep after that hour. If it finds one, it deletes every remaining file of that report. Retries do not restart the hour. If the report is paused, we mark it as failed and refund the credit. The sweep protects completed reports.
+- Signed uploads can recreate an object for two hours. The queue keeps each path until a removal succeeds in a pass started after the verification deadline. The normal delay is 130 minutes. A new upload reservation adds one hour. Storage failures leave the path queued.
 - The sweep logs counts of jobs, cleared job errors, questions, deletion records, drafts and failed reports. Storage failures log only the batch size.
 
 ### Jobs and account deletion (MEDI-167)
@@ -152,13 +152,13 @@ The download leaves out seven tables.
 
 - The API encrypts the free text and identity columns before it writes them: profile name, date of birth and year review intro; report title, note, narrative, translations, doctor questions and error; episode name, note and summary; finding title and body; file names; assistant question and answer.
 - The cipher is AES-256-GCM from `node:crypto`, with a new random nonce for each value. A stored value reads `v1:<key id>:<nonce>:<ciphertext>:<tag>`. A changed value fails to decrypt and the API answers 500. It never shows the ciphertext.
-- Each user has one random data key. The table `user_keys` holds it wrapped by a master key from the environment (`DATA_KEY_V1`). The master key is never in the database or the repository. The API and the scripts never log it, and DEPLOY.md never puts it on a command line.
+- Each user has one random data key. The table `user_keys` holds it wrapped by a master key from the environment (`DATA_KEY_V1` or `DATA_KEY_V2`). The API prefers `DATA_KEY_V2` for new keys when available. The master key is never in the database or the repository. The API and the scripts never log it, and DEPLOY.md never puts it on a command line.
 - A copy of the database without the master key shows none of the encrypted columns. Other columns stay plaintext: the printed text of studies (including family history and the signing doctor), follow-up text, marker names, lab names, and the sign-in email in Supabase Auth. Supabase also encrypts the disk, but that does not help when the service role key, a backup or a query leaks.
 - Marker values, units, ranges, statuses, scores, lab names, dates and the printed text of studies stay plaintext. Trends, scoring and the operator counts read them in SQL.
 - The API decrypts in memory. Pages, the doctor share page, the CSV download and the JSON data download show plaintext, as before.
 - Account deletion removes the user key in the same transaction. A database copy taken after the deletion cannot read that user's ciphertext. A backup taken before the deletion still holds the wrapped key, so with the master key it stays readable until the backup expires.
 - Clear chat, profile deletion and account deletion store null in the question and answer columns, not an empty text.
-- Error lines in the log, in `jobs.error` and from the operator scripts keep the failed SQL and the database message. They never keep the query values, so no value and no ciphertext reaches a log.
+- Error lines in the log, in `jobs.error` and from the operator scripts keep the failed SQL and the database message. For Drizzle errors, `errorMessage` removes the parameter list.
 
 ## Rule 10 timeline
 

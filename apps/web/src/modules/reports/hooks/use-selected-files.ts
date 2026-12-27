@@ -1,6 +1,7 @@
 import { maxFileBytes, maxFiles, maxTotalBytes, reportFilesSchema } from "@mediwise/shared";
 import { useCallback, useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 
 /** Describes a browser file the way `POST /reports` expects it. */
 export function toReportFile(file: File) {
@@ -20,7 +21,7 @@ export function fileErrors(files: File[]) {
   if (files.length === 0) return [];
   const issues = reportFilesSchema.safeParse(files.map(toReportFile)).error?.issues ?? [];
   if (issues.length === 0) return [];
-  const { errors } = getT().reports.upload;
+  const { errors } = reportsMessages(getT()).upload;
   const fileIssues = issues.filter((issue) => issue.path.length > 0);
   const messages =
     fileIssues.length > 0

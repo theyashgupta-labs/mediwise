@@ -26,6 +26,8 @@ async function request(url, token, body, method = body ? "POST" : "GET") {
 }
 
 export async function seed(api, web) {
+  if (!api.SUPABASE_SERVICE_ROLE_KEY?.trim() || !web.VITE_SUPABASE_ANON_KEY?.trim())
+    throw new Error("Missing local Supabase key.");
   const email = `lab-${randomUUID()}@example.com`;
   const credentials = { email, password: "LabSample2026" };
   const auth = api.SUPABASE_URL + "/auth/v1";
@@ -38,9 +40,11 @@ export async function seed(api, web) {
     web.VITE_SUPABASE_ANON_KEY,
     credentials,
   );
+  if (!token?.trim()) throw new Error("Missing session token.");
   const base = web.VITE_API_URL;
   await request(base + "/me/consents", token, { kinds: ["terms", "health_data"] });
   const [profile] = await request(base + "/profiles", token);
+  if (!profile?.id?.trim()) throw new Error("Missing profile ID.");
   await request(
     base + "/profiles/" + profile.id,
     token,
@@ -51,6 +55,7 @@ export async function seed(api, web) {
 }
 
 export async function reportId(base, { token, profileId }) {
+  if (!token?.trim() || !profileId?.trim()) throw new Error("Incomplete lab session.");
   const { items } = await request(base + "/reports?profileId=" + profileId, token);
   const report = items.find(
     (item) => item.status === "done" && item.fileNames.includes("sample-2025.pdf"),

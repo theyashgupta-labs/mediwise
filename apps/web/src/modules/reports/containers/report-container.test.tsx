@@ -2,12 +2,14 @@
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
+import { queryClient } from "@/config/query-client";
 import {
   fakeNetwork,
   familyNetwork,
   me,
   memberProfile,
+  problem,
   renderApp,
   resetApp,
   selfProfile,
@@ -22,6 +24,7 @@ const report = {
   id: "00000000-0000-4000-8000-0000000000c1",
   profileId: "00000000-0000-4000-8000-0000000000b2",
   status: "done",
+  canRetry: true,
   error: null,
   createdAt: "2026-10-13T20:41:52.055Z",
   header: {
@@ -84,6 +87,17 @@ function network(assistantMe: object) {
 
 afterEach(resetApp);
 
+test("a dropped original leaves the failure message without a retry button", async () => {
+  const error = "The sample report could not be read.";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed", canRetry: false, error }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  await screen.findByText(error);
+  expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
+});
+
 test("a failed report skips the list of reports to link", async () => {
   const requests = familyNetwork({
     [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed" }),
@@ -104,6 +118,27 @@ test("a processing report skips the list of reports to link", async () => {
   await screen.findByText(messages.en.report.reading, {}, { timeout: 10_000 });
   expect(requests.some(({ path }) => path.split("?")[0] === "/reports")).toBe(false);
   expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
+});
+
+test("the delete dialog shows the conflict when a read is still active", async () => {
+  const title = "We are reading this report";
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "processing" }),
+    [`DELETE /reports/${report.id}`]: () =>
+      new Response(JSON.stringify({ title }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  await renderApp(`/reports/${report.id}`);
+
+  const text = messages.en;
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: text.report.deleteDialog.confirm }),
+  );
+  expect(await screen.findByText(title)).toBeTruthy();
 });
 
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
@@ -256,6 +291,8 @@ test("a marker filter keeps each matching group mounted and opens it, so no grou
   await waitFor(() => expect(screen.queryByRole("heading", { name: /^Kidney/ })).toBeNull());
   expect(await group()).toBe(before);
   expect(before?.open).toBe(true);
+  expect(screen.getByTestId("marker-filter-risk").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("marker-filter-all").getAttribute("aria-pressed")).toBe("false");
 
   before!.open = false;
   await userEvent.click(screen.getByTestId("marker-filter-watch"));
@@ -427,6 +464,10 @@ describe("loading reports for the link picker", () => {
   const text = messages.en.report.links;
   const loadError = "We could not load all your reports.";
   const retry = { name: messages.en.common.retry };
+  const otherSections = {
+    [`GET /reports/${report.id}/share`]: () => [],
+    [`GET /profiles/${report.profileId}/episodes`]: () => ({ episodes: [] }),
+  };
   const picker = { name: text.otherReport };
   const newer = {
     id: "00000000-0000-4000-8000-0000000000c2",
@@ -451,6 +492,7 @@ describe("loading reports for the link picker", () => {
   test("retry replaces the load error with the available reports", async () => {
     let available = false;
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () =>
         available ? { items: [newer, older] } : new Response(null, { status: 500 }),
@@ -469,6 +511,7 @@ describe("loading reports for the link picker", () => {
 
   test("the links section offers retry without a picker when loading siblings fails", async () => {
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });
@@ -483,6 +526,7 @@ describe("loading reports for the link picker", () => {
     });
     let retrying = false;
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => report,
       "GET /reports/siblings": () =>
         retrying ? new Promise<never>(() => startRetry()) : new Response(null, { status: 500 }),
@@ -512,6 +556,7 @@ describe("loading reports for the link picker", () => {
       other: { id: newer.id, title: newer.title, date: "2026-07-01" },
     };
     familyNetwork({
+      ...otherSections,
       [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
       "GET /reports/siblings": () => new Response(null, { status: 500 }),
     });
@@ -520,4 +565,85 @@ describe("loading reports for the link picker", () => {
     expect(screen.getByRole("link", { name: text.repeatOf(newer.title) })).toBeTruthy();
     expect(screen.getByRole("button", retry)).toBeTruthy();
   });
+});
+
+test("a failed report request has a page heading", async () => {
+  familyNetwork({ [`GET /reports/${report.id}`]: () => problem(500) });
+  await renderApp(`/reports/${report.id}`);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this report." }),
+  ).toBeTruthy();
+});
+
+test.each(["queued", "processing"])("a %s report gets a fresh wait on retry", async (status) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let current = status;
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: current }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  const advance = (minutes: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(minutes * 60_000);
+    });
+  await advance(10);
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  await advance(5);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
+
+  const reads = () => requests.filter(({ path }) => path === `/reports/${report.id}`).length;
+  const before = reads();
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  await advance(15);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  current = "done";
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  expect(await screen.findByTestId("report-done")).toBeTruthy();
+});
+
+test("a paused report keeps its explanation beyond the active wait limit", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "paused" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.paused);
+  await act(async () => {
+    vi.advanceTimersByTime(16 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.paused)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.loadError)).toBeNull();
+});
+
+test("a second waiting report gets its own full wait on the same page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const first = { ...report, status: "processing" };
+  const second = {
+    ...first,
+    id: "00000000-0000-4000-8000-0000000000c2",
+    header: { ...report.header, title: "Second sample panel" },
+  };
+  familyNetwork({
+    [`GET /reports/${first.id}`]: () => first,
+    [`GET /reports/${second.id}`]: () => second,
+  });
+  const { navigate } = await renderApp(`/reports/${first.id}`);
+  await screen.findByText(messages.en.report.reading);
+  const advance = (minutes: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(minutes * 60_000);
+    });
+  await advance(10);
+  queryClient.setQueryData(["reports", second.id], second);
+  await navigate(`/reports/${second.id}`);
+  await screen.findByRole("heading", { level: 1, name: second.header.title });
+  await advance(10);
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.loadError)).toBeNull();
+  await advance(5);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
 });

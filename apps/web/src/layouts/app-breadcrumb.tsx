@@ -46,7 +46,7 @@ export function AppBreadcrumb({ className, innerOnly }: AppBreadcrumbProps) {
             >
               <Link
                 to={href}
-                className="truncate rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="truncate rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring"
               >
                 {label}
               </Link>

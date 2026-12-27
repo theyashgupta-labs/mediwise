@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { TextLocale } from "@mediwise/engine";
 import type { Context, Next } from "hono";
 import {
@@ -53,17 +54,16 @@ export function hourlyLimit<C extends Context>({ perHour, method, key, detail }:
 
 /** Cloudflare sets CF-Connecting-IP on public requests to Render and rejects client-supplied copies. */
 function clientIp(c: Context) {
-  const ip = c.req.header("CF-Connecting-IP")?.trim() || "unknown";
-  if (!ip.includes(":")) return ip;
-  try {
-    const address = convertIPv6ToBinary(ip);
-    if (isIPv4MappedIPv6(address)) {
-      return convertIPv4BinaryToString(convertIPv4MappedIPv6ToIPv4(address));
-    }
-    return `ipv6:${address >> 64n}`;
-  } catch {
-    return ip;
+  const ip = c.req.header("CF-Connecting-IP");
+  if (!ip || ip.includes("%")) return "unknown";
+  const version = isIP(ip);
+  if (!version) return "unknown";
+  if (version === 4) return ip;
+  const address = convertIPv6ToBinary(ip);
+  if (isIPv4MappedIPv6(address)) {
+    return convertIPv4BinaryToString(convertIPv4MappedIPv6ToIPv4(address));
   }
+  return `ipv6:${address >> 64n}`;
 }
 
 /** Each report costs a Claude call, so limit spend per account. */
@@ -82,7 +82,7 @@ export const shareViewLimit = hourlyLimit({
   method: "GET",
   key: clientIp,
   detail: {
-    en: "This link was opened too many times in one hour. Try again later.",
+    en: "We received too many requests for shared links in the last hour. Try again later.",
     hi: "यह लिंक एक घंटे में बहुत बार खोला गया। बाद में फिर से कोशिश करें।",
   },
 });
@@ -105,3 +105,25 @@ export const accountExportLimit = hourlyLimit<Context<AuthEnv>>({
   key: (c) => c.var.userId,
   detail: accountDetail,
 });
+
+function userLimit(method: "GET" | "POST", perHour: number) {
+  return hourlyLimit<Context<AuthEnv>>({
+    perHour,
+    method,
+    key: (c) => c.var.userId,
+    detail: {
+      en: `You can do this ${perHour} times in one hour. Try again later.`,
+      hi: `आप यह एक घंटे में ${perHour} बार कर सकते हैं। बाद में फिर से कोशिश करें।`,
+    },
+  });
+}
+
+export const questionPackLimit = userLimit("POST", 60);
+export const profileExportLimit = userLimit("GET", 120);
+export const yearReviewIntroLimit = userLimit("POST", 120);
+export const episodeViewLimit = userLimit("GET", 1200);
+export const reportUploadedLimit = userLimit("POST", 120);
+export const reportRetryLimit = userLimit("POST", 120);
+export const reportTranslationLimit = userLimit("POST", 300);
+export const shareCreateLimit = userLimit("POST", 120);
+export const adminRetryLimit = userLimit("POST", 300);

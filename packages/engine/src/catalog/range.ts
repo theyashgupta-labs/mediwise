@@ -1,5 +1,7 @@
 import type { Interval, Range, Source } from "./schema.js";
 
+export const adultAge = 18;
+
 type RangeFilter = Pick<Range, "sex" | "ageMin" | "ageMax" | "ancestry">;
 
 /**
@@ -14,5 +16,5 @@ export function range(
   watch: Interval,
   filter: RangeFilter = {},
 ): Range {
-  return { ageMin: 18, ...filter, optimal, watch, source: source.id };
+  return { ageMin: adultAge, ...filter, optimal, watch, source: source.id };
 }

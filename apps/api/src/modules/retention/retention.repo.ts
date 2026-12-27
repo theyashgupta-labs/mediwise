@@ -5,6 +5,7 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   ne,
   not,
@@ -16,7 +17,7 @@ import {
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
-import { expiredOriginal } from "../../db/fragments.js";
+import { clearReportText, deletedReportColumns, expiredOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
@@ -34,7 +35,7 @@ export async function listExpiredReports() {
     .from(reportFiles)
     .innerJoin(reports, eq(reports.id, reportFiles.reportId))
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(and(ne(reports.status, "done"), expiredOriginal(db)));
+    .where(and(ne(reports.status, "done"), isNull(reports.patterns), expiredOriginal(db)));
 }
 
 export async function dropExpiredOriginals(owner: string, id: string) {
@@ -49,14 +50,23 @@ export async function dropExpiredOriginals(owner: string, id: string) {
           eq(profiles.ownerUserId, owner),
           eq(reports.id, id),
           notInArray(reports.status, ["done", "paused"]),
+          isNull(reports.patterns),
         ),
       )
       .for("no key update", { of: reports });
     if (!report) return;
+    const reportFile = eq(reportFiles.reportId, id);
+    const [expired] = await tx
+      .select({ id: reportFiles.id })
+      .from(reportFiles)
+      .where(and(reportFile, expiredOriginal(tx)))
+      .limit(1)
+      .for("update");
+    if (!expired) return;
     await tx
       .update(reportFiles)
       .set({ skipReason: "identity" })
-      .where(and(eq(reportFiles.reportId, id), expiredOriginal(tx)));
+      .where(and(reportFile, isNull(reportFiles.skipReason)));
   });
 }
 
@@ -133,8 +143,10 @@ async function deleteReportsByOwner(predicate: SQL) {
         .where(eq(profiles.ownerUserId, owner));
       const deleted = await tx
         .delete(reports)
-        .where(and(inArray(reports.profileId, owned), predicate));
-      return deleted.count;
+        .where(and(inArray(reports.profileId, owned), predicate))
+        .returning(deletedReportColumns);
+      await clearReportText(tx, deleted);
+      return deleted.length;
     });
   }
   return count;

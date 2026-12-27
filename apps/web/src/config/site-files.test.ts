@@ -1,3 +1,4 @@
+import { reportMimes } from "@mediwise/shared";
 import { expect, test } from "vitest";
 import { siteFiles, webManifest } from "./site-files";
 
@@ -13,9 +14,11 @@ test("the manifest starts and scopes the app on its origin", () => {
 test("the manifest takes shared PDFs and photos as a multipart POST to the share target", () => {
   const { share_target } = webManifest(origin);
   expect(share_target).toMatchObject({ action: "/share-target", method: "POST" });
-  expect(share_target.params.files[0]?.accept).toEqual(
-    expect.arrayContaining(["application/pdf", ".pdf", "image/heic", ".heic", ".jpg", ".png"]),
-  );
+  const accept = share_target.params.files[0]?.accept ?? [];
+  const mimes = accept.filter((entry) => entry.includes("/"));
+  const extensions = accept.filter((entry) => !entry.includes("/"));
+  expect(mimes.sort()).toEqual([...reportMimes].sort());
+  expect(extensions.sort()).toEqual([".jpeg", ".jpg", ".pdf", ".png", ".webp"]);
 });
 
 test("robots.txt points to the sitemap on the app origin and closes the signed-in pages", () => {

@@ -1,6 +1,7 @@
 import { Section } from "@/common/components/section";
 import { ValueChart } from "@/common/components/value-chart";
 import { useT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import { formatRange } from "@/common/utils/range-scale";
 import type { Status } from "@/common/utils/status";
 import { formatDelta } from "../config/marker";
@@ -17,14 +18,22 @@ type TrajectoryPoint = {
 
 type TrajectoryProps = {
   points: TrajectoryPoint[];
+  currentLabel: string;
   band: Bounds | null;
   unit?: string;
   precision: number;
   today: Date;
 };
 
-export function Trajectory({ points, band, unit, precision, today }: TrajectoryProps) {
-  const t = useT();
+export function Trajectory({
+  points,
+  currentLabel,
+  band,
+  unit,
+  precision,
+  today,
+}: TrajectoryProps) {
+  const t = markersMessages(useT());
   const index = points.findIndex((point) => point.current);
   const current = points[index];
   const previous = points[index - 1];
@@ -34,12 +43,12 @@ export function Trajectory({ points, band, unit, precision, today }: TrajectoryP
         {formatDelta(current.value, previous.value, precision)}
         {unit ? ` ${unit}` : ""}
       </span>{" "}
-      {t.markers.trajectory.since(previous.date)}
+      {t.trajectory.since(previous.date)}
     </p>
   );
   const bandText =
     band && (band.low !== null || band.high !== null)
-      ? t.markers.trajectory.band(
+      ? t.trajectory.band(
           formatRange({ low: band.low ?? undefined, high: band.high ?? undefined }, unit),
         )
       : "";
@@ -47,18 +56,19 @@ export function Trajectory({ points, band, unit, precision, today }: TrajectoryP
   return (
     <Section
       id="trajectory"
-      title={t.markers.page.trajectory}
+      title={t.page.trajectory}
       action={change && <div className="hidden lg:block">{change}</div>}
     >
       {points.length < 2 ? (
-        <p className="rounded-xl border bg-card p-5 text-muted-foreground">
-          {t.markers.trajectory.first}
+        <p data-card className="rounded-xl border bg-card p-5 text-muted-foreground">
+          {t.trajectory.first}
         </p>
       ) : (
-        <div className="space-y-3 rounded-xl border bg-card p-5 lg:p-6">
+        <div data-card className="space-y-3 rounded-xl border bg-card p-5 lg:p-6">
           {change && <div className="lg:hidden">{change}</div>}
           <ValueChart
             points={points}
+            currentLabel={currentLabel}
             band={band}
             bandLabel={bandText}
             unit={unit}

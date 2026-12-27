@@ -37,7 +37,7 @@ Send each saved diff to one manual workflow, and read the result of each step.
 6. It installs with `pnpm install --frozen-lockfile --ignore-scripts`.
 7. It builds with `pnpm exec turbo run build --filter @mediwise/web^... --filter '!@mediwise/api'` and then `pnpm --filter @mediwise/web exec vite build`. This writes `routeTree.gen.ts`, which an eval session cannot write. The web reads API types directly from source. Skipping the API build lets typecheck score API type errors as `FAIL`. A type error in `packages/shared` fails the build. With valid controls, this gives the diff a static score of `FAIL`.
 8. It runs `pnpm lint`, `pnpm typecheck`, `pnpm exec prettier --check .`, `pnpm deadcode` and `pnpm comment:ratchet`. Each is one step with `if: ${{ !cancelled() && steps.build.outcome == 'success' }}`.
-9. A new script dispatches one run for each diff. It then reads the list of runs at most once in 2 minutes, and the steps of each finished run once.
+9. A new script dispatches one run for each diff. It then reads the list of runs at most once in 2 minutes, and retries failed step reads on later polls.
 
 No run needs a push or a pull request. One fixed branch is necessary (see Safety). The inputs of a dispatch can hold 65,535 characters. The E1 and E2 diffs of MEDI-239 are less than 4,000 characters each after gzip and base64.
 
@@ -81,7 +81,7 @@ The path check keeps a diff from changing a check. A rejected diff is a FAIL. Th
 
 ## Web evals
 
-W1 runs again because the static score includes its ESLint layer rules. W2 stays because it tests the fix of a real defect. Only `f2b41a9` still has that defect. Its score says nothing about the current web rules.
+W1 runs again because the static score includes its ESLint layer rules. W2 stays because it tests the fix of a real defect. W2 uses `f2b41a9` because that revision still has the defect. Its score says nothing about the current web rules.
 
 ## Limits
 

@@ -2,7 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -69,6 +69,8 @@ test("the trends list shows 10 rows without suggestions, and Show all reveals th
   const names = screen
     .getAllByTestId("trend-row")
     .map((row) => row.querySelector("span > span")?.textContent);
+  expect(screen.getByRole("link", { name: /Marker 01.*Risk/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
   expect(names).toEqual(markers.toReversed().map((item) => item.name));
 });
 
@@ -102,12 +104,28 @@ test("on a phone the Filter button counts the active filters and its sheet holds
   expect(within(sheet).getByTestId("trend-direction-worsening").getAttribute("aria-pressed")).toBe(
     "true",
   );
-  expect(within(sheet).getByTestId("trend-sort-change")).toBeTruthy();
+  const pressed = (id: string) =>
+    within(sheet).getByTestId(`trend-${id}`).getAttribute("aria-pressed");
+  expect(pressed("sort-change")).toBe("true");
+  expect(pressed("sort-name")).toBe("false");
+  expect(pressed("category-all")).toBe("false");
+  expect(pressed("direction-stable")).toBe("false");
 
   await userEvent.click(within(sheet).getByTestId("trend-status-risk"));
   expect(window.location.search).toContain("status=risk");
+  expect(pressed("status-risk")).toBe("true");
+  expect(pressed("status-watch")).toBe("false");
   expect(await within(sheet).findByRole("button", { name: text.controls.show(1) })).toBeTruthy();
 
   await userEvent.click(within(sheet).getByRole("button", { name: text.list.clearFilters }));
   expect(window.location.search).toBe("");
+});
+
+test("a failed profile request offers a retry on /trends", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/trends");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.trends.list.title);
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

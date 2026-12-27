@@ -5,6 +5,18 @@ import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../.
 
 const monthStart = sql`date_trunc('month', now())`;
 
+export async function countDraftsLastDay(userId: string) {
+  return db.$count(
+    jobs,
+    and(
+      eq(jobs.userId, userId),
+      eq(jobs.kind, "lost_usage"),
+      sql`${jobs.payload} @> '{"draft": true}'::jsonb`,
+      gte(jobs.createdAt, sql`now() - interval '24 hours'`),
+    ),
+  );
+}
+
 export async function listUserJobsLastDay(userId: string, excludeJobId: string | null = null) {
   return db
     .select({
@@ -83,6 +95,15 @@ export async function parkJob(job: { id: string; attempts: number }) {
   return Boolean(parked);
 }
 
+export async function hasParkedJobs() {
+  const [parked] = await db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(eq(jobs.status, "paused_budget"))
+    .limit(1);
+  return Boolean(parked);
+}
+
 export async function resumeParkedJobs() {
   const resumed = await db
     .update(jobs)
@@ -94,19 +115,27 @@ export async function resumeParkedJobs() {
 
 export async function insertLostUsage(
   ownerUserId: string | null,
-  tokens: Pick<typeof jobs.$inferSelect, "usage" | "inputTokens" | "outputTokens">,
+  {
+    draft,
+    ...tokens
+  }: Pick<typeof jobs.$inferSelect, "id" | "usage" | "inputTokens" | "outputTokens"> & {
+    draft?: true;
+  },
   translationOf?: string,
 ) {
   await db.transaction(async (tx) => {
     await lockUserCredits(tx, ownerUserId ?? "");
     const deleted = ownerUserId && (await isAccountDeleted(ownerUserId, tx));
     const userId = (!deleted && ownerUserId) || null;
-    await tx.insert(jobs).values({
-      kind: "lost_usage",
-      status: "failed",
-      userId,
-      payload: { ...(userId && { userId, translationOf }) },
-      ...tokens,
-    });
+    await tx
+      .insert(jobs)
+      .values({
+        kind: "lost_usage",
+        status: "failed",
+        userId,
+        payload: { ...(userId && { userId, translationOf, draft }) },
+        ...tokens,
+      })
+      .onConflictDoNothing({ target: jobs.id });
   });
 }

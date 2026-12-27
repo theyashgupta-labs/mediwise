@@ -68,7 +68,7 @@ test("the sweep fails and refunds paused reports and protects completed reports"
   const failed = rows.find((row) => row.id === paused);
   expect(failed?.status).toBe("failed");
   expect(cipher.decrypt(failed?.error)).toBe(
-    "We could not remove the ID page, so we deleted your file. Upload the report again.",
+    "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
   );
   const ledger = await db.select().from(creditsLedger).where(eq(creditsLedger.reportId, paused));
   expect(ledger.map((row) => row.delta).sort()).toEqual([-1, 1]);

@@ -12,7 +12,7 @@ import {
   Upload,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Disclaimer } from "@/common/components/disclaimer";
@@ -80,6 +80,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { locales } from "@/config/messages";
 import { en } from "@/config/messages/en";
+import { reportMessages } from "@/config/messages/report";
 import { hi } from "@/config/messages/hi";
 
 import {
@@ -128,10 +129,12 @@ const sources = [
 
 const noop = () => undefined;
 
-function Specimen({ title, children }: { title: string; children: ReactNode }) {
+function Specimen({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
     <section className="space-y-4">
-      <h3 className="border-b pb-2 text-sm font-medium text-muted-foreground">{title}</h3>
+      <h3 id={id} className="border-b pb-2 text-sm font-medium text-muted-foreground">
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -178,7 +181,17 @@ function Backdrop({ children, className }: { children: ReactNode; className?: st
   );
 }
 
-function Specimens() {
+function SampleHeader({ title, ...props }: ComponentProps<typeof PageHeader>) {
+  return (
+    <PageHeader
+      {...props}
+      title={title}
+      heading={<h4 className="font-display text-display text-balance wrap-anywhere">{title}</h4>}
+    />
+  );
+}
+
+function Specimens({ theme }: { theme: (typeof themes)[number] }) {
   const messages = { en, hi };
   const id = useId();
   return (
@@ -187,7 +200,10 @@ function Specimens() {
         <div className="grid grid-cols-3 gap-3 @lg:grid-cols-4">
           {swatches.map((swatch) => (
             <div key={swatch.name} className="space-y-1.5">
-              <div className={`h-10 rounded-md border ${swatch.className}`} />
+              <div
+                data-card={swatch.className === "bg-card" || undefined}
+                className={`h-10 rounded-md border ${swatch.className}`}
+              />
               <p className="font-mono text-xs text-muted-foreground">{swatch.name}</p>
             </div>
           ))}
@@ -369,9 +385,9 @@ function Specimens() {
         </Card>
       </Specimen>
 
-      <Specimen title="Tabs, Progress, Separator and Skeleton">
+      <Specimen id={`${id}-tabs`} title="Tabs, Progress, Separator and Skeleton">
         <Tabs defaultValue="markers">
-          <TabsList>
+          <TabsList aria-labelledby={`${id}-tabs`}>
             <TabsTrigger value="markers">Markers</TabsTrigger>
             <TabsTrigger value="follow-ups">Follow-ups</TabsTrigger>
             <TabsTrigger value="unmeasured">Unmeasured</TabsTrigger>
@@ -386,7 +402,7 @@ function Specimens() {
             Markers this panel did not test.
           </TabsContent>
         </Tabs>
-        <Progress value={62} aria-label="Upload progress" />
+        <Progress data-testid={`sink-${theme}-progress`} value={62} aria-label="Upload progress" />
         <Separator />
         <div className="flex items-center gap-3">
           <Skeleton className="size-10 rounded-full" />
@@ -459,7 +475,7 @@ function Specimens() {
       </Specimen>
 
       <Specimen title="Secondary actions: icon buttons, delete in the overflow menu">
-        <PageHeader
+        <SampleHeader
           title="Blood panel"
           description="1 Feb 2025 · Made-up Labs"
           tools={
@@ -486,7 +502,7 @@ function Specimens() {
       </Specimen>
 
       <Specimen title="PageHeader">
-        <PageHeader
+        <SampleHeader
           title="Reports"
           description="Every report for this profile."
           actions={<Button>Upload a report</Button>}
@@ -505,7 +521,7 @@ function Specimens() {
               <div key={`${locale}-${size}`} lang={locale}>
                 <ScoreRing
                   score={89}
-                  tier={messages[locale].report.summary.tiers.platinum}
+                  tier={reportMessages(messages[locale]).summary.tiers.platinum}
                   size={size}
                 />
               </div>
@@ -543,6 +559,7 @@ function Specimens() {
 
       <Specimen title="EmptyState">
         <EmptyState
+          level={4}
           icon={Inbox}
           title="No reports yet"
           body="Upload a PDF or photos of a report. We explain and score every marker."
@@ -594,7 +611,7 @@ function Specimens() {
 
       <Specimen title="GlassCard">
         <Backdrop className="pt-14">
-          <GlassCard>
+          <GlassCard data-testid={`sink-${theme}-glass-card`}>
             <CardHeader>
               <CardTitle>Sign in</CardTitle>
               <CardDescription>Sign in to see your reports.</CardDescription>
@@ -602,7 +619,9 @@ function Specimens() {
             <CardContent className="text-sm">A frame, never a result.</CardContent>
             <CardFooter className="gap-2">
               <Button size="sm">Sign in</Button>
-              <GlassButton size="sm">Create an account</GlassButton>
+              <GlassButton size="sm" data-testid={`sink-${theme}-create-account`}>
+                Create an account
+              </GlassButton>
             </CardFooter>
           </GlassCard>
         </Backdrop>
@@ -610,7 +629,7 @@ function Specimens() {
 
       <Specimen title="PageHeader with glass, GlassButton and GlassBadge">
         <Backdrop className="pt-14">
-          <PageHeader
+          <SampleHeader
             glass
             title="Sunrise Diagnostics"
             description="18 May 2025 · 36 markers"
@@ -715,7 +734,7 @@ export function KitchenSink() {
             <h2 className="text-sm font-medium text-muted-foreground">
               {theme === "light" ? "Light" : "Dark"}
             </h2>
-            <Specimens />
+            <Specimens theme={theme} />
           </section>
         ))}
       </div>

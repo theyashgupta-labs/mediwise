@@ -1,11 +1,14 @@
+import { format } from "node:util";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
-import { log } from "../../middleware/logger.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { reportsRoutes } from "../reports/index.js";
+import { userCostCentsLastDay } from "../spend/index.js";
 import { yearReviewRoutes } from "../year-review/index.js";
 import { episodesRoutes, profileEpisodesRoutes, reportEpisodeRoutes } from "./episodes.routes.js";
+import { currentEpisodeSummary } from "./episodes.service.js";
 
 const ids = vi.hoisted(() => ({
   profile: "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10",
@@ -39,6 +42,7 @@ const store = vi.hoisted(() => {
   };
   type Marker = { markerKey: string; value: number; unit: string; status: string };
   const reports: Report[] = [];
+  const jobs: { userId?: string; outputTokens: number }[] = [];
   const episodes: Episode[] = [];
   const markers = new Map<string, Marker[]>();
   const dismissed = new Map<string, string>();
@@ -47,12 +51,15 @@ const store = vi.hoisted(() => {
   const ownerOf = (profileId: string) => owners[profileId];
   return {
     reports,
+    failedSaves: 0,
     episodes,
     markers,
     dismissed,
     owners,
     create,
-    jobs: [] as { outputTokens: number }[],
+    drafts: [] as string[],
+    jobs,
+    listJobsThisMonth: async () => structuredClone(jobs),
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
         ownerOf(id) === owner ? { id, isSelf: true } : undefined,
@@ -121,10 +128,9 @@ const store = vi.hoisted(() => {
         }
       },
       deleteEpisode: async (_owner: string, id: string) => {
-        episodes.splice(
-          episodes.findIndex((row) => row.id === id),
-          1,
-        );
+        const index = episodes.findIndex((row) => row.id === id);
+        if (index < 0) return;
+        episodes.splice(index, 1);
         for (const report of reports.filter((r) => r.episodeId === id)) report.episodeId = null;
       },
       listEpisodeReports: async (episodeId: string) =>
@@ -146,24 +152,48 @@ const store = vi.hoisted(() => {
             .filter((r) => r.episodeId === id)
             .map((r) => r.date)
             .sort()[0];
-        if (leftEpisode(left?.id) && left) left.startedOn = oldest(left.id) ?? left.startedOn;
+        if (leftEpisode(left?.id) && left) {
+          left.summary = null;
+          left.startedOn = oldest(left.id) ?? left.startedOn;
+        }
         const target = episodes.find((row) => row.id === episode?.id);
         if (target && episode && episode.date < target.startedOn) target.startedOn = episode.date;
       },
       saveSummary: async (id: string, summary: Episode["summary"]) => {
+        if (store.failedSaves > 0) {
+          store.failedSaves--;
+          throw new Error("Save failed");
+        }
         episodes.find((row) => row.id === id)!.summary = summary;
       },
     },
   };
 });
 
+vi.mock("../reports/reports.repo.js", () => ({
+  findReportById: async (owner: string, id: string) =>
+    store.reports.find((row) => row.id === id && store.owners[row.profileId] === owner),
+  deleteReport: async (owner: string, id: string) => {
+    const index = store.reports.findIndex(
+      (row) => row.id === id && store.owners[row.profileId] === owner,
+    );
+    return { deletedCount: index < 0 ? 0 : store.reports.splice(index, 1).length };
+  },
+}));
+vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  listRemovablePaths: async () => [],
+}));
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../findings/findings.repo.js", () => store.findingsRepo);
 vi.mock("../spend/spend.repo.js", () => ({
-  insertLostUsage: async (_: string, tokens: { outputTokens: number }) => {
-    store.jobs.push(tokens);
+  countDraftsLastDay: async (userId: string) =>
+    store.drafts.filter((owner) => owner === userId).length,
+  insertLostUsage: async (userId: string, tokens: { outputTokens: number; draft?: true }) => {
+    if (tokens.draft) store.drafts.push(userId);
+    store.jobs.push(structuredClone({ userId, ...tokens }));
   },
-  listJobsThisMonth: async () => [...store.jobs],
+  listJobsThisMonth: store.listJobsThisMonth,
+  listUserJobsLastDay: async (userId: string) => store.jobs.filter((job) => job.userId === userId),
   listQuestionsThisMonth: async () => [],
 }));
 vi.mock("../trends/trends.repo.js", () => ({
@@ -190,6 +220,7 @@ const app = new Hono<AuthEnv>()
     await next();
   })
   .route("/profiles", profileEpisodesRoutes)
+  .route("/reports", reportsRoutes)
   .route("/profiles", yearReviewRoutes)
   .route("/episodes", episodesRoutes)
   .route("/reports", reportEpisodeRoutes)
@@ -252,7 +283,9 @@ async function createWorkup() {
 }
 
 beforeEach(() => {
+  store.drafts.length = 0;
   store.jobs.length = 0;
+  store.failedSaves = 0;
   store.reports.splice(0);
   store.episodes.splice(0);
   store.markers.clear();
@@ -368,30 +401,112 @@ async function queueBehindIntro(id: string) {
 }
 
 describe("episode page", () => {
+  test("cycling report membership stops at 20 paid summaries", async () => {
+    const id = await createWorkup();
+    const open = () => call("GET", `/episodes/${id}`);
+    const change = (episodeId: string | null) =>
+      call("PUT", `/reports/${ids.reports[4]}/episode`, { episodeId });
+    const paid = goodSummary.map(({ text }) => text);
+    for (let i = 0; i < 10; i++) {
+      expect((await open()).body.summary).toEqual(paid);
+      await change(null);
+      expect((await open()).body.summary).toEqual(paid);
+      await change(id);
+    }
+    expect(store.create).toHaveBeenCalledTimes(20);
+    expect(store.drafts).toHaveLength(20);
+    const saved = store.episodes[0]!.summary;
+    expect((await open()).body.summary).toEqual([
+      "This episode has 5 reports over 42 days.",
+      "1 marker has more than one value.",
+      "1 of them is improving.",
+    ]);
+    expect(store.episodes[0]!.summary).toBe(saved);
+    await change(null);
+    expect((await open()).body.summary).toEqual([
+      "This episode has 4 reports over 28 days.",
+      "1 marker has more than one value.",
+      "1 of them is improving.",
+    ]);
+    expect(store.episodes[0]!.summary).toBeNull();
+    expect(store.create).toHaveBeenCalledTimes(20);
+    expect(store.jobs).toHaveLength(20);
+  });
+
+  test("an intro uses the last summary slot for only its account", async () => {
+    store.drafts.push(...Array<string>(19).fill("alice"));
+    const id = await createWorkup();
+    store.create.mockResolvedValueOnce(
+      summary([{ text: "This review covers six reports.", citedKeys: [] }], "write_intro"),
+    );
+    expect((await call("POST", `/profiles/${ids.profile}/year-review/intro`)).status).toBe(200);
+    const page = await call("GET", `/episodes/${id}`);
+    expect(page.body.summary[0]).toBe("This episode has 5 reports over 42 days.");
+    expect(store.episodes[0]!.summary).toBeNull();
+    expect(store.create).toHaveBeenCalledOnce();
+
+    const bob = await call(
+      "POST",
+      `/profiles/${ids.bobProfile}/episodes`,
+      { name: "Visit", reportIds: [ids.bob] },
+      "bob",
+    );
+    store.create.mockResolvedValueOnce(summary([{ text: "One visit.", citedKeys: [] }]));
+    const other = await call("GET", `/episodes/${bob.body.id}`, undefined, "bob");
+    expect(other.body.summary).toEqual(["One visit."]);
+    expect(store.drafts.at(-1)).toBe("bob");
+  });
+
+  test.each(["refusal", "max_tokens"])("a %s counts as a paid summary", async (reason) => {
+    const id = await createWorkup();
+    store.owners[ids.profile] = reason;
+    store.drafts.push(...Array<string>(19).fill(reason));
+    store.create.mockResolvedValueOnce({
+      stop_reason: reason,
+      content: [],
+      usage: { input_tokens: 500, output_tokens: 10 },
+    });
+    await call("GET", `/episodes/${id}`, undefined, reason);
+    await call("GET", `/episodes/${id}`, undefined, reason);
+    expect(store.drafts).toHaveLength(20);
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.episodes[0]!.summary).toBeNull();
+  });
+
   test("five failed saves keep the paid summaries and pause further calls", async () => {
     const id = await createWorkup();
     const user = "summary-save";
     store.owners[ids.profile] = user;
-    const save = vi.spyOn(store.repo, "saveSummary").mockRejectedValue(new Error("Save failed"));
-    onTestFinished(() => save.mockRestore());
+    store.failedSaves = 5;
 
     const paid = goodSummary.map(({ text }) => text);
     for (let i = 0; i < 6; i++) {
       const { status, body } = await call("GET", `/episodes/${id}`, undefined, user);
       expect(status).toBe(200);
       expect(body.summary).toEqual(paid);
+      if (i === 4) {
+        await expect(currentEpisodeSummary(user, id)).resolves.toBeNull();
+      }
     }
+    await expect(currentEpisodeSummary(user, id)).resolves.toEqual(paid);
     store.markers.get(ids.reports[0]!)![0]!.value += 1;
     const { body } = await call("GET", `/episodes/${id}`, undefined, user);
     expect(body.summary[0]).toBe("This episode has 5 reports over 42 days.");
     expect(store.create).toHaveBeenCalledTimes(1);
-    expect(store.jobs).toHaveLength(1);
+    expect(await store.listJobsThisMonth()).toMatchObject([
+      { userId: user, outputTokens: 90, draft: true },
+    ]);
+    await expect(userCostCentsLastDay(user)).resolves.toBeGreaterThan(0);
+    await expect(userCostCentsLastDay("bob")).resolves.toBe(0);
   });
 
   test("two rejected summaries log both problems in order and return the engine summary", async ({
     onTestFinished,
   }) => {
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const lines: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((...args) => {
+      lines.push(format(...args));
+    });
     onTestFinished(() => {
       warn.mockRestore();
     });
@@ -414,12 +529,8 @@ describe("episode page", () => {
       "1 marker has more than one value.",
       "1 of them is improving.",
     ]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith("Episode summary rejected twice", [
-      "test_advice",
-      "semicolon",
-    ]);
-    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/tsh|ldl_cholesterol/i);
+    expect(lines).toEqual(["Episode summary rejected twice [ 'test_advice', 'semicolon' ]"]);
+    expect(lines.join("\n")).not.toMatch(/tsh|ldl_cholesterol|LDL cholesterol/i);
   });
 
   test("the page shows the timeline, the repeated markers with a direction, and the summary", async () => {
@@ -539,7 +650,11 @@ describe("episode page", () => {
   test("an episode deleted during the wait returns 404", async () => {
     const id = await createWorkup();
     const { release, page } = await queueBehindIntro(id);
-    await call("DELETE", `/episodes/${id}`);
+    expect((await call("DELETE", `/episodes/${id}`)).status).toBe(204);
+    expect(await call("GET", `/profiles/${ids.profile}/episodes`)).toMatchObject({
+      status: 200,
+      body: { episodes: [] },
+    });
     release();
     expect((await page).status).toBe(404);
     expect(store.create).toHaveBeenCalledTimes(1);
@@ -600,6 +715,7 @@ describe("episode page", () => {
     onTestFinished,
   }) => {
     const id = await createWorkup();
+    store.drafts.push(...Array<string>(19).fill("alice"));
     const save = vi
       .spyOn(store.repo, "saveSummary")
       .mockRejectedValueOnce(new Error("Save failed"));
@@ -611,15 +727,46 @@ describe("episode page", () => {
     expect(first.status).toBe(200);
     const sentences = goodSummary.map(({ text }) => text);
     expect(first.body.summary).toEqual(sentences);
-    expect(store.episodes[0]!.summary).toBeNull();
+    expect((await store.repo.findOwnedEpisode("alice", id))?.summary).toBeNull();
+    await expect(currentEpisodeSummary("alice", id)).resolves.toBeNull();
     expect(store.create).toHaveBeenCalledTimes(1);
 
     const retry = await call("GET", `/episodes/${id}`);
 
     expect(store.create).toHaveBeenCalledTimes(1);
     expect(retry).toMatchObject({ status: 200, body: { summary: sentences } });
-    expect(store.episodes[0]!.summary?.sentences).toEqual(sentences);
-    expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);
+    await expect(currentEpisodeSummary("alice", id)).resolves.toEqual(sentences);
+    expect(await store.listJobsThisMonth()).toMatchObject([{ userId: "alice", outputTokens: 90 }]);
+    await expect(userCostCentsLastDay("alice")).resolves.toBeGreaterThan(0);
+    await expect(userCostCentsLastDay("bob")).resolves.toBe(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(ids.reports)("deleting visit %s discards the unsaved summary", async (reportId) => {
+    const id = await createWorkup();
+    const user = `summary-${reportId}`;
+    store.owners[ids.profile] = user;
+    store.failedSaves = 1;
+    const open = () => call("GET", `/episodes/${id}`, undefined, user);
+    expect(await open()).toMatchObject({
+      status: 200,
+      body: { summary: goodSummary.map(({ text }) => text) },
+    });
+    await expect(currentEpisodeSummary(user, id)).resolves.toBeNull();
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const visit = store.reports.find((row) => row.id === reportId)!;
+    const remove = () => call("DELETE", `/reports/${reportId}`, undefined, user);
+    expect((await remove()).status).toBe(204);
+    expect((await remove()).status).toBe(404);
+
+    store.reports.push(visit);
+    const fresh = [goodSummary[1]!];
+    store.create.mockResolvedValueOnce(summary(fresh));
+    const sentences = fresh.map(({ text }) => text);
+    expect(await open()).toMatchObject({ status: 200, body: { summary: sentences } });
+    await expect(currentEpisodeSummary(user, id)).resolves.toEqual(sentences);
+    expect(store.create).toHaveBeenCalledTimes(2);
   });
 
   test("deleting an episode discards its unsaved summary", async () => {
@@ -664,10 +811,23 @@ describe("changes", () => {
   test("an episode ends, opens again, and rejects an end date before its start", async () => {
     const id = await createWorkup();
     expect((await call("PATCH", `/episodes/${id}`, { endedOn: "2025-03-17" })).status).toBe(200);
-    expect(store.episodes[0]?.endedOn).toBe("2025-03-17");
+    const list = () => call("GET", `/profiles/${ids.profile}/episodes`);
+    const ended = { status: 200, body: { episodes: [{ id, endedOn: "2025-03-17" }] } };
+    expect(await list()).toMatchObject(ended);
     expect((await call("PATCH", `/episodes/${id}`, { endedOn: "2025-01-01" })).status).toBe(422);
-    await call("PATCH", `/episodes/${id}`, { endedOn: null });
-    expect(store.episodes[0]?.endedOn).toBeNull();
+    expect(await list()).toMatchObject(ended);
+    expect(await call("PATCH", `/episodes/${id}`, { endedOn: null })).toMatchObject({
+      status: 200,
+      body: { id },
+    });
+    expect(await list()).toMatchObject({
+      status: 200,
+      body: { episodes: [{ id, endedOn: null }] },
+    });
+    expect(await call("GET", `/episodes/${id}`)).toMatchObject({
+      status: 200,
+      body: { id, endedOn: null },
+    });
   });
 
   test("a note over 200 characters is rejected", async () => {

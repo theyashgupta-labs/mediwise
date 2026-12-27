@@ -36,6 +36,7 @@
         "$TURBO_ROOT$/scripts/eval-history.mjs",
         "$TURBO_ROOT$/scripts/eval-static.mjs",
         "$TURBO_ROOT$/scripts/eval-static-paths.mjs",
+        "$TURBO_ROOT$/scripts/smoke.sh",
         "$TURBO_ROOT$/.github/workflows/eval-static.yml",
         "$TURBO_ROOT$/packages/engine/fixtures/repeat-study-split.json"
       ]

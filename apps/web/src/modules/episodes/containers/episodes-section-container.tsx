@@ -2,6 +2,7 @@ import { Section } from "@/common/components/section";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { EpisodeList } from "../components/episode-list";
 import { useEpisodes } from "../hooks/use-episodes";
 import { EpisodeProposalContainer } from "./episode-proposal-container";
@@ -15,7 +16,7 @@ export function EpisodesSectionContainer({
   profileId,
   profileName,
 }: EpisodesSectionContainerProps) {
-  const t = useT().episodes;
+  const t = episodesMessages(useT());
   const episodes = useEpisodes(profileId);
   const data = episodes.data;
   return (

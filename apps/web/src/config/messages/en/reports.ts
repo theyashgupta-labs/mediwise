@@ -46,13 +46,14 @@ export const reports = {
     photo: {
       small: "This photo is small. Take it again closer to the page.",
       dark: "This photo is dark. Take it again in good light.",
-      blurred: "This photo is blurred. Hold the phone still and take it again.",
+      blurred: "This photo is blurred. Hold the phone still. Take it again.",
     },
     errors: {
       tooMany: (max: number) => `Upload up to ${max} files`,
       tooLarge: (name: string, max: number) => `${name} is larger than ${max} MB`,
       tooLargeTogether: (max: number) => `These files are larger than ${max} MB together`,
       wrongType: "Upload a PDF or photos in JPEG, PNG or WebP",
+      unreadable: "MediWise could not read some files. Select those files again.",
       longName: "Rename the file to 255 characters or fewer",
       failed: "The upload failed. Try again.",
       notUploaded: (name: string) => `${name} did not upload`,
@@ -67,7 +68,7 @@ export const reports = {
     linkLabel: "Link to this report",
     copy: "Copy",
     copied: "Copied",
-    copyError: "We could not copy the link. Select the link and copy it.",
+    copyError: "We could not copy the link. Select the link. Then copy it.",
     endsOn: (date: string) => `This link ends on ${date}.`,
     end: "End link",
     ending: "Ending the link",
@@ -81,8 +82,9 @@ export const reports = {
     notOpened: "Not opened yet.",
     opened: (count: number, date: string) =>
       `Opened ${plural("en", count, { one: `${formatCount("en", count)} time`, other: `${formatCount("en", count)} times` })}. Last opened on ${date}.`,
+    offline: "Connect to the internet to see this shared report.",
     endedTitle: "This link has ended",
-    endedBody: "Ask the person who sent you this link for a new link.",
+    endedBody: "Request a new link from the person who sent you this one.",
   },
   export: {
     title: "Report summary",
