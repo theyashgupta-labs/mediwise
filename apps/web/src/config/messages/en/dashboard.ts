@@ -66,6 +66,7 @@ export const dashboard = {
   attention: {
     title: "Needs attention",
     none: "All scored markers are in their optimal range.",
+    unchecked: "We could not check every page of your newest report.",
     filter: "Filter the list",
     filters: { all: "All", worsening: "Worsening", risk: "Risk", watch: "Watch" },
     noneInFilter: "No item in this group.",

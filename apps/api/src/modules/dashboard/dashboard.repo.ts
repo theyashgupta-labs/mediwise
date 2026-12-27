@@ -48,6 +48,7 @@ export async function listLatestDoneReports(ownerUserId: string, profileId: stri
       score: reports.score,
       tier: reports.tier,
       coverage: reports.coverage,
+      verdict: reports.verdict,
       mappedCount,
     })
     .from(reports)

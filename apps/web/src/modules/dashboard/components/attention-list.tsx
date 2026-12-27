@@ -16,6 +16,7 @@ import { TrendsLink } from "./trends-link";
 
 type AttentionListProps = {
   items: AttentionItem[];
+  latestUnchecked?: boolean;
   first: number;
 };
 
@@ -66,7 +67,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   );
 }
 
-export function AttentionList({ items, first }: AttentionListProps) {
+export function AttentionList({ items, first, latestUnchecked = false }: AttentionListProps) {
   const t = dashboardMessages(useT());
   const text = t.attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
@@ -77,7 +78,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
     <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
       {items.length === 0 ? (
         <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
-          {text.none}
+          {latestUnchecked ? text.unchecked : text.none}
         </p>
       ) : (
         <div className="space-y-3">
