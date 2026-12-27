@@ -45,7 +45,7 @@ export const trends = {
     clearFilters: "Clear filters",
   },
   watch: {
-    title: "Keep an eye on",
+    title: "Needs attention",
     description: "Markers at risk or watch on the latest value, or worse than the value before.",
     none: "No marker is at risk, at watch or worse than before.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
@@ -83,7 +83,7 @@ export const trends = {
     sinceBefore: "since the report before",
     band: "Optimal range for your profile",
     labNote: (n: number) =>
-      `This chart has results from ${formatCount("en", n)} labs. Ranges can differ by lab.`,
+      `This chart shows values from ${formatCount("en", n)} labs. Ranges can differ by lab.`,
   },
   compare: {
     title: "Compare reports",

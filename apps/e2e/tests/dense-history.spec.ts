@@ -275,7 +275,7 @@ test("Trends keeps an eye on B12, filters by direction and status through the UR
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/trends");
-  await showAll(page, "Keep an eye on");
+  await showAll(page, "Needs attention");
   const b12 = page.getByTestId("watch-row").filter({ hasText: "Vitamin B12" });
   await expect(b12).toHaveCount(1);
   await expect(page.getByTestId("trend-suggestion")).toHaveCount(0);

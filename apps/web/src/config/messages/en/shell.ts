@@ -40,7 +40,7 @@ export const shell = {
   moreActions: "More actions",
   shortcuts: {
     title: "Keyboard shortcuts",
-    description: "Press G, then a letter, to go to a page.",
+    description: "Press G. Then press a letter to go to a page.",
     goTo: (page: string) => `Go to ${page}`,
     show: "Show the keyboard shortcuts",
     then: "then",

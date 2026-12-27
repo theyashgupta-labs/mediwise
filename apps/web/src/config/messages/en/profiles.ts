@@ -101,7 +101,7 @@ export const profiles = {
   },
   remove: {
     title: (name: string) => `Remove ${name}?`,
-    description: "This deletes the profile and every report uploaded for it. You cannot undo this.",
+    description: "This deletes the profile and all its reports. You cannot undo this.",
     cancel: "Cancel",
     removing: "Removing",
     confirm: "Remove",
