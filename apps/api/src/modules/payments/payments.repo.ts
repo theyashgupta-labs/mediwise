@@ -213,6 +213,7 @@ export async function recordPurchase(
         and(
           eq(paymentOrders.providerPaymentId, providerPaymentId),
           ne(paymentOrders.id, order.id),
+          eq(paymentOrders.status, "refunded"),
           isNull(paymentOrders.paidAt),
         ),
       );
