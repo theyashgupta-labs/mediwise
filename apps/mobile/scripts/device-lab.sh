@@ -152,7 +152,7 @@ for name in sys.stdin.buffer.read().split(b"\0"):
   api_pid=$!
   for ((i=0;i<120;i++)); do
     kill -0 "$api_pid" || fail "API exited."
-    if [[ -f $private/ready ]] && curl -fsS http://127.0.0.1:3101/health >/dev/null 2>&1; then return; fi
+    if [[ -f $private/ready ]] && curl -fsS --max-time 3 http://127.0.0.1:3101/health >/dev/null 2>&1; then return; fi
     sleep 1
   done
   fail "API did not become ready."
