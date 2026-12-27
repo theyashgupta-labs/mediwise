@@ -3,6 +3,7 @@ import type { AuthError } from "@supabase/auth-js";
 import { useMutation } from "@tanstack/react-query";
 import { type MouseEventHandler, useEffect } from "react";
 import { toast } from "sonner";
+import { getT } from "@/common/hooks/use-locale";
 import { getNativeBridge } from "@/common/platform/native";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
@@ -168,5 +169,6 @@ export function useSignOut() {
     networkMode: "always",
     meta: { skipDashboardRefetch: true },
     mutationFn: () => supabase.auth.signOutThisDevice(),
+    onError: () => toast.error(getT().common.requestFailed),
   });
 }

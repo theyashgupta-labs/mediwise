@@ -15,7 +15,7 @@ export function ReportEpisodeContainer({ reportId, profileId, bare }: ReportEpis
   const episodes = useEpisodes(profileId);
   const { create, setReport } = useEpisodeMutations();
   if (episodes.isPending) return <LoadingState variant="card" />;
-  if (episodes.isError) {
+  if (episodes.isError && episodes.data === undefined) {
     return <ErrorState message={t.episodes.loadError} onRetry={() => episodes.refetch()} />;
   }
   const current = episodes.data.episodes.find((episode) => episode.reportIds.includes(reportId));

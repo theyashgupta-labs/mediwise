@@ -24,7 +24,6 @@ export function YearReviewContainer() {
   const writeIntro = useWriteYearReviewIntro();
   const write = useInFlight(() => writeIntro.mutateAsync(profile?.id ?? ""));
 
-  if (!profile && profileError) return <ErrorState {...profileError} />;
   return (
     <>
       <PageHeader
@@ -43,7 +42,11 @@ export function YearReviewContainer() {
           )
         }
       />
-      {(!profile || review.isPending) && <LoadingState variant="list" />}
+      {!profile && profileError ? (
+        <ErrorState {...profileError} />
+      ) : (
+        review.isPending && <LoadingState variant="list" />
+      )}
       {review.isError && (
         <ErrorState message={t.yearReview.page.loadError} onRetry={() => review.refetch()} />
       )}

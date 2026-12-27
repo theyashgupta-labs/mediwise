@@ -125,5 +125,7 @@ test("a failed profile request offers a retry on /trends", async () => {
   familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
   await renderApp("/trends");
   expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.trends.list.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

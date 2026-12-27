@@ -50,10 +50,20 @@ export function UploadReportContainer() {
     );
   }
 
-  if (profileError) return <ErrorState {...profileError} />;
+  const header = (
+    <PageHeader title={t.reports.upload.title} description={t.reports.upload.description} />
+  );
+  if (profileError) {
+    return (
+      <>
+        {header}
+        <ErrorState {...profileError} />
+      </>
+    );
+  }
   return (
     <>
-      <PageHeader title={t.reports.upload.title} description={t.reports.upload.description} />
+      {header}
       <div className="[&>[data-testid=consent-gate]]:max-w-2xl">
         <ConsentGateContainer
           signUpConsentVersion={

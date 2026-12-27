@@ -230,5 +230,7 @@ test("a failed profile request offers a retry on /year-review", async () => {
   fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
   await renderApp("/year-review");
   expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.yearReview.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

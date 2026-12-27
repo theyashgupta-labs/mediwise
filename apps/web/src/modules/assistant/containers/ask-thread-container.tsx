@@ -33,12 +33,8 @@ type AskThreadContainerProps = {
   onProfileSwitch: () => void;
 };
 
-export function AskThreadContainer({
-  variant,
-  reportId,
-  prefill,
-  onProfileSwitch,
-}: AskThreadContainerProps) {
+export function AskThreadContainer(props: AskThreadContainerProps) {
+  const { variant, reportId, prefill, onProfileSwitch } = props;
   const t = useT().assistant;
   const me = useMe();
   const enabled = me.data?.assistant.enabled ?? false;
@@ -140,6 +136,7 @@ export function AskThreadContainer({
       <div ref={end} className={variant === "page" ? "scroll-mb-44 md:scroll-mb-36" : undefined} />
     </>
   );
+
   const composer = (
     <>
       {needsConsent && (

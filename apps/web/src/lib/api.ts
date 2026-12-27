@@ -1,7 +1,7 @@
 import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
-import { getLocale, getT } from "@/common/hooks/use-locale";
-import { problemError } from "@/common/utils/problem-error";
+import { getLocale } from "@/common/hooks/use-locale";
+import { problemError, requestFailed } from "@/common/utils/problem-error";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
@@ -19,10 +19,6 @@ async function authHeaders(): Promise<Record<string, string>> {
   return data.session
     ? { ...language, Authorization: `Bearer ${data.session.access_token}` }
     : language;
-}
-
-function requestFailed(): never {
-  throw new Error(getT().common.requestFailed);
 }
 
 /**

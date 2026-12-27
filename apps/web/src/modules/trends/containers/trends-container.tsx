@@ -125,7 +125,6 @@ export function TrendsContainer() {
   const t = useT();
   const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
-  if (profileError) return <ErrorState {...profileError} />;
   const data = trends.data;
   return (
     <>
@@ -145,7 +144,11 @@ export function TrendsContainer() {
           </Button>
         }
       />
-      <Content ready={!!profile} trends={trends} />
+      {profileError ? (
+        <ErrorState {...profileError} />
+      ) : (
+        <Content ready={!!profile} trends={trends} />
+      )}
     </>
   );
 }

@@ -70,7 +70,6 @@ export function DashboardContainer() {
   };
   const recent = data?.recent.filter(({ id }) => id !== latest?.id) ?? [];
 
-  if (profileError) return <ErrorState {...profileError} />;
   return (
     <>
       <DashboardHeader name={profile?.name} latestDate={latest?.date} />
@@ -97,7 +96,8 @@ export function DashboardContainer() {
             onAction={dismissBirthPrompt}
           />
         )}
-        {(!profile || dashboard.isPending) && <LoadingState variant="page" />}
+        {profileError && <ErrorState {...profileError} />}
+        {!profileError && dashboard.isPending && <LoadingState variant="page" />}
         {dashboard.isError && (
           <ErrorState message={text.loadError} onRetry={() => dashboard.refetch()} />
         )}

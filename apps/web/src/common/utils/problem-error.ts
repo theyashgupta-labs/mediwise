@@ -37,3 +37,7 @@ export async function problemError(res: { status: number; json(): Promise<unknow
   const separator = title.endsWith("।") ? " " : ". ";
   return new ProblemError([title, detail].filter(Boolean).join(separator), res.status);
 }
+
+export function requestFailed(): never {
+  throw new Error(getT().common.requestFailed);
+}

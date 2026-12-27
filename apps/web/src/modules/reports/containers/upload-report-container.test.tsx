@@ -39,5 +39,7 @@ test("a failed profile request offers a retry on /reports/upload", async () => {
   familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
   await renderApp("/reports/upload");
   expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.reports.upload.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

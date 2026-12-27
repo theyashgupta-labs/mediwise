@@ -10,7 +10,7 @@ export function SharedLinksContainer({ reportId }: { reportId: string }) {
   const shares = useShares(reportId);
   const end = useEndShare();
   if (shares.isPending) return null;
-  if (shares.isError) {
+  if (shares.isError && shares.data === undefined) {
     return (
       <Section id="shared-links" title={t.reports.share.listTitle}>
         <ErrorState message={t.common.requestFailed} onRetry={() => shares.refetch()} />
