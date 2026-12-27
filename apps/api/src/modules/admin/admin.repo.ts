@@ -1,4 +1,4 @@
-import { type Column, type SQL, and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { type Column, type SQL, and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
@@ -74,6 +74,18 @@ export async function listAbandonedReportIds(
 
 /** Omit titles, labs and profile names to keep patient identities off the admin page. */
 export async function listFailedReports(limit: number) {
+  const reportId = sql<string>`${jobs.payload}->>'reportId'`;
+  const latest = db
+    .selectDistinctOn([reportId], {
+      reportId: reportId.as("report_id"),
+      findingsFailed: sql<boolean>`${jobs.usage}->'findings'->'failed' = '1'::jsonb`.as(
+        "findings_failed",
+      ),
+    })
+    .from(jobs)
+    .where(eq(jobs.kind, "process_report"))
+    .orderBy(reportId, desc(jobs.createdAt), desc(jobs.id))
+    .as("latest");
   const lastJobError = db
     .select({ error: jobs.error })
     .from(jobs)
@@ -84,6 +96,9 @@ export async function listFailedReports(limit: number) {
     .select({
       id: reports.id,
       createdAt: reports.createdAt,
+      status: reports.status,
+      narrativeStatus: reports.narrativeStatus,
+      findingsFailed: latest.findingsFailed,
       canRetry: canRetryReport(db),
       reportError: reports.error,
       jobError: sql<string | null>`(${lastJobError})`,
@@ -91,8 +106,17 @@ export async function listFailedReports(limit: number) {
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(eq(reports.status, "failed"))
-    .orderBy(desc(reports.createdAt))
+    .leftJoin(latest, eq(latest.reportId, sql`${reports.id}::text`))
+    .where(
+      or(
+        eq(reports.status, "failed"),
+        and(
+          eq(reports.status, "done"),
+          or(eq(reports.narrativeStatus, "failed"), eq(latest.findingsFailed, true)),
+        ),
+      ),
+    )
+    .orderBy(desc(reports.createdAt), desc(reports.id))
     .limit(limit);
   return Promise.all(
     rows.map(async ({ ownerUserId, ...row }) => ({

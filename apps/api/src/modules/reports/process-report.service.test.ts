@@ -2528,6 +2528,53 @@ test.each([
   ]);
 });
 
+test("the daily limit marks the narrative failed before the SDK request", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
+  edge.create.mockImplementationOnce(async () => {
+    files.spentCents = 200;
+    const input = { panels: [{ name: null, rows: [["ESR", 18, "mm/hr", null, 1]] }] };
+    return {
+      content: [{ type: "tool_use", name: "record_extraction", input }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+
+  await expect(studyJob("narrative-limit")).resolves.toBe(true);
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    narrative: null,
+    narrativeStatus: "failed",
+  });
+});
+
+test("a lab with no keys to cite skips the narrative without a failure", async () => {
+  await photos([1]);
+  files.rows[0]!.pageClasses = ["lab_panel"];
+  files.person = { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" };
+  const calls: string[] = [];
+  edge.create.mockImplementation(async ({ tools }: ToolRequest) => {
+    const { name } = tools[0];
+    calls.push(name);
+    const input =
+      name === "record_extraction"
+        ? { panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }] }
+        : { mappings: [] };
+    return {
+      content: [{ type: "tool_use", name, input }],
+      usage: { input_tokens: 7, output_tokens: 5 },
+    };
+  });
+
+  await expect(studyJob("no-keys")).resolves.toBe(true);
+  expect(calls).not.toContain("write_narrative");
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    narrative: null,
+    narrativeStatus: null,
+  });
+});
+
 test("an undated report keeps the narrative and marker status across a birthday", async () => {
   await photos([1]);
   files.rows[0]!.pageClasses = ["lab_panel"];
@@ -2599,7 +2646,7 @@ test.each([
         await deleteReport("owner", "earlier");
       }
       if (!retry && scenario === name) {
-        throw new Error("Provider unavailable");
+        throw new Anthropic.RateLimitError(429, {}, "Too many requests", new Headers());
       }
       const inputs: Record<string, object> = {
         classify_pages: { pages: ["lab_panel"] },
@@ -2632,6 +2679,10 @@ test.each([
     }
     const usage = reportUsage();
     await expectFailedSave(() => studyJob(scenario, usage));
+    if (scenario === "write_findings") expect(usage.findings).toMatchObject({ failed: 1 });
+    if (scenario === "write_narrative") {
+      expect(files.saveResult.mock.calls[0]![1]).toMatchObject({ narrativeStatus: "failed" });
+    }
     if (deleted) {
       expect(files.saveResult.mock.calls[0]![6][1]).toMatchObject({
         kind: "change",
@@ -2664,6 +2715,7 @@ test.each([
     calls.length = 0;
     retry = true;
     await expect(studyJob(scenario, usage, 2)).resolves.toBe(true);
+    expect(usage.findings).not.toHaveProperty("failed");
     expect(calls.filter((name) => paid.includes(name))).toEqual(expected);
     const [, report, markers, , , studies, findings] = files.saveResult.mock.calls[2]!;
     expect(markers[0].markerKey).toBe("hba1c");

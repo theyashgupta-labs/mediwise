@@ -53,6 +53,7 @@ vi.mock("./admin.repo.js", () => ({
   listFailedReports: async () => [
     {
       id: "r1",
+      status: "failed",
       createdAt: new Date("2026-10-13T00:00:00Z"),
       reportError: "This file is already in your reports.",
       jobError: claudeError(402, "billing_error", "Billing failed"),
@@ -60,6 +61,7 @@ vi.mock("./admin.repo.js", () => ({
     },
     {
       id: "r2",
+      status: "failed",
       createdAt: new Date("2026-10-12T00:00:00Z"),
       reportError: null,
       jobError: null,
@@ -67,9 +69,20 @@ vi.mock("./admin.repo.js", () => ({
     },
     {
       id: "r3",
+      status: "failed",
       createdAt: new Date("2026-10-11T00:00:00Z"),
       reportError: null,
       jobError: claudeError(401, "authentication_error", "invalid x-api-key: sk-ant-test-only"),
+      canRetry: true,
+    },
+    {
+      id: "r4",
+      createdAt: new Date("2026-10-10T00:00:00Z"),
+      status: "done",
+      narrativeStatus: "failed",
+      findingsFailed: true,
+      reportError: null,
+      jobError: null,
       canRetry: true,
     },
   ],
@@ -208,6 +221,13 @@ test.each([
   [claudeError(429, "rate_limit_error", "Too many requests"), "upstream"],
   [claudeError(529, "overloaded_error", "Overloaded"), "upstream"],
   [claudeError(400, "invalid_request_error", "Missing messages"), "unexpected"],
+  [claudeError(400, "invalid_request_error", "Organization on hold"), "unexpected"],
+  [
+    claudeError(400, "invalid_request_error", "Your credit balance is too low.", {
+      error_code: "organization_on_hold",
+    }),
+    "claude_on_hold",
+  ],
   ["401 Unauthorized", "unexpected"],
   ["Invalid API key", "unexpected"],
   ["402 Payment Required", "unexpected"],
@@ -216,6 +236,18 @@ test.each([
   const reportError = "We could not read this report. Try again in a few minutes.";
   expect(errorClass(reportError, jobError)).toBe(expected);
 });
+
+test.each([undefined, "https://example.com/appeal"])(
+  "only a job error identifies an organization hold with appeal URL %s",
+  (appealUrl) => {
+    const message = claudeError(400, "invalid_request_error", "Organization on hold", {
+      error_code: "organization_on_hold",
+      ...(appealUrl ? { appeal_url: appealUrl } : {}),
+    });
+    expect(errorClass(null, message)).toBe("claude_on_hold");
+    expect(errorClass(message, null)).toBe("unexpected");
+  },
+);
 
 test("only job errors can identify a Claude key or billing problem", () => {
   expect(errorClass(claudeError(401, "authentication_error", "invalid x-api-key"), null)).toBe(
@@ -265,9 +297,34 @@ test("the credit history totals each kind and keeps report credits apart from qu
 
 test("the failed reads carry an error class, never the raw error text", async () => {
   expect(await listFailedReads()).toEqual([
-    { id: "r1", createdAt: "2026-10-13T00:00:00.000Z", errorClass: "duplicate", canRetry: true },
-    { id: "r2", createdAt: "2026-10-12T00:00:00.000Z", errorClass: "unexpected", canRetry: false },
-    { id: "r3", createdAt: "2026-10-11T00:00:00.000Z", errorClass: "claude_key", canRetry: true },
+    {
+      id: "r1",
+      createdAt: "2026-10-13T00:00:00.000Z",
+      errorClass: "duplicate",
+      canRetry: true,
+      failedSteps: [],
+    },
+    {
+      id: "r2",
+      createdAt: "2026-10-12T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: [],
+    },
+    {
+      id: "r3",
+      createdAt: "2026-10-11T00:00:00.000Z",
+      errorClass: "claude_key",
+      canRetry: true,
+      failedSteps: [],
+    },
+    {
+      id: "r4",
+      createdAt: "2026-10-10T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: ["narrative", "findings"],
+    },
   ]);
 });
 

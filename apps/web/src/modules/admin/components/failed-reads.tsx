@@ -11,15 +11,20 @@ type FailedReadsProps = {
   onRetry: (id: string) => void;
 };
 
+const stepLabels = {
+  narrative: "Narrative step failed",
+  findings: "Findings step failed",
+};
+
 export function FailedReads({ failed, retryingId, onRetry }: FailedReadsProps) {
   return (
     <Section
       id="admin-failed"
       title="Failed reads"
-      description="The 50 newest. Re-read uses the credit of the owner."
+      description="The 50 newest reports with a failed read or step. Re-read uses the credit of the owner."
     >
       {failed.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No read failed.</p>
+        <p className="text-sm text-muted-foreground">No reads or steps failed.</p>
       ) : (
         <ul className="divide-y rounded-xl border" data-testid="admin-failed">
           {failed.map((report) => (
@@ -29,30 +34,39 @@ export function FailedReads({ failed, retryingId, onRetry }: FailedReadsProps) {
               data-testid={`admin-failed-${report.id}`}
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="font-medium">
-                  {errorClassLabels[report.errorClass] ?? report.errorClass}
-                </p>
+                {report.failedSteps.length > 0 ? (
+                  report.failedSteps.map((step) => (
+                    <p key={step} className="font-medium">
+                      {stepLabels[step]}
+                    </p>
+                  ))
+                ) : (
+                  <p className="font-medium">
+                    {errorClassLabels[report.errorClass] ?? report.errorClass}
+                  </p>
+                )}
                 <p className="text-sm text-muted-foreground">
                   {formatShortPlainDate(report.createdAt)} ·{" "}
                   <span className="font-mono">{report.id.slice(0, 8)}</span>
                 </p>
               </div>
-              {report.canRetry ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={retryingId === report.id}
-                  onClick={() => onRetry(report.id)}
-                  data-testid={`admin-retry-${report.id}`}
-                >
-                  <RotateCcw aria-hidden />
-                  Re-read
-                </Button>
-              ) : (
-                <p className="min-w-0 text-sm text-muted-foreground">
-                  Files deleted. The owner must upload the report again.
-                </p>
-              )}
+              {report.failedSteps.length === 0 &&
+                (report.canRetry ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={retryingId === report.id}
+                    onClick={() => onRetry(report.id)}
+                    data-testid={`admin-retry-${report.id}`}
+                  >
+                    <RotateCcw aria-hidden />
+                    Re-read
+                  </Button>
+                ) : (
+                  <p className="min-w-0 text-sm text-muted-foreground">
+                    Files deleted. The owner must upload the report again.
+                  </p>
+                ))}
             </li>
           ))}
         </ul>
