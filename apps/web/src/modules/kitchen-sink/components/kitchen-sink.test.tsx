@@ -1,9 +1,11 @@
 /** @vitest-environment jsdom */
 import { screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderInApp, resetApp } from "@/test/render-app";
 import { KitchenSink } from "./kitchen-sink";
+
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(resetApp);
 

@@ -2,12 +2,12 @@ import { CircleAlert } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
 import { EmptyState } from "./empty-state";
 
-export function OfflineState({ heading }: { heading?: "h1" | "h2" }) {
+export function OfflineState({ level }: { level?: 1 | 2 | 4 }) {
   const t = useT();
   return (
     <div data-testid="shell-offline" className="mb-6">
       <EmptyState
-        heading={heading}
+        level={level}
         icon={CircleAlert}
         title={t.shell.offline.title}
         body={t.shell.offline.body}

@@ -23,6 +23,7 @@ import {
   timeDomain,
 } from "../utils/chart-window";
 import { formatPlainDate } from "../utils/date";
+import { formatBounds } from "../utils/range-scale";
 import { type Status, statusStyles } from "../utils/status";
 import { type LabInfo, ValueTooltip } from "./value-tooltip";
 
@@ -142,6 +143,8 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
     )
     .join(", ");
   const hasBand = band && (band.low !== null || band.high !== null);
+  const bounds = formatBounds(band, unit, "");
+  const bandName = bandLabel.includes(bounds) ? bandLabel : `${bandLabel} ${bounds}`;
   const labChanges = data.filter((point) => point.lab?.change);
   const hasLinked = shown.some((point) => point.linked);
 
@@ -165,7 +168,7 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
       )}
       <div
         role="img"
-        aria-label={hasBand ? `${label}, ${bandLabel}` : label}
+        aria-label={hasBand ? `${label}, ${bandName}` : label}
         data-testid="value-chart"
       >
         <ChartContainer

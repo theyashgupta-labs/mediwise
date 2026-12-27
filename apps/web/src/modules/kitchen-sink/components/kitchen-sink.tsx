@@ -555,7 +555,7 @@ function Specimens() {
 
       <Specimen title="EmptyState">
         <EmptyState
-          heading="h4"
+          level={4}
           icon={Inbox}
           title="No reports yet"
           body="Upload a PDF or photos of a report. We explain and score every marker."

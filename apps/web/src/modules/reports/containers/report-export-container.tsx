@@ -60,7 +60,7 @@ function Content() {
   if (report.data.status !== "done") {
     return (
       <EmptyState
-        heading="h1"
+        level={1}
         icon={FileClock}
         title={t.reports.export.notReadyTitle}
         body={t.reports.export.notReadyBody}

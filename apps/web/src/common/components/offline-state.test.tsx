@@ -8,7 +8,7 @@ test("the offline heading changes level when it replaces the page", () => {
   try {
     const name = "You are offline";
     expect(screen.getByRole("heading", { name, level: 2 })).toBeTruthy();
-    view.rerender(<OfflineState heading="h1" />);
+    view.rerender(<OfflineState level={1} />);
     expect(screen.getByRole("heading", { name, level: 1 })).toBeTruthy();
   } finally {
     view.unmount();

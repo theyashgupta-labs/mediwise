@@ -40,7 +40,7 @@ export function MarkerContainer() {
   if (!query.data) {
     return (
       <EmptyState
-        heading="h1"
+        level={1}
         icon={FlaskConical}
         title={t.markers.page.missingTitle}
         body={t.markers.page.missingBody}

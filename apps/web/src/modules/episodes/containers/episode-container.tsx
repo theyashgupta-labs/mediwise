@@ -46,7 +46,7 @@ export function EpisodeContainer() {
   if (!data) {
     return (
       <EmptyState
-        heading="h1"
+        level={1}
         icon={Layers}
         title={text.page.notFoundTitle}
         body={text.page.notFoundBody}

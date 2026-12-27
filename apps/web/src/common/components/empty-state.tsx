@@ -2,20 +2,15 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 type EmptyStateProps = {
-  heading?: "h1" | "h2" | "h4";
+  level?: 1 | 2 | 4;
   icon: LucideIcon;
   title: string;
   body: string;
   action?: ReactNode;
 };
 
-export function EmptyState({
-  heading: Heading = "h2",
-  icon: Icon,
-  title,
-  body,
-  action,
-}: EmptyStateProps) {
+export function EmptyState({ level = 2, icon: Icon, title, body, action }: EmptyStateProps) {
+  const Heading = `h${level}` as const;
   return (
     <section className="flex flex-col items-start gap-4 rounded-xl border border-dashed bg-card px-6 py-10 sm:px-10">
       <span className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">

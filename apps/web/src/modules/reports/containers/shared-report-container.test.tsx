@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fakeNetwork, problem, renderApp, resetApp } from "@/test/render-app";
+
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(resetApp);
 

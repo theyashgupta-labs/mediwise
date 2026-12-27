@@ -6,11 +6,13 @@ import { EmptyState } from "./empty-state";
 
 test("an empty state can title a page or a section", () => {
   const props = { icon: Inbox, title: "Empty inbox", body: "No items" };
-  const view = render(<EmptyState {...props} heading="h1" />);
+  const view = render(<EmptyState {...props} level={1} />);
   try {
     expect(screen.getByRole("heading", { level: 1, name: props.title })).toBeTruthy();
     view.rerender(<EmptyState {...props} />);
     expect(screen.getByRole("heading", { level: 2, name: props.title })).toBeTruthy();
+    view.rerender(<EmptyState {...props} level={4} />);
+    expect(screen.getByRole("heading", { level: 4, name: props.title })).toBeTruthy();
   } finally {
     view.unmount();
   }
