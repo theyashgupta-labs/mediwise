@@ -40,6 +40,7 @@ export function PagedExport({ children, footer, onPaged, onFailure }: PagedExpor
     <div data-paged aria-hidden className="text-[9pt] leading-snug">
       <div
         ref={source}
+        data-testid="export-source"
         inert
         className="pointer-events-none fixed top-0 -left-[10000px] w-[186mm] print:hidden"
       >

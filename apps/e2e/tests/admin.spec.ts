@@ -249,7 +249,9 @@ test("a click on a user id shows only that user's events", async () => {
     .getByRole("button", { name: /^Show all/ });
   if (history.reportCredits.events.length > 10) await more.click();
   const table = adminPage.getByTestId("admin-report-credits-events");
-  const rows = table.locator("tbody tr");
+  const rows = table
+    .getByRole("row", { includeHidden: true })
+    .filter({ hasNot: adminPage.getByRole("columnheader", { includeHidden: true }) });
   await expect(rows).toHaveCount(history.reportCredits.events.length);
   await expect(rows.filter({ has: adminPage.getByTitle(ownerId, { exact: true }) })).toHaveCount(
     history.reportCredits.events.length,

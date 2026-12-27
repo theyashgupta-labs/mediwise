@@ -365,7 +365,13 @@ async function slowestTabTap() {
   await expect(page.getByTestId("latest-report-link")).toBeVisible();
   const bar = page.getByTestId("mobile-tab-bar");
   for (const [tab, ready] of [
-    ["Reports", page.locator('main li a[href^="/reports/"]').first()],
+    [
+      "Reports",
+      page
+        .getByRole("region", { name: "Ready", exact: true })
+        .getByRole("link")
+        .and(page.locator(`[href="${reportPath}"]`)),
+    ],
     ["Trends", page.getByTestId("trend-filters").or(page.getByTestId("trend-row")).first()],
     ["Home", page.getByTestId("latest-report-link")],
   ] as const) {
