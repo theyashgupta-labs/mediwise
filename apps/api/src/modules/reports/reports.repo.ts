@@ -5,7 +5,6 @@ import {
   asc,
   desc,
   eq,
-  exists,
   gt,
   inArray,
   isNotNull,
@@ -17,7 +16,6 @@ import {
   notInArray,
   or,
   type SQL,
-  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -639,13 +637,8 @@ function uncoveredFiles(id: string, profileId: string, required?: SQL) {
     );
 }
 
-function paidReport(id: typeof reports.id, userId: string) {
-  return sql`(select ${balance} from ${creditsLedger}
-    where ${creditsLedger.userId} = ${userId} and ${creditsLedger.reportId} = ${id}) < 0`;
-}
-
-function coveredHash(payload: SQLWrapper = jobs.payload) {
-  const reportId = sql`(${payload}->>'reportId')`;
+function coveredHash() {
+  const reportId = sql`(${jobs.payload}->>'reportId')`;
   return sql`encode(sha256(convert_to(${reportId} || ${reportFiles.sha256}, 'UTF8')), 'hex')`;
 }
 
@@ -1029,18 +1022,6 @@ async function deleteOwnedReports(
       await tx.delete(findings).where(eq(findings.reportId, id));
       if (rows.length) await tx.insert(findings).values(rows);
     }
-    const source = alias(jobs, "source_job");
-    const inherited = tx
-      .select({ id: source.id })
-      .from(source)
-      .where(
-        and(
-          eq(source.userId, ownerUserId),
-          eq(source.kind, "process_report"),
-          sql`${source.payload}->>'reportId' = ${reports.id}::text`,
-          sql`(${source.payload}->'covered') ? ${coveredHash(source.payload)}`,
-        ),
-      );
     const pending = alias(reports, "pending");
     const file = alias(reportFiles, "pending_file");
     const coverage = tx
@@ -1057,7 +1038,6 @@ async function deleteOwnedReports(
         and(
           match,
           savedReport(reports),
-          or(paidReport(reports.id, ownerUserId), exists(inherited)),
           isNull(reportFiles.skipReason),
           isNotNull(reportFiles.sha256),
           isNull(file.skipReason),

@@ -2,7 +2,7 @@ import { openFindingFallback } from "@mediwise/engine";
 import { type PageClass, reportStatuses } from "@mediwise/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { db } from "../../db/client.js";
 import {
   creditsLedger,
@@ -17,9 +17,11 @@ import {
   storageDeletions,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
+import * as storage from "../../lib/storage.js";
 import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { removeDetectedLinks } from "../links/index.js";
+import { sweepIfDue } from "../retention/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import {
@@ -344,7 +346,8 @@ test.each([
   ["twin during re-read", ["a"], ["a"], -1],
   ["subset during re-read", ["a", "b"], ["a"], -1],
   ["free copy carries coverage", ["a"], ["a"], -1],
-  ["free copy without coverage", ["a"], ["a", "blank"], -2],
+  ["free copy carries coverage after job retention", ["a"], ["a"], -1],
+  ["free copy passes coverage without a job record of payment", ["a"], ["a", "blank"], -1],
   ["covered b and missing page for new c", ["b"], ["b", "c"], -1],
   ["junk file fails after twin saves", panel, twin, -1],
   ["interrupted pair", ["a", "b"], ["a", "blank1"], -2],
@@ -412,7 +415,12 @@ test.each([
         .where(eq(reports.id, x.id));
       break;
   }
-  const waiting = ["held twin", "delete while waiting", "free copy carries coverage"];
+  const waiting = [
+    "held twin",
+    "delete while waiting",
+    "free copy carries coverage",
+    "free copy carries coverage after job retention",
+  ];
   const y = await processingUpload(
     userId,
     profileId,
@@ -433,9 +441,10 @@ test.each([
       await y.fail();
       break;
     case "free copy carries coverage":
-    case "free copy without coverage": {
+    case "free copy carries coverage after job retention":
+    case "free copy passes coverage without a job record of payment": {
       await save(x);
-      if (scenario === "free copy carries coverage") {
+      if (waiting.includes(scenario)) {
         await x.remove();
         await y.start();
         await save(y);
@@ -444,15 +453,27 @@ test.each([
         await x.remove();
       }
       expect(await y.balance()).toBe(0);
+      const expire = scenario === "free copy carries coverage after job retention";
+      const savedJob = sql`${jobs.payload}->>'reportId' = ${y.id}`;
       await db
         .update(jobs)
-        .set({ status: "done" })
-        .where(sql`${jobs.payload}->>'reportId' = ${y.id}`);
+        .set({
+          status: "done",
+          ...(expire && { updatedAt: sql`now() - interval '45 days'` }),
+        })
+        .where(savedJob);
+      if (expire) {
+        const remove = vi.spyOn(storage, "remove").mockResolvedValue([]);
+        onTestFinished(() => remove.mockRestore());
+        expect(await db.$count(jobs, savedJob)).toBe(1);
+        await sweepIfDue();
+        expect(await db.$count(jobs, savedJob)).toBe(0);
+      }
       const z = await processingUpload(userId, profileId, ["a"], undefined, "queued");
       await y.remove();
       await z.start();
       await save(z);
-      expect(await z.balance()).toBe(scenario === "free copy carries coverage" ? 0 : -1);
+      expect(await z.balance()).toBe(0);
       break;
     }
     case "covered b and missing page for new c":
