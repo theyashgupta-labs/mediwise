@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
@@ -58,6 +58,41 @@ function fakeCashfree() {
 
 const sentences = (text: string) => text.split(/(?<=[.।?])\s+/).filter(Boolean);
 
+const checkOrder = `GET /payments/orders/${orderId}`;
+
+function createdOrderResponse(id = orderId, sessionId = "session_test_1") {
+  return Response.json({ id, sessionId, amount: 19950, currency: "INR" }, { status: 201 });
+}
+
+function pendingResponse() {
+  let finish: () => void = () => undefined;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  return { pending, finish };
+}
+
+function orderNetwork(check: (attempt: number) => object, balance = () => app.me.credits) {
+  let attempts = 0;
+  const requests = app.fakeNetwork({
+    "GET /me": () => ({ ...app.me, credits: balance() }),
+    "GET /profiles": () => [app.selfProfile],
+    "GET /payments/packs": () => packs,
+    "POST /payments/orders": () => createdOrderResponse(),
+    [checkOrder]: () => check(++attempts),
+  });
+  return () =>
+    requests
+      .filter(({ path }) => path.startsWith("/payments/orders"))
+      .map(({ method, path }) => `${method} ${path}`);
+}
+
+async function advancePoll() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(orderPollMs);
+  });
+}
+
 afterEach(() => {
   observer?.disconnect();
   app.resetApp();
@@ -70,6 +105,315 @@ afterAll(() => {
 
 describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
   const t = messages[locale];
+  const checkError =
+    locale === "en"
+      ? "We could not check your payment. Check the payment status again before you pay again."
+      : "हम आपके पेमेंट की जाँच नहीं कर सके। फिर से पेमेंट करने से पहले पेमेंट की स्थिति दोबारा जाँचें।";
+  const refunded =
+    locale === "en"
+      ? "The payment provider returned your money."
+      : "पेमेंट सेवा देने वाली कंपनी ने आपके पैसे लौटा दिए।";
+
+  async function retryButton() {
+    await screen.findByText(checkError);
+    const alert = within(screen.getByRole("alert"));
+    expect(alert.getByText(checkError)).toBeTruthy();
+    return alert.getByRole("button", { name: t.common.retry });
+  }
+
+  function retryFor(message: string) {
+    const alert = screen.getByText(message).closest<HTMLElement>('[role="alert"]');
+    if (!alert) throw new Error(`Missing alert for ${message}`);
+    return within(alert).getByRole("button", { name: t.common.retry });
+  }
+
+  describe.each(["loading", "failed"])("when the pack request is %s", (packState) => {
+    test.each(["failed", "paid", "refunded"])(
+      "the page still shows the %s order check result",
+      async (status) => {
+        let packAttempts = 0;
+        let checks = 0;
+        const requests = app.fakeNetwork({
+          "GET /me": () => app.me,
+          "GET /profiles": () => [app.selfProfile],
+          "GET /payments/packs": () => {
+            if (packState === "loading") return app.never();
+            return ++packAttempts === 1 ? app.problem(500) : packs;
+          },
+          [checkOrder]: () => {
+            checks++;
+            if (status === "failed" && checks === 1) return app.problem(500);
+            return { id: orderId, status: status === "failed" ? "paid" : status, credits: 5 };
+          },
+        });
+        await app.renderApp(`/credits?order=${orderId}`, { locale });
+        const main = within(screen.getByRole("main"));
+        const paid = t.payments.status.paid(5);
+        const message = status === "failed" ? checkError : status === "paid" ? paid : refunded;
+        await main.findByText(message);
+        expect(main.queryByRole("button", { name: /report credit/ })).toBeNull();
+        if (packState === "loading") {
+          expect(main.getByText(t.common.loading)).toBeTruthy();
+        } else {
+          await main.findByText(t.payments.buy.loadError);
+          expect(retryFor(t.payments.buy.loadError)).toBeTruthy();
+        }
+
+        if (status === "failed") {
+          await userEvent.click(retryFor(checkError));
+          expect(await main.findByText(paid)).toBeTruthy();
+          expect(main.queryByText(checkError)).toBeNull();
+          expect(main.queryByRole("button", { name: /report credit/ })).toBeNull();
+        }
+        if (packState === "failed") {
+          await userEvent.click(retryFor(t.payments.buy.loadError));
+          await main.findByRole("button", { name: t.payments.buy.buyPack("5 report credits") });
+          expect(main.getByText(status === "failed" ? paid : message)).toBeTruthy();
+        } else {
+          expect(main.getByText(t.common.loading)).toBeTruthy();
+        }
+        expect(checks).toBe(status === "failed" ? 2 : 1);
+        expect(requests.some(({ path }) => path === "/payments/orders")).toBe(false);
+      },
+    );
+  });
+
+  test.each([
+    { status: "failed", message: checkError },
+    { status: "created", message: t.payments.status.waiting },
+    { status: "loading", message: t.common.loading },
+  ])(
+    "closing a second checkout preserves the first order in the $status state",
+    async ({ status, message }) => {
+      const secondId = "00000000-0000-4000-8000-0000000000c4";
+      const sessions = fakeCashfree();
+      const firstCheck = pendingResponse();
+      let purchases = 0;
+      let checks = 0;
+      const requests = app.fakeNetwork({
+        "GET /me": () => app.me,
+        "GET /profiles": () => [app.selfProfile],
+        "GET /payments/packs": () => packs,
+        "POST /payments/orders": () =>
+          ++purchases === 1
+            ? createdOrderResponse()
+            : createdOrderResponse(secondId, "session_test_2"),
+        [checkOrder]: async () => {
+          if (++checks > 1) return { id: orderId, status: "paid", credits: 5 };
+          if (status === "loading") await firstCheck.pending;
+          return status === "created" ? { id: orderId, status, credits: 5 } : app.problem(500);
+        },
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await app.renderApp("/credits", { locale });
+      const buy = await screen.findByRole("button", {
+        name: t.payments.buy.buyPack("5 report credits"),
+      });
+      await userEvent.click(buy);
+      const main = within(screen.getByRole("main"));
+      await main.findByText(message);
+
+      const secondCheckout = pendingResponse();
+      checkout = async ({ paymentSessionId }) => {
+        sessions.push(paymentSessionId);
+        await secondCheckout.pending;
+        return {};
+      };
+      await userEvent.click(buy);
+      await waitFor(() => expect(sessions).toEqual(["session_test_1", "session_test_2"]));
+      await waitFor(() => expect(buy).toHaveProperty("disabled", true));
+      secondCheckout.finish();
+      await waitFor(() => expect(buy).toHaveProperty("disabled", false));
+      expect(main.getByText(message)).toBeTruthy();
+      expect(checks).toBe(1);
+      if (status === "created") {
+        await advancePoll();
+      } else {
+        firstCheck.finish();
+        await userEvent.click(await retryButton());
+      }
+      expect(await screen.findByText(t.payments.status.paid(5))).toBeTruthy();
+      expect(
+        requests
+          .filter(({ path }) => path.startsWith("/payments/orders"))
+          .map(({ method, path }) => `${method} ${path}`),
+      ).toEqual(["POST /payments/orders", checkOrder, "POST /payments/orders", checkOrder]);
+      expect(sessions).toEqual(["session_test_1", "session_test_2"]);
+    },
+  );
+
+  test.each(["created", "failed"])(
+    "retry after a failed poll shows progress before the %s result",
+    async (result) => {
+      const retry = pendingResponse();
+      const orders = orderNetwork(async (attempt) => {
+        if (attempt === 2) return app.problem(500);
+        if (attempt === 3) {
+          await retry.pending;
+          if (result === "failed") return app.problem(500);
+        }
+        return { id: orderId, status: attempt > 3 ? "paid" : "created", credits: 5 };
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      await screen.findByText(t.payments.status.waiting);
+      await advancePoll();
+      await userEvent.click(await retryButton());
+
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByText(t.common.loading)).toBeTruthy();
+      expect(main.queryByText(checkError)).toBeNull();
+      expect(main.queryByText(t.payments.status.waiting)).toBeNull();
+      expect(main.queryByText(t.payments.status.late)).toBeNull();
+      expect(orders()).toEqual([checkOrder, checkOrder, checkOrder]);
+      retry.finish();
+
+      if (result === "failed") {
+        await retryButton();
+        expect(main.queryByText(t.payments.status.waiting)).toBeNull();
+        expect(orders()).toEqual([checkOrder, checkOrder, checkOrder]);
+      } else {
+        expect(await main.findByText(t.payments.status.waiting)).toBeTruthy();
+        expect(main.queryByText(checkError)).toBeNull();
+        await advancePoll();
+        expect(await main.findByText(t.payments.status.paid(5))).toBeTruthy();
+        expect(orders()).toEqual([checkOrder, checkOrder, checkOrder, checkOrder]);
+      }
+      expect(main.queryByText(t.common.loading)).toBeNull();
+    },
+  );
+
+  test.each(["created", "failed"])(
+    "retry checks the returned order without a purchase when the result is %s",
+    async (result) => {
+      const sessions = fakeCashfree();
+      let finishRetry: () => void = () => undefined;
+      const pending = new Promise<void>((resolve) => {
+        finishRetry = resolve;
+      });
+      const orders = orderNetwork(async (attempt) => {
+        if (attempt === 1) return app.problem(500);
+        await pending;
+        if (result === "failed") return app.problem(500);
+        return { id: orderId, status: attempt === 2 ? "created" : "paid", credits: 5 };
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+
+      const retry = await retryButton();
+      expect(orders()).toEqual([checkOrder]);
+      await userEvent.click(retry);
+      expect(await within(screen.getByRole("main")).findByText(t.common.loading)).toBeTruthy();
+      expect(screen.queryByText(checkError)).toBeNull();
+      expect(orders()).toEqual([checkOrder, checkOrder]);
+      finishRetry();
+
+      if (result === "failed") {
+        await retryButton();
+        expect(orders()).toEqual([checkOrder, checkOrder]);
+      } else {
+        expect(await screen.findByText(t.payments.status.waiting)).toBeTruthy();
+        expect(screen.queryByText(checkError)).toBeNull();
+        await advancePoll();
+        expect(await screen.findByText(t.payments.status.paid(5))).toBeTruthy();
+        expect(orders()).toEqual([checkOrder, checkOrder, checkOrder]);
+      }
+      expect(sessions).toEqual([]);
+    },
+  );
+
+  test("retry after Buy checks the same order without opening checkout again", async () => {
+    const sessions = fakeCashfree();
+    const orders = orderNetwork((attempt) =>
+      attempt === 1 ? app.problem(500) : { id: orderId, status: "paid", credits: 5 },
+    );
+    await app.renderApp("/credits", { locale });
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.payments.buy.buyPack("5 report credits") }),
+    );
+
+    const retry = await retryButton();
+    expect(orders()).toEqual(["POST /payments/orders", checkOrder]);
+    await userEvent.click(retry);
+    expect(await screen.findByText(t.payments.status.paid(5))).toBeTruthy();
+    expect(screen.queryByText(checkError)).toBeNull();
+    expect(orders()).toEqual(["POST /payments/orders", checkOrder, checkOrder]);
+    expect(sessions).toEqual(["session_test_1"]);
+  });
+
+  test("a failed poll replaces the waiting message with the error and retry button", async () => {
+    const orders = orderNetwork((attempt) =>
+      attempt === 1 ? { id: orderId, status: "created", credits: 5 } : app.problem(500),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+    await screen.findByText(t.payments.status.waiting);
+
+    await advancePoll();
+    await retryButton();
+    expect(screen.queryByText(t.payments.status.waiting)).toBeNull();
+    expect(screen.queryByText(t.payments.status.late)).toBeNull();
+    expect(orders()).toEqual([checkOrder, checkOrder]);
+  });
+
+  test.each(["paid", "refunded"])(
+    "a failed refresh keeps the %s message without an error",
+    async (status) => {
+      const orders = orderNetwork((attempt) =>
+        attempt === 1 ? { id: orderId, status, credits: 5 } : app.problem(500),
+      );
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      const message = status === "paid" ? t.payments.status.paid(5) : refunded;
+      await screen.findByText(message);
+
+      vi.setSystemTime(Date.now() + 30_001);
+      expect(orders()).toEqual([checkOrder]);
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(orders()).toEqual([checkOrder, checkOrder]);
+      expect(screen.getByText(message)).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText(checkError)).toBeNull();
+    },
+  );
+
+  test("a refunded order updates the balance and stops polling", async () => {
+    let credits = 7;
+    const orders = orderNetwork(
+      () => {
+        credits = 2;
+        return { id: orderId, status: "refunded", credits: 5 };
+      },
+      () => credits,
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+
+    expect(await screen.findByText(refunded)).toBe(screen.getByTestId("purchase-status-refunded"));
+    expect(screen.queryByText(t.payments.status.waiting)).toBeNull();
+    expect(await screen.findByText(t.credits.left(2))).toBeTruthy();
+    await advancePoll();
+    expect(orders()).toEqual([checkOrder]);
+  });
+
+  test("a poll replaces the waiting message with the refund message", async () => {
+    const orders = orderNetwork((attempt) => ({
+      id: orderId,
+      status: attempt === 1 ? "created" : "refunded",
+      credits: 5,
+    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+    await screen.findByText(t.payments.status.waiting);
+
+    await advancePoll();
+    expect(await screen.findByText(refunded)).toBeTruthy();
+    expect(screen.queryByText(t.payments.status.waiting)).toBeNull();
+    expect(orders()).toEqual([checkOrder, checkOrder]);
+  });
 
   test("the packs show a loading state while they load", async () => {
     app.fakeNetwork({
@@ -144,11 +488,7 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
       "GET /me": () => app.me,
       "GET /profiles": () => [app.selfProfile],
       "GET /payments/packs": () => packs,
-      "POST /payments/orders": () =>
-        Response.json(
-          { id: orderId, sessionId: "session_test_1", amount: 19950, currency: "INR" },
-          { status: 201 },
-        ),
+      "POST /payments/orders": () => createdOrderResponse(),
       [`GET /payments/orders/${orderId}`]: () => ({ id: orderId, status: "created", credits: 5 }),
     });
     await app.renderApp("/credits", { locale });

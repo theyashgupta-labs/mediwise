@@ -31,7 +31,7 @@ const isWaiting = (status: string | undefined, polls: number) =>
   status === "created" && polls * orderPollMs < orderPollLimitMs;
 
 /**
- * Polls one order until it is paid or two minutes pass, and refreshes the balance when it is paid.
+ * Polls a pending order for up to two minutes and refreshes the balance after payment or refund.
  *
  * @remarks
  * The webhook credits the order, so the page waits for it instead of trusting the checkout result.
@@ -44,7 +44,9 @@ export function useOrder(id: string | undefined) {
     enabled: Boolean(id),
     queryFn: async () => {
       const order = await getOrder(id ?? "");
-      if (order.status === "paid") await queryClient.invalidateQueries({ queryKey: ["me"] });
+      if (order.status === "paid" || order.status === "refunded") {
+        await queryClient.invalidateQueries({ queryKey: ["me"] });
+      }
       return order;
     },
     refetchInterval: (q) =>
@@ -52,5 +54,6 @@ export function useOrder(id: string | undefined) {
   });
   const polls = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
   const late = query.data?.status === "created" && !isWaiting(query.data.status, polls);
-  return { ...query, late };
+  const retry = () => queryClient.resetQueries({ queryKey, exact: true });
+  return { ...query, late, retry };
 }
