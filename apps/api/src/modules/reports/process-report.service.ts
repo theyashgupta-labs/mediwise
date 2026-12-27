@@ -149,6 +149,19 @@ async function requireFileWrite(write: Promise<boolean>) {
   throw new AppError(422, trimFailureMessage);
 }
 
+const flaggedPages = new Map<string, Set<number>>();
+
+/** Retries in this process remove earlier ID pages. After a restart, retries fail closed. */
+function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
+  const previous = flaggedPages.get(path);
+  if (wasQueued && !previous) return;
+  const indexes = previous ?? new Set<number>();
+  classes.forEach((pageClass, index) => {
+    if (pageClass === "identity_document") indexes.add(index);
+  });
+  flaggedPages.set(path, indexes);
+}
+
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -198,6 +211,7 @@ async function sortFiles(
       try {
         const wasQueued =
           (file.pageClasses === null || reread) && (await hasQueuedDeletion(file.storagePath));
+        if (!wasQueued) flaggedPages.delete(file.storagePath);
         if (wasQueued && file.pageClasses !== null) {
           log.warn(`reread report=${report.id} file=${file.id} step=identity_check`);
           throw new AppError(422, readFailureMessage);
@@ -234,6 +248,7 @@ async function sortFiles(
         if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
         const classes = await classifyPages(item.pages, usage);
         if (classes.includes("identity_document")) {
+          rememberFlags(item.file.storagePath, item.wasQueued, classes);
           await queueStorageDeletion(item.file.storagePath, { untrimmed: true });
         }
         return classes;
@@ -270,8 +285,8 @@ async function sortFiles(
         let uploadedIndexes = file.pageClasses?.flatMap((pageClass, index) =>
           pageClass === "identity_document" ? [] : [index],
         );
-        const fresh = result.value;
-        if (fresh) {
+        if (result.value) {
+          let fresh = result.value;
           connectionFailures = 0;
           batchSize = 4;
           if (reread) {
@@ -286,6 +301,17 @@ async function sortFiles(
               throw new AppError(422, readFailureMessage);
             }
           }
+          const flagged = fresh.includes("identity_document");
+          const queued =
+            item.wasQueued ||
+            (!flagged && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath)));
+          if (queued && fresh.some((pageClass) => pageClass !== "identity_document")) {
+            const indexes = flaggedPages.get(file.storagePath);
+            if (!flagged || !indexes || file.pageClasses !== null) {
+              throw new AppError(422, trimFailureMessage);
+            }
+            fresh = fresh.map((pageClass, i) => (indexes.has(i) ? "identity_document" : pageClass));
+          }
           let next = 0;
           const pageClasses =
             file.pageClasses?.map((pageClass) =>
@@ -294,19 +320,13 @@ async function sortFiles(
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          const flagged = kept.length < fresh.length;
-          const queued =
-            item.wasQueued ||
-            (!flagged && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath)));
-          if (kept.length > 0 && queued) {
-            throw new AppError(422, trimFailureMessage);
-          }
           if (flagged) {
             await assertJobClaim("write");
             if (kept.length === 0) {
               await requireFileWrite(
                 repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
               );
+              flaggedPages.delete(file.storagePath);
               await drainStorageDeletions();
               continue;
             }
@@ -338,6 +358,7 @@ async function sortFiles(
               ),
             );
             pendingPath = undefined;
+            flaggedPages.delete(file.storagePath);
             file.storagePath = storagePath;
             await drainStorageDeletions();
           } else if (reread) {
