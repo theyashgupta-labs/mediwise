@@ -1,6 +1,6 @@
 # MediWise design foundation
 
-A calm health tool. Low saturation, warm neutrals, borders instead of shadows, one accent. The shared tokens live in `packages/design-tokens/tokens/*.json`, and `apps/web/src/styles/globals.css` imports the CSS the package builds. Components use token classes only (`bg-card`, `text-muted-foreground`). `packages/design-tokens/src/color.test.ts` fails when a text token drops under 4.5:1 on its surfaces. See [Design v2](#design-v2-tokens-and-glass).
+A calm health tool. Low saturation, warm neutrals, borders instead of shadows, one accent. Every token lives in `packages/design-tokens/tokens/*.json`, and `apps/web/src/styles/globals.css` imports the CSS the package builds. Components use token classes only (`bg-card`, `text-muted-foreground`). `packages/design-tokens/src/color.test.ts` fails when a text token drops under 4.5:1 on its surfaces. See [Design v2](#design-v2-tokens-and-glass).
 
 The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows examples in both themes. The themes appear side by side from `xl`.
 
@@ -77,7 +77,7 @@ Why these choices:
 - Auth column width `max-w-auth` (420 px). On a phone the column is full width with 16 px gutters.
 - From `md` one 64 px top bar holds the navigation (MEDI-209). Below `md`, a bottom tab bar replaces it. See [Navigation](#navigation).
 - Radius scale (MEDI-191, see [component-layer.md](research/component-layer.md)): `rounded-lg` (12 px) for buttons, inputs, selects and menu items, `rounded-xl` (16 px) for cards, panels, popovers and empty states, `rounded-2xl` (24 px) for dialogs and sheets. One approved exception (Yash, MEDI-209): the desktop content panel under the top bar uses 32 px top corners, for this one frame only. `sm` is 8 and `md` is 10. Badges and avatars keep `rounded-full`. Use the step names: `cn` merges only Tailwind's own names, so a named alias would not replace a caller's class.
-- Control heights: `h-8` (32 px), `h-10` (40 px, the default), `h-12` (48 px, one main action), `size-11` (44 px, icon button target under `md`).
+- Control heights: `h-8` (32 px), `h-10` (40 px, the default), `h-12` (48 px, one main action), `size-11` (44 px, the smallest target under `md`).
 - Focus: a solid 2 px outline in `--ring` with a 2 px offset on every control. The ring passes 3:1 on every surface in both themes.
 
 ## Elevation
@@ -203,7 +203,7 @@ Lighthouse accessibility on 2026-10-12 (desktop, dev server): 99 on `/` and the 
 
 Every screen uses the foundation above. The patterns below repeat across pages, so a new page starts from them.
 
-- **Page title.** Use `PageHeader` for standard titles. Actions sit below the title until `xl`, then on the right. A header with `tools` keeps them below. The report uses `ReportToolbar`. The marker page and the auth card use the same display font for their title.
+- **Page title.** `PageHeader` on every page, with the actions on the right. The marker page and the auth card use the same display font for their title.
 - **Section.** `Section` from `common/components` gives every section one header: a `text-xl` title, an optional one-line description and an optional action link.
 - **Rows.** A list is one card with `divide-y`, rows at `px-4 py-3`, a status mark or badge, and the value right-aligned in `font-mono`.
 - **Insight card.** Patterns use `InsightCard` with a title, status badge, body and marker chips. Pattern chips show names and values. Findings use `FindingItem`. A single marker with no study gets a linked title. Other citations use chips.
@@ -439,7 +439,7 @@ New tokens:
 | `blur-glass-bar`, `blur-glass-surface` | 12 px, 16 px | same | With `saturate(140%)` |
 | `shadow-glass` | lit top edge, soft shadow | same, darker | Glass panels |
 | `duration-fast`, `-base`, `-slow` | 150, 200, 300 ms | same | Hover fills, panels, sheets |
-| `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | same | Standard transitions. The score ring uses ease-out |
+| `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | same | Every transition |
 
 ### Glass mechanics
 
