@@ -1,7 +1,7 @@
 import type { Source } from "../catalog/index.js";
 import { sources } from "../catalog/sources.js";
 import { negation } from "./negation.js";
-import { side, sites } from "./study-sites.js";
+import { side, sites, siteText } from "./study-sites.js";
 
 const {
   andreotti2020,
@@ -70,14 +70,15 @@ const noun =
   "(?:mass(?:es)?|lesions?|nodules?|cysts?|calcul(?:us|i)|(?:gall)?stones?|hydronephrosis|effusions?|consolidation|cardiomegaly|st[- ](?:segment[- ])?(?:elevation|depression)|(?:atrial )?(?:fibrillation|flutter)|complete heart block|(?:second|third|2nd|3rd)[- ]degree heart block|atypia|malignancy|carcinoma|neoplasms?)";
 const size = /(\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*)\s*(?:(mm|cm)\b)?/gi;
 const descriptor =
-  /\b(?:(?:hetero|homo)gene?ous|solid|cystic|round|oval|to|simple|complex|(?:well|ill)[ -]defined|(?:hypo|hyper|iso)[ -]?echoic|anechoic|echogenic|small|large|focal|mobile|thin[ -]walled|measuring|approximately)\b(?: *[,-])?/gi;
+  /\b(?:(?:hetero|homo)gene?ous|solid|cystic|round(?: to oval)?|oval|simple|complex|(?:well|ill)[ -]defined|(?:hypo|hyper|iso)[ -]?echoic|anechoic|echogenic|tiny|non[ -]?obstructing|small|large|focal|mobile|thin[ -]walled|measuring|approximately)\b(?: *[,-])?/gi;
 const knownPart = new RegExp(
-  `\\b(?:${noun}|${side}|a|an|the|multiple|in size|in diameter|in|of|is|seen|noted|at \\d{1,2} o['’]clock)\\b`,
+  `\\b(?:${noun}|${side}|a|an|the|multiple|there is|in size|in diameter|in|of|is|seen|noted|at \\d{1,2} o['’]clock)\\b`,
   "gi",
 );
 
 export function knownAlert(sentence: string) {
-  return !sentence
+  if (/\b(?:left|right|lt|rt) of\b/i.test(sentence)) return false;
+  return !siteText(sentence)
     .replace(size, (text, _, unit) => (unit ? " " : text))
     .replace(sites, " ")
     .replace(descriptor, " ")
@@ -148,7 +149,7 @@ export function sentencesOf(texts: (string | null | undefined)[]) {
   return texts
     .flatMap((text) =>
       (text ?? "")
-        .replace(/\b(resolved|disappeared|no longer (?:seen|present|visible))[ \t]*\r?\n/gi, "$1 ")
+        .replace(/\r?\n[ \t]*(?=(?:due to|because|secondary to|owing to)\b)/gi, " ")
         .split(/\n|(?<=\.)\s+/),
     )
     .map((sentence) => sentence.trim())

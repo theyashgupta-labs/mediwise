@@ -212,7 +212,7 @@ function scanSites(study: VisitStudy) {
 }
 
 const pluralFinding =
-  /\b(?:two|multiple|bilateral|masses|lesions|nodules|cysts|calculi|stones|gallstones|effusions)\b/i;
+  /\b(?:two|multiple|both|bilateral|masses|lesions|nodules|cysts|calculi|stones|gallstones|effusions)\b/i;
 const mixed = /\b(normal|unremarkable)\b/i;
 
 const joinsSites =
@@ -229,11 +229,6 @@ function statement(text: string) {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .replace(/^impression: */, "");
-}
-
-function positiveFindings(study: VisitStudy) {
-  const text = study.findings;
-  return alertLine([text]) ?? (text?.includes("\n") && alertLine([text.replace(/\s+/g, " ")]));
 }
 
 const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
@@ -256,6 +251,7 @@ function reportOrderSettles(
   keys: Set<string>,
   later: LaterVisit[],
   saysClear: (match: VisitStudy, sentences: string[]) => boolean,
+  conflicts: (match: VisitStudy) => boolean,
 ) {
   for (const visit of later.toReversed()) {
     if (!visit.linked) continue;
@@ -264,7 +260,7 @@ function reportOrderSettles(
       visit.studies.find((other) => sameStudy(study, other)) ??
       (kind.length === 1 ? kind[0] : undefined);
     if (!match) continue;
-    if (positiveFindings(match)) return false;
+    if (conflicts(match)) return false;
     const sentences = sentencesOf([match.impression, match.result]);
     if (!sentences.length) continue;
     const found = alertKeys(sentences);
@@ -330,6 +326,29 @@ function settleAlert(
     !keys.has("not_separate") &&
     earlierRules.every((rule) => rule.organ && covers(rule.required, named));
 
+  function sameScan(match: VisitStudy) {
+    return (
+      original.length > 0 &&
+      study.bodyRegion?.trim().toLowerCase() === match.bodyRegion?.trim().toLowerCase() &&
+      alertSides.every((side) => fallback.includes(side))
+    );
+  }
+
+  function conflicts(match: VisitStudy) {
+    if (!match.findings) return false;
+    const found = alertKeys([match.findings]);
+    if (!found.size) return false;
+    if (rules.some((key) => found.has(key)) || sameScan(match) || type === "ecg") return true;
+    const scan = scanSites(match);
+    return required.some(({ site, areas, sides }) =>
+      scan.some(
+        (other) =>
+          (site === other.site || areas.includes(other.site) || other.areas.includes(site)) &&
+          sides.some((side) => other.sides.includes(side)),
+      ),
+    );
+  }
+
   /**
    * Checks whether the later study answers the earlier alert.
    *
@@ -342,11 +361,11 @@ function settleAlert(
       if (earlierRules.some((rule) => !rule.required.length)) return false;
       const scan = scanSites(match);
       if (needsOriginalSites && !covers(original, scan)) return false;
-      if (!covers(required, scan, "scan")) return false;
+      if (!covers(required, scan, "scan") && !sameScan(match)) return false;
     }
-    for (const text of sentencesOf([match.findings?.replace(/\s+/g, " ")])) {
+    if (match.findings && limitation.test(statement(match.findings))) return false;
+    for (const text of sentencesOf([match.findings])) {
       const sentence = statement(text);
-      if (limitation.test(sentence)) return false;
       if (absent.test(sentence) || resolved.test(sentence)) continue;
       if (earlierRules.some(({ says }) => says.test(sentence))) return false;
     }
@@ -388,7 +407,7 @@ function settleAlert(
         const sites = specific.length ? specific : named;
         if (sites.length) {
           const scope = absent.test(sentence) ? "absent" : "scan";
-          if (!resolution && !organ) return false;
+          if (!organ) return false;
           if (!covers(required, sites, scope)) return false;
         } else {
           const covered = sides(matching, sides(sentence));
@@ -418,7 +437,7 @@ function settleAlert(
       if (date < earlierDate || modality(match) !== type) continue;
       if (type === null && match.kind !== study.kind) continue;
       const sentences = sentencesOf([match.impression, match.result]);
-      const conflict = positiveFindings(match);
+      const conflict = conflicts(match);
       if (!sentences.length && !conflict) continue;
       const covered = regions(match);
       const scanSides = sides(studyName(match));
@@ -477,7 +496,10 @@ function settleAlert(
       alertKeys: rules,
     };
   }
-  if (settlement?.state === "settled" && !reportOrderSettles(study, keys, later, saysClear)) {
+  if (
+    settlement?.state === "settled" &&
+    !reportOrderSettles(study, keys, later, saysClear, conflicts)
+  ) {
     return undefined;
   }
   return settlement;

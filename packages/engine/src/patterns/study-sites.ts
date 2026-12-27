@@ -7,7 +7,7 @@ const siteWords: [string, string, ...string[]][] = [
   ["bladder", "urinary bladder|bladder", "abdomen", "pelvis", "kub"],
   ["gallbladder", "gall[ -]?(?:bladder(?: neck)?|stones?)", "abdomen"],
   ["liver", "liver|hepatic", "abdomen"],
-  ["pancreas", "(?:head of (?:the )?)?pancreas|pancreatic", "abdomen"],
+  ["pancreas", "(?:head of (?:the )?)?pancreas|pancreatic(?: head)?", "abdomen"],
   ["spleen", "spleen|splenic", "abdomen"],
   ["adrenal", "adrenals?", "abdomen"],
   ["ovary", "ovar(?:y|ies|ian)", "pelvis"],
@@ -53,8 +53,15 @@ export function sides(text: string, fallback = ["left", "right"]) {
   return fallback;
 }
 
+export function siteText(text: string) {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\bneck of (?:the )?(?=gall[ -]?bladder\b)/gi, "")
+    .replace(/\b(?:pelvis|lower pole) of (?:the )?(?=(?:(?:left|right|lt|rt) )?kidney\b)/gi, "");
+}
+
 export function sitesOf(text: string, fallback?: string[]) {
-  const sentence = text.replace(/\s+/g, " ");
+  const sentence = siteText(text);
   let current = fallback;
   const matches = [...sentence.matchAll(sites)];
   return matches.map((match, index) => {

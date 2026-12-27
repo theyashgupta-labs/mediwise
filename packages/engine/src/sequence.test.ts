@@ -254,6 +254,19 @@ test("no pair of fixture studies settles an alert that the original report rule 
 });
 
 describe("linked scans", () => {
+  test("a new finding after a resolved finding starts its own alert line", () => {
+    const calculus = "6 mm calculus in left kidney";
+    expect(alertLine([`Left renal cyst is no longer seen\n${calculus}`])).toBe(calculus);
+  });
+
+  test.each(["due to", "because", "secondary to", "owing to"])(
+    "a limitation starting with %s keeps the finding positive",
+    (reason) => {
+      const line = "Left ovarian mass is no longer seen";
+      expect(alertLine([`${line}\n${reason} bowel gas.`])).toBe(`${line} ${reason} bowel gas.`);
+    },
+  );
+
   test.each(clear)(
     "the alert is $expected after $answer ($detail, $findings)",
     ({
