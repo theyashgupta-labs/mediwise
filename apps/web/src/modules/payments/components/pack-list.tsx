@@ -13,7 +13,7 @@ type PackListProps = {
 export function PackList({ packs, buyingPackId, onBuy }: PackListProps) {
   const t = paymentsMessages(useT());
   return (
-    <ul className="max-w-measure divide-y rounded-xl border bg-card">
+    <ul data-card className="max-w-measure divide-y rounded-xl border bg-card">
       {packs.map((pack) => (
         <li key={pack.id} className="flex min-h-14 items-center gap-3 px-4 py-2 md:min-h-12">
           <span className="min-w-0 flex-1">{pack.label}</span>

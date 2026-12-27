@@ -27,14 +27,14 @@ export function LoadingState({
         </div>
       )}
       {(variant === "card" || variant === "page") && (
-        <div className="space-y-4 rounded-xl border bg-card p-6">
+        <div data-card className="space-y-4 rounded-xl border bg-card p-6">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-2/3" />
         </div>
       )}
       {(variant === "list" || variant === "page") && (
-        <ul className="divide-y rounded-xl border bg-card">
+        <ul data-card className="divide-y rounded-xl border bg-card">
           {[0, 1, 2, 3].map((row) => (
             <li key={row} className="flex items-center justify-between gap-4 p-4">
               <Skeleton className="h-4 w-1/3" />

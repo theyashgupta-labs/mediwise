@@ -58,18 +58,27 @@ function Verdict({ row, className }: { row: CompareRow; className?: string }) {
 export function CompareGroups({ groups, labelA, labelB }: CompareGroupsProps) {
   const t = trendsMessages(useT());
   return (
-    <div className="rounded-xl border bg-card">
+    <div data-card className="rounded-xl border bg-card">
       <table className="w-full table-fixed border-separate border-spacing-0 text-left">
         <thead>
           <tr>
-            <th scope="col" className={cn(headCell, "w-[40%] rounded-tl-xl pl-4 lg:w-[26%]")}>
+            <th
+              scope="col"
+              data-card
+              className={cn(headCell, "w-[40%] rounded-tl-xl pl-4 lg:w-[26%]")}
+            >
               {t.columns.marker}
             </th>
-            <th scope="col" className={cn(headCell, "w-[30%] max-[22.5rem]:px-1 lg:w-[21%]")}>
+            <th
+              scope="col"
+              data-card
+              className={cn(headCell, "w-[30%] max-[22.5rem]:px-1 lg:w-[21%]")}
+            >
               {t.columns.a} <span className="font-normal">· {labelA}</span>
             </th>
             <th
               scope="col"
+              data-card
               className={cn(
                 headCell,
                 "w-[30%] rounded-tr-xl max-[22.5rem]:px-1 lg:w-[21%] lg:rounded-none",
@@ -77,11 +86,12 @@ export function CompareGroups({ groups, labelA, labelB }: CompareGroupsProps) {
             >
               {t.columns.b} <span className="font-normal">· {labelB}</span>
             </th>
-            <th scope="col" className={cn(headCell, "hidden w-[20%] lg:table-cell")}>
+            <th scope="col" data-card className={cn(headCell, "hidden w-[20%] lg:table-cell")}>
               {t.columns.change}
             </th>
             <th
               scope="col"
+              data-card
               className={cn(headCell, "hidden w-[12%] rounded-tr-xl pr-4 lg:table-cell")}
             >
               {t.columns.status}

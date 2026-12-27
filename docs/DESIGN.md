@@ -274,7 +274,7 @@ The app shell lives in `src/layouts`. The four places are Home, Reports, Trends 
 - **User menu, phone only.** The avatar opens it: the account line, Settings, the theme choice and sign out (MEDI-173). It is the way to Settings, two taps from any page.
 - **Breadcrumb names.** A page names its own crumb with `useCrumbLabel(path, label)`, for example the lab name of a report. Without a label, the crumb uses the title in `nav.ts`.
 - **Phone, under 768 px.** A floating tab bar with Home, Reports, Trends and Profiles, and the upload action in the middle (MEDI-173). Settings is in the user menu. The breadcrumb of an inner page moves above the page title. See [Phone tab bar](#phone-tab-bar-medi-152).
-- **Keyboard.** `G` then `H`, `R`, `T`, `P` or `S` goes to a destination. `?` opens the shortcuts dialog. The `[` key left with the sidebar (MEDI-209). Shortcuts do not fire while focus is in a text field. Focus rings use `ring-ring/50` at 3 px.
+- **Keyboard.** `G` then `H`, `R`, `T`, `P` or `S` goes to a destination. `?` opens the shortcuts dialog. The `[` key left with the sidebar (MEDI-209). Shortcuts do not fire while focus is in a text field. Focus rings outside `components/ui` use `ring-ring` at 3 px.
 - **Overlays.** Dialogs, menus and toasts follow the page theme, as before.
 
 Screenshots on 2026-10-13, web dev server, the demo account (made-up profile "Arjun Mehta", the two sample reports in `apps/api/fixtures/golden`). Desktop is 1440 x 900.

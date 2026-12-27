@@ -700,6 +700,7 @@ test.each(
   if (step === "narrative") {
     expect(report).toMatchObject({ narrative: null, narrativeStatus: "failed" });
   } else {
+    expect(job?.usage?.findings).toMatchObject({ failed: 1 });
     expect(await listFindings(film.reportId)).toContainEqual(
       expect.objectContaining({
         kind: "study_alert",

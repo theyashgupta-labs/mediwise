@@ -16,7 +16,7 @@ export function ShareList({ links, endingId, onEnd }: ShareListProps) {
   if (links.length === 0) return null;
   return (
     <Section id="shared-links" title={t.share.listTitle} description={t.share.listDescription}>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {links.map((link) => (
           <li
             key={link.id}

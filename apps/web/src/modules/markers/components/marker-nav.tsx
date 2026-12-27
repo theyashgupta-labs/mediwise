@@ -13,7 +13,7 @@ type MarkerNavProps = {
 };
 
 const linkClass =
-  "flex min-h-14 min-w-0 items-center gap-2 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset";
+  "flex min-h-14 min-w-0 items-center gap-2 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset";
 
 export function MarkerNav({ reportId, previous, next }: MarkerNavProps) {
   const t = markersMessages(useT());
@@ -21,6 +21,7 @@ export function MarkerNav({ reportId, previous, next }: MarkerNavProps) {
   return (
     <nav
       aria-label={t.nav.label}
+      data-card
       className="grid divide-y overflow-hidden rounded-xl border bg-card lg:grid-cols-2 lg:divide-x lg:divide-y-0"
     >
       {previous && (

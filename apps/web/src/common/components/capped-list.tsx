@@ -6,7 +6,7 @@ const focusable =
   "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 export const revealedRow =
-  "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset";
+  "outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset";
 
 /**
  * Moves focus into the first row that Show all revealed.
@@ -26,6 +26,7 @@ type CappedListProps<T> = {
   itemKey: (item: T) => string;
   children: (item: T) => ReactNode;
   className?: string;
+  "data-card"?: boolean;
 };
 
 export function CappedList<T>({
@@ -33,7 +34,7 @@ export function CappedList<T>({
   first = 3,
   itemKey,
   children,
-  className,
+  ...props
 }: CappedListProps<T>) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -46,7 +47,7 @@ export function CappedList<T>({
   }, [open]);
 
   return (
-    <div className={className}>
+    <div {...props}>
       <ul className="divide-y">
         {(capped ? items.slice(0, first) : items).map((item, index) => (
           <li
@@ -63,7 +64,7 @@ export function CappedList<T>({
         <button
           type="button"
           onClick={() => startTransition(() => setOpen(true))}
-          className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+          className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
         >
           {t.common.showAll(items.length)}
           <ChevronDown className="size-4 shrink-0" aria-hidden />

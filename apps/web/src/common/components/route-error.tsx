@@ -15,7 +15,10 @@ function RouteMessage({ title, body, retry }: RouteMessageProps) {
       data-testid="route-message"
       className="[#root>&]:p-6 [#root>&]:pt-[calc(--spacing(6)+var(--safe-top))]"
     >
-      <section className="flex flex-col items-start gap-4 rounded-xl border border-dashed bg-card px-6 py-10 sm:px-10">
+      <section
+        data-card
+        className="flex flex-col items-start gap-4 rounded-xl border border-dashed bg-card px-6 py-10 sm:px-10"
+      >
         <div className="space-y-1.5">
           <h1 className="text-lg font-medium">{title}</h1>
           {body && <p className="max-w-measure text-muted-foreground">{body}</p>}

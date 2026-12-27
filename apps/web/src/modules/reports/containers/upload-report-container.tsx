@@ -27,10 +27,12 @@ export function UploadReportContainer() {
   const refreshConsents = useRefreshConsents();
   const selected = useSelectedFiles();
   const photoFlags = usePhotoFlags(selected.files);
-  const sharedCount = useSharedFiles(selected.add);
+  const shared = useSharedFiles(selected.add);
   const { upload, progress } = useUploadReport();
   const uploading = upload.isPending;
-  const messages = upload.error ? [...selected.errors, upload.error.message] : selected.errors;
+  const messages = [...selected.errors];
+  if (shared.unreadable) messages.push(t.upload.errors.unreadable);
+  if (upload.error) messages.push(upload.error.message);
   const [retryAfterConsent, setRetryAfterConsent] = useState(false);
 
   function submit() {
@@ -81,6 +83,7 @@ export function UploadReportContainer() {
               disabled={uploading}
               onFiles={(files) => {
                 upload.reset();
+                if (files.length > 0) shared.dismiss();
                 selected.add(files);
               }}
             />
@@ -88,9 +91,9 @@ export function UploadReportContainer() {
               <Camera className="mt-0.5 size-4 shrink-0" aria-hidden />
               {t.upload.tips.join(" ")}
             </p>
-            {sharedCount > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
+            {shared.count > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
               <p role="status" className="text-sm">
-                {sharedFilesLine(sharedCount)}
+                {sharedFilesLine(shared.count)}
               </p>
             )}
             {selected.files.length > 0 && (
@@ -108,6 +111,7 @@ export function UploadReportContainer() {
             {messages.length > 0 && (
               <ul
                 role="alert"
+                data-card
                 className="space-y-1 rounded-xl border bg-card p-4 text-sm text-destructive"
               >
                 {messages.map((message) => (

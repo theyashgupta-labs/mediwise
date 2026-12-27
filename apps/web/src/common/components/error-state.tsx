@@ -14,6 +14,7 @@ export function ErrorState({ level, message, onRetry }: ErrorStateProps) {
   return (
     <section
       role="alert"
+      data-card
       className="flex flex-col items-start gap-4 rounded-xl border bg-card px-6 py-8 sm:flex-row sm:items-center sm:justify-between"
     >
       <Message className="flex items-start gap-3">

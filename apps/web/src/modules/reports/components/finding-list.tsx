@@ -36,7 +36,7 @@ function FindingItem({
           {only ? (
             <Link
               {...markerLink(reportId, only.key)}
-              className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {finding.title}
             </Link>
@@ -54,7 +54,7 @@ function FindingItem({
         <ul className="flex flex-wrap gap-1.5" aria-label={t.findings.cited}>
           {chips.studies.map((study) => (
             <li key={study.id}>
-              <Badge asChild variant="outline" className={chipClass}>
+              <Badge asChild variant="outline" data-card className={chipClass}>
                 <a href={`#study-${study.id}`}>
                   <FileText aria-hidden />
                   {study.title}

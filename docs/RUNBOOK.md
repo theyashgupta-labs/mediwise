@@ -152,8 +152,30 @@ Do not raise the cap, change `RUN_WORKER` or edit jobs.
 
 ### How to see it
 
-Users report failures across accounts. Several reads show “Upstream or network error” or “Unexpected error”.
-Neither message identifies the provider.
+Users report failures across accounts. Failed reads shows one of these labels for several reads:
+
+- “Claude refused the API key or its access”
+- “Claude billing or usage limit problem”
+- “Claude put the organization on hold”
+- “Upstream or network error”
+- “Unexpected error”
+
+The first three labels name Claude. The last two labels do not identify the provider.
+For an organization hold, open the Claude Console. Follow the instructions in the hold notice.
+The stored job error includes `appeal_url` when Anthropic sends one.
+
+Failed reads lists the 50 newest failed reads and the 50 newest completed reports with a failed step.
+The list shows the newest reports first.
+
+- “Narrative step failed” means the narrative call failed or produced no valid text after a retry.
+  The list shows this label only when the engine matched at least one marker.
+- “Findings step failed” means the initial findings request or its retry failed. The report can still show fallback text.
+
+The report status stays `done` in both cases. The admin page offers no Re-read action for these reports.
+The findings label comes from the latest `process_report` job.
+A re-read with `db:reread-reports` does not change this label. Read the script log for findings errors.
+Cleanup deletes completed jobs after 30 days, once their month ends.
+The findings label disappears with the job. A narrative failure stays on the report.
 
 ### First 3 checks
 

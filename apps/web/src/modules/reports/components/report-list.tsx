@@ -28,7 +28,7 @@ export function ReportList({ reports }: ReportListProps) {
             <h2 id={`reports-${status}`} className="text-sm font-medium text-muted-foreground">
               {reportText.status[status]}
             </h2>
-            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+            <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
               {groupVisits(group).map((visit) => (
                 <li key={visit.key} className="divide-y divide-dashed">
                   {visit.reports.map((report) => (
@@ -36,7 +36,7 @@ export function ReportList({ reports }: ReportListProps) {
                       key={report.id}
                       to="/reports/$reportId"
                       params={{ reportId: report.id }}
-                      className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                      className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
                     >
                       {report.score !== null && report.tier ? (
                         <ScoreRing

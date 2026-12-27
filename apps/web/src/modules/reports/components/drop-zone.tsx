@@ -39,8 +39,9 @@ export function DropZone({ disabled, onFiles }: DropZoneProps) {
         setDragging(false);
         if (!disabled) onFiles([...event.dataTransfer.files]);
       }}
+      data-card={!dragging || undefined}
       className={cn(
-        "flex cursor-pointer flex-col items-center gap-4 rounded-xl border-2 border-dashed bg-card px-6 py-10 text-center sm:py-14 transition-colors focus-within:ring-[3px] focus-within:ring-ring/50 hover:border-primary/60 hover:bg-accent",
+        "flex cursor-pointer flex-col items-center gap-4 rounded-xl border-2 border-dashed bg-card px-6 py-10 text-center sm:py-14 transition-colors focus-within:ring-[3px] focus-within:ring-ring hover:border-primary/60 hover:bg-accent",
         dragging && "border-primary bg-primary/5",
         disabled && "pointer-events-none opacity-60",
       )}

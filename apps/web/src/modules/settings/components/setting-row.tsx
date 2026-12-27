@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 const rowClass = "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left lg:min-h-12 lg:py-2";
 const buttonClass =
-  "transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset disabled:opacity-50";
+  "transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-50";
 
 type RowTextProps = { label: ReactNode; hint?: string; hintId?: string; className?: string };
 

@@ -43,7 +43,10 @@ export function ReportEpisode({
   const body = (
     <>
       {current ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+        <div
+          data-card
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"
+        >
           <p className="flex flex-wrap items-center gap-2">
             <Layers className="size-4 text-primary" aria-hidden />
             {text.partOf}{" "}

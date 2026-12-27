@@ -18,7 +18,7 @@ type FamilyListProps = {
 };
 
 const textLink =
-  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring";
 
 function MemberSummary({ member, today }: { member: FamilyMember; today: Date }) {
   const t = useT();
@@ -71,21 +71,24 @@ export function FamilyList({ members, activeId, today, onSelect }: FamilyListPro
   return (
     <Section id="your-family" title={text.title}>
       {members.length < 2 ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3">
+        <div
+          data-card
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3"
+        >
           <p className="text-muted-foreground">{text.empty}</p>
           <Link to="/profiles" className={textLink}>
             {text.add}
           </Link>
         </div>
       ) : (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+        <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
           {members.map((member) => (
             <li key={member.id} className="flex items-center" data-testid="family-row">
               <button
                 type="button"
                 aria-current={member.id === activeId || undefined}
                 onClick={() => onSelect(member.id)}
-                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-accent/60"
+                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-accent/60"
               >
                 <MemberSummary member={member} today={today} />
               </button>

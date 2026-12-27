@@ -799,6 +799,53 @@ test("route IDs and option bindings include pathless layouts", () => {
    }
  `);
 });
+test("focus rings and outlines use the ring colour at full opacity", () => {
+  const modifier = /\b(?:ring|outline)-ring\//;
+  expect("focus-visible:ring-ring/50").toMatch(modifier);
+  expect("outline-ring/50").toMatch(modifier);
+  expect("ring-ring").not.toMatch(modifier);
+
+  const violations = files
+    .filter((file) => !isTest(file) && !file.startsWith("components/ui/"))
+    .filter((file) => modifier.test(read(file)));
+  expect(violations).toEqual([]);
+});
+
+test("menu items, options and toasts have solid focus outlines", () => {
+  function outlinedSelectors(css: string) {
+    const blocks = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)([{}])/g);
+    const outline = /(?:^|;)\s*outline:\s*2px solid var\(--ring\)\s*;/;
+    const selectors: string[] = [];
+    let depth = 0;
+    let header = "";
+    for (const [, text = "", brace] of blocks) {
+      if (brace === "{") {
+        if (depth === 0) header = text;
+        depth++;
+      } else {
+        depth--;
+        if (depth === 0 && outline.test(text)) {
+          selectors.push(...header.split(",").map((selector) => selector.trim()));
+        }
+      }
+    }
+    return selectors;
+  }
+
+  const faded = '[role="option"]:focus-visible { outline: 2px solid var(--ring)/50; }';
+  const layered =
+    '@layer base { [role="option"]:focus-visible { outline: 2px solid var(--ring); } }';
+  expect(outlinedSelectors(faded)).toEqual([]);
+  expect(outlinedSelectors(layered)).toEqual([]);
+  expect(outlinedSelectors(read("styles/globals.css"))).toEqual(
+    expect.arrayContaining([
+      '[role^="menuitem"]:focus-visible',
+      '[role="option"]:focus-visible',
+      "[data-sonner-toaster] [data-sonner-toast]:focus-visible",
+    ]),
+  );
+});
+
 test("use the shadcn CLI and then update the UI file hashes", () => {
   expect(uiHashes(files, read), "Use the shadcn CLI and then update the hash")
     .toMatchInlineSnapshot(`

@@ -216,6 +216,7 @@ export function TrendControls({
       <div
         role="group"
         aria-label={text.filter}
+        data-scroll-x
         className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] mask-r-from-[calc(100%-3rem)]"
       >
         <CategoryChips categories={categories} search={search} onSearchChange={onSearchChange} />

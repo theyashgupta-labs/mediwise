@@ -35,7 +35,7 @@ const prose =
   "space-y-3 [&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6";
 
 const footerLink =
-  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[status=active]:text-foreground";
+  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring data-[status=active]:text-foreground";
 
 const openPages: Page[] = ["refunds", "contact"];
 
@@ -106,7 +106,7 @@ function DisclosureSection({
           aria-controls={`${id}-panel`}
           onClick={() => disclosure.toggle(id)}
           className={cn(
-            "flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
             buttonClassName,
           )}
         >
@@ -132,7 +132,7 @@ function SectionBody({ section, disclosure }: { section: PolicySection; disclosu
     <>
       <div className={prose} dangerouslySetInnerHTML={{ __html: section.body }} />
       {section.regions.length > 0 && (
-        <div className="divide-y rounded-xl border bg-card">
+        <div data-card className="divide-y rounded-xl border bg-card">
           {section.regions.map((region) => (
             <DisclosureSection
               key={region.id}

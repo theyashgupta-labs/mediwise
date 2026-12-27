@@ -14,14 +14,14 @@ type MoreListProps = {
 };
 
 const row =
-  "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset";
+  "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset";
 
 export function MoreList({ yearReview, recent, ask }: MoreListProps) {
   const text = dashboardMessages(useT());
   if (!yearReview && !recent && !ask) return null;
   return (
     <Section id="more" title={text.more} className={cn(!yearReview && !ask && "lg:hidden")}>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {yearReview}
         {recent && (
           <li className="lg:hidden">
@@ -54,7 +54,7 @@ export function MoreList({ yearReview, recent, ask }: MoreListProps) {
                     <button
                       type="button"
                       data-testid="ask-suggestion"
-                      className="flex min-h-11 w-full items-center pr-4 text-left text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-9"
+                      className="flex min-h-11 w-full items-center pr-4 text-left text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring md:min-h-9"
                       onClick={() => ask.onAsk(question)}
                     >
                       {question}

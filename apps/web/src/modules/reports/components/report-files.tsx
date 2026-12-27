@@ -33,7 +33,7 @@ export function ReportFiles({ files, className }: ReportFilesProps) {
         </p>
       ))}
       {otherDocuments.length > 0 && (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+        <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
           {otherDocuments.map((document) => (
             <li key={document.name} className="flex items-center gap-3 px-4 py-3">
               <FileTypeIcon name={document.name} />

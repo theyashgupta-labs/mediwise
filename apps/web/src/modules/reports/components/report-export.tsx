@@ -97,7 +97,7 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
   const t = useT();
   const shown = previous ? columnsWithPrevious : columns;
   return (
-    <div data-group className="overflow-x-auto paged:overflow-visible">
+    <div data-group data-scroll-x className="overflow-x-auto paged:overflow-visible">
       <table className="w-full min-w-[42rem] table-fixed border-collapse text-left paged:min-w-0 paged:leading-tight">
         <thead>
           <tr className="text-muted-foreground">

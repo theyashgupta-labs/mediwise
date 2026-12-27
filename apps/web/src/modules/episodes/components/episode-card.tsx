@@ -16,6 +16,7 @@ export function EpisodeCard({ episode }: EpisodeCardProps) {
   return (
     <section
       aria-labelledby={headingId}
+      data-card
       className="flex flex-col gap-4 rounded-xl border bg-card p-6 sm:flex-row sm:items-center sm:justify-between"
     >
       <div className="flex min-w-0 gap-3">

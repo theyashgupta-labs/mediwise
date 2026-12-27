@@ -29,7 +29,7 @@ function WatchRow({ item }: { item: WatchItem }) {
       to="/trends/$markerKey"
       params={{ markerKey: item.markerKey }}
       data-testid="watch-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 font-medium">{item.name}</span>
@@ -58,7 +58,11 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
   return (
     <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
       {items.length === 0 ? (
-        <p data-testid="watch-none" className="rounded-xl border bg-card p-4 text-muted-foreground">
+        <p
+          data-testid="watch-none"
+          data-card
+          className="rounded-xl border bg-card p-4 text-muted-foreground"
+        >
           {t.watch.none}
         </p>
       ) : (
@@ -66,6 +70,7 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
           <CappedList
             items={items}
             itemKey={(item) => item.markerKey}
+            data-card
             className="overflow-hidden rounded-xl border bg-card"
           >
             {(item) => <WatchRow item={item} />}

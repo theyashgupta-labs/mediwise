@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { policyVersion } from "@mediwise/shared";
 import { afterEach, expect, test, vi } from "vitest";
 import { log } from "../../middleware/logger.js";
@@ -14,6 +15,22 @@ import {
 
 const now = new Date("2026-10-14T05:00:00Z");
 const at = (iso: string) => new Date(iso);
+
+function claudeError(
+  status: number,
+  type: string,
+  message: string,
+  details?: Record<string, string>,
+) {
+  return Anthropic.APIError.generate(
+    status,
+    { type: "error", error: { type, message, details } },
+    undefined,
+    new Headers({ "request-id": "req_x" }),
+    { request: { method: "post", url: "https://api.anthropic.com/v1/messages" } },
+  ).message;
+}
+
 const ledgerRow = (reason: string, delta: number, createdAt: string, extra = {}) => ({
   id: `${reason}-${createdAt}`,
   createdAt: at(createdAt),
@@ -36,17 +53,47 @@ vi.mock("./admin.repo.js", () => ({
   listFailedReports: async () => [
     {
       id: "r1",
+      status: "failed",
       createdAt: new Date("2026-10-13T00:00:00Z"),
       reportError: "This file is already in your reports.",
-      jobError: null,
+      jobError: claudeError(402, "billing_error", "Billing failed"),
       canRetry: true,
     },
     {
       id: "r2",
+      status: "failed",
       createdAt: new Date("2026-10-12T00:00:00Z"),
       reportError: null,
       jobError: null,
       canRetry: false,
+    },
+    {
+      id: "r3",
+      status: "failed",
+      createdAt: new Date("2026-10-11T00:00:00Z"),
+      reportError: null,
+      jobError: claudeError(401, "authentication_error", "invalid x-api-key: sk-ant-test-only"),
+      canRetry: true,
+    },
+    {
+      id: "r4",
+      createdAt: new Date("2026-10-10T00:00:00Z"),
+      status: "done",
+      narrativeFailed: true,
+      findingsFailed: true,
+      reportError: null,
+      jobError: null,
+      canRetry: true,
+    },
+    {
+      id: "r5",
+      createdAt: new Date("2026-10-09T00:00:00Z"),
+      status: "done",
+      narrativeFailed: false,
+      findingsFailed: true,
+      reportError: null,
+      jobError: null,
+      canRetry: true,
     },
   ],
   listLedgerEvents: async (_filter: unknown, reasons: string[]) =>
@@ -146,10 +193,77 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
     errorClass("These files are larger than 40 MB together. Upload a smaller PDF.", null),
   ).toBe("too_large");
   const generic = "We could not read this report. Try again in a few minutes.";
-  expect(errorClass(generic, "529 Overloaded")).toBe("upstream");
   expect(errorClass(generic, "The worker stopped while running this job")).toBe("worker_stopped");
   expect(errorClass(generic, "Cannot read properties of undefined")).toBe("unexpected");
   expect(errorClass(null, null)).toBe("unexpected");
+});
+
+test.each([
+  [claudeError(401, "authentication_error", "invalid x-api-key"), "claude_key"],
+  [claudeError(403, "permission_error", "Access denied"), "claude_key"],
+  [claudeError(402, "billing_error", "Billing failed"), "claude_billing"],
+  [claudeError(400, "invalid_request_error", "Your credit balance is too low."), "claude_billing"],
+  [
+    claudeError(400, "invalid_request_error", "You reached your specified API usage limits."),
+    "claude_billing",
+  ],
+  [
+    claudeError(
+      400,
+      "invalid_request_error",
+      "You reached your specified workspace API usage limits.",
+    ),
+    "claude_billing",
+  ],
+  [
+    claudeError(429, "rate_limit_error", "Limit reached", {
+      error_code: "contract_spend_limit_reached",
+    }),
+    "claude_billing",
+  ],
+  [
+    claudeError(429, "rate_limit_error", "Limit reached", {
+      error_code: "enforced_spend_limit_reached",
+      scope: "workspace",
+    }),
+    "claude_billing",
+  ],
+  [claudeError(429, "rate_limit_error", "Too many requests"), "upstream"],
+  [claudeError(529, "overloaded_error", "Overloaded"), "upstream"],
+  [claudeError(400, "invalid_request_error", "Missing messages"), "unexpected"],
+  [claudeError(400, "invalid_request_error", "Organization on hold"), "unexpected"],
+  [
+    claudeError(400, "invalid_request_error", "Your credit balance is too low.", {
+      error_code: "organization_on_hold",
+    }),
+    "claude_on_hold",
+  ],
+  ["401 Unauthorized", "unexpected"],
+  ["Invalid API key", "unexpected"],
+  ["402 Payment Required", "unexpected"],
+  ["403 Forbidden", "unexpected"],
+])("the job error '%s' is classified as %s", (jobError, expected) => {
+  const reportError = "We could not read this report. Try again in a few minutes.";
+  expect(errorClass(reportError, jobError)).toBe(expected);
+});
+
+test.each([undefined, "https://example.com/appeal"])(
+  "only a job error identifies an organization hold with appeal URL %s",
+  (appealUrl) => {
+    const message = claudeError(400, "invalid_request_error", "Organization on hold", {
+      error_code: "organization_on_hold",
+      ...(appealUrl ? { appeal_url: appealUrl } : {}),
+    });
+    expect(errorClass(null, message)).toBe("claude_on_hold");
+    expect(errorClass(message, null)).toBe("unexpected");
+  },
+);
+
+test("only job errors can identify a Claude key or billing problem", () => {
+  expect(errorClass(claudeError(401, "authentication_error", "invalid x-api-key"), null)).toBe(
+    "unexpected",
+  );
+  expect(errorClass(claudeError(402, "billing_error", "Billing failed"), null)).toBe("unexpected");
 });
 
 test("a refund with a report returns a read credit, a refund without one takes back a purchase", () => {
@@ -193,8 +307,41 @@ test("the credit history totals each kind and keeps report credits apart from qu
 
 test("the failed reads carry an error class, never the raw error text", async () => {
   expect(await listFailedReads()).toEqual([
-    { id: "r1", createdAt: "2026-10-13T00:00:00.000Z", errorClass: "duplicate", canRetry: true },
-    { id: "r2", createdAt: "2026-10-12T00:00:00.000Z", errorClass: "unexpected", canRetry: false },
+    {
+      id: "r1",
+      createdAt: "2026-10-13T00:00:00.000Z",
+      errorClass: "duplicate",
+      canRetry: true,
+      failedSteps: [],
+    },
+    {
+      id: "r2",
+      createdAt: "2026-10-12T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: [],
+    },
+    {
+      id: "r3",
+      createdAt: "2026-10-11T00:00:00.000Z",
+      errorClass: "claude_key",
+      canRetry: true,
+      failedSteps: [],
+    },
+    {
+      id: "r4",
+      createdAt: "2026-10-10T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: ["narrative", "findings"],
+    },
+    {
+      id: "r5",
+      createdAt: "2026-10-09T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: ["findings"],
+    },
   ]);
 });
 

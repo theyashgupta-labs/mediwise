@@ -81,7 +81,7 @@ export function WhereYouSit({
     .join(" ");
 
   return (
-    <div className="space-y-4 rounded-xl border bg-card p-5 lg:p-6">
+    <div data-card className="space-y-4 rounded-xl border bg-card p-5 lg:p-6">
       <div className="space-y-2">
         <svg role="img" aria-label={label} className="block h-22 w-full overflow-visible">
           <text

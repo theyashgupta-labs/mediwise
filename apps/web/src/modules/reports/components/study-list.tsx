@@ -35,9 +35,10 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
   return (
     <details
       id={`study-${study.id}`}
+      data-card
       className="group/study scroll-mt-28 rounded-xl border bg-card open:flex open:h-full open:flex-col"
     >
-      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1 space-y-1.5">
           <h4 className="text-sm font-medium text-muted-foreground">
             {studyTitle(study)}
@@ -143,7 +144,10 @@ export function StudyList({ studies, images, alertIds }: StudyListProps) {
       ))}
       {images.map((name) => (
         <li key={name}>
-          <article className="flex h-full flex-col gap-2 rounded-xl border border-dashed bg-card p-5">
+          <article
+            data-card
+            className="flex h-full flex-col gap-2 rounded-xl border border-dashed bg-card p-5"
+          >
             <h4 className="flex items-center gap-2 font-semibold">
               <FileImage className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 truncate">{name}</span>
