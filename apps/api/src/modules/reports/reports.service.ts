@@ -41,7 +41,7 @@ import {
 import { env } from "../../config/env.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { jobQueued } from "../../lib/job-wake.js";
-import { pdfPageTexts } from "../../lib/poppler.js";
+import { pdfPageCount } from "../../lib/poppler.js";
 import { createSignedUploadUrl, download, list, readFileHeader } from "../../lib/storage.js";
 import { log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
@@ -136,12 +136,25 @@ async function assertReportFileTypes(files: Awaited<ReturnType<typeof repo.listR
   );
 }
 
-async function pdfPageCount(path: string) {
-  const bytes = await download(path);
+let pdfQueue = Promise.resolve();
+
+async function countStoredPdf(path: string) {
+  const count = pdfQueue.then(async () => {
+    const bytes = await download(path);
+    try {
+      return await pdfPageCount(bytes);
+    } finally {
+      releaseFileBytes(bytes);
+    }
+  });
+  pdfQueue = count.then(
+    () => undefined,
+    () => undefined,
+  );
   try {
-    return (await pdfPageTexts(bytes))?.length ?? 0;
-  } finally {
-    releaseFileBytes(bytes);
+    return await count;
+  } catch {
+    throw new AppError(503, "MediWise cannot read reports at the moment. Try again later.");
   }
 }
 
@@ -149,7 +162,7 @@ async function assertReportPageLimit(files: Awaited<ReturnType<typeof repo.listR
   let pages = 0;
   for (const file of files) {
     if (file.skipReason) continue;
-    pages += file.mime === "application/pdf" ? await pdfPageCount(file.storagePath) : 1;
+    pages += file.mime === "application/pdf" ? await countStoredPdf(file.storagePath) : 1;
     if (pages > maxReportPages) {
       throw new AppError(422, "This report has more than 100 pages. Upload 100 pages or fewer.");
     }

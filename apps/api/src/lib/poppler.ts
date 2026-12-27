@@ -24,6 +24,28 @@ async function withPdf<T>(data: Buffer, read: (path: string, dir: string) => Pro
   }
 }
 
+export async function pdfPageCount(data: Buffer) {
+  return withPdf(data, async (path) => {
+    try {
+      const { stdout } = await runPdfTool("pdfinfo", [path]);
+      const match = /^Pages:[ \t]+(\d+)[ \t]*$/m.exec(stdout);
+      if (!match) throw new Error("pdfinfo did not return a page count");
+      return Number(match[1]);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "number" &&
+        error.code > 0 &&
+        !("killed" in error && error.killed)
+      ) {
+        return 0;
+      }
+      throw error;
+    }
+  });
+}
+
 /** Under 100 characters signals a scan needing an image (null), distinct from extraction failure (undefined). */
 export async function pdfPageTexts(data: Buffer): Promise<(string | null)[] | undefined> {
   try {

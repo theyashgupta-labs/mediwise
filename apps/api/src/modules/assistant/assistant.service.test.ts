@@ -7,9 +7,10 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
+import { problemText } from "../../common/problem-copy.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
-import { dailyCapCopy, questionsPerDay, unavailableCopy } from "./assistant.copy.js";
+import { dailyCapCopy, questionsPerDay, unavailableCopy, userLimitCopy } from "./assistant.copy.js";
 import type { insertQuestion, StoredSnapshot } from "./assistant.repo.js";
 
 const ids = vi.hoisted(() => ({
@@ -1599,7 +1600,21 @@ test("at the 30-day limit gate answers still work and paid questions get a 503",
   const { ask, charges } = paidQuestions("month-limit");
   expect((await ask("urgent", "I have chest pain")).refusalKind).toBe("emergency");
   expect((await ask("dose", "How many mg?")).refusalKind).toBe("treatment");
-  await expect(ask("paid")).rejects.toMatchObject({ status: 503, message: unavailableCopy });
+  await expect(ask("paid")).rejects.toMatchObject({ status: 503, message: userLimitCopy });
+  store.isOverBudget.mockResolvedValue(true);
+  await expect(ask("both", "What was my HbA1c?")).rejects.toMatchObject({
+    status: 503,
+    message: userLimitCopy,
+  });
   expect(store.create).not.toHaveBeenCalled();
   expect(charges).not.toContain(true);
+});
+
+test("the 30-day limit includes emergency numbers in English and Hindi", () => {
+  expect(userLimitCopy).toBe(
+    "The assistant is not available now. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416. Try again later.",
+  );
+  expect(problemText(userLimitCopy, "hi")).toBe(
+    "सहायक अभी उपलब्ध नहीं है। अगर आपकी तबीयत बहुत खराब है या आप खुद को नुकसान पहुंचाने के बारे में सोचते हैं, तो अभी अपने स्थानीय आपातकालीन नंबर पर कॉल करें। भारत में 112 पर कॉल करें। भारत में मानसिक स्वास्थ्य सहायता के लिए Tele-MANAS को 14416 पर कॉल करें। बाद में फिर कोशिश करें।",
+  );
 });

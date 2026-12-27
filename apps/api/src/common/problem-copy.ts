@@ -160,6 +160,10 @@ const hindi = {
   "The webhook signature is not valid.": review("वेबहुक का हस्ताक्षर मान्य नहीं है।"),
   "We could not save this question. Try again.": review("हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।"),
   "We could not find this question": review("हमें यह सवाल नहीं मिला।"),
+  "The assistant is not available now. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416. Try again later.":
+    review(
+      "सहायक अभी उपलब्ध नहीं है। अगर आपकी तबीयत बहुत खराब है या आप खुद को नुकसान पहुंचाने के बारे में सोचते हैं, तो अभी अपने स्थानीय आपातकालीन नंबर पर कॉल करें। भारत में 112 पर कॉल करें। भारत में मानसिक स्वास्थ्य सहायता के लिए Tele-MANAS को 14416 पर कॉल करें। बाद में फिर कोशिश करें।",
+    ),
   "The assistant is not available now. Try again later.": review(
     "सहायक अभी उपलब्ध नहीं है। बाद में फिर कोशिश करें।",
   ),

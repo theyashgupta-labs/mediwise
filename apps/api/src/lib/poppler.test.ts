@@ -1,9 +1,23 @@
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { expect, test } from "vitest";
-import { compactPageTexts, pdfPageTexts, renderPdfHeader, renderPdfPage } from "./poppler.js";
+import {
+  compactPageTexts,
+  pdfPageCount,
+  pdfPageTexts,
+  renderPdfHeader,
+  renderPdfPage,
+} from "./poppler.js";
 
 const twoPages = () => readFile(new URL("../../fixtures/two-pages.pdf", import.meta.url));
+
+test("pdfinfo counts both text and scanned pages", async () => {
+  expect(await pdfPageCount(await twoPages())).toBe(2);
+});
+
+test("a file rejected by pdfinfo contributes zero pages", async () => {
+  expect(await pdfPageCount(Buffer.from("not a PDF"))).toBe(0);
+});
 
 test("a page with a text layer returns its text and a page without one returns null", async () => {
   const pages = await pdfPageTexts(await twoPages());

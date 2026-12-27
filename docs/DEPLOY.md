@@ -164,6 +164,12 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
 | `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
 
+The API accepts up to 100 pages per upload. Each photo counts as one page.
+Each user can spend up to 200 cents on jobs in any 24 hours.
+Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+Operator retries are exempt from the page limit and both user spending limits.
+The global monthly cap still applies.
+
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
 Vite reads the `VITE_` variables when the web builds. The web workflow builds on GitHub Actions, so the values live in the repository secrets and variables. The Pages project has no build of its own, so variables set in the Cloudflare dashboard do nothing. After you change a value, run the deploy again (Actions, `deploy-web`, Run workflow).
@@ -750,7 +756,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the global monthly cap and both user spending limits. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -768,9 +774,9 @@ Before you run the command, check old `step=identity_check` warnings because it 
 
 A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
 
-A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
+A large run counts toward the monthly Claude cap and can pause user reads. Each re-read counts toward the owner's 24-hour and 30-day limits. At the 30-day limit, the API blocks new uploads. The command checks all three limits between reports. One report can exceed a cap by the cost of that read.
 
-The command stops the entire run when spending reaches either cap. The warning gives the cap, the first unread report ID and the number of unread reports. When the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
+The command stops the entire run when spending reaches any limit. The warning gives the cap, the first unread report ID and the number of unread reports. When the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 

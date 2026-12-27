@@ -1,4 +1,5 @@
 import { policyVersion, reportStatuses } from "@mediwise/shared";
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
@@ -29,6 +30,7 @@ const edge = vi.hoisted(() => {
   return {
     queued,
     monthCents: 0,
+    pdfPageCount: vi.fn(async (bytes: Buffer) => bytes[0] ?? 0),
     download: vi.fn(async (_path: string) => Buffer.alloc(1, 1)),
     list: vi.fn(async () => [{ name: "0.pdf", metadata: { size: 1 } }]),
     listRemovablePaths: vi.fn(async (after?: string, prefix = "") =>
@@ -155,7 +157,7 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
 
 vi.mock("../../lib/poppler.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/poppler.js")>()),
-  pdfPageTexts: async (bytes: Buffer) => (bytes[0] ? Array<null>(bytes[0]).fill(null) : undefined),
+  pdfPageCount: edge.pdfPageCount,
 }));
 
 vi.mock("../../lib/storage.js", () => ({
@@ -169,6 +171,7 @@ vi.mock("../../lib/storage.js", () => ({
 beforeEach(() => {
   edge.monthCents = 0;
   edge.download.mockReset();
+  edge.pdfPageCount.mockReset();
   vi.mocked(repo.insertDraftReport).mockClear();
   edge.queued.clear();
   edge.remove.mockReset();
@@ -863,4 +866,70 @@ test("the 30-day limit blocks a paid Hindi translation", async () => {
     "We cannot write the Hindi text at the moment. Try again later.",
   );
   expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("parallel confirmations and a user retry share one PDF download at a time", async () => {
+  edge.findReportById
+    .mockResolvedValueOnce({ status: "draft" })
+    .mockResolvedValueOnce({ status: "draft" })
+    .mockResolvedValueOnce({ status: "failed" })
+    .mockResolvedValue({ status: "queued" });
+  for (const path of ["alice/a", "bob/b", "carol/c"]) {
+    edge.listReportFiles.mockResolvedValueOnce([
+      { storagePath: `${path}/0.pdf`, size: 1, mime: "application/pdf" },
+    ]);
+  }
+  const buffers: Buffer[] = [];
+  let active = 0;
+  let peak = 0;
+  edge.download.mockImplementation(async () => {
+    for (const bytes of buffers) expect(bytes.byteLength).toBe(0);
+    peak = Math.max(peak, ++active);
+    await setImmediate();
+    active--;
+    const bytes = Buffer.alloc(1, 1);
+    buffers.push(bytes);
+    return bytes;
+  });
+  edge.pdfPageCount.mockImplementation(async () => {
+    await setImmediate();
+    return 1;
+  });
+
+  const results = await Promise.all([
+    markReportUploaded("alice", "a"),
+    markReportUploaded("bob", "b"),
+    retryReport("carol", "c"),
+  ]);
+  expect(results.map((report) => report.status)).toEqual(["queued", "queued", "queued"]);
+  expect(peak).toBe(1);
+  expect(buffers).toHaveLength(3);
+  for (const bytes of buffers) expect(bytes.byteLength).toBe(0);
+});
+
+const readUnavailable = "MediWise cannot read reports at the moment. Try again later.";
+
+test.each(["download", "count"])("a failed PDF %s allows the next confirmation", async (step) => {
+  const bytes = Buffer.alloc(1, 1);
+  if (step === "download") edge.download.mockRejectedValueOnce(new Error("Storage offline"));
+  else {
+    edge.download.mockResolvedValueOnce(bytes);
+    edge.pdfPageCount.mockRejectedValueOnce(new Error("Timeout"));
+  }
+  await expectReportLimit(markReportUploaded("owner", "id"), 503, readUnavailable);
+  expect(repo.queueDraftReport).not.toHaveBeenCalled();
+  if (step === "count") expect(bytes.byteLength).toBe(0);
+
+  edge.findReportById
+    .mockResolvedValueOnce({ status: "draft" })
+    .mockResolvedValueOnce({ status: "queued" });
+  await expect(markReportUploaded("owner", "id")).resolves.toMatchObject({ status: "queued" });
+  expect(repo.queueDraftReport).toHaveBeenCalledOnce();
+});
+
+test("a PDF count failure prevents a user retry from queueing", async () => {
+  edge.findReportById.mockResolvedValueOnce({ status: "failed" });
+  edge.pdfPageCount.mockRejectedValueOnce(new Error("pdfinfo unavailable"));
+  await expectReportLimit(retryReport("owner", "id"), 503, readUnavailable);
+  expect(repo.requeueFailedReport).not.toHaveBeenCalled();
 });
