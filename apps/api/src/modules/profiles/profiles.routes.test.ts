@@ -158,6 +158,13 @@ test("a saved family member stores the date of the permission tick", async () =>
   expect(rowOf(id)).toMatchObject({ permissionConfirmedAt: today, guardianConfirmedAt: null });
 });
 
+async function listedProfile(id: string) {
+  const response = await call("GET", "/profiles");
+  expect(response.status).toBe(200);
+  const profiles = (await response.json()) as { id: string }[];
+  return profiles.find((profile) => profile.id === id);
+}
+
 test("a child under 18 needs the guardian tick and stores its date", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(today);
@@ -165,7 +172,11 @@ test("a child under 18 needs the guardian tick and stores its date", async () =>
   const res = await call("POST", "/profiles", "alice", { ...child, guardianConfirmed: true });
   expect(res.status).toBe(201);
   const { id } = (await res.json()) as { id: string };
-  expect(rowOf(id).guardianConfirmedAt).toEqual(today);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: child.dateOfBirth,
+    guardianConfirmedAt: today.toISOString(),
+    permissionConfirmedAt: today.toISOString(),
+  });
 });
 
 test("a guardian tick on an adult stores no guardian date", async () => {
@@ -179,11 +190,16 @@ test("confirming an existing profile dates the tick once and keeps the first dat
   rowOf(id).permissionConfirmedAt = null;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(today);
-  await call("PATCH", `/profiles/${id}`, "alice", { permissionConfirmed: true });
-  expect(rowOf(id).permissionConfirmedAt).toEqual(today);
+  const path = `/profiles/${id}`;
+  expect((await call("PATCH", path, "alice", { permissionConfirmed: true })).status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({ permissionConfirmedAt: today.toISOString() });
   vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
-  await call("PATCH", `/profiles/${id}`, "alice", { permissionConfirmed: true, name: "Asha R" });
-  expect(rowOf(id).permissionConfirmedAt).toEqual(today);
+  const renamed = await call("PATCH", path, "alice", { permissionConfirmed: true, name: "Asha R" });
+  expect(renamed.status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({
+    name: "Asha R",
+    permissionConfirmedAt: today.toISOString(),
+  });
 });
 
 test("a new date of birth under 18 needs the guardian tick unless one is on record", async () => {
@@ -192,14 +208,25 @@ test("a new date of birth under 18 needs the guardian tick unless one is on reco
   const { id } = await createMember();
   const path = `/profiles/${id}`;
   expect((await call("PATCH", path, "alice", { dateOfBirth: "2015-05-01" })).status).toBe(400);
-  expect(rowOf(id).dateOfBirth).toBe("1960-02-29");
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "1960-02-29",
+    guardianConfirmedAt: null,
+  });
   const res = await call("PATCH", path, "alice", {
     dateOfBirth: "2015-05-01",
     guardianConfirmed: true,
   });
   expect(res.status).toBe(200);
-  expect(rowOf(id).guardianConfirmedAt).toEqual(today);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "2015-05-01",
+    guardianConfirmedAt: today.toISOString(),
+  });
+  vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
   expect((await call("PATCH", path, "alice", { dateOfBirth: "2015-06-01" })).status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "2015-06-01",
+    guardianConfirmedAt: today.toISOString(),
+  });
 });
 
 test("the self profile stores no consent dates", async () => {

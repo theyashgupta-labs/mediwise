@@ -4,9 +4,10 @@ import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
-import { purgePendingSaves } from "../spend/index.js";
+import { purgePendingSaves, userCostCentsLastDay } from "../spend/index.js";
 import { yearReviewRoutes } from "../year-review/index.js";
 import { episodesRoutes, profileEpisodesRoutes, reportEpisodeRoutes } from "./episodes.routes.js";
+import { currentEpisodeSummary } from "./episodes.service.js";
 
 const ids = vi.hoisted(() => ({
   profile: "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10",
@@ -40,6 +41,7 @@ const store = vi.hoisted(() => {
   };
   type Marker = { markerKey: string; value: number; unit: string; status: string };
   const reports: Report[] = [];
+  const jobs: { userId?: string; outputTokens: number }[] = [];
   const episodes: Episode[] = [];
   const markers = new Map<string, Marker[]>();
   const dismissed = new Map<string, string>();
@@ -54,7 +56,8 @@ const store = vi.hoisted(() => {
     owners,
     create,
     drafts: [] as string[],
-    jobs: [] as { outputTokens: number }[],
+    jobs,
+    listJobsThisMonth: async () => structuredClone(jobs),
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
         ownerOf(id) === owner ? { id, isSelf: true } : undefined,
@@ -169,9 +172,10 @@ vi.mock("../spend/spend.repo.js", () => ({
     store.drafts.filter((owner) => owner === userId).length,
   insertLostUsage: async (userId: string, tokens: { outputTokens: number; draft?: true }) => {
     if (tokens.draft) store.drafts.push(userId);
-    store.jobs.push(tokens);
+    store.jobs.push(structuredClone({ userId, ...tokens }));
   },
-  listJobsThisMonth: async () => [...store.jobs],
+  listJobsThisMonth: store.listJobsThisMonth,
+  listUserJobsLastDay: async (userId: string) => store.jobs.filter((job) => job.userId === userId),
   listQuestionsThisMonth: async () => [],
 }));
 vi.mock("../trends/trends.repo.js", () => ({
@@ -693,15 +697,19 @@ describe("episode page", () => {
     expect(first.status).toBe(200);
     const sentences = goodSummary.map(({ text }) => text);
     expect(first.body.summary).toEqual(sentences);
-    expect(store.episodes[0]!.summary).toBeNull();
+    expect((await store.repo.findOwnedEpisode("alice", id))?.summary).toBeNull();
+    await expect(currentEpisodeSummary("alice", id)).resolves.toBeNull();
     expect(store.create).toHaveBeenCalledTimes(1);
 
     const retry = await call("GET", `/episodes/${id}`);
 
     expect(store.create).toHaveBeenCalledTimes(1);
     expect(retry).toMatchObject({ status: 200, body: { summary: sentences } });
-    expect(store.episodes[0]!.summary?.sentences).toEqual(sentences);
-    expect(store.jobs).toMatchObject([{ outputTokens: 90 }]);
+    await expect(currentEpisodeSummary("alice", id)).resolves.toEqual(sentences);
+    expect(await store.listJobsThisMonth()).toMatchObject([{ userId: "alice", outputTokens: 90 }]);
+    await expect(userCostCentsLastDay("alice")).resolves.toBeGreaterThan(0);
+    await expect(userCostCentsLastDay("bob")).resolves.toBe(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
   });
 
   test.each(ids.reports)("deleting visit %s discards the unsaved summary", async (reportId) => {
