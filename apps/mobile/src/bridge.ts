@@ -155,7 +155,9 @@ function scrollFocusedField() {
 
 function watchLaunch() {
   const root = document.querySelector("#root");
-  if (!root || root.childElementCount) return;
+  if (!root) return;
+  const hasRoute = () => [...root.children].some((child) => !child.matches("section[aria-live]"));
+  if (hasRoute()) return;
   const hindi = document.documentElement.lang === "hi";
   const message = document.createElement("div");
   message.setAttribute("role", "status");
@@ -177,7 +179,7 @@ function watchLaunch() {
     message.append(retry);
   }, 15_000);
   const observer = new MutationObserver(() => {
-    if (!root.childElementCount) return;
+    if (!hasRoute()) return;
     clearTimeout(loading);
     clearTimeout(failure);
     message.remove();

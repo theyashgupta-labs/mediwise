@@ -413,13 +413,22 @@ test.each(["open", "put", "missing"])(
 );
 
 test.each([
-  ["en", "MediWise is loading.", "MediWise could not load.", "Try again"],
-  ["hi", "MediWise खुल रहा है।", "MediWise नहीं खुल सका।", "फिर से कोशिश करें"],
+  ["en", "absent", "MediWise is loading.", "MediWise could not load.", "Try again"],
+  ["hi", "absent", "MediWise खुल रहा है।", "MediWise नहीं खुल सका।", "फिर से कोशिश करें"],
+  ["en", "initial", "MediWise is loading.", "MediWise could not load.", "Try again"],
+  ["en", "delayed", "MediWise is loading.", "MediWise could not load.", "Try again"],
 ])(
-  "an empty launch offers a retry in %s before modules finish loading",
-  async (lang, loading, error, retry) => {
+  "launch keeps the %s retry until the route renders with the toaster %s",
+  async (lang, timing, loading, error, retry) => {
     vi.useFakeTimers();
-    const root = { childElementCount: 0, after: vi.fn() };
+    const toaster = { matches: (selector: string) => selector === "section[aria-live]" };
+    const root = {
+      children: timing === "initial" ? [toaster] : [],
+      get childElementCount() {
+        return this.children.length;
+      },
+      after: vi.fn(),
+    };
     const message = { style: {}, setAttribute: vi.fn(), remove: vi.fn(), append: vi.fn() };
     const button = { style: {}, onclick: vi.fn() };
     Object.assign(document, {
@@ -445,7 +454,13 @@ test.each([
     expect(root.after).toHaveBeenCalledWith(message);
     expect(message.setAttribute).toHaveBeenCalledWith("role", "status");
     expect(message).toMatchObject({ textContent: loading });
+    if (timing === "delayed") {
+      root.children.push(toaster);
+      changed();
+    }
+    expect(message.remove).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(12_000);
+    expect(message.remove).not.toHaveBeenCalled();
     expect(message).toMatchObject({ textContent: error });
     expect(message.append).toHaveBeenCalledWith(button);
     expect(button).toMatchObject({
@@ -454,7 +469,7 @@ test.each([
     });
     button.onclick();
     expect(location.reload).toHaveBeenCalledOnce();
-    root.childElementCount = 1;
+    root.children.push({ matches: () => false });
     changed();
     expect(message.remove).toHaveBeenCalledOnce();
   },
