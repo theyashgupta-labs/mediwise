@@ -23,7 +23,7 @@ export async function clearExpiredShare() {
   const response = await caches.match(shareKey, { cacheName: shareCache });
   if (!response) return;
   const keep = await freshShare(response).catch(
-    () => "location" in globalThis && location.search.includes("shared=1"),
+    () => "location" in globalThis && /shared(=|%3D)1/i.test(location.search),
   );
   if (!keep) await clearSharedFiles();
 }

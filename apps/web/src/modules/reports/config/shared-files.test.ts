@@ -89,15 +89,18 @@ test("a failed cache read warns on upload", async () => {
   expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
 });
 
-test("session cleanup keeps an unparseable share until upload can warn and discard it", async () => {
-  vi.stubGlobal("location", { search: "?shared=1" });
-  const stored = storeShare();
-  stored.set("mediwise-share", "invalid");
-  await clearExpiredShare();
-  expect(stored.size).toBe(1);
-  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
-  expect(stored.size).toBe(0);
-});
+test.each(["?shared=1", "?next=%2Freports%2Fupload%3Fshared%3D1"])(
+  "session cleanup keeps an unparseable share for upload with %s",
+  async (search) => {
+    vi.stubGlobal("location", { search });
+    const stored = storeShare();
+    stored.set("mediwise-share", "invalid");
+    await clearExpiredShare();
+    expect(stored.size).toBe(1);
+    expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
+    expect(stored.size).toBe(0);
+  },
+);
 
 test("a rejected read skips only that file and warns about the incomplete share", async () => {
   const form = new FormData();
