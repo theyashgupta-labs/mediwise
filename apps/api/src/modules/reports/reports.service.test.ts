@@ -32,7 +32,7 @@ const edge = vi.hoisted(() => {
     queued,
     monthCents: 0,
     pdfPageCount: vi.fn(async (bytes: Buffer) => bytes[0] ?? 0),
-    download: vi.fn(async (_path: string) => Buffer.alloc(1, 1)),
+    download: vi.fn<(path: string) => Promise<Buffer>>(async () => Buffer.alloc(1, 1)),
     list: vi.fn(async () => [{ name: "0.pdf", metadata: { size: 1 } }]),
     listRemovablePaths: vi.fn(async (after?: string, prefix = "") =>
       after ? [] : [...queued].filter((path) => path.startsWith(prefix)),
