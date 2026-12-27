@@ -17,13 +17,21 @@ type TrajectoryPoint = {
 
 type TrajectoryProps = {
   points: TrajectoryPoint[];
+  currentLabel: string;
   band: Bounds | null;
   unit?: string;
   precision: number;
   today: Date;
 };
 
-export function Trajectory({ points, band, unit, precision, today }: TrajectoryProps) {
+export function Trajectory({
+  points,
+  currentLabel,
+  band,
+  unit,
+  precision,
+  today,
+}: TrajectoryProps) {
   const t = useT();
   const index = points.findIndex((point) => point.current);
   const current = points[index];
@@ -59,6 +67,7 @@ export function Trajectory({ points, band, unit, precision, today }: TrajectoryP
           {change && <div className="lg:hidden">{change}</div>}
           <ValueChart
             points={points}
+            currentLabel={currentLabel}
             band={band}
             bandLabel={bandText}
             unit={unit}

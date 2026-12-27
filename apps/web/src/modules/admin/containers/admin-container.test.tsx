@@ -216,3 +216,17 @@ test("a 404 on a refetch after the admin right goes away shows not found with a 
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByRole("heading", { name: "Operator" })).toBeNull();
 });
+
+test("a failed admin request has a page heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/credits": () => problem(500) });
+  await renderApp("/admin");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "The credit history did not load." }),
+  ).toBeTruthy();
+});
+
+test("the failed reads error stays inline under the admin heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/failed-reports": () => problem(500) });
+  await renderApp("/admin");
+  expect((await screen.findByText("The failed reads did not load.")).tagName).toBe("P");
+});

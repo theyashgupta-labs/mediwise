@@ -35,7 +35,9 @@ export function MarkerContainer() {
 
   if (query.isPending) return <LoadingState variant="page" />;
   if (query.isError) {
-    return <ErrorState message={t.markers.page.loadError} onRetry={() => query.refetch()} />;
+    return (
+      <ErrorState level={1} message={t.markers.page.loadError} onRetry={() => query.refetch()} />
+    );
   }
   if (!query.data) {
     return (
@@ -88,6 +90,7 @@ export function MarkerContainer() {
             </Section>
           )}
           <Trajectory
+            currentLabel={report.title ?? t.report.title}
             points={history.map((point) => ({
               key: point.reportId,
               day: point.collectedAt ?? point.createdAt,

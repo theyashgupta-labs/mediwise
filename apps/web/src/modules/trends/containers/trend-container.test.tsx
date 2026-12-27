@@ -126,4 +126,17 @@ test("a trend with a change names its direction in visible text and marks only t
   const word = await screen.findByText(messages.en.trends.direction.worsening);
   expect(word.className).not.toContain("sr-only");
   await waitFor(() => expect(screen.getAllByTestId("chart-tick")).toHaveLength(1));
+  expect(
+    screen.getByRole("img", {
+      name: /: 2\.1 µIU\/mL \(Optimal\), .*: 3\.7 µIU\/mL \(Watch\) \(Latest\),/,
+    }),
+  ).toBeTruthy();
+});
+
+test("a failed trend request has a page heading", async () => {
+  network(() => problem(500), missing);
+  await renderApp("/trends/tsh");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this trend." }),
+  ).toBeTruthy();
 });

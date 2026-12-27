@@ -1,5 +1,5 @@
 import { createRouter } from "@tanstack/react-router";
-import { RouteError } from "@/common/components/route-error";
+import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { adoptLangParam, syncLocale } from "@/common/hooks/use-locale";
 import { queryClient } from "@/config/query-client";
@@ -14,6 +14,7 @@ export const router = createRouter({
   routeTree,
   scrollRestoration: true,
   defaultErrorComponent: RouteError,
+  defaultNotFoundComponent: RouteNotFound,
 });
 
 supabase.auth.onAuthStateChange((event, session) => {

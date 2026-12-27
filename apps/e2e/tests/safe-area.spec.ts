@@ -48,14 +48,14 @@ test("public pages keep their first link below the status bar", async ({ page })
   await expectSafe(page.getByTestId("shell-offline"));
   await page.context().setOffline(false);
   await page.goto("/unknown-safe-area-page");
-  const notFound = page.getByText("Not Found", { exact: true });
-  await expect(notFound).toBeVisible();
-  const textTop = await notFound.evaluate((paragraph) => {
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    return range.getBoundingClientRect().top;
+  const notFound = page.getByRole("heading", {
+    level: 1,
+    name: "We could not find this page",
+    exact: true,
   });
-  expect(textTop).toBeGreaterThanOrEqual(top);
+  await expect(notFound).toBeVisible();
+  const wrapper = page.locator("#root > div").filter({ has: notFound });
+  await expect(wrapper).toHaveCSS("padding-top", "86px");
 });
 
 test.describe("signed in", () => {

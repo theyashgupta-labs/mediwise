@@ -1,8 +1,13 @@
 /** @vitest-environment jsdom */
-import { cleanup, renderHook } from "@testing-library/react";
+import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
@@ -184,4 +189,52 @@ test.each(["INITIAL_SESSION", "SIGNED_IN"])("%s removes an expired share", async
   storage.share("expired.pdf", Date.now() - 600_001);
   auth.enter(event === "SIGNED_IN" ? "B" : null, event);
   await vi.waitFor(() => expect(storage.names()).toEqual([]));
+});
+
+test("an unknown URL shows a page heading and one link home", async () => {
+  const app = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/unknown-page"] }),
+    defaultNotFoundComponent: router.options.defaultNotFoundComponent,
+  });
+  render(<RouterProvider router={app} />);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
+  ).toBeTruthy();
+  expect(screen.getByText("The page does not exist, or your account cannot open it.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+});
+
+function renderFailedRoute(message: string) {
+  const app = createRouter({
+    routeTree: createRootRoute({
+      loader: () => {
+        throw new Error(message);
+      },
+    }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    defaultErrorComponent: router.options.defaultErrorComponent,
+  });
+  render(<RouterProvider router={app} />);
+}
+
+test("a route error shows a page heading and a link home without error details", async () => {
+  renderFailedRoute("Sample loader failure");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not show this page" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(screen.queryByRole("paragraph")).toBeNull();
+  expect(screen.queryByText(/Sample loader failure/)).toBeNull();
+});
+
+test("a chunk error gives the update message a page heading", async () => {
+  renderFailedRoute("Failed to fetch dynamically imported module");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "MediWise has a new version." }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
 });

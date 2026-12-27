@@ -9,6 +9,7 @@ test("an empty state can title a page or a section", () => {
   const view = render(<EmptyState {...props} level={1} />);
   try {
     expect(screen.getByRole("heading", { level: 1, name: props.title })).toBeTruthy();
+    expect(screen.getByText(props.body)).toBeTruthy();
     view.rerender(<EmptyState {...props} />);
     expect(screen.getByRole("heading", { level: 2, name: props.title })).toBeTruthy();
     view.rerender(<EmptyState {...props} level={4} />);
