@@ -514,6 +514,28 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     },
   );
 
+  test.each([true, false])(
+    "an unclear refund directs the buyer to their bank statement when partialRefund is %s",
+    async (partialRefund) => {
+      orderNetwork(() => ({
+        id: orderId,
+        status: "refunded",
+        credits: 5,
+        partialRefund,
+        refundUnclear: true,
+      }));
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      const message =
+        locale === "en"
+          ? "The payment provider returned money for this order. Check your bank statement for the amount."
+          : "पेमेंट सेवा देने वाली कंपनी ने इस ऑर्डर के लिए पैसे लौटाए। रकम के लिए अपना बैंक स्टेटमेंट देखें।";
+      const status = await screen.findByTestId("purchase-status-refunded");
+      expect(status.textContent).toBe(message);
+      expect(screen.queryByText(refunded)).toBeNull();
+      expect(screen.queryByText(t.payments.status.partialRefund)).toBeNull();
+    },
+  );
+
   test("a partial refund says the provider returned only part of the money", async () => {
     orderNetwork(() => ({ id: orderId, status: "refunded", credits: 5, partialRefund: true }));
     await app.renderApp(`/credits?order=${orderId}`, { locale });

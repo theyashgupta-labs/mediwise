@@ -7,9 +7,15 @@ type PurchaseStatusProps = {
   status: "waiting" | "paid" | "refunded" | "late";
   credits: number;
   partialRefund: boolean;
+  refundUnclear?: boolean;
 };
 
-export function PurchaseStatus({ status, credits, partialRefund }: PurchaseStatusProps) {
+export function PurchaseStatus({
+  status,
+  credits,
+  partialRefund,
+  refundUnclear = false,
+}: PurchaseStatusProps) {
   const t = paymentsMessages(useT());
   const Icon = status === "paid" ? CircleCheck : status === "refunded" ? Undo2 : Clock;
   return (
@@ -28,7 +34,12 @@ export function PurchaseStatus({ status, credits, partialRefund }: PurchaseStatu
       />
       {status === "waiting" && t.status.waiting}
       {status === "paid" && t.status.paid(credits)}
-      {status === "refunded" && (partialRefund ? t.status.partialRefund : t.status.refunded)}
+      {status === "refunded" &&
+        (refundUnclear
+          ? t.status.refundUnclear
+          : partialRefund
+            ? t.status.partialRefund
+            : t.status.refunded)}
       {status === "late" && t.status.late}
     </p>
   );
