@@ -19,6 +19,7 @@ import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/
 import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
+import { preference } from "../reports/index.js";
 import {
   isDraftLimited,
   pendingRequest,
@@ -228,6 +229,10 @@ function studyKey(index: number) {
 
 /** Engine facts exclude private episode names and notes from the prompt. */
 function episodeFacts(episode: Episode, total: number) {
+  const byKey = (a: { markerKey: string }, b: { markerKey: string }) =>
+    a.markerKey.localeCompare(b.markerKey);
+  const repeated = episode.repeated.toSorted(byKey);
+  const outstanding = episode.outstanding.markers.toSorted(byKey);
   const count = episode.timeline.length;
   const reports = count === total ? count : `newest ${count} of ${total}`;
   const status = (value: string | null) => (value ? value : "no status");
@@ -236,12 +241,12 @@ function episodeFacts(episode: Episode, total: number) {
     "",
     "Episode key list. Cite only these keys.",
     "Markers with two values or more (key | name | values in date order with status | direction from first to last):",
-    ...episode.repeated.map(
+    ...repeated.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.points.map((p) => `${p.value}${m.unit ? ` ${m.unit}` : ""} (${status(p.status)})`).join(", ")} | ${m.direction}`,
     ),
     "Markers with one value and watch or risk status (key | name | value | status):",
-    ...episode.outstanding.markers.map(
+    ...outstanding.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.value ?? m.valueText}${m.unit ? ` ${m.unit}` : ""} | ${m.status}`,
     ),
@@ -299,9 +304,26 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
   return null;
 }
 
+function byRow(a: Parameters<typeof preference>[0], b: Parameters<typeof preference>[0]) {
+  const order = preference(b) - preference(a);
+  if (order !== 0) return order;
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadEpisode>>) {
   for (let dropped = 0; dropped < visits.length; dropped++) {
-    const episode = dropped === 0 ? page : buildEpisode(visits.slice(dropped));
+    const episode = buildEpisode(
+      visits.slice(dropped).map((visit) => ({
+        ...visit,
+        markers: visit.markers.toSorted(byRow),
+        studies: visit.studies.map((study) => ({
+          ...study,
+          measurements: study.measurements.toSorted(byRow),
+        })),
+      })),
+    );
     const facts = episodeFacts(episode, visits.length);
     const keys = [
       ...episode.repeated.map(({ markerKey }) => markerKey),

@@ -85,6 +85,91 @@ test("Claude receives all five workup reports and the summary has no extra sente
   expect(page.summary).toEqual([prose]);
 });
 
+test("Reversing marker and measurement rows keeps the facts, hash and cached summary.", async () => {
+  const measurements = visits[1]!.studies[0]!.measurements;
+  measurements.push(
+    { key: "spleen_length", value: 14, unit: "cm", status: "watch" },
+    { key: "liver_length", value: 18, unit: "cm", status: "risk" },
+  );
+  const hash = await currentEpisodeSummaryHash("user", "episode");
+  await getEpisode("user", "episode");
+  const { facts } = sentPrompt();
+  expect(facts.match(/^\w+(?= \|)/gm)).toEqual([
+    "insulin_fasting",
+    "lh",
+    "testosterone_total",
+    "tsh",
+    "anti_tpo",
+    "hba1c",
+    "liver_length",
+    "spleen_length",
+    "study_a",
+    "study_b",
+    "study_c",
+  ]);
+
+  for (const visit of visits) visit.markers.reverse();
+  measurements.reverse();
+  expect(await currentEpisodeSummaryHash("user", "episode")).toBe(hash);
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toBe(facts);
+});
+
+test("Reversing duplicate markers and measurements reuses one paid summary.", async () => {
+  const markers = visits[0]!.markers;
+  markers.push({ ...markers[0]!, value: 81 });
+  const measurements = visits[1]!.studies[0]!.measurements;
+  measurements.push(
+    { key: "liver_length", value: 18, unit: "cm", status: "risk" },
+    { key: "liver_length", value: 19, unit: "cm", status: "risk" },
+    { key: "spleen_length", value: 14, unit: "cm", status: "watch" },
+    { key: "spleen_length", value: 15, unit: "cm", status: null },
+  );
+  const page = await getEpisode("user", "episode");
+  expect(page.repeated).toEqual(buildEpisode(visits).repeated);
+  expect(sentPrompt().facts).toContain("14 cm | watch");
+  markers.reverse();
+  measurements.reverse();
+  const cached = await getEpisode("user", "episode");
+  expect(cached.summary).toEqual([prose]);
+  expect(cached.repeated).toEqual(buildEpisode(visits).repeated);
+  expect(create).toHaveBeenCalledOnce();
+
+  vi.clearAllMocks();
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toContain("14 cm | watch");
+});
+
+test.each([
+  {
+    rule: "a status beats no status",
+    status: "risk" as const,
+    other: { value: 9.6, valueText: null },
+    expected: "4.6 µIU/mL (risk)",
+  },
+  {
+    rule: "a number beats text when neither row has a status",
+    status: null,
+    other: { value: null, valueText: "Detected" },
+    expected: "4.6 µIU/mL (no status)",
+  },
+])("Duplicate rows share one paid summary when $rule.", async ({ status, other, expected }) => {
+  const markers = visits[0]!.markers;
+  const tsh = markers.find(({ markerKey }) => markerKey === "tsh")!;
+  tsh.status = status;
+  markers.push({ ...tsh, ...other, status: null });
+
+  await getEpisode("user", "episode");
+  expect(sentPrompt().facts).toContain(expected);
+  markers.reverse();
+  expect((await getEpisode("user", "episode")).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+});
+
 test.each([5, 4])(
   "Only the newest three of %i reports fit and the cached summary keeps the notice.",
   async (count) => {

@@ -33,6 +33,28 @@ test("another failed save does not extend the hour or remove a newer result", ()
   answer().drop();
 });
 
+test("101 paid questions do not evict a kept assistant answer", () => {
+  const userId = "busy";
+  const answer = pendingSave<string>("assistant", userId, "question");
+  answer.keep("saved answer", userId);
+  for (let i = 0; i < 101; i++) {
+    pendingSave<boolean>("paid", userId, "profile", String(i), "Which report?").keep(true, userId);
+  }
+
+  expect(answer.value).toBe("saved answer");
+  purgePendingSaves(userId);
+});
+
+test("purging an account removes its paid question", () => {
+  const userId = "deleted";
+  const paid = () => pendingSave<boolean>("paid", userId, "profile", "id", "Which report?");
+  paid().keep(true, userId);
+  expect(paid().value).toBe(true);
+
+  purgePendingSaves(userId);
+  expect(paid().value).toBeUndefined();
+});
+
 test("the fifth pending report evicts the oldest report only", () => {
   const report = (job: number) => pendingSave<number>("report", job, "report");
   const intro = pendingSave<string>("intro", "alice", "other");

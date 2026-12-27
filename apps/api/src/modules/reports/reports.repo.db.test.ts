@@ -1,6 +1,6 @@
 import { openFindingFallback } from "@mediwise/engine";
 import { type PageClass, reportStatuses } from "@mediwise/shared";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
 import { db } from "../../db/client.js";
@@ -31,6 +31,7 @@ import {
   listReportFiles,
   listReportsByProfile,
   listReportSiblings,
+  requeueFailedReport,
   saveReportResult,
   saveTranslation,
   swapReportFile,
@@ -221,18 +222,20 @@ async function processingUpload(
   profileId: string,
   hashes: readonly (string | null)[],
   classes: (PageClass[] | null)[] = hashes.map<PageClass[]>((hash) =>
-    hash === "bill" ? ["other"] : ["lab_panel"],
+    hash === "bill" ? ["other"] : hash === "film" ? ["raw_image"] : ["lab_panel"],
   ),
 ) {
   const id = randomUUID();
-  const jobId = randomUUID();
+  let jobId: string = randomUUID();
   onTestFinished(async () => {
-    await db.delete(jobs).where(eq(jobs.id, jobId));
+    await db.delete(jobs).where(sql`${jobs.payload}->>'reportId' = ${id}`);
     await db.delete(creditsLedger).where(eq(creditsLedger.reportId, id));
   });
   await db.insert(reports).values({ id, profileId, sourceKind: "pdf", status: "processing" });
+  const fileIds = hashes.map(() => randomUUID());
   await db.insert(reportFiles).values(
     hashes.map((sha256, pageIndex) => ({
+      id: fileIds[pageIndex]!,
       reportId: id,
       storagePath: `${userId}/${id}/${pageIndex}.pdf`,
       mime: "application/pdf",
@@ -251,10 +254,24 @@ async function processingUpload(
     status: "running",
     attempts: 1,
   });
+  const emptyLabs = fileIds.filter((_, i) => hashes[i]?.startsWith("blank"));
   const save = (charged = true) => {
     const job = charged ? jobId : undefined;
-    const data = { score: 80 };
-    return saveReportResult(id, data, [], [], [], [], [], [], undefined, job, removeDetectedLinks);
+    return saveReportResult(
+      id,
+      { score: 80 },
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      undefined,
+      job,
+      removeDetectedLinks,
+      [],
+      emptyLabs,
+    );
   };
   const reasons = async () => (await listReportFiles(id)).map((file) => file.skipReason);
   const fail = () => updateReportStatus(id, "failed", null, () => false, [id]);
@@ -262,8 +279,180 @@ async function processingUpload(
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.reportId, id));
     return rows.reduce((total, row) => total + row.delta, 0);
   };
-  return { id, save, reasons, fail, balance };
+  const reclaim = async () => {
+    await db.update(jobs).set({ attempts: 2 }).where(eq(jobs.id, jobId));
+    const claim = { id: jobId, attempts: 2 };
+    expect(
+      await updateReportStatus(id, "processing", null, undefined, [], undefined, claim, jobId),
+    ).toBe("updated");
+  };
+  const retry = async (interrupted = false) => {
+    await fail();
+    if (!interrupted) await db.update(jobs).set({ status: "failed" }).where(eq(jobs.id, jobId));
+    await requeueFailedReport(userId, id, () => {});
+    const [next] = await db
+      .update(jobs)
+      .set({ status: "running", attempts: 1 })
+      .where(and(eq(jobs.status, "queued"), sql`${jobs.payload}->>'reportId' = ${id}`))
+      .returning({ id: jobs.id });
+    jobId = next!.id;
+    await db.insert(creditsLedger).values({ userId, reportId: id, reason: "upload", delta: -1 });
+    await updateReportStatus(id, "processing");
+  };
+  const remove = async () => {
+    const result = await deleteReportById(userId, id);
+    expect(result.deletedCount).toBe(1);
+  };
+  return { id, save, reasons, fail, balance, reclaim, retry, remove };
 }
+
+const panel = ["s", "new"];
+const partial = ["s", "blank", "bill"];
+const twin = ["s"];
+
+test.each([
+  ["first finishes first", panel, partial, -1],
+  ["second finishes first", panel, partial, -1],
+  ["concurrent workers", panel, partial, -1],
+  ["delete first", twin, twin, -1],
+  ["delete second", twin, twin, -1],
+  ["delete during save", twin, twin, -1],
+  ["delete during re-read", twin, twin, -1],
+  ["delete refunded blank", panel, ["s", "blank"], -1],
+  ["delete then retry", twin, twin, -1],
+  ["retry while old job is running", twin, twin, -1],
+  ["shared film", ["film", "new"], ["film", "blank"], -1],
+  ["two redundant uploads", ["a", "b", "new"], ["a", "blank1"], -1],
+  ["different blanks", ["s", "blankX"], ["s", "blankY"], -1],
+  ["subset before blank", twin, ["s", "blank"], -1],
+  ["bill after refunded copy", twin, panel, 0],
+  ["later failure", partial, panel, 0],
+  ["failed before save", twin, partial, -1],
+  ["deleted before read", twin, partial, -1],
+  ["new result", twin, panel, -2],
+  ["late match", twin, [null], -1],
+  ["late mismatch", twin, [null], -2],
+  ["two deletions and repeated saves", ["a"], ["b"], -2],
+] as const)("the net charge is correct for %s", async (scenario, first, second, expected) => {
+  const { userId, profileId } = await draft();
+  const upload = (files: readonly (string | null)[]) => processingUpload(userId, profileId, files);
+  const x = await upload(first);
+  switch (scenario) {
+    case "new result":
+      expect(await x.save()).toBe(true);
+      break;
+    case "delete during re-read":
+      expect(await x.save()).toBe(true);
+      await db
+        .update(jobs)
+        .set({ status: "done" })
+        .where(sql`${jobs.payload}->>'reportId' = ${x.id}`);
+      await db
+        .update(reports)
+        .set({ status: "processing", patterns: [] })
+        .where(eq(reports.id, x.id));
+      break;
+  }
+  const y = await processingUpload(
+    userId,
+    profileId,
+    second,
+    second[0] === null ? [null] : undefined,
+  );
+  const save = async (read: typeof x) => expect(await read.save()).toBe(true);
+
+  switch (scenario) {
+    case "first finishes first":
+    case "second finishes first":
+    case "concurrent workers":
+      await Promise.all([x.reclaim(), y.reclaim()]);
+      if (scenario === "concurrent workers") await Promise.all([save(x), save(y)]);
+      else {
+        const order = scenario === "first finishes first" ? [x, y] : [y, x];
+        for (const read of order) await save(read);
+      }
+      expect(await x.balance()).toBe(-1);
+      break;
+    case "delete second":
+    case "delete refunded blank":
+      await save(y);
+      await y.remove();
+      await x.reclaim();
+      await save(x);
+      break;
+    case "delete during save": {
+      await save(x);
+      const [result] = await Promise.all([y.save(), x.remove()]);
+      if (result === "duplicate") await y.fail();
+      else expect(result).toBe(true);
+      break;
+    }
+    case "delete during re-read":
+      await x.remove();
+      await save(y);
+      break;
+    case "delete first":
+    case "delete then retry":
+    case "retry while old job is running":
+    case "late match":
+    case "late mismatch":
+      await save(x);
+      await x.remove();
+      if (scenario === "retry while old job is running") await y.retry(true);
+      else if (scenario === "delete then retry") await y.retry();
+      else await y.reclaim();
+      if (second[0] === null) {
+        const sha256 = scenario === "late match" ? "s" : "different";
+        await db
+          .update(reportFiles)
+          .set({ sha256, pageClasses: ["lab_panel"] })
+          .where(eq(reportFiles.reportId, y.id));
+      }
+      await save(y);
+      break;
+    case "shared film":
+    case "two redundant uploads":
+      await save(y);
+      if (scenario === "two redundant uploads") await save(await upload(["b", "blank2"]));
+      await save(x);
+      break;
+    case "different blanks":
+    case "subset before blank":
+      await save(x);
+      await save(y);
+      break;
+    case "bill after refunded copy":
+    case "later failure":
+      await save(x);
+      await y.fail();
+      if (scenario === "bill after refunded copy") await save(await upload(["s", "bill"]));
+      break;
+    case "failed before save":
+      await x.fail();
+      await save(y);
+      break;
+    case "deleted before read":
+    case "new result":
+      if (scenario === "deleted before read") {
+        await db.update(reports).set({ status: "queued" }).where(eq(reports.id, x.id));
+      }
+      await x.remove();
+      await save(y);
+      break;
+    case "two deletions and repeated saves": {
+      await save(x);
+      await save(y);
+      const both = await upload(["a", "b"]);
+      await Promise.all([x.remove(), y.remove()]);
+      const results = await Promise.all([both.save(), both.save()]);
+      expect(results).toEqual(expect.arrayContaining(["skipped", true]));
+      expect(await both.balance()).toBe(0);
+      break;
+    }
+  }
+  const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.userId, userId));
+  expect(rows.reduce((total, row) => total + row.delta, 0)).toBe(expected);
+});
 
 test.each([
   ["same files", ["a", "b"], ["a", "b"], -1, "duplicate"],
