@@ -194,11 +194,9 @@ async function singleReportFindings(id: string) {
   const previous = visit.markers
     .filter((marker) => marker.status === "risk")
     .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
-  const { findings, doctorQuestions } = restoreMissingRisks(visit, previous, built);
+  const restored = restoreMissingRisks(visit, previous, built);
+  const { findings } = restored;
   findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  const studyQuestions = findings.flatMap(({ kind, askDoctor }) =>
-    kind === "study_alert" && askDoctor ? [askDoctor] : [],
-  );
   return {
     findings: engineFindings(findings).map((finding) => ({
       kind: finding.kind,
@@ -208,7 +206,7 @@ async function singleReportFindings(id: string) {
       citedKeys: finding.citedKeys,
       citedStudyIds: finding.citedStudyIds,
     })),
-    doctorQuestions: [...new Set([...studyQuestions, ...doctorQuestions])],
+    doctorQuestions: [...new Set([...built.doctorQuestions, ...restored.doctorQuestions])],
   };
 }
 

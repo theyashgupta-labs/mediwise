@@ -1,4 +1,4 @@
-import { derived, markers } from "@mediwise/engine";
+import { buildFindings, derived, markers } from "@mediwise/engine";
 import { createHash, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -18,6 +18,7 @@ import {
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { findVisit } from "../findings/index.js";
 import { ensureSelfProfile, getOwnedProfile } from "../profiles/index.js";
 import { getReportDetail } from "../reports/index.js";
 import { listEarlierValues } from "../trends/index.js";
@@ -338,7 +339,7 @@ async function sharePanel(rows: ReturnType<typeof panel>, impressionText?: strin
   const response = await open(token);
   expect(response.status).toBe(200);
   const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
-  return { report, studyId };
+  return { report, reportId, studyId };
 }
 
 const optimal = panel({ hemoglobin: 14, creatinine: 0.8, tsh: 1.6 }, "optimal");
@@ -386,11 +387,17 @@ test.each([
   "a share keeps every risk and study question $name",
   async ({ riskRows, questionRows, optimalRows }) => {
     const alert = "A 3.2 cm mass in the right kidney.";
-    const { report, studyId } = await sharePanel(
+    const { report, reportId, studyId } = await sharePanel(
       [...riskRows, ...optimalRows],
       `Grade 1 fatty liver. ${alert}`,
     );
     const { findings, doctorQuestions } = report;
+    const { visit, patterns } = (await findVisit(reportId))!;
+    const firstUploadQuestions = buildFindings(visit, [], patterns).doctorQuestions;
+    expect
+      .soft(doctorQuestions.slice(0, firstUploadQuestions.length))
+      .toEqual(firstUploadQuestions);
+    expect.soft(new Set(doctorQuestions).size).toBe(doctorQuestions.length);
     expect
       .soft(findings)
       .toContainEqual(expect.objectContaining({ kind: "study_alert", citedStudyIds: [studyId] }));
