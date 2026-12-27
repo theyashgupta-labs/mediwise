@@ -8,7 +8,9 @@ import { db } from "../../db/client.js";
 import { episodes, jobs, profiles, reportMarkers, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { runPaidCall } from "../spend/index.js";
 import { yearReviewRoutes } from "../year-review/index.js";
+import { listEpisodeReports } from "./episodes.repo.js";
 import { episodesRoutes, profileEpisodesRoutes, reportEpisodeRoutes } from "./episodes.routes.js";
 
 const create = vi.hoisted(() => vi.fn());
@@ -350,6 +352,7 @@ test("the timeline orders visits by date and same day reports by upload time", a
     createdAt: new Date("2025-04-01"),
   });
   await move(earlier, id);
+  expect((await listEpisodeReports(id)).map((row) => row.id)).toEqual([earlier, ...ids]);
   expect((await open()).timeline.map((row) => row.reportId)).toEqual([earlier, ...ids]);
 });
 
@@ -439,6 +442,7 @@ test("a timeout uses current visits and leaves the engine summary uncached", asy
   expect(page.timeline.map((row) => row.date)).toEqual(dates.filter((_, i) => i !== 2));
   expect(page.summary).toEqual(engine(4));
   await queue.finish();
+  await runPaidCall(owner.userId, async () => {});
   expect(create).toHaveBeenCalledOnce();
   expect((await owner.stored())?.summary).toBe(summary);
   create.mockResolvedValueOnce(reply([four]));
