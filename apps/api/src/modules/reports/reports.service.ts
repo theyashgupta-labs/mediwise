@@ -831,11 +831,17 @@ export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
 }
 
-export async function deleteReport(userId: string, id: string, draft?: "true") {
+export async function deleteDraftReport(userId: string, id: string) {
   const report = await getReport(userId, id);
-  const { deletedCount } = draft
-    ? await repo.deleteDraftReport(userId, id, isUnfinished)
-    : await deleteReportById(userId, id);
+  const { deletedCount } = await repo.deleteDraftReport(userId, id, isUnfinished);
+  if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(id, `reports:${report.profileId}`);
+  await drainStorageDeletions();
+}
+
+export async function deleteReport(userId: string, id: string) {
+  const report = await getReport(userId, id);
+  const { deletedCount } = await deleteReportById(userId, id);
   if (deletedCount === 0) throw new AppError(409, "We are reading this report");
   purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();

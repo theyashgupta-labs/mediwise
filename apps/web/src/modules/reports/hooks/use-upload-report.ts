@@ -4,16 +4,22 @@ import { useRef, useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
-import { createReport, deleteReportDraft, markReportUploaded, uploadFile } from "../api";
+import {
+  createReport,
+  deleteReport,
+  deleteReportDraft,
+  markReportUploaded,
+  uploadFile,
+} from "../api";
 import { toReportFile } from "./use-selected-files";
 
 const pendingDeletes = new Set<string>();
 
-async function deleteDraftOnce(id: string) {
+async function withDeleteTimeout(request: Promise<void>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      deleteReportDraft(id),
+      request,
       new Promise<never>((_, reject) => {
         timer = setTimeout(reject, 10_000);
       }),
@@ -25,7 +31,7 @@ async function deleteDraftOnce(id: string) {
 
 async function deleteDraft(id: string) {
   try {
-    await deleteDraftOnce(id);
+    await withDeleteTimeout(deleteReport(id));
   } catch (error) {
     if (!(error instanceof ProblemError && [404, 409].includes(error.status))) {
       pendingDeletes.add(id);
@@ -81,7 +87,7 @@ export function useUploadReport() {
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        await deleteDraftOnce(previous.id).catch(() => undefined);
+        await withDeleteTimeout(deleteReportDraft(previous.id)).catch(() => undefined);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });

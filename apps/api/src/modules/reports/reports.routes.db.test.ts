@@ -104,7 +104,7 @@ async function draft(minutes: 0 | 59 | 61, credits = 1) {
       app.request(`/reports/${id}/uploaded${target ? `?profileId=${target}` : ""}`, {
         method: "POST",
       }),
-    removeDraft: () => app.request(`/reports/${id}?draft=true`, { method: "DELETE" }),
+    removeDraft: () => app.request(`/reports/${id}/draft`, { method: "DELETE" }),
     ledger: () => db.select().from(creditsLedger).where(eq(creditsLedger.userId, userId)),
     queued: () => db.select().from(jobs).where(eq(jobs.userId, userId)),
     expire: () =>
@@ -291,7 +291,16 @@ test("draft cleanup releases a draft's credit", async () => {
   const upload = await draft(0);
   expect((await upload.removeDraft()).status).toBe(204);
   expect(await upload.rows()).toEqual([]);
+  expect((await upload.removeDraft()).status).toBe(404);
   expect((await upload.create()).status).toBe(201);
+});
+
+test("draft cleanup leaves another account's draft in place", async () => {
+  const upload = await draft(0);
+  const other = await uploadAccount(1);
+  const response = await other.app.request(`/reports/${upload.id}/draft`, { method: "DELETE" });
+  expect(response.status).toBe(404);
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
 });
 
 test.each(["queued", "done"] as const)("draft cleanup preserves a %s report", async (status) => {
@@ -306,10 +315,10 @@ test.each(["queued", "done"] as const)("draft cleanup preserves a %s report", as
   if (status === "done") expect((await upload.remove()).status).toBe(204);
 });
 
-test("invalid upload and cleanup queries leave the draft unchanged", async () => {
+test("invalid profile and draft IDs leave the draft unchanged", async () => {
   const upload = await draft(0);
   expect((await upload.confirm("invalid")).status).toBe(400);
-  const path = `/reports/${upload.id}?draft=false`;
+  const path = "/reports/invalid/draft";
   expect((await upload.app.request(path, { method: "DELETE" })).status).toBe(400);
   expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
   expect(await upload.queued()).toEqual([]);

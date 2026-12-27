@@ -25,8 +25,8 @@ const file = new File(["x"], "report.pdf", { type: "application/pdf" });
 const input = { profileId: selfProfile.id, files: [file] };
 const confirm = `POST /reports/${id}/uploaded`;
 const retryConfirm = `${confirm}?profileId=${selfProfile.id}`;
-const deletePath = `DELETE /reports/${id}`;
-const remove = `${deletePath}?draft=true`;
+const remove = `DELETE /reports/${id}`;
+const removeDraft = `${remove}/draft`;
 const cleanup = new Hono().delete("/reports/:id", (c) => c.body(null, 204));
 
 function deleteReply(status = 204) {
@@ -60,7 +60,7 @@ function network(putStatus: number, handlers: Parameters<typeof fakeNetwork>[0] 
   );
   const requests = fakeNetwork({
     "POST /reports": () => draft,
-    [deletePath]: () => deleteReply(),
+    [remove]: () => deleteReply(),
     ...handlers,
   });
   return () => requests.map(({ method, path }) => `${method} ${path}`);
@@ -109,7 +109,7 @@ test("a 422 from confirmation deletes the draft and preserves the error", async 
 
 test("the next upload retries a failed offline deletion even after a remount", async () => {
   const first = network(0, {
-    [deletePath]: () => {
+    [remove]: () => {
       throw new TypeError("Offline");
     },
   });
@@ -137,7 +137,7 @@ test("the next upload retries a failed offline deletion even after a remount", a
 
 test("a stalled deletion releases the upload error within ten seconds and retries on the next upload", async () => {
   const first = network(500, {
-    [deletePath]: never,
+    [remove]: never,
   });
   const { result } = renderUpload();
   vi.useFakeTimers();
@@ -332,11 +332,11 @@ test.each([403, 422])(
 );
 
 test.each([204, 404, 409, 500])(
-  "a new selection starts a fresh upload after draft cleanup returns %i",
+  "a new selection uploads without another delete when draft cleanup returns %i",
   async (status) => {
     const result = await failedConfirmation();
     const requests = replacementNetwork({
-      [deletePath]: () => deleteReply(status),
+      [removeDraft]: () => deleteReply(status),
     });
     const files = [new File(["x"], file.name, { type: file.type })];
     act(() => result.current.upload.reset());
@@ -344,7 +344,7 @@ test.each([204, 404, 409, 500])(
       const next = result.current.upload.mutateAsync({ ...input, files });
       await expect(next).resolves.toBe(replacementId);
     });
-    expect(requests()).toEqual([remove, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([removeDraft, "POST /reports", replacementConfirm]);
 
     const later = network(200, { [confirm]: () => ({ id, status: "queued" }) });
     await act(async () => {
@@ -357,16 +357,16 @@ test.each([204, 404, 409, 500])(
 test("a changed selection waits at most ten seconds for draft cleanup", async () => {
   const result = await failedConfirmation();
   const requests = replacementNetwork({
-    [deletePath]: never,
+    [removeDraft]: never,
   });
   const files = [new File(["y"], "next.pdf", { type: file.type })];
   vi.useFakeTimers();
   await act(async () => {
     const next = result.current.upload.mutateAsync({ ...input, files });
     await vi.advanceTimersByTimeAsync(9_999);
-    expect(requests()).toEqual([remove]);
+    expect(requests()).toEqual([removeDraft]);
     await vi.advanceTimersByTimeAsync(10);
-    expect(requests()).toEqual([remove, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([removeDraft, "POST /reports", replacementConfirm]);
     await expect(next).resolves.toBe(replacementId);
   });
 });
@@ -374,7 +374,7 @@ test("a changed selection waits at most ten seconds for draft cleanup", async ()
 async function failedReplacement(status: "queued" | "draft") {
   const result = await failedConfirmation();
   const requests = network(200, {
-    [deletePath]: () => deleteReply(status === "draft" ? 204 : 409),
+    [removeDraft]: () => deleteReply(status === "draft" ? 204 : 409),
     "POST /reports": () => {
       if (status === "queued") return problem(402);
       throw new TypeError("Offline");
@@ -390,7 +390,7 @@ async function failedReplacement(status: "queued" | "draft") {
       await expect(next).rejects.toThrow(getT().common.requestFailed);
     }
   });
-  expect(requests()).toEqual([remove, "POST /reports"]);
+  expect(requests()).toEqual([removeDraft, "POST /reports"]);
   act(() => result.current.upload.reset());
   return result;
 }
@@ -414,7 +414,7 @@ test("the original files get a new report after the deleted draft returns 404", 
 });
 
 test("a 409 ends draft cleanup after a failed file upload", async () => {
-  const first = network(500, { [deletePath]: () => problem(409) });
+  const first = network(500, { [remove]: () => problem(409) });
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toThrow();
@@ -453,7 +453,7 @@ async function failedPhotoUpload() {
       id,
       uploadUrls: selected.map((photo) => `https://storage.example/${photo.name}`),
     }),
-    [deletePath]: () => deleteReply(),
+    [remove]: () => deleteReply(),
   });
   vi.stubGlobal(
     "XMLHttpRequest",
