@@ -23,6 +23,7 @@ type Order = {
 };
 
 const store = vi.hoisted(() => ({
+  listJobsThisMonth: vi.fn(async () => [{ outputTokens: 1000 }]),
   orders: [] as Order[],
   ledger: [] as {
     userId: string;
@@ -36,7 +37,7 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock("../spend/spend.repo.js", () => ({
-  listJobsThisMonth: async () => [{ outputTokens: 1000 }],
+  listJobsThisMonth: store.listJobsThisMonth,
   listQuestionsThisMonth: async () => [],
 }));
 
@@ -199,6 +200,23 @@ test("with the flag off every payments route answers 404 and no Cashfree order i
   expect((await sendWebhook(paymentSuccess)).status).toBe(404);
   expect((await app.request(`/payments/orders/${fixtureOrderId}`)).status).toBe(404);
   expect(cashfreeOrders).toEqual([]);
+});
+
+test("a failed budget check logs the error and keeps packs available", async () => {
+  env.CLAUDE_HARD_STOP = false;
+  const error = new Error("budget unavailable");
+  store.listJobsThisMonth.mockRejectedValueOnce(error);
+  const errors = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  try {
+    const res = await app.request("/payments/packs");
+    expect(res.status).toBe(200);
+    const expected = paymentPacks.map((pack) => ({ ...pack, readsPaused: false }));
+    expect(await res.json()).toEqual(expected);
+    expect(errors).toHaveBeenCalledWith(expect.any(String), error);
+    expect((await buyPack("pack_5")).res.status).toBe(201);
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 test.each(["active", "hard stop", "monthly cap"])(

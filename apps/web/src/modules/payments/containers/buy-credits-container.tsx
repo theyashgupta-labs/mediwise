@@ -20,14 +20,15 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   const buy = useBuyPack();
   const [checkoutOrderId, setCheckoutOrderId] = useState<string>();
   const [hiddenRefundId, setHiddenRefundId] = useState<string>();
-  const order = useOrder(checkoutOrderId ?? returnedOrderId);
+  const orderId = checkoutOrderId ?? returnedOrderId;
+  const order = useOrder(orderId);
   const status = order.data?.status;
   const finalStatus = status === "paid" || status === "refunded" ? status : undefined;
   const showCheckError = order.isError && !finalStatus;
   const hideRefund = status === "refunded" && order.data?.id === hiddenRefundId;
 
   function onBuy(packId: string) {
-    if (status === "refunded") setHiddenRefundId(order.data?.id);
+    if (status === "refunded" || status === undefined) setHiddenRefundId(orderId);
     buy.mutate(packId, {
       onSuccess: (id) => {
         if (id) setCheckoutOrderId(id);

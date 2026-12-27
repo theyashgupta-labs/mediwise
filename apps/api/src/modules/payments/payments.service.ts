@@ -23,7 +23,12 @@ const stubProvider: PaymentProvider = {
 const checkMinutes = [15, 60, 24 * 60];
 
 export async function listPacks() {
-  const readsPaused = await isOverBudget();
+  let readsPaused = false;
+  try {
+    readsPaused = await isOverBudget();
+  } catch (error) {
+    log.error("Could not check the report budget for credit packs", error);
+  }
   return paymentPacks.map((pack) => ({ ...pack, readsPaused }));
 }
 
@@ -100,7 +105,7 @@ export function paymentRule(
         note: null,
         uncoveredPaise: totalPaise,
         keepStatus: false,
-        providerPaymentId: event.kind === "refunded" ? paymentId : undefined,
+        providerPaymentId: event.kind === "refunded" ? paymentId || undefined : undefined,
       };
     }
     let extras = extraPayments(purchase.note);

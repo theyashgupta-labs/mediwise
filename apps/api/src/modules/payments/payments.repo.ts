@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, notExists, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
@@ -186,6 +186,16 @@ export async function recordPurchase(
     }
     await tx
       .update(paymentOrders)
+      .set({ providerPaymentId: null })
+      .where(
+        and(
+          eq(paymentOrders.providerPaymentId, providerPaymentId),
+          ne(paymentOrders.id, order.id),
+          isNull(paymentOrders.paidAt),
+        ),
+      );
+    await tx
+      .update(paymentOrders)
       .set({ providerPaymentId, paidAt: sql`now()` })
       .where(eq(paymentOrders.id, order.id));
     await tx
@@ -238,9 +248,18 @@ export async function recordRefund(
     if (!keepStatus) {
       await tx
         .update(paymentOrders)
-        .set({ status: "refunded", providerPaymentId })
+        .set({ status: "refunded" })
         .where(eq(paymentOrders.id, order.id));
     }
+    if (!providerPaymentId) return debit;
+    const holder = tx
+      .select({ id: paymentOrders.id })
+      .from(paymentOrders)
+      .where(eq(paymentOrders.providerPaymentId, providerPaymentId));
+    await tx
+      .update(paymentOrders)
+      .set({ providerPaymentId })
+      .where(and(eq(paymentOrders.id, order.id), notExists(holder)));
     return debit;
   });
 }

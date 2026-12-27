@@ -248,7 +248,8 @@ test.each([
     status: "created",
     count: 5,
     language: "hi",
-    title: "पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।",
+    title:
+      "पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।",
   },
   { status: "paid", count: 10, language: "en", title: hourlyMessage },
   {
@@ -395,6 +396,40 @@ async function newOrder(...payments: string[]) {
   for (const payment of payments) await deliver(payment);
   return { id, userId, deliver, deltas, expectState };
 }
+
+async function refundWithId(orderId: string, paymentId: string) {
+  const body = JSON.parse(refundBody);
+  body.data.refund.order_id = orderId;
+  body.data.refund.cf_payment_id = paymentId;
+  body.data.refund.cf_refund_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+}
+
+test.each(["shared", "blank"])(
+  "two early refunds with %s payment IDs preserve both ledgers",
+  async (scenario) => {
+    const first = await newOrder();
+    const second = await newOrder();
+    const paymentId = scenario === "blank" ? "" : `${second.id}-P2`;
+    await refundWithId(first.id, paymentId);
+    await refundWithId(second.id, paymentId);
+    for (const order of [first, second]) {
+      await order.expectState(-5, "refunded", [-5]);
+      if (!paymentId) expect((await findOrderById(order.id))?.providerPaymentId).toBeNull();
+    }
+    await second.deliver("P2");
+    await first.deliver("P1");
+    for (const order of [first, second]) {
+      await order.expectState(0, "refunded", [-5]);
+      const rows = await db
+        .select({ delta: creditsLedger.delta })
+        .from(creditsLedger)
+        .where(eq(creditsLedger.paymentOrderId, order.id))
+        .orderBy(creditsLedger.delta);
+      expect(rows).toEqual([{ delta: -5 }, { delta: 5 }]);
+    }
+  },
+);
 
 test("a paid order reports no partial refund and exposes no amounts", async () => {
   const { userId, id } = await newOrder("P1");

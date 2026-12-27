@@ -597,6 +597,40 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     },
   );
 
+  test("a refund that loads after Buy stays hidden when checkout closes", async () => {
+    const firstCheck = pendingResponse();
+    const modal = pendingResponse();
+    const nextId = "00000000-0000-4000-8000-0000000000c4";
+    fakeCashfree();
+    checkout = async () => {
+      await modal.pending;
+      return {};
+    };
+    app.fakeNetwork({
+      "GET /me": () => app.me,
+      "GET /profiles": () => [app.selfProfile],
+      "GET /payments/packs": () => packs,
+      "POST /payments/orders": () => createdOrderResponse(nextId),
+      [checkOrder]: async () => {
+        await firstCheck.pending;
+        return { id: orderId, status: "refunded", credits: 5 };
+      },
+    });
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+    const main = within(screen.getByRole("main"));
+    const buy = await main.findByRole("button", {
+      name: t.payments.buy.buyPack("5 report credits"),
+    });
+    await main.findByText(t.common.loading);
+    await userEvent.click(buy);
+    await main.findByText(t.payments.buy.opening);
+    firstCheck.finish();
+    await waitFor(() => expect(main.queryByText(t.common.loading)).toBeNull());
+    modal.finish();
+    await waitFor(() => expect(buy).toHaveProperty("disabled", false));
+    expect(main.queryByText(refunded)).toBeNull();
+  });
+
   test("checkout hides the old refund and then shows the new order status", async () => {
     const nextId = "00000000-0000-4000-8000-0000000000c4";
     const modal = pendingResponse();
