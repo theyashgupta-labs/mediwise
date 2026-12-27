@@ -428,12 +428,21 @@ export async function listProfileFileHashes(profileId: string, exceptReportId: s
 export async function updateReportFile(
   id: string,
   file: Pick<typeof reportFiles.$inferInsert, "sha256" | "pageClasses" | "skipReason">,
+  pathFilter?: SQL,
 ) {
   const updated = await db
     .update(reportFiles)
     .set(file)
-    .where(and(eq(reportFiles.id, id), isNull(reportFiles.skipReason)));
+    .where(and(eq(reportFiles.id, id), isNull(reportFiles.skipReason), pathFilter));
   return updated.count > 0;
+}
+
+export function dropReportFile(id: string, storagePath: string) {
+  return updateReportFile(
+    id,
+    { skipReason: "identity", pageClasses: null },
+    eq(reportFiles.storagePath, storagePath),
+  );
 }
 
 export async function swapReportFile(

@@ -219,7 +219,7 @@ export async function getReportDetail(userId: string, id: string, locale: TextLo
     later: related.later,
     typicalGap: related.typicalGap,
   };
-  const files = describeFiles(storedFiles, storedStudies);
+  const files = describeFiles(storedFiles, storedStudies, done);
   const read = buildReportDetail(report, rows, followUps, insights, locale);
   const settled = sequence
     ? settleStored(id, sequence, {
@@ -303,6 +303,7 @@ async function reportCostCents(id: string) {
 function describeFiles(
   files: Awaited<ReturnType<typeof repo.listReportFiles>>,
   studies: Awaited<ReturnType<typeof repo.listStudies>>,
+  done: boolean,
 ) {
   const attached = new Set(studies.map((study) => study.filmFileId));
   const kept = (pageClasses: PageClass[] | null) =>
@@ -322,7 +323,10 @@ function describeFiles(
     duplicates: files.flatMap(({ name, skipReason, hasStoredCopy }) =>
       name && skipReason === "duplicate" && hasStoredCopy ? [name] : [],
     ),
-    identityRemoved: files.some(({ pageClasses }) => pageClasses?.includes("identity_document")),
+    identityRemoved: files.some(
+      ({ skipReason, pageClasses }) =>
+        (done && skipReason === "identity") || pageClasses?.includes("identity_document"),
+    ),
   };
 }
 

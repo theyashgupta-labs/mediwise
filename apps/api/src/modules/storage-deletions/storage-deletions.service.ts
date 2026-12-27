@@ -9,6 +9,10 @@ export function hasQueuedDeletion(storagePath: string) {
   return repo.hasQueuedDeletion(storagePath);
 }
 
+export function releaseReservation(storagePath: string) {
+  return repo.releaseReservation(storagePath);
+}
+
 export function queueStorageDeletion(...args: Parameters<typeof repo.queueStorageDeletion>) {
   return repo.queueStorageDeletion(...args);
 }
