@@ -172,11 +172,18 @@ If a classification or study batch would reach a limit, the worker tries one fil
 Assistant answers, Hindi translations, episode summaries and year review intros check only costs already counted toward the 400-cent limit.
 These calls can exceed that limit.
 
-The Claude SDK does not resend requests after HTTP 500, 502 or 503.
-For these errors, the worker retries a narrative or findings call once if the limits permit.
-The SDK can resend requests after other errors, including HTTP 429 and 529.
+The Claude SDK does not resend requests after HTTP 408, 500, 502, 503, 504 or 524.
+It also skips retries if the connection fails after it sends the request.
+It can resend requests after HTTP 429 and 529.
+
+After HTTP 500, 502 or 503, report jobs can retry a narrative or findings call once.
+For these errors, script re-reads can retry any step once.
+Both jobs and scripts wait 1 second before the second attempt.
+The failed call and the second attempt both count toward the applicable spending limits.
+
 The API removes the saved estimate when the call finishes.
 If a crash interrupts the call, the estimate counts from 9 minutes after the call started.
+If the API cannot delete the estimate, it counts from 9 minutes in addition to the recorded cost.
 
 If a required call would reach either limit, the read fails without a pause.
 The admin page shows “Daily read limit reached” or “30-day read limit reached”.

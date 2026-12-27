@@ -134,6 +134,21 @@ function apiError(status: number) {
   return new Anthropic.APIError(status, {}, "Unavailable", new Headers());
 }
 
+function useRetryClock() {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+async function expectRetryAfterOneSecond() {
+  await vi.advanceTimersByTimeAsync(999);
+  expect(edge.create).toHaveBeenCalledOnce();
+  expect(edge.deleteUsageEstimate).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(edge.create).toHaveBeenCalledTimes(2);
+}
+
 test.each([
   { step: "narrative", status: 500 },
   { step: "findings", status: 502 },
@@ -153,8 +168,10 @@ test.each([
   };
   const read = () => callTool(recordTool, "Use record.", [panel], usage[step]);
 
-  await expect(withJobRead("owner", usage, read, { saveUsage })).resolves.toEqual(input);
-  expect(edge.create).toHaveBeenCalledTimes(2);
+  useRetryClock();
+  const result = withJobRead("owner", usage, read, { saveUsage });
+  await expectRetryAfterOneSecond();
+  await expect(result).resolves.toEqual(input);
   expect(edge.create.mock.calls[1]).toEqual(edge.create.mock.calls[0]);
   const first = stepUsage(usage[step].model);
   addUnrecordedCall(first, edge.create.mock.calls[0]![0]);
@@ -172,7 +189,10 @@ test("a second findings 503 reaches the caller after two possible charges", asyn
   edge.create.mockRejectedValueOnce(apiError(503)).mockRejectedValue(last);
   const read = () => callTool(recordTool, "Use record.", [panel], usage.findings);
 
-  await expect(withJobRead("owner", usage, read)).rejects.toBe(last);
+  useRetryClock();
+  const failed = expect(withJobRead("owner", usage, read)).rejects.toBe(last);
+  await vi.runAllTimersAsync();
+  await failed;
   expect(edge.create).toHaveBeenCalledTimes(2);
   expect(usage.findings.unrecordedCalls).toBe(2);
   expect(edge.deleteUsageEstimate).toHaveBeenCalledTimes(2);
@@ -185,8 +205,41 @@ test.each(["classify", "extract"] as const)("a job sends %s only once on a 503",
   edge.create.mockRejectedValue(error);
   const read = () => callTool(recordTool, "Use record.", [panel], usage[step]);
 
-  await expect(withJobRead("owner", usage, read)).rejects.toBe(error);
+  const call = claudeUser.run("owner", () => withJobRead("owner", usage, read));
+  await expect(call).rejects.toBe(error);
   expect(edge.create).toHaveBeenCalledOnce();
+});
+
+test.each(["classify", "extract", "findings"] as const)(
+  "a script reread retries %s once after a 503",
+  async (step) => {
+    useRetryClock();
+    const usage = reportUsage()[step];
+    edge.create.mockRejectedValueOnce(apiError(503)).mockResolvedValueOnce(recordResponse);
+    const read = () => callTool(recordTool, "Use record.", [panel], usage);
+    const result = claudeUser.run("owner", read);
+
+    await expectRetryAfterOneSecond();
+    await expect(result).resolves.toEqual({ ok: true });
+    expect(usage).toMatchObject({ unrecordedCalls: 1, inputTokens: 10, outputTokens: 5 });
+    expect(edge.insertLostUsage.mock.calls.map(([owner]) => owner)).toEqual([null, null]);
+    expect(edge.deleteUsageEstimate).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([true, false])("a request does not retry a 503 (signed in: %s)", async (signedIn) => {
+  const error = apiError(503);
+  edge.create.mockRejectedValue(error);
+  const app = new Hono<AuthEnv>().use(contextStorage()).get("/", async (c) => {
+    if (signedIn) c.set("userId", "owner");
+    const result = callTool(recordTool, "Use record.", [panel], reportUsage().findings);
+    await expect(result).rejects.toBe(error);
+    return c.text("ok");
+  });
+
+  expect((await app.request("/")).status).toBe(200);
+  expect(edge.create).toHaveBeenCalledOnce();
+  expect(edge.insertLostUsage).toHaveBeenCalledOnce();
 });
 
 test.each([apiError(504), Object.assign(new Error("Unavailable"), { status: 503 })])(
@@ -211,9 +264,12 @@ test("a narrative 503 cannot start a retry that would reach the daily limit", as
   edge.create.mockRejectedValue(apiError(503));
   const read = () => callTool(recordTool, "Use record.", [panel], usage.narrative);
 
-  await expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
+  useRetryClock();
+  const failed = expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
     new ReadStoppedError("daily_limit"),
   );
+  await vi.runAllTimersAsync();
+  await failed;
   expect(edge.create).toHaveBeenCalledOnce();
   expect(edge.insertLostUsage).toHaveBeenCalledOnce();
   expect(usage.narrative.unrecordedCalls).toBe(1);

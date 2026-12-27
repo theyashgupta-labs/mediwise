@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, expect, test } from "vitest";
+import { reportUsage } from "../modules/extraction/index.js";
 import { db } from "./client.js";
 import { prepareReportStatus, retireJobs } from "./fragments.js";
 import { creditsLedger, jobs, userKeys } from "./schema.js";
@@ -34,12 +35,29 @@ test("a failed report status write preserves the outer transaction", async () =>
   );
 });
 
-test("account deletion discards in-flight estimates and keeps actual usage anonymous", async () => {
+test("account deletion keeps actual usage and estimates at least nine minutes old", async () => {
   await db.transaction(async (tx) => {
     const owner = randomUUID();
     const job = { kind: "lost_usage", status: "failed", userId: owner } as const;
+    const usage = reportUsage();
+    usage.narrative.unrecordedCalls = 1;
+    usage.narrative.unrecordedOutputTokens = 16_000;
     await tx.insert(jobs).values([
-      { ...job, payload: { userId: owner, estimate: true }, inputTokens: 0, outputTokens: 0 },
+      {
+        ...job,
+        payload: { userId: owner, estimate: true },
+        createdAt: sql`now() - interval '8 minutes 59 seconds'`,
+        inputTokens: 0,
+        outputTokens: 0,
+      },
+      {
+        ...job,
+        payload: { userId: owner, estimate: true },
+        createdAt: sql`now() - interval '9 minutes'`,
+        usage,
+        inputTokens: 0,
+        outputTokens: 0,
+      },
       { ...job, payload: { userId: owner }, inputTokens: 12, outputTokens: 5 },
     ]);
 
@@ -48,8 +66,13 @@ test("account deletion discards in-flight estimates and keeps actual usage anony
     const rows = await tx
       .select()
       .from(jobs)
-      .where(eq(jobs.createdAt, sql`now()`));
-    expect(rows).toMatchObject([{ userId: null, payload: {}, inputTokens: 12, outputTokens: 5 }]);
-    await tx.delete(jobs).where(eq(jobs.id, rows[0]!.id));
+      .where(eq(jobs.updatedAt, sql`now()`))
+      .orderBy(jobs.inputTokens);
+    expect(rows).toMatchObject([
+      { userId: null, payload: {}, usage, inputTokens: 0, outputTokens: 0 },
+      { userId: null, payload: {}, inputTokens: 12, outputTokens: 5 },
+    ]);
+    const ids = rows.map((row) => row.id);
+    await tx.delete(jobs).where(inArray(jobs.id, ids));
   });
 });

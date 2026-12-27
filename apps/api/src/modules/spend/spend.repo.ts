@@ -1,12 +1,12 @@
-import { and, eq, gte, ne, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, ne, not, sql, type SQL } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js";
-import { estimateMarker } from "../../db/fragments.js";
+import { estimateMarker, inFlightEstimate } from "../../db/fragments.js";
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
 
 const thirtyDaysAgo = sql`now() - interval '30 days'`;
 const operatorRetry = sql`${jobs.payload} @> '{"operatorRetry": true}'::jsonb`;
-const countedUsage = sql`(not (${estimateMarker}) or ${jobs.createdAt} <= now() - interval '9 minutes')`;
+const countedUsage = not(inFlightEstimate);
 const monthStart = sql`date_trunc('month', now())`;
 
 export async function countDraftsLastDay(userId: string) {

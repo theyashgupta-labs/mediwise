@@ -22,7 +22,7 @@ import {
   isClaudeServerError,
   mayHaveBeenBilled,
 } from "../../lib/anthropic.js";
-import { claudeMetadata, requestUsageOwner } from "../../lib/claude-user.js";
+import { claudeMetadata, claudeUser, requestUsageOwner } from "../../lib/claude-user.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import {
   compactPageTexts,
@@ -238,8 +238,11 @@ async function sendToolRequest(
   usage: StepUsage,
   job: JobRead | undefined,
 ) {
-  const prose = job && (usage === job.usage.narrative || usage === job.usage.findings);
+  const canRetry = job
+    ? usage === job.usage.narrative || usage === job.usage.findings
+    : claudeUser.getStore() !== undefined;
   for (let attempt = 1; ; attempt++) {
+    if (attempt === 2) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     await assertJobClaim("paid");
     const allowance = stepUsage(usage.model);
     let estimateId: string | undefined;
@@ -261,7 +264,7 @@ async function sendToolRequest(
           addUnrecordedCall(usage, body);
           recorded = true;
         }
-        if (prose && attempt === 1 && isClaudeServerError(error)) continue;
+        if (canRetry && attempt === 1 && isClaudeServerError(error)) continue;
         throw error;
       }
       addUsage(usage, response.usage);
