@@ -7,6 +7,7 @@ import usQuestStyle from "../fixtures/intl-us-quest-style.json";
 import lipidOnly from "../fixtures/lipid-only.json";
 import thyroidOnly from "../fixtures/thyroid-only.json";
 import unknownUnits from "../fixtures/unknown-units.json";
+import verdictReadings from "../fixtures/verdict-readings.json";
 import {
   ancestrySchema,
   assessMeasurements,
@@ -317,6 +318,28 @@ describe("determinism", () => {
 });
 
 describe("vitals and study measurements", () => {
+  const verdicts: Record<string, string> = {
+    outside:
+      "1 of 1 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    unchecked: "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    clear: "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+    study: "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report.",
+    partial:
+      "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    none: "We could not check any marker on this report against a calibrated range.",
+  };
+
+  test.each(verdictReadings)("$name", (fixture) => {
+    const profile = { ageYears: fixture.ageYears ?? 34, sex: "male", ancestry: "unknown" } as const;
+    const labs = fixture.studyOnly ? [] : [{ rawName: "Hemoglobin", value: 14, unit: "g/dL" }];
+    const values = [...labs, ...(fixture.values ?? [])];
+    const input = { profile, values, measurements: fixture.measurements };
+    expect(runEngine(input)).toEqual({
+      ...runEngine({ profile, values }),
+      verdict: verdicts[fixture.expected],
+    });
+  });
+
   const vitals = [
     { rawName: "Height", markerKey: "height", value: 166, unit: "cm" },
     { rawName: "Weight", markerKey: "weight", value: 73, unit: "kg" },

@@ -28,6 +28,7 @@ export type StudyDraft = {
   performedAt: string | null;
   signedBy: string | null;
   measurements: StudyMeasurement[];
+  repeats?: StudyMeasurement[];
 };
 
 const vitalEntries = [...markers, ...derived].filter((entry) => entry.category === "vitals");
@@ -187,6 +188,13 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
     if (parsed.success) {
       const studies = parsed.data.studies.map((study): StudyDraft => {
         const seen = new Set<string>();
+        const measurements: StudyMeasurement[] = [];
+        const repeats: StudyMeasurement[] = [];
+        for (const [key, value, unit, range] of study.measurements) {
+          const target = seen.has(key) ? repeats : measurements;
+          target.push(toMeasurement(key, value, unit, range));
+          seen.add(key);
+        }
         return {
           kind: study.kind,
           pageIndex: pages[Math.min(Math.max(study.page - 1, 0), pages.length - 1)]?.pageIndex ?? 0,
@@ -199,11 +207,8 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           resultText: blank(study.result ?? null),
           performedAt: study.performedAt,
           signedBy: blank(study.signedBy),
-          measurements: study.measurements.flatMap(([key, value, unit, range]) => {
-            if (seen.has(key)) return [];
-            seen.add(key);
-            return [toMeasurement(key, value, unit, range)];
-          }),
+          measurements,
+          ...(repeats.length && { repeats }),
         };
       });
       const { ageYears, labName } = parsed.data;

@@ -139,7 +139,7 @@ export function ReportContainer() {
               {translation.translating ? t.translation.writing : t.translation.failed}
             </p>
           )}
-          {header.score !== null && <ReportSummary header={header} verdict={detail.verdict} />}
+          <ReportSummary header={header} verdict={detail.verdict} />
           {detail.moveFirst.length > 0 && (
             <MoveFirstList reportId={reportId} items={detail.moveFirst} />
           )}
