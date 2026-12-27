@@ -1,4 +1,5 @@
 export {
+  hasStudyContent,
   isVital,
   readStudies,
   type StudyDraft,
