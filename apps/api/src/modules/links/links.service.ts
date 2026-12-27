@@ -6,10 +6,12 @@ import {
   type LaterVisit,
   maxDoctorQuestions,
   openQuestions,
+  rankReportFindings,
   reopenedAlert,
   repeatMarkerDays,
   repeatGap,
   repeatStudyDays,
+  restoreReportFindings,
   type Settlement,
   settleFinding,
   storedFindingQuestion,
@@ -245,6 +247,29 @@ export function settleStored(
     })),
     doctorQuestions,
     narrative: narrative && withHeadline(narrative, headline),
+  };
+}
+
+export function settleReport(
+  reportId: string,
+  sequence: Sequence,
+  stored: Parameters<typeof settleStored>[2],
+) {
+  const { current, later, typicalGap } = sequence;
+  const restored = restoreReportFindings(
+    current,
+    stored.findings,
+    stored.doctorQuestions,
+    later,
+    typicalGap,
+  );
+  const settled = settleStored(reportId, sequence, { ...restored, narrative: stored.narrative });
+  return {
+    ...settled,
+    reopenedQuestions: settled.doctorQuestions.filter(
+      (question) => !restored.doctorQuestions.includes(question),
+    ),
+    ...rankReportFindings(settled.findings, settled.doctorQuestions, restored.restoredQuestions),
   };
 }
 

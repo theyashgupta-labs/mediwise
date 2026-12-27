@@ -1,4 +1,4 @@
-import { buildFindings, derived, markers } from "@mediwise/engine";
+import { buildFindings, derived, markers, openFindingFallback } from "@mediwise/engine";
 import { createHash, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -15,11 +15,12 @@ import {
   reportShareOpens,
   reportShares,
   studies,
+  studyMeasurements,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { findVisit } from "../findings/index.js";
-import { ensureSelfProfile, getOwnedProfile } from "../profiles/index.js";
+import { ensureSelfProfile, getOwnedProfile, profilesRoutes } from "../profiles/index.js";
 import { getReportDetail } from "../reports/index.js";
 import { listEarlierValues } from "../trends/index.js";
 import { sharedExportRoutes, sharesRoutes } from "./shares.routes.js";
@@ -132,6 +133,7 @@ function signedIn(userId: string) {
       await next();
     })
     .route("/reports", sharesRoutes)
+    .route("/profiles", profilesRoutes)
     .onError(handleError);
 }
 
@@ -145,6 +147,28 @@ async function activeLink() {
 const open = (token: string) => appWithoutSession.request(`/share/${token}`);
 const opens = (id: string) => db.$count(reportShareOpens, eq(reportShareOpens.shareId, id));
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+test("a share shows age once the owner enters the birth date", async () => {
+  const owner = randomUUID();
+  const { profileId, reportId } = await doneReport(owner, "Mira Sample", "Iron");
+  const cipher = await cipherFor(owner);
+  const dateOfBirth = "1990-01-01";
+  await db
+    .update(profiles)
+    .set({ dateOfBirth: cipher.encrypt(dateOfBirth), dateOfBirthApproximate: true })
+    .where(eq(profiles.id, profileId));
+  const { token } = await createShare(owner, reportId, 7);
+  expect(await (await open(token)).json()).toMatchObject({ person: { age: null } });
+
+  const update = await signedIn(owner).request(`/profiles/${profileId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dateOfBirth }),
+  });
+  expect(update.status).toBe(200);
+  const age = new Date().getUTCFullYear() - 1990;
+  expect(await (await open(token)).json()).toMatchObject({ person: { age } });
+});
 
 test("an anonymous link hides earlier and later visits on the same profile", async () => {
   const owner = randomUUID();
@@ -303,7 +327,18 @@ function panel(values: Record<string, number>, status: "risk" | "optimal") {
   });
 }
 
-async function sharePanel(rows: ReturnType<typeof panel>, impressionText?: string) {
+const reactive = {
+  markerKey: "hbsag",
+  rawName: "Hepatitis B surface antigen",
+  valueText: "Reactive",
+  status: "risk" as const,
+};
+
+async function sharePanel(
+  rows: Omit<typeof reportMarkers.$inferInsert, "reportId">[],
+  impressionText?: string,
+  ecg = false,
+) {
   const owner = randomUUID();
   const profileId = await insertProfile(owner, "Mira Sample");
   const reportId = randomUUID();
@@ -323,26 +358,304 @@ async function sharePanel(rows: ReturnType<typeof panel>, impressionText?: strin
     mime: "application/pdf",
     size: 1024,
   });
-  await db.insert(reportMarkers).values(rows.map((row) => ({ ...row, reportId, reportFileId })));
-  if (impressionText) {
+  if (rows.length) {
+    await db.insert(reportMarkers).values(rows.map((row) => ({ ...row, reportId, reportFileId })));
+  }
+  if (impressionText || ecg) {
     await db.insert(studies).values({
       id: studyId,
       reportId,
       reportFileId,
       pageIndex: 0,
-      kind: "ultrasound",
-      bodyRegion: "Abdomen",
+      kind: ecg ? "ecg" : "ultrasound",
+      bodyRegion: ecg ? null : "Abdomen",
       impressionText,
     });
+    if (ecg) {
+      await db.insert(studyMeasurements).values({
+        studyId,
+        key: "heart_rate",
+        value: 125,
+        unit: "bpm",
+        status: "risk",
+      });
+    }
   }
   const { token } = await createShare(owner, reportId, 7);
   const response = await open(token);
   expect(response.status).toBe(200);
   const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
-  return { report, reportId, studyId };
+  return { report, reportId, studyId, owner, token };
 }
 
+test("a Hindi share describes a risk in Hindi when the owner has a detailed translation", async () => {
+  const rows = panel({ ldl_cholesterol: 201 }, "risk");
+  const { owner, token, reportId, report } = await sharePanel(rows);
+  const title = "LDL cholesterol 201 mg/dL has risk status";
+  const body = "Your LDL cholesterol is 201 mg/dL.";
+  const cipher = await cipherFor(owner);
+  await db.insert(findings).values({
+    reportId,
+    kind: "risk",
+    severity: "risk",
+    title: cipher.encrypt(title),
+    body: cipher.encrypt(body),
+    citedKeys: ["ldl_cholesterol"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  const translations = {
+    hi: {
+      status: "done",
+      text: {
+        [title]: "LDL cholesterol 201 mg/dL जोखिम स्थिति में है",
+        [body]: "आपका LDL cholesterol 201 mg/dL है।",
+      },
+    },
+  };
+  await db
+    .update(reports)
+    .set({ translations: cipher.encryptJson(translations) })
+    .where(eq(reports.id, reportId));
+  expect(report.findings).toMatchObject([{ kind: "risk", title, body: openFindingFallback }]);
+  const response = await appWithoutSession.request(`/share/${token}`, {
+    headers: { "Accept-Language": "hi" },
+  });
+  expect(response.status).toBe(200);
+  const data = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
+  expect(data.report.findings).toMatchObject([
+    {
+      kind: "risk",
+      citedKeys: ["ldl_cholesterol"],
+      title: expect.stringMatching(/201 mg\/dL.*जोखिम/),
+      body: expect.stringMatching(/\p{Script=Devanagari}/u),
+    },
+  ]);
+  expect(data.report.findings[0]?.body).not.toContain(openFindingFallback);
+  expect(data.report.findings[0]?.body).not.toContain(translations.hi.text[body]);
+});
+
+test("the owner and the share both flag a systolic blood pressure risk on a first report", async () => {
+  const { owner, reportId, report } = await sharePanel(panel({ systolic_bp: 164 }, "risk"));
+  const { visit, patterns } = (await findVisit(reportId))!;
+  const cipher = await cipherFor(owner);
+  for (const draft of buildFindings(visit, [], patterns).findings) {
+    await db.insert(findings).values({
+      reportId,
+      kind: draft.kind,
+      severity: draft.severity,
+      title: cipher.encrypt(draft.title),
+      body: cipher.encrypt(draft.fallback ?? openFindingFallback),
+      citedKeys: draft.citedKeys,
+      citedStudyIds: draft.citedStudyIds,
+      rank: draft.rank,
+    });
+  }
+  const detail = await getReportDetail(owner, reportId);
+  expect(detail.categories.flatMap(({ markers }) => markers)).toContainEqual(
+    expect.objectContaining({ markerKey: "systolic_bp", value: 164, status: "risk" }),
+  );
+  const risk = expect.objectContaining({
+    kind: "risk",
+    severity: "risk",
+    citedKeys: ["systolic_bp"],
+  });
+  expect(report.findings).toContainEqual(risk);
+  expect(detail.findings).toContainEqual(risk);
+});
+
+test("the owner keeps a stored lab risk and sees the vital risk exactly once", async () => {
+  const rows = panel({ systolic_bp: 164, ldl_cholesterol: 201 }, "risk");
+  const { owner, reportId } = await sharePanel(rows);
+  const cipher = await cipherFor(owner);
+  const body = "Your LDL cholesterol is 201 mg/dL.";
+  await db.insert(findings).values({
+    reportId,
+    kind: "risk",
+    severity: "risk",
+    title: cipher.encrypt("LDL cholesterol 201 mg/dL has risk status"),
+    body: cipher.encrypt(body),
+    citedKeys: ["ldl_cholesterol"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  const detail = await getReportDetail(owner, reportId);
+  expect(detail.findings).toMatchObject([
+    { kind: "risk", citedKeys: ["ldl_cholesterol"], body },
+    { kind: "risk", severity: "risk", citedKeys: ["systolic_bp"] },
+  ]);
+  expect(await db.$count(findings, eq(findings.reportId, reportId))).toBe(1);
+
+  const repeatId = randomUUID();
+  await db.insert(reports).values({
+    id: repeatId,
+    profileId: detail.profileId,
+    sourceKind: "pdf",
+    status: "done",
+    collectedAt: "2025-03-05",
+  });
+  await db.insert(reportMarkers).values({
+    reportId: repeatId,
+    markerKey: "systolic_bp",
+    rawName: "Systolic blood pressure",
+    value: 115,
+    unit: "mmHg",
+    status: "optimal",
+  });
+  const repeated = await getReportDetail(owner, reportId);
+  expect(repeated.settled).toMatchObject([{ kind: "risk", later: { reportId: repeatId } }]);
+  expect(repeated.findings).toMatchObject([{ citedKeys: ["ldl_cholesterol"], body }]);
+});
+
+test("the owner and share show the printed result for a stored text risk", async () => {
+  const { owner, reportId, token } = await sharePanel([reactive]);
+  const cipher = await cipherFor(owner);
+  const name = reactive.rawName;
+  const title = `${name} null has risk status`;
+  await db.insert(findings).values({
+    reportId,
+    kind: "risk",
+    severity: "risk",
+    title: cipher.encrypt(title),
+    body: cipher.encrypt(openFindingFallback),
+    citedKeys: [reactive.markerKey],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  await db
+    .update(reports)
+    .set({
+      doctorQuestions: cipher.encryptJson([
+        `My ${name} is  text. Should we retest or investigate?`,
+      ]),
+    })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(owner, reportId);
+  const response = await open(token);
+  expect(response.status).toBe(200);
+  const data = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
+  for (const view of [detail, data.report]) {
+    expect(view.findings).toMatchObject([
+      { kind: "risk", severity: "risk", title: `${name} Reactive has risk status` },
+    ]);
+    const question = `My ${name} is Reactive. Should we retest or investigate?`;
+    expect(view.doctorQuestions).toContain(question);
+  }
+});
+
 const optimal = panel({ hemoglobin: 14, creatinine: 0.8, tsh: 1.6 }, "optimal");
+const scanLine = "A 3.2 cm mass in the right kidney.";
+
+const labRisks = panel(
+  {
+    hemoglobin: 8.1,
+    hs_crp: 12.3,
+    ferritin: 6,
+    creatinine: 2.4,
+    hdl_cholesterol: 25,
+    ldl_cholesterol: 201,
+    apolipoprotein_b: 165,
+    lipoprotein_a: 82,
+    insulin_fasting: 38,
+    tsh: 14.6,
+    vitamin_d: 9,
+    vitamin_b12: 115,
+  },
+  "risk",
+);
+const pressure = panel({ systolic_bp: 164 }, "risk");
+
+test.each([
+  { name: "twelve lab risks and an ECG risk", rows: labRisks, study: "ecg" },
+  { name: "a vital risk", rows: pressure, study: undefined },
+  { name: "a text risk", rows: [reactive], study: undefined },
+  { name: "a study risk alone", rows: [], study: "ecg" },
+  { name: "a study alert and a vital risk", rows: pressure, study: "alert" },
+])("the share and the owner page flag the same risks for $name", async ({ rows, study }) => {
+  const { report, reportId, studyId, owner } = await sharePanel(
+    rows,
+    study === "alert" ? scanLine : undefined,
+    study === "ecg",
+  );
+  expect(await db.$count(findings, eq(findings.reportId, reportId))).toBe(0);
+  const detail = await getReportDetail(owner, reportId);
+  const expected = rows.map(({ markerKey }) => markerKey);
+  if (study === "ecg") expected.push(`${studyId}:Heart rate on the ECG 125 bpm has risk status`);
+  if (study === "alert") expected.push(`${studyId}:alert`);
+  const risksOf = (view: typeof report | typeof detail) =>
+    view.findings
+      .filter(({ severity }) => severity === "risk")
+      .flatMap(({ kind, citedKeys, citedStudyIds, title }) =>
+        kind === "study" || kind === "study_alert"
+          ? [`${citedStudyIds[0]}:${kind === "study" ? title : "alert"}`]
+          : citedKeys,
+      )
+      .sort();
+  expect(risksOf(report)).toEqual(risksOf(detail));
+  expect(risksOf(report)).toEqual(expected.sort());
+  for (const view of [report, detail]) {
+    if (study === "alert") expect(view.findings[0]?.kind).toBe("study_alert");
+    if (!rows.length) expect(view.doctorQuestions).toEqual([]);
+  }
+});
+
+test.each([
+  { kind: "risk", rows: panel({ systolic_bp: 164 }, "risk"), printed: "164 mmHg" },
+  { kind: "risk", rows: [reactive], printed: "Hepatitis B surface antigen Reactive" },
+  { kind: "good_news", rows: optimal, printed: "3" },
+  { kind: "study_alert", rows: optimal, impression: scanLine, printed: scanLine },
+  { kind: "study", rows: optimal, impression: "Normal.", printed: "Liver length 18 cm" },
+  { kind: "link", rows: optimal, impression: "Kidney stone.", printed: "पथरी" },
+  {
+    kind: "link",
+    rows: panel({ hba1c: 8.7 }, "risk"),
+    impression: "Grade 1 fatty liver.",
+    printed: "फ़ैटी लिवर",
+  },
+])("a Hindi share localizes $kind with $printed before translation", async (item) => {
+  const impression = "impression" in item ? item.impression : undefined;
+  const { token, studyId } = await sharePanel(item.rows, impression);
+  if (item.kind === "study") {
+    await db.insert(studyMeasurements).values([
+      { studyId, key: "liver_length", value: 18, unit: "cm", status: "watch" },
+      { studyId, key: "right_kidney_length", valueText: "42 x 21", unit: "mm", status: "risk" },
+    ]);
+  }
+  const response = await appWithoutSession.request(`/share/${token}`, {
+    headers: { "Accept-Language": "hi" },
+  });
+  expect(response.status).toBe(200);
+  const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: item.kind, title: expect.stringContaining(item.printed) }),
+  );
+  if (item.kind === "study") {
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ title: expect.stringContaining("42 x 21 mm जोखिम") }),
+    );
+  }
+  for (const { kind, title, body } of report.findings) {
+    expect(title).toMatch(/\p{Script=Devanagari}/u);
+    if (kind === "good_news") expect(body).toBe("");
+    else expect(body).toMatch(/\p{Script=Devanagari}/u);
+    expect(body).not.toMatch(/This report|Ask your doctor|scan report/);
+  }
+  if (item.kind === "risk") {
+    const value = item.rows[0]?.markerKey === "hbsag" ? "Reactive" : "164 mmHg";
+    expect(report.doctorQuestions).toContainEqual(expect.stringContaining(value));
+  }
+  if (item.kind === "study_alert") {
+    expect(report.doctorQuestions).toContainEqual(expect.stringContaining(scanLine));
+  }
+  if (["risk", "study_alert", "link"].includes(item.kind)) {
+    expect(report.doctorQuestions.length).toBeGreaterThan(0);
+  }
+  for (const question of report.doctorQuestions) {
+    expect(question).toMatch(/\p{Script=Devanagari}/u);
+    expect(question).not.toMatch(/Should we|What does|My scan/);
+  }
+});
+
 const risks = panel(
   { systolic_bp: 164, diastolic_bp: 102, pulse: 121, bmi: 34.2, hba1c: 8.7, ldl_cholesterol: 201 },
   "risk",

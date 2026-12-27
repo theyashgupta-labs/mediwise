@@ -786,7 +786,7 @@ export async function saveReportResult(
       .update(profiles)
       .set({
         dateOfBirth: cipher.encrypt(birth.dateOfBirth),
-        dateOfBirthApproximate: birth.approximate,
+        dateOfBirthApproximate: true,
       })
       .where(and(eq(profiles.id, owner.profileId), isNull(profiles.dateOfBirth)));
     return true;
