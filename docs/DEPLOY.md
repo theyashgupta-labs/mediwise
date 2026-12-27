@@ -425,6 +425,14 @@ Do this test on an Android phone after each deploy that changes `sw.js` or the m
 
 To see Cache Storage, connect the phone with USB and open `chrome://inspect` on the Mac. Select the MediWise page, then Application, Cache Storage. After step 5, `mediwise-share` has no entries.
 
+The Android debug app can keep file copies from an earlier build for up to 24 hours.
+
+1. Clear the app data for MediWise Test or reinstall MediWise Test.
+2. Sign in to MediWise Test.
+3. Share a PDF from WhatsApp with MediWise Test.
+4. When the upload page opens, run `adb shell run-as me.theyashgupta.mediwise.test ls cache/shared_files`.
+5. Make sure that the command lists no files.
+
 ## Install and offline on a phone
 
 `sw.js` keeps the app shell of one build in the cache `mediwise-shell-<version>`: `/` and the content-hashed files in `/assets`. It never keeps an API response. The build writes the version and the file list at the top of `sw.js`, so a change to the bundle file list or `index.html` gives a new cache. The new worker waits until the user selects "Update". Then it deletes the caches of earlier builds, except the cache of the build before it.
