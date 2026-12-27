@@ -2,6 +2,7 @@ export {
   isVital,
   readStudies,
   type StudyDraft,
+  type StudyMeasurement,
   type StudyPage,
   studyRequest,
   vitalValues,

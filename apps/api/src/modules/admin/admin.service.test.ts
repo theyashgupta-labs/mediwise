@@ -407,3 +407,12 @@ test("an operator cannot retry a HEIC renamed to JPEG", async () => {
   await expect(retryFailedReport("r1")).rejects.toMatchObject({ status: 422 });
   expect(requeueFailedReport).not.toHaveBeenCalled();
 });
+
+test("the 30-day report limit has its own error class", () => {
+  expect(
+    errorClass(
+      "You reached your limit for reading reports in the last 30 days. Try again later.",
+      null,
+    ),
+  ).toBe("month_limit");
+});

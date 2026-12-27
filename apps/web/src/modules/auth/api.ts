@@ -1,5 +1,8 @@
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
+import { isSignInOutage } from "@/common/utils/problem-error";
 import { env } from "@/config/env";
+import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
 import { redirect, type ParsedLocation } from "@tanstack/react-router";
 import { readCallback } from "./config/callback";
@@ -12,15 +15,24 @@ export function wakeApi() {
   void fetch(`${env.apiUrl}/health`, { credentials: "omit" }).catch(() => undefined);
 }
 
+export function forgetRefreshFailure() {
+  supabase.auth.forgetRefreshFailure();
+}
+
 /**
  * Route guard: sends a visitor without a session to `/login`, and keeps the page they asked for.
  *
  * @remarks
- * Offline, an expired session cannot refresh, so the guard lets the visitor into the shell and its offline state. The shell runs the guard again on reconnect.
+ * Offline or during a sign-in outage, an expired session cannot refresh. The guard runs again on navigation, reconnect or retry. An outage resets cached data, because the session cannot be checked.
  */
 export async function requireSession({ location }: { location: ParsedLocation }) {
-  const { data } = await supabase.auth.getSession();
+  const { data, error } = await supabase.auth.getSession();
   if (!data.session && navigator.onLine !== false) {
+    if (isSignInOutage(error)) {
+      clearCrumbLabels();
+      void queryClient.resetQueries();
+      return;
+    }
     throw redirect({ to: "/login", search: location.href === "/" ? {} : { next: location.href } });
   }
   if (data.session) await waitForAccountLocale();

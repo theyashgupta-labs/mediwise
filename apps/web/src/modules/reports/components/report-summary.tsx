@@ -17,6 +17,7 @@ export function ReportSummary({ header, verdict }: ReportSummaryProps) {
   const { measured, core } = header.coverage;
   const tier = header.tier ? t.summary.tiers[header.tier] : undefined;
   const [formulaOpen, setFormulaOpen] = useState(false);
+  if (header.score === null && !verdict) return null;
   return (
     <section aria-labelledby="verdict" className="flex max-w-3xl items-start gap-5 sm:gap-8">
       <div className="min-w-0 flex-1 space-y-2">
@@ -28,20 +29,22 @@ export function ReportSummary({ header, verdict }: ReportSummaryProps) {
             {t.summary.verdictHint}
           </p>
         )}
-        <Tooltip open={formulaOpen} onOpenChange={setFormulaOpen}>
-          <TooltipTrigger
-            onClick={(event) => {
-              event.preventDefault();
-              setFormulaOpen((open) => !open);
-            }}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-left text-sm text-muted-foreground underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring md:min-h-0"
-          >
-            {t.summary.coverage(panelLabel(header.coverage, header.capped), measured, core)}
-            <Info className="size-3.5 shrink-0" aria-hidden />
-          </TooltipTrigger>
-          <TooltipContent className="max-w-xs text-pretty">{header.formula}</TooltipContent>
-        </Tooltip>
-        {header.capped && (
+        {header.score !== null && (
+          <Tooltip open={formulaOpen} onOpenChange={setFormulaOpen}>
+            <TooltipTrigger
+              onClick={(event) => {
+                event.preventDefault();
+                setFormulaOpen((open) => !open);
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-left text-sm text-muted-foreground underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring md:min-h-0"
+            >
+              {t.summary.coverage(panelLabel(header.coverage, header.capped), measured, core)}
+              <Info className="size-3.5 shrink-0" aria-hidden />
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs text-pretty">{header.formula}</TooltipContent>
+          </Tooltip>
+        )}
+        {header.score !== null && header.capped && (
           <p className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
             <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
             {t.summary.capped(measured, core)}

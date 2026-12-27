@@ -38,7 +38,7 @@ import {
   checkedLabName,
   extractReport,
   isClaudeConnectionError,
-  isJobAtDailyCostLimit,
+  jobCostLimit,
   mapMarkers,
   type ReportFileData,
   type ReportPage,
@@ -62,6 +62,7 @@ import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
   readStudies,
   type StudyDraft,
+  type StudyMeasurement,
   type StudyPage,
   studyRequest,
   vitalValues,
@@ -589,6 +590,7 @@ type Person = Pick<
 
 type StudyFacts = {
   vitals: EngineValue[];
+  measurements?: EngineValue[];
   ageYears?: number;
   performedAt?: string;
   hasStudies: boolean;
@@ -680,7 +682,7 @@ export async function readReport(
     labLow: marker.referenceLow,
     labHigh: marker.referenceHigh,
   }));
-  const output = runEngine({ profile, values });
+  const output = runEngine({ profile, values, measurements: facts.measurements });
   const hasLab = extracted.length > 0;
   step("engine", ` patterns=${output.patterns.length}`);
 
@@ -830,7 +832,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
         addUnrecordedCall(allowance, toolRequest(...studyRequest(pages, step)));
         return [allowance, allowance];
       });
-    if (batch.length > 1 && (await isJobAtDailyCostLimit(planned))) {
+    if (batch.length > 1 && (await jobCostLimit(planned))) {
       for (const file of batch) await readFile(file);
       continue;
     }
@@ -1056,6 +1058,15 @@ export async function processReport(
   }
 }
 
+function studyValue(measurement: StudyMeasurement): EngineValue {
+  return {
+    rawName: measurement.key,
+    markerKey: measurement.key,
+    value: measurement.value ?? measurement.valueText ?? "",
+    unit: measurement.unit ?? undefined,
+  };
+}
+
 /** Study-only reads succeed without scores and changed page categories require explicit reclassification. */
 async function readReportFiles(
   report: StoredReport,
@@ -1090,6 +1101,9 @@ async function readReportFiles(
     ageYears,
     labs: studyLabs,
   } = await readStudyFiles(studyFiles, usage, completed?.studies ?? new Map());
+  const measurements = studies.flatMap((study) =>
+    [...study.measurements, ...(study.repeats ?? [])].map(studyValue),
+  );
   const vitals = vitalValues(studies);
   const performedAt = studies.flatMap((study) => study.performedAt ?? []).sort()[0];
   step("studies", ` studies=${studies.length} vitals=${vitals.length}`);
@@ -1098,6 +1112,7 @@ async function readReportFiles(
     lab.length > 0 || vitals.length > 0
       ? await readReport(reportId, lab, report, usage, {
           vitals,
+          measurements,
           ageYears,
           performedAt,
           hasStudies: studies.length + films.length > 0,
@@ -1110,20 +1125,15 @@ async function readReportFiles(
   const profile =
     read?.profile ??
     engineProfile(report, collectedAt ?? new Date().toISOString().slice(0, 10), ageYears);
+  const verdict =
+    read?.output.verdict ??
+    (profile && studies.length > 0
+      ? runEngine({ profile, values: [], measurements }).verdict
+      : null);
   const filmOf = attachFilms(studies, films);
   const studyIds = completed?.studyIds ?? [];
   const studyRows = studies.map((study, index) => {
-    const statuses = profile
-      ? assessMeasurements(
-          study.measurements.map((measurement) => ({
-            rawName: measurement.key,
-            markerKey: measurement.key,
-            value: measurement.value ?? measurement.valueText ?? "",
-            unit: measurement.unit ?? undefined,
-          })),
-          profile,
-        )
-      : [];
+    const statuses = profile ? assessMeasurements(study.measurements.map(studyValue), profile) : [];
     return {
       study: {
         id: (studyIds[index] ??= randomUUID()),
@@ -1265,7 +1275,7 @@ async function readReportFiles(
         score: scored ? Math.round(scored.output.score.overall) : null,
         tier: scored ? scored.output.score.tier : null,
         coverage: scored ? Math.round(scored.output.score.coverage.pct) : null,
-        verdict: scored ? scored.output.verdict : null,
+        verdict,
         patterns: scored ? scored.output.patterns : [],
         doctorQuestions,
         narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,

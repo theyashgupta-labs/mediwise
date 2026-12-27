@@ -135,6 +135,8 @@ const store = vi.hoisted(() => {
         owners[id] === owner ? { id, isSelf: true } : undefined,
     },
     spendRepo: {
+      listUserJobsLast30Days: async () => [],
+      listUserQuestionsLast30Days: async () => [],
       insertLostUsage: vi.fn(),
       listQuestionsThisMonth: async () => [],
       listJobsThisMonth: async () =>

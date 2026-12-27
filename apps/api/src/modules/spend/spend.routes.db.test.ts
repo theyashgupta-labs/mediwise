@@ -13,11 +13,13 @@ import type { getSpendSummary } from "./spend.service.js";
 
 test("admin spend includes refunded purchases but excludes unpaid and prior month orders", async () => {
   const userId = randomUUID();
+  const checkOrder = randomUUID();
   const admin = env.ADMIN_USER_ID;
   onTestFinished(async () => {
     env.ADMIN_USER_ID = admin;
     await db.delete(paymentOrders).where(eq(paymentOrders.userId, userId));
     await db.delete(jobs).where(eq(jobs.userId, userId));
+    await db.delete(jobs).where(sql`${jobs.payload}->>'orderId' = ${checkOrder}`);
     await db.delete(assistantQuestions).where(eq(assistantQuestions.userId, userId));
   });
   env.ADMIN_USER_ID = userId;
@@ -64,6 +66,18 @@ test("admin spend includes refunded purchases but excludes unpaid and prior mont
     cachedInputTokens: 1_000_000,
   };
   const job = { userId, kind: "process_report", payload: { userId } } as const;
+  await db.insert(jobs).values(
+    Array.from({ length: 3 }, () => ({
+      userId: null,
+      payload: { orderId: checkOrder },
+      kind: "reconcile_payment",
+      status: "done" as const,
+    })),
+  );
+  const checksOnly = await summary();
+  const anonymous = (row: (typeof before.topUsers)[number]) => row.userId === null;
+  expect(checksOnly.topUsers.filter(anonymous)).toEqual(before.topUsers.filter(anonymous));
+  expect(checksOnly.reads).toBe(before.reads);
   await db.insert(jobs).values([
     { ...job, status: "done", usage },
     { ...job, status: "failed", inputTokens: 500_000 },

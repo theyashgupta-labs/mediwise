@@ -35,10 +35,14 @@ function hindiUnchecked(count?: string) {
   return count ? ` हम ${count} मार्कर नहीं जाँच सके।` : "";
 }
 
+const hindiDoctorAdvice = "बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।";
+
 const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
   [
-    /^We could not check any marker on this report against a calibrated range\.$/,
-    () => "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके।",
+    /^We could not check any marker on this report against a calibrated range\.( Ask your doctor about each other value outside its calibrated range\.)?$/,
+    (advice) =>
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके।" +
+      (advice ? ` ${hindiDoctorAdvice}` : ""),
   ],
   [
     /^All (\d+) markers sit in your calibrated ranges\. Nothing needs to move first\.$/,
@@ -47,7 +51,7 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
   [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\. Ask your doctor about each other value outside its calibrated range\.(?: Markers that we could not check: (\d+)\.)?$/,
     (optimal, checked, unknown) =>
-      `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।${hindiUnchecked(unknown)}`,
+      `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। ${hindiDoctorAdvice}${hindiUnchecked(unknown)}`,
   ],
   [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.(?: Markers that we could not check: (\d+)\.)?$/,

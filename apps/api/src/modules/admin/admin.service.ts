@@ -33,6 +33,7 @@ export function errorClass(reportError: string | null, jobError: string | null) 
     [/already in your reports/i, "duplicate"],
     [/larger than/i, "too_large"],
     [/limit for reading reports today/i, "daily_limit"],
+    [/limit for reading reports in the last 30 days/i, "month_limit"],
     [/clearer photos or a smaller PDF/i, "read_stopped"],
     [/date of birth/i, "missing_birth_date"],
     [/credit/i, "no_credits"],

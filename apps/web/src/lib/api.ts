@@ -1,8 +1,13 @@
 import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
-import { getLocale } from "@/common/hooks/use-locale";
+import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { problemError, requestFailed, signInUnavailableDetail } from "@/common/utils/problem-error";
+import {
+  isSignInOutage,
+  problemError,
+  requestFailed,
+  signInUnavailableDetail,
+} from "@/common/utils/problem-error";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
@@ -23,18 +28,32 @@ async function authHeaders(): Promise<Record<string, string>> {
 }
 
 /**
- * Calls `fetch` and signs the user out when the API answers 401.
+ * Check the current session before signing out after a 401.
  *
  * @remarks
- * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`.
+ * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
  */
 async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
+  const clearsAtStart = signInUnavailable.clearCount();
   const res = await fetch(input, init).catch(requestFailed);
-  if (res.status === 401) await supabase.auth.signOut({ scope: "local" });
-  if (res.ok) signInUnavailable.set(undefined);
-  if (res.status === 503) {
+  if (res.ok) {
+    signInUnavailable.set(undefined);
+  } else if (res.status === 401) {
+    const { data, error } = await supabase.auth.getSession();
+    if (isSignInOutage(error)) {
+      const message = getT().common.signInUnavailable;
+      if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
+      throw new Error(message);
+    }
+    if (data.session) {
+      const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+      const sent = new Headers(headers).get("Authorization");
+      if (sent !== `Bearer ${data.session.access_token}`) return res;
+    }
+    await supabase.auth.signOut({ scope: "local" });
+  } else if (res.status === 503) {
     const detail = await signInUnavailableDetail(res.clone());
-    if (detail) signInUnavailable.set(detail);
+    if (detail && clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(detail);
   }
   return res;
 }

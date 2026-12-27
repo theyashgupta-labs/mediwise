@@ -15,6 +15,8 @@ const edge = vi.hoisted(() => ({
 }));
 
 vi.mock("../modules/spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: edge.listQuestionsThisMonth,
   listJobsThisMonth: edge.listJobsThisMonth,
   hasParkedJobs: async () => [...edge.jobs.values()].includes("paused_budget"),
@@ -223,4 +225,11 @@ test("two polls release only parked jobs", async () => {
     ["finished", "done"],
   ]);
   expect(edge.report).toBe("paused");
+});
+
+test("payment checks run even when report spending reaches the cap", async () => {
+  env.CLAUDE_MONTHLY_CAP_CENTS = 1;
+  expect(await parkIfOverBudget({ ...job, kind: "reconcile_payment" })).toBe(false);
+  expect(edge.jobs.get(job.id)).toBe("running");
+  expect(edge.listJobsThisMonth).not.toHaveBeenCalled();
 });

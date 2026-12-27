@@ -1,0 +1,191 @@
+[
+  {
+    "name": "an unmapped lab row cannot hide a risky QTc",
+    "noDefaultLab": true,
+    "values": [{ "rawName": "Serum Zonulin", "value": 12, "unit": "ng/mL" }],
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "a lab row without a unit cannot hide high BP",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Hemoglobin", "value": 14 },
+      { "rawName": "Systolic BP", "value": 180, "unit": "mmHg" }
+    ],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "a lab row without a unit cannot hide a risky derived BMI",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Hemoglobin", "value": 14 },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 100, "unit": "kg" }
+    ],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "an optimal BP stays checked alongside its flagged repeat",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "partial"
+  },
+  {
+    "name": "pulse and optimal BP stay checked alongside an unchecked BP repeat",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "twoCheckedWithRepeat"
+  },
+  {
+    "name": "a risky BP and its unchecked repeat both affect the verdict",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 180, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "riskWithRepeat"
+  },
+  {
+    "name": "a printed range lets weight count alongside pulse",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Weight", "value": 95, "unit": "kg", "labLow": 50, "labHigh": 70 },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "expected": "oneOfTwo"
+  },
+  {
+    "name": "an examination counts BP, pulse and derived BMI without unchecked height or weight",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 62, "unit": "kg" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "expected": "exam"
+  },
+  {
+    "name": "QTc 520 blocks the all-clear as unchecked for sex other",
+    "sex": "other",
+    "noDefaultLab": true,
+    "values": [{ "rawName": "TSH", "value": 2, "unit": "µIU/mL" }],
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a risky ECG QTc blocks the all-clear",
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "outside"
+  },
+  {
+    "name": "a risky liver length blocks the all-clear",
+    "measurements": [
+      { "rawName": "Liver", "markerKey": "liver_length", "value": 19, "unit": "cm" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "an ECG alone reports its checked values",
+    "noDefaultLab": true,
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "study"
+  },
+  {
+    "name": "a study counts repeated BP once and keeps the high result",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": 160, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": 115, "unit": "mmHg" }
+    ],
+    "expected": "study"
+  },
+  {
+    "name": "a vital present in both inputs counts as unchecked only once",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Systolic BP", "value": 160, "unit": "unknown" },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "measurements": [
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "expected": "partial"
+  },
+  {
+    "name": "an empty study has no checked markers",
+    "noDefaultLab": true,
+    "measurements": [],
+    "expected": "none"
+  },
+  {
+    "name": "a child has no adult BP range",
+    "ageYears": 15,
+    "values": [{ "rawName": "Systolic BP", "value": 160, "unit": "mmHg" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "an unrecognized BP unit stays unchecked even after a convertible repeat",
+    "values": [
+      { "rawName": "Systolic BP", "value": 160, "unit": "unknown" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" }
+    ],
+    "expected": "unchecked"
+  },
+  {
+    "name": "flagged BP on a study stays unchecked",
+    "measurements": [{ "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "a high second BP on a lab page blocks the all-clear",
+    "values": [
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": 160, "unit": "mmHg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "a watch repeat in a study blocks the all-clear",
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": 130, "unit": "mmHg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "an unknown derived BMI counts once",
+    "ageYears": 15,
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" }
+    ],
+    "expected": "unchecked"
+  },
+  {
+    "name": "an unchecked BP counts once across both inputs",
+    "values": [{ "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }],
+    "measurements": [{ "rawName": "Systolic BP", "value": 160, "unit": "unknown" }],
+    "expected": "unchecked"
+  },
+  {
+    "name": "optimal labs and studies retain the all-clear despite blanks and unranged keys",
+    "measurements": [
+      { "rawName": "QTc", "markerKey": "qtc_interval", "value": 405, "unit": "ms" },
+      { "rawName": "Liver", "markerKey": "liver_length", "value": 13, "unit": "cm" },
+      { "rawName": "PR", "markerKey": "pr_interval", "value": 160, "unit": "ms" },
+      { "rawName": "Systolic BP", "value": "  " }
+    ],
+    "expected": "clear"
+  }
+]

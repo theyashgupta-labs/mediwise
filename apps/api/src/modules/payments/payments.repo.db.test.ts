@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { creditsLedger } from "../../db/schema.js";
+import { creditsLedger, paymentOrders } from "../../db/schema.js";
 import { getCreditSummary } from "../credits/index.js";
 import { findOrderById, insertOrder, recordPurchase, recordRefund } from "./payments.repo.js";
 
@@ -120,4 +120,11 @@ test("a second order for the same account starts with no refunded amount or debi
   const second = await newOrder(19900, first.userId);
   expect(await recordRefund(first, randomUUID(), 9950, creditsOwed)).toBe(3);
   expect(await recordRefund(second, randomUUID(), 9950, creditsOwed)).toBe(3);
+});
+
+test("a rejected schedule rolls back the order", async () => {
+  const id = randomUUID();
+  const order = { id, userId: randomUUID(), packId: "pack_5", credits: 5, amount: 19900 };
+  await expect(insertOrder(order, [15, Number.NaN, 1440])).rejects.toThrow();
+  expect(await db.$count(paymentOrders, eq(paymentOrders.id, id))).toBe(0);
 });

@@ -164,6 +164,12 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
 | `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
 
+The API accepts up to 100 pages per upload. Each photo counts as one page.
+Each user can spend up to 200 cents on jobs in any 24 hours.
+Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+Operator retries are exempt from the page limit and both user spending limits.
+The hard stop and the global monthly cap still apply.
+
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
 Vite reads the `VITE_` variables when the web builds. The web workflow builds on GitHub Actions, so the values live in the repository secrets and variables. The Pages project has no build of its own, so variables set in the Cloudflare dashboard do nothing. After you change a value, run the deploy again (Actions, `deploy-web`, Run workflow).
@@ -248,7 +254,7 @@ Flow: the web calls `signInWithOAuth` with `redirectTo` = `<web origin>/auth/cal
 9. Authorised redirect URIs: add these two URIs.
    - `https://wjdbyuzwefmsmnbvgrdt.supabase.co/auth/v1/callback` (dev, `mediwise-dev`)
    - `https://adnvhcharmqykmlyrepq.supabase.co/auth/v1/callback` (prod, `mediwise-prod`)
-10. Click Create. Put the client ID in `GOOGLE_CLIENT_ID` and the client secret in `GOOGLE_CLIENT_SECRET`. Use the env vault. Do not paste them in chat.
+10. Click Create. Open the Dispatch vault (Settings, Vault). Enter the client ID in `GOOGLE_CLIENT_ID`. Enter the client secret in `GOOGLE_CLIENT_SECRET`. Do not paste them in chat.
 
 ### 2. Turn on the provider in Supabase (orchestrator)
 
@@ -266,8 +272,8 @@ skip_nonce_check = false
 
 `config push` changes only the properties that the file declares. All other auth settings stay as they are.
 
-1. Preview dev: `~/.claude/scripts/with-env.sh supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.external.google` shows as `update` or `local_only`.
-2. Push dev: `~/.claude/scripts/with-env.sh supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
+1. Preview dev: `~/.dispatch/vault-run --keys GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET -- supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.external.google` shows as `update` or `local_only`.
+2. Push dev: `~/.dispatch/vault-run --keys GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET -- supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
 3. Do steps 1 and 2 again with `--project-ref adnvhcharmqykmlyrepq` for prod.
 4. Make sure each project has the web URL in Authentication, URL Configuration, Redirect URLs: `http://localhost:5173/**` on dev, `https://app.mediwise.theyashgupta.me/**` and `https://mediwise.pages.dev/**` on prod.
 
@@ -285,7 +291,7 @@ Limits: Resend free sends 100 emails a day and 3,000 a month. Dev and prod use t
 
 When you run the app locally against dev, never sign up or ask for a reset link with a made-up address on a real domain, such as `theyashgupta.me`: the email bounces, and Supabase sends the maintainer a bounce warning. Use Resend's test inbox, `delivered+<purpose>@resend.dev`, which accepts every email and never bounces.
 
-### Env-vault names
+### SMTP values in the Dispatch vault
 
 | Name | Value |
 |---|---|
@@ -299,8 +305,8 @@ When you run the app locally against dev, never sign up or ask for a reset link 
 1. Open resend.com. Make an account. Open Domains and click Add Domain.
 2. Enter `mediwise.theyashgupta.me`. Select the region Tokyo (`ap-northeast-1`), the nearest region to the Supabase projects in Mumbai.
 3. Open the domain settings. Make sure that Click tracking and Open tracking are off.
-4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. Put it in `SMTP_PASS` in the env vault. Do not paste it in chat.
-5. Put the other three values from the table above in the env vault.
+4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. In the Dispatch vault (Settings, Vault), enter the key in `SMTP_PASS`. Do not paste it in chat.
+5. Enter the other three values from the table above in the vault.
 
 ### 2. DNS at GoDaddy (orchestrator)
 
@@ -364,10 +370,10 @@ subject = "You are invited to MediWise"
 content_path = "./supabase/templates/invite.html"
 ```
 
-The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The push fails with a parse error when an `SMTP_*` value is missing from the environment.
+The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The runner stops when an `SMTP_*` name is not in the vault. Make sure that no value is empty.
 
-1. Preview dev: `~/.claude/scripts/with-env.sh supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.email.smtp.*`, `auth.email.template.*.subject` and `auth.rate_limit.email_sent` show as `update` or `local_only`. Lines that show as `remote_only` do not change.
-2. Push dev: `~/.claude/scripts/with-env.sh supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
+1. Preview dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.email.smtp.*`, `auth.email.template.*.subject` and `auth.rate_limit.email_sent` show as `update` or `local_only`. Lines that show as `remote_only` do not change.
+2. Push dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
 3. Do steps 1 and 2 again with `--project-ref adnvhcharmqykmlyrepq` for prod.
 
 ### 4. Verify
@@ -686,6 +692,7 @@ Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage
 - Web: Cloudflare Pages, the project, Deployments. Open the last good production deploy, click the menu, Rollback to this deployment. This does not rebuild.
 - API: Render, `mediwise-api`, Events. Open the last good deploy, click Rollback.
 - Database: Drizzle has no down migrations. Write a new migration that reverses the change, then apply it. Before a risky migration, take a manual backup (see Backups).
+- After you roll the API forward, review failed `reconcile_payment` jobs. Queue the checks again, one approved order at a time, using the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
 - A rollback of the API does not undo a migration. Keep migrations additive, so the previous API version still runs on the new schema.
 - Do not roll the API back to a version before MEDI-166 after its deploy (step 3 of "Field encryption"). From that deploy on, every write is ciphertext, and the old version cannot read it.
 
@@ -705,14 +712,14 @@ No plan backs up the files in the `reports` storage bucket. A database restore g
 
 Take a dump before each risky migration and on the first day of each month.
 
-1. Add `MEDIWISE_PROD_DB_URL` to the env-vault once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
+1. In the Dispatch vault (Settings, Vault), set the value of `MEDIWISE_PROD_DB_URL` once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
 2. Make sure that Docker runs. The Supabase CLI runs `pg_dump` in a container.
 3. Run the three dumps from an empty folder outside the repository:
 
    ```sh
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f roles.sql --role-only'
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f schema.sql'
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f data.sql --use-copy --data-only'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f roles.sql --role-only'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f schema.sql'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f data.sql --use-copy --data-only'
    ```
 
 4. Make sure that each file is not empty: `wc -l roles.sql schema.sql data.sql`.
@@ -750,7 +757,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the hard stop, the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the hard stop, the global monthly cap and both user spending limits. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -768,9 +775,15 @@ Before you run the command, check old `step=identity_check` warnings because it 
 
 A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
 
-A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
+A large run counts toward the monthly Claude cap and can pause user reads. Each re-read counts toward the owner's 24-hour and 30-day limits. At the 30-day limit, the API blocks new uploads. One report can exceed a cap by the cost of that read.
 
-The command stops the entire run when spending reaches either cap or `CLAUDE_HARD_STOP` is `true`. The warning gives the reason (`monthly`, `daily` or `hard-stop`), the first unread report ID and the number of unread reports. When the hard stop is off and the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
+Before each report, the command checks the hard stop, the global monthly cap and both user spending limits.
+The entire run stops if any check blocks the read.
+The warning gives the reason (`hard-stop`, `monthly`, `daily` or `30-day`).
+It lists the first unread report ID and the number of unread reports.
+
+Resume when the hard stop is off and the budget permits.
+Run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 
@@ -849,6 +862,8 @@ Then enter the app URL at securityheaders.com. The grade must be A or better.
 
 ## Report credits
 
+For a Cashfree order, follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails). Do not grant credits manually.
+
 Each read uses one credit. A new account has 0 credits. To give credits, run this from a checkout with the production `apps/api/.env`:
 
 1. `pnpm --filter @mediwise/api credits:grant <email> <n> <reason>`. Example: `credits:grant asha@example.com 5 beta tester`.
@@ -918,6 +933,11 @@ Apply migrations `0013_payment_orders` and `0014_one_purchase_per_order` to `med
 
 ### Payments go-live checklist
 
+Keep new orders off until all worker instances support `reconcile_payment`. Deploy the worker before enabling the API that queues checks.
+Set `RUN_WORKER=true` and keep `CASHFREE_STUB` off. Use one Cashfree environment per database.
+Verify payment and refund reads, webhook delivery and the three scheduled checks in the sandbox.
+Confirm capacity for three checks per order and review the private worker alerts daily.
+
 Do the steps in this order. Do not set a flag to `true` before step 6 is complete.
 
 1. Policy pages. Open `/terms`, `/privacy`, `/refunds` and `/contact` on `https://app.mediwise.theyashgupta.me`. Make sure that the contact page shows the legal name of the proprietor, the email and the phone in the +91 form. Make sure that no square brackets show. No page shows a postal address. If Cashfree asks for one, add it to the contact page in the CMS and publish it.
@@ -940,6 +960,10 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 8. Web flag. In GitHub, Settings, Secrets and variables, Actions, Variables, set `VITE_PAYMENTS_ENABLED` to `true` and `VITE_CASHFREE_MODE` to `production`. Run the deploy again: Actions, `deploy-web`, Run workflow.
 9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Check `purchases` in `GET /admin/spend` with the admin account. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Check `purchases` again. It includes the refunded order and any other orders paid this month.
 
-To turn off payments, set both flags to `false`. A payment that arrives while the API flag is `false` gets a 404. Cashfree retries it 3 times in about 45 minutes and then stops. Give those credits with `credits:grant`.
+To pause payments, set both flags to `false`. Both webhook types return 404 during the pause.
+Leave the worker and Cashfree keys active for scheduled checks. After a pause, complete the private payment review with Yash.
+
+Do not grant credits manually for a Cashfree order. Follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
+Only Yash can approve another check for an older order or use `payments:record-purchase` after review.
 
 A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard.

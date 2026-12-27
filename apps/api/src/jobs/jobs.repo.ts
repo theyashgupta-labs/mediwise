@@ -46,7 +46,7 @@ export async function claimJob() {
           readyToRead(),
         ),
       )
-      .orderBy(jobs.runAfter)
+      .orderBy(eq(jobs.kind, "reconcile_payment"), jobs.runAfter)
       .limit(1)
       .for("update", { skipLocked: true });
     if (!due) return undefined;

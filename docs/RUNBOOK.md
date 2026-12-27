@@ -150,9 +150,17 @@ The total starts again each calendar month.
 The owner can raise `CLAUDE_MONTHLY_CAP_CENTS`. The owner must then restart the service.
 The worker resumes jobs when the API is awake, the hard stop is off and spending is below the cap.
 
-Each user also has a limit of 200 cents in 24 hours.
-At this limit, the read fails without a pause.
-The log shows “You reached your limit for reading reports today.” This limit does not indicate a service failure.
+Each user has a limit of 200 cents for jobs in any 24 hours.
+Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+At either limit, the read fails without a pause.
+The admin page shows “Daily read limit reached” or “30-day read limit reached”.
+At the 30-day limit, new uploads and user retries return HTTP 429.
+If the hard stop is active, both return HTTP 503 instead.
+
+Each upload can contain up to 100 pages. Each photo counts as one page.
+Larger uploads and user retries return HTTP 422.
+Operator retries are exempt from the page limit and both user spending limits.
+The hard stop and the global monthly cap still apply.
 
 ### Never do without the owner
 
@@ -200,6 +208,8 @@ Read the text after `error=`. Compare failure times with Anthropic Console → U
 The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
+A failed PDF download or page count returns HTTP 503.
+At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
@@ -207,7 +217,7 @@ Other new questions that pass the access and rate limit checks return 503, even 
 The message includes emergency numbers.
 The engine supplies new episode summaries and year review intros. Stored text stays available.
 The worker pauses queued reads and automatic retries.
-The monthly cap or the hourly failure limit can also block new Hindi translations.
+The monthly cap, the user's 30-day limit or the hourly failure limit can also block new Hindi translations.
 
 ### Never do without the owner
 
@@ -239,9 +249,22 @@ Another `orderPaise` value shows a wrong payment amount.
 If this message appears, give the order ID to the owner privately.
 Check for `payment credited` or `refund debited`.
 
-If payments are off, Cashfree retries webhook delivery after HTTP 404. It makes 3 retries in about 45 minutes.
-Then Cashfree stops. Give the order ID to the owner privately.
-The owner can use [`credits:grant`](DEPLOY.md#report-credits) for missing credits.
+Do not grant credits manually for a Cashfree order.
+Checks run after 15 minutes, 60 minutes and 24 hours, or when the API next wakes.
+Keep the worker and Cashfree keys active during a payment pause.
+Review `alert kind=reconcile_payment` in the private API logs each day.
+
+1. Compare the order, payment attempts and refunds in Cashfree with the order and credit history in the same environment.
+2. Send the order ID privately to Yash for a missing order, deleted account, prior compensation or conflicting records.
+3. For another check, get approval from Yash for one order. Bind its UUID to `$1` in [the single-order query](runbooks/reconcile-payment.sql).
+4. For a blocked purchase, Yash must confirm that the buyer qualifies for the pack after all refunds.
+   Use the API environment for the order. Verify `DATABASE_URL` and `CASHFREE_ENV` in `apps/api/.env`.
+   Use the matching `CASHFREE_APP_ID` and `CASHFREE_SECRET_KEY`. Set `CASHFREE_STUB=false`.
+   Copy the exact payment ID as text from Cashfree. In `apps/api`, run `pnpm payments:record-purchase <orderId> <paymentId>`.
+   The command verifies the payment again and skips the refund check. It only adds a purchase.
+5. Check for `source=operator` and verify the ledger. If the command fails, investigate the original reference. Never substitute another ID.
+
+After a pause, complete the private payment review with Yash.
 
 If only refunds fail, compare the registered events with the [Cashfree checklist](DEPLOY.md#payments-go-live-checklist).
 `PAYMENTS_WEBHOOK_URL` sends payment events only.

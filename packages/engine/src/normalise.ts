@@ -1,4 +1,4 @@
-import { derived, findMarker, markers, type Marker, studyMarkers } from "./catalog/index.js";
+import { catalogWithStudiesByKey, findMarker, type Marker } from "./catalog/index.js";
 import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
 
 export type Normalised = {
@@ -9,9 +9,6 @@ export type Normalised = {
   labRange?: LabRange;
 };
 
-const entriesByKey = new Map<string, Marker>(
-  [...markers, ...derived, ...studyMarkers].map((e) => [e.key, e]),
-);
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
 
 export function round(value: number, digits: number): number {
@@ -60,19 +57,21 @@ function convertLabBound(entry: Marker, bound: number | undefined, unit?: string
  * Maps each extracted value to a catalog entry and converts it to the canonical unit.
  *
  * @remarks
- * The first value for a marker wins and later repeats are dropped, because labs often echo a value in a summary table.
+ * Labs often echo a result in a summary table, but repeated vitals can differ and affect the verdict.
  * A repeat in a unit the catalog converts replaces a first value it cannot convert, so a misprinted unit loses no status.
  */
 export function normaliseValues(values: EngineValue[]): {
   normalised: Normalised[];
   unmapped: UnmappedValue[];
+  repeats: Normalised[];
 } {
   const normalised: Normalised[] = [];
+  const repeats: Normalised[] = [];
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
   for (const input of values) {
     const entry =
-      (input.markerKey && entriesByKey.get(input.markerKey)) ||
+      (input.markerKey && catalogWithStudiesByKey.get(input.markerKey)) ||
       findMarker(input.rawName, input.panel, input.value);
     if (!entry) {
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
@@ -81,7 +80,6 @@ export function normaliseValues(values: EngineValue[]): {
     const value =
       typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
     const earlier = seen.get(entry.key);
-    if (earlier !== undefined && (value === undefined || normalised[earlier]!.canonical)) continue;
     const hasLabRange = input.labLow !== undefined || input.labHigh !== undefined;
     const item: Normalised =
       value === undefined
@@ -109,9 +107,12 @@ export function normaliseValues(values: EngineValue[]): {
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);
-    } else {
+    } else if (item.canonical && !normalised[earlier]!.canonical) {
+      repeats.push(normalised[earlier]!);
       normalised[earlier] = item;
+    } else {
+      repeats.push(item);
     }
   }
-  return { normalised, unmapped };
+  return { normalised, unmapped, repeats };
 }
