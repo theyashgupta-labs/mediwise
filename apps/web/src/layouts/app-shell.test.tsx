@@ -34,7 +34,9 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     fakeNetwork({ "GET /me": () => me, "GET /profiles": () => [selfProfile] });
     await renderApp("/settings", { locale });
 
-    expect(await screen.findByRole("heading", { name: t.shell.offline.title })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: t.shell.offline.title }),
+    ).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1, name: t.settings.title })).toBeNull();
 
     onLine.mockReturnValue(true);

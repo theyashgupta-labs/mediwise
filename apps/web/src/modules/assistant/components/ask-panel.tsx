@@ -6,10 +6,17 @@ type AskPanelProps = {
   open: boolean;
   trigger: ReactNode;
   children: ReactNode;
+  onCloseAutoFocus: (event: Event) => void;
   onOpenChange: (open: boolean) => void;
 };
 
-export function AskPanel({ open, trigger, children, onOpenChange }: AskPanelProps) {
+export function AskPanel({
+  open,
+  trigger,
+  children,
+  onOpenChange,
+  onCloseAutoFocus,
+}: AskPanelProps) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
@@ -19,6 +26,7 @@ export function AskPanel({ open, trigger, children, onOpenChange }: AskPanelProp
           <DialogPrimitive.Content
             data-testid="ask-panel"
             aria-describedby={undefined}
+            onCloseAutoFocus={onCloseAutoFocus}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               (event.currentTarget as HTMLElement).focus();

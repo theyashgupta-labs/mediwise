@@ -22,6 +22,7 @@ function Content() {
   if (shared.error instanceof ProblemError && shared.error.status === 404) {
     return (
       <EmptyState
+        level={1}
         icon={Link2Off}
         title={t.reports.share.endedTitle}
         body={t.reports.share.endedBody}

@@ -95,7 +95,7 @@ function ShellContent() {
               className="mb-4 md:[&_li[aria-current=page]]:hidden print:hidden"
             />
             <UpdateLine />
-            {!online && <OfflineState />}
+            {!online && <OfflineState level={1} />}
             <div hidden={!online} className="min-h-svh">
               <AskWidgetContainer>
                 <Outlet />

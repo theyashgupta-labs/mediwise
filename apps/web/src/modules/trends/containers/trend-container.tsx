@@ -59,6 +59,7 @@ export function TrendContainer() {
   if (!trend.data) {
     return (
       <EmptyState
+        level={1}
         icon={TrendingUp}
         title={t.trends.detail.emptyTitle}
         body={t.trends.detail.emptyBody}

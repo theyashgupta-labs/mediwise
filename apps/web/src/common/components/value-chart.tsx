@@ -23,6 +23,7 @@ import {
   timeDomain,
 } from "../utils/chart-window";
 import { formatPlainDate } from "../utils/date";
+import { formatBounds } from "../utils/range-scale";
 import { type Status, statusStyles } from "../utils/status";
 import { type LabInfo, ValueTooltip } from "./value-tooltip";
 
@@ -138,10 +139,12 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
   const label = shown
     .map(
       (point) =>
-        `${point.date}: ${format(point.value)}${unit ? ` ${unit}` : ""}${point.lab?.change ? ` (${t.common.chart.labChangedShort})` : ""}${point.linked ? ` (${t.common.chart.linkedShort})` : ""}`,
+        `${point.date}: ${format(point.value)}${unit ? ` ${unit}` : ""} (${t.common.status[point.status]})${point.lab?.change ? ` (${t.common.chart.labChangedShort})` : ""}${point.linked ? ` (${t.common.chart.linkedShort})` : ""}`,
     )
     .join(", ");
   const hasBand = band && (band.low !== null || band.high !== null);
+  const bounds = formatBounds(band, unit, "");
+  const bandName = bandLabel.includes(bounds) ? bandLabel : `${bandLabel} ${bounds}`;
   const labChanges = data.filter((point) => point.lab?.change);
   const hasLinked = shown.some((point) => point.linked);
 
@@ -163,7 +166,11 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
           ))}
         </div>
       )}
-      <div role="img" aria-label={label} data-testid="value-chart">
+      <div
+        role="img"
+        aria-label={hasBand ? `${label}, ${bandName}` : label}
+        data-testid="value-chart"
+      >
         <ChartContainer
           config={config}
           className="aspect-auto h-56 w-full [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground"

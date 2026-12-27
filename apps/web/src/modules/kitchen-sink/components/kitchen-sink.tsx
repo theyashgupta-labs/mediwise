@@ -12,7 +12,7 @@ import {
   Upload,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Disclaimer } from "@/common/components/disclaimer";
@@ -128,10 +128,12 @@ const sources = [
 
 const noop = () => undefined;
 
-function Specimen({ title, children }: { title: string; children: ReactNode }) {
+function Specimen({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
     <section className="space-y-4">
-      <h3 className="border-b pb-2 text-sm font-medium text-muted-foreground">{title}</h3>
+      <h3 id={id} className="border-b pb-2 text-sm font-medium text-muted-foreground">
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -175,6 +177,16 @@ function Backdrop({ children, className }: { children: ReactNode; className?: st
       </div>
       <div className="relative">{children}</div>
     </div>
+  );
+}
+
+function SampleHeader({ title, ...props }: ComponentProps<typeof PageHeader>) {
+  return (
+    <PageHeader
+      {...props}
+      title={title}
+      heading={<h4 className="font-display text-display text-balance wrap-anywhere">{title}</h4>}
+    />
   );
 }
 
@@ -369,9 +381,9 @@ function Specimens() {
         </Card>
       </Specimen>
 
-      <Specimen title="Tabs, Progress, Separator and Skeleton">
+      <Specimen id={`${id}-tabs`} title="Tabs, Progress, Separator and Skeleton">
         <Tabs defaultValue="markers">
-          <TabsList>
+          <TabsList aria-labelledby={`${id}-tabs`}>
             <TabsTrigger value="markers">Markers</TabsTrigger>
             <TabsTrigger value="follow-ups">Follow-ups</TabsTrigger>
             <TabsTrigger value="unmeasured">Unmeasured</TabsTrigger>
@@ -459,7 +471,7 @@ function Specimens() {
       </Specimen>
 
       <Specimen title="Secondary actions: icon buttons, delete in the overflow menu">
-        <PageHeader
+        <SampleHeader
           title="Blood panel"
           description="1 Feb 2025 · Made-up Labs"
           tools={
@@ -486,7 +498,7 @@ function Specimens() {
       </Specimen>
 
       <Specimen title="PageHeader">
-        <PageHeader
+        <SampleHeader
           title="Reports"
           description="Every report for this profile."
           actions={<Button>Upload a report</Button>}
@@ -543,6 +555,7 @@ function Specimens() {
 
       <Specimen title="EmptyState">
         <EmptyState
+          level={4}
           icon={Inbox}
           title="No reports yet"
           body="Upload a PDF or photos of a report. We explain and score every marker."
@@ -610,7 +623,7 @@ function Specimens() {
 
       <Specimen title="PageHeader with glass, GlassButton and GlassBadge">
         <Backdrop className="pt-14">
-          <PageHeader
+          <SampleHeader
             glass
             title="Sunrise Diagnostics"
             description="18 May 2025 · 36 markers"
