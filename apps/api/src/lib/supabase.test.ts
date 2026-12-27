@@ -97,3 +97,18 @@ test("auth requests have no storage time limit", async () => {
   await expect(response.text()).resolves.toBe("done");
   expect(limit).not.toHaveBeenCalled();
 });
+
+test("sign-in deletion can finish its preliminary lookup without the read deadline", async () => {
+  const user = { id: "00000000-0000-4000-8000-000000000001" };
+  const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+  onTestFinished(() => limit.mockRestore());
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    init?.signal?.throwIfAborted();
+    return Response.json(user);
+  });
+  onTestFinished(() => network.mockRestore());
+
+  const result = await supabase.auth.admin.deleteUser(user.id);
+  expect(result.error).toBeNull();
+  expect(network.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "DELETE"]);
+});
