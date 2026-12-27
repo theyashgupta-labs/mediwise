@@ -573,3 +573,47 @@ test("a failed report request has a page heading", async () => {
     await screen.findByRole("heading", { level: 1, name: "We could not load this report." }),
   ).toBeTruthy();
 });
+
+test.each(["queued", "processing"])("a %s report gets a fresh wait on retry", async (status) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let current = status;
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: current }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  const advance = (minutes: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(minutes * 60_000);
+    });
+  await advance(10);
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  await advance(5);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
+
+  const reads = () => requests.filter(({ path }) => path === `/reports/${report.id}`).length;
+  const before = reads();
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  await advance(15);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  current = "done";
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  expect(await screen.findByTestId("report-done")).toBeTruthy();
+});
+
+test("a paused report keeps its explanation beyond the active wait limit", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, status: "paused" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.paused);
+  await act(async () => {
+    vi.advanceTimersByTime(16 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.paused)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.loadError)).toBeNull();
+});

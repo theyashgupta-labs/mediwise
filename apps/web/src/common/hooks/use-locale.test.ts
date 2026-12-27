@@ -4,14 +4,19 @@ import { beforeEach, expect, test, vi } from "vitest";
 const auth = vi.hoisted(() => ({
   session: null as Session | null,
   updates: [] as unknown[],
+  failure: undefined as "session" | "update" | undefined,
   pendingWrite: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({ data: { session: auth.session } }),
+      getSession: async () => ({
+        data: { session: auth.session },
+        error: auth.failure === "session" ? new Error("Session unavailable") : null,
+      }),
       updateUser: async (attributes: { data: { locale: string } }) => {
+        if (auth.failure === "update") throw new Error("Update unavailable");
         auth.updates.push(attributes);
         if (attributes.data.locale === "hi") await auth.pendingWrite;
         if (auth.session) auth.session.user.user_metadata.locale = attributes.data.locale;
@@ -41,6 +46,7 @@ async function load(stored?: string) {
 beforeEach(() => {
   auth.session = null;
   auth.updates = [];
+  auth.failure = undefined;
   auth.pendingWrite = undefined;
 });
 
@@ -261,3 +267,19 @@ test("sign-in retries Hindi when the stored catalog failed at boot", async () =>
     download.mockRestore();
   }
 });
+
+test.each(["session", "update"] as const)(
+  "a failed %s warns once and does not block the next language save",
+  async (failure) => {
+    auth.session = sessionWith({ locale: "en" });
+    const { store, storage } = await load();
+    auth.failure = failure;
+    const error = await store.setLocale("hi");
+    expect(storage.get("locale")).toBe("hi");
+    expect(store.getLocale()).toBe("hi");
+    expect(error).toBe("We could not save your language choice to your account.");
+    auth.failure = undefined;
+    expect(await store.setLocale("hi")).toBeUndefined();
+    expect(auth.updates).toEqual([{ data: { locale: "hi" } }]);
+  },
+);

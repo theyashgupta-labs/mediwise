@@ -38,7 +38,7 @@ export function SettingsContainer() {
   const { update, download, remove } = useMeMutations();
   const { theme, setTheme } = useTheme();
   const locale = useLocale();
-  const signOut = useSignOut();
+  const signOut = useSignOut({ accountDeleted: true });
   const [open, setOpen] = useState<OpenField>();
   const [deleting, setDeleting] = useState(false);
   const panelId = useId();

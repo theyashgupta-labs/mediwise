@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -13,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { fakeNetwork, never, problem } from "@/test/render-app";
 import { router } from "./router";
 import { routeTree } from "@/routeTree.gen";
 
@@ -237,4 +239,54 @@ test("a chunk error gives the update message a page heading", async () => {
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+test.each(["/auth/callback", "/admin"])("loading appears while %s waits", async (path) => {
+  auth.enter("sample");
+  const requests = fakeNetwork({ "GET /admin/failed-reports": never });
+  const session = vi.spyOn(auth, "getSession");
+  if (path === "/auth/callback") session.mockImplementation(() => new Promise(() => {}));
+  try {
+    const app = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: [path] }),
+      defaultPendingComponent: router.options.defaultPendingComponent,
+      defaultPendingMs: router.options.defaultPendingMs,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={app} />
+      </QueryClientProvider>,
+    );
+    if (path === "/admin") {
+      await vi.waitFor(() =>
+        expect(requests.some(({ path }) => path === "/admin/failed-reports")).toBe(true),
+      );
+    }
+    expect((await screen.findAllByText("Loading")).length).toBeGreaterThan(0);
+  } finally {
+    session.mockRestore();
+  }
+});
+
+test("retry loads the failed route again without going home", async () => {
+  let failing = true;
+  fakeNetwork({ "GET /sample": () => (failing ? problem(500) : {}) });
+  const app = createRouter({
+    routeTree: createRootRoute({
+      loader: async () => {
+        const response = await fetch("https://example.test/sample");
+        if (!response.ok) throw new Error("Sample failure");
+      },
+      component: () => <h1>Sample recovered</h1>,
+    }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    defaultErrorComponent: router.options.defaultErrorComponent,
+  });
+  render(<RouterProvider router={app} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("link", { name: "Go to Home" })).toBeTruthy();
+  failing = false;
+  await userEvent.click(retry);
+  expect(await screen.findByRole("heading", { name: "Sample recovered" })).toBeTruthy();
 });

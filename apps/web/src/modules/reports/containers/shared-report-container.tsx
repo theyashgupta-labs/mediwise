@@ -28,6 +28,17 @@ function Content() {
       />
     );
   }
+  if (shared.isPending && shared.fetchStatus === "idle") {
+    return (
+      <ErrorState
+        level={1}
+        message={t.reports.share.offline()}
+        onRetry={() => {
+          if (navigator.onLine !== false) void shared.refetch();
+        }}
+      />
+    );
+  }
   if (shared.isError || (shared.isPending && shared.isPaused)) {
     return (
       <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => shared.refetch()} />

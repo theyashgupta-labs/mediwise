@@ -17,6 +17,7 @@ const storageKey = "locale";
 const { subscribe, notify } = createListeners();
 let current: Locale = defaultLocale;
 let preference: Locale | undefined;
+let saveFailed = false;
 let accountSave = Promise.resolve();
 let accountLocaleReady = Promise.resolve();
 
@@ -81,16 +82,46 @@ async function applyLocale(requested: Locale) {
  */
 export async function setLocale(locale: Locale) {
   rememberLocale(locale);
-  const save = accountSave.then(() => saveAccountLocale(locale));
-  accountSave = save.catch(() => undefined);
-  await Promise.all([applyLocale(locale), save]);
+  saveFailed = false;
+  accountSave = accountSave.then(() => saveAccountLocale(locale));
+  await Promise.all([applyLocale(locale), accountSave]);
+  return getLocaleSaveError();
 }
 
 async function saveAccountLocale(locale: Locale) {
-  const { data } = await supabase.auth.getSession();
-  if (preference === locale && data.session && data.session.user.user_metadata.locale !== locale) {
-    await supabase.auth.updateUser({ data: { locale } });
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    if (
+      preference !== locale ||
+      !data.session ||
+      data.session.user.user_metadata.locale === locale
+    ) {
+      return;
+    }
+    await updateAccountLocale(locale);
+  } catch {
+    warnLocaleFailure(locale);
   }
+}
+
+async function updateAccountLocale(locale: Locale) {
+  const { error } = await supabase.auth.updateUser({ data: { locale } });
+  if (error) throw error;
+}
+
+function warnLocaleFailure(locale: Locale) {
+  if (preference !== locale) return;
+  saveFailed = true;
+  notify();
+}
+
+function getLocaleSaveError() {
+  return saveFailed ? getT().common.localeSaveError() : undefined;
+}
+
+export function useLocaleSaveError() {
+  return useSyncExternalStore(subscribe, getLocaleSaveError, getLocaleSaveError);
 }
 
 /**
@@ -115,6 +146,10 @@ export function adoptLangParam(url: URL) {
  * The account choice wins when it exists. An account without one takes the choice made on this device, such as on the sign-in page.
  */
 export async function syncLocale(session: Session) {
+  if (saveFailed) {
+    saveFailed = false;
+    notify();
+  }
   const saved: unknown = session.user.user_metadata.locale;
   if (isLocale(saved)) {
     if (saved !== preference || saved !== current) {
@@ -125,7 +160,9 @@ export async function syncLocale(session: Session) {
     return;
   }
   const locale = preference ?? readLocale();
-  if (locale !== defaultLocale) await supabase.auth.updateUser({ data: { locale } });
+  if (locale !== defaultLocale) {
+    await updateAccountLocale(locale).catch(() => warnLocaleFailure(locale));
+  }
 }
 
 export function waitForAccountLocale() {

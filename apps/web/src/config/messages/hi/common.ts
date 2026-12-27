@@ -1,9 +1,11 @@
+import { common as english } from "../en/common";
 import type { Messages } from "..";
 import { formatCount } from "../locales";
 import { review } from "../review";
 
 export const common: Messages["common"] = {
   close: "बंद करें",
+  localeSaveError: english.localeSaveError,
   requestFailed: review("हम आपका अनुरोध पूरा नहीं कर सके। कुछ मिनट बाद फिर से कोशिश करें।"),
   httpError: (status: number) => review(`कुछ गड़बड़ हुई (HTTP ${status})`),
   retry: "फिर से कोशिश करें",

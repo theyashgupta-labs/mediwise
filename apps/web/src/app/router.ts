@@ -1,4 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
+import { createElement } from "react";
+import { LoadingState } from "@/common/components/loading-layout";
 import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { adoptLangParam, syncLocale } from "@/common/hooks/use-locale";
@@ -13,6 +15,9 @@ if (adoptLangParam(landingUrl)) history.replaceState(history.state, "", landingU
 export const router = createRouter({
   routeTree,
   scrollRestoration: true,
+  defaultPendingComponent: () => createElement(LoadingState, { variant: "page" }),
+  defaultPendingMs: 0,
+  defaultPendingMinMs: 0,
   defaultErrorComponent: RouteError,
   defaultNotFoundComponent: RouteNotFound,
 });
