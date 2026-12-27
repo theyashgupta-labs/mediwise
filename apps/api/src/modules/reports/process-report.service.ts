@@ -50,6 +50,7 @@ import {
   type StepUsage,
   stepUsage,
   toolRequest,
+  usageTotals,
   withJobRead,
 } from "../extraction/index.js";
 import { refundReport, skipReportJob } from "../credits/index.js";
@@ -78,6 +79,7 @@ import {
   queueStorageDeletion,
   releaseReservation,
 } from "../storage-deletions/index.js";
+import { assertReportPageLimit } from "./reports.page-limit.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
@@ -245,7 +247,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
-  let mixedImagePages = 0;
+  const imagePages = new Map<string, number>();
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -467,8 +469,10 @@ async function sortFiles(
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
         const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
-        if (images > 0 && images === sorted.length) films.push(file.id);
-        else mixedImagePages += images;
+        if (images > 0) {
+          imagePages.set(file.id, images);
+          if (images === sorted.length) films.push(file.id);
+        }
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
         if (isPdfTrimFailure(error)) firstFailure = { error };
@@ -510,7 +514,7 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films, mixedImagePages, updates };
+  return { lab, labFiles, studyFiles, films, imagePages, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -702,11 +706,14 @@ export async function readReport(
     labLow: marker.referenceLow,
     labHigh: marker.referenceHigh,
   }));
+  const fileIds = extracted.map((marker) => fileOfPage(facts.pageFiles, marker.pageIndex));
+  const markerFiles = new Set(fileIds);
+  const uncheckedLabPages = (facts.pageFiles ?? []).filter((id) => !markerFiles.has(id)).length;
   const output = runEngine({
     profile,
     values,
     measurements: facts.measurements,
-    uncheckedStudyPages: facts.uncheckedStudyPages,
+    uncheckedStudyPages: (facts.uncheckedStudyPages ?? 0) + uncheckedLabPages,
   });
   const hasLab = extracted.length > 0;
   step("engine", ` patterns=${output.patterns.length}`);
@@ -729,7 +736,7 @@ export async function readReport(
     return {
       id: randomUUID(),
       reportId,
-      reportFileId: i < extracted.length ? fileOfPage(facts.pageFiles, marker.pageIndex) : null,
+      reportFileId: fileIds[i] ?? null,
       markerKey,
       rawName: marker.rawName,
       value: converted?.value ?? numeric,
@@ -745,7 +752,6 @@ export async function readReport(
       note: null as string | null,
     };
   });
-  const markerFiles = new Set(printedRows.slice(0, extracted.length).map((r) => r.reportFileId));
   const markerRows = foldRepeats(printedRows);
   const derivedRows = output.derived.map((result) => ({
     reportId,
@@ -1010,6 +1016,11 @@ async function finishReport(reportId: string, result: PendingReport, pending?: P
   return saved;
 }
 
+function hasPaidWork(usage: ReportUsage) {
+  const { inputTokens, outputTokens } = usageTotals(usage);
+  return inputTokens > 0 || outputTokens > 0 || Object.values(usage).some((s) => s.unrecordedCalls);
+}
+
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
 export async function processReport(
   reportId: string,
@@ -1063,6 +1074,9 @@ export async function processReport(
       }
       return Boolean(saved);
     }
+    if (source === "job" && !operatorRetry && !hasPaidWork(usage)) {
+      await assertReportPageLimit(report.ownerUserId, reportId, report.files);
+    }
     return await claudeUser.run(report.ownerUserId, () => {
       if (reread) {
         return jobClaim.run(async () => {
@@ -1108,7 +1122,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films, mixedImagePages, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, imagePages, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
@@ -1133,11 +1147,15 @@ async function readReportFiles(
   if (studyFiles.length && !studies.length && !lab.length && !films.length) {
     throw new AppError(422, readFailureMessage);
   }
-  const scans = studies.filter(
-    (study) => ["xray", "ct", "mri", "ultrasound"].includes(study.kind) && hasStudyContent(study),
-  );
-  const images = lab.length || studyFiles.length ? films.length + mixedImagePages : 0;
-  const uncheckedStudyPages = unreadPages + Math.max(0, images - scans.length);
+  let uncheckedStudyPages = unreadPages;
+  if (lab.length || studyFiles.length) {
+    for (const study of studies) {
+      const remaining = imagePages.get(study.reportFileId);
+      if (!remaining || !["xray", "ct", "mri", "ultrasound"].includes(study.kind)) continue;
+      if (hasStudyContent(study)) imagePages.set(study.reportFileId, remaining - 1);
+    }
+    for (const count of imagePages.values()) uncheckedStudyPages += count;
+  }
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {

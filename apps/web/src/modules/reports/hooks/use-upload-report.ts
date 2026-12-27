@@ -8,6 +8,7 @@ import {
   createReport,
   deleteReport,
   deleteReportDraft,
+  getReport,
   markReportUploaded,
   uploadFile,
 } from "../api";
@@ -41,6 +42,17 @@ async function deleteDraft(id: string) {
   pendingDeletes.delete(id);
 }
 
+async function deleteUnlessRead(id: string) {
+  try {
+    const report = await getReport(id);
+    if (report.status !== "done") await withDeleteTimeout(deleteReport(id));
+  } catch (error) {
+    if (error instanceof ProblemError && [404, 409].includes(error.status)) return;
+    if (error instanceof Error && error.message) throw error;
+    throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
+  }
+}
+
 /**
  * Creates a report, uploads its files in parallel and confirms the upload.
  *
@@ -50,18 +62,22 @@ async function deleteDraft(id: string) {
 export function useUploadReport() {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<number[]>([]);
-  const pending = useRef<{ id: string; files: File[] } | null>(null);
+  const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
 
-  async function confirmUpload(id: string, files: File[], profileId?: string) {
+  async function confirmUpload(id: string, files: File[], profileId: string, retry = false) {
     setProgress(files.map(() => 1));
     try {
-      await markReportUploaded(id, profileId);
+      const confirm = () => markReportUploaded(id, retry ? profileId : undefined);
+      await confirm().catch((error: unknown) => {
+        if (error instanceof ProblemError && error.status < 500) throw error;
+        return confirm();
+      });
     } catch (error) {
       if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
         pending.current = null;
         await deleteDraft(id);
       } else {
-        pending.current = { id, files: [...files] };
+        pending.current = { id, files: [...files], profileId };
       }
       throw error;
     }
@@ -77,9 +93,11 @@ export function useUploadReport() {
         previous !== null &&
         files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
-      if (sameFiles) {
+      if (sameFiles && previous.profileId !== profileId) {
+        await deleteUnlessRead(previous.id);
+      } else if (sameFiles) {
         try {
-          return await confirmUpload(previous.id, files, profileId);
+          return await confirmUpload(previous.id, files, profileId, true);
         } catch (error) {
           if (!(error instanceof ProblemError && [404, 409].includes(error.status))) throw error;
         }
@@ -87,7 +105,14 @@ export function useUploadReport() {
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        await withDeleteTimeout(deleteReportDraft(previous.id)).catch(() => undefined);
+        await withDeleteTimeout(
+          deleteReportDraft(previous.id).catch((error: unknown) => {
+            if (error instanceof ProblemError && error.status === 404) {
+              return deleteUnlessRead(previous.id);
+            }
+            throw error;
+          }),
+        ).catch(() => undefined);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });
@@ -110,7 +135,7 @@ export function useUploadReport() {
         await deleteDraft(id);
         throw error;
       }
-      return confirmUpload(id, files);
+      return confirmUpload(id, files, profileId);
     },
     onSuccess: () =>
       Promise.all([

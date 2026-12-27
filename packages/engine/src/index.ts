@@ -129,7 +129,7 @@ export * from "./catalog/index.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export { normaliseUnit, toCanonical } from "./normalise.js";
-export { uncheckedVerdict, verdictCaveats } from "./verdict.js";
+export { hasUncheckedPages, uncheckedVerdict, verdictCaveats } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,

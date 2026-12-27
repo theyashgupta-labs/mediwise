@@ -1755,3 +1755,17 @@ test("translation removes only the exact question of a retired alert", async () 
   expect(english).not.toContain(retired);
   expect(english).toContain(keep);
 });
+
+test("a page limit failure requires a new upload in either language", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((row) => row.id === body.id);
+  if (!report) throw new Error("Missing report");
+  report.status = "failed";
+  report.error = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({ canRetry: false });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    canRetry: false,
+    error: "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
+  });
+});

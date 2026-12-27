@@ -26,7 +26,9 @@ export function ReportFailed({ message, retrying, retryError, onRetry }: ReportF
           </Button>
         )}
       </div>
-      {retryError && <p className="text-sm text-destructive">{retryError}</p>}
+      {retryError && retryError !== message && (
+        <p className="text-sm text-destructive">{retryError}</p>
+      )}
     </section>
   );
 }
