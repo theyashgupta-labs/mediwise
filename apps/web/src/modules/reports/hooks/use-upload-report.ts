@@ -21,7 +21,18 @@ function hasStatus(error: unknown, ...statuses: number[]) {
   return error instanceof ProblemError && statuses.includes(error.status);
 }
 
-async function cleanup(id: string, replacement = false) {
+function deleteDraft(id: string) {
+  return cleanup(id).then(
+    () => {
+      pendingDeletes.delete(id);
+    },
+    () => {
+      pendingDeletes.add(id);
+    },
+  );
+}
+
+function cleanup(id: string, replacement?: boolean) {
   const request = replacement
     ? deleteReportDraft(id).catch(async (error: unknown) => {
         if (!hasStatus(error, 404)) throw error;
@@ -33,31 +44,15 @@ async function cleanup(id: string, replacement = false) {
         return deleteReport(id);
       })
     : deleteReport(id);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      request,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(reject, 10_000);
-      }),
-    ]);
-  } catch (error) {
-    if (hasStatus(error, 404)) return false;
+  return new Promise<boolean | void>((resolve, reject) => {
+    const timer = setTimeout(reject, 10_000);
+    void request.then(resolve, reject).then(() => clearTimeout(timer));
+  }).catch((error: unknown) => {
     if (hasStatus(error, 409)) return true;
+    if (hasStatus(error, 404)) return;
     if (error instanceof Error && error.message) throw error;
     throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function deleteDraft(id: string) {
-  try {
-    await cleanup(id);
-    pendingDeletes.delete(id);
-  } catch {
-    pendingDeletes.add(id);
-  }
+  });
 }
 
 /**
@@ -70,62 +65,39 @@ export function useUploadReport() {
   const [progress, setProgress] = useState<number[]>([]);
   const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
 
-  async function confirmUpload(id: string, files: File[], profileId: string, retry = false) {
-    setProgress(files.map(() => 1));
-    try {
-      const confirm = () => markReportUploaded(id, retry ? profileId : undefined);
-      await confirm().catch((error: unknown) => {
-        if (error instanceof ProblemError && error.status < 500) throw error;
-        return confirm();
-      });
-    } catch (error) {
-      if (hasStatus(error, 403, 409, 422)) {
-        pending.current = null;
-        await deleteDraft(id);
-      } else {
-        pending.current = { id, files: [...files], profileId };
-      }
-      throw error;
-    }
-    pending.current = null;
-    return id;
-  }
-
   const upload = useMutation({
-    mutationFn: async ({ profileId, files }: { profileId: string; files: File[] }) => {
+    mutationFn: async ({ files, profileId }: { profileId: string; files: File[] }) => {
       const described = reportFilesSchema.parse(files.map(toReportFile));
       const previous = pending.current;
       const sameFiles =
-        files.length === previous?.files.length &&
+        previous &&
+        files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
-      let kept: boolean | void = false;
-      if (sameFiles && previous.profileId !== profileId) {
-        kept = await cleanup(previous.id, true);
-      } else if (sameFiles) {
-        try {
-          return await confirmUpload(previous.id, files, profileId, true);
-        } catch (error) {
-          if (!hasStatus(error, 404, 409)) throw error;
+      let kept: boolean | void = undefined;
+      if (sameFiles) {
+        if (previous.profileId === profileId) {
+          try {
+            return await confirmUpload(previous.id, profileId);
+          } catch (error) {
+            if (!hasStatus(error, 404, 409)) throw error;
+          }
+        } else {
+          kept = await cleanup(previous.id, true);
         }
       }
-
       setProgress(files.map(() => 0));
-      if (previous && !sameFiles) {
-        kept = await cleanup(previous.id, true).catch(() => false);
-      }
-      if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
-      const { id, uploadUrls } = await createReport({ profileId, files: described });
+      if (!sameFiles && previous) kept = await cleanup(previous.id, true).catch(() => false);
+      await Promise.all([...pendingDeletes].map(deleteDraft));
+      const { id, uploadUrls: urls } = await createReport({ files: described, profileId });
       pending.current = null;
       if (kept) toast.info(reportsMessages(getT()).upload.earlierUploadKept);
       const controller = new AbortController();
       try {
         await Promise.all(
           files.map((file, i) => {
-            const url = uploadUrls[i];
-            const mime = described[i]?.mime;
-            const { errors } = reportsMessages(getT()).upload;
-            if (!url || !mime) throw new Error(errors.failed);
-            return uploadFile(url, file, mime, controller.signal, errors, (fraction) =>
+            const errors = reportsMessages(getT()).upload.errors;
+            if (!urls[i]) throw new Error(errors.failed);
+            return uploadFile(urls[i], file, file.type, controller.signal, errors, (fraction) =>
               setProgress((current) => current.with(i, fraction)),
             );
           }),
@@ -135,7 +107,29 @@ export function useUploadReport() {
         await deleteDraft(id);
         throw error;
       }
-      return confirmUpload(id, files, profileId);
+      return confirmUpload(id);
+
+      async function confirmUpload(id: string, target?: string) {
+        setProgress(files.map(() => 1));
+        try {
+          try {
+            await markReportUploaded(id, target);
+          } catch (error) {
+            if (error instanceof ProblemError && error.status < 500) throw error;
+            await markReportUploaded(id, target);
+          }
+        } catch (error) {
+          if (hasStatus(error, 403, 409, 422)) {
+            pending.current = null;
+            await deleteDraft(id);
+          } else {
+            pending.current = { id, files: [...files], profileId };
+          }
+          throw error;
+        }
+        pending.current = null;
+        return id;
+      }
     },
     onSuccess: (_id, _input, _result, { client }) =>
       Promise.all([
