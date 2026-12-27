@@ -17,20 +17,24 @@ import { writeVerdict } from "./verdict.js";
  * Pure: no I/O and no clock, so the same input always gives the same output.
  */
 export function runEngine(input: EngineInput): EngineOutput {
-  const { normalised, unmapped } = normaliseValues(input.values);
+  const { normalised, unmapped, repeats } = normaliseValues(input.values);
   const assessed = normalised.map((item) => assess(item, input.profile));
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
   const derivedResults = deriveMarkers(assessed, input.profile);
+  const studies = normaliseValues(input.measurements ?? []);
+  const readings = [...repeats, ...studies.normalised, ...studies.repeats]
+    .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
+    .map((item) => assess(item, input.profile).result);
   const patterns = runPatterns({ markers: results, derived: derivedResults });
   return {
     markers: results,
     derived: derivedResults,
     unmapped,
     score: scorePanel(scored),
-    verdict: writeVerdict(assessed, derivedResults, moveFirst[0], unmapped.length),
+    verdict: writeVerdict(assessed, derivedResults, moveFirst[0], unmapped.length, readings),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
     unmeasured: unmeasured.map(({ key, name, description }) => ({
