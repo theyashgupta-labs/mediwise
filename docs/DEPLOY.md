@@ -782,6 +782,12 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 - `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Current drafts, and queued or paused reports that have not used a credit yet, also count.
 - `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing, blank or invalid header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
+- `POST /me/question-packs` allows 60 requests per hour per user when the assistant is on.
+- `GET /profiles/:id/export.csv` and `POST /profiles/:id/year-review/intro` each allow 120 requests per hour per user. A `HEAD` request for the CSV also counts toward the export limit.
+- `GET /episodes/:id` allows 1,200 requests per hour per user. A `HEAD` request also counts.
+- `POST /reports/:id/uploaded`, `POST /reports/:id/retry` and `POST /reports/:id/share` each allow 120 requests per hour per user.
+- `POST /reports/:id/translation` allows 300 requests per hour per user.
+- `POST /admin/reports/:id/retry` allows 300 requests per hour per admin across all report owners.
 - Each hourly limit above counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
 - Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
 - Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.
