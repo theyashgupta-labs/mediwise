@@ -317,6 +317,7 @@ test.each([
   ["delete first", twin, twin, -1],
   ["delete second", twin, twin, -1],
   ["delete during save", twin, twin, -1],
+  ["delete during re-read", twin, twin, -1],
   ["delete refunded blank", panel, ["s", "blank"], -1],
   ["delete then retry", twin, twin, -1],
   ["retry while old job is running", twin, twin, -1],
@@ -336,7 +337,22 @@ test.each([
   const { userId, profileId } = await draft();
   const upload = (files: readonly (string | null)[]) => processingUpload(userId, profileId, files);
   const x = await upload(first);
-  if (scenario === "new result") expect(await x.save()).toBe(true);
+  switch (scenario) {
+    case "new result":
+      expect(await x.save()).toBe(true);
+      break;
+    case "delete during re-read":
+      expect(await x.save()).toBe(true);
+      await db
+        .update(jobs)
+        .set({ status: "done" })
+        .where(sql`${jobs.payload}->>'reportId' = ${x.id}`);
+      await db
+        .update(reports)
+        .set({ status: "processing", patterns: [] })
+        .where(eq(reports.id, x.id));
+      break;
+  }
   const y = await processingUpload(
     userId,
     profileId,
@@ -371,6 +387,10 @@ test.each([
       else expect(result).toBe(true);
       break;
     }
+    case "delete during re-read":
+      await x.remove();
+      await save(y);
+      break;
     case "delete first":
     case "delete then retry":
     case "retry while old job is running":

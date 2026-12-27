@@ -1105,7 +1105,10 @@ async function deleteOwnedReports(
       .where(
         and(
           match,
-          eq(reports.status, "done"),
+          or(
+            eq(reports.status, "done"),
+            and(eq(reports.status, "processing"), isNotNull(reports.patterns)),
+          ),
           paidReport(reports.id, ownerUserId),
           isNull(reportFiles.skipReason),
           isNotNull(reportFiles.sha256),
