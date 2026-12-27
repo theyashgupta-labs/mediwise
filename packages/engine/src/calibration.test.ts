@@ -298,6 +298,7 @@ test("a panel without a matching sex range has no scored markers", () => {
   expect(output.verdict).toBe(
     "We could not check any marker on this report against a calibrated range.",
   );
+  expect(verdictCaveats(output.verdict)).toEqual([output.verdict]);
 });
 
 test("a watch ECG measurement stays outside the lab score and ranking", () => {

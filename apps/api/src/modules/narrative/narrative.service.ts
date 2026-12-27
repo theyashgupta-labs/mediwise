@@ -12,7 +12,6 @@ import { callTool, type StepUsage } from "../extraction/index.js";
 
 const maxSentences = 12;
 const maxWords = 20;
-const allClear = /\bnothing\s+needs\s+to\s+move\s+first\b|\ball\b.*\b(?:marker|value|result)s?\b/is;
 export const diagnosisWords = /\byou have\b|\bdiagnos|\bdisease\b/i;
 const markerCounts = /(?<![.,\d])\b(\d+)\s+of\s+(\d+)\b(?![.,]\d)/gi;
 const rawKey = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
@@ -84,7 +83,7 @@ const system = `You explain one lab report to an adult in plain English. The use
 
 Form rules:
 1. Write the sections in this order: "The headline", "What stands out", "What looks good", "What to do next".
-2. Start with "The headline". Write one or two sentences based on the verdict before any required caveats.
+2. Start with "The headline". Write one or two sentences based on the verdict unless rule 15 applies.
 3. Write 6 to 10 sentences in total. Never write more than ${maxSentences}.
 4. Each sentence has ${maxWords} words or fewer. Aim for 15 words. Name three markers or fewer in one sentence.
 5. Each sentences item holds one sentence. Do not use a semicolon. Use active voice. Do not use a phrasal verb.
@@ -99,10 +98,10 @@ Content rules:
 12. Do not name a drug. Do not give a supplement dose.
 13. Use these words: report, marker, value, doctor, test, retest, calibrated range. Use the status names optimal, watch and risk.
 14. Keep the medical names the report uses, for example HbA1c or LDL.
-15. If the verdict contains either sentence below, copy it exactly as an extra sentence in "The headline". Include both when present. Keep the actual count in place of N.
+15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
 - Markers that we could not check: N.
 - Ask your doctor about each other value outside its calibrated range.
-16. With either caveat, avoid "nothing needs to move first" and "all" before markers, values or results in "The headline".
+- We could not check any marker on this report against a calibrated range.
 
 Two narratives that pass every rule, as write_narrative input:
 ${narrativeExamples.map((sentences) => JSON.stringify({ sentences })).join("\n")}`;
@@ -122,7 +121,7 @@ export type NarrativeRule =
   | "invalid_call"
   | "sections"
   | "missing_caveat"
-  | "all_clear"
+  | "headline_not_verdict"
   | "too_many_sentences"
   | "long_sentence"
   | "reversed_count"
@@ -139,16 +138,28 @@ export type NarrativeUsage = StepUsage & { rejections?: NarrativeRule[] };
 export function validateNarrative(
   sentences: DraftSentence[],
   allowedKeys: Set<string>,
-  caveats: string[] = [],
+  verdict = "",
 ) {
   const problems: NarrativeProblem[] = [];
-  const headline = sentences.filter(({ section }) => section === "The headline");
+  const headline = sentences
+    .filter(({ section }) => section === "The headline")
+    .map(({ text }) => text.trim());
   if (headline.length === 0) {
     problems.push({ rule: "sections", message: "Write a headline sentence." });
   }
-  for (const caveat of caveats) {
-    if (!headline.some(({ text }) => text.trim() === caveat.trim())) {
-      problems.push({ rule: "missing_caveat", message: `Add "${caveat}" to "The headline".` });
+  const caveats = verdictCaveats(verdict);
+  if (caveats.length > 0) {
+    const permitted = hindiSentences(verdict);
+    if (headline.some((text) => !permitted.includes(text))) {
+      problems.push({
+        rule: "headline_not_verdict",
+        message: `Use only these sentences in "The headline": ${permitted.join(" ")}`,
+      });
+    }
+    for (const caveat of caveats) {
+      if (!headline.includes(caveat)) {
+        problems.push({ rule: "missing_caveat", message: `Add "${caveat}" to "The headline".` });
+      }
     }
   }
   if (sentences.length > maxSentences) {
@@ -161,9 +172,6 @@ export function validateNarrative(
     const problem = (rule: NarrativeRule, message: string) =>
       problems.push({ rule, message, index });
     const words = text.split(/\s+/).length;
-    if (caveats.length > 0 && section === "The headline" && allClear.test(text)) {
-      problem("all_clear", "Remove the all-clear statement from the headline.");
-    }
     if (words > maxWords)
       problem("long_sentence", `It has ${words} words. Use ${maxWords} or fewer.`);
     if (text.includes(";")) problem("semicolon", "It has a semicolon.");
@@ -277,7 +285,7 @@ export async function writeNarrative(
     ...output.patterns.map((match) => match.key),
   ]);
   if (allowed.size === 0) return null;
-  const caveats = verdictCaveats(output.verdict);
+  const { verdict } = output;
   const tool = narrativeTool([...allowed]);
   const facts: Anthropic.TextBlockParam = {
     type: "text",
@@ -298,7 +306,7 @@ export async function writeNarrative(
   };
 
   const first = await draft(ask);
-  const problems = Array.isArray(first) ? validateNarrative(first, allowed, caveats) : [first];
+  const problems = Array.isArray(first) ? validateNarrative(first, allowed, verdict) : [first];
   if (Array.isArray(first) && problems.length === 0) return toNarrative(first);
   reject(problems);
 
@@ -311,6 +319,7 @@ export async function writeNarrative(
       `${ask}\n\nWe rejected your previous write_narrative call:\n${reasons.map((reason) => `- ${reason}`).join("\n")}\nCall it again and fix every problem.`,
     );
   } else {
+    const caveats = verdictCaveats(verdict);
     const indexes = [...new Set(problems.map(({ index }) => index!))];
     const fixes = await draft(fixRequest(first, indexes, problems));
     next =
@@ -325,7 +334,7 @@ export async function writeNarrative(
             })
           : fixes;
   }
-  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, caveats) : [next];
+  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, verdict) : [next];
   if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next);
   reject(nextProblems);
   return null;

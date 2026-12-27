@@ -27,7 +27,11 @@ const allowed = new Set(["tsh", "free_t4", "hba1c", "subclinical_hypothyroidism"
 
 type Sentence = { section: string; text: string; citedKeys: string[] };
 
-const headline = { section: "The headline", text: "Most markers sit in range.", citedKeys: [] };
+const headline = {
+  section: "The headline",
+  text: "2 of 3 markers sit in your calibrated ranges.",
+  citedKeys: [],
+};
 const stands = {
   section: "What stands out",
   text: "Your TSH is above range while free T4 is optimal.",
@@ -41,6 +45,8 @@ const next = {
 };
 const unchecked = "Markers that we could not check: 1.";
 const advice = "Ask your doctor about each other value outside its calibrated range.";
+const noneChecked = "We could not check any marker on this report against a calibrated range.";
+const summary = "2 of 2 markers sit in your calibrated ranges.";
 const valid = [headline, stands, good, next];
 const long = { ...stands, text: Array.from({ length: 21 }, () => "word").join(" ") };
 
@@ -74,22 +80,34 @@ describe("validateNarrative", () => {
     "All your markers are in range.",
     "ALL values are optimal.",
     "All test results are normal.",
+    "Every marker is in range.",
+    "Your markers are all in range.",
+    "Both markers are optimal.",
+    "Everything is in range.",
+    "No marker needs to move first.",
+    "Most markers are optimal.",
   ])('the headline allows "%s" only without a caveat', (text) => {
-    const sentences = draft([
-      { ...headline, text: unchecked },
-      { ...headline, text },
-    ]);
-    expect(validateNarrative(sentences, allowed, [unchecked])).toMatchObject([
-      { rule: "all_clear", index: 1 },
-    ]);
-    expect(validateNarrative(draft([{ ...headline, text }]), allowed)).toEqual([]);
-    const body = { ...good, text };
-    expect(validateNarrative(draft([sentences[0]!, body]), allowed, [unchecked])).toEqual([]);
+    const free = { ...headline, text };
+    expect(validateNarrative(draft([free]), allowed)).toEqual([]);
+    expect(validateNarrative(draft([free]), allowed, output.verdict)).toEqual([]);
+    for (const permitted of [[summary, advice, unchecked], [noneChecked]]) {
+      const verdict = permitted.join(" ");
+      const exact = permitted.map((sentence) => ({ ...headline, text: ` ${sentence} ` }));
+      const problems = validateNarrative(draft([...exact, free]), allowed, verdict);
+      expect(problems).toStrictEqual([
+        { rule: "headline_not_verdict", message: expect.any(String) },
+      ]);
+      for (const sentence of permitted) expect(problems[0]?.message).toContain(sentence);
+      expect(validateNarrative(draft([...exact, { ...good, text }]), allowed, verdict)).toEqual([]);
+    }
   });
 
   test.each([unchecked, advice])("the headline must include the exact sentence %s", (text) => {
-    const sentences = draft([headline, { ...next, text }]);
-    expect(validateNarrative(sentences, allowed, [text])).toStrictEqual([
+    const sentences = draft([
+      { ...headline, text: summary },
+      { ...next, text },
+    ]);
+    expect(validateNarrative(sentences, allowed, `${summary} ${text}`)).toStrictEqual([
       { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
     ]);
   });
@@ -166,6 +184,25 @@ describe("validateNarrative", () => {
 });
 
 describe("writeNarrative", () => {
+  test("a headline outside the verdict triggers one full rewrite", async () => {
+    const report = runEngine({
+      profile,
+      values: [{ rawName: "TSH", markerKey: "tsh", value: 2, unit: "mg/dL" }],
+    });
+    const exact = { ...headline, text: noneChecked };
+    const extra = { ...headline, text: "Everything is in range." };
+    const body = { ...stands, text: "We could not check TSH.", citedKeys: ["tsh"] };
+    edge.create
+      .mockResolvedValueOnce(toolUse([headline, extra, exact, body]))
+      .mockResolvedValueOnce(toolUse([exact, body]));
+    const usage: NarrativeUsage = stepUsage("stub");
+
+    const narrative = await writeNarrative(report, profile, usage);
+    expect(usage.rejections).toEqual(["headline_not_verdict"]);
+    expect(narrative?.sections[0]?.sentences).toEqual([{ text: noneChecked, markerKeys: [] }]);
+    expect(narrative?.sections[1]?.sentences).toEqual([{ text: body.text, markerKeys: ["tsh"] }]);
+  });
+
   test("a citation correction keeps the exact verdict caveat in the headline", async () => {
     const report = { ...output, verdict: `${output.verdict} ${unchecked}` };
     const original = { ...headline, text: unchecked, citedKeys: ["ldl_cholesterol"] };
@@ -181,20 +218,18 @@ describe("writeNarrative", () => {
   });
 
   test("a rewritten headline with both verdict caveats passes", async () => {
-    const report = {
-      ...output,
-      verdict: `2 of 2 markers sit in your calibrated ranges. ${advice} ${unchecked}`,
-    };
-    const complete = [headline, { ...headline, text: advice }, { ...headline, text: unchecked }];
+    const report = { ...output, verdict: `${summary} ${advice} ${unchecked}` };
+    const count = { ...headline, text: summary };
+    const complete = [count, { ...headline, text: advice }, { ...headline, text: unchecked }];
     edge.create
-      .mockResolvedValueOnce(toolUse([headline, { ...headline, text: unchecked }]))
+      .mockResolvedValueOnce(toolUse([count, { ...headline, text: unchecked }]))
       .mockResolvedValueOnce(toolUse(complete));
     const usage: NarrativeUsage = stepUsage("stub");
 
     const narrative = await writeNarrative(report, profile, usage);
     expect(usage.rejections).toEqual(["missing_caveat"]);
     expect(narrative?.sections[0]?.sentences.map(({ text }) => text)).toEqual([
-      headline.text,
+      summary,
       advice,
       unchecked,
     ]);

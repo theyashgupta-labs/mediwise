@@ -399,7 +399,11 @@ const narrative = {
     {
       heading: "The headline",
       sentences: [
-        { text: "Most markers are optimal.", markerKeys: [] },
+        { text: "2 of 3 markers sit in your calibrated ranges.", markerKeys: [] },
+        {
+          text: "Total cholesterol is the one to move first.",
+          markerKeys: ["total_cholesterol"],
+        },
         { text: "Markers that we could not check: 4.", markerKeys: [] },
       ],
     },
@@ -1753,7 +1757,8 @@ test("An adnexal mass line is the first finding, a doctor question and the first
   );
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
     "Ask your doctor about a line in your ultrasound report.",
-    "Most markers are optimal.",
+    "2 of 3 markers sit in your calibrated ranges.",
+    "Total cholesterol is the one to move first.",
     "Markers that we could not check: 4.",
   ]);
 });
@@ -1802,7 +1807,8 @@ test("a later ultrasound of the same region with no alert line settles the mass 
   ]);
   expect(report.doctorQuestions.some((question) => question.includes("adnexa"))).toBe(false);
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
-    "Most markers are optimal.",
+    "2 of 3 markers sit in your calibrated ranges.",
+    "Total cholesterol is the one to move first.",
     "Markers that we could not check: 4.",
   ]);
 });
