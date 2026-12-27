@@ -1,17 +1,33 @@
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
-import { currentYearReviewIntroHash, getYearReview } from "./year-review.service.js";
+import { env } from "../../config/env.js";
+import {
+  currentYearReviewIntroHash,
+  getYearReview,
+  writeYearReviewIntro,
+} from "./year-review.service.js";
 
-const { findProfileById, listDoneReports, findIntro } = vi.hoisted(() => ({
+const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.hoisted(() => ({
   findProfileById: vi.fn().mockResolvedValue({ id: "p" }),
   listDoneReports: vi.fn(),
   findIntro: vi.fn(),
+  saveIntro: vi.fn(),
+  create: vi.fn(),
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
 vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
 vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows: async () => [] }));
-vi.mock("./year-review.repo.js", () => ({ findIntro }));
+vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
+vi.mock("../spend/spend.repo.js", () => ({
+  countDraftsLastDay: async () => 0,
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create } },
+}));
 
 const first = { id: "a", collectedAt: "2025-01-01", labNames: [], score: 80 };
 
@@ -47,4 +63,24 @@ test("the intro hash follows review facts independently of stored text", async (
   const changed = await currentYearReviewIntroHash("owner", "p");
   expect(changed).toMatch(/^[a-f0-9]{64}$/);
   expect(changed).not.toBe(hash);
+});
+
+test("the hard stop returns the engine intro without calling Claude or saving the intro", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  findIntro.mockResolvedValue(null);
+  listDoneReports.mockResolvedValue([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+
+  const review = await writeYearReviewIntro("owner", "p");
+
+  expect(review.intro).toEqual([
+    "This review covers 2 reports.",
+    "Your score stayed at 80.",
+    "No marker moved to a different status.",
+  ]);
+  expect(create).not.toHaveBeenCalled();
+  expect(saveIntro).not.toHaveBeenCalled();
 });

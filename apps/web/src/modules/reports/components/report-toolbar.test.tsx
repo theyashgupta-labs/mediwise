@@ -79,7 +79,13 @@ function ReportToolbarHarness() {
         onRename={vi.fn()}
         onDelete={() => setOpen(true)}
       />
-      <DeleteReportDialog open={open} deleting={false} onConfirm={vi.fn()} onOpenChange={setOpen} />
+      <DeleteReportDialog
+        open={open}
+        assistantOn={false}
+        deleting={false}
+        onConfirm={vi.fn()}
+        onOpenChange={setOpen}
+      />
     </TooltipProvider>
   );
 }

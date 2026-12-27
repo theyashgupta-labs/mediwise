@@ -30,7 +30,7 @@ export function runEngine(input: EngineInput): EngineOutput {
     derived: derivedResults,
     unmapped,
     score: scorePanel(scored),
-    verdict: writeVerdict(assessed, moveFirst[0], unmapped.length),
+    verdict: writeVerdict(assessed, derivedResults, moveFirst[0], unmapped.length),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
     unmeasured: unmeasured.map(({ key, name, description }) => ({
@@ -61,6 +61,7 @@ export * from "./catalog/index.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export { normaliseUnit, toCanonical } from "./normalise.js";
+export { verdictCaveats } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,

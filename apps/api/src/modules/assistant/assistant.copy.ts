@@ -16,7 +16,8 @@ export const refusalCopy: Record<AssistantRefusalKind, string> = {
     "MediWise could not write a safe answer. MediWise did not charge you for this question. Open the report to see the values.",
 };
 
-export const unavailableCopy = "The assistant is not available now. Try again later.";
+export const unavailableCopy =
+  "The assistant is not available now. Try again later. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.";
 
 export const questionsPerMinute = 6;
 export const questionsPerDay = 30;
