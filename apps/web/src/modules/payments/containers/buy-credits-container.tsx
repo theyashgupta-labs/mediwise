@@ -1,4 +1,5 @@
 import { CreditCard } from "lucide-react";
+import { useState } from "react";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -17,16 +18,27 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   const t = paymentsMessages(useT());
   const packs = usePacks();
   const buy = useBuyPack();
-  const order = useOrder(buy.data ?? returnedOrderId);
-  const status = order.data?.status === "paid" ? "paid" : order.late ? "late" : "waiting";
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string>();
+  const order = useOrder(checkoutOrderId ?? returnedOrderId);
+  const status = order.data?.status;
+  const finalStatus = status === "paid" || status === "refunded" ? status : undefined;
+  const showCheckError = order.isError && !finalStatus;
 
-  if (packs.isPending) return <LoadingState variant="card" />;
-  if (packs.isError) {
-    return <ErrorState message={t.buy.loadError} onRetry={() => packs.refetch()} />;
+  function onBuy(packId: string) {
+    buy.mutate(packId, {
+      onSuccess: (id) => {
+        if (id) setCheckoutOrderId(id);
+      },
+    });
   }
+
   return (
     <section className="space-y-6">
-      {!packs.data.length ? (
+      {packs.isPending ? (
+        <LoadingState variant="card" />
+      ) : packs.isError ? (
+        <ErrorState message={t.buy.loadError} onRetry={() => packs.refetch()} />
+      ) : !packs.data.length ? (
         <EmptyState icon={CreditCard} title={t.buy.title} body={t.buy.empty} />
       ) : (
         <>
@@ -34,7 +46,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
           <PackList
             packs={packs.data}
             buyingPackId={buy.isPending ? buy.variables : undefined}
-            onBuy={(packId) => buy.mutate(packId)}
+            onBuy={onBuy}
           />
         </>
       )}
@@ -44,7 +56,13 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
         </p>
       )}
       {order.isLoading && <LoadingState variant="card" />}
-      {order.data && <PurchaseStatus status={status} credits={order.data.credits} />}
+      {showCheckError && <ErrorState message={t.status.checkError} onRetry={order.retry} />}
+      {order.data && !showCheckError && (
+        <PurchaseStatus
+          status={finalStatus ?? (order.late ? "late" : "waiting")}
+          credits={order.data.credits}
+        />
+      )}
     </section>
   );
 }

@@ -53,6 +53,9 @@ export const payments = {
     opening: "Opening payment",
   },
   status: {
+    checkError:
+      "We could not check your payment. Check the payment status again before you pay again.",
+    refunded: "The payment provider returned your money.",
     waiting: "We are waiting for your bank to confirm the payment.",
     paid: (n: number) =>
       `Payment received. We added ${plural("en", n, { one: `${formatCount("en", n)} report credit`, other: `${formatCount("en", n)} report credits` })} to your account.`,
