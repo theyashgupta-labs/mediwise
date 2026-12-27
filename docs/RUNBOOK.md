@@ -313,6 +313,7 @@ A check also adds the purchase when each refund names a payment and a successful
    Copy the exact payment ID as text from Cashfree. In `apps/api`, run `pnpm payments:record-purchase <orderId> <paymentId>`.
    The command verifies the payment again and skips the refund check.
    It can add a purchase or restore credits on an existing purchase.
+   When the command adds a purchase, it also removes the credits of a stored refund that names no payment. A refund of a different payment removes no credits.
 5. Check for `source=operator` and verify the ledger. If the command fails, investigate the original reference. Never substitute another ID.
 
 After a pause, complete the private payment review with Yash.
