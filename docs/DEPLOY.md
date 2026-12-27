@@ -681,6 +681,102 @@ A count above 0 can indicate accounts deleted before the deletion log existed or
 
 Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage` and a trigger on `jobs`, and drops nothing.
 
+### Read usage fields (0037)
+
+Migration `0037_read_usage_fields` changes two functions and copies missing counts from jobs into existing reads.
+You can deploy the API before or after this migration.
+Get the maintainer's approval first. Apply the migration at a quiet time.
+
+#### Before the migration
+
+Run this read-only query in the Supabase SQL editor as `postgres`.
+Record all six values.
+
+```sql
+select
+  (select max(created_at) from drizzle.__drizzle_migrations) as newest,
+  position('TG_OP' in pg_get_functiondef('public.keep_read_usage()'::regprocedure)) > 0 as has_tg_op,
+  (
+    select count(*)
+    from public.jobs j
+    join public.read_usage r on r.id = j.id
+    where j.kind = 'process_report'
+      and jsonb_typeof(j.usage) = 'object'
+      and exists (
+        select 1
+        from jsonb_each(case when jsonb_typeof(j.usage) = 'object' then j.usage else '{}'::jsonb end) as step
+        cross join unnest(array[
+          'longInputTokens', 'longCachedInputTokens', 'longCacheWriteTokens', 'longOutputTokens',
+          'unrecordedCalls', 'unrecordedInputTokens', 'unrecordedOutputTokens'
+        ]) as field(name)
+        where step.key <> 'translate'
+          and nullif(step.value -> field.name, 'null'::jsonb)
+              is distinct from (r.usage -> step.key -> field.name)
+      )
+  ) as differing_pairs,
+  (select count(*) from public.read_usage) as read_count,
+  coalesce(sum((s.value ->> 'inputTokens')::bigint), 0) as input_tokens,
+  coalesce(sum((s.value ->> 'outputTokens')::bigint), 0) as output_tokens
+from public.read_usage r
+cross join lateral jsonb_each(r.usage) as s;
+```
+
+- Stop unless `newest` is `1798257424107`, the journal timestamp for `0036`. The command `db:migrate` applies every pending migration.
+- Expect `has_tg_op` to be `false`. The function `keep_read_usage` must not contain `TG_OP`.
+- The query counts each pair once if any of the seven fields differ. It excludes `translate` because the read can have newer translation counts.
+- The token totals include all steps, including `translate`.
+
+#### Apply the migration
+
+Run these commands from the repository root.
+
+```sh
+cd apps/api
+(set -a; . ./.env.prod; set +a; pnpm db:migrate)
+```
+
+#### After the migration
+
+Run the same read-only query again as `postgres`. Check the results against the recorded values.
+
+- Expect `newest` to be `1798329600000`, the journal timestamp for `0037`.
+- Expect `has_tg_op` to be `true`. The function `keep_read_usage` must contain `TG_OP`.
+- Expect `differing_pairs` to be `0`.
+- The values of `read_count`, `input_tokens` and `output_tokens` must stay the same.
+
+#### Restore the functions from 0036
+
+For a rollback, run this SQL in the Supabase SQL editor as `postgres`.
+The extra keys can stay in `read_usage`.
+Drizzle still lists `0037` as applied. Use a new migration to apply the fix again.
+
+```sql
+begin;
+
+CREATE OR REPLACE FUNCTION public.read_usage_numbers(usage jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(jsonb_object_agg(step.key, jsonb_strip_nulls(jsonb_build_object(
+    'model', step.value->'model',
+    'inputTokens', step.value->'inputTokens',
+    'cachedInputTokens', step.value->'cachedInputTokens',
+    'cacheWriteTokens', step.value->'cacheWriteTokens',
+    'outputTokens', step.value->'outputTokens'
+  ))), '{}'::jsonb)
+  FROM jsonb_each(usage) AS step;
+$$;
+
+CREATE OR REPLACE FUNCTION public.keep_read_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.read_usage (id, report_id, usage, created_at)
+  VALUES (NEW.id, NEW.payload->>'reportId', public.read_usage_numbers(NEW.usage), NEW.created_at)
+  ON CONFLICT (id) DO UPDATE SET usage = EXCLUDED.usage;
+  RETURN NEW;
+END;
+$$;
+
+commit;
+```
+
 ## Roll back
 
 - Web: Cloudflare Pages, the project, Deployments. Open the last good production deploy, click the menu, Rollback to this deployment. This does not rebuild.
