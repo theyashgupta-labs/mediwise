@@ -112,6 +112,7 @@ async function insertReport(profile: string, value: number, extra: { episodeId?:
     kind: "ultrasound",
     bodyRegion: "Abdomen",
     impressionText: "Liver is normal in size.",
+    adequacy: `${marker}-adequacy`,
     familyHistory: `${marker}-family-history`,
     signedBy: `${marker}-signed-by`,
     reportFileId: file!.id,
@@ -184,6 +185,12 @@ beforeEach(async () => {
   minute += 1;
   vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 9, 14) + minute * 61_000);
   await clearQuestions(userId, profileId);
+});
+
+test("the assistant snapshot preserves sample adequacy for the engine", async () => {
+  const snapshot = await repo.findSnapshot(profileId);
+  const study = snapshot?.studies.find((row) => row.reportId === reportId);
+  expect(study?.adequacy).toBe(`${marker}-adequacy`);
 });
 
 test("no left-out field and no other profile reaches the Anthropic request, also with chat history", async () => {

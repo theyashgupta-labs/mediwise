@@ -318,6 +318,19 @@ describe("linked scans", () => {
     expect(sentencesOf([separate])).toEqual(separate.split("\n"));
   });
 
+  test("normalising an abbreviation cannot hide a separate positive sentence", () => {
+    const study = { ...laterStudy!, impression: "Normal study." };
+    const read = (findings: string) =>
+      settleFinding(alert, earlier, [laterWith({ studies: [{ ...study, findings }] })]);
+    expect(read("No hydronephrosis on Rt.")?.state).toBe("settled");
+    expect(read("No hydronephrosis on Rt. New nodule.")).toBeUndefined();
+  });
+
+  test("joined lines cannot create an unsized alert rule", () => {
+    const study = { ...laterStudy!, impression: "Normal study.", findings: "ST\nelevation" };
+    expect(settleFinding(alert, earlier, [laterWith({ studies: [study] })])?.state).toBe("settled");
+  });
+
   test.each(clear)(
     "the alert is $expected after $answer ($detail, $findings)",
     ({
@@ -327,6 +340,7 @@ describe("linked scans", () => {
       answer,
       detail,
       findings,
+      withoutSize,
       prior,
       olderScan,
       expected,
@@ -351,6 +365,10 @@ describe("linked scans", () => {
         reportId: "prior",
         studies: [{ ...laterStudy!, ...scan, impression: "Normal study." }],
       });
+      if (withoutSize) {
+        const control = laterWith({ studies: [{ ...match, findings: withoutSize }] });
+        expect(settleFinding(alert, { ...earlier, studies }, [control])?.state).toBe("settled");
+      }
       const visits = prior ? [normal, visit] : [visit];
       const result = settleFinding(alert, { ...earlier, studies }, visits);
       expect(result?.state ?? "open").toBe(expected);
@@ -676,5 +694,62 @@ describe("buildFindings with a later report", () => {
       "The report of 24 Mar 2025 repeats it. It reads: A 4.0 x 3.0 cm mass in the right adnexa persists.",
     );
     expect(headline).toBeDefined();
+  });
+});
+
+describe("sample adequacy", () => {
+  const scan = { kind: "pathology", bodyRegion: "Breast" };
+  const studies = [{ ...earlierStudy!, ...scan, impression: "Right breast mass." }];
+  const current = { ...earlier, studies };
+
+  function state(adequacy: string | null, impression = "Normal study.") {
+    const match = { ...laterStudy!, ...scan, adequacy, impression };
+    return settleFinding(alert, current, [laterWith({ studies: [match] })])?.state;
+  }
+
+  test.each([
+    "Inadequate",
+    "Inadequate for evaluation",
+    "Unsatisfactory for evaluation",
+    "Insufficient material",
+    "Not adequate",
+    "Less than adequate",
+    "Suboptimal",
+    "Scant cellularity",
+    "Satisfactory for evaluation but limited by blood",
+    "Adequate. Repeat advised.",
+    "Partially adequate",
+    "Unknown",
+    "अपर्याप्त",
+    "Satisfactory\nbut limited",
+  ])("%j prevents an otherwise clear study from settling the alert", (adequacy) => {
+    expect(state(null)).toBe("settled");
+    expect(state(adequacy)).toBeUndefined();
+  });
+
+  test.each([
+    "  ",
+    "Satisfactory",
+    "Adequate",
+    "Adequate for evaluation",
+    "Smear is satisfactory for evaluation.",
+    "Specimen is adequate",
+    "Sample is satisfactory",
+    "Satisfactory for evaluation; endocervical/transformation zone component present",
+  ])("%j permits a clear result", (adequacy) => {
+    expect(state(adequacy)).toBe("settled");
+  });
+
+  test("a positive finding in an inadequate study can still reopen a settlement", () => {
+    const normal = { ...laterStudy!, ...scan, impression: "Normal study.", adequacy: null };
+    const first = laterWith({ studies: [normal] });
+    const conflict = { ...normal, adequacy: "Inadequate", findings: "A 4 cm mass persists." };
+    const next = laterWith({ date: "2025-03-25", reportId: "next", studies: [conflict] });
+    expect(settleFinding(alert, current, [first])?.state).toBe("settled");
+    expect(settleFinding(alert, current, [first, next])).toBeUndefined();
+  });
+
+  test("an inadequate sample can still confirm a finding", () => {
+    expect(state("Inadequate", "Right breast mass.")).toBe("confirmed");
   });
 });

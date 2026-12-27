@@ -22,6 +22,7 @@ import {
   rankMoveFirst,
   rankReportFindings,
   restoreReportFindings,
+  reviewStoredAlert,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -863,6 +864,22 @@ export async function translateReport(userId: string, id: string) {
     ]);
     if (!fresh) throw new AppError(404, "We could not find this report");
     if (fresh.translations?.hi) return { status: fresh.translations.hi.status };
+    const visit = storedFindings.some((finding) => reviewStoredAlert(finding))
+      ? (await findVisit(id))?.visit
+      : undefined;
+    const retired = new Set<string>();
+    const questions: string[] = [];
+    const texts = storedFindings.flatMap((finding) => {
+      const alert = reviewStoredAlert(finding, visit);
+      if (!alert) return [finding.title, finding.body];
+      if (alert.state === "omit") {
+        retired.add(alert.askDoctor);
+        return [];
+      }
+      if (alert.state === "replace") retired.add(alert.replacedQuestion);
+      questions.push(alert.askDoctor);
+      return [alert.title, alert.body];
+    });
     const english = [
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
@@ -872,8 +889,11 @@ export async function translateReport(userId: string, id: string) {
               !text.startsWith(alertHeadlineStart) &&
               localizeVerdict(text.trim(), "hi") === text.trim(),
           ),
-        ...storedFindings.flatMap((finding) => [finding.title, finding.body]),
-        ...(fresh.doctorQuestions ?? []).map(hedgeStoredQuestion),
+        ...texts,
+        ...(fresh.doctorQuestions ?? [])
+          .filter((question) => !retired.has(question))
+          .map(hedgeStoredQuestion),
+        ...questions,
       ]),
     ];
     const printedNames = [

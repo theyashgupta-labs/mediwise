@@ -155,6 +155,7 @@ export {
   reopenedAlert,
   restoreMissingRisks,
   restoreReportFindings,
+  reviewStoredAlert,
   storedFindingQuestion,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
