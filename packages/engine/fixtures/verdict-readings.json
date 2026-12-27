@@ -33,6 +33,26 @@
     "expected": "clear"
   },
   {
+    "name": "an exact weight repeat keeps the printed BMI",
+    "values": [
+      { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "the same height in metres and centimetres keeps the printed BMI",
+    "values": [
+      { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 72.2, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Height", "value": 1.7, "unit": "m" }],
+    "expected": "clear"
+  },
+  {
     "name": "a printed BMI still permits a second weight to block the all-clear",
     "values": [
       { "rawName": "BMI", "value": 22.4, "unit": "kg/m²" },

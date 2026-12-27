@@ -68,9 +68,11 @@ const findEcg = createMarkerFinder(
 );
 
 function findLabEcg(rawName: string) {
-  const name = normalizeName(rawName);
-  if (/\becg\b/.test(name)) return findEcg(rawName) ?? findEcg(name.replace(/\becg\b/g, " "));
-  const entry = findEcg(rawName);
+  const name = normalizeName(rawName)
+    .replace(/\bekg\b/g, "ecg")
+    .replace(/ bpm$/, "");
+  const entry = findEcg(rawName) ?? findEcg(name);
+  if (/\becg\b/.test(name)) return entry ?? findEcg(name.replace(/\becg\b/g, " "));
   if (entry?.key === "qtc_interval" || /^(ventricular|vent) rate$/.test(name)) return entry;
 }
 

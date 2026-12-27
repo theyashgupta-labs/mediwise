@@ -134,8 +134,13 @@ describe("keys and aliases", () => {
       "Heart rate on the ECG",
       "ECG HR",
       "Heart rate (ECG)",
+      "Heart rate on the EKG",
+      "EKG HR",
+      "Heart rate (EKG)",
       "Vent rate",
+      "Vent. rate (bpm)",
       "Ventricular rate",
+      "Ventricular rate (BPM)",
     ];
     for (const name of rates) {
       expect(findMarker(name)).toBe(catalogWithStudiesByKey.get("heart_rate"));
@@ -146,6 +151,7 @@ describe("keys and aliases", () => {
   test("generic lab rates keep the pulse mapping path", () => {
     expect(findMarker("HR")).toBeUndefined();
     expect(findMarker("Heart rate")).toBeUndefined();
+    expect(findMarker("Heart rate (bpm)")).toBeUndefined();
     expect(findMarker("Pulse")?.key).toBe("pulse");
   });
 

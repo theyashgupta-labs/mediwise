@@ -1,4 +1,4 @@
-import { catalogWithStudiesByKey } from "./catalog/index.js";
+import { catalogWithStudiesByKey, markers, studyMarkers } from "./catalog/index.js";
 import { alertKeys, alertLine, sentencesOf, studyAlertRules } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import type {
@@ -16,6 +16,7 @@ export const repeatStudyDays = 90;
 export const repeatMarkerDays = 30;
 const cadenceDates = 5;
 
+const names = new Map([...markers, ...studyMarkers].map((entry) => [entry.key, entry.name]));
 const catalogNames = [...catalogWithStudiesByKey.values()]
   .map(({ name }) => name)
   .sort((a, b) => b.length - a.length);
@@ -509,7 +510,7 @@ function settleMarker(
     labName: visit.labName,
     earlier: valueText(before),
     later: valueText(row),
-    subject: catalogWithStudiesByKey.get(key)?.name ?? key,
+    subject: names.get(key) ?? key,
     alertKeys: [],
     markerKey: key,
     severity: row.status,

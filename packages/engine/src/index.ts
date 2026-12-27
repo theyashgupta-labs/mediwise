@@ -30,13 +30,15 @@ function bmiReadings(items: Normalised[], profile: EngineProfile) {
     if (entry.key === "bmi" && canonical && Number.isFinite(value)) printed = true;
     if (entry.key !== "height" && entry.key !== "weight") continue;
     if (!String(value).trim()) continue;
-    if (entry.key === "height") heightCount++;
-    else weightCount++;
     if (!canonical || typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
       unchecked = true;
     } else {
-      (entry.key === "height" ? heights : weights).add(value);
+      const values = entry.key === "height" ? heights : weights;
+      if (values.has(value)) continue;
+      values.add(value);
     }
+    if (entry.key === "height") heightCount++;
+    else weightCount++;
   }
   if (!heightCount || !weightCount || (printed && heightCount === 1 && weightCount === 1)) {
     return { results, unchecked: false };
