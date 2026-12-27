@@ -66,9 +66,16 @@ vi.mock("./payments.repo.js", () => {
     insertOrder: vi.fn(async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
     }),
-    findUserOrder: async (userId: string, id: string) => {
-      const order = store.orders.find((row) => row.id === id && row.userId === userId);
-      return order && { id: order.id, status: order.status, credits: order.credits };
+    findUserOrder: async (userId: string, id: string) =>
+      store.orders.find((row) => row.id === id && row.userId === userId),
+    findRefundTotals: async (userId: string, id: string) => {
+      const rows = store.ledger.filter((row) => row.orderId === id && row.userId === userId);
+      return {
+        refunded: rows
+          .filter((row) => row.reason === "refund")
+          .reduce((total, row) => total + row.amount, 0),
+        purchaseNote: rows.find((row) => row.reason === "purchase")?.note ?? null,
+      };
     },
     findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
     recordPurchase: async (order: Order, paymentId: string, rule: PaymentRule) => {
@@ -310,7 +317,12 @@ test("a payment success credits the pack once, even when Cashfree delivers it tw
     { userId: "dev-user", delta: 5, reason: "purchase", paymentRef: "5114910439041" },
   ]);
   const order = await app.request(`/payments/orders/${body.id}`);
-  expect(await order.json()).toEqual({ id: body.id, status: "paid", credits: 5 });
+  expect(await order.json()).toEqual({
+    id: body.id,
+    status: "paid",
+    credits: 5,
+    partialRefund: false,
+  });
 });
 
 test("one payment sent in two webhook versions, with a string id and a large numeric id, credits once with the exact id", async () => {
@@ -353,7 +365,7 @@ test("a refund without a payment ID still debits a single purchase", async () =>
 });
 
 test("a partial refund debits only the refunded share of the pack", async () => {
-  const { forOrder } = await buyPack("pack_5");
+  const { body, forOrder } = await buyPack("pack_5");
   await sendWebhook(forOrder(paymentSuccess));
   const partial = forOrder(refundSuccess).replace(
     '"refund_amount": 199.0',
@@ -363,6 +375,13 @@ test("a partial refund debits only the refunded share of the pack", async () => 
   await sendWebhook(partial);
 
   expect(balance()).toBe(2);
+  const order = await app.request(`/payments/orders/${body.id}`);
+  expect(await order.json()).toEqual({
+    id: body.id,
+    status: "refunded",
+    credits: 5,
+    partialRefund: true,
+  });
 });
 
 test("a signed partial refund accepts floating-point noise in the rupee amount", async () => {

@@ -1,6 +1,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, onTestFinished, test } from "vitest";
+import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
 import { giveConsents } from "../consents/index.js";
@@ -177,6 +178,30 @@ test("parallel deliveries of one purchase spend one credit and store only a hash
   const hash = createHash("sha256").update(`${userId}:${requestId}`).digest("hex");
   expect(rows).toEqual([{ paymentRef: `questions:${hash}` }]);
   expect(rows[0]?.paymentRef).not.toContain(userId);
+});
+
+test("the hard stop blocks only new packs when no questions remain", async () => {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  await insertGrant(userId, 2, "test grant");
+  await takeQuestionPack(userId, requestId);
+  const before = await ledgerOf(userId);
+  const previous = env.CLAUDE_HARD_STOP;
+  env.CLAUDE_HARD_STOP = true;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 1, questionsLeft: 20 });
+  await chargedQuestions(userId, 20);
+  expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 0 });
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({
+    status: 503,
+    message:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(await ledgerOf(userId)).toEqual(before);
+  expect((await findCreditUsage(userId)).balance).toBe(1);
 });
 
 test("a different purchase id spends nothing while one question remains", async () => {

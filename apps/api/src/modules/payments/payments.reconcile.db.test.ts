@@ -451,10 +451,16 @@ test("the worker checks the ledger when a webhook commits during the refund read
 });
 
 test.each(["webhook", "operator"])("a %s purchase can follow a ledger refund", async (path) => {
-  const { id, paymentId, ledger, deliver, review } = await setup();
+  const { id, userId, paymentId, ledger, deliver, review } = await setup();
   await recordRefund((await findOrderById(id))!, randomUUID(), 19900, () => 5);
   if (path === "webhook") await deliver();
   else await review();
+  expect(await findOrderById(id)).toMatchObject({
+    status: "refunded",
+    providerPaymentId: paymentId,
+    paidAt: expect.any(Date),
+  });
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
   const rows = await ledger();
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(expect.objectContaining({ reason: "refund", delta: -5 }));

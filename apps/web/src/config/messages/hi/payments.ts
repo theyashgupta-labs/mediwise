@@ -63,6 +63,7 @@ export const payments: Messages["payments"] = {
   status: {
     checkError: review("हम आपके पेमेंट की जाँच नहीं कर सके। फिर से पेमेंट करने से पहले पेमेंट की स्थिति दोबारा जाँचें।"),
     refunded: review("पेमेंट सेवा देने वाली कंपनी ने आपके पैसे लौटा दिए।"),
+    partialRefund: review("पेमेंट सेवा देने वाली कंपनी ने आपके कुछ पैसे लौटा दिए।"),
     waiting: review("हम आपके बैंक से पेमेंट पक्का होने का इंतज़ार कर रहे हैं।"),
     paid: (n: number) =>
       review(
