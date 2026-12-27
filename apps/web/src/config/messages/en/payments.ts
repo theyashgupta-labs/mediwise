@@ -45,6 +45,7 @@ export const payments = {
   },
   buy: {
     title: "Buy report credits",
+    readsPaused: "We cannot read reports at the moment. Your credits stay in your account.",
     loadError: "We could not load the credit packs.",
     empty: "No credit packs are available.",
     checkoutError: "The payment window did not open. Try again.",

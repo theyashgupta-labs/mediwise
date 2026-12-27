@@ -7,6 +7,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
+import { paymentPacks } from "./payments.config.js";
 import { findOrderById, insertOrder } from "./payments.repo.js";
 import type { PaymentRule } from "./payments.repo.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
@@ -32,6 +33,11 @@ const store = vi.hoisted(() => ({
     orderId: string;
     amount: number;
   }[],
+}));
+
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => [{ outputTokens: 1000 }],
+  listQuestionsThisMonth: async () => [],
 }));
 
 vi.mock("./payments.repo.js", () => {
@@ -75,16 +81,24 @@ vi.mock("./payments.repo.js", () => {
           .filter((row) => row.reason === "refund")
           .reduce((total, row) => total + row.amount, 0),
         purchaseNote: rows.find((row) => row.reason === "purchase")?.note ?? null,
+        missingAmounts: 0,
       };
     },
     findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
-    recordPurchase: async (order: Order, paymentId: string, rule: PaymentRule) => {
+    recordPurchase: async (
+      order: Order,
+      paymentId: string,
+      rule: PaymentRule,
+      { initialNote }: { initialNote: (stored: string | null, paid: string) => string | null },
+    ) => {
       if (!insertLedger(order, order.credits, "purchase", paymentId)) {
         const purchase = purchaseFor(order);
         if (purchase) purchase.note = rule(purchase, 0).note ?? purchase.note;
         return false;
       }
-      Object.assign(order, { status: "paid", providerPaymentId: paymentId });
+      purchaseFor(order)!.note = initialNote(order.providerPaymentId, paymentId);
+      if (order.status === "created") order.status = "paid";
+      order.providerPaymentId = paymentId;
       return true;
     },
     recordRefund: async (
@@ -100,11 +114,12 @@ vi.mock("./payments.repo.js", () => {
       const total = prior.reduce((sum, row) => sum + row.amount, amount);
       const debited = prior.reduce((sum, row) => sum - row.delta, 0);
       const purchase = purchaseFor(order);
-      const result = purchase && rule(purchase, total);
-      const debit = Math.max(0, creditsOwed(result?.uncoveredPaise ?? total) - debited);
+      const result = rule(purchase, total);
+      const debit = Math.max(0, creditsOwed(result.uncoveredPaise) - debited);
       if (!insertLedger(order, -debit, "refund", refundId, amount)) return undefined;
-      if (purchase && result?.note) purchase.note = result.note;
-      if (!result?.keepStatus) order.status = "refunded";
+      if (purchase && result.note) purchase.note = result.note;
+      if (result.providerPaymentId) order.providerPaymentId = result.providerPaymentId;
+      if (!result.keepStatus) order.status = "refunded";
       return debit;
     },
   };
@@ -185,6 +200,20 @@ test("with the flag off every payments route answers 404 and no Cashfree order i
   expect((await app.request(`/payments/orders/${fixtureOrderId}`)).status).toBe(404);
   expect(cashfreeOrders).toEqual([]);
 });
+
+test.each(["active", "hard stop", "monthly cap"])(
+  "each pack reports the read state and checkout stays available (%s)",
+  async (state) => {
+    env.CLAUDE_HARD_STOP = state === "hard stop";
+    env.CLAUDE_MONTHLY_CAP_CENTS = state === "monthly cap" ? 1 : 2000;
+    const res = await app.request("/payments/packs");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(
+      paymentPacks.map((pack) => ({ ...pack, readsPaused: state !== "active" })),
+    );
+    expect((await buyPack("pack_5")).res.status).toBe(201);
+  },
+);
 
 test("an order takes its amount and credits from the pack config, never from the client", async () => {
   const { res, body } = await buyPack("pack_5", { amount: 100, credits: 500 });

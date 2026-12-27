@@ -213,6 +213,9 @@ At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 For a new question pack, `POST /me/question-packs` returns 503 without using a credit.
+The same rule applies at the global monthly cap and the user's 30-day limit.
+During the hard stop or at the global monthly cap, the credits page says that report reads are paused.
+Users can still buy credits.
 If the user retries a paid request, the API still returns 201.
 If the user has questions left, the API also returns 201.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.

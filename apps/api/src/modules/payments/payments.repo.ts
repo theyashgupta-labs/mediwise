@@ -41,6 +41,9 @@ export async function findRefundTotals(userId: string, orderId: string) {
       refunded: sql`
         coalesce(sum(${creditsLedger.note}::bigint) filter (where ${creditsLedger.reason} = 'refund'), 0)
       `.mapWith(Number),
+      missingAmounts: sql`
+        count(*) filter (where ${creditsLedger.reason} = 'refund' and ${creditsLedger.note} is null)
+      `.mapWith(Number),
       purchaseNote: sql<string | null>`
         max(${creditsLedger.note}) filter (where ${creditsLedger.reason} = 'purchase')
       `,
@@ -63,7 +66,10 @@ export async function findOrderById(id: string) {
  */
 async function lockOrder(tx: Tx, id: string) {
   const [order] = await tx
-    .select({ userId: paymentOrders.userId })
+    .select({
+      userId: paymentOrders.userId,
+      providerPaymentId: paymentOrders.providerPaymentId,
+    })
     .from(paymentOrders)
     .where(eq(paymentOrders.id, id))
     .for("update");
@@ -79,9 +85,14 @@ export async function findPurchase(orderId: string) {
 }
 
 export type PaymentRule = (
-  purchase: { paymentRef: string | null; note: string | null },
+  purchase: { paymentRef: string | null; note: string | null } | undefined,
   totalPaise: number,
-) => { note: string | null; uncoveredPaise: number; keepStatus: boolean };
+) => {
+  note: string | null;
+  uncoveredPaise: number;
+  keepStatus: boolean;
+  providerPaymentId?: string;
+};
 
 async function applyPaymentRule(
   tx: Tx,
@@ -89,8 +100,14 @@ async function applyPaymentRule(
   rule: PaymentRule | undefined,
   totalPaise: number,
 ) {
-  const original = { uncoveredPaise: totalPaise, keepStatus: false, saveNote: undefined };
-  if (!rule) return original;
+  if (!rule) {
+    return {
+      uncoveredPaise: totalPaise,
+      keepStatus: false,
+      saveNote: undefined,
+      providerPaymentId: undefined,
+    };
+  }
   const [purchase] = await tx
     .select({
       id: creditsLedger.id,
@@ -99,12 +116,12 @@ async function applyPaymentRule(
     })
     .from(creditsLedger)
     .where(and(eq(creditsLedger.paymentOrderId, orderId), eq(creditsLedger.reason, "purchase")));
-  if (!purchase) return original;
-  const { note, uncoveredPaise, keepStatus } = rule(purchase, totalPaise);
-  if (!note) return { uncoveredPaise, keepStatus, saveNote: undefined };
+  const { note, ...result } = rule(purchase, totalPaise);
+  if (!purchase) return { ...result, saveNote: undefined };
+  if (!note) return { ...result, saveNote: undefined };
   const saveNote = () =>
     tx.update(creditsLedger).set({ note }).where(eq(creditsLedger.id, purchase.id));
-  return { uncoveredPaise, keepStatus, saveNote };
+  return { ...result, saveNote };
 }
 
 /** Serialize webhooks on the order so the unique purchase index suppresses duplicate credits. */
@@ -112,7 +129,13 @@ export async function recordPurchase(
   order: PaymentOrder,
   providerPaymentId: string,
   rule?: PaymentRule,
-  { allowPriorRefund } = { allowPriorRefund: true },
+  {
+    allowPriorRefund = true,
+    initialNote,
+  }: {
+    allowPriorRefund?: boolean;
+    initialNote?: (storedId: string | null, paymentId: string) => string | null;
+  } = {},
 ) {
   return db.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
@@ -131,6 +154,7 @@ export async function recordPurchase(
         userId: locked.userId,
         delta: order.credits,
         reason: "purchase",
+        note: initialNote?.(locked.providerPaymentId, providerPaymentId),
         paymentOrderId: order.id,
         paymentRef: providerPaymentId,
       })
@@ -171,7 +195,7 @@ export async function recordRefund(
       })
       .from(creditsLedger)
       .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")));
-    const { uncoveredPaise, keepStatus, saveNote } = await applyPaymentRule(
+    const { uncoveredPaise, keepStatus, saveNote, providerPaymentId } = await applyPaymentRule(
       tx,
       order.id,
       rule,
@@ -195,7 +219,7 @@ export async function recordRefund(
     if (!keepStatus) {
       await tx
         .update(paymentOrders)
-        .set({ status: "refunded" })
+        .set({ status: "refunded", providerPaymentId })
         .where(eq(paymentOrders.id, order.id));
     }
     return debit;

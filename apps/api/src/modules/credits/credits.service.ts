@@ -3,6 +3,7 @@ import type { ProblemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
+import { isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
@@ -105,11 +106,12 @@ export async function assertQuestionLeft(userId: string) {
 }
 
 export async function takeQuestionPack(userId: string, requestId: string) {
+  const paused = (await isOverBudget()) || (await isAtMonthlyCostLimit(userId));
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
     (usage) => {
-      if (env.CLAUDE_HARD_STOP) {
+      if (paused) {
         throw new AppError(
           503,
           "You cannot get more questions at the moment. We did not use your credit. Try again later.",
