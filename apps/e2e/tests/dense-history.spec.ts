@@ -269,7 +269,7 @@ test("at 390 px every Trends filter combination shows its rows or the empty stat
 });
 
 test("the marker crumb at 390 px keeps the whole marker name and truncates the report title first", async ({
-  page,
+  isolatedPage: page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reportId = await fullPanelId(page);
@@ -863,7 +863,7 @@ async function latestFullPanelId(page: Page) {
 
 for (const locale of ["en", "hi"] as const) {
   test(`the doctor export in ${locale} keeps every marker row whole and the footer on each A4 and Letter page`, async ({
-    page,
+    isolatedPage: page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     if (locale === "hi") {
