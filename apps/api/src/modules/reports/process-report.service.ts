@@ -158,7 +158,6 @@ async function queueOriginal(path: string) {
   pendingOriginals.delete(path);
 }
 
-/** Retries in this process remove earlier ID pages. After a restart, retries fail closed. */
 function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
   const previous = flaggedPages.get(path);
   if (wasQueued && !previous) return;
