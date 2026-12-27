@@ -182,8 +182,8 @@ function webPairs(theme: Theme) {
     ["destructive"],
     opacities.flatMap((alpha) => over(`destructive/${alpha}`)),
   );
-  const badgeTint = theme === "light" ? "destructive/10" : "destructive/20";
-  add("text", ["destructive"], [["accent", badgeTint]]);
+  const destructiveTint = theme === "light" ? "destructive/10" : "destructive/20";
+  add("text", ["destructive"], [["accent", destructiveTint]]);
   for (const status of statuses) {
     add("text", [status], [`${status}-soft`, ...bases]);
   }
@@ -200,6 +200,7 @@ function webPairs(theme: Theme) {
     [
       ["card", "muted/50"],
       ["card", "accent/60"],
+      ["popover", destructiveTint],
     ],
   );
   add("ui", statuses, ["muted"]);
@@ -267,4 +268,17 @@ test.each(themes)("the half-opacity focus ring fails 3:1 in %s", (theme) => {
     { kind: "ui", foreground: "ring/50", layers: ["background"] },
   ]);
   expect(failures).toMatchObject([{ name: "ring/50 on background", minimum: 3 }]);
+});
+
+test.each(themes)("the original toast focus shadow fails 3:1 in %s", (theme) => {
+  const shadow: OklchColor = { colorSpace: "oklch", components: [0, 0, 0], alpha: 0.2 };
+  for (const surface of ["background", "popover"]) {
+    const base = toSrgb(token(theme, surface));
+    expect(contrast(composite(shadow, base), base), surface).toBeLessThan(3);
+  }
+});
+
+test.each(themes)("the accent alone fails 3:1 on the popover in %s", (theme) => {
+  const accent = toSrgb(token(theme, "accent"));
+  expect(contrast(accent, toSrgb(token(theme, "popover")))).toBeLessThan(3);
 });

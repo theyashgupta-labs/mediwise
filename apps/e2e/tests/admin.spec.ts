@@ -1,11 +1,18 @@
-import { expect, type Page, test } from "@playwright/test";
-import { adminUserId, apiEnv, apiPort, webEnv } from "../local-env";
+import { expect, type Page, test as base } from "@playwright/test";
+import { adminUserId, apiEnv, apiPort, webEnv, webOrigin } from "../local-env";
 import { runCommand } from "../run-command";
+import {
+  addReportReadTime,
+  callApi,
+  createMember,
+  password,
+  readReport,
+  reportStatus,
+  sample,
+  signUp,
+} from "./report-setup";
 
-const sample = new URL("../../api/fixtures/golden/sample-2025.pdf", import.meta.url);
 const adminEmail = "arjun.demo@example.com";
-const ownerEmail = `e2e-admin-owner-${Date.now()}@example.com`;
-const password = "e2e-Password-1";
 const profileName = "Dense History";
 const authUrl = `${apiEnv.SUPABASE_URL}/auth/v1`;
 const adminRoutes = [
@@ -23,14 +30,6 @@ type History = Record<
   { totals: Total[]; events: CreditEvent[] }
 >;
 
-let adminPage: Page;
-let ownerPage: Page;
-let ownerToken: string;
-let failedReportId: string;
-let ownerId: string;
-
-test.describe.configure({ mode: "serial" });
-
 /**
  * Runs SQL on the e2e database with the API's own Postgres client.
  *
@@ -47,37 +46,17 @@ function sql(query: string) {
   );
 }
 
-/** Signs in through the local Supabase Auth API and returns the access token. */
-async function accessToken(email: string) {
-  const res = await fetch(`${authUrl}/token?grant_type=password`, {
-    method: "POST",
-    headers: { apikey: webEnv.VITE_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  expect(res.ok, `sign-in of ${email}`).toBe(true);
-  return ((await res.json()) as { access_token: string }).access_token;
-}
-
-function callApi(method: string, path: string, token?: string) {
-  return fetch(`http://localhost:${apiPort}${path}`, {
-    method,
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-}
-
-async function ownerCredits() {
-  return ((await (await callApi("GET", "/me", ownerToken)).json()) as { credits: number }).credits;
-}
-
-async function reportStatus(id: string) {
-  const res = await callApi("GET", `/reports/${id}`, ownerToken);
-  return ((await res.json()) as { status: string }).status;
+async function ownerAccount(ownerToken: string) {
+  const response = await callApi("GET", "/me", ownerToken);
+  expect(response.status).toBe(200);
+  return (await response.json()) as { credits: number; userId: string };
 }
 
 /** Signs in on the web with the email form and waits for the app shell. */
-async function signIn(page: Page, email: string) {
+async function signInAdmin(page: Page) {
+  await ensureAdminUser();
   await page.goto("/login");
-  await page.getByTestId("auth-email").fill(email);
+  await page.getByTestId("auth-email").fill(adminEmail);
   await page.getByTestId("auth-password").fill(password);
   await page.getByTestId("auth-submit").click();
   await expect(page.getByTestId("profile-menu")).toBeVisible();
@@ -99,15 +78,42 @@ async function ensureAdminUser() {
   expect([200, 422]).toContain(res.status);
 }
 
-test.beforeAll(async ({ browser }) => {
-  await ensureAdminUser();
-  adminPage = await browser.newPage();
-  ownerPage = await browser.newPage();
-});
+function failAndRefund(failedReportId: string) {
+  expect(failedReportId).toMatch(/^[0-9a-f-]{36}$/);
+  sql(`
+    update reports set status = 'failed', error = 'You have no report credits left.' where id = '${failedReportId}';
+    insert into credits_ledger (user_id, delta, reason, report_id)
+      select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
+  `);
+}
 
-test.afterAll(async () => {
-  await adminPage.close();
-  await ownerPage.close();
+async function failedRead(owner: Page) {
+  const { token: ownerToken, profileId } = await createMember(owner, 1, {
+    name: "Admin Test Member",
+    dateOfBirth: "1965-04-12",
+    sex: "male",
+  });
+  const { userId: ownerId } = await ownerAccount(ownerToken);
+  const failedReportId = await readReport(ownerToken, profileId);
+  failAndRefund(failedReportId);
+  return { ownerToken, ownerId, failedReportId };
+}
+
+const test = base.extend<{ failed: Awaited<ReturnType<typeof failedRead>> }>({
+  failed: async ({ browser }, provide) => {
+    const owner = await browser.newPage({ baseURL: webOrigin });
+    try {
+      const failed = await failedRead(owner);
+      try {
+        await provide(failed);
+      } finally {
+        const path = `/reports/${failed.failedReportId}`;
+        expect((await callApi("DELETE", path, failed.ownerToken)).status).toBe(204);
+      }
+    } finally {
+      await owner.close();
+    }
+  },
 });
 
 test("without a session the admin routes return 401", async () => {
@@ -116,16 +122,17 @@ test("without a session the admin routes return 401", async () => {
   }
 });
 
-test("a user who is not the admin gets not found with a link home on /admin, no breadcrumb or admin link, and 404 from the admin routes", async () => {
-  await ownerPage.goto("/signup");
-  await ownerPage.getByTestId("auth-email").fill(ownerEmail);
-  await ownerPage.getByTestId("auth-password").fill(password);
-  await ownerPage.getByTestId("auth-consent-terms").check();
-  await ownerPage.getByTestId("auth-consent-health_data").check();
-  await ownerPage.getByTestId("auth-submit").click();
-  await expect(ownerPage.getByTestId("profile-menu")).toBeVisible();
-  ownerToken = await accessToken(ownerEmail);
-  ownerId = (JSON.parse(atob(ownerToken.split(".")[1] ?? "")) as { sub: string }).sub;
+test("a user who is not the admin gets not found with a link home on /admin, no breadcrumb or admin link, and 404 from the admin routes", async ({
+  page: ownerPage,
+}) => {
+  const { email } = await signUp(ownerPage);
+  const signedIn = await fetch(`${authUrl}/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: webEnv.VITE_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  expect(signedIn.ok, `sign-in of ${email}`).toBe(true);
+  const { access_token: ownerToken } = (await signedIn.json()) as { access_token: string };
 
   await ownerPage.goto("/admin");
   await expect(
@@ -144,18 +151,16 @@ test("a user who is not the admin gets not found with a link home on /admin, no 
   }
 });
 
-test("the owner gets the dense history and one failed read with its credit returned", async () => {
+test("the owner gets the dense history and one failed read with its credit returned", async ({
+  page: ownerPage,
+}) => {
   test.setTimeout(150_000);
+  const { email: ownerEmail, token: ownerToken } = await signUp(ownerPage, 1);
   const env = { ...process.env, ...apiEnv };
   runCommand("pnpm", ["--filter", "@mediwise/api", "db:seed-history", ownerEmail], {
     env,
     stdio: ["ignore", "ignore", "pipe"],
   });
-  runCommand("pnpm", ["--filter", "@mediwise/api", "credits:grant", ownerEmail, "1", "e2e"], {
-    env,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-
   await ownerPage.goto("/reports/upload");
   const switcher = ownerPage.locator("main").getByTestId("profile-switcher-inline");
   await switcher.click();
@@ -165,22 +170,26 @@ test("the owner gets the dense history and one failed read with its credit retur
   await ownerPage.getByTestId("upload-submit").click();
   await expect(ownerPage).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
   await expect(ownerPage.getByTestId("report-done")).toBeVisible({ timeout: 90_000 });
-  failedReportId = new URL(ownerPage.url()).pathname.split("/").at(-1) ?? "";
+  const failedReportId = new URL(ownerPage.url()).pathname.split("/").at(-1) ?? "";
 
-  sql(`
-    update reports set status = 'failed', error = 'You have no report credits left.' where id = '${failedReportId}';
-    insert into credits_ledger (user_id, delta, reason, report_id)
-      select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
-  `);
-  expect(await ownerCredits()).toBe(1);
-  expect(await reportStatus(failedReportId)).toBe("failed");
-  const denied = await callApi("POST", `/admin/reports/${failedReportId}/retry`, ownerToken);
-  expect(denied.status).toBe(404);
-  expect(await reportStatus(failedReportId)).toBe("failed");
+  failAndRefund(failedReportId);
+  try {
+    expect((await ownerAccount(ownerToken)).credits).toBe(1);
+    expect(await reportStatus(ownerToken, failedReportId)).toBe("failed");
+    const denied = await callApi("POST", `/admin/reports/${failedReportId}/retry`, ownerToken);
+    expect(denied.status).toBe(404);
+    expect(await reportStatus(ownerToken, failedReportId)).toBe("failed");
+  } finally {
+    expect((await callApi("DELETE", `/reports/${failedReportId}`, ownerToken)).status).toBe(204);
+  }
 });
 
-test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async () => {
-  await signIn(adminPage, adminEmail);
+test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { failedReportId } = read;
+  await signInAdmin(adminPage);
   const loaded = adminPage.waitForResponse(
     (res) =>
       res.request().method() === "GET" &&
@@ -229,7 +238,13 @@ test("the admin sees the credit history totals as GET /admin/credits returns the
   );
 });
 
-test("a click on a user id shows only that user's events", async () => {
+test("a click on a user id shows only that user's events", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { ownerId } = read;
+  await signInAdmin(adminPage);
+  await adminPage.goto("/admin");
   const filtered = adminPage.waitForResponse(
     (res) =>
       res.request().method() === "GET" &&
@@ -258,9 +273,15 @@ test("a click on a user id shows only that user's events", async () => {
   );
 });
 
-test("re-read sends the failed report to the queue, takes it off the failed table and debits one credit of the owner", async () => {
-  test.setTimeout(120_000);
-  const before = await ownerCredits();
+test("re-read sends the failed report to the queue, takes it off the failed table and debits one credit of the owner", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { failedReportId, ownerToken } = read;
+  await signInAdmin(adminPage);
+  await adminPage.goto("/admin");
+  await expect(adminPage.getByTestId(`admin-failed-${failedReportId}`)).toBeVisible();
+  const before = (await ownerAccount(ownerToken)).credits;
   const retried = adminPage.waitForResponse(
     (res) =>
       res.request().method() === "POST" &&
@@ -294,11 +315,17 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
     );
   }
 
-  await expect.poll(() => reportStatus(failedReportId), { timeout: 90_000 }).toBe("done");
-  expect(await ownerCredits()).toBe(before - 1);
+  addReportReadTime();
+  await expect
+    .poll(() => reportStatus(ownerToken, failedReportId), { timeout: 90_000 })
+    .toBe("done");
+  expect((await ownerAccount(ownerToken)).credits).toBe(before - 1);
 });
 
-test("the deleted files notice wraps inside the failed read on a phone", async () => {
+test("the deleted files notice wraps inside the failed read on a phone", async ({
+  page: adminPage,
+}) => {
+  await signInAdmin(adminPage);
   await adminPage.setViewportSize({ width: 320, height: 640 });
   await adminPage.route("**/admin/failed-reports", (route) =>
     route.fulfill({

@@ -68,7 +68,7 @@ export function CreditSection({
       {group.events.length === 0 ? (
         <p className="text-sm text-muted-foreground">No events in this period.</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
+        <div data-scroll-x className="overflow-x-auto rounded-xl border">
           <table className="w-full text-sm" data-testid={`${id}-events`}>
             <thead className="bg-muted/50 text-left text-muted-foreground">
               <tr>

@@ -191,7 +191,7 @@ function SampleHeader({ title, ...props }: ComponentProps<typeof PageHeader>) {
   );
 }
 
-function Specimens() {
+function Specimens({ theme }: { theme: (typeof themes)[number] }) {
   const messages = { en, hi };
   const id = useId();
   return (
@@ -399,7 +399,7 @@ function Specimens() {
             Markers this panel did not test.
           </TabsContent>
         </Tabs>
-        <Progress value={62} aria-label="Upload progress" />
+        <Progress data-testid={`sink-${theme}-progress`} value={62} aria-label="Upload progress" />
         <Separator />
         <div className="flex items-center gap-3">
           <Skeleton className="size-10 rounded-full" />
@@ -608,7 +608,7 @@ function Specimens() {
 
       <Specimen title="GlassCard">
         <Backdrop className="pt-14">
-          <GlassCard>
+          <GlassCard data-testid={`sink-${theme}-glass-card`}>
             <CardHeader>
               <CardTitle>Sign in</CardTitle>
               <CardDescription>Sign in to see your reports.</CardDescription>
@@ -616,7 +616,9 @@ function Specimens() {
             <CardContent className="text-sm">A frame, never a result.</CardContent>
             <CardFooter className="gap-2">
               <Button size="sm">Sign in</Button>
-              <GlassButton size="sm">Create an account</GlassButton>
+              <GlassButton size="sm" data-testid={`sink-${theme}-create-account`}>
+                Create an account
+              </GlassButton>
             </CardFooter>
           </GlassCard>
         </Backdrop>
@@ -729,7 +731,7 @@ export function KitchenSink() {
             <h2 className="text-sm font-medium text-muted-foreground">
               {theme === "light" ? "Light" : "Dark"}
             </h2>
-            <Specimens />
+            <Specimens theme={theme} />
           </section>
         ))}
       </div>
