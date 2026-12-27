@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { setLocale } from "@/common/hooks/use-locale";
 import { expect, test } from "vitest";
-import { problemError } from "./problem-error";
+import { problemError, signInUnavailableDetail } from "./problem-error";
 
 const response = (status: number, body: unknown) => ({ status, json: async () => body });
 
@@ -65,4 +65,21 @@ test("fallback errors use the language active at the time of failure", async () 
   } finally {
     await setLocale("en");
   }
+});
+
+const outage = { title: "Service Unavailable", code: "sign_in_unavailable", detail: "Try later." };
+
+test("a sign-in problem returns only its localized detail", async () => {
+  const detail = "हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।";
+  expect(await signInUnavailableDetail(response(503, { ...outage, detail }))).toBe(detail);
+});
+
+test.each([
+  { ...outage, code: "uploads_paused" },
+  { ...outage, title: " " },
+  { ...outage, detail: undefined },
+  { ...outage, detail: " " },
+  { ...outage, detail: 42 },
+])("an unusable sign-in problem has no outage message (%j)", async (body) => {
+  expect(await signInUnavailableDetail(response(503, body))).toBeUndefined();
 });

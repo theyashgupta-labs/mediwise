@@ -1,6 +1,8 @@
 import { getT } from "@/common/hooks/use-locale";
 
-function isProblem(value: unknown): value is { title: string; detail?: string } {
+type ProblemResponse = { status: number; json(): Promise<unknown> };
+
+function isProblem(value: unknown): value is { title: string; detail?: string; code?: unknown } {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -9,6 +11,16 @@ function isProblem(value: unknown): value is { title: string; detail?: string } 
     typeof value.title === "string" &&
     (!("detail" in value) || value.detail === undefined || typeof value.detail === "string")
   );
+}
+
+async function readProblem(res: ProblemResponse) {
+  const body = await res.json().catch(() => undefined);
+  return isProblem(body) && body.title.trim() ? body : undefined;
+}
+
+export async function signInUnavailableDetail(res: ProblemResponse) {
+  const body = await readProblem(res);
+  if (body?.code === "sign_in_unavailable" && body.detail?.trim()) return body.detail;
 }
 
 export class ProblemError extends Error {
@@ -27,10 +39,9 @@ export class ProblemError extends Error {
  * A 500 or an unusable problem body gives the user no action to take, so both get a plain message.
  * Other 5xx problems, such as the 503 for paused uploads, carry a message the API wrote for the user.
  */
-export async function problemError(res: { status: number; json(): Promise<unknown> }) {
-  const body = await res.json().catch(() => undefined);
-  const valid = isProblem(body);
-  if (res.status === 500 || !valid || !body.title.trim()) {
+export async function problemError(res: ProblemResponse) {
+  const body = await readProblem(res);
+  if (res.status === 500 || !body) {
     return new ProblemError(getT().common.requestFailed, res.status);
   }
   const { title, detail } = body;

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterAll, beforeEach, expect, test, vi } from "vitest";
+import { CompactSign, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import { auth } from "./auth.js";
 
 vi.hoisted(() => {
@@ -202,4 +202,174 @@ test("A thrown cleanup error still rejects the session without logging the excep
   expect((await call(await sign())).status).toBe(401);
   expect(logs().includes("request_failed")).toBe(true);
   expect(logs().includes("private provider message")).toBe(false);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function keyServer() {
+  vi.resetModules();
+  const { auth } = await import("./auth.js");
+  const { publicKey, privateKey } = await generateKeyPair("ES256");
+  const jwk = { ...(await exportJWK(publicKey)), kid: "published", alg: "ES256" };
+  const fetchKeys = vi.fn<typeof fetch>(async () => Response.json({ keys: [jwk] }));
+  vi.stubGlobal("fetch", fetchKeys);
+  const handler = vi.fn(() => new Response("private"));
+  const protectedApp = new Hono().use(auth).get("/", handler);
+
+  function request(token: string) {
+    return protectedApp.request("/", { headers: { Authorization: `Bearer ${token}` } });
+  }
+
+  async function visit({ forged = false, kid = jwk.kid, exp = "1h" } = {}) {
+    const key = forged ? (await generateKeyPair("ES256")).privateKey : privateKey;
+    const token = await new SignJWT({ email: "test@example.com" })
+      .setProtectedHeader({ alg: "ES256", kid })
+      .setSubject("test-user")
+      .setAudience("authenticated")
+      .setIssuer(issuer)
+      .setExpirationTime(exp)
+      .sign(key);
+    return request(token);
+  }
+
+  async function visitPayload(payload: string) {
+    const token = await new CompactSign(new TextEncoder().encode(payload))
+      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+      .sign(privateKey);
+    return request(token);
+  }
+
+  return { fetchKeys, handler, visit, visitPayload };
+}
+
+function interruptedBody() {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"keys":'));
+      },
+      pull(controller) {
+        controller.error(new TypeError("connection lost"));
+      },
+    }),
+  );
+}
+
+test.each([
+  ["network failure", () => Promise.reject(new TypeError("test-user test@example.com"))],
+  ["timeout", () => Promise.reject(new DOMException("timeout", "TimeoutError"))],
+  ["interrupted body", interruptedBody],
+  ["500", () => new Response(null, { status: 500 })],
+  ["503", () => new Response(null, { status: 503 })],
+] as const)("a JWKS %s stops the request with a temporary sign-in problem", async (_, reply) => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  fetchKeys.mockImplementationOnce(async () => reply());
+  const response = await visit();
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Content-Type")).toBe("application/problem+json");
+  expect(await response.json()).toMatchObject({
+    status: 503,
+    title: "Service Unavailable",
+    detail: "We cannot check your session. Try again later.",
+    code: "sign_in_unavailable",
+  });
+  expect(edge.error).toHaveBeenCalled();
+  expect(logs()).not.toMatch(/test-user|test@example.com|eyJ/);
+});
+
+test("the key fetch deadline still applies while reading the body", async ({ onTestFinished }) => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  onTestFinished(() => timeout.mockRestore());
+  fetchKeys.mockImplementationOnce(async (_, init) => {
+    const signal = init?.signal;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        signal?.addEventListener("abort", () => controller.error(signal.reason));
+        controller.enqueue(new TextEncoder().encode('{"keys":'));
+      },
+      pull() {
+        deadline.abort(new DOMException("timeout", "TimeoutError"));
+      },
+    });
+    return new Response(body);
+  });
+  const response = await visit();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ code: "sign_in_unavailable" });
+  expect(deadline.signal.aborted).toBe(true);
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test("a forged token cannot enter when the first key fetch fails", async () => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visit({ forged: true })).status).toBe(503);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test("a failed refresh after cooldown cannot admit a forged token with a new kid", async () => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  expect((await visit()).status).toBe(200);
+  vi.setSystemTime(Date.now() + 31_000);
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visit({ forged: true, kid: "new" })).status).toBe(503);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+  expect(handler).toHaveBeenCalledOnce();
+});
+
+const validClaims = { sub: "test-user", aud: "authenticated", iss: issuer };
+
+test.each([
+  ["wrong issuer", JSON.stringify({ ...validClaims, iss: "https://other.example.com" })],
+  ["wrong audience", JSON.stringify({ ...validClaims, aud: "anon" })],
+  ["missing subject", JSON.stringify({ ...validClaims, sub: undefined })],
+  ["undecodable payload", "invalid JSON"],
+  ["future nbf", JSON.stringify({ ...validClaims, nbf: Math.floor(Date.now() / 1000) + 3600 })],
+  ["non-numeric nbf", JSON.stringify({ ...validClaims, nbf: "later" })],
+] as const)("a token with %s returns 401 during a key outage", async (_, payload) => {
+  const { fetchKeys, handler, visitPayload } = await keyServer();
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visitPayload(payload)).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test("an expired ES256 token still returns 401 when key retrieval fails", async () => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visit({ exp: "-1m" })).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["forged signature", { forged: true }],
+  ["past expiry", { exp: "-1m" }],
+  ["missing key", { kid: "unknown" }],
+] as const)("working keys reject an ES256 token with a %s", async (_, options) => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  expect((await visit(options)).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test.each([
+  [404, '{"keys":[]}'],
+  [200, "invalid"],
+] as const)("an unusable JWKS answer with status %i returns 401", async (status, body) => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  fetchKeys.mockResolvedValueOnce(new Response(body, { status }));
+  expect((await visit()).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
 });

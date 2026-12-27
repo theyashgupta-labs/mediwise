@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -182,6 +183,14 @@ function shareStorage() {
     names: () => [...forms.keys()],
   };
 }
+
+test("sign-out clears the sign-in outage message", async () => {
+  auth.enter("A");
+  signInUnavailable.set("Try later.");
+  expect(signInUnavailable.get()).toBe("Try later.");
+  await signOut();
+  expect(signInUnavailable.get()).toBeUndefined();
+});
 
 test("sign-out removes the pending report from the share cache", async () => {
   const storage = shareStorage();

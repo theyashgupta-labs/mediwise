@@ -3,7 +3,10 @@ import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
 import { useOnline } from "@/common/hooks/use-online";
+import { useSignInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { ErrorState } from "@/common/components/error-state";
 import { OfflineState } from "@/common/components/offline-state";
+import { queryClient } from "@/config/query-client";
 import { AskWidgetContainer } from "@/modules/assistant";
 import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
@@ -69,6 +72,13 @@ function ShellContent() {
   useShellShortcuts(setShowShortcuts);
   useRecheckOnReconnect();
   const online = useOnline();
+  const message = useSignInUnavailable();
+  const router = useRouter();
+
+  function retry() {
+    void queryClient.invalidateQueries();
+    void router.invalidate();
+  }
 
   return (
     <div className="isolate min-h-svh pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:bg-card print:bg-transparent">
@@ -95,6 +105,11 @@ function ShellContent() {
               className="mb-4 md:[&_li[aria-current=page]]:hidden print:hidden"
             />
             <UpdateLine />
+            {message && (
+              <div className="print:hidden">
+                <ErrorState message={message} onRetry={retry} />
+              </div>
+            )}
             {!online && <OfflineState level={1} />}
             <div hidden={!online} className="min-h-svh">
               <AskWidgetContainer>

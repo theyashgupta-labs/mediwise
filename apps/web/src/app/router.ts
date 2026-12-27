@@ -4,6 +4,7 @@ import { LoadingState } from "@/common/components/loading-layout";
 import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { adoptLangParam, clearLocaleSaveError, syncLocale } from "@/common/hooks/use-locale";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
 import { clearExpiredShare, clearSharedFiles } from "@/modules/reports";
@@ -36,6 +37,7 @@ supabase.auth.onAuthStateChange((event, session) => {
     void clearExpiredShare();
     return;
   }
+  signInUnavailable.set(undefined);
   clearLocaleSaveError();
   void clearSharedFiles();
   void router.navigate({ to: "/login" }).then(() => {
