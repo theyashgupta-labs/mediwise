@@ -12,6 +12,7 @@ import {
   repeatGap,
   repeatStudyDays,
   restoreReportFindings,
+  reviewStoredAlert,
   type Settlement,
   settleFinding,
   storedFindingQuestion,
@@ -165,10 +166,19 @@ export function settleStored(
   { current, later, typicalGap }: Sequence,
   stored: { findings: StoredFinding[]; doctorQuestions: string[]; narrative: Narrative | null },
 ) {
-  const states = stored.findings.map((finding) => ({
-    finding,
-    settlement: settleFinding(finding, current, later, typicalGap),
-  }));
+  const retired = new Set<string>();
+  const states = stored.findings.flatMap((saved) => {
+    const alert = reviewStoredAlert(saved, current);
+    if (alert?.state === "omit") {
+      retired.add(alert.askDoctor);
+      return [];
+    }
+    if (alert?.state === "replace") retired.add(alert.replacedQuestion);
+    const finding = alert ? { ...saved, title: alert.title, body: alert.body } : saved;
+    const settlement =
+      alert?.state === "keep" ? undefined : settleFinding(finding, current, later, typicalGap);
+    return [{ finding, settlement, alert }];
+  });
   const sequence = (settlement: Settlement) => ({
     state: settlement.state,
     earlier: step(reportId, settlement.earlierDate, settlement.earlierLabName, settlement.earlier),
@@ -189,18 +199,18 @@ export function settleStored(
   );
   const open = states
     .filter(({ settlement }) => settlement?.state !== "settled")
-    .map(({ finding, settlement }) => ({
+    .map(({ finding, settlement, alert }) => ({
       finding,
       settlement,
       severity: settlement?.severity ?? finding.severity,
-      reopened: reopenedAlert(finding, current, settlement),
+      reopened: alert ?? reopenedAlert(finding, current, settlement),
     }));
   const restored = ({ finding, reopened }: (typeof open)[number], studyAlert: boolean) =>
     (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   let doctorQuestions = openQuestions(
-    stored.doctorQuestions,
+    stored.doctorQuestions.filter((question) => !retired.has(question)),
     settled.map(({ settlement }) => settlement),
   );
   if (alerts.length || markers.length) {

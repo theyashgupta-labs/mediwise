@@ -561,3 +561,76 @@ test.each([
   const settlement = settleFinding(finding, current, visits.later, visits.typicalGap);
   expect(settlement).toMatchObject({ state, reportId });
 });
+
+test("a resolved quote gives way to the current alert and its settlement", () => {
+  const old = "The mass has resolved.";
+  const finding = {
+    ...storedAlert,
+    title: 'Your ultrasound report says: "The mass has resolved."',
+  };
+  const input = {
+    findings: [finding],
+    doctorQuestions: [
+      'My ultrasound report says: "The mass has resolved." What does this line mean for me?',
+    ],
+    narrative: null,
+  };
+  const study = { ...originalStudy, result: old, impression: "Left adnexal mass." };
+  const current = { ...earlier, studies: [study] };
+  const title = 'Your ultrasound report says: "Left adnexal mass."';
+  const open = settleStored(earlierId, { current, later: [], typicalGap: null }, input);
+  expect(open.findings).toMatchObject([
+    { title, body: expect.stringContaining("Ask your doctor") },
+  ]);
+  expect(open.doctorQuestions).toEqual([
+    'My ultrasound report says: "Left adnexal mass." What does this line mean for me?',
+  ]);
+  const studies = [{ ...study, id: "later", impression: "Normal study.", result: null }];
+  const next = { ...later, studies, linked: true, reportId: laterId };
+  const read = settleStored(earlierId, { current, later: [next], typicalGap: null }, input);
+  expect(read.settled).toMatchObject([{ title, earlier: { text: "Left adnexal mass." } }]);
+  expect(read.doctorQuestions).toEqual([]);
+});
+
+test("a quoted qualifier stays in the stored alert title", () => {
+  const title = 'Your ultrasound report says: "The mass has resolved "partially"."';
+  const study = { ...originalStudy, impression: "The mass has resolved." };
+  const current = { ...earlier, studies: [study] };
+  const result = settleStored(
+    earlierId,
+    { current, later: [], typicalGap: null },
+    { findings: [{ ...storedAlert, title }], doctorQuestions: [], narrative: null },
+  );
+  expect(result.findings).toMatchObject([{ title }]);
+});
+
+test("retiring an ultrasound question keeps a CT question with the same opening words", () => {
+  const ultrasound = { ...originalStudy, impression: "The mass has resolved" };
+  const ct = {
+    ...originalStudy,
+    id: "ct",
+    kind: "ct",
+    impression: "The mass has resolved, new nodule.",
+  };
+  const current = { ...earlier, studies: [ultrasound, ct] };
+  const retired =
+    'My ultrasound report says: "The mass has resolved" What does this line mean for me?';
+  const keep =
+    'My CT scan report says: "The mass has resolved, new nodule." What does this line mean for me?';
+  const findings = [
+    { ...storedAlert, title: 'Your ultrasound report says: "The mass has resolved"' },
+    {
+      ...storedAlert,
+      title: 'Your CT scan report says: "The mass has resolved, new nodule."',
+      body: "Your CT scan report prints this line. Ask your doctor about this line of the report.",
+      citedStudyIds: [ct.id],
+    },
+  ];
+  const read = settleStored(
+    earlierId,
+    { current, later: [], typicalGap: null },
+    { findings, doctorQuestions: [retired, keep], narrative: null },
+  );
+  expect(read.findings).toMatchObject([{ citedStudyIds: [ct.id] }]);
+  expect(read.doctorQuestions).toEqual([keep]);
+});

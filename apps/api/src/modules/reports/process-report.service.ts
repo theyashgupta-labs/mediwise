@@ -1268,6 +1268,7 @@ async function readReportFiles(
       labName: labOf.get(study.reportFileId) ?? null,
       impression: study.impressionText ?? null,
       findings: study.findingsText ?? null,
+      adequacy: study.adequacy ?? null,
       result: study.resultText ?? null,
       measurements: measurements.map(({ key, value, valueText, unit, status }) => ({
         key,

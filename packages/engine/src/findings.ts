@@ -8,9 +8,9 @@ import {
 } from "./catalog/index.js";
 import { toCanonical } from "./normalise.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
-import { alertLine } from "./patterns/study-alerts.js";
+import { alertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
-import { openQuestions, settleFinding } from "./sequence.js";
+import { clearStudy, openQuestions, settleFinding } from "./sequence.js";
 import { deviation, trendDirection } from "./status.js";
 import type {
   FindingDraft,
@@ -255,6 +255,15 @@ function studyFindings(current: Visit): Draft[] {
   );
 }
 
+function alertText(name: string, line: string) {
+  return {
+    title: `Your ${name} report says: "${line}"`,
+    note: "Ask your doctor about this line of the report.",
+    fallback: `Your ${name} report prints this line.`,
+    askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
+  };
+}
+
 /**
  * Builds a risk finding for each study whose result or impression prints a line the alert table marks.
  *
@@ -272,16 +281,13 @@ function alertFindings(current: Visit) {
       {
         kind: "study_alert" as const,
         severity: "risk" as const,
-        title: `Your ${name} report says: "${line}"`,
+        ...alertText(name, line),
         citedKeys: [],
         citedStudyIds: [study.id],
         facts: [
           `The ${name} report prints this line: ${line}`,
           "Say that the report prints this line. Do not explain what it may mean.",
         ],
-        note: "Ask your doctor about this line of the report.",
-        fallback: `Your ${name} report prints this line.`,
-        askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
       },
     ];
   });
@@ -341,6 +347,49 @@ function alertDraft(finding: StoredFinding, current: Visit) {
   return alertFindings(current).find(
     ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
   );
+}
+
+/**
+ * Recheck a stored alert that quotes a resolution.
+ *
+ * @remarks
+ * A qualifier can change the meaning of the quote, so only a complete match permits retirement.
+ */
+export function reviewStoredAlert(
+  finding: Pick<FindingDraft, "kind" | "title" | "citedStudyIds">,
+  current?: Visit,
+) {
+  if (finding.kind !== "study_alert") return undefined;
+  const match =
+    /^Your (ultrasound|X-ray|CT scan|MRI scan|ECG|pathology|test) report says: "(.*)"$/.exec(
+      finding.title,
+    );
+  if (!match) return undefined;
+  const quote = match[2]!;
+  if (!resolved.test(quote.replace(/\s+/g, " "))) return undefined;
+  const study = current?.studies.find(({ id }) => id === finding.citedStudyIds[0]);
+  const name = study ? (studyKindNames[study.kind] ?? "test") : match[1]!;
+  const original = alertText(name, quote);
+  const fallback = {
+    state: "keep" as const,
+    title: finding.title,
+    body: `${original.fallback} ${original.note}`,
+    askDoctor: original.askDoctor,
+  };
+  if (!current || !study || match[1] !== name || finding.citedStudyIds.length !== 1) {
+    return fallback;
+  }
+  const [draft] = alertFindings({ ...current, studies: [study] });
+  if (draft) {
+    return {
+      state: "replace" as const,
+      replacedQuestion: original.askDoctor,
+      title: draft.title,
+      body: `${draft.fallback} ${draft.note}`,
+      askDoctor: draft.askDoctor,
+    };
+  }
+  return clearStudy(study) ? { state: "omit" as const, askDoctor: original.askDoctor } : fallback;
 }
 
 export function storedFindingQuestion(finding: StoredFinding, current: Visit) {

@@ -105,6 +105,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           bodyRegion: studies.bodyRegion,
           performedAt: studies.performedAt,
           labName: reportFiles.labName,
+          adequacy: studies.adequacy,
           impression: studies.impressionText,
           findingsText: studies.findingsText,
           result: studies.resultText,
