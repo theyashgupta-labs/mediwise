@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type Browser, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { expectContentLoaded, waitForLayout } from "./readiness";
 
 const label = process.env.SWEEP_LABEL;
 const only = process.env.SWEEP_PAGES?.split(",");
@@ -62,10 +63,63 @@ const signedIn: Target[] = [
 
 const inventory: Record<string, Record<string, number>> = {};
 
-/** Waits until the page stops loading data, with a cap for pages that keep a request open. */
-async function settle(page: Page) {
-  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
-  await page.waitForTimeout(800);
+async function settle(page: Page, { name, path }: Target) {
+  const id = (value: string) => page.getByTestId(value);
+  const heading = (name: string) => page.getByRole("heading", { name, exact: true, level: 1 });
+  const noReview = /^(No year in review yet|अभी साल का सार नहीं है)$/;
+  const views = new Map([
+    ["login", heading("Sign in")],
+    ["signup", heading("Create an account")],
+    ["forgot-password", heading("Reset your password")],
+    ["reset-password", heading("This link does not work")],
+    ["delete-account", heading("Delete your MediWise account")],
+    ["privacy", heading("Privacy policy")],
+    ["terms", heading("Terms of use")],
+    ["refunds", heading("Refund policy")],
+    ["contact", heading("Contact")],
+    ["home", id("latest-report-link")],
+    ["reports", page.locator('[aria-labelledby="reports-done"] a').first()],
+    ["upload", id("upload-submit").or(id("consent-submit"))],
+    ["trends", id("trend-row").first()],
+    ["compare", id("compare-summary")],
+    ["ask", id("assistant-chat").or(id("assistant-off"))],
+    ["credits", id("credits-balance")],
+    ["profiles", id("profile-card").first()],
+    ["settings", id("profile-csv")],
+    [
+      "year-review",
+      page
+        .getByRole("button", { name: /^(Print|प्रिंट करें)$/ })
+        .or(page.getByRole("heading", { name: noReview })),
+    ],
+    ["admin", page.getByRole("heading", { name: "Failed reads", exact: true })],
+    ["kitchen-sink", id("score-ring-widest").first()],
+    ["report", id("report-done").locator("#report-sections")],
+    ["export", id("report-export")],
+    ["marker", page.locator("main #knowledge")],
+    ["trend", id("value-chart")],
+    ["episode", id("episode-timeline")],
+  ]);
+  const ready = views.get(name);
+  if (!ready) throw new Error(`Missing readiness check for ${name}`);
+  await expect(ready).toBeVisible();
+  if (name !== "kitchen-sink") await expectContentLoaded(page);
+  await waitForLayout(page);
+  await expect(ready).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(path);
+}
+
+async function scrollWindow(page: Page, top: number) {
+  await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), top);
+  await expect
+    .poll(() =>
+      page.evaluate((top) => {
+        const limit = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        return Math.abs(scrollY - Math.min(top, limit));
+      }, top),
+    )
+    .toBeLessThanOrEqual(1);
+  await waitForLayout(page);
 }
 
 async function open(browser: Browser, width: number, theme: Theme, storageState?: string) {
@@ -106,19 +160,28 @@ async function captureDesktopStates(page: Page, name: string, theme: Theme, widt
       animations: "disabled",
     });
   if (menu) {
-    await page.getByTestId(menu).first().click();
-    await page.waitForTimeout(400);
+    const trigger = page.getByTestId(menu).filter({ visible: true }).first();
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const controls = await trigger.getAttribute("aria-controls");
+    if (!controls) throw new Error(`No popup associated with ${menu}`);
+    const popup = page.locator(`[id="${controls}"]`);
+    await expect(popup).toBeVisible();
+    await waitForLayout(page);
+    await expect(popup).toBeVisible();
     await shot("menu");
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(300);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(popup).toBeHidden();
+    await waitForLayout(page);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   }
   if (scrolled) {
+    await scrollWindow(page, 0);
     await shot("top");
-    await page.evaluate(() => window.scrollTo(0, 700));
-    await page.waitForTimeout(600);
+    await scrollWindow(page, 700);
     await shot("scrolled");
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await scrollWindow(page, 0);
   }
 }
 
@@ -130,8 +193,8 @@ async function capture(browser: Browser, targets: Target[], storageState?: strin
       for (const target of targets) {
         if (only && !only.includes(target.name)) continue;
         await page.goto(target.path);
-        await settle(page);
         await page.addStyleTag({ content: "* { content-visibility: visible !important; }" });
+        await settle(page, target);
         await page.screenshot({
           path: fileURLToPath(new URL(`${label}-${target.name}-${theme}-${width}.jpg`, outDir)),
           fullPage: true,
@@ -151,7 +214,8 @@ async function capture(browser: Browser, targets: Target[], storageState?: strin
 
 async function firstLink(page: Page, path: string, pattern: RegExp) {
   await page.goto(path);
-  await settle(page);
+  const name = path.startsWith("/reports/") ? "report" : path.slice(1);
+  await settle(page, { name, path });
   const hrefs = await page
     .locator("a[href]")
     .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));

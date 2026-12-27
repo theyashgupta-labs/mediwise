@@ -13,6 +13,7 @@ const adminRoutes = [
   ["GET", "/admin/failed-reports"],
   ["GET", "/admin/spend"],
   ["POST", "/admin/reports/00000000-0000-4000-8000-000000000000/retry"],
+  ["POST", "/admin/reports/00000000-0000-4000-8000-000000000000/release"],
 ] as const;
 
 type Total = { kind: string; events: number; credits: number; amountPaise: number };
@@ -135,7 +136,11 @@ test("a user who is not the admin gets not found with a link home on /admin, no 
   await expect(ownerPage.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
   await expect(ownerPage.locator('a[href="/admin"]')).toHaveCount(0);
   for (const [method, path] of adminRoutes) {
-    expect((await callApi(method, path, ownerToken)).status, `${method} ${path}`).toBe(404);
+    const response = await callApi(method, path, ownerToken);
+    expect(response.status, `${method} ${path}`).toBe(404);
+    if (path.endsWith("/release")) {
+      expect(await response.json()).toMatchObject({ title: "Not Found" });
+    }
   }
 });
 
@@ -259,9 +264,28 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
       res.request().method() === "POST" &&
       new URL(res.url()).pathname === `/admin/reports/${failedReportId}/retry`,
   );
+  const refreshed = adminPage.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.port === String(apiPort) &&
+      url.pathname === "/admin/failed-reports"
+    );
+  });
   await adminPage.getByTestId(`admin-retry-${failedReportId}`).click();
   expect((await retried).status()).toBe(204);
+  const response = await refreshed;
+  expect(response.status()).toBe(200);
+  const failed = (await response.json()) as { id: string }[];
+  expect(failed.map(({ id }) => id)).not.toContain(failedReportId);
   await expect(adminPage.getByTestId(`admin-failed-${failedReportId}`)).toHaveCount(0);
+  if (failed.length === 0) {
+    await expect(adminPage.getByText("No read failed.", { exact: true })).toBeVisible();
+  } else {
+    await expect(adminPage.getByTestId("admin-failed").getByRole("listitem")).toHaveCount(
+      failed.length,
+    );
+  }
 
   await expect.poll(() => reportStatus(failedReportId), { timeout: 90_000 }).toBe("done");
   expect(await ownerCredits()).toBe(before - 1);
