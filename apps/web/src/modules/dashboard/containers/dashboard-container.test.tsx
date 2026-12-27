@@ -1,6 +1,8 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { compile } from "tailwindcss";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
 import { queryClient } from "@/config/query-client";
@@ -830,6 +832,19 @@ const olderReport = {
   collectedAt: "2026-03-12",
 };
 
+async function badgeColours(badge: HTMLElement) {
+  const tokens = readFileSync("../../packages/design-tokens/build/tokens.css", "utf8");
+  const globals = readFileSync("src/styles/globals.css", "utf8");
+  const theme = globals.match(/@theme inline\s*\{[^}]+\}/)?.[0];
+  const compiler = await compile(`${tokens}\n${theme}\n@tailwind utilities;`);
+  const css = compiler.build([...badge.classList]);
+  const variable = css.match(/\scolor:\s*var\((--[\w-]+)\)/)?.[1];
+  const value = css.split(`${variable}:`)[1]?.split(";")[0]?.trim();
+  const colours = value?.match(/^light-dark\((.+),\s*(.+)\)$/);
+  expect(colours).toBeTruthy();
+  return { variable, light: colours?.[1], dark: colours?.[2] };
+}
+
 describe.each(["en", "hi"] as const)("the health overview on Home in %s", (locale) => {
   const t = messages[locale];
   const tab = (name: string) => screen.getByRole("tab", { name: new RegExp(`^${name}`) });
@@ -955,14 +970,22 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     const panel = await screen.findByRole("tabpanel");
     expect(within(panel).getByText(t.dashboard.doctor.source)).toBeTruthy();
     const now = within(panel).getByTestId("suggestion-doctor_now");
-    expect(within(now).getByText(t.dashboard.doctor.now).className).toContain("text-risk");
+    const todayBadge = within(now).getByText(t.dashboard.doctor.now);
+    expect(todayBadge.className).toContain("text-risk");
+    const today = await badgeColours(todayBadge);
     expect(
       within(now)
         .getByRole("link", { name: t.dashboard.suggestion.openStudy })
         .getAttribute("href"),
     ).toBe(`/reports/${reportId}#studies`);
     const soon = within(panel).getByTestId("suggestion-doctor_soon");
-    expect(within(soon).getByText(t.dashboard.doctor.soon).className).toContain("text-watch");
+    const laterBadge = within(soon).getByText(t.dashboard.doctor.soon);
+    expect(laterBadge.className).toContain("text-watch");
+    const later = await badgeColours(laterBadge);
+    expect(today.variable).toBe("--risk");
+    expect(later.variable).toBe("--watch");
+    expect(today.light).not.toBe(later.light);
+    expect(today.dark).not.toBe(later.dark);
     expect(
       within(soon)
         .getByRole("link", { name: /Vitamin B12/ })

@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { renderWithRouter, resetApp } from "@/test/render-app";
 import type { EpisodeDetail } from "../types";
@@ -147,10 +148,11 @@ test("an episode with no reports says how to add one", () => {
 });
 
 test("each repeated marker row shows its starting status as text before the latest status badge", () => {
-  const html = renderWithRouter(<EpisodeView episode={episode} />).container.innerHTML;
-  const row = html.slice(html.indexOf("4.6 → 3.9"));
-  expect(row).toContain("Risk to");
-  expect(row.indexOf("Risk to")).toBeLessThan(row.indexOf("Optimal"));
+  renderWithRouter(<EpisodeView episode={episode} />);
+  const row = within(screen.getByTestId("episode-repeated")).getByRole("listitem");
+  const link = within(row).getByRole("link", { name: "Thyroid stimulating hormone" });
+  expect(link.getAttribute("href")).toBe("/trends/tsh");
+  expect(row.textContent).toMatch(/4\.6 → 3\.9.*Risk to.*Optimal/);
 });
 
 test("a repeated marker whose status did not change shows the status once", () => {
@@ -163,22 +165,26 @@ test("a repeated marker whose status did not change shows the status once", () =
       status: "optimal" as const,
     })),
   };
-  const html = renderWithRouter(<EpisodeView episode={{ ...episode, repeated: [steady] }} />)
-    .container.innerHTML;
-  expect(html).not.toContain("Optimal to");
-  expect(html.slice(html.indexOf("4.6 → 3.9")).match(/Optimal/g)).toHaveLength(1);
+  renderWithRouter(<EpisodeView episode={{ ...episode, repeated: [steady] }} />);
+  const row = within(screen.getByTestId("episode-repeated")).getByRole("listitem");
+  const link = within(row).getByRole("link", { name: "Thyroid stimulating hormone" });
+  expect(link.getAttribute("href")).toBe("/trends/tsh");
+  expect(row.textContent).not.toContain("Optimal to");
+  expect(row.textContent?.match(/Optimal/g)).toHaveLength(1);
 });
 
-test("measured once shows the first 3 results and a Show all button for the rest", () => {
+test("measured once shows the first 3 results and a Show all button for the rest", async () => {
   const markers = Array.from({ length: 5 }, (_, index) => ({
     ...episode.outstanding.markers[0]!,
     markerKey: `once${index}`,
     name: `Made-up result ${index}`,
   }));
-  const html = renderWithRouter(
-    <EpisodeView episode={{ ...episode, outstanding: { markers, studies: [] } }} />,
-  ).container.innerHTML;
-  expect(html).toContain("Made-up result 2");
-  expect(html).not.toContain("Made-up result 3");
-  expect(html).toContain("Show all 5");
+  renderWithRouter(<EpisodeView episode={{ ...episode, outstanding: { markers, studies: [] } }} />);
+  const once = within(screen.getByTestId("episode-outstanding"));
+  const links = () =>
+    once.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
+  const expected = markers.map(({ name, markerKey }) => [name, `/trends/${markerKey}`]);
+  expect(links()).toEqual(expected.slice(0, 3));
+  await userEvent.click(once.getByRole("button", { name: "Show all 5" }));
+  expect(links()).toEqual(expected);
 });
