@@ -6,15 +6,18 @@ import { ReadStoppedError } from "../../common/errors.js";
 import * as poppler from "../../lib/poppler.js";
 import {
   callTool,
+  extractionAllowance,
   extractReport,
   jobCostLimit,
+  mapMarkers,
+  mappingAllowance,
   printedAge,
   printedRange,
   printedValue,
   readPages,
   withJobRead,
 } from "./extraction.service.js";
-import { reportUsage, stepUsage } from "./extraction.usage.js";
+import { addUnrecordedCall, reportUsage, stepUsage } from "./extraction.usage.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn(), listUserJobsLastDay: vi.fn() }));
 
@@ -43,6 +46,37 @@ const recordTool: Anthropic.Tool = { name: "record", input_schema: { type: "obje
 const panel: Anthropic.TextBlockParam = { type: "text", text: "Test panel!" };
 const textTokens = 34;
 const cacheWriteTokens = 29;
+
+test("the extraction allowance matches the request with a header, text and a scan", async () => {
+  const pages = [
+    { text: "Test panel", header: Buffer.from("header") },
+    { mime: "image/jpeg", image: Buffer.from("scan") },
+  ];
+  const usage = reportUsage().extract;
+  const input = { panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }] };
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "record_extraction", input }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const planned = extractionAllowance(pages, usage);
+  await extractReport(pages, usage);
+  const expected = stepUsage(usage.model);
+  addUnrecordedCall(expected, edge.create.mock.calls[0]![0]);
+  expect(planned).toEqual(expected);
+});
+
+test("the mapping allowance includes the catalog and tool without the test list", async () => {
+  const usage = reportUsage().map;
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings: [] } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const planned = mappingAllowance(usage);
+  await mapMarkers([{ rawName: "Sample A", value: 65, pageIndex: 0 }], usage);
+  const expected = stepUsage(usage.model);
+  addUnrecordedCall(expected, { ...edge.create.mock.calls[0]![0], messages: [] });
+  expect(planned).toEqual(expected);
+});
 
 test("a job includes images and the output allowance in its daily limit", async () => {
   edge.listUserJobsLastDay.mockResolvedValue([

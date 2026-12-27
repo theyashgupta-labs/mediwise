@@ -168,6 +168,8 @@ The API accepts up to 100 pages per upload. Each photo counts as one page.
 The worker checks the same limit before it starts a user read. It skips the count if the job already has a read result or records show that Claude already did paid work.
 Each user can spend up to 200 cents on jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+Before the first call of a new read, the worker checks both limits using estimated input and maximum output.
+It checks again before the first study or result call that the read still needs.
 Before each call or retry, the worker checks both limits with the estimated input and maximum output.
 The check includes other calls in progress for the same job.
 If a classification or study batch would reach a limit, the worker tries one file at a time.

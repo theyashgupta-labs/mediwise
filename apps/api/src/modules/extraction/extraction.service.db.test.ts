@@ -20,7 +20,8 @@ beforeEach(() => {
   edge.create.mockReset();
 });
 
-const limitMessage = "You reached your limit for reading reports today. Try again tomorrow.";
+const limitMessage =
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.";
 const unreadable = "We could not read this report. Upload clearer photos or a smaller PDF.";
 
 function read(step: StepUsage) {
