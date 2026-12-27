@@ -38,12 +38,23 @@ export function errorClass(reportError: string | null, jobError: string | null) 
   ];
   const known = classes.find(([pattern]) => pattern.test(reportError ?? ""));
   if (known) return known[1];
-  if (/worker stopped/i.test(jobError ?? "")) return "worker_stopped";
+  const job = jobError ?? "";
   if (
-    /overloaded|rate.?limit|timed? ?out|ECONN|fetch failed|connection|\b(429|5\d\d)\b/i.test(
-      jobError ?? "",
+    /^401\b.*(?:\(|, )type: authentication_error\)/s.test(job) ||
+    /^403\b.*(?:\(|, )type: permission_error\)/s.test(job)
+  )
+    return "claude_key";
+  if (/^400\b.*\(error_code: organization_on_hold[,)]/s.test(job)) return "claude_on_hold";
+  if (
+    /^402\b.*(?:\(|, )type: billing_error\)/s.test(job) ||
+    /^429\b.*\(error_code: (contract|enforced)_spend_limit_reached[,)]/s.test(job) ||
+    /^400\b.*(credit balance is too low|reached your specified (workspace )?API usage limits)/i.test(
+      job,
     )
   )
+    return "claude_billing";
+  if (/worker stopped/i.test(job)) return "worker_stopped";
+  if (/overloaded|rate.?limit|timed? ?out|ECONN|fetch failed|connection|\b(429|5\d\d)\b/i.test(job))
     return "upstream";
   return "unexpected";
 }
@@ -116,11 +127,20 @@ export async function getCreditHistory(query: CreditsQuery) {
 
 export async function listFailedReads() {
   const failed = await repo.listFailedReports(failedReportLimit);
-  return failed.map((report) => ({
-    id: report.id,
-    createdAt: report.createdAt.toISOString(),
-    errorClass: errorClass(report.reportError, report.jobError),
-  }));
+  return failed.map((report) => {
+    const failedSteps: ("narrative" | "findings")[] = [];
+    if (report.status === "done") {
+      if (report.narrativeFailed) failedSteps.push("narrative");
+      if (report.findingsFailed) failedSteps.push("findings");
+    }
+    return {
+      id: report.id,
+      createdAt: report.createdAt.toISOString(),
+      canRetry: report.status === "failed" && report.canRetry,
+      errorClass: errorClass(report.reportError, report.jobError),
+      failedSteps,
+    };
+  });
 }
 
 /** The worker logs alerts so they remain visible when the admin page is closed. */

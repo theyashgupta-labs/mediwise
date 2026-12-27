@@ -1,4 +1,5 @@
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import type { Suggestion } from "../types";
@@ -9,7 +10,7 @@ type DoctorListProps = {
 };
 
 export function DoctorList({ suggestions }: DoctorListProps) {
-  const text = useT().dashboard.doctor;
+  const text = dashboardMessages(useT()).doctor;
   return (
     <ul className="divide-y">
       {suggestions.map((suggestion) => {

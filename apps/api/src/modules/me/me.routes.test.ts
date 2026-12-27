@@ -1,4 +1,4 @@
-import { policyVersion } from "@mediwise/shared";
+import { consentKinds, policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
 import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -315,7 +315,7 @@ test("POST /me/question-packs with no free credit answers 402 with the no-free-c
   store.state.freeCredits = 0;
   const res = await buyPack();
   expect(res.status).toBe(402);
-  expect(await res.json()).toMatchObject({ title: "You have no free credits." });
+  expect(await res.json()).toMatchObject({ title: "You have no credits available." });
   expect(store.state.packs).toBe(0);
 });
 
@@ -323,7 +323,7 @@ test("POST /me/question-packs with no free credit answers 402 with the buy copy 
   store.state.freeCredits = 0;
   env.PAYMENTS_ENABLED = true;
   expect(await (await buyPack()).json()).toMatchObject({
-    title: "You have no free credits. Buy credits to get more questions.",
+    title: "You have no credits available. Buy credits to get more questions.",
   });
 });
 
@@ -516,6 +516,14 @@ test("POST /me/consents stores each kind with the server policy version and the 
 test("POST /me/consents ignores a policy version in the body", async () => {
   await call("POST", "/me/consents", { kinds: ["terms"], policyVersion: "1999-01-01" });
   expect(consents.map(({ policyVersion }) => policyVersion)).toEqual([policyVersion]);
+});
+
+test("POST /me/consents rejects more entries than there are consent kinds", async () => {
+  const res = await call("POST", "/me/consents", { kinds: [...consentKinds, "terms"] });
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+  expect(consents).toEqual([]);
 });
 
 test("POST /me/consents answers 400 and stores nothing for an empty list or an unknown kind", async () => {

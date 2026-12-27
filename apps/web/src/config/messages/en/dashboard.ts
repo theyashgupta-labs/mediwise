@@ -26,7 +26,7 @@ export const dashboard = {
     body: "We calculated it from the age on a report. Some ranges change with age, so enter the exact date.",
     action: "Enter the date",
   },
-  loadError: "We could not load your dashboard.",
+  loadError: "We could not load Home.",
   install: {
     title: "Install MediWise",
     body: "Add MediWise to your home screen. Then it opens like an app.",
@@ -79,7 +79,7 @@ export const dashboard = {
   more: "More",
   doctor: {
     title: "See a doctor",
-    source: "From results well outside your calibrated range and from lines in your study reports.",
+    source: "From values well outside your calibrated range and from lines in your study reports.",
     now: "Today",
     soon: "Soon",
   },

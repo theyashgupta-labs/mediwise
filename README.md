@@ -11,7 +11,7 @@
 
 ## Know what your next lab report says.
 
-Upload a report from any lab as a PDF, photos or a patient portal screenshot. MediWise explains every marker and shows each value against the printed reference range and a range for your age, sex and ancestry. Then it tracks each marker across visits.
+Upload a report from any lab as a PDF, photos or a patient portal screenshot. MediWise explains the markers it recognizes and tracks them across visits. It shows printed and calibrated ranges when available.
 
 **[Open the app](https://app.mediwise.theyashgupta.me)** · **[See it in videos](#see-it)**
 
@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/b5e0675f-19c0-44bc-af22-c5d7d6c990ff
 
 ### Know where you stand and what to do first
 
-Each report gets a score from 0 to 100 and a tier. Fixed rules make the score, so the same values always give the same score. The report puts the markers to work on first in order. It also lists follow-ups and the important markers that the lab did not measure. Take the report to your doctor as a print-ready page or as a link. Your doctor can open the link without an account.
+A report with lab results gets a score from 0 to 100 and a tier. Fixed rules make the score, so the same profile and extracted values always give the same score. The report puts the markers to work on first in order. It also lists follow-ups and the important markers that the lab did not measure. Take the report to your doctor as a print-ready page or as a link. Your doctor can open the link without an account.
 
 <p align="center">
 <picture>
@@ -32,9 +32,9 @@ Each report gets a score from 0 to 100 and a tier. Fixed rules make the score, s
 </picture>
 </p>
 
-### Understand every marker
+### Understand the markers MediWise recognizes
 
-Each marker has its own page. The page tells you what the marker is, why it matters and what moves it. MediWise compares your value with a range for your age, sex and ancestry. Every range names its source. Rules also join two or more markers into one signal, such as B12 with homocysteine.
+Each marker in the library has its own page. The page tells you what the marker is, why it matters and what moves it. MediWise compares your value with a range for your age, sex and ancestry. Every range names its source. Rules also join two or more markers into one signal, such as B12 with homocysteine.
 
 <p align="center">
 <picture>
@@ -45,7 +45,7 @@ Each marker has its own page. The page tells you what the marker is, why it matt
 
 ### Follow each marker over time, for all your family
 
-With two reports, you can see how each marker changes from one visit to the next. Compare two reports, or open the year in review to see the markers that moved and the markers still at risk. One account keeps a profile for each person in your family: you, your parents, your partner and your children.
+Compare two reports to see changes in markers with comparable values. The year in review needs two visit dates within 13 months of the latest visit. It shows the markers that moved and the markers still at risk. One account keeps a profile for each person in your family: you, your parents, your partner and your children.
 
 <p align="center">
 <picture>
@@ -60,7 +60,7 @@ MediWise copies the words from your ultrasound, X-ray and ECG reports. When a li
 
 ### Read your report in your language
 
-MediWise shows in English and Hindi today. Choose Hindi in Settings or on the sign-in page. The app, the marker explanations and the report summary show in Hindi. Marker names and printed lines stay as the lab prints them.
+MediWise shows in English and Hindi today. Choose Hindi in Settings or on the sign-in page. The app, the marker explanations and the report summary show in Hindi. Recognized markers use their English catalog names. Printed lines keep the lab’s wording.
 
 Every screen is from the app. The people and the reports are made up.
 
@@ -82,13 +82,14 @@ The web app, API and analysis engine are open source under the AGPL-3.0. The sec
 
 ### How a report becomes a score
 
-The LLM reads values. It never scores and it never recommends. The same report always gives the same score.
+The LLM reads values. It never scores and it never recommends. The same profile and extracted values always give the same score.
 
-A report holds up to 20 PDFs or photos. A page goes to Claude as an image only when it has no text layer.
+A report holds up to 20 PDFs or photos. The API sends a PDF page as an image when it has fewer than 100 non-whitespace characters. For a text first page, it can also send an image of the letterhead.
 
 ```
 PDF or photos
   -> pdftotext -layout (poppler)            text layer, no LLM
+  -> classify     Claude                    page type for each page in a file
   -> 1. extract   claude-haiku-5-5          values, units, ranges, lab, date
   -> alias match  packages/engine           most printed names map with no LLM
   -> 2. map       claude-sonnet-5-5         only the names no alias matches
@@ -98,7 +99,7 @@ PDF or photos
 
 **The engine** in `packages/engine` is pure TypeScript with no I/O and no clock. It holds the marker library: names, aliases, units, conversions, calibrated ranges with sources, and the copy for each marker. Fixtures pin its output, so a changed range fails a test.
 
-**The three Claude passes:**
+**Three steps for lab results:**
 
 | Pass      | Model               | Job                                                                                                                                                    |
 | - | - | - |
@@ -106,7 +107,7 @@ PDF or photos
 | Map       | `claude-sonnet-5-5` | Maps the printed names that no alias matches to a marker key. Most reports send only a few names.                                                      |
 | Narrative | `claude-haiku-5-5`  | Writes the summary. A validator rejects a sentence over 20 words, a semicolon or a marker that is not in the report. One retry, then engine text only. |
 
-A report with scans adds one study pass per scan page. A report with findings adds one short pass for the finding text.
+Claude reads study pages together for each file. It can also write finding text and retry rejected drafts.
 
 **Cost.** The three passes on the 3-page sample report cost 0.48 US cents. The design target is at most 6 cents for a long report. A monthly spend cap (`CLAUDE_MONTHLY_CAP_CENTS`, default 20 USD) pauses the worker when the spend reaches the cap. The reasons for each model choice are in [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -162,7 +163,7 @@ You need Node 24, pnpm 11, poppler (`brew install poppler` or `apt-get install p
 
 GitHub CI runs the typecheck, the lint and the other static checks in the `lint-and-test` job of each pull request. Do not run them on your machine. To run the tests of one package, use for example `pnpm --filter @mediwise/api test`. On a machine with 8 GB of RAM, do not run the tests and `pnpm dev` at the same time.
 
-The extraction eval runs the real pipeline on the two sample reports and compares the result with their golden files. It calls Claude and stops before it spends 1 USD.
+The extraction eval runs the real pipeline on samples in `apps/api/fixtures/golden` and `~/Work/mediwise-samples/golden`. It compares the results with their golden files. It calls Claude. Before each sample, it stops if spending plus the highest sample cost so far exceeds 1 USD.
 
 ```sh
 pnpm eval:extraction
@@ -258,9 +259,9 @@ The build step `apps/web/scripts/pull-content.ts` reads `CMS_URL` from the shell
    pnpm --filter @mediwise/api credits:grant you@example.com 5 "first credits"
    ```
 
-9. Run the [smoke test](docs/DEPLOY.md#smoke-test). Then upload a report and make sure that it shows a score.
+9. Run the [smoke test](docs/DEPLOY.md#smoke-test). Then upload a report with lab results and make sure that it shows a score.
 
-[docs/DEPLOY.md](docs/DEPLOY.md) is the production runbook. It covers [Google sign-in](docs/DEPLOY.md#google-sign-in), [auth email](docs/DEPLOY.md#auth-email), [payments](docs/DEPLOY.md#payments-cashfree), [migrations](docs/DEPLOY.md#database-migrations), [backups](docs/DEPLOY.md#backups) and the rollback steps.
+Use the [production runbook](docs/RUNBOOK.md) for incidents. [Deploy](docs/DEPLOY.md) covers [Google sign-in](docs/DEPLOY.md#google-sign-in), [auth email](docs/DEPLOY.md#auth-email), [payments](docs/DEPLOY.md#payments-cashfree), [migrations](docs/DEPLOY.md#database-migrations), [backups](docs/DEPLOY.md#backups) and the rollback steps.
 
 ### Project structure
 
@@ -268,16 +269,19 @@ The build step `apps/web/scripts/pull-content.ts` reads `CMS_URL` from the shell
 apps/
   api/        Hono API and the report worker
   web/        React app
+  mobile/     Capacitor app for iOS and Android
   e2e/        Playwright tests
 packages/
-  engine/     marker library and scoring engine
-  shared/     zod schemas shared by web and api
-  config/     tsconfig, ESLint and Prettier presets
+  engine/         marker library and scoring engine
+  shared/         zod schemas shared by web and api
+  config/         tsconfig, ESLint and Prettier presets
+  design-tokens/  colour, type and motion tokens
 docs/
   PRODUCT.md     what v1 includes
   DECISIONS.md   why the stack looks like this
   DESIGN.md      tokens, components and screenshots
-  DEPLOY.md      production runbook
+  DEPLOY.md      deploy, settings and rollback
+  RUNBOOK.md     production incidents
 ```
 
 The folder rules for each app are in [.claude/rules/structure.md](.claude/rules/structure.md). ESLint enforces the import rules.

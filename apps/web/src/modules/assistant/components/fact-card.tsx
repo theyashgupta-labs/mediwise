@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { formatBounds } from "@/common/utils/range-scale";
 import { Button } from "@/common/components/controls/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,8 +14,9 @@ type FactCardProps = {
 };
 
 export function FactCard({ detail, pending }: FactCardProps) {
-  const { assistant, common } = useT();
-  const t = assistant.fact;
+  const catalog = useT();
+  const { common } = catalog;
+  const t = assistantMessages(catalog).fact;
   if (pending) return <Skeleton className="h-48 w-full" />;
   if (!detail) return <p className="text-muted-foreground">{t.missing}</p>;
   const { marker, report } = detail;

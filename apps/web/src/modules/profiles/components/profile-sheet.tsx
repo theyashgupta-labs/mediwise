@@ -1,6 +1,7 @@
 import { SheetContent } from "@/common/components/controls/overlay-content";
 import type { ProfileInput } from "@mediwise/shared";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { Sheet, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { Profile } from "../types";
 import { ProfileForm } from "./profile-form";
@@ -22,7 +23,7 @@ export function ProfileSheet({
   onOpenChange,
   onSubmit,
 }: ProfileSheetProps) {
-  const text = useT().profiles.sheet;
+  const text = profilesMessages(useT()).sheet;
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="overflow-y-auto">

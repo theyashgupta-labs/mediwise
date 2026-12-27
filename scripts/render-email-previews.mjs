@@ -7,7 +7,7 @@
  * The PNG comes from headless Chrome, so no package is added. Set CHROME to its path on a machine without /Applications.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const templatesDir = new URL("../supabase/templates/", import.meta.url);
@@ -43,7 +43,9 @@ function check(name, html) {
 }
 
 mkdirSync(outDir, { recursive: true });
-for (const file of readdirSync(templatesDir).filter((f) => f.endsWith(".html"))) {
+const templates = readdirSync(templatesDir).filter((f) => f.endsWith(".html"));
+if (!templates.length) throw new Error("No email templates found.");
+for (const file of templates) {
   const template = readFileSync(new URL(file, templatesDir), "utf8");
   check(file, template);
   const html = template.replace(/\{\{\s*\.(\w+)\s*\}\}/g, (tag, key) => {
@@ -52,16 +54,21 @@ for (const file of readdirSync(templatesDir).filter((f) => f.endsWith(".html")))
   });
   const htmlUrl = new URL(file, outDir);
   writeFileSync(htmlUrl, html);
+  const png = new URL(file.replace(".html", ".png"), outDir);
+  const screenshot = new URL(`.${process.pid}-${file}.png`, outDir);
   execFileSync(
     chrome,
     [
       "--headless=new",
       "--hide-scrollbars",
       "--window-size=600,560",
-      `--screenshot=${fileURLToPath(new URL(file.replace(".html", ".png"), outDir))}`,
+      `--screenshot=${fileURLToPath(screenshot)}`,
       htmlUrl.href,
     ],
     { stdio: "ignore" },
   );
+  if (!statSync(screenshot, { throwIfNoEntry: false })?.size)
+    throw new Error(`Chrome produced no screenshot for ${file}.`);
+  renameSync(screenshot, png);
   process.stdout.write(`${file}\n`);
 }

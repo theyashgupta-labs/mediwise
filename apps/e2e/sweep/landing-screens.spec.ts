@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type BrowserContext, type Locator, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { runCommand } from "../run-command";
+import { checkSelection, expectContentLoaded, visit, waitForLayout } from "./readiness";
 
 const locale = process.env.SCREENS_LOCALE === "hi" ? "hi" : "en";
 const asked = process.env.SCREENS_LOCALE === "en" || process.env.SCREENS_LOCALE === "hi";
@@ -63,24 +64,31 @@ function withLocale(statePath: string) {
   writeFileSync(statePath, JSON.stringify(state));
 }
 
-/**
- * Scrolls the anchor to just below the sticky app header.
- *
- * @remarks
- * A report page makes its profile the active profile after the first paint, which moves the layout, so it scrolls a second time.
- */
 async function scrollTo(anchor: Locator) {
   const visible = anchor.filter({ visible: true }).first();
-  await visible.waitFor();
-  const place = async () => {
-    await visible.evaluate((element) => {
-      const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
-      window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - header - 20);
-    });
-    await anchor.page().waitForTimeout(600);
-  };
-  await place();
-  await place();
+  await expect(visible).toBeVisible();
+  let previous: number | undefined;
+  await expect
+    .poll(async () => {
+      const { top, aligned } = await visible.evaluate((element) => {
+        const header = document
+          .querySelector('[data-testid="profile-switcher-inline"]')
+          ?.closest("header");
+        if (!header) throw new Error("Missing phone header");
+        const offset = header.getBoundingClientRect().bottom + 20;
+        const limit = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        const desired = scrollY + element.getBoundingClientRect().top - offset;
+        const target = Math.min(limit, Math.max(0, desired));
+        window.scrollTo({ top: target, behavior: "instant" });
+        const top = element.getBoundingClientRect().top;
+        return { top, aligned: Math.abs(scrollY - target) <= 1 };
+      });
+      const stable = previous === top;
+      previous = top;
+      return stable && aligned;
+    })
+    .toBe(true);
+  await expect(visible).toBeInViewport();
 }
 
 /**
@@ -143,6 +151,10 @@ test("the landing phone screens in one language", async ({ browser }) => {
     ] satisfies Shot[]
   ).filter((shot) => !only || only.includes(shot.name));
 
+  checkSelection(
+    only,
+    shots.map((shot) => shot.name),
+  );
   for (const theme of themes) {
     const context = await browser.newContext({
       viewport: { width: 400, height: 866 },
@@ -160,11 +172,48 @@ test("the landing phone screens in one language", async ({ browser }) => {
     await skipConsentGate(context);
     const shotPage = await context.newPage();
     for (const shot of shots) {
-      await shotPage.goto(shot.path);
-      await shotPage.waitForLoadState("networkidle", { timeout: 30_000 }).catch(() => undefined);
-      await shotPage.evaluate(() => document.fonts.ready);
-      if (shot.anchor) await scrollTo(shot.anchor(shotPage));
-      await shotPage.waitForTimeout(800);
+      await visit(shotPage, shot.path);
+      await expect(shotPage.locator("html")).toHaveAttribute("lang", locale);
+      const profile = shot.name === "alert" ? "Meera Mehta" : "Arjun Mehta";
+      const switcher = shotPage.locator("header").getByTestId("profile-switcher-inline");
+      await expect(switcher).toContainText(profile);
+      const ready =
+        shot.name === "upload"
+          ? shotPage.getByTestId("upload-submit")
+          : shot.name === "marker"
+            ? shotPage.getByRole("heading", { level: 1, name: "Vitamin B12", exact: true })
+            : shot.name === "trends"
+              ? shotPage.getByTestId("trend-row").first()
+              : shotPage.getByTestId("report-done").locator("#report-sections");
+      await expect(ready).toBeVisible();
+      if (shot.name === "upload") {
+        const input = shotPage.getByTestId("upload-input");
+        await expect(input).toBeAttached();
+        await expect(input).toHaveAttribute("type", "file");
+        await expect(input).toBeEnabled();
+        await expect(shotPage.locator("label").filter({ has: input })).toBeVisible();
+      } else if (shot.name === "marker") {
+        await expect(shotPage.locator("main #knowledge")).toBeVisible();
+      } else if (shot.name === "trends") {
+        await expect(ready).toHaveAttribute("href", /^\/trends\/[^/]+$/);
+      } else {
+        const reportStatus = shotPage
+          .getByTestId("report-done")
+          .locator(':scope > [role="status"]');
+        await expect(reportStatus).toHaveCount(0);
+      }
+      await expect(shotPage.locator('[role="status"] .animate-spin')).toHaveCount(0);
+      await expectContentLoaded(shotPage);
+      await waitForLayout(shotPage);
+      if (shot.anchor) {
+        await scrollTo(shot.anchor(shotPage));
+        await waitForLayout(shotPage);
+      }
+      await expectContentLoaded(shotPage);
+      await expect(switcher).toContainText(profile);
+      await expect(shotPage.locator("html")).toHaveAttribute("lang", locale);
+      await expect(ready).toBeVisible();
+      expect(new URL(shotPage.url()).pathname).toBe(shot.path);
       const png = fileURLToPath(new URL(`${shot.name}-${theme}.png`, resultsDir));
       await shotPage.screenshot({ path: png, animations: "disabled", caret: "hide" });
       const webp = fileURLToPath(new URL(`${shot.name}-${theme}.webp`, outDir));

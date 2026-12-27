@@ -7510,6 +7510,46 @@ The engine builds these sentences from a template. The counts, the marker name a
   - 81 में से 67 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
   - सबसे पहले LDL cholesterol पर काम करें।
 
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - 1 of 3 markers sit in your calibrated ranges.
+  - LDL cholesterol is the one to move first.
+  - Markers that we could not check: 2.
+- HI:
+  - 3 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - सबसे पहले LDL cholesterol पर काम करें।
+  - हम 2 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 1 of 2.
+  - Ask your doctor to read the full report.
+- HI:
+  - 2 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 0 of 2.
+  - Ask your doctor to read the full report.
+  - Markers that we could not check: 3.
+- HI:
+  - 2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+  - हम 3 मार्कर नहीं जाँच सके।
+
 ### Follow-ups
 
 - [ ] Follow-up templates

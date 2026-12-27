@@ -1,5 +1,5 @@
+import { format } from "node:util";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageDifference } from "../extraction/index.js";
 import { insertLostUsage, listUserJobsLastDay } from "./spend.repo.js";
 import {
@@ -8,12 +8,13 @@ import {
   recordUsage,
   runPaidCall,
   trackClaudeFailures,
+  userCostCentsLastDay,
 } from "./spend.service.js";
 
 vi.mock("./spend.repo.js", () => ({ insertLostUsage: vi.fn(), listUserJobsLastDay: vi.fn() }));
 
 beforeEach(() => {
-  vi.mocked(insertLostUsage).mockClear();
+  vi.mocked(insertLostUsage).mockReset();
   vi.mocked(listUserJobsLastDay).mockReset();
 });
 
@@ -63,12 +64,14 @@ test("the second daily cost read error propagates without a third read", async (
   const error = new Error("Still offline");
   vi.mocked(listUserJobsLastDay)
     .mockRejectedValueOnce(new Error("Offline"))
-    .mockRejectedValue(error);
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce([{ usage: null, inputTokens: 1_000_000, outputTokens: 0 }])
+    .mockResolvedValue([]);
 
   const failed = expect(isAtDailyCostLimit("owner", reportUsage())).rejects.toBe(error);
   await vi.runAllTimersAsync();
   await failed;
-  expect(listUserJobsLastDay).toHaveBeenCalledTimes(2);
+  expect(await isAtDailyCostLimit("owner", reportUsage())).toBe(true);
 });
 
 test("only thrown Claude steps count and each failure expires after one hour", async () => {
@@ -92,7 +95,28 @@ test("only thrown Claude steps count and each failure expires after one hour", a
   expect(atClaudeFailureLimit("reader")).toBe(true);
 });
 
+function usageLedger(loseFirstReceipt = false) {
+  type Job = Parameters<typeof insertLostUsage>[1] & {
+    userId: string | null;
+    translationOf: string | undefined;
+  };
+  const jobs = new Map<string, Job>();
+  let writes = 0;
+  vi.mocked(insertLostUsage).mockImplementation(async (userId, tokens, translationOf) => {
+    writes++;
+    if (!jobs.has(tokens.id)) {
+      jobs.set(tokens.id, structuredClone({ userId, ...tokens, translationOf }));
+    }
+    if (loseFirstReceipt && writes === 1) throw new Error("Connection lost after commit");
+  });
+  vi.mocked(listUserJobsLastDay).mockImplementation(async (userId, exclude) =>
+    [...jobs.values()].filter((job) => job.userId === userId && job.id !== exclude),
+  );
+  return () => ({ writes, jobs: structuredClone([...jobs.values()]) });
+}
+
 test("a translation with only an unrecorded call writes a usage row with zero tokens", async () => {
+  const ledger = usageLedger();
   const usage = reportUsage();
   usage.translate = {
     ...stepUsage("claude-haiku-5-5"),
@@ -103,43 +127,138 @@ test("a translation with only an unrecorded call writes a usage row with zero to
 
   await recordUsage("owner", usage, "report");
 
-  expect(insertLostUsage).toHaveBeenCalledExactlyOnceWith(
-    "owner",
-    { usage, inputTokens: 0, outputTokens: 0 },
-    "report",
-  );
+  expect(ledger()).toStrictEqual({
+    writes: 1,
+    jobs: [
+      {
+        id: expect.any(String),
+        userId: "owner",
+        usage,
+        inputTokens: 0,
+        outputTokens: 0,
+        translationOf: "report",
+      },
+    ],
+  });
+  await expect(userCostCentsLastDay("owner")).resolves.toBeCloseTo(0.809, 6);
+  await expect(userCostCentsLastDay("other")).resolves.toBe(0);
 });
 
 test("a stale attempt saves only its own unrecorded calls even without tokens", async () => {
+  const ledger = usageLedger();
   const before = reportUsage();
-  Object.assign(before.extract, { unrecordedCalls: 1 });
+  before.extract.unrecordedCalls = 1;
+  await recordUsage("owner", before);
   const usage = structuredClone(before);
-  Object.assign(usage.extract, { unrecordedCalls: 3 });
+  usage.extract.unrecordedCalls = 3;
 
   await recordUsage("owner", usageDifference(usage, before));
 
   const expected = reportUsage();
-  Object.assign(expected.extract, { unrecordedCalls: 2 });
-  expect(insertLostUsage).toHaveBeenCalledExactlyOnceWith(
-    "owner",
-    { usage: expected, inputTokens: 0, outputTokens: 0 },
-    undefined,
-  );
+  expected.extract.unrecordedCalls = 2;
+  const job = {
+    id: expect.any(String),
+    userId: "owner",
+    inputTokens: 0,
+    outputTokens: 0,
+    translationOf: undefined,
+  };
+  expect(ledger()).toStrictEqual({
+    writes: 2,
+    jobs: [
+      { ...job, usage: before },
+      { ...job, usage: expected },
+    ],
+  });
 });
 
-test("a failed usage write logs unrecorded calls across all steps", async () => {
-  const error = vi.spyOn(log, "error").mockImplementation(() => {});
-  onTestFinished(() => error.mockRestore());
-  vi.mocked(insertLostUsage).mockRejectedValueOnce(new Error("Offline"));
+test("a failed usage write retries with the same id after one second without logging", async () => {
+  vi.useFakeTimers();
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    error.mockRestore();
+    vi.useRealTimers();
+  });
+  const ledger = usageLedger(true);
+  const usage = reportUsage();
+  usage.narrative.outputTokens = 90;
+
+  const result = recordUsage("owner", usage, { draft: true });
+  await vi.advanceTimersByTimeAsync(999);
+  const first = ledger();
+  expect(first).toStrictEqual({
+    writes: 1,
+    jobs: [
+      {
+        id: expect.any(String),
+        userId: "owner",
+        usage,
+        inputTokens: 0,
+        outputTokens: 90,
+        draft: true,
+        translationOf: undefined,
+      },
+    ],
+  });
+  const cost = await userCostCentsLastDay("owner");
+  expect(cost).toBeGreaterThan(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ledger()).toStrictEqual({ writes: 2, jobs: first.jobs });
+  await expect(result).resolves.toBeUndefined();
+  await expect(userCostCentsLastDay("owner")).resolves.toBe(cost);
+  expect(error).not.toHaveBeenCalled();
+});
+
+test("separate usage writes get different ids even when the usage is identical", async () => {
+  const ledger = usageLedger();
+  const usage = reportUsage();
+  usage.narrative.outputTokens = 90;
+  await recordUsage("owner", usage);
+  const cost = await userCostCentsLastDay("owner");
+  expect(cost).toBeGreaterThan(0);
+  await recordUsage("owner", usage);
+
+  const { jobs, writes } = ledger();
+  expect(writes).toBe(2);
+  expect(jobs.map(({ id }) => id)).toEqual([expect.any(String), expect.any(String)]);
+  expect(jobs[0]!.id).not.toBe(jobs[1]!.id);
+  await expect(userCostCentsLastDay("owner")).resolves.toBe(2 * cost);
+  for (const job of jobs) {
+    await expect(userCostCentsLastDay("owner", job.id)).resolves.toBe(cost);
+  }
+});
+
+test("two failed usage writes log unrecorded calls across all steps once and resolve", async () => {
+  vi.useFakeTimers();
+  const lines: string[] = [];
+  const error = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(format(...args));
+  });
+  onTestFinished(() => {
+    error.mockRestore();
+    vi.useRealTimers();
+  });
+  let writes = 0;
+  vi.mocked(insertLostUsage).mockImplementation(async () => {
+    writes++;
+    if (writes === 1) throw new Error("Offline");
+    throw Object.assign(new Error("Still offline\nparams: private-marker"), {
+      params: ["private-marker"],
+    });
+  });
   const usage = reportUsage();
   usage.classify.unrecordedCalls = 1;
   usage.extract.unrecordedCalls = 2;
 
-  await recordUsage("owner", usage);
+  const result = recordUsage("owner", usage);
+  await vi.runAllTimersAsync();
+  await expect(result).resolves.toBeUndefined();
 
-  expect(error).toHaveBeenCalledWith(
-    "spend step=lost_usage input_tokens=0 output_tokens=0 unrecorded_calls=3 error=Offline",
-  );
+  expect(writes).toBe(2);
+  expect(lines).toEqual([
+    "spend step=lost_usage input_tokens=0 output_tokens=0 unrecorded_calls=3 error=Still offline",
+  ]);
+  expect(lines.join("\n")).not.toContain("private-marker");
 });
 
 test("a queued call runs after the previous call fails", async () => {

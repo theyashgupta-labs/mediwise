@@ -74,6 +74,9 @@ test("opening a family member's marker page makes that member the active profile
 test("a marker page that returns 404 keeps the active profile", async () => {
   network(() => problem(404));
   await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "This marker is not in this report" }),
+  ).toBeTruthy();
 
   await waitFor(() => expect(switcherText()).toContain(selfProfile.name));
   expect(switcherText()).not.toContain(memberProfile.name);
@@ -176,4 +179,30 @@ test("on a phone each knowledge block starts collapsed and opens on a tap", asyn
   expect(row.open).toBe(false);
   await userEvent.click(within(row).getByText("Why it matters"));
   expect(row.open).toBe(true);
+});
+
+test.each([
+  ["Thyroid panel", "Thyroid panel"],
+  [null, "Your report"],
+])("the trajectory names the selected older report with title %s", async (title, label) => {
+  network(() => ({
+    ...albumin,
+    report: { ...albumin.report, title },
+    history: [
+      { reportId, collectedAt: "2026-08-04", value: 273, status: "risk" },
+      { reportId: "later", collectedAt: "2026-09-04", value: 12, status: "optimal" },
+    ],
+  }));
+  await renderApp(path);
+  const chart = await screen.findByRole("img", { name: /: 273 mg\/L/ });
+  expect(chart.getAttribute("aria-label")).toContain(`273 mg/L (Risk) (${label}),`);
+  expect(chart.getAttribute("aria-label")).toContain("12 mg/L (Optimal),");
+});
+
+test("a failed marker request has a page heading", async () => {
+  network(() => problem(500));
+  await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this marker." }),
+  ).toBeTruthy();
 });

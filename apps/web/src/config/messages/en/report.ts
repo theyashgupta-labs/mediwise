@@ -37,8 +37,7 @@ export const report = {
     score: (score: number | null) => `Your score is ${score}.`,
     coverage: (panel: string, measured: number, core: number) =>
       `${panel}, ${formatCount("en", measured)} of ${formatCount("en", core)} core markers`,
-    verdictHint:
-      "This sentence counts only the markers in your score that have a calibrated range. The report title counts all markers.",
+    verdictHint: "This sentence and the report title can count different markers.",
     capped: (measured: number, core: number) =>
       `We capped the score. This report has ${formatCount("en", measured)} of ${formatCount("en", core)} core markers.`,
     tiers: {
@@ -83,15 +82,17 @@ export const report = {
   },
   findings: {
     title: "Findings",
-    description: "What changed since your last report, and which results go together.",
+    description: "What changed since your last report and which results relate to each other.",
     cited: "Cited in this finding",
   },
   settled: {
     title: "Settled",
     description:
-      "A later report answers these results. Each line is copied from the printed reports.",
+      "A later report answers these results. MediWise copies each line from the printed reports.",
     settledBy: (date: string, lab: string | null) =>
-      lab ? `Settled by the ${lab} report of ${date}.` : `Settled by the report of ${date}.`,
+      lab
+        ? `The ${lab} report of ${date} settles this result.`
+        : `The report of ${date} settles this result.`,
   },
   sequence: {
     confirmedBy: (date: string, lab: string | null) =>
@@ -129,7 +130,7 @@ export const report = {
     title: "What your report says",
     headings: {
       "The headline": "The headline",
-      "What stands out": "What stands out",
+      "What stands out": "What is notable",
       "What looks good": "What looks good",
       "What to do next": "What to do next",
     },
@@ -144,7 +145,7 @@ export const report = {
     kinds: { retest: "Retest", supplement: "Supplement", measure: "Measure" },
   },
   unmeasured: {
-    empty: "This report has every core marker.",
+    empty: "MediWise suggests no more markers for this report.",
     intro:
       "This report does not have these markers. A report with more markers makes your score more accurate.",
   },
@@ -153,7 +154,7 @@ export const report = {
     intro: "Take these questions to your next doctor visit.",
     copyAll: "Copy all",
     copied: "We copied the questions.",
-    copyError: "We could not copy the questions. Select the text and copy it.",
+    copyError: "We could not copy the questions. Select the text. Then copy it.",
   },
   markers: {
     all: "All",
@@ -194,7 +195,7 @@ export const report = {
     imageOnly: "This is an image without a report. Upload the radiologist's report to read it.",
   },
   files: {
-    title: "Other documents in this report",
+    title: "Other files in this report",
     description: "We keep these files with this report. We do not read them yet.",
     identityRemoved: "We removed an identity page. MediWise does not keep ID documents.",
     skipped: (name: string) => `We skipped ${name}. This file is already in your reports.`,

@@ -5,6 +5,7 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
@@ -15,7 +16,7 @@ type WatchListProps = {
 };
 
 function WatchRow({ item }: { item: WatchItem }) {
-  const text = useT().trends.watch;
+  const text = trendsMessages(useT()).watch;
   const change =
     item.previous &&
     text.change(
@@ -28,7 +29,7 @@ function WatchRow({ item }: { item: WatchItem }) {
       to="/trends/$markerKey"
       params={{ markerKey: item.markerKey }}
       data-testid="watch-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 font-medium">{item.name}</span>
@@ -53,23 +54,28 @@ function WatchRow({ item }: { item: WatchItem }) {
 }
 
 export const WatchList = memo(function WatchList({ items }: WatchListProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
-    <Section id="keep-an-eye" title={t.trends.watch.title} count={items.length}>
+    <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
       {items.length === 0 ? (
-        <p data-testid="watch-none" className="rounded-xl border bg-card p-4 text-muted-foreground">
-          {t.trends.watch.none}
+        <p
+          data-testid="watch-none"
+          data-card
+          className="rounded-xl border bg-card p-4 text-muted-foreground"
+        >
+          {t.watch.none}
         </p>
       ) : (
         <div className="space-y-3">
           <CappedList
             items={items}
             itemKey={(item) => item.markerKey}
+            data-card
             className="overflow-hidden rounded-xl border bg-card"
           >
             {(item) => <WatchRow item={item} />}
           </CappedList>
-          <p className="text-sm text-muted-foreground">{t.trends.watch.description}</p>
+          <p className="text-sm text-muted-foreground">{t.watch.description}</p>
         </div>
       )}
     </Section>

@@ -53,7 +53,7 @@ export const coreMarkerKeys = markers.filter((marker) => marker.core).map((marke
 const statusOnly = new Set<Category>(["vitals", "studies"]);
 
 /**
- * Tells whether a catalog entry adds to the score, the verdict, move first and follow-ups.
+ * Tells whether a catalog entry adds to the score, the lab verdict, move first and follow-ups.
  *
  * @remarks
  * Vitals and study measurements get a status only in v1, so an examination form or a scan never moves a lab score.

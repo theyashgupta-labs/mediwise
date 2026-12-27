@@ -4,7 +4,7 @@ import { wrongReportType } from "@mediwise/shared";
 const review = (text: string) => text;
 
 export const trimFailureMessage =
-  "We could not remove the ID page, so we deleted your file. Upload the report again.";
+  "We could not remove the ID page, so we deleted every file of this report. Upload the report again.";
 export const pdfTrimFailureMessage =
   "We could not remove the ID page from this PDF. Upload the report without that page.";
 
@@ -26,15 +26,17 @@ const hindi = {
   "We deleted your data but not your sign-in. Try again.": review(
     "हमने आपका डेटा हटा दिया, लेकिन साइन इन की जानकारी नहीं हटा सके। फिर से कोशिश करें।",
   ),
-  "You already have a self profile": review("आपकी अपनी प्रोफ़ाइल पहले से है।"),
+  "You already have your own profile": review("आपकी अपनी प्रोफ़ाइल पहले से है।"),
   "You can have up to 8 profiles": review("आप 8 प्रोफ़ाइल की सीमा तक पहुँच गए हैं।"),
-  "The self relation cannot change": review("“आप” वाला रिश्ता बदला नहीं जा सकता।"),
-  "You cannot remove the self profile": review("आप अपनी प्रोफ़ाइल नहीं हटा सकते।"),
+  "You cannot change a relation to “You” or from “You”": review(
+    "“आप” वाला रिश्ता बदला नहीं जा सकता।",
+  ),
+  "You cannot remove your own profile": review("आप अपनी प्रोफ़ाइल नहीं हटा सकते।"),
   "We could not find this profile": review("हमें यह प्रोफ़ाइल नहीं मिली।"),
   "Confirm that you are this child’s parent or guardian": review(
     "पुष्टि करें कि आप इस बच्चे के माता-पिता या अभिभावक हैं",
   ),
-  "Accept the health data consent before MediWise reads a report.": review(
+  "Give your health data consent before MediWise reads a report.": review(
     "MediWise को रिपोर्ट पढ़ने देने से पहले अपने स्वास्थ्य डेटा के इस्तेमाल की सहमति दें।",
   ),
   "We could not find this report": review("हमें यह रिपोर्ट नहीं मिली।"),
@@ -46,6 +48,9 @@ const hindi = {
   ),
   [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
   [trimFailureMessage]: review(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने इस रिपोर्ट की हर फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  ),
+  "We could not remove the ID page, so we deleted your file. Upload the report again.": review(
     "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
   ),
   "Some files did not finish uploading": review("कुछ फ़ाइलें पूरी तरह अपलोड नहीं हुईं।"),
@@ -64,7 +69,12 @@ const hindi = {
   "This file is already in your reports.": review("यह फ़ाइल पहले से आपकी रिपोर्ट में है।"),
   "This file was already in your reports. If you deleted that report, upload the file again.":
     review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
+  "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.":
+    review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
   "We found no lab values in this file. Upload a lab report.": review(
+    "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
+  ),
+  "We found no lab values in this report. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
   ),
   "These files are larger than 40 MB together. Upload a smaller PDF.": review(
@@ -123,8 +133,8 @@ const hindi = {
   "MediWise can read your reports 10 times in one day. Try again tomorrow.": review(
     "MediWise एक दिन में आपकी रिपोर्ट 10 बार पढ़ सकता है। कल फिर कोशिश करें।",
   ),
-  "You have no free credits.": review("आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा।"),
-  "You have no free credits. Buy credits to get more questions.": review(
+  "You have no credits available.": review("आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा।"),
+  "You have no credits available. Buy credits to get more questions.": review(
     "आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा। और सवाल पूछने के लिए क्रेडिट खरीदें।",
   ),
   "You have no questions left. Use 1 credit to get 20 more questions.": review(
@@ -136,8 +146,8 @@ const hindi = {
   "You have no questions left. Add a report to get 5 more questions.": review(
     "आपके पास कोई सवाल बाकी नहीं है। 5 और सवालों के लिए एक रिपोर्ट जोड़ें।",
   ),
-  "This pack does not exist.": review("यह पैक मौजूद नहीं है।"),
-  "Order not found": review("ऑर्डर नहीं मिला।"),
+  "This credit pack does not exist.": review("यह पैक मौजूद नहीं है।"),
+  "We could not find this order": review("ऑर्डर नहीं मिला।"),
   "The webhook signature is not valid.": review("वेबहुक का हस्ताक्षर मान्य नहीं है।"),
   "We could not save this question. Try again.": review("हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।"),
   "We could not find this question": review("हमें यह सवाल नहीं मिला।"),

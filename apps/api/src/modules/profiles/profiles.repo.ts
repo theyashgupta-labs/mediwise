@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, isNotNull, isNull, ne, not, or, sql } from "
 import { db } from "../../db/client.js";
 import { lockActiveAccount } from "../../db/deleted-accounts.js";
 import {
+  clearReportJobErrors,
   closeReportJobs,
   doneReportsOf,
   expiredDraft,
@@ -181,6 +182,11 @@ export async function deleteProfile(ownerUserId: string, id: string) {
       .select({ id: reports.id })
       .from(reports)
       .where(and(eq(reports.profileId, id), eq(reports.status, "done")));
+    const all = await tx.select({ id: reports.id }).from(reports).where(eq(reports.profileId, id));
+    await clearReportJobErrors(
+      tx,
+      all.map(({ id }) => id),
+    );
     await tx.delete(profiles).where(owned);
     await closeReportJobs(
       tx,

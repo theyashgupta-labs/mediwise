@@ -3,6 +3,7 @@ import type { AuthError } from "@supabase/auth-js";
 import { useMutation } from "@tanstack/react-query";
 import { type MouseEventHandler, useEffect } from "react";
 import { toast } from "sonner";
+import { getT } from "@/common/hooks/use-locale";
 import { getNativeBridge } from "@/common/platform/native";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
@@ -66,7 +67,10 @@ async function assertGoogleEnabled() {
     headers: { apikey: env.supabaseAnonKey },
   }).catch(() => undefined);
   if (!res?.ok) throw new Error(authErrorMessage({}));
-  const settings = (await res.json()) as { external?: { google?: boolean } };
+  const settings = (await res.json().catch(() => null)) as {
+    external?: { google?: boolean };
+  } | null;
+  if (!settings) throw new Error(authErrorMessage({}));
   if (!settings.external?.google) throw new Error(authErrorMessage({ code: "provider_disabled" }));
 }
 
@@ -160,10 +164,13 @@ export function useUpdatePassword() {
  * @remarks
  * The router listens for `SIGNED_OUT`, clears the query cache and opens `/login`.
  */
-export function useSignOut() {
+export function useSignOut({ accountDeleted = false } = {}) {
   return useMutation({
     networkMode: "always",
     meta: { skipDashboardRefetch: true },
     mutationFn: () => supabase.auth.signOutThisDevice(),
+    onError: () => {
+      if (!accountDeleted) toast.error(getT().common.requestFailed);
+    },
   });
 }

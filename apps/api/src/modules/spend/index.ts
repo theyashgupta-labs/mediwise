@@ -1,6 +1,7 @@
 export {
   atClaudeFailureLimit,
   getSpendSummary,
+  hasParkedJobs,
   isAtDailyCostLimit,
   isDraftLimited,
   isOverBudget,

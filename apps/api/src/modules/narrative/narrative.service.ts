@@ -209,8 +209,9 @@ function reportFacts(output: EngineOutput, profile: EngineProfile) {
         .map(({ kind, markerKey, title }) => `${markerKey}: ${title} (${kind})`),
     ),
     "",
-    `Not measured: ${output.unmeasured.map((item) => item.name).join(", ") || "none"}.`,
-    "",
+    ...(output.unmeasured.length
+      ? [`Not measured: ${output.unmeasured.map((item) => item.name).join(", ")}.`, ""]
+      : []),
     "Report key list. Cite only these keys.",
     "Patterns (key | name | status | what it suggests | what to do | markers):",
     ...output.patterns.map(

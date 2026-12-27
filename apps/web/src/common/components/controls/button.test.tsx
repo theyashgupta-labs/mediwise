@@ -6,6 +6,22 @@ import { Button } from "./button";
 
 afterEach(cleanup);
 
+test("a button marks a card only when its merged classes include bg-card", () => {
+  const { rerender } = render(<Button variant="outline">Save</Button>);
+  const button = screen.getByRole("button");
+  expect(button.hasAttribute("data-card")).toBe(true);
+
+  rerender(
+    <Button variant="outline" className="bg-transparent md:bg-card">
+      Save
+    </Button>,
+  );
+  expect(button.hasAttribute("data-card")).toBe(false);
+
+  rerender(<Button className="bg-card">Save</Button>);
+  expect(button.hasAttribute("data-card")).toBe(true);
+});
+
 test("a loading button is busy, keeps its label as its name and ignores a press", async () => {
   const onClick = vi.fn();
   render(

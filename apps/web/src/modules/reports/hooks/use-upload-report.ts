@@ -2,6 +2,7 @@ import { reportFilesSchema } from "@mediwise/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
 import { createReport, deleteReport, markReportUploaded, uploadFile } from "../api";
 import { toReportFile } from "./use-selected-files";
@@ -49,8 +50,9 @@ export function useUploadReport() {
           files.map((file, i) => {
             const url = uploadUrls[i];
             const mime = described[i]?.mime;
-            if (!url || !mime) throw new Error(getT().reports.upload.errors.failed);
-            return uploadFile(url, file, mime, controller.signal, (fraction) =>
+            const { errors } = reportsMessages(getT()).upload;
+            if (!url || !mime) throw new Error(errors.failed);
+            return uploadFile(url, file, mime, controller.signal, errors, (fraction) =>
               setProgress((current) => current.with(i, fraction)),
             );
           }),

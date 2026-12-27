@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type Browser, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { checkSelection, expectContentLoaded, visit, waitForLayout } from "./readiness";
 
 const label = process.env.SWEEP_LABEL;
 const only = process.env.SWEEP_PAGES?.split(",");
@@ -60,12 +61,90 @@ const signedIn: Target[] = [
   { name: "kitchen-sink", path: "/dev/kitchen-sink" },
 ];
 
+const fitsViewport: { name: string; theme: Theme; width: number }[] = [];
 const inventory: Record<string, Record<string, number>> = {};
 
-/** Waits until the page stops loading data, with a cap for pages that keep a request open. */
-async function settle(page: Page) {
-  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
-  await page.waitForTimeout(800);
+async function visitTarget(page: Page, target: Target) {
+  if (target.name !== "admin") return visit(page, target.path);
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET" && new URL(res.url()).pathname === "/admin/failed-reports",
+    ),
+    visit(page, target.path),
+  ]);
+  expect([200, 404]).toContain(response.status());
+  const name = response.status() === 404 ? "We could not find this page" : "Operator";
+  await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+}
+
+async function settle(page: Page, { name, path }: Target) {
+  const id = (value: string) => page.getByTestId(value);
+  const heading = (name: string) => page.getByRole("heading", { name, exact: true, level: 1 });
+  const noReview = /^(No year in review yet|अभी साल का सार नहीं है)$/;
+  const views = new Map([
+    ["login", heading("Sign in")],
+    ["signup", heading("Create an account")],
+    ["forgot-password", heading("Reset your password")],
+    ["reset-password", heading("This link does not work")],
+    ["delete-account", heading("Delete your MediWise account")],
+    ["privacy", heading("Privacy policy")],
+    ["terms", heading("Terms of use")],
+    ["refunds", heading("Refund policy")],
+    ["contact", heading("Contact")],
+    ["home", id("latest-report-link")],
+    ["reports", page.locator('[aria-labelledby="reports-done"] a').first()],
+    ["upload", id("upload-submit").or(id("consent-submit"))],
+    ["trends", id("trend-row").first()],
+    ["compare", id("compare-summary")],
+    ["ask", id("assistant-chat").or(id("assistant-off"))],
+    ["credits", id("credits-balance")],
+    ["profiles", id("profile-card").first()],
+    ["settings", id("profile-csv")],
+    [
+      "year-review",
+      page
+        .getByRole("button", { name: /^(Print|प्रिंट करें)$/ })
+        .or(page.getByRole("heading", { name: noReview })),
+    ],
+    [
+      "admin",
+      page
+        .getByRole("heading", { name: "Failed reads", exact: true })
+        .or(heading("We could not find this page")),
+    ],
+    ["kitchen-sink", id("score-ring-widest").first()],
+    ["report", id("report-done").locator("#report-sections")],
+    ["export", id("report-export")],
+    ["marker", page.locator("main #knowledge")],
+    ["trend", id("value-chart")],
+    ["episode", id("episode-timeline")],
+  ]);
+  const ready = views.get(name);
+  if (!ready) throw new Error(`Missing readiness check for ${name}`);
+  await expect(ready).toBeVisible();
+  if (name !== "kitchen-sink") await expectContentLoaded(page);
+  await waitForLayout(page);
+  await expect(ready).toBeVisible();
+  if (name !== "kitchen-sink") await expectContentLoaded(page);
+  expect(new URL(page.url()).pathname).toBe(path);
+}
+
+async function scrollWindow(page: Page, top: number) {
+  await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), top);
+  await expect
+    .poll(() =>
+      page.evaluate((top) => {
+        const limit = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        return Math.abs(scrollY - Math.min(top, limit));
+      }, top),
+    )
+    .toBeLessThanOrEqual(1);
+  await waitForLayout(page);
+  return page.evaluate(() => ({
+    y: scrollY,
+    limit: Math.max(0, document.documentElement.scrollHeight - innerHeight),
+  }));
 }
 
 async function open(browser: Browser, width: number, theme: Theme, storageState?: string) {
@@ -106,19 +185,38 @@ async function captureDesktopStates(page: Page, name: string, theme: Theme, widt
       animations: "disabled",
     });
   if (menu) {
-    await page.getByTestId(menu).first().click();
-    await page.waitForTimeout(400);
+    const trigger = page.getByTestId(menu).filter({ visible: true }).first();
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const controls = await trigger.getAttribute("aria-controls");
+    if (!controls) throw new Error(`No popup associated with ${menu}`);
+    const popup = page.locator(`[id="${controls}"]`);
+    await expect(popup).toBeVisible();
+    await waitForLayout(page);
+    await expect(popup).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(popup).toHaveRole("menu");
+    await expect(popup).toBeInViewport();
+    await expect(popup.getByRole("menuitem").first()).toBeVisible();
     await shot("menu");
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(300);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(popup).toBeHidden();
+    await waitForLayout(page);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   }
   if (scrolled) {
+    const top = await scrollWindow(page, 0);
+    expect(top.y).toBe(0);
     await shot("top");
-    await page.evaluate(() => window.scrollTo(0, 700));
-    await page.waitForTimeout(600);
+    if (!top.limit) {
+      fitsViewport.push({ name, theme, width });
+      return;
+    }
+    const moved = await scrollWindow(page, 700);
+    expect(moved.y).toBeGreaterThan(top.y);
     await shot("scrolled");
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await scrollWindow(page, 0);
   }
 }
 
@@ -129,9 +227,9 @@ async function capture(browser: Browser, targets: Target[], storageState?: strin
       const page = await context.newPage();
       for (const target of targets) {
         if (only && !only.includes(target.name)) continue;
-        await page.goto(target.path);
-        await settle(page);
+        await visitTarget(page, target);
         await page.addStyleTag({ content: "* { content-visibility: visible !important; }" });
+        await settle(page, target);
         await page.screenshot({
           path: fileURLToPath(new URL(`${label}-${target.name}-${theme}-${width}.jpg`, outDir)),
           fullPage: true,
@@ -150,12 +248,28 @@ async function capture(browser: Browser, targets: Target[], storageState?: strin
 }
 
 async function firstLink(page: Page, path: string, pattern: RegExp) {
-  await page.goto(path);
-  await settle(page);
-  const hrefs = await page
-    .locator("a[href]")
+  await visit(page, path);
+  const name = path.startsWith("/reports/") ? "report" : path.slice(1);
+  await settle(page, { name, path });
+  let links = page.locator("a[href]");
+  if (name === "reports") links = page.locator('[aria-labelledby="reports-done"] a');
+  if (name === "trends") links = page.getByTestId("trend-row");
+  if (name === "report") {
+    links = page.getByTestId("report-done").locator("a[href]");
+    await expect(page.getByTestId("report-export-link")).toHaveAttribute("href", `${path}/export`);
+  }
+  if (name === "profiles") {
+    await page.getByTestId("profile-menu").click();
+    await page.getByTestId("profile-option").filter({ hasText: "Meera Mehta" }).click();
+    links = page.getByTestId("episode-list").getByRole("link", { name: "Hormone tests" });
+    await expect(links).toBeVisible();
+  }
+  const hrefs = await links
+    .filter({ visible: true })
     .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
-  return hrefs.find((href) => pattern.test(href));
+  const link = hrefs.find((href) => pattern.test(href));
+  if (!link) throw new Error(`Missing link matching ${pattern} on ${path}`);
+  return link;
 }
 
 test("every web page at each width and theme", async ({ browser }) => {
@@ -164,6 +278,18 @@ test("every web page at each width and theme", async ({ browser }) => {
   if (!password) throw new Error("MEDIWISE_DEMO_PASSWORD is not set. Run through with-env.sh.");
   mkdirSync(resultsDir, { recursive: true });
 
+  checkSelection(only, [
+    ...[...signedOut, ...signedIn].map((target) => target.name),
+    "report",
+    "export",
+    "marker",
+    "trend",
+    "episode",
+  ]);
+  if (menu || scrolled) {
+    const desktop = widths.some((width) => width >= 768);
+    expect(desktop, "Desktop captures need a desktop width").toBe(true);
+  }
   await capture(browser, signedOut);
 
   const statePath = fileURLToPath(new URL("sweep-state.json", resultsDir));
@@ -176,29 +302,30 @@ test("every web page at each width and theme", async ({ browser }) => {
   await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 20_000 });
 
   const report = await firstLink(page, "/reports", /^\/reports\/[0-9a-f-]{36}$/);
-  const marker = report && (await firstLink(page, report, /^\/reports\/[^/]+\/markers\/[^/]+$/));
+  const marker = await firstLink(page, report, new RegExp(`^${report}/markers/[^/]+$`));
   const trend = await firstLink(page, "/trends", /^\/trends\/[^/]+$/);
-  const episode = await firstLink(page, "/profiles", /^\/episodes\/[^/]+$/);
   await login.storageState({ path: statePath });
+  const episode = await firstLink(page, "/profiles", /^\/episodes\/[^/]+$/);
   await login.close();
 
   const found: Target[] = [
-    ...(report
-      ? [
-          { name: "report", path: report },
-          { name: "export", path: `${report}/export` },
-        ]
-      : []),
-    ...(marker ? [{ name: "marker", path: marker }] : []),
-    ...(trend ? [{ name: "trend", path: trend }] : []),
-    ...(episode ? [{ name: "episode", path: episode }] : []),
+    { name: "report", path: report },
+    { name: "export", path: `${report}/export` },
+    { name: "marker", path: marker },
+    { name: "trend", path: trend },
+    { name: "episode", path: episode },
   ];
   await capture(browser, [...signedIn, ...found], statePath);
 
   writeFileSync(
     new URL(`sweep-inventory-${label}.json`, resultsDir),
     JSON.stringify(
-      { skipped: { share: "needs a share token, the sweep never creates one" }, found, inventory },
+      {
+        skipped: { share: "needs a share token, the sweep never creates one" },
+        found,
+        inventory,
+        fitsViewport,
+      },
       null,
       2,
     ),

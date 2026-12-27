@@ -6,7 +6,7 @@ import { findUserIdByEmail } from "../../lib/supabase-users.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
-const noFreeCreditMessage = "You have no free credits.";
+const noFreeCreditMessage = "You have no credits available.";
 const readsPerDay = 5;
 const dailyReadLimitForRetry = 10;
 const questionsPerRead = 5;

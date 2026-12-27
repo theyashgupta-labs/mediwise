@@ -44,7 +44,7 @@ export const markers = {
     missingBody: "Open the report to see the markers that it has.",
     openReport: "Open the report",
     whereYouSit: "Where you sit",
-    trajectory: "Trajectory",
+    trajectory: "Trend",
     meaning: "What this means for you",
     knowledge: "The knowledge",
     calibratedFor: (who: string) => `Calibrated for you, ${who}`,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const edge = vi.hoisted(() => ({
-  existing: null as { name: string } | null,
+  getBucket: vi.fn(),
   error: null as Error | null,
   streamError: null as Error | null,
   chunks: [] as Uint8Array[],
@@ -18,7 +18,7 @@ vi.mock("./supabase.js", () => {
   return {
     supabase: {
       storage: {
-        getBucket: async () => ({ data: edge.existing, error: null }),
+        getBucket: edge.getBucket,
         createBucket: answer("createBucket", { name: "reports" }),
         from: (bucket: string) => ({
           createSignedUploadUrl: answer(`${bucket}.createSignedUploadUrl`, { token: "t" }),
@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  edge.existing = null;
+  edge.getBucket.mockReset().mockResolvedValue({ data: null, error: null });
   edge.error = null;
   edge.streamError = null;
   edge.chunks = ["%P", "DF"].map((text) => new TextEncoder().encode(text));
@@ -70,10 +70,29 @@ beforeEach(() => {
 
 test("the reports bucket is created private only when it is missing", async () => {
   await storage.ensureReportsBucket();
-  edge.existing = { name: "reports" };
+  edge.getBucket.mockResolvedValue({ data: { name: "reports" }, error: null });
   await storage.ensureReportsBucket();
 
   expect(edge.calls).toEqual([["createBucket", "reports", { public: false }]]);
+});
+
+test("a failed create succeeds when a second lookup finds the reports bucket", async () => {
+  edge.getBucket
+    .mockResolvedValueOnce({ data: null, error: new Error("lookup failed") })
+    .mockResolvedValueOnce({ data: { name: "reports" }, error: null });
+  edge.error = new Error("create failed");
+
+  await storage.ensureReportsBucket();
+
+  expect(edge.calls).toEqual([["createBucket", "reports", { public: false }]]);
+  expect(edge.getBucket.mock.calls).toEqual([["reports"], ["reports"]]);
+});
+
+test("a missing reports bucket after a failed create preserves the create error", async () => {
+  edge.error = new Error("create failed");
+
+  await expect(storage.ensureReportsBucket()).rejects.toBe(edge.error);
+  expect(edge.getBucket.mock.calls).toEqual([["reports"], ["reports"]]);
 });
 
 test("each call goes to the reports bucket and returns its data", async () => {

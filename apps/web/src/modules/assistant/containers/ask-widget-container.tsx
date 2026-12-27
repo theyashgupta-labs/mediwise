@@ -1,7 +1,8 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { runQuietLoad } from "@/common/utils/reload-new-build";
 import { SheetTitle } from "@/components/ui/sheet";
 import { useMe } from "@/modules/me";
@@ -36,10 +37,11 @@ const LazyThread = lazy(threadModule);
 type AskWidgetContainerProps = { children: ReactNode };
 
 export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const me = useMe();
   const router = useRouter();
   const path = useRouterState({ select: (state) => state.location.pathname });
+  const opener = useRef<HTMLElement | null>(null);
   const [opened, setOpened] = useState<(AskPrefill & { path: string }) | null>(null);
   /**
    * Opens the widget on the current page.
@@ -47,7 +49,11 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
    * @remarks It reads the path when called: an identity that changed on navigation re-rendered each `useOpenAsk` page.
    */
   const open = useCallback(
-    (prefill: AskPrefill = {}) => setOpened({ ...prefill, path: router.state.location.pathname }),
+    (prefill?: AskPrefill) => {
+      const active = document.activeElement;
+      opener.current = prefill && active instanceof HTMLButtonElement ? active : null;
+      setOpened({ ...prefill, path: router.state.location.pathname });
+    },
     [router],
   );
   const dropReport = useCallback(
@@ -74,6 +80,13 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
         <AskPanel
           open={opened?.path === path}
           trigger={<AskLauncher />}
+          onCloseAutoFocus={(event) => {
+            const target = opener.current;
+            opener.current = null;
+            if (!target?.isConnected) return;
+            target.focus({ preventScroll: true });
+            if (document.activeElement === target) event.preventDefault();
+          }}
           onOpenChange={(next) => (next ? open() : setOpened(null))}
         >
           <Suspense

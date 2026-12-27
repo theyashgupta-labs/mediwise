@@ -9,8 +9,8 @@ import { jobs } from "../../db/schema.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { episodesRoutes, profileEpisodesRoutes } from "../episodes/index.js";
 import { reportUsage, stepUsage } from "../extraction/index.js";
-import { countDraftsLastDay } from "./spend.repo.js";
-import { recordUsage, userCostCentsLastDay } from "./spend.service.js";
+import { countDraftsLastDay, insertLostUsage } from "./spend.repo.js";
+import { isAtDailyCostLimit, recordUsage, userCostCentsLastDay } from "./spend.service.js";
 
 const create = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -26,8 +26,38 @@ function jobFor() {
   return { userId, kind: "process_report", payload: {}, status: "done" } as const;
 }
 
+test("saving usage twice with the same id stores one row", async () => {
+  const { userId } = jobFor();
+  const usage = reportUsage();
+  usage.narrative.outputTokens = 90;
+  const tokens = { id: randomUUID(), usage, inputTokens: 0, outputTokens: 90 };
+
+  await insertLostUsage(userId, tokens);
+  await insertLostUsage(userId, tokens);
+
+  const rows = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.userId, userId));
+  expect(rows).toEqual([{ id: tokens.id }]);
+});
+
 test("a user with no jobs has no cost in the last day", async () => {
   expect(await userCostCentsLastDay(randomUUID())).toBe(0);
+});
+
+test("the daily limit counts the running job once alongside other jobs", async () => {
+  const job = jobFor();
+  const id = randomUUID();
+  const usage = reportUsage();
+  usage.extract = { ...stepUsage("claude-sonnet-5-5"), inputTokens: 600_000 };
+  await db.insert(jobs).values([
+    { ...job, id, status: "running", usage },
+    { ...job, inputTokens: 399_999 },
+  ]);
+
+  expect(await userCostCentsLastDay(job.userId)).toBeCloseTo(199.9998, 6);
+  expect(await userCostCentsLastDay(job.userId, id)).toBeCloseTo(79.9998, 6);
+  expect(await isAtDailyCostLimit(job.userId, usage, id)).toBe(false);
+  usage.extract.inputTokens++;
+  expect(await isAtDailyCostLimit(job.userId, usage, id)).toBe(true);
 });
 
 test("a job without usage or token totals adds no cost", async () => {

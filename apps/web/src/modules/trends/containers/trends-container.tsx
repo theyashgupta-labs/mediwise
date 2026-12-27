@@ -7,6 +7,7 @@ import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
 import { TrendControls } from "../components/trend-controls";
@@ -29,7 +30,7 @@ function Content({ ready, trends }: ContentProps) {
   const search = route.useSearch();
   const listSearch = useDeferredValue(search);
   const navigate = route.useNavigate();
-  const t = useT();
+  const t = trendsMessages(useT());
   const setSearch = (patch: TrendSearch) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
   const markers = useDeferredValue(trends.data?.markers ?? null, null);
@@ -45,19 +46,19 @@ function Content({ ready, trends }: ContentProps) {
 
   if (!ready || trends.isPending) return <LoadingState variant="list" />;
   if (trends.isError) {
-    return <ErrorState message={t.trends.list.loadError} onRetry={() => trends.refetch()} />;
+    return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
   if (trends.data.reportCount < 2) {
     return (
       <EmptyState
         icon={TrendingUp}
-        title={t.trends.list.noTrendsTitle}
-        body={t.trends.list.noTrendsBody}
+        title={t.list.noTrendsTitle}
+        body={t.list.noTrendsBody}
         action={
           <Button asChild>
             <Link to="/reports/upload">
               <Upload aria-hidden />
-              {t.trends.upload}
+              {t.upload}
             </Link>
           </Button>
         }
@@ -65,13 +66,7 @@ function Content({ ready, trends }: ContentProps) {
     );
   }
   if (trends.data.markers.length === 0) {
-    return (
-      <EmptyState
-        icon={TrendingUp}
-        title={t.trends.list.noSharedTitle}
-        body={t.trends.list.noSharedBody}
-      />
-    );
+    return <EmptyState icon={TrendingUp} title={t.list.noSharedTitle} body={t.list.noSharedBody} />;
   }
 
   return (
@@ -79,11 +74,11 @@ function Content({ ready, trends }: ContentProps) {
       <WatchList items={trends.data.attention} />
       <Section
         id="all-markers"
-        title={t.trends.list.all}
+        title={t.list.all}
         count={visible?.length}
         action={
           <span className="inline-block max-w-[40vw] text-right text-sm text-muted-foreground">
-            {t.trends.controls.sorted[search.sort ?? "change"]}
+            {t.controls.sorted[search.sort ?? "change"]}
           </span>
         }
       >
@@ -99,8 +94,8 @@ function Content({ ready, trends }: ContentProps) {
         ) : visible.length === 0 ? (
           <EmptyState
             icon={ListFilter}
-            title={t.trends.list.noMatchTitle}
-            body={t.trends.list.noMatchBody}
+            title={t.list.noMatchTitle}
+            body={t.list.noMatchBody}
             action={
               <Button
                 variant="outline"
@@ -109,7 +104,7 @@ function Content({ ready, trends }: ContentProps) {
                   setSearch({ category: undefined, direction: undefined, status: undefined })
                 }
               >
-                {t.trends.list.clearFilters}
+                {t.list.clearFilters}
               </Button>
             }
           />
@@ -122,29 +117,33 @@ function Content({ ready, trends }: ContentProps) {
 }
 
 export function TrendsContainer() {
-  const t = useT();
-  const { profile } = useActiveProfile();
+  const t = trendsMessages(useT());
+  const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
   const data = trends.data;
   return (
     <>
       <PageHeader
-        title={t.trends.list.title}
+        title={t.list.title}
         description={
           data && data.markers.length > 0
-            ? t.trends.list.facts(data.markers.length, data.reportCount)
+            ? t.list.facts(data.markers.length, data.reportCount)
             : undefined
         }
         actions={
           <Button asChild variant="outline">
             <Link to="/compare">
               <GitCompareArrows aria-hidden />
-              {t.trends.list.compare}
+              {t.list.compare}
             </Link>
           </Button>
         }
       />
-      <Content ready={!!profile} trends={trends} />
+      {profileError ? (
+        <ErrorState {...profileError} />
+      ) : (
+        <Content ready={!!profile} trends={trends} />
+      )}
     </>
   );
 }

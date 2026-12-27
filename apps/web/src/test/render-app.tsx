@@ -1,5 +1,11 @@
 import { onlineManager } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, cleanup, configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InferResponseType } from "hono/client";
@@ -86,6 +92,14 @@ queryClient.setDefaultOptions({
   queries: { ...defaults.queries, retry: false },
 });
 configure({ asyncUtilTimeout: 3000 });
+
+export function renderWithRouter(ui: ReactNode) {
+  const memoryRouter = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  });
+  return render(<RouterContextProvider router={memoryRouter}>{ui}</RouterContextProvider>);
+}
 
 export function problem(status: number, title = "Request failed") {
   return Response.json(
@@ -189,8 +203,9 @@ export async function renderApp(
       <RouterProvider router={router} />
     </Providers>,
   );
-  await act(() => router.navigate({ href: path, replace: true }));
-  return { ...view, onlineManager };
+  const navigate = (href: string) => act(() => router.navigate({ href, replace: true }));
+  await navigate(path);
+  return { ...view, onlineManager, navigate };
 }
 
 /** Renders one container inside the app providers, for a page that has no route. */

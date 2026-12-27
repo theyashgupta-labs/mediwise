@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, me, never, renderApp, resetApp, selfProfile } from "@/test/render-app";
 import type { Question } from "../types";
@@ -174,4 +174,35 @@ test("the mascot listens while the user types, thinks while the question runs, t
     await vi.advanceTimersByTimeAsync(2400);
   });
   expect(mascotIn(panel)?.getAttribute("data-state")).toBe("idle");
+});
+
+test("closing a chat opened from Home returns focus to the chosen question", async () => {
+  network({
+    "GET /dashboard": () => ({
+      latest: {
+        id: "report-a",
+        date: "2026-08-04",
+        score: null,
+        coverage: null,
+        counts: { optimal: 1, watch: 0, risk: 0 },
+      },
+      newestFinding: { title: "Sample finding" },
+      newSince: [],
+      recent: [],
+      attention: [],
+      patterns: [],
+      moveFirst: [],
+      suggestions: [],
+      retests: [],
+      processingCount: 0,
+    }),
+  });
+  await renderApp("/");
+  const question = await screen.findByRole("button", {
+    name: messages.en.dashboard.ask.finding("Sample finding"),
+  });
+  await userEvent.click(question);
+  await screen.findByRole("textbox", { name: t.inputLabel });
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(question));
 });

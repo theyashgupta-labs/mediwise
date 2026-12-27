@@ -10,7 +10,7 @@ type CitationChipProps = {
 
 const chipClass =
   "inline-flex min-h-11 max-w-full items-center rounded-lg border bg-card px-3 py-1.5 text-left text-sm wrap-anywhere";
-const tappable = "hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 outline-none";
+const tappable = "hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring outline-none";
 
 export function CitationChip({ cite, onFact }: CitationChipProps) {
   const target = chipTarget(cite);
@@ -20,6 +20,7 @@ export function CitationChip({ cite, onFact }: CitationChipProps) {
       <button
         type="button"
         data-testid="assistant-chip"
+        data-card
         className={cn(chipClass, tappable)}
         onClick={() => onFact({ reportId: target.reportId, markerKey: target.markerKey })}
       >
@@ -31,6 +32,7 @@ export function CitationChip({ cite, onFact }: CitationChipProps) {
     return (
       <Link
         data-testid="assistant-chip"
+        data-card
         className={cn(chipClass, tappable)}
         to="/reports/$reportId"
         params={{ reportId: target.reportId }}
@@ -44,6 +46,7 @@ export function CitationChip({ cite, onFact }: CitationChipProps) {
     return (
       <Link
         data-testid="assistant-chip"
+        data-card
         className={cn(chipClass, tappable)}
         to="/episodes/$episodeId"
         params={{ episodeId: target.episodeId }}
@@ -55,6 +58,7 @@ export function CitationChip({ cite, onFact }: CitationChipProps) {
   return (
     <span
       data-testid={cite.deleted ? "assistant-chip-deleted" : "assistant-chip"}
+      data-card
       className={cn(chipClass, "text-muted-foreground")}
     >
       {text}

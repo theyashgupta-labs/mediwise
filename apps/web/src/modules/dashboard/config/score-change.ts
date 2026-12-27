@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatPlainDate } from "@/common/utils/date";
 
 /**
@@ -14,6 +15,6 @@ export function scoreChange(delta: { score: number; since: string }, latestDate:
     month: "short",
     ...(!sameYear && { year: "numeric" }),
   });
-  if (delta.score === 0) return { value: getT().dashboard.latest.noChange, since };
+  if (delta.score === 0) return { value: dashboardMessages(getT()).latest.noChange, since };
   return { value: `${delta.score > 0 ? "+" : "−"}${Math.abs(delta.score)}`, since };
 }

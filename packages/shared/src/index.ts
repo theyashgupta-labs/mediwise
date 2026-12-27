@@ -22,6 +22,7 @@ export const ancestries = [
 ] as const;
 
 export const maxProfilesPerUser = 8;
+export const maxProfileNameLength = 80;
 
 /**
  * Date of birth as an ISO date between 1900 and today.
@@ -31,14 +32,18 @@ export const maxProfilesPerUser = 8;
  */
 const dateOfBirthSchema = z.iso
   .date("Enter a date of birth")
-  .refine((value) => value >= "1900-01-01", "Enter a date after 1900")
+  .refine((value) => value >= "1900-01-01", "Enter a date on or after 1 January 1900")
   .refine(
     (value) => Date.parse(value) <= Date.now() + 86_400_000,
     "Date of birth is in the future",
   );
 
 const profileFieldsSchema = z.object({
-  name: z.string().trim().min(1, "Enter a name").max(80, "Enter a name of 80 characters or fewer"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter a name")
+    .max(maxProfileNameLength, `Enter a name of ${maxProfileNameLength} characters or fewer`),
   relation: z.enum(relations, "Choose a relation"),
   dateOfBirth: dateOfBirthSchema,
   sex: z.enum(sexes, "Choose a sex"),
@@ -271,7 +276,10 @@ export type RequiredConsentKind = (typeof requiredConsentKinds)[number];
  * The client names the kinds only. The API stamps the policy version, so no consent is stored with a version it did not set.
  */
 export const giveConsentsSchema = z.object({
-  kinds: z.array(z.enum(consentKinds)).min(1, "Choose at least one consent"),
+  kinds: z
+    .array(z.enum(consentKinds))
+    .min(1, "Choose at least one consent")
+    .max(consentKinds.length),
 });
 
 /** Removes zero-width characters and outer whitespace, so a question of only invisible characters reads as empty. */

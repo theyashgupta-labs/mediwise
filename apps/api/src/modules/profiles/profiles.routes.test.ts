@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
@@ -96,6 +97,7 @@ const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
     c.set("userId", c.req.header("x-user") ?? "alice");
     c.set("email", `${c.var.userId}@example.com`);
+    c.set("name", decodeURIComponent(c.req.header("x-name") ?? ""));
     await next();
   })
   .route("/profiles", profilesRoutes);
@@ -142,21 +144,77 @@ function rowOf(id: string) {
   return store.rows.find((row) => row.id === id)!;
 }
 
-test("a new family member without the permission tick is refused and not saved", async () => {
-  for (const permissionConfirmed of [undefined, false]) {
-    const res = await call("POST", "/profiles", "alice", { ...member, permissionConfirmed });
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toContain("permission");
+test("the first profile keeps whole characters within 80 UTF-16 units", async () => {
+  const full = "a".repeat(78) + "🌙";
+  const shorter = "b".repeat(78);
+  const cases = [
+    [full, full],
+    [full + "x", full],
+    [shorter + " 🌙", shorter],
+  ] as const;
+  for (const [index, [name, expected]] of cases.entries()) {
+    const res = await app.request("/profiles", {
+      headers: { "x-user": `user${index}`, "x-name": encodeURIComponent(name) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject([{ name: expected }]);
   }
-  expect(store.rows).toEqual([]);
+});
+
+test("the first profile limits the email prefix to 80 characters", async () => {
+  const res = await call("GET", "/profiles", "a".repeat(81));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject([{ name: "a".repeat(80) }]);
+});
+
+test("the smoke script can create its adult profile", async () => {
+  const script = readFileSync(new URL("../../../../../scripts/smoke.sh", import.meta.url), "utf8");
+  const body = script.match(/POST "\$API_URL\/profiles" -d '([^']+)'/)?.[1];
+  const res = await app.request("/profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  expect(res.status).toBe(201);
+});
+
+test("a new family member without the permission tick is refused and not saved", async () => {
+  const initial = await call("GET", "/profiles");
+  expect(initial.status).toBe(200);
+  const profiles = await initial.json();
+  expect(profiles).toMatchObject([{ isSelf: true }]);
+  const originalRows = structuredClone(store.rows);
+  for (const permissionConfirmed of [undefined, false]) {
+    for (const input of [member, { ...child, guardianConfirmed: true }]) {
+      const res = await call("POST", "/profiles", "alice", { ...input, permissionConfirmed });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain("permission");
+      expect(store.rows).toEqual(originalRows);
+      const listed = await call("GET", "/profiles");
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toEqual(profiles);
+    }
+  }
 });
 
 test("a saved family member stores the date of the permission tick", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(today);
   const { id } = await createMember();
-  expect(rowOf(id)).toMatchObject({ permissionConfirmedAt: today, guardianConfirmedAt: null });
+  vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
+  expect(await listedProfile(id)).toMatchObject({
+    name: member.name,
+    permissionConfirmedAt: today.toISOString(),
+    guardianConfirmedAt: null,
+  });
 });
+
+async function listedProfile(id: string) {
+  const response = await call("GET", "/profiles");
+  expect(response.status).toBe(200);
+  const profiles = (await response.json()) as { id: string }[];
+  return profiles.find((profile) => profile.id === id);
+}
 
 test("a child under 18 needs the guardian tick and stores its date", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -165,13 +223,21 @@ test("a child under 18 needs the guardian tick and stores its date", async () =>
   const res = await call("POST", "/profiles", "alice", { ...child, guardianConfirmed: true });
   expect(res.status).toBe(201);
   const { id } = (await res.json()) as { id: string };
-  expect(rowOf(id).guardianConfirmedAt).toEqual(today);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: child.dateOfBirth,
+    guardianConfirmedAt: today.toISOString(),
+    permissionConfirmedAt: today.toISOString(),
+  });
 });
 
 test("a guardian tick on an adult stores no guardian date", async () => {
   const res = await call("POST", "/profiles", "alice", { ...member, guardianConfirmed: true });
   const { id } = (await res.json()) as { id: string };
-  expect(rowOf(id).guardianConfirmedAt).toBeNull();
+  expect(res.status).toBe(201);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: member.dateOfBirth,
+    guardianConfirmedAt: null,
+  });
 });
 
 test("confirming an existing profile dates the tick once and keeps the first date", async () => {
@@ -179,11 +245,16 @@ test("confirming an existing profile dates the tick once and keeps the first dat
   rowOf(id).permissionConfirmedAt = null;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(today);
-  await call("PATCH", `/profiles/${id}`, "alice", { permissionConfirmed: true });
-  expect(rowOf(id).permissionConfirmedAt).toEqual(today);
+  const path = `/profiles/${id}`;
+  expect((await call("PATCH", path, "alice", { permissionConfirmed: true })).status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({ permissionConfirmedAt: today.toISOString() });
   vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
-  await call("PATCH", `/profiles/${id}`, "alice", { permissionConfirmed: true, name: "Asha R" });
-  expect(rowOf(id).permissionConfirmedAt).toEqual(today);
+  const renamed = await call("PATCH", path, "alice", { permissionConfirmed: true, name: "Asha R" });
+  expect(renamed.status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({
+    name: "Asha R",
+    permissionConfirmedAt: today.toISOString(),
+  });
 });
 
 test("a new date of birth under 18 needs the guardian tick unless one is on record", async () => {
@@ -192,24 +263,40 @@ test("a new date of birth under 18 needs the guardian tick unless one is on reco
   const { id } = await createMember();
   const path = `/profiles/${id}`;
   expect((await call("PATCH", path, "alice", { dateOfBirth: "2015-05-01" })).status).toBe(400);
-  expect(rowOf(id).dateOfBirth).toBe("1960-02-29");
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "1960-02-29",
+    guardianConfirmedAt: null,
+  });
   const res = await call("PATCH", path, "alice", {
     dateOfBirth: "2015-05-01",
     guardianConfirmed: true,
   });
   expect(res.status).toBe(200);
-  expect(rowOf(id).guardianConfirmedAt).toEqual(today);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "2015-05-01",
+    guardianConfirmedAt: today.toISOString(),
+  });
+  vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
   expect((await call("PATCH", path, "alice", { dateOfBirth: "2015-06-01" })).status).toBe(200);
+  expect(await listedProfile(id)).toMatchObject({
+    dateOfBirth: "2015-06-01",
+    guardianConfirmedAt: today.toISOString(),
+  });
 });
 
 test("the self profile stores no consent dates", async () => {
   const [self] = (await (await call("GET", "/profiles")).json()) as { id: string }[];
-  await call("PATCH", `/profiles/${self!.id}`, "alice", {
+  const edited = await call("PATCH", `/profiles/${self!.id}`, "alice", {
     dateOfBirth: "2015-05-01",
     permissionConfirmed: true,
     guardianConfirmed: true,
   });
-  expect(rowOf(self!.id)).toMatchObject({ permissionConfirmedAt: null, guardianConfirmedAt: null });
+  expect(edited.status).toBe(200);
+  expect(await listedProfile(self!.id)).toMatchObject({
+    dateOfBirth: "2015-05-01",
+    permissionConfirmedAt: null,
+    guardianConfirmedAt: null,
+  });
 });
 
 test("GET /profiles creates the self profile on the first call", async () => {

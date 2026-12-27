@@ -2,6 +2,7 @@ import { catalogWithStudiesByKey } from "@mediwise/engine";
 import {
   guardianMessage,
   isMinor,
+  maxProfileNameLength,
   maxProfilesPerUser,
   type ProfileInput,
   type ProfileUpdate,
@@ -12,9 +13,17 @@ import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./profiles.repo.js";
 
+export function limitProfileName(name: string) {
+  return name
+    .slice(0, maxProfileNameLength)
+    .replace(/[\uD800-\uDBFF]$/u, "")
+    .trimEnd();
+}
+
 /** Use the email prefix as a temporary name when Google supplies none. */
 export async function ensureSelfProfile(userId: string, email: string, name?: string) {
-  await repo.insertSelfProfileIfMissing(userId, name || email.split("@")[0] || userId);
+  const initialName = name || email.split("@")[0] || userId;
+  await repo.insertSelfProfileIfMissing(userId, limitProfileName(initialName));
 }
 
 /** Profile lists may load before /me creates the self profile. */
@@ -25,7 +34,7 @@ export async function listProfiles(userId: string, email: string, name?: string)
 
 /** The plan limit tolerates concurrent inserts taking seven profiles to nine. */
 export async function createProfile(userId: string, input: ProfileInput) {
-  if (input.relation === "self") throw new AppError(409, "You already have a self profile");
+  if (input.relation === "self") throw new AppError(409, "You already have your own profile");
   if ((await repo.countProfilesByOwner(userId)) >= maxProfilesPerUser) {
     throw new AppError(409, `You can have up to ${maxProfilesPerUser} profiles`);
   }
@@ -42,7 +51,7 @@ export async function createProfile(userId: string, input: ProfileInput) {
 export async function updateProfile(userId: string, id: string, input: ProfileUpdate) {
   const profile = await getOwnedProfile(userId, id);
   if (input.relation && (input.relation === "self") !== profile.isSelf) {
-    throw new AppError(409, "The self relation cannot change");
+    throw new AppError(409, "You cannot change a relation to “You” or from “You”");
   }
   const { permissionConfirmed, guardianConfirmed, ...fields } = input;
   const changes: Partial<repo.ProfileValues> = { ...fields };
@@ -83,9 +92,9 @@ function consentChanges(
 
 export async function deleteProfile(userId: string, id: string) {
   const profile = await getOwnedProfile(userId, id);
-  if (profile.isSelf) throw new AppError(409, "You cannot remove the self profile");
+  if (profile.isSelf) throw new AppError(409, "You cannot remove your own profile");
   await repo.deleteProfile(userId, id);
-  purgePendingSaves(userId);
+  purgePendingSaves(id);
   await drainStorageDeletions();
 }
 

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
-import { messages } from ".";
+import { messages } from "@/test/messages";
 
 /**
  * Lists every leaf of a message tree as `path:kind`, where kind is the type and, for a function, its arity.
@@ -26,6 +26,15 @@ const printedNames = new Set<string>([]);
 
 test("the English and Hindi message files have the same keys", () => {
   expect(shape(messages.hi)).toEqual(shape(messages.en));
+});
+
+test("an empty list says MediWise suggests no more markers in both languages", () => {
+  expect(messages.en.report.unmeasured.empty).toBe(
+    "MediWise suggests no more markers for this report.",
+  );
+  expect(messages.hi.report.unmeasured.empty).toBe(
+    "MediWise इस रिपोर्ट के लिए कोई और मार्कर नहीं सुझाता है।",
+  );
 });
 
 test("every Hindi string except a printed name contains Devanagari", () => {

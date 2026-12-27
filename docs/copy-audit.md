@@ -98,11 +98,11 @@ Test change: modules/markers/config/marker.test.ts now also asserts the risk sen
 | File | Mode | Before | After |
 |---|---|---|---|
 | apps/api/src/modules/profiles/profiles.service.ts (2 sites) | Strict | Profile not found | We could not find this profile |
-| apps/api/src/modules/profiles/profiles.service.ts | Strict | The self profile cannot be removed | You cannot remove the self profile |
+| apps/api/src/modules/profiles/profiles.service.ts | Strict | The self profile cannot be removed | You cannot remove your own profile |
 | apps/api/src/modules/reports/reports.service.ts | Strict | Report not found | We could not find this report |
 | apps/api/src/modules/reports/reports.service.ts | Strict | Only a report that failed can be retried | You can retry only a report that failed |
 | apps/api/src/modules/reports/reports.service.ts (2 sites) | Strict | This report is being read | We are reading this report |
-| apps/api/src/modules/reports/process-report.service.ts | Strict | We found no test results in this file. Upload a lab report. | We found no lab values in this file. Upload a lab report. |
+| apps/api/src/modules/reports/process-report.service.ts | Strict | We found no test results in this file. Upload a lab report. | We found no lab values in this report. Upload a lab report. |
 | apps/api/src/modules/reports/process-report.service.ts | Strict | Add a date of birth to this profile, then try again. | Add a date of birth to this profile. Then try again. |
 | apps/api/src/modules/extraction/extraction.service.ts | Strict | We could not read the tests in this report. Try clearer photos or a PDF. | We could not read the values in this report. Upload clearer photos or a PDF. |
 | packages/shared/src/index.ts (profile name max 80) | Strict | (zod default: Too big: expected string to have <=80 characters) | Enter a name of 80 characters or fewer |
@@ -116,7 +116,7 @@ Tests updated: apps/api/src/jobs/process-report.job.test.ts (2 strings), package
 
 - apps/api/src/app.ts `Not Found` and src/common/problem.ts `Internal Server Error`: kept. RFC 9457 says a problem with type `about:blank` uses the HTTP status phrase as its title. The web shows these as is, so a friendlier 500 text belongs in apps/web.
 - apps/api/src/common/validate.ts `Invalid request`: compliant. The detail is `z.prettifyError` output built from the schema messages.
-- profiles.service.ts: `You already have a self profile`, `You can have up to 8 profiles`, `The self relation cannot change`.
+- profiles.service.ts: `You already have your own profile`, `You can have up to 8 profiles`, `You cannot change a relation to “You” or from “You”`.
 - reports.service.ts: `Some files did not finish uploading`, `This marker is not in this report`.
 - process-report.service.ts: `This file is damaged or is not a PDF. Upload the report again.`, `We could not open the HEIC photos. Upload JPEG or PNG photos.`, `These files are larger than 40 MB together. Upload a smaller PDF.`, generic failReport text `We could not read this report. Try again in a few minutes.`
 - Internal errors (worker.ts, process-report.service.ts `Report ... not found`, extraction.service.ts refusal and max_tokens): not user-facing. failReport stores only an AppError message on the report, every other error gets the generic text.

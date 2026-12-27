@@ -17,11 +17,7 @@ import {
 } from "drizzle-orm";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
-import {
-  clearDeletedReportText,
-  deletedReportColumns,
-  expiredOriginal,
-} from "../../db/fragments.js";
+import { clearReportText, deletedReportColumns, expiredOriginal } from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
@@ -39,7 +35,7 @@ export async function listExpiredReports() {
     .from(reportFiles)
     .innerJoin(reports, eq(reports.id, reportFiles.reportId))
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(and(ne(reports.status, "done"), expiredOriginal(db)));
+    .where(and(ne(reports.status, "done"), isNull(reports.patterns), expiredOriginal(db)));
 }
 
 export async function dropExpiredOriginals(owner: string, id: string) {
@@ -54,6 +50,7 @@ export async function dropExpiredOriginals(owner: string, id: string) {
           eq(profiles.ownerUserId, owner),
           eq(reports.id, id),
           notInArray(reports.status, ["done", "paused"]),
+          isNull(reports.patterns),
         ),
       )
       .for("no key update", { of: reports });
@@ -148,7 +145,7 @@ async function deleteReportsByOwner(predicate: SQL) {
         .delete(reports)
         .where(and(inArray(reports.profileId, owned), predicate))
         .returning(deletedReportColumns);
-      await clearDeletedReportText(tx, deleted);
+      await clearReportText(tx, deleted);
       return deleted.length;
     });
   }

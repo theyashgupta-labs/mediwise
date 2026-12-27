@@ -248,6 +248,16 @@ function introHash(model: string, facts: string) {
   return createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
 }
 
+export async function currentYearReviewIntroHash(userId: string, profileId: string) {
+  const loaded = await listSeries(userId, profileId).catch((error: unknown) => {
+    if (error instanceof AppError && error.status === 404) return null;
+    throw error;
+  });
+  if (!loaded) return null;
+  const review = buildYearReview(loaded.reports, loaded.series);
+  return review ? introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review)) : null;
+}
+
 async function loadReview(userId: string, profileId: string) {
   const { reports, series } = await listSeries(userId, profileId);
   const review = buildYearReview(reports, series);
@@ -298,7 +308,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         );
         pending.drop();
       } catch (error) {
-        pending.keep(sentences, userId);
+        pending.keep(sentences, userId, profileId, `reports:${profileId}`);
         log.warn("Year review intro save failed", error);
       }
       return { ...review, intro: sentences ?? engineIntro(review) };

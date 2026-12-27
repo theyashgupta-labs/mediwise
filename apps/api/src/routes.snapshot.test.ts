@@ -23,6 +23,15 @@ test("the app registers routes and middleware in the expected order", () => {
     ALL /reports
     ALL /me
     ALL /me/export
+    ALL /me/question-packs
+    ALL /profiles/:id/export.csv
+    ALL /profiles/:id/year-review/intro
+    ALL /episodes/:id
+    ALL /reports/:id/uploaded
+    ALL /reports/:id/retry
+    ALL /reports/:id/translation
+    ALL /reports/:id/share
+    ALL /admin/reports/:id/retry
     GET /dashboard
     GET /dashboard
     GET /dashboard/status

@@ -1,5 +1,6 @@
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { cn } from "@/lib/utils";
 import type { PatternTrend } from "../types";
 import { MarkerChipList } from "./marker-chip-list";
@@ -9,7 +10,7 @@ type PatternTrendListProps = {
 };
 
 export function PatternTrendList({ patterns }: PatternTrendListProps) {
-  const text = useT().dashboard.patterns;
+  const text = dashboardMessages(useT()).patterns;
   return (
     <ul className="divide-y">
       {patterns.map((pattern) => {

@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { chipClass } from "../config/report";
 import type { ReportDetail } from "../types";
 import { MarkerChip } from "./marker-chip";
@@ -11,7 +12,7 @@ type ReportNarrativeProps = {
 };
 
 export function ReportNarrative({ reportId, narrative, detail }: ReportNarrativeProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   const markerNames = new Map(
     [...detail.categories.flatMap((category) => category.markers), ...detail.derived].map(
       (marker) => [marker.markerKey, marker.name],
@@ -31,7 +32,7 @@ export function ReportNarrative({ reportId, narrative, detail }: ReportNarrative
     const patternName = patternNames.get(key);
     return (
       patternName && (
-        <Badge key={key} asChild variant="outline" className={chipClass}>
+        <Badge key={key} asChild variant="outline" data-card className={chipClass}>
           <a href={`#pattern-${key}`}>{patternName}</a>
         </Badge>
       )
@@ -45,7 +46,7 @@ export function ReportNarrative({ reportId, narrative, detail }: ReportNarrative
         .map((section) => (
           <div key={section.heading} className="max-w-measure space-y-1.5">
             <h4 className="text-sm font-medium text-muted-foreground">
-              {t.report.narrative.headings[section.heading]}
+              {t.narrative.headings[section.heading]}
             </h4>
             <p className="leading-7">
               {section.sentences.map((sentence, index) => (

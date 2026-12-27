@@ -48,7 +48,7 @@ fi
 
 die() { echo "FAIL $case_name: $*" >&2; cat "$lab/out" "$lab/summary" "$lab/hits" >&2; exit 1; }
 hits() {
-  count=$(grep -Fxc "$1" "$lab/hits" || true)
+  count=$(grep -Fxc "$1" "$lab/hits") || [ "$?" = 1 ] || die "Cannot read hits"
   [ "$count" = "$2" ] || die "$1 got $count hits, expected $2"
 }
 contains() { grep -Fq -- "$2" "$1" || die "missing $2"; }

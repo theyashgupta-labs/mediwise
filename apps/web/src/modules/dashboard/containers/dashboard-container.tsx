@@ -3,6 +3,7 @@ import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { downloadFile } from "@/common/utils/download";
 import { cn } from "@/lib/utils";
 import { useOpenAsk } from "@/modules/assistant";
@@ -35,9 +36,8 @@ import { useInstallOffer } from "@/common/hooks/use-install-prompt";
 import type { RetestDate } from "../types";
 
 export function DashboardContainer() {
-  const t = useT();
-  const text = t.dashboard;
-  const { profile, setActiveProfileId } = useActiveProfile();
+  const text = dashboardMessages(useT());
+  const { profile, profileError, setActiveProfileId } = useActiveProfile();
   const dashboard = useDashboard(profile?.id);
   const episodes = useEpisodes(profile?.id);
   const yearReview = useYearReview(profile?.id);
@@ -96,7 +96,8 @@ export function DashboardContainer() {
             onAction={dismissBirthPrompt}
           />
         )}
-        {(!profile || dashboard.isPending) && <LoadingState variant="page" />}
+        {profileError && <ErrorState {...profileError} />}
+        {!profileError && dashboard.isPending && <LoadingState variant="page" />}
         {dashboard.isError && (
           <ErrorState message={text.loadError} onRetry={() => dashboard.refetch()} />
         )}

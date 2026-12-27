@@ -181,7 +181,10 @@ const store = vi.hoisted(() => {
         jobs.push(id);
       },
       deleteReport: async (owner: string, id: string) =>
-        drop((r) => r.owner === owner && r.id === id && r.status !== "processing"),
+        drop(
+          (r) =>
+            r.owner === owner && r.id === id && (r.status !== "processing" || !jobs.includes(id)),
+        ),
       deleteDraftsCreatedBefore: async (owner: string, before: Date) =>
         drop((r) => r.owner === owner && r.status === "draft" && r.createdAt < before),
       listReportMarkers: async () => [...markerRows],
@@ -345,6 +348,22 @@ beforeEach(() => {
   env.CLAUDE_HARD_STOP = false;
 });
 
+test("GET /reports rejects a cursor longer than the stored microsecond timestamp", async () => {
+  const path = `/reports?profileId=${aliceProfile}&cursor=2026-01-01T00:00:00`;
+  expect((await call("GET", `${path}.123456Z`)).status).toBe(200);
+  const res = await call("GET", `${path}.1234567Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
+test("GET /reports rejects a cursor with year 0000", async () => {
+  const res = await call("GET", `/reports?profileId=${aliceProfile}&cursor=0000-01-01T00:00:00Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
 test("the picker requires a profile UUID and returns only the caller's reports", async () => {
   const item = {
     id: "00000000-0000-4000-8000-000000000123",
@@ -500,7 +519,7 @@ test("confirming twice adds one job", async () => {
   expect(store.jobs).toHaveLength(1);
 });
 
-test("deleting a report removes its files, and a processing report returns 409", async () => {
+test("deleting a report removes its files, and an unfinished read returns 409", async () => {
   const { body } = await create([pdf]);
   uploadAll(body.uploadUrls, [pdf.size]);
   expect((await call("DELETE", `/reports/${body.id}`)).status).toBe(204);
@@ -510,6 +529,7 @@ test("deleting a report removes its files, and a processing report returns 409",
   const busy = await create([pdf]);
   const report = store.reports.find((r) => r.id === busy.body.id);
   if (report) report.status = "processing";
+  store.jobs.push(busy.body.id);
   expect((await call("DELETE", `/reports/${busy.body.id}`)).status).toBe(409);
 });
 

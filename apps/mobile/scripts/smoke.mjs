@@ -117,6 +117,8 @@ export async function smoke(apk) {
     original = pid();
     if (!original) throw new Error(`No PID for ${app}`);
     const port = adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${original}`);
+    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
+      throw new Error("Invalid adb forwarding port.");
     await until(() => hasSubmit(port), 60_000, "Timed out waiting for auth-submit in the WebView");
     adb("shell", "input", "keyevent", "BACK");
     await until(backgrounded, 10_000, "Back failed to leave another activity resumed");

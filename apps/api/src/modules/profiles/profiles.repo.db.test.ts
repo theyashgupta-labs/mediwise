@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { assistantQuestions, profiles, reports } from "../../db/schema.js";
+import { assistantQuestions, jobs, profiles, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import {
   deleteProfile,
@@ -198,4 +198,29 @@ test("a question stored while the profile delete waits is wiped too", async () =
     .where(eq(assistantQuestions.userId, userId));
   expect(row).toMatchObject({ profileId: null, question: null, answer: null });
   expect(row!.clearedAt).not.toBeNull();
+});
+
+test("profile deletion clears failed job errors even during processing and keeps spend", async () => {
+  const userId = randomUUID();
+  await insertSelfProfileIfMissing(userId, "Sample");
+  const [profile] = await listProfilesByOwner(userId);
+  const reportId = randomUUID();
+  await db.insert(reports).values({
+    id: reportId,
+    profileId: profile!.id,
+    sourceKind: "pdf",
+    status: "processing",
+  });
+  await db.insert(jobs).values({
+    userId,
+    kind: "process_report",
+    payload: { reportId },
+    status: "failed",
+    error: "TSH 5.41",
+    inputTokens: 91,
+  });
+  await deleteProfile(userId, profile!.id);
+  expect(await db.select().from(jobs).where(eq(jobs.userId, userId))).toMatchObject([
+    { status: "failed", error: null, inputTokens: 91 },
+  ]);
 });

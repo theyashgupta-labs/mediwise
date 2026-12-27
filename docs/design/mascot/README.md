@@ -32,7 +32,7 @@ To render the sheets again, serve `candidates/` over HTTP and open `sheet.html?m
 
 | State       | Pose                                  | Motion                                    |
 | ----------- | ------------------------------------- | ----------------------------------------- |
-| `idle`      | smile                                 | slow breath, a blink every 4 s            |
+| `idle`      | smile                                 | no loop after the entrance                |
 | `listening` | leans in to the left, eyes open wider | blink                                     |
 | `thinking`  | eyes look up, small smile at the side | eyes move left and right, small bob       |
 | `talking`   | open mouth                            | mouth opens and closes, blink             |
@@ -51,7 +51,7 @@ A change of state moves the parts to the new pose in 300 ms.
 ## Usage rules
 
 1. Use the mascot only on the Ask feature and in the kitchen sink (`/dev/kitchen-sink`, development builds only).
-2. Use 48 px on a phone and 96 px on a desktop. Do not use it smaller than 32 px, because the face is then not clear.
+2. Use 48 px in the launcher and panel. On the full page, use 48 px below `md` and 96 px from `md`. Do not use it smaller than 32 px, because the face is then not clear.
 3. Show one mascot on a screen at a time.
 4. Set the state from what the assistant does. Do not use a state for decoration.
 5. Keep the mascot hidden from screen readers (it has `aria-hidden`). Show the status of the assistant in text.

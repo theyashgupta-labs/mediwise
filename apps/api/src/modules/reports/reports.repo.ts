@@ -17,6 +17,7 @@ import {
   notInArray,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -30,7 +31,8 @@ import {
 import {
   balance,
   canRetryReport,
-  clearDeletedReportText,
+  clearReportJobErrors,
+  clearReportText,
   closeReportJobs,
   deletedReportColumns,
   droppedOriginal,
@@ -58,6 +60,7 @@ import {
   profiles,
   readUsage,
   reportFiles,
+  reportLinks,
   reportMarkers,
   reports,
   storageDeletions,
@@ -66,7 +69,9 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForReport } from "../../db/user-keys.js";
 import type { StepUsage } from "../extraction/index.js";
+import type { findVisits } from "../findings/index.js";
 import { readableClasses } from "./reports.pages.js";
+import type { rewriteHistory } from "./reports.rewrite.js";
 
 const ownedBy = (ownerUserId: string) =>
   inArray(
@@ -385,6 +390,7 @@ export async function findReportForProcessing(id: string) {
   const [report] = await db
     .select({
       id: reports.id,
+      status: reports.status,
       profileId: reports.profileId,
       ownerUserId: profiles.ownerUserId,
       createdAt: reports.createdAt,
@@ -461,6 +467,19 @@ export async function swapReportFile(
 export async function findReportStatus(id: string) {
   const [row] = await db.select({ status: reports.status }).from(reports).where(eq(reports.id, id));
   return row?.status;
+}
+
+export async function findReportSections(id: string) {
+  const [row] = await db
+    .select({
+      markers: db.$count(reportMarkers, eq(reportMarkers.reportId, id)),
+      studies: db.$count(studies, eq(studies.reportId, id)),
+      hasNarrative: isNotNull(reports.narrative),
+      hasScore: isNotNull(reports.score),
+    })
+    .from(reports)
+    .where(eq(reports.id, id));
+  return row;
 }
 
 async function readJobState(tx: Tx, reportId: string) {
@@ -601,8 +620,14 @@ async function lockBirthProfile(tx: Tx, profileId: string, birth: ReportResult["
     .for("no key update");
 }
 
-function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL, required?: SQL) {
-  const copies = storedFileHashes(profileId, ne(storedReport.id, id), alsoInclude);
+function uncoveredFiles(
+  id: string,
+  profileId: string,
+  alsoInclude?: SQL,
+  required?: SQL,
+  eligible?: SQL,
+) {
+  const copies = storedFileHashes(profileId, and(ne(storedReport.id, id), eligible)!, alsoInclude);
   return db
     .select({ id: reportFiles.id })
     .from(reportFiles)
@@ -616,11 +641,22 @@ function uncoveredFiles(id: string, profileId: string, alsoInclude?: SQL, requir
     );
 }
 
+function paidReport(id: SQLWrapper, userId: string) {
+  return sql`(select ${balance} from ${creditsLedger}
+    where ${creditsLedger.userId} = ${userId} and ${creditsLedger.reportId} = ${id}) < 0`;
+}
+
+function coveredHash() {
+  const reportId = sql`(${jobs.payload}->>'reportId')`;
+  return sql`encode(sha256(convert_to(${reportId} || ${reportFiles.sha256}, 'UTF8')), 'hex')`;
+}
+
 async function refundCoveredUpload(
   tx: Tx,
   userId: string,
   profileId: string,
   id: string,
+  emptyLabs: string[],
   jobId?: string,
 ) {
   if (!jobId) return;
@@ -650,14 +686,38 @@ async function refundCoveredUpload(
     exists(classified),
     exists(additionalFiles),
   );
-  const required = or(
-    isNull(reportFiles.pageClasses),
-    arrayOverlaps(reportFiles.pageClasses, readableClasses),
+  const deletedCopy = tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.userId, userId),
+        eq(jobs.kind, "process_report"),
+        sql`${jobs.payload}->>'reportId' = ${id}`,
+        sql`(${jobs.payload}->'covered') ? ${coveredHash()}`,
+      ),
+    );
+  const required = and(
+    notExists(deletedCopy),
+    or(isNull(reportFiles.pageClasses), arrayOverlaps(reportFiles.pageClasses, readableClasses)),
   );
+  const withResults = and(required, notInArray(reportFiles.id, emptyLabs));
+  const paid = paidReport(storedReport.id, userId);
   const rows = await tx
     .select({ id: reportFiles.id })
     .from(reportFiles)
-    .where(and(kept, notExists(uncoveredFiles(id, profileId, unfinished, required))))
+    .where(
+      and(
+        kept,
+        or(
+          notExists(uncoveredFiles(id, profileId, unfinished, required)),
+          and(
+            inArray(reportFiles.id, emptyLabs),
+            notExists(uncoveredFiles(id, profileId, unfinished, withResults, paid)),
+          ),
+        ),
+      ),
+    )
     .limit(1);
   if (rows.length) await refundHeldCredits(tx, userId, [id]);
 }
@@ -674,11 +734,18 @@ export async function saveReportResult(
     measurements: Omit<typeof studyMeasurements.$inferInsert, "studyId">[];
   }[] = [],
   findingRows: (typeof findings.$inferInsert)[] = [],
-  fileLabs: { id: string; labName: string | null }[] = [],
+  fileUpdates: {
+    id: string;
+    labName?: string | null;
+    sha256?: string;
+    pageClasses?: PageClass[];
+  }[] = [],
   skip: (current: ReportStatus) => boolean = () => false,
   jobId?: string,
   onDuplicate?: (tx: Tx, reportId: string) => Promise<void>,
-): Promise<boolean | "skipped" | "duplicate"> {
+  historyIds: string[] = [],
+  emptyLabs: string[] = [],
+): Promise<boolean | "skipped" | "stale" | "duplicate"> {
   const cipher = await cipherForReport(id);
   if (!cipher) return false;
   const { title: plainTitle, doctorQuestions, narrative, birth, ...rest } = report;
@@ -699,7 +766,7 @@ export async function saveReportResult(
     if (await isAccountDeleted(owner.userId, tx)) return false;
     await lockBirthProfile(tx, owner.profileId, birth);
     const [locked] = await tx
-      .select({ status: reports.status })
+      .select({ status: reports.status, episodeId: reports.episodeId })
       .from(reports)
       .where(eq(reports.id, id))
       .for("no key update");
@@ -707,6 +774,14 @@ export async function saveReportResult(
     if (skip(locked.status)) return "skipped" as const;
     const funded = await hasFundedJob(tx, id, jobId);
     if (!funded) return "skipped" as const;
+    if (historyIds.length > 0) {
+      const [history] = await tx
+        .select({ complete: sql<boolean>`count(*) = ${historyIds.length}` })
+        .from(reports)
+        .where(and(eq(reports.profileId, owner.profileId), inArray(reports.id, historyIds)));
+      const complete = history?.complete;
+      if (!complete) return "stale" as const;
+    }
     const rows = !jobId
       ? []
       : await tx
@@ -724,12 +799,12 @@ export async function saveReportResult(
       await onDuplicate?.(tx, id);
       return "duplicate" as const;
     }
-    await refundCoveredUpload(tx, owner.userId, owner.profileId, id, jobId);
-    for (const file of fileLabs) {
-      await tx
-        .update(reportFiles)
-        .set({ labName: file.labName })
-        .where(eq(reportFiles.id, file.id));
+    await clearReportText(tx, [
+      { profileId: owner.profileId, episodeId: locked.episodeId, affectsText: true },
+    ]);
+    await refundCoveredUpload(tx, owner.userId, owner.profileId, id, emptyLabs, jobId);
+    for (const { id: fileId, ...patch } of fileUpdates) {
+      await tx.update(reportFiles).set(patch).where(eq(reportFiles.id, fileId));
     }
     await tx.delete(reportMarkers).where(eq(reportMarkers.reportId, id));
     await tx.delete(followUps).where(eq(followUps.reportId, id));
@@ -803,11 +878,25 @@ export async function requeueFailedReport(
       return;
     }
     check(uploads, waiting);
-    await retireJobs(tx, unfinishedJobsOf([id]), ownerUserId);
+    const unfinished = unfinishedJobsOf([id]);
+    const covered = sql<string[]>`${jobs.payload}->'covered'`;
+    const [previous] = await tx
+      .select({ covered })
+      .from(jobs)
+      .where(
+        and(
+          unfinished,
+          eq(jobs.userId, ownerUserId),
+          eq(jobs.kind, "process_report"),
+          isNotNull(covered),
+        ),
+      )
+      .limit(1);
+    await retireJobs(tx, unfinished, ownerUserId);
     await tx.insert(jobs).values({
       kind: "process_report",
       userId: ownerUserId,
-      payload: { reportId: id, userId: ownerUserId, operatorRetry },
+      payload: { reportId: id, userId: ownerUserId, operatorRetry, covered: previous?.covered },
     });
   });
 }
@@ -909,31 +998,192 @@ export async function queueDraftReport(ownerUserId: string, id: string) {
 
 type IsUnfinished = (status: ReportStatus) => boolean;
 
+type HistoryRewrite = { findVisits: typeof findVisits; rewrite: typeof rewriteHistory };
+
+async function loadRewrites(
+  tx: Tx,
+  match: SQL | undefined,
+  history?: HistoryRewrite & { cipher: Cipher },
+) {
+  if (!history) return [];
+  const { cipher, findVisits, rewrite } = history;
+  const [target] = await tx
+    .select({ id: reports.id, profileId: reports.profileId })
+    .from(reports)
+    .where(match)
+    .for("update");
+  if (!target) return;
+  const others = await tx
+    .select({ id: reports.id, status: reports.status, questions: reports.doctorQuestions })
+    .from(reports)
+    .where(
+      and(
+        eq(reports.profileId, target.profileId),
+        inArray(reports.status, ["done", "processing"]),
+        ne(reports.id, target.id),
+      ),
+    );
+  if (!others.length) return [];
+  const ids = others.map(({ id }) => id);
+  const visits = await findVisits([target.id, ...ids], tx);
+  const removed = { ...visits.get(target.id)!.visit, reportId: target.id };
+  const remaining = new Map(
+    others.map(({ id, status }) => [id, { ...visits.get(id)!, status }] as const),
+  );
+  const links = await tx
+    .select({
+      earlierReportId: reportLinks.earlierReportId,
+      laterReportId: reportLinks.laterReportId,
+      state: reportLinks.state,
+    })
+    .from(reportLinks)
+    .where(inArray(reportLinks.earlierReportId, ids));
+  const rows = await tx.select().from(findings).where(inArray(findings.reportId, ids));
+  const grouped = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = grouped.get(row.reportId) ?? [];
+    group.push(row);
+    grouped.set(row.reportId, group);
+  }
+  const stored = others.flatMap(({ id, questions }) => {
+    try {
+      const doctorQuestions = cipher.decryptJson<string[]>(questions) ?? [];
+      const findings = (grouped.get(id) ?? []).map((row) => ({
+        ...row,
+        title: cipher.decrypt(row.title),
+        body: cipher.decrypt(row.body),
+      }));
+      return [{ id, doctorQuestions, findings }];
+    } catch {
+      return [];
+    }
+  });
+  return rewrite(removed, remaining, stored, links).map(({ id, findings, doctorQuestions }) => ({
+    id,
+    doctorQuestions: cipher.encryptJson(doctorQuestions),
+    rows: findings?.map((row) => ({
+      ...row,
+      reportId: id,
+      title: cipher.encrypt(row.title),
+      body: cipher.encrypt(row.body),
+    })),
+  }));
+}
+
 async function deleteOwnedReports(
   ownerUserId: string,
   where: SQL | undefined,
   isUnfinished: IsUnfinished,
+  history?: HistoryRewrite & { cipher: Cipher },
 ) {
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
     const match = and(where, ownedBy(ownerUserId));
-    const deleted = await tx.delete(reports).where(match).returning(deletedReportColumns);
-    await clearDeletedReportText(tx, deleted);
-    const unfinished = deleted.filter(({ status }) => isUnfinished(status)).map(({ id }) => id);
-    const completed = deleted.filter(({ status }) => !isUnfinished(status)).map(({ id }) => id);
+    const changes = await loadRewrites(tx, match, history);
+    if (!changes) return { deletedCount: 0 };
+    for (const { id, rows, doctorQuestions } of changes) {
+      await tx
+        .update(reports)
+        .set({ doctorQuestions, translations: null })
+        .where(eq(reports.id, id));
+      if (!rows) continue;
+      await tx.delete(findings).where(eq(findings.reportId, id));
+      if (rows.length) await tx.insert(findings).values(rows);
+    }
+    const pending = alias(reports, "pending");
+    const file = alias(reportFiles, "pending_file");
+    const coverage = tx
+      .select({
+        jobId: jobs.id,
+        hashes: sql`jsonb_agg(distinct ${coveredHash()})`.as("hashes"),
+      })
+      .from(reports)
+      .innerJoin(reportFiles, eq(reportFiles.reportId, reports.id))
+      .innerJoin(pending, eq(pending.profileId, reports.profileId))
+      .innerJoin(file, eq(file.reportId, pending.id))
+      .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${pending.id}::text`)
+      .where(
+        and(
+          match,
+          or(
+            eq(reports.status, "done"),
+            and(eq(reports.status, "processing"), isNotNull(reports.patterns)),
+          ),
+          paidReport(reports.id, ownerUserId),
+          isNull(reportFiles.skipReason),
+          isNotNull(reportFiles.sha256),
+          isNull(file.skipReason),
+          or(isNull(file.sha256), eq(file.sha256, reportFiles.sha256)),
+          inArray(pending.status, ["queued", "processing", "paused"]),
+          eq(jobs.userId, ownerUserId),
+          eq(jobs.kind, "process_report"),
+          inArray(jobs.status, ["queued", "running", "paused_budget"]),
+          paidReport(pending.id, ownerUserId),
+        ),
+      )
+      .groupBy(jobs.id)
+      .as("coverage");
+    await tx
+      .update(jobs)
+      .set({
+        payload: sql`jsonb_set(${jobs.payload}, '{covered}',
+          coalesce(${jobs.payload}->'covered', '[]'::jsonb) || ${coverage.hashes})`,
+      })
+      .from(coverage)
+      .where(eq(jobs.id, coverage.jobId));
+    const deleted = await tx
+      .delete(reports)
+      .where(match)
+      .returning({
+        ...deletedReportColumns,
+        abandoned: sql<boolean | null>`${reports.status} = 'processing' and (
+          select ${jobs.status} from ${jobs}
+          where ${jobs.userId} = ${ownerUserId}
+            and ${jobs.kind} = 'process_report'
+            and ${jobs.payload}->>'reportId' = ${reports}.id::text
+          order by ${jobs.createdAt} desc, ${jobs.id} desc
+          limit 1
+        ) = 'failed'`,
+      });
+    await clearReportText(tx, deleted);
+    const unfinished = deleted
+      .filter(({ status, abandoned }) => abandoned || isUnfinished(status))
+      .map(({ id }) => id);
+    const completed = deleted
+      .filter(({ status, abandoned }) => !abandoned && !isUnfinished(status))
+      .map(({ id }) => id);
     await closeReportJobs(tx, completed);
     await refundHeldCredits(tx, ownerUserId, unfinished);
     const ids = deleted.map((row) => row.id);
+    await clearReportJobErrors(tx, ids);
     if (ids.length > 0) await retireJobs(tx, unfinishedJobsOf(ids), ownerUserId);
     return { deletedCount: ids.length };
   });
 }
 
-export async function deleteReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
+export async function deleteReport(
+  ownerUserId: string,
+  id: string,
+  isUnfinished: IsUnfinished,
+  history: HistoryRewrite,
+) {
+  const cipher = await cipherFor(ownerUserId);
   return deleteOwnedReports(
     ownerUserId,
-    and(eq(reports.id, id), ne(reports.status, "processing")),
+    and(
+      eq(reports.id, id),
+      or(
+        ne(reports.status, "processing"),
+        notExists(
+          db
+            .select({ id: jobs.id })
+            .from(jobs)
+            .where(unfinishedJobsOf([id])),
+        ),
+      ),
+    ),
     isUnfinished,
+    { ...history, cipher },
   );
 }
 

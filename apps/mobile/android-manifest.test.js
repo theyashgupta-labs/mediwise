@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { reportMimes } from "@mediwise/shared";
 import { expect, test } from "vitest";
 
 const xml = readFileSync(
@@ -33,7 +34,7 @@ test.each(["SEND", "SEND_MULTIPLE"])(
     expect(shares[0]).toContain("android.intent.category.DEFAULT");
     expect(
       [...shares.join("").matchAll(/android:mimeType="([^"]+)"/g)].map((match) => match[1]).sort(),
-    ).toEqual(["application/pdf", "image/heic", "image/jpeg", "image/png"]);
+    ).toEqual([...reportMimes].sort());
   },
 );
 
@@ -52,4 +53,17 @@ test("Android debug installs separately with a test name", () => {
   for (const key of ["app_name", "title_activity_main"]) {
     expect(names).toContain(`<string name="${key}">MediWise Test</string>`);
   }
+});
+
+test("the instrumented test expects the debug app package", () => {
+  const test = readFileSync(
+    new URL(
+      "./android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  expect(test).toContain(
+    'assertEquals("me.theyashgupta.mediwise.test", appContext.getPackageName())',
+  );
 });

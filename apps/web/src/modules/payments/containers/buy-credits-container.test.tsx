@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { CheckoutResult } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -112,6 +112,8 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     await app.renderApp("/credits", { locale });
 
     expect(await screen.findByText(t.credits.none)).toBeTruthy();
+    const empty = locale === "en" ? "No credit packs are available." : "कोई क्रेडिट पैक उपलब्ध नहीं है।";
+    expect(await screen.findByText(empty)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: t.payments.buy.title })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.payments.buy.buy })).toBeNull();
   });
@@ -273,4 +275,16 @@ test("a closed checkout shows no status and lets the user buy again", async () =
   await waitFor(() => expect(buy).toHaveProperty("disabled", false));
   expect(screen.queryByRole("status")).toBeNull();
   expect(requests.some((r) => r.path.startsWith("/payments/orders/"))).toBe(false);
+});
+
+test("the page shows progress while it checks a returned order", async () => {
+  app.fakeNetwork({
+    "GET /me": () => app.me,
+    "GET /profiles": () => [app.selfProfile],
+    "GET /payments/packs": () => packs,
+    [`GET /payments/orders/${orderId}`]: app.never,
+  });
+  await app.renderApp(`/credits?order=${orderId}`);
+  await screen.findByRole("heading", { name: messages.en.payments.buy.title });
+  expect(within(screen.getByRole("main")).getByText(messages.en.common.loading)).toBeTruthy();
 });

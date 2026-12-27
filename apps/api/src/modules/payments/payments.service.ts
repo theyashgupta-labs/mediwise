@@ -22,7 +22,7 @@ export function listPacks() {
 /** Only server configuration can set prices and credits. */
 export async function createOrder(userId: string, email: string, packId: string) {
   const pack = paymentPacks.find((candidate) => candidate.id === packId);
-  if (!pack) throw new AppError(400, "This pack does not exist.");
+  if (!pack) throw new AppError(400, "This credit pack does not exist.");
   const id = randomUUID();
   const { sessionId } = await provider.createOrder({
     orderId: id,
@@ -44,7 +44,7 @@ export async function createOrder(userId: string, email: string, packId: string)
 
 export async function getOrder(userId: string, id: string) {
   const order = await repo.findUserOrder(userId, id);
-  if (!order) throw new AppError(404, "Order not found");
+  if (!order) throw new AppError(404, "We could not find this order");
   return order;
 }
 

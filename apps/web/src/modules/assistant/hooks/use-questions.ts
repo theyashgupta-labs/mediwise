@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api";
 import type { Question } from "../types";
 
@@ -39,10 +40,12 @@ export function useAskQuestion(profileId: string) {
         else inFlight.delete(key);
       }
     },
-    onSuccess: (item) =>
+    onSuccess: (item) => {
+      if (item.cleared) return;
       queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) =>
         list.some(({ id }) => id === item.id) ? list : [item, ...list],
-      ),
+      );
+    },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["me"] }),
   });
 }
@@ -51,6 +54,7 @@ export function useFlagQuestion(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: flagQuestion,
+    onError: (error) => toast.error(error.message),
     onSuccess: (flagged) =>
       queryClient.setQueryData<Question[]>(questionsKey(profileId), (list = []) =>
         list.map((item) => (item.id === flagged.id ? flagged : item)),
