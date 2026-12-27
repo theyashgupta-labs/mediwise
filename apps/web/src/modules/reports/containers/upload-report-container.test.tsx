@@ -13,7 +13,15 @@ async function openShare(match: () => Promise<unknown>, locale: "en" | "hi" = "e
   familyNetwork({
     "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
   });
-  vi.stubGlobal("caches", { match, delete: async () => true });
+  let stored = true;
+  vi.stubGlobal("caches", {
+    match: async () => (stored ? match() : undefined),
+    delete: async () => {
+      const existed = stored;
+      stored = false;
+      return existed;
+    },
+  });
   await renderApp("/reports/upload?shared=1", { locale });
 }
 
@@ -48,6 +56,12 @@ test("an empty mobile file warns without blocking the readable file", async () =
   expect(screen.queryByText(empty.name)).toBeNull();
   const submit = screen.getByTestId("upload-submit");
   await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+  fireEvent.change(screen.getByTestId("upload-input"), {
+    target: { files: [new File(["sample"], "retry.pdf", { type: "application/pdf" })] },
+  });
+  expect(screen.getByText("retry.pdf")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(upload.shared(1))).toBeTruthy();
 });
 
 test("adding a file clears the warning without counting an empty share", async () => {

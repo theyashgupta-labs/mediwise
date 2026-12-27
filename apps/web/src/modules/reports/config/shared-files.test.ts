@@ -19,7 +19,7 @@ function storeShare(sharedAt?: string) {
   const form = new FormData();
   form.append("files", new File(["Sample panel"], "panel.pdf"));
   if (sharedAt !== undefined) form.set("sharedAt", sharedAt);
-  const stored = new Map([["mediwise-share", form]]);
+  const stored = new Map<string, FormData | string>([["mediwise-share", form]]);
   vi.stubGlobal("caches", {
     match: async (key: string, { cacheName }: { cacheName: string }) => {
       const body = stored.get(cacheName);
@@ -64,9 +64,24 @@ test("a missing share stays silent and clears the cache", async () => {
 
 test("session cleanup deletes a share that cannot be parsed", async () => {
   const stored = storeShare();
-  vi.spyOn(caches, "match").mockResolvedValue(new Response("invalid"));
+  stored.set("mediwise-share", "invalid");
   await clearExpiredShare();
   expect(stored.size).toBe(0);
+});
+
+test("session cleanup still deletes an expired share on the upload page", async () => {
+  vi.stubGlobal("location", { search: "?shared=1" });
+  const stored = storeShare(String(now - 600_001));
+  await clearExpiredShare();
+  expect(stored.size).toBe(0);
+});
+
+test("a failed cache deletion still returns readable files", async () => {
+  storeShare(String(now));
+  vi.spyOn(caches, "delete").mockRejectedValue(new Error("Deletion failed"));
+  const { files, unreadable } = await takeSharedFiles();
+  expect(files.map((file) => file.name)).toEqual(["panel.pdf"]);
+  expect(unreadable).toBe(false);
 });
 
 test("a failed cache read warns on upload", async () => {
@@ -74,9 +89,12 @@ test("a failed cache read warns on upload", async () => {
   expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
 });
 
-test("a share that cannot be parsed warns on upload and is discarded", async () => {
+test("session cleanup keeps an unparseable share until upload can warn and discard it", async () => {
+  vi.stubGlobal("location", { search: "?shared=1" });
   const stored = storeShare();
-  vi.spyOn(caches, "match").mockResolvedValue(new Response("invalid"));
+  stored.set("mediwise-share", "invalid");
+  await clearExpiredShare();
+  expect(stored.size).toBe(1);
   expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
   expect(stored.size).toBe(0);
 });

@@ -17,10 +17,15 @@ export async function clearSharedFiles() {
   if ("caches" in globalThis) await caches.delete(shareCache);
 }
 
+/** Startup cleanup runs before the upload page can warn about an unparseable share. */
 export async function clearExpiredShare() {
   if (!("caches" in globalThis)) return;
   const response = await caches.match(shareKey, { cacheName: shareCache });
-  if (response && !(await freshShare(response).catch(() => null))) await clearSharedFiles();
+  if (!response) return;
+  const keep = await freshShare(response).catch(
+    () => "location" in globalThis && location.search.includes("shared=1"),
+  );
+  if (!keep) await clearSharedFiles();
 }
 
 /**
@@ -35,7 +40,7 @@ export async function takeSharedFiles() {
   if (!("caches" in globalThis)) return { files, unreadable };
   try {
     const response = await caches.match(shareKey, { cacheName: shareCache });
-    await clearSharedFiles();
+    await clearSharedFiles().catch(() => undefined);
     if (!response) return { files, unreadable };
     const form = await freshShare(response);
     for (const file of form?.getAll("files") ?? []) {
