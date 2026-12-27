@@ -49,6 +49,20 @@ export async function getOrder(userId: string, id: string) {
   return order;
 }
 
+function paymentRule(price: number, paymentId?: string): repo.PaymentRule {
+  return (purchase, totalPaise) => {
+    const extras = new Set<string>(purchase.note ? JSON.parse(purchase.note) : []);
+    const previousSize = extras.size;
+    if (paymentId && paymentId !== purchase.paymentRef) extras.add(paymentId);
+    const coveredPaise = extras.size * price;
+    return {
+      note: extras.size > previousSize ? JSON.stringify([...extras]) : null,
+      uncoveredPaise: Math.max(0, totalPaise - coveredPaise),
+      keepStatus: extras.size > 0 && totalPaise <= coveredPaise,
+    };
+  };
+}
+
 /** Acknowledge unrelated events to stop provider retries. */
 export async function handleWebhook(rawBody: string, header: (name: string) => string | undefined) {
   if (!(await provider.verifyWebhook(rawBody, header))) {
@@ -69,14 +83,20 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
       `webhook event=${event.kind} order=${event.orderId} webhookPaise=${event.amount} orderPaise=${order?.amount ?? "none"}`,
     );
   }
+  const rule = paymentRule(order.amount, event.paymentId);
   if (event.kind === "paid") {
-    if (await repo.recordPurchase(order, event.paymentId)) {
+    if (await repo.recordPurchase(order, event.paymentId, rule)) {
       log.info(`payment credited order=${order.id} credits=${order.credits}`);
     }
     return;
   }
-  const credits = await repo.recordRefund(order, event.refundId, event.amount, (totalPaise) =>
-    Math.min(order.credits, Math.round((order.credits * totalPaise) / order.amount)),
+  const credits = await repo.recordRefund(
+    order,
+    event.refundId,
+    event.amount,
+    (totalPaise) =>
+      Math.min(order.credits, Math.round((order.credits * totalPaise) / order.amount)),
+    rule,
   );
   if (credits !== undefined) {
     log.info(`refund debited order=${order.id} credits=${credits}`);

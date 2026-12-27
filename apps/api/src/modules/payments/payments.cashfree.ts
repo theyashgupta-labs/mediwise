@@ -100,6 +100,7 @@ export const cashfreeProvider: PaymentProvider = {
         kind: "refunded",
         orderId: refund.order_id,
         refundId: refund.cf_refund_id,
+        ...(refund.cf_payment_id === undefined ? {} : { paymentId: refund.cf_payment_id }),
         amount: toPaise(refund.refund_amount),
       };
     }

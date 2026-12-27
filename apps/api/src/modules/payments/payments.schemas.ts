@@ -28,6 +28,7 @@ export const cashfreeRefundSchema = z.object({
   data: z.object({
     refund: z.object({
       cf_refund_id: cashfreeId,
+      cf_payment_id: cashfreeId.optional(),
       order_id: z.string(),
       refund_amount: cashfreeAmount,
       refund_status: z.string(),

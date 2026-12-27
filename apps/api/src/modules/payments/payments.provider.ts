@@ -1,6 +1,6 @@
 export type PaymentEvent =
   | { kind: "paid"; orderId: string; paymentId: string; amount: number }
-  | { kind: "refunded"; orderId: string; refundId: string; amount: number }
+  | { kind: "refunded"; orderId: string; refundId: string; paymentId?: string; amount: number }
   | { kind: "ignored"; type: string };
 
 export type CreateProviderOrder = {
