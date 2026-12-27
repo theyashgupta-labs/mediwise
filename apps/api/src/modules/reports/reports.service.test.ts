@@ -13,6 +13,7 @@ import { atClaudeFailureLimit, pendingSave, recordClaudeFailure } from "../spend
 import * as repo from "./reports.repo.js";
 import {
   createReport,
+  deleteDraftReport,
   deleteReport,
   getReportDetail,
   isUnfinished,
@@ -159,6 +160,7 @@ vi.mock("./reports.repo.js", () => ({
   requeueFailedReport: vi.fn(),
   updateReportStatus: vi.fn(),
   deleteReport: edge.drop,
+  deleteDraftReport: vi.fn(),
   deleteDraftsCreatedBefore: edge.drop,
   insertDraftReport: vi.fn(),
 }));
@@ -734,6 +736,17 @@ test("parallel Hindi translations for one account call Claude once near the mont
   for (const result of results) {
     if (result.status === "rejected") expect(result.reason).toMatchObject({ status: 503 });
   }
+});
+
+test("draft cleanup returns 404 when another delete removes the report first", async () => {
+  const lookup = repo.findReportById;
+  const reads = vi.spyOn(repo, "findReportById");
+  onTestFinished(() => {
+    reads.mockRestore();
+  });
+  reads.mockImplementationOnce(lookup).mockResolvedValueOnce(undefined);
+  vi.mocked(repo.deleteDraftReport).mockResolvedValueOnce({ deletedCount: 0 });
+  await expect(deleteDraftReport("owner", "id")).rejects.toMatchObject({ status: 404 });
 });
 
 test("failed draft cleanup logs only the report id and error name and preserves the storage error", async () => {

@@ -834,8 +834,15 @@ export function deleteDraftsCreatedBefore(userId: string, before: Date) {
 
 export async function deleteDraftReport(userId: string, id: string) {
   const report = await getReport(userId, id);
-  const { deletedCount } = await repo.deleteDraftReport(userId, id, isUnfinished);
-  if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  const { deletedCount } = await repo.deleteDraftReport(
+    userId,
+    id,
+    (status) => status === "processing" || isUnfinished(status),
+  );
+  if (deletedCount === 0) {
+    await getReport(userId, id);
+    throw new AppError(409, "This file is already in your reports.");
+  }
   purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();
 }

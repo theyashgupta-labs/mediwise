@@ -73,6 +73,7 @@ test("Upload creates a new report for the profile selected on retry", async () =
       .fn(() => ({ id: nextId, uploadUrls }))
       .mockReturnValueOnce({ id, uploadUrls }),
     [`POST /reports/${id}/uploaded`]: () => problem(503, "Confirmation unavailable"),
+    [`DELETE /reports/${id}/draft`]: () => problem(404),
     [`GET /reports/${id}`]: () => ({ id, status: "draft" }),
     [`DELETE /reports/${id}`]: () => new Response(null, { status: 204 }),
     [`POST /reports/${nextId}/uploaded`]: () => ({
@@ -115,6 +116,7 @@ test("Upload creates a new report for the profile selected on retry", async () =
     { method: "POST", path: "/reports", body: { profileId: selfProfile.id } },
     { method: "POST", path: `/reports/${id}/uploaded` },
     { method: "POST", path: `/reports/${id}/uploaded` },
+    { method: "DELETE", path: `/reports/${id}/draft` },
     { method: "GET", path: `/reports/${id}` },
     { method: "DELETE", path: `/reports/${id}` },
     { method: "POST", path: "/reports", body: { profileId: memberProfile.id } },
