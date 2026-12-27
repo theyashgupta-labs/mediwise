@@ -73,6 +73,7 @@ test("Upload creates a new report for the profile selected on retry", async () =
       .fn(() => ({ id: nextId, uploadUrls }))
       .mockReturnValueOnce({ id, uploadUrls }),
     [`POST /reports/${id}/uploaded`]: () => problem(503, "Confirmation unavailable"),
+    [`GET /reports/${id}`]: () => ({ id, status: "draft" }),
     [`DELETE /reports/${id}`]: () => new Response(null, { status: 204 }),
     [`POST /reports/${nextId}/uploaded`]: () => ({
       id: nextId,
@@ -107,10 +108,13 @@ test("Upload creates a new report for the profile selected on retry", async () =
   await within(switcher).findByText(memberProfile.name);
   fireEvent.click(screen.getByTestId("upload-submit"));
   await waitFor(() => expect(window.location.pathname).toBe(`/reports/${nextId}`));
-  const writes = requests.filter(({ method }) => method === "POST" || method === "DELETE");
-  expect(writes).toMatchObject([
+  const uploadRequests = requests.filter(
+    ({ method, path }) => method === "POST" || method === "DELETE" || path === `/reports/${id}`,
+  );
+  expect(uploadRequests).toMatchObject([
     { method: "POST", path: "/reports", body: { profileId: selfProfile.id } },
     { method: "POST", path: `/reports/${id}/uploaded` },
+    { method: "GET", path: `/reports/${id}` },
     { method: "DELETE", path: `/reports/${id}` },
     { method: "POST", path: "/reports", body: { profileId: memberProfile.id } },
     { method: "POST", path: `/reports/${nextId}/uploaded` },
