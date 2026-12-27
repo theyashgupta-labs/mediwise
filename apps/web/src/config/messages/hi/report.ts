@@ -225,6 +225,7 @@ export const report: Messages["report"] = {
   deleteDialog: {
     title: "यह रिपोर्ट हटाएँ?",
     description: review("इससे रिपोर्ट, उसकी फ़ाइलें और उसके मान हट जाएँगे। आप इसे वापस नहीं ला सकते।"),
+    savedAnswers: review("जब तक आप चैट साफ़ नहीं करते, सहायक के सहेजे गए उत्तर बने रहते हैं।"),
     cancel: "रद्द करें",
     deleting: "हटाई जा रही है",
     confirm: "हटाएँ",

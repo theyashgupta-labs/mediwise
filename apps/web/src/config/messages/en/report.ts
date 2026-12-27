@@ -213,6 +213,7 @@ export const report = {
   deleteDialog: {
     title: "Delete this report?",
     description: "This deletes the report, its files and its values. You cannot undo this.",
+    savedAnswers: "Saved assistant answers stay until you clear the chat.",
     cancel: "Cancel",
     deleting: "Deleting",
     confirm: "Delete",

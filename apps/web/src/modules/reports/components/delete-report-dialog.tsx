@@ -33,7 +33,10 @@ export function DeleteReportDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t.deleteDialog.title}</DialogTitle>
-          <DialogDescription>{t.deleteDialog.description}</DialogDescription>
+          <DialogDescription>
+            {t.deleteDialog.description}{" "}
+            <span className="block">{t.deleteDialog.savedAnswers}</span>
+          </DialogDescription>
         </DialogHeader>
         {error && <FormError message={error} />}
         <DialogFooter>
