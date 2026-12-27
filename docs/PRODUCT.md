@@ -59,7 +59,7 @@ Out of v1 (do not build, do not scaffold):
 
 - Medications, vitals, push, email and WhatsApp reminders, home blood draw booking, story recap, payments and plans, landing page, iOS app.
 
-The code now includes vitals from examination reports, optional payments and iOS builds.
+Later tickets added vitals from examination reports, optional payments and iOS builds.
 
 ## Screens
 
