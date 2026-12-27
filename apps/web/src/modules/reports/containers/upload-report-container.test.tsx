@@ -1,9 +1,9 @@
 /** @vitest-environment jsdom */
 import { policyVersion } from "@mediwise/shared";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { familyNetwork, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 const upload = messages.en.reports.upload;
 
@@ -32,6 +32,60 @@ async function shareFiles(...files: File[]) {
   await openShare(async () => ({ formData: async () => form }));
 }
 
+async function sharePhoto(type: string) {
+  await shareFiles(new File(["photo"], `photo.${type}`, { type: `image/${type}` }));
+  const main = await screen.findByRole("main");
+  const switcher = await within(main).findByTestId("profile-switcher-inline");
+  await within(switcher).findByText(selfProfile.name);
+}
+
+function pickPdf() {
+  const file = new File(["report"], "manual.pdf", { type: "application/pdf" });
+  fireEvent.change(screen.getByTestId("upload-input"), { target: { files: [file] } });
+}
+
+test("a shared JPEG joins the selected files only after Add", async () => {
+  Object.assign(URL, { createObjectURL: () => "blob:photo", revokeObjectURL: vi.fn() });
+  await sharePhoto("jpeg");
+  expect(await screen.findByText("photo.jpeg")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: upload.selected })).toBeNull();
+  expect(screen.queryByText(upload.shared(1))).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
+
+  pickPdf();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
+  const selected = within(screen.getByRole("region", { name: upload.selected }));
+  expect(selected.queryByText("photo.jpeg")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: upload.addShared }));
+  expect(selected.getByText("manual.pdf")).toBeTruthy();
+  expect(selected.getByText("photo.jpeg")).toBeTruthy();
+  expect(screen.getByText(upload.shared(1))).toBeTruthy();
+  expect(screen.queryByText(upload.sharedPrompt(1))).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(false);
+});
+
+test("Remove discards the share and keeps files picked by hand", async () => {
+  await sharePhoto("jpeg");
+  const remove = await screen.findByRole("button", { name: upload.removeShared });
+  pickPdf();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(remove);
+  expect(screen.getByText("manual.pdf")).toBeTruthy();
+  expect(screen.queryByText("photo.jpeg")).toBeNull();
+  expect(screen.queryByText(upload.sharedPrompt(1))).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(false);
+  expect(screen.queryByText(upload.shared(1))).toBeNull();
+});
+
+test("a shared HEIC shows the format error only after Add", async () => {
+  await sharePhoto("heic");
+  const add = await screen.findByRole("button", { name: upload.addShared });
+  expect(screen.queryByText(upload.errors.wrongType)).toBeNull();
+  fireEvent.click(add);
+  expect(await screen.findByText(upload.errors.wrongType)).toBeTruthy();
+  expect(screen.queryByText(upload.shared(1))).toBeNull();
+});
+
 test.each(["cache", "form"])("a failed %s read warns and clears shared", async (failure) => {
   await openShare(async () => {
     if (failure === "cache") throw new Error("Unavailable");
@@ -46,10 +100,23 @@ test("an unreadable share shows the Hindi warning in Hindi", async () => {
   expect(await screen.findByText(messages.hi.reports.upload.errors.unreadable)).toBeTruthy();
 });
 
+test("a mixed share warns and prompts only for the readable file", async () => {
+  const empty = new File([], "missing.pdf", { type: "application/octet-stream" });
+  const report = new File(["sample"], "sample.pdf", { type: "application/pdf" });
+  await shareFiles(empty, report);
+  expect((await screen.findByRole("alert")).textContent).toBe(upload.errors.unreadable);
+  expect(screen.getByRole("heading", { name: upload.sharedPrompt(1) })).toBeTruthy();
+  expect(screen.getByText(report.name)).toBeTruthy();
+  expect(screen.queryByText(empty.name)).toBeNull();
+  expect(screen.queryByLabelText(upload.selected)).toBeNull();
+  expect(screen.getByTestId("upload-submit").hasAttribute("disabled")).toBe(true);
+});
+
 test("an empty mobile file warns without blocking the readable file", async () => {
   const empty = new File([], "missing.pdf", { type: "application/octet-stream" });
   const report = new File(["sample"], "sample.pdf", { type: "application/pdf" });
   await shareFiles(empty, report);
+  fireEvent.click(await screen.findByRole("button", { name: upload.addShared }));
   expect((await screen.findByRole("alert")).textContent).toBe(upload.errors.unreadable);
   expect(screen.getByText(upload.shared(1))).toBeTruthy();
   expect(screen.getByText(report.name)).toBeTruthy();
@@ -79,6 +146,7 @@ test("adding a file clears the warning without counting an empty share", async (
 
 test("a shared HEIC shows the format error without the upload instructions", async () => {
   await shareFiles(new File(["photo"], "photo.heic", { type: "image/heic" }));
+  fireEvent.click(await screen.findByRole("button", { name: upload.addShared }));
   expect(await screen.findByText(upload.errors.wrongType)).toBeTruthy();
   expect(screen.queryByText(upload.shared(1))).toBeNull();
 });
@@ -86,6 +154,7 @@ test("a shared HEIC shows the format error without the upload instructions", asy
 test("a shared JPEG shows the upload instructions", async () => {
   Object.assign(URL, { createObjectURL: () => "blob:photo", revokeObjectURL: vi.fn() });
   await shareFiles(new File(["photo"], "photo.jpeg", { type: "image/jpeg" }));
+  fireEvent.click(await screen.findByRole("button", { name: upload.addShared }));
   expect(await screen.findByText(upload.shared(1))).toBeTruthy();
 });
 
