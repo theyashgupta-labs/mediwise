@@ -130,7 +130,7 @@ export async function listFailedReads() {
   return failed.map((report) => {
     const failedSteps: ("narrative" | "findings")[] = [];
     if (report.status === "done") {
-      if (report.narrativeStatus === "failed") failedSteps.push("narrative");
+      if (report.narrativeFailed) failedSteps.push("narrative");
       if (report.findingsFailed) failedSteps.push("findings");
     }
     return {
