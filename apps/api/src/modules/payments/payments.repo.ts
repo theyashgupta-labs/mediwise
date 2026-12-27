@@ -6,9 +6,28 @@ import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 type PaymentOrder = typeof paymentOrders.$inferSelect;
 type NewOrder = typeof paymentOrders.$inferInsert & { userId: string };
 
-export async function insertOrder(order: NewOrder, delays: readonly number[] = []) {
+async function readOrderCounts(tx: Tx, userId: string) {
+  const { status, createdAt } = paymentOrders;
+  const [counts] = await tx
+    .select({
+      unpaid: sql`count(*) filter (where ${status} = 'created')`.mapWith(Number),
+      hourly: sql`count(*) filter (where ${createdAt} >= now() - interval '1 hour')`.mapWith(
+        Number,
+      ),
+    })
+    .from(paymentOrders)
+    .where(and(eq(paymentOrders.userId, userId), sql`${createdAt} >= now() - interval '24 hours'`));
+  return counts!;
+}
+
+export async function insertOrder(
+  order: NewOrder,
+  delays: readonly number[] = [],
+  checkLimits?: (counts: { unpaid: number; hourly: number }) => void,
+) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, order.userId);
+    checkLimits?.(await readOrderCounts(tx, order.userId));
     await tx.insert(paymentOrders).values(order);
     if (delays.length) {
       await tx.insert(jobs).values(

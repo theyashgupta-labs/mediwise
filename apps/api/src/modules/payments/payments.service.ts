@@ -3,7 +3,12 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
-import { paymentCurrency, paymentPacks } from "./payments.config.js";
+import {
+  maxOrdersPerHour,
+  maxUnpaidOrders,
+  paymentCurrency,
+  paymentPacks,
+} from "./payments.config.js";
 import type { PaymentEvent, PaymentProvider } from "./payments.provider.js";
 import * as repo from "./payments.repo.js";
 import { webhookEventSchema } from "./payments.schemas.js";
@@ -28,6 +33,20 @@ export async function createOrder(userId: string, email: string, packId: string)
   await repo.insertOrder(
     { id, userId, packId: pack.id, credits: pack.credits, amount: pack.amount },
     env.CASHFREE_STUB ? [] : checkMinutes,
+    ({ unpaid, hourly }) => {
+      if (unpaid >= maxUnpaidOrders) {
+        throw new AppError(
+          429,
+          `You have ${maxUnpaidOrders} unpaid orders from the last 24 hours. Try again later.`,
+        );
+      }
+      if (hourly >= maxOrdersPerHour) {
+        throw new AppError(
+          429,
+          `You started ${maxOrdersPerHour} orders in one hour. Try again later.`,
+        );
+      }
+    },
   );
   const { sessionId } = await provider.createOrder({
     orderId: id,
