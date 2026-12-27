@@ -218,8 +218,9 @@ HTTP 404 is correct when `PAYMENTS_ENABLED` disables payments.
 ### Safe action
 
 Search for `POST /payments/webhook`.
-Check for `webhook paid for unknown order=` or `webhook payment amount does not match order=`.
-If one of these messages appears, give the order ID to the owner privately.
+Check for `webhook event=`. `orderPaise=none` shows an unknown order.
+Another `orderPaise` value shows a wrong payment amount.
+If this message appears, give the order ID to the owner privately.
 Check for `payment credited` or `refund debited`.
 
 If payments are off, Cashfree retries webhook delivery after HTTP 404. It makes 3 retries in about 45 minutes.
