@@ -16,7 +16,9 @@ const draft = { id, uploadUrls: ["https://storage.example/report.pdf"] };
 const file = new File(["x"], "report.pdf", { type: "application/pdf" });
 const input = { profileId: selfProfile.id, files: [file] };
 const confirm = `POST /reports/${id}/uploaded`;
-const remove = `DELETE /reports/${id}`;
+const retryConfirm = `${confirm}?profileId=${selfProfile.id}`;
+const deletePath = `DELETE /reports/${id}`;
+const remove = `${deletePath}?draft=true`;
 
 function renderUpload() {
   return renderHook(() => useUploadReport().upload, {
@@ -44,7 +46,7 @@ function network(putStatus: number, handlers: Parameters<typeof fakeNetwork>[0] 
   );
   const requests = fakeNetwork({
     "POST /reports": () => draft,
-    [remove]: () => new Response(null, { status: 204 }),
+    [deletePath]: () => new Response(null, { status: 204 }),
     ...handlers,
   });
   return () => requests.map(({ method, path }) => `${method} ${path}`);
@@ -93,7 +95,7 @@ test("a 422 from confirmation deletes the draft and preserves the error", async 
 
 test("the next upload retries a failed offline deletion even after a remount", async () => {
   const first = network(0, {
-    [remove]: () => {
+    [deletePath]: () => {
       throw new TypeError("Offline");
     },
   });
@@ -121,7 +123,7 @@ test("the next upload retries a failed offline deletion even after a remount", a
 
 test("a stalled deletion releases the upload error within ten seconds and retries on the next upload", async () => {
   const first = network(500, {
-    [remove]: () => new Promise<Response>(() => {}),
+    [deletePath]: () => new Promise<Response>(() => {}),
   });
   const { result } = renderUpload();
   vi.useFakeTimers();
@@ -206,14 +208,14 @@ test.each([
     });
     await act(async () => {
       const reportId = await result.current.mutateAsync({ profileId: profile.id, files: [file] });
-      expect({ requests: retry(), reportId }).toEqual({ requests: [confirm], reportId: id });
+      expect(retry()).toEqual([`${confirm}?profileId=${profile.id}`]);
+      expect(reportId).toBe(id);
     });
   },
 );
 
 const replacementId = "00000000-0000-4000-8000-000000000127";
 const replacementConfirm = `POST /reports/${replacementId}/uploaded`;
-const read = `GET /reports/${id}`;
 
 function replacementNetwork(handlers: Parameters<typeof fakeNetwork>[0] = {}) {
   return network(200, {
@@ -243,11 +245,11 @@ test.each(["processing", "done", "failed"])(
     await act(async () => {
       await expect(result.current.upload.mutateAsync(input)).resolves.toBe(id);
     });
-    expect(requests()).toEqual([confirm]);
+    expect(requests()).toEqual([retryConfirm]);
     await act(async () => {
       await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
     });
-    expect(requests()).toEqual([confirm, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([retryConfirm, "POST /reports", replacementConfirm]);
   },
 );
 
@@ -257,7 +259,7 @@ test("repeated confirmation attempts keep the files at full progress", async () 
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status: 503 });
   });
-  expect(retry()).toEqual([confirm]);
+  expect(retry()).toEqual([retryConfirm]);
 
   let finish: () => void;
   const response = new Promise<Response>((resolve) => {
@@ -267,7 +269,7 @@ test("repeated confirmation attempts keep the files at full progress", async () 
   let attempt: Promise<string>;
   await act(async () => {
     attempt = result.current.upload.mutateAsync(input);
-    await vi.waitFor(() => expect(again()).toEqual([confirm]));
+    await vi.waitFor(() => expect(again()).toEqual([retryConfirm]));
   });
   expect(result.current.progress).toEqual([1]);
   await act(async () => {
@@ -282,10 +284,19 @@ test("a retry creates a new report when confirmation returns 404", async () => {
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
-  expect(requests()).toEqual([confirm, "POST /reports", replacementConfirm]);
+  expect(requests()).toEqual([retryConfirm, "POST /reports", replacementConfirm]);
 });
 
-test.each([403, 409, 422])(
+test("a 409 on retry deletes the draft before creating a new report", async () => {
+  const result = await failedConfirmation();
+  const requests = replacementNetwork({ [confirm]: () => new Response(null, { status: 409 }) });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
+  });
+  expect(requests()).toEqual([retryConfirm, remove, "POST /reports", replacementConfirm]);
+});
+
+test.each([403, 422])(
   "a %i on retry deletes the draft and lets the next upload start again",
   async (status) => {
     const result = await failedConfirmation();
@@ -293,49 +304,58 @@ test.each([403, 409, 422])(
     await act(async () => {
       await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status });
     });
-    expect(requests()).toEqual([confirm, remove]);
+    expect(requests()).toEqual([retryConfirm, remove]);
     await act(async () => {
       await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
     });
-    expect(requests()).toEqual([confirm, remove, "POST /reports", replacementConfirm]);
+    expect(requests()).toEqual([retryConfirm, remove, "POST /reports", replacementConfirm]);
   },
 );
 
-test.each([
-  { outcome: "a draft", status: "draft", deletion: 204 },
-  { outcome: "a queued report", status: "queued", deletion: null },
-  { outcome: "a failed read", status: null, deletion: null },
-  { outcome: "a failed deletion", status: "draft", deletion: 500 },
-])("a new file selection starts a fresh upload after $outcome", async ({ status, deletion }) => {
+test.each([204, 404, 409, 500])(
+  "a new selection starts a fresh upload after draft cleanup returns %i",
+  async (status) => {
+    const result = await failedConfirmation();
+    const requests = replacementNetwork({
+      [deletePath]: () => new Response(null, { status }),
+    });
+    const files = [new File(["x"], file.name, { type: file.type })];
+    act(() => result.current.upload.reset());
+    await act(async () => {
+      const next = result.current.upload.mutateAsync({ ...input, files });
+      await expect(next).resolves.toBe(replacementId);
+    });
+    expect(requests()).toEqual([remove, "POST /reports", replacementConfirm]);
+
+    const later = network(200, { [confirm]: () => ({ id, status: "queued" }) });
+    await act(async () => {
+      await expect(result.current.upload.mutateAsync(input)).resolves.toBe(id);
+    });
+    expect(later()).toEqual(["POST /reports", confirm]);
+  },
+);
+
+test("a changed selection waits at most ten seconds for draft cleanup", async () => {
   const result = await failedConfirmation();
   const requests = replacementNetwork({
-    [read]: () => (status ? { id, status } : new Response(null, { status: 500 })),
-    [remove]: () => new Response(null, { status: deletion ?? 204 }),
+    [deletePath]: () => new Promise<Response>(() => {}),
   });
-  const files = [new File(["x"], file.name, { type: file.type })];
-  act(() => result.current.upload.reset());
+  const files = [new File(["y"], "next.pdf", { type: file.type })];
+  vi.useFakeTimers();
   await act(async () => {
     const next = result.current.upload.mutateAsync({ ...input, files });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(requests()).toEqual([remove]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(requests()).toEqual([remove, "POST /reports", replacementConfirm]);
     await expect(next).resolves.toBe(replacementId);
   });
-  expect(requests()).toEqual([
-    read,
-    ...(deletion ? [remove] : []),
-    "POST /reports",
-    replacementConfirm,
-  ]);
-
-  const later = network(200, { [confirm]: () => ({ id, status: "queued" }) });
-  await act(async () => {
-    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(id);
-  });
-  expect(later()).toEqual(["POST /reports", confirm]);
 });
 
 async function failedReplacement(status: "queued" | "draft") {
   const result = await failedConfirmation();
   const requests = network(200, {
-    [read]: () => ({ id, status }),
+    [deletePath]: () => new Response(null, { status: status === "draft" ? 204 : 409 }),
     "POST /reports": () => {
       if (status === "queued") return new Response(null, { status: 402 });
       throw new TypeError("Offline");
@@ -351,9 +371,7 @@ async function failedReplacement(status: "queued" | "draft") {
       await expect(next).rejects.toThrow(getT().common.requestFailed);
     }
   });
-  expect(requests()).toEqual(
-    status === "draft" ? [read, remove, "POST /reports"] : [read, "POST /reports"],
-  );
+  expect(requests()).toEqual([remove, "POST /reports"]);
   act(() => result.current.upload.reset());
   return result;
 }
@@ -364,7 +382,7 @@ test("returning to the original files after a 402 confirms only the queued repor
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(id);
   });
-  expect(retry()).toEqual([confirm]);
+  expect(retry()).toEqual([retryConfirm]);
 });
 
 test("the original files get a new report after the deleted draft returns 404", async () => {
@@ -373,11 +391,11 @@ test("the original files get a new report after the deleted draft returns 404", 
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
-  expect(retry()).toEqual([confirm, "POST /reports", replacementConfirm]);
+  expect(retry()).toEqual([retryConfirm, "POST /reports", replacementConfirm]);
 });
 
 test("a 409 ends draft cleanup after a failed file upload", async () => {
-  const first = network(500, { [remove]: () => new Response(null, { status: 409 }) });
+  const first = network(500, { [deletePath]: () => new Response(null, { status: 409 }) });
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toThrow();
@@ -416,7 +434,7 @@ async function failedPhotoUpload() {
       id,
       uploadUrls: selected.map((photo) => `https://storage.example/${photo.name}`),
     }),
-    [remove]: () => new Response(null, { status: 204 }),
+    [deletePath]: () => new Response(null, { status: 204 }),
   });
   vi.stubGlobal(
     "XMLHttpRequest",

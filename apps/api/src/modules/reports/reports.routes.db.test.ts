@@ -100,7 +100,11 @@ async function draft(minutes: 0 | 59 | 61, credits = 1) {
     ...upload,
     id,
     remove: () => app.request(`/reports/${id}`, { method: "DELETE" }),
-    confirm: () => app.request(`/reports/${id}/uploaded`, { method: "POST" }),
+    confirm: (target?: string) =>
+      app.request(`/reports/${id}/uploaded${target ? `?profileId=${target}` : ""}`, {
+        method: "POST",
+      }),
+    removeDraft: () => app.request(`/reports/${id}?draft=true`, { method: "DELETE" }),
     ledger: () => db.select().from(creditsLedger).where(eq(creditsLedger.userId, userId)),
     queued: () => db.select().from(jobs).where(eq(jobs.userId, userId)),
     expire: () =>
@@ -218,6 +222,99 @@ test("a fresh draft holds the only credit until deletion without changing the le
   expect(await upload.ledger()).toEqual(before);
 });
 
+async function addParent(ownerUserId: string) {
+  const id = randomUUID();
+  await db.insert(profiles).values({
+    id,
+    ownerUserId,
+    name: "Test parent",
+    relation: "parent",
+    ancestry: "unknown",
+  });
+  return id;
+}
+
+test("confirmation queues a draft for the selected profile and charges one credit", async () => {
+  const upload = await draft(0);
+  const profileId = await addParent(upload.userId);
+  const { id } = upload;
+  const response = await upload.confirm(profileId);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ id, profileId, status: "queued" });
+  expect(await upload.rows()).toEqual([]);
+  expect(await upload.rows(profileId)).toEqual([{ id, status: "queued" }]);
+  expect(await upload.queued()).toMatchObject([{ payload: { reportId: id } }]);
+  await chargeReport(id, "job");
+  expect((await upload.ledger()).filter((row) => row.reason === "upload")).toMatchObject([
+    { reportId: id, delta: -1 },
+  ]);
+});
+
+test("confirmation requires an owned profile for a draft", async () => {
+  const upload = await draft(0);
+  const foreign = await addParent(randomUUID());
+  const response = await upload.confirm(foreign);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ title: "We could not find this profile" });
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
+  expect(await upload.queued()).toEqual([]);
+  expect(await upload.ledger()).toMatchObject([{ reason: "grant", delta: 1 }]);
+});
+
+test("a profile removed during file checks leaves the original draft in place", async () => {
+  const upload = await draft(0);
+  const profileId = await addParent(upload.userId);
+  list.mockImplementationOnce(async () => {
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    return objects;
+  });
+  const response = await upload.confirm(profileId);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ title: "We could not find this profile" });
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
+  expect(await upload.queued()).toEqual([]);
+});
+
+test("a queued report keeps its profile on later confirmations", async () => {
+  const upload = await draft(0);
+  expect((await upload.confirm()).status).toBe(200);
+  for (const target of [await addParent(upload.userId), randomUUID()]) {
+    const response = await upload.confirm(target);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ profileId: upload.profileId, status: "queued" });
+  }
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "queued" }]);
+  expect(await upload.queued()).toHaveLength(1);
+});
+
+test("draft cleanup releases a draft's credit", async () => {
+  const upload = await draft(0);
+  expect((await upload.removeDraft()).status).toBe(204);
+  expect(await upload.rows()).toEqual([]);
+  expect((await upload.create()).status).toBe(201);
+});
+
+test.each(["queued", "done"] as const)("draft cleanup preserves a %s report", async (status) => {
+  const upload = await draft(0);
+  expect((await upload.confirm()).status).toBe(200);
+  if (status === "done") {
+    await db.update(reports).set({ status }).where(eq(reports.id, upload.id));
+  }
+  expect((await upload.removeDraft()).status).toBe(409);
+  expect(await upload.rows()).toEqual([{ id: upload.id, status }]);
+  expect(await upload.queued()).toHaveLength(1);
+  if (status === "done") expect((await upload.remove()).status).toBe(204);
+});
+
+test("invalid upload and cleanup queries leave the draft unchanged", async () => {
+  const upload = await draft(0);
+  expect((await upload.confirm("invalid")).status).toBe(400);
+  const path = `/reports/${upload.id}?draft=false`;
+  expect((await upload.app.request(path, { method: "DELETE" })).status).toBe(400);
+  expect(await upload.rows()).toEqual([{ id: upload.id, status: "draft" }]);
+  expect(await upload.queued()).toEqual([]);
+});
+
 test.each([
   { credits: 1, first: "draft", status: 402 },
   { credits: 1, first: "queued", status: 402 },
@@ -228,14 +325,7 @@ test.each([
   async ({ credits, first, status }) => {
     const upload = await draft(0, credits);
     const { userId, id, app } = upload;
-    const profileId = randomUUID();
-    await db.insert(profiles).values({
-      id: profileId,
-      ownerUserId: userId,
-      name: "Test parent",
-      relation: "parent",
-      ancestry: "unknown",
-    });
+    const profileId = await addParent(userId);
     if (first === "queued") expect((await upload.confirm()).status).toBe(200);
 
     const second = await upload.create(profileId);

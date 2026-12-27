@@ -4,16 +4,16 @@ import { useRef, useState } from "react";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
-import { createReport, deleteReport, getReport, markReportUploaded, uploadFile } from "../api";
+import { createReport, deleteReportDraft, markReportUploaded, uploadFile } from "../api";
 import { toReportFile } from "./use-selected-files";
 
 const pendingDeletes = new Set<string>();
 
-async function withCleanupTimeout<T>(request: Promise<T>) {
+async function deleteDraftOnce(id: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      request,
+    await Promise.race([
+      deleteReportDraft(id),
       new Promise<never>((_, reject) => {
         timer = setTimeout(reject, 10_000);
       }),
@@ -25,7 +25,7 @@ async function withCleanupTimeout<T>(request: Promise<T>) {
 
 async function deleteDraft(id: string) {
   try {
-    await withCleanupTimeout(deleteReport(id));
+    await deleteDraftOnce(id);
   } catch (error) {
     if (!(error instanceof ProblemError && [404, 409].includes(error.status))) {
       pendingDeletes.add(id);
@@ -46,10 +46,10 @@ export function useUploadReport() {
   const [progress, setProgress] = useState<number[]>([]);
   const pending = useRef<{ id: string; files: File[] } | null>(null);
 
-  async function confirmUpload(id: string, files: File[]) {
+  async function confirmUpload(id: string, files: File[], profileId?: string) {
     setProgress(files.map(() => 1));
     try {
-      await markReportUploaded(id);
+      await markReportUploaded(id, profileId);
     } catch (error) {
       if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
         pending.current = null;
@@ -73,18 +73,15 @@ export function useUploadReport() {
         files.every((file, index) => file === previous.files[index]);
       if (sameFiles) {
         try {
-          return await confirmUpload(previous.id, files);
+          return await confirmUpload(previous.id, files, profileId);
         } catch (error) {
-          if (!(error instanceof ProblemError && error.status === 404)) throw error;
+          if (!(error instanceof ProblemError && [404, 409].includes(error.status))) throw error;
         }
       }
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        const report = await withCleanupTimeout(getReport(previous.id)).catch(() => null);
-        if (report?.status === "draft") {
-          await withCleanupTimeout(deleteReport(previous.id)).catch(() => undefined);
-        }
+        await deleteDraftOnce(previous.id).catch(() => undefined);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });

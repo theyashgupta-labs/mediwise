@@ -920,18 +920,24 @@ export async function insertDraftReport(
 }
 
 /** Guard draft status in the update so concurrent confirmations enqueue only once. */
-export async function queueDraftReport(ownerUserId: string, id: string) {
+export async function queueDraftReport(ownerUserId: string, id: string, profileId: string) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
     const updated = await tx
       .update(reports)
-      .set({ status: "queued" })
+      .set({ status: "queued", profileId })
       .where(
         and(
           eq(reports.id, id),
           eq(reports.status, "draft"),
           not(expiredDraft),
           ownedBy(ownerUserId),
+          exists(
+            tx
+              .select({ id: profiles.id })
+              .from(profiles)
+              .where(and(eq(profiles.id, profileId), eq(profiles.ownerUserId, ownerUserId))),
+          ),
         ),
       )
       .returning({ id: reports.id });
@@ -1140,6 +1146,14 @@ export async function deleteReport(
     ),
     isUnfinished,
     { ...history, cipher },
+  );
+}
+
+export function deleteDraftReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
+  return deleteOwnedReports(
+    ownerUserId,
+    and(eq(reports.id, id), eq(reports.status, "draft")),
+    isUnfinished,
   );
 }
 
