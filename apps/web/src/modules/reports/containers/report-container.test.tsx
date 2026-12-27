@@ -141,6 +141,33 @@ test("the delete dialog shows the conflict when a read is still active", async (
   expect(await screen.findByText(title)).toBeTruthy();
 });
 
+test("the delete dialog shows the saved chat notice when the assistant is on", async () => {
+  network(meOn);
+  await renderApp(`/reports/${report.id}`);
+  const text = messages.en;
+  const { title, description, savedAnswers } = text.report.deleteDialog;
+
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  const dialog = await screen.findByRole("dialog", {
+    name: title,
+    description: `${description} ${savedAnswers}`,
+  });
+  expect(dialog.contains(screen.getByText(savedAnswers))).toBe(true);
+});
+
+test("the delete dialog omits the saved chat notice when the assistant is off", async () => {
+  network(me);
+  await renderApp(`/reports/${report.id}`);
+  const text = messages.en;
+  const { title, description, savedAnswers } = text.report.deleteDialog;
+
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  expect(await screen.findByRole("dialog", { name: title, description })).toBeTruthy();
+  expect(screen.queryByText(savedAnswers)).toBeNull();
+});
+
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
   const t = messages[locale].assistant;
 
