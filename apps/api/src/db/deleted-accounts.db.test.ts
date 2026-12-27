@@ -313,6 +313,23 @@ test.each(["purchase", "refund"])(
   },
 );
 
+test("a late second payment updates the purchase without restoring the deleted account", async () => {
+  const userId = testOwner();
+  const id = await testOrder(userId);
+  const order = (await findOrderById(id))!;
+  const paymentRef = randomUUID();
+  await recordPurchase(order, paymentRef);
+  await deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
+
+  const extra = randomUUID();
+  const note = JSON.stringify({ [extra]: order.amount });
+  await recordPurchase(order, extra, () => ({ note, uncoveredPaise: 0, keepStatus: true }));
+
+  const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
+  expect(rows).toMatchObject([{ userId: null, reason: "purchase", paymentRef, note, delta: 5 }]);
+  expect(await findOrderById(id)).toMatchObject({ userId: null, status: "paid" });
+});
+
 test("a report refund after account deletion leaves only the unlinked debit", async () => {
   const { userId, reportId } = await fixture();
   onTestFinished(async () => {

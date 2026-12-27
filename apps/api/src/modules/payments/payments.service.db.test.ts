@@ -20,7 +20,7 @@ beforeEach(() => {
   env.CASHFREE_SECRET_KEY = secretKey;
 });
 
-function refund(payment: string, amount = 19900) {
+function refund(payment: string | null | undefined, amount = 19900) {
   return { payment, amount, refundId: randomUUID() };
 }
 
@@ -43,16 +43,18 @@ async function newOrder(...payments: string[]) {
   const userId = randomUUID();
   await insertOrder({ id, userId, packId: "pack_5", credits: 5, amount: 19900 });
 
-  async function deliver(event: Delivery) {
+  async function deliver(event: Delivery, paymentAmount = 19900) {
     if (typeof event === "string") {
       const body = JSON.parse(paymentBody);
       body.data.order.order_id = id;
       body.data.payment.cf_payment_id = `${id}-${event}`;
+      body.data.payment.payment_amount = paymentAmount / 100;
       await sendWebhook(JSON.stringify(body));
     } else {
       const body = JSON.parse(refundBody);
       body.data.refund.order_id = id;
-      body.data.refund.cf_payment_id = `${id}-${event.payment}`;
+      body.data.refund.cf_payment_id =
+        event.payment == null ? event.payment : `${id}-${event.payment}`;
       body.data.refund.cf_refund_id = event.refundId;
       body.data.refund.refund_amount = event.amount / 100;
       await sendWebhook(JSON.stringify(body));
@@ -139,23 +141,92 @@ test("replaying a refund leaves the ledger, balance and order unchanged", async 
   await order.expectState(5, "paid", [0]);
 });
 
+test.each([100, 9900])("a rejected payment covers only its refund of %i paise", async (amount) => {
+  const order = await newOrder("P1");
+  await order.deliver("P2", amount);
+  await order.deliver(refund("P2", amount));
+  await order.expectState(5, "paid", [0]);
+  await order.deliver(refund("P1"));
+  await order.expectState(0, "refunded", [-5, 0]);
+});
+
+test("two half refunds account for a payment whose success never arrived", async () => {
+  const order = await newOrder("P1");
+  await order.deliver(refund("P2", 9950));
+  await order.expectState(5, "paid", [0]);
+  await order.deliver(refund("P2", 9950));
+  await order.expectState(5, "paid", [0, 0]);
+  await order.deliver(refund("P1"));
+  await order.expectState(0, "refunded", [-5, 0, 0]);
+});
+
+test("a late success raises the amount covered from a partial refund to the full price", async () => {
+  const order = await newOrder("P1");
+  await order.deliver(refund("P2", 9950));
+  await order.deliver("P2");
+  await order.deliver(refund("P1", 9950));
+  await order.expectState(5, "paid", [0, 0]);
+  await order.deliver(refund("P1", 9950));
+  await order.expectState(2, "refunded", [-3, 0, 0]);
+});
+
+test("two replays of a partial refund do not increase the amount covered", async () => {
+  const order = await newOrder("P1");
+  const partial = refund("P2", 5000);
+  for (let i = 0; i < 3; i++) {
+    await order.deliver(partial);
+    await order.expectState(5, "paid", [0]);
+  }
+  await order.deliver(refund("P1"));
+  await order.expectState(0, "refunded", [-5, 0]);
+});
+
+test.each([
+  { name: "null", payment: null },
+  { name: "missing", payment: undefined },
+])("a $name payment ID uses only known extra payments", async ({ payment }) => {
+  const single = await newOrder("P1");
+  await single.deliver(refund(payment));
+  await single.expectState(0, "refunded", [-5]);
+
+  const duplicate = await newOrder("P1", "P2");
+  await duplicate.deliver(refund(payment));
+  await duplicate.expectState(5, "paid", [0]);
+  await duplicate.deliver(refund(payment));
+  await duplicate.expectState(0, "refunded", [-5, 0]);
+});
+
+test("two concurrent payments keep the pack after one refund", async () => {
+  const order = await newOrder();
+  await Promise.all([order.deliver("P1"), order.deliver("P2")]);
+  await order.expectState(5, "paid", []);
+  await order.deliver(refund("P1"));
+  await order.expectState(5, "paid", [0]);
+});
+
 const smallRefund = refund("P1", 1800);
 test.each([
-  { name: "a replay", events: ["P1", smallRefund, smallRefund, refund("P1", 100)] },
-  { name: "a refund before purchase", events: [refund("P2", 9950), "P1", refund("P1")] },
-  { name: "a late payment", events: ["P1", refund("P1", 9950), "P2", refund("P2")] },
-  { name: "two full refunds", events: ["P1", "P2", refund("P2"), refund("P1")] },
-])("the debit stays within the single-payment limit after $name", async ({ events }) => {
+  { name: "a replay", events: ["P1", smallRefund, smallRefund, refund("P1", 100)], expected: 0 },
+  {
+    name: "a refund before purchase",
+    events: [refund("P2", 9950), "P1", refund("P1")],
+    expected: 5,
+  },
+  { name: "a late payment", events: ["P1", refund("P1", 9950), "P2", refund("P2")], expected: 3 },
+  { name: "two full refunds", events: ["P1", "P2", refund("P2"), refund("P1")], expected: 5 },
+])("the debit stays within the single-payment limit after $name", async ({ events, expected }) => {
   const order = await newOrder();
   const seen = new Set<string>();
   let totalRefunded = 0;
+  let debit = 0;
   for (const event of events) {
     await order.deliver(event);
     if (typeof event !== "string" && !seen.has(event.refundId)) {
       seen.add(event.refundId);
       totalRefunded += event.amount;
     }
-    const debit = (await order.deltas()).reduce((sum, delta) => sum - delta, 0);
+    debit = (await order.deltas()).reduce((sum, delta) => sum - delta, 0);
     expect(debit).toBeLessThanOrEqual(Math.min(5, Math.round((5 * totalRefunded) / 19900)));
   }
+  expect(debit).toBe(expected);
 });

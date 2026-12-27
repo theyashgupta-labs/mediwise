@@ -4,7 +4,7 @@ import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
 import { paymentCurrency, paymentPacks } from "./payments.config.js";
-import type { PaymentProvider } from "./payments.provider.js";
+import type { PaymentEvent, PaymentProvider } from "./payments.provider.js";
 import * as repo from "./payments.repo.js";
 import { webhookEventSchema } from "./payments.schemas.js";
 
@@ -49,16 +49,27 @@ export async function getOrder(userId: string, id: string) {
   return order;
 }
 
-function paymentRule(price: number, paymentId?: string): repo.PaymentRule {
+function paymentRule(
+  price: number,
+  event: Exclude<PaymentEvent, { kind: "ignored" }>,
+): repo.PaymentRule {
   return (purchase, totalPaise) => {
-    const extras = new Set<string>(purchase.note ? JSON.parse(purchase.note) : []);
-    const previousSize = extras.size;
-    if (paymentId && paymentId !== purchase.paymentRef) extras.add(paymentId);
-    const coveredPaise = extras.size * price;
+    let extras: Record<string, number> = purchase.note ? JSON.parse(purchase.note) : {};
+    const { paymentId } = event;
+    let note = null;
+    if (paymentId && paymentId !== purchase.paymentRef) {
+      const previous = Object.hasOwn(extras, paymentId) ? extras[paymentId]! : 0;
+      const amount = event.kind === "paid" ? price : Math.min(price, previous + event.amount);
+      if (amount !== previous) {
+        extras = { ...extras, [paymentId]: amount };
+        note = JSON.stringify(extras);
+      }
+    }
+    const coveredPaise = Object.values(extras).reduce((sum, amount) => sum + amount, 0);
     return {
-      note: extras.size > previousSize ? JSON.stringify([...extras]) : null,
+      note,
       uncoveredPaise: Math.max(0, totalPaise - coveredPaise),
-      keepStatus: extras.size > 0 && totalPaise <= coveredPaise,
+      keepStatus: coveredPaise > 0 && totalPaise <= coveredPaise,
     };
   };
 }
@@ -83,7 +94,7 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
       `webhook event=${event.kind} order=${event.orderId} webhookPaise=${event.amount} orderPaise=${order?.amount ?? "none"}`,
     );
   }
-  const rule = paymentRule(order.amount, event.paymentId);
+  const rule = paymentRule(order.amount, event);
   if (event.kind === "paid") {
     if (await repo.recordPurchase(order, event.paymentId, rule)) {
       log.info(`payment credited order=${order.id} credits=${order.credits}`);

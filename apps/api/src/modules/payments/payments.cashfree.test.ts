@@ -30,6 +30,12 @@ test.each([
   });
 });
 
+test("a refund with a null payment ID omits paymentId", () => {
+  const event = cashfreeProvider.parseEvent(refundBody.replace("5114910439041", "null"));
+  expect(event).toMatchObject({ kind: "refunded", refundId: "112233445", amount: 19900 });
+  expect(event).not.toHaveProperty("paymentId");
+});
+
 test("a refund without a payment ID still carries the refund details", () => {
   const body = JSON.parse(refundBody);
   delete body.data.refund.cf_payment_id;
