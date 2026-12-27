@@ -77,6 +77,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
           status={finalStatus ?? (order.late ? "late" : "waiting")}
           credits={order.data.credits}
           partialRefund={order.data.partialRefund}
+          refundUnclear={order.data.refundUnclear}
         />
       )}
     </section>

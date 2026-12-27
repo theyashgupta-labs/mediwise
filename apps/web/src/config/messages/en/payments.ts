@@ -58,6 +58,8 @@ export const payments = {
       "We could not check your payment. Check the payment status again before you pay again.",
     refunded: "The payment provider returned your money.",
     partialRefund: "The payment provider returned part of your money.",
+    refundUnclear:
+      "The payment provider returned money for this order. Check your bank statement for the amount.",
     waiting: "We are waiting for your bank to confirm the payment.",
     paid: (n: number) =>
       `Payment received. We added ${plural("en", n, { one: `${formatCount("en", n)} report credit`, other: `${formatCount("en", n)} report credits` })} to your account.`,
