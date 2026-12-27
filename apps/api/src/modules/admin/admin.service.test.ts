@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { policyVersion } from "@mediwise/shared";
 import { afterEach, expect, test, vi } from "vitest";
+import { uncheckedFilesMessage } from "../../common/problem-copy.js";
 import { log } from "../../middleware/logger.js";
 import {
   alertsFor,
@@ -15,6 +16,14 @@ import {
 
 const now = new Date("2026-10-14T05:00:00Z");
 const at = (iso: string) => new Date(iso);
+
+test.each([
+  ["You reached your limit for reading reports today. Try again tomorrow.", "daily_limit"],
+  ["We could not read this report. Upload clearer photos or a smaller PDF.", "read_stopped"],
+  ["This file is damaged or is not a PDF. Upload the report again.", "unreadable_file"],
+])("after deletion of unchecked files the job error %s gives %s", (jobError, expected) => {
+  expect(errorClass(uncheckedFilesMessage, jobError)).toBe(expected);
+});
 
 function claudeError(
   status: number,
@@ -243,6 +252,7 @@ test.each([
   ["402 Payment Required", "unexpected"],
   ["403 Forbidden", "unexpected"],
 ])("the job error '%s' is classified as %s", (jobError, expected) => {
+  expect(errorClass(uncheckedFilesMessage, jobError)).toBe(expected);
   const reportError = "We could not read this report. Try again in a few minutes.";
   expect(errorClass(reportError, jobError)).toBe(expected);
 });

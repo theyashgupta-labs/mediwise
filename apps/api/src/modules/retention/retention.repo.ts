@@ -15,7 +15,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { lockUserCredits } from "../../db/deleted-accounts.js";
+import { lockUserCredits, type Tx } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
 import { clearReportText, deletedReportColumns, expiredOriginal } from "../../db/fragments.js";
 import {
@@ -26,8 +26,10 @@ import {
   reportFiles,
   reports,
   reportMarkers,
+  storageDeletions,
   studies,
 } from "../../db/schema.js";
+import { cipherFor } from "../../db/user-keys.js";
 
 export async function listExpiredReports() {
   return db
@@ -67,6 +69,73 @@ export async function dropExpiredOriginals(owner: string, id: string) {
       .update(reportFiles)
       .set({ skipReason: "identity" })
       .where(and(reportFile, isNull(reportFiles.skipReason)));
+  });
+}
+
+function failedRead(executor: Pick<Tx, "select">, before: Date) {
+  const read = and(
+    eq(jobs.kind, "process_report"),
+    sql`${jobs.payload}->>'reportId' = ${reports.id}::text`,
+  );
+  const matching = (...conditions: SQL[]) =>
+    executor
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(read, ...conditions));
+  return and(
+    eq(reports.status, "failed"),
+    isNull(reports.patterns),
+    exists(matching(inArray(jobs.status, ["failed", "done"]), lt(jobs.updatedAt, before))),
+    notExists(matching(inArray(jobs.status, ["queued", "running", "paused_budget"]))),
+  );
+}
+
+function uncheckedFile(executor: Pick<Tx, "select">) {
+  return and(
+    isNull(reportFiles.skipReason),
+    isNull(reportFiles.pageClasses),
+    notInArray(
+      reportFiles.storagePath,
+      executor.select({ path: storageDeletions.storagePath }).from(storageDeletions),
+    ),
+  );
+}
+
+export async function listUncheckedReports(before: Date) {
+  return db
+    .selectDistinct({ id: reports.id, owner: profiles.ownerUserId })
+    .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(and(failedRead(db, before), uncheckedFile(db)));
+}
+
+export async function dropUncheckedOriginals(
+  owner: string,
+  id: string,
+  before: Date,
+  message: string,
+) {
+  const cipher = await cipherFor(owner);
+  await db.transaction(async (tx) => {
+    await lockUserCredits(tx, owner);
+    const [report] = await tx
+      .select({ id: reports.id })
+      .from(reports)
+      .innerJoin(profiles, eq(profiles.id, reports.profileId))
+      .where(and(eq(profiles.ownerUserId, owner), eq(reports.id, id), failedRead(tx, before)))
+      .for("no key update", { of: reports });
+    if (!report) return;
+    const dropped = await tx
+      .update(reportFiles)
+      .set({ skipReason: "identity" })
+      .where(and(eq(reportFiles.reportId, id), uncheckedFile(tx)))
+      .returning({ id: reportFiles.id });
+    if (!dropped.length) return;
+    await tx
+      .update(reports)
+      .set({ error: cipher.encrypt(message) })
+      .where(eq(reports.id, id));
   });
 }
 

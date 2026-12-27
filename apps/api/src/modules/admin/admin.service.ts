@@ -1,4 +1,5 @@
 import { AppError } from "../../common/errors.js";
+import { isProblemText, uncheckedFilesMessage } from "../../common/problem-copy.js";
 import { dayMs } from "../../config/constants.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { readFailureMessage, retryReport } from "../reports/index.js";
@@ -37,7 +38,9 @@ export function errorClass(reportError: string | null, jobError: string | null) 
     [/date of birth/i, "missing_birth_date"],
     [/credit/i, "no_credits"],
   ];
-  const known = classes.find(([pattern]) => pattern.test(reportError ?? ""));
+  const error =
+    reportError === uncheckedFilesMessage && isProblemText(jobError ?? "") ? jobError : reportError;
+  const known = classes.find(([pattern]) => pattern.test(error ?? ""));
   if (known) return known[1];
   const job = jobError ?? "";
   if (
