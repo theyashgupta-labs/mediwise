@@ -1,6 +1,6 @@
 # Testing
 
-MediWise has these test layers. CI runs each of them on every push and every pull request.
+MediWise has these test layers. CI selects the layers by event, draft status and changed paths. See [In CI](#in-ci).
 
 For website and CMS tests, see the private repository `theyashgupta/mediwise-site`.
 
@@ -23,13 +23,13 @@ Every Vitest project uses the default timeout of 5 s. A test that needs more dec
 - Do not raise a timeout to hide a cost that is not necessary. Remove the cost: fake timers for a poll or a delay (`vi.useFakeTimers({ shouldAdvanceTime: true })` and `vi.advanceTimersByTimeAsync`), one fixture for a file in place of one for each test, a container render in place of the whole app.
 - Do not set `testTimeout` in a Vitest config.
 
-These tests declare a timeout today:
+Examples of tests with a timeout follow.
 
 | Test | Timeout | Reason |
 | --- | --- | --- |
-| The 11 web page test files that render the whole app (`vi.setConfig`) | 15 s | The first test loads its route. Up to 9 s on a loaded Mac with 7 workers. |
+| Web page tests that render the whole app, such as `buy-credits-container.test.tsx` (`vi.setConfig`) | 15 s | The first test loads its route. Up to 9 s on a loaded Mac with 7 workers. |
 | `assistant.context.test.ts`, over the cap | 15 s | Builds 7,200 values over the token cap. 6.8 s seen on a loaded Mac. |
-| `eslint.config.test.js` in api and web, `eslint.test.js` in config | 30 s | Loads the real ESLint config and its plugins. 23 s seen on a loaded Mac. |
+| `eslint.config.test.js` in api, web and mobile, `eslint.test.js` in config | 30 s | Loads the real ESLint config and its plugins. 23 s seen on a loaded Mac. |
 
 The web and api packages run at most 3 Vitest workers on a laptop. Without a cap, Vitest starts one worker for each core but one, so two `pnpm check` runs at once on an 8 GB Mac start up to 28 workers on 8 cores. Then the slowest page test took 7.7 s to 9.2 s, and with 3 workers it took 2.8 s to 3.4 s (MEDI-98). In CI, where `CI` is set, Vitest uses its default.
 
@@ -61,8 +61,8 @@ A web page test renders the whole app in jsdom with Testing Library. It uses the
 A file that ends in `.db.test.ts` runs only in the db project (`apps/api/vitest.db.config.ts`). `pnpm check` never runs it.
 
 - The project uses the local Supabase of the e2e suite. Before each run it drops and creates the database `mediwise_test` and applies every Drizzle migration. `TEST_DATABASE_NAME` sets another name. On the lab Mac the name is `mediwise_test_` and a hash of the folder. A run drops a database with another name when it ends. The e2e data in the `postgres` database is not touched.
-- It runs with `CLAUDE_STUB=true`, an empty `ANTHROPIC_API_KEY` and `CLAUDE_MONTHLY_CAP_CENTS=100`. It never calls Claude or Supabase auth.
-- Each test makes its own user id with `randomUUID()`, so tests do not share rows.
+- It runs with `CLAUDE_STUB=true`, an empty `ANTHROPIC_API_KEY` and `CLAUDE_MONTHLY_CAP_CENTS=100`. It never calls Claude. The RLS test uses local Supabase Auth.
+- Many tests use `randomUUID()` for a new user ID. The RLS tests share two users.
 - History tests seed the dense fixture with `insertDenseHistory` from `apps/api/src/db/dense-history.ts`, the same rows as `db:seed-history`. A test named "audit row N" covers row N of [research/continuous-history.md](research/continuous-history.md).
 - In CI the db tests run inside `pnpm coverage` in the `e2e_1` job, after `supabase start` and before `pnpm e2e`. `pnpm test:db` runs them alone, without coverage.
 
@@ -71,10 +71,10 @@ A file that ends in `.db.test.ts` runs only in the db project (`apps/api/vitest.
 `apps/api/src/db/rls.db.test.ts` checks that the public anon key cannot reach a table through PostgREST.
 
 - This test uses the shared `postgres` database because PostgREST serves only that database. An advisory lock makes workspaces take turns applying migrations.
-- It writes its rows for two new users and deletes them at the end.
+- It creates two users. After the tests, it deletes fixture rows such as profiles, orders and jobs.
 - It reads the table list from the `CREATE TABLE` lines in `apps/api/src/db/migrations`. A new table fails the suite until `seedRows` writes a row to it.
 - For each table: the anon key, with user A's session and with no session, reads no row and updates or deletes no row of user B. The service role reads the rows of both users.
-- No table has a policy. The API reads as `mediwise_app`, which bypasses RLS, so PostgREST shows no row to a user, also not the user's own rows. A new policy fails the suite until the test changes with it.
+- No table has a policy. The API reads as `mediwise_app`, which bypasses RLS, so PostgREST shows no row to a user, also not the user's own rows. The test checks the results of reads, updates and deletes for each table.
 - The local keys come from `supabase status`. The test has no key in it.
 
 `apps/api/src/modules/shares/shares.db.test.ts` checks the share link. A request with no session and an open token reads the export of the shared report only: no other report of the owner, no data of another user, no user id, report id or token hash. A wrong or ended token reads nothing.
@@ -100,7 +100,7 @@ A fake repo is enough when the test checks a route, a service decision or an err
 
 ## End-to-end suite
 
-The suite is in `apps/e2e`. It uses Playwright with Chromium only. One spec file, `apps/e2e/tests/main-flow.spec.ts`, runs these tests in order with one user:
+The suite is in `apps/e2e`. It uses Playwright with Chromium only. One spec file, `apps/e2e/tests/main-flow.spec.ts`, covers these steps with one user:
 
 1. Sign up with email. The local Supabase confirms the account at once. The test then gives the user one report credit with `credits:grant`.
 2. Add a family member profile.
@@ -110,9 +110,9 @@ The suite is in `apps/e2e`. It uses Playwright with Chromium only. One spec file
 6. Download the profile CSV and check the vitamin D value.
 7. Sign out.
 
-A spec file, `apps/e2e/tests/dense-history.spec.ts`, signs up another user and seeds a profile with 12 reports in 10 weeks with `db:seed-history` (no upload, no Claude call). It checks that the Home score change compares two full panels, the New since strip with the narrow reports, the stale line, that a report opened low on Home starts at the top and Back restores the Home scroll offset at 390 px, the glucose trend at 390 and 1440 px with no overlapping chart labels, the compare page with the first and last report, and the doctor export of the newest full panel in English and in Hindi. In the export, each marker row is whole in one page box, each box has the footer with the labs, and the A4 and Letter PDFs have one page for each box (MEDI-90). The audit behind it is in [research/continuous-history.md](research/continuous-history.md).
+A spec file, `apps/e2e/tests/dense-history.spec.ts`, signs up another user and seeds a profile with 12 reports in 10 weeks with `db:seed-history` (no upload, no Claude call). It checks that the Home score change compares two full panels, the New since strip with the narrow reports, the absence of a stale line, that a report opened low on Home starts at the top and Back restores the Home scroll offset at 1280 px, the glucose trend at 390 and 1440 px with no overlapping chart labels, the compare page with the first and last report, and the doctor export of the newest full panel in English and in Hindi. In the export, each marker row is whole in one page box, each box has the footer with the labs, and the A4 and Letter PDFs have one page for each box (MEDI-90). The audit behind it is in [research/continuous-history.md](research/continuous-history.md).
 
-`db:seed-history` dates the newest report on the local day of the machine, the same clock the spec uses to count back, so the spec passes at any hour in any time zone (MEDI-96).
+`db:seed-history` dates the newest report on the local day of the machine, the same clock the spec uses to count back. The spec subtracts 24 hours per day (MEDI-96).
 
 A spec file, `apps/e2e/tests/follow-up.spec.ts`, signs up another user with three credits and a female member profile. In order, it:
 
@@ -126,11 +126,11 @@ A spec file, `apps/e2e/tests/follow-up.spec.ts`, signs up another user with thre
 
 A spec file, `apps/e2e/tests/admin.spec.ts`, tests the operator page `/admin` (MEDI-94). It makes the demo account `arjun.demo@example.com` with the fixed user id that `apps/e2e/local-env.ts` gives the API as `ADMIN_USER_ID`, and signs up a second user who is not the admin. In order, it:
 
-1. Checks that `GET /admin/overview`, `GET /admin/spend` and `POST /admin/reports/:id/retry` return 401 with no session.
-2. Checks that the second user gets Not Found on `/admin` with no breadcrumb and no link to `/admin`, and 404 from the three routes.
-3. Seeds the dense history of the second user with `db:seed-history`, reads the 2025 sample, and marks that report failed with no credits, as the worker does. It adds a job that brings the month to 90% of the cap and a queued job from 45 minutes ago. These two jobs have the kinds `e2e_spend` and `e2e_stale`, and the spec deletes them at the end.
-4. Signs in as the admin and compares every number on the page with the `GET /admin/overview` response that the page loaded: spend, reads chart, queue, credits, profiles and the failed reads with their error class.
-5. Checks the spend alert line and the queue alert line.
+1. Checks that `GET /admin/credits`, `GET /admin/failed-reports`, `GET /admin/spend` and `POST /admin/reports/:id/retry` return 401 with no session.
+2. Checks that the second user gets Not Found on `/admin` with no breadcrumb and no link to `/admin`, and 404 from the four routes.
+3. Seeds the dense history of the second user with `db:seed-history`, reads the 2025 sample, and marks that report failed. It refunds the credit.
+4. Signs in as the admin and compares credit totals with `GET /admin/credits`. It checks the failed read and its error class.
+5. Selects a user ID and checks that only that user’s events appear.
 6. Clicks Re-read on the failed report. The row goes off the failed table, the report reaches done, and the owner has one credit less.
 
 A spec file, `apps/e2e/tests/checkout.spec.ts`, buys the 5 credit pack on the credits page with payments on. See [No Cashfree call](#no-cashfree-call).
@@ -142,8 +142,8 @@ A spec file, `apps/e2e/tests/offline.spec.ts`, runs against a production build o
 The suite never calls Claude.
 
 - The API runs with `CLAUDE_STUB=true`. Then `apps/api/src/lib/anthropic.ts` uses the stub in `apps/api/src/lib/anthropic-stub.ts`, not the Anthropic client.
-- The stub answers from the golden files in `apps/api/fixtures/golden`. It makes no network call. It knows only the two made-up samples, `sample-2024.pdf` and `sample-2025.pdf`.
-- The stub also reads the two made-up ultrasound reports in `apps/api/fixtures/studies`. It finds each one by the lab id the page prints, and answers the page class and the study from the JSON file next to the PDF. `sample-2025.pdf` also prints an ultrasound page, and the stub keeps it a lab page.
+- The stub answers from the golden files in `apps/api/fixtures/golden`. It makes no network call. Its two lab samples are `sample-2024.pdf` and `sample-2025.pdf`.
+- The stub also reads the two made-up ultrasound reports in `apps/api/fixtures/studies`. It finds each one by the lab id the page prints. It sets the page class to `imaging_report` and reads the study from the JSON file beside the PDF. `sample-2025.pdf` also prints an ultrasound page, and the stub keeps it a lab page.
 - The stub gives no narrative, finding text or Hindi text, so the report shows the engine text only. A Hindi report keeps the English of the text that Claude would translate.
 - The suite sets `ANTHROPIC_API_KEY` to an empty value. The API reads an empty value as unset, so no key reaches the API, also when `apps/api/.env` has one.
 - The API does not start when `CLAUDE_STUB=true` and `NODE_ENV=production`.
@@ -169,16 +169,16 @@ supabase stop --workdir apps/e2e
 ```
 
 - `supabase start` uses `apps/e2e/supabase/config.toml`. That file turns off the services the suite does not use and creates the private `reports` bucket. It is not in the root `supabase` folder, so `supabase config push` never reads it.
-- `pnpm e2e` applies the Drizzle migrations to the local database. Then it starts the API on port 3101 and the web on port 5174, with the same commands as `pnpm dev`. It also builds the web and serves the build with `vite preview` on port 5175 for the offline spec. The API and the web get the local Supabase URL and keys, not the values in `apps/*/.env`. The API gets `ADMIN_USER_ID` set to the fixed id of the demo account, so only that account opens `/admin`.
+- `pnpm e2e` applies the Drizzle migrations to the local database. Then it starts the API on port 3101 and the web on port 5174, with `tsx` and Vite. It serves the native web build on port 5176. It also builds the web and serves the build with `vite preview` on port 5175 for the offline spec. The API and the web get the local Supabase URL and keys, not the values in `apps/*/.env`. The API gets `ADMIN_USER_ID` set to the fixed id of the demo account, so only that account opens `/admin`.
 - The dev web server always gets `NODE_ENV=development`. A shell with `NODE_ENV=production` would otherwise turn off the dev-only `/dev/kitchen-sink` page that `score-ring.spec.ts` opens.
-- The suite does not use a running `pnpm dev`. That process uses `apps/api/.env`, which has the real Claude key and the dev Supabase project.
+- The suite does not use a running `pnpm dev`. The API dev command loads `apps/api/.env` if it exists.
 - On a machine with 8 GB of RAM, do not run `pnpm e2e` together with the unit tests or `pnpm dev`. Stop Supabase when you are done.
-- Each run makes a new user. The local database keeps the old users until `supabase stop`.
+- The suite creates new users. The admin test also accepts an existing admin account.
 - When a test fails, Playwright keeps a screenshot and a trace in `apps/e2e/test-results`. Open a trace with `pnpm --filter @mediwise/e2e exec playwright show-trace <path>/trace.zip`.
 
 ### Selectors
 
-Tests find elements by `data-testid` only. Do not select by visible text, because the web text changes with translations.
+Prefer `data-testid` for translated controls. Some tests also use roles and visible text.
 
 - Give a new test id the form `<area>-<thing>`, for example `report-export-link` or `profile-sex`.
 - A list item adds its key: `marker-row-<markerKey>`, `profile-sex-<value>`.
@@ -213,6 +213,7 @@ Tests find elements by `data-testid` only. Do not select by visible text, becaus
   The gate then checks the current title against Conventional Commits, even on a gate-only rerun.
   Only `check` is required for merge.
 - On every push to `main`, including in forks, `deploy-web.yml` calls `check.yml` once.
+  Only the upstream repository deploys. Pushes need changes to `apps/web`, `packages`, `pnpm-lock.yaml` or `deploy-web.yml`, or a failed comparison.
   Deployment requires a successful `check` result and a run that has not been cancelled.
   Static checks, coverage, e2e and perf must pass. Deploy jobs use `queue: max` to preserve
   pending builds and run one at a time. On `main`, newer [web changes](DEPLOY.md#deploy-the-web)
@@ -236,7 +237,7 @@ The check fails when:
 
 The job log shows a table with the baseline, the new size and the change of each chunk. The lines under "Bundle size check failed" name each chunk that failed.
 
-1. Find the chunk in the list. A route chunk names its route file. A shared chunk names the first module in it, for example `trends` holds Recharts.
+1. Find the chunk in the list. A route chunk names its route file. A shared chunk can use its manifest name. The script adds the sizes of chunks with the same name.
 2. Build the web with `pnpm --filter @mediwise/web exec vite build`. Vite prints each file with its gzip size.
 3. Find the import that added the bytes. Make it smaller, or load it with a dynamic `import()` from the route that needs it.
 
@@ -260,15 +261,15 @@ On ready pull requests, the `check` gate waits for the `perf` result.
 - Lighthouse runs 3 times on Home, the latest report and `/trends`, with mobile emulation and simulated slow 4G. The test uses the median of the 3 scores in each category.
 - The CPU slowdown is 4x on a machine with a Lighthouse benchmark index of 2000, and scales with the index of the machine. The log shows the index and the slowdown. The reason is in [DESIGN.md](DESIGN.md#performance-budgets-medi-88).
 - The budgets are in the list of pages in the spec. The numbers and the reason for each are in [DESIGN.md](DESIGN.md#performance-budgets-medi-88).
-- INP: with a 4x CPU throttle, the test clicks every category, direction and status chip and both sort buttons on `/trends` two times, at 1440 by 900 and again at 390 by 844, where the phone tab bar renders. It waits for the paint after each click, as a person does. INP is the slowest interaction (Event Timing). The test does this on 3 page loads and fails when the median is 250 ms or more. The ticket limit is 200 ms. The reason for 250 ms is in [DESIGN.md](DESIGN.md#performance-budgets-medi-88).
-- Tab taps: with the same throttle at 390 by 844, the test opens Home and taps the Reports, Trends and Home tabs. Each tap waits for its page and the paint. It fails when the median of the slowest tap of 3 page loads is 250 ms or more.
+- INP: the CPU throttle scales with the benchmark index (4x at 3100). On each pass, the test clicks every category, direction and status chip and both sort buttons on `/trends` two times, at 1440 by 900 and again at 390 by 844, where the phone tab bar renders. It waits for the paint after each click, as a person does. INP is the slowest interaction (Event Timing). Each of 3 runs loads the short list and the full list separately. Both INP tests require a median below 250 ms and every run below 400 ms. The ticket limit is 200 ms. The reason for 250 ms is in [DESIGN.md](DESIGN.md#performance-budgets-medi-88).
+- Tab taps: with the same throttle at 390 by 844, the test opens Home and taps the Reports, Trends and Home tabs. Each tap waits for its page and the paint. The test checks the slowest tap on each of 3 page loads against both limits.
 
 ### Read a failing budget
 
 1. The job log shows one line for each page, for example `lighthouse home: {"performance":61,...}, performance runs 58 61 64`. The failure names the category, the score and the budget.
 2. Download the `perf-report` artifact and open `playwright-report/index.html`. Each Lighthouse test has the 3 HTML reports attached. Open one and read the failed audits.
 3. A drop in performance comes from more JavaScript (see [Bundle size](#bundle-size)), a slower first render or more main thread work. Compare LCP and Total Blocking Time with a run on `main`.
-4. For INP, the log line names the control of the slowest interaction, for example `248 (trend-category-lipids)`. Open `/trends` in Chrome, set a 4x CPU slowdown in the DevTools Performance panel, record a click on that control and find the long task after the click.
+4. For INP, the log line names the control of the slowest interaction, for example `248 (trend-category-lipids)`. Open `/trends` in Chrome, set the DevTools CPU slowdown to the rate in the INP log, record a click on that control and find the long task after the click.
 5. One run can be slow because the CI machine is busy. When the scores of the 3 runs differ by more than 20 points, run the job again before you change code.
 
 ### Update a budget
@@ -279,7 +280,7 @@ On ready pull requests, the `check` gate waits for the `perf` result.
 
 ## Supply-chain scan
 
-`.github/workflows/supply-chain-scan.yml` looks for the signs of a self-spreading npm worm. Such a worm adds an install hook to a package, writes loader or exfil files, and publishes stolen credentials. The workflow runs on a push to `main`, on each pull request, every day at 03:30 UTC, and by hand from the Actions tab. It uses no secrets. Each action is pinned to a commit SHA.
+`.github/workflows/supply-chain-scan.yml` looks for the signs of a self-spreading npm worm. Such a worm adds an install hook to a package, writes loader or exfil files, and publishes stolen credentials. The workflow runs on a push to `main`, on each pull request, every day at 03:30 UTC, and by hand from the Actions tab. It uses no secrets. The workflow and its local cache action pin external actions to commit SHAs.
 
 | Step | What it catches |
 | --- | --- |
