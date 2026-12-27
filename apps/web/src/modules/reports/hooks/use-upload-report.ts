@@ -49,7 +49,7 @@ async function deleteUnlessRead(id: string) {
   } catch (error) {
     if (error instanceof ProblemError && [404, 409].includes(error.status)) return;
     if (error instanceof Error && error.message) throw error;
-    throw new Error(reportsMessages(getT()).upload.errors.failed);
+    throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
   }
 }
 
