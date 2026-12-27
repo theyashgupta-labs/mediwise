@@ -1,6 +1,7 @@
 import { policyVersion, reportStatuses } from "@mediwise/shared";
 import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
 import { AppError } from "../../common/errors.js";
 import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
@@ -78,6 +79,15 @@ const settledAlert = {
   citedKeys: [],
   citedStudyIds: [study.id],
 };
+const settledRisk = {
+  kind: "risk",
+  severity: "risk",
+  title: "TSH",
+  body: "Settled by the report of 8 Jan 2025.",
+  citedKeys: ["tsh"],
+  citedStudyIds: [],
+};
+const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
 const title = "Scan report mentions a fatty liver";
 const body =
   "Read the results. The scan report mentions a fatty liver. Read the scan report to see what it says.";
@@ -95,7 +105,10 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
-  listFindings: async (id: string) => (id === "reopened" ? [settledAlert] : [oldFinding]),
+  listFindings: async (id: string) => {
+    if (id === "risk") return [settledRisk];
+    return id === "reopened" ? [settledAlert] : [oldFinding];
+  },
   findVisits: async () => new Map(),
 }));
 
@@ -111,14 +124,14 @@ vi.mock("./reports.repo.js", () => ({
     hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
     insights: () => ({
-      doctorQuestions: id === "reopened" ? [] : [oldQuestion],
+      doctorQuestions: id === "risk" ? sixQuestions : id === "reopened" ? [] : [oldQuestion],
       translations: edge.translations.get(id),
     }),
   })),
   findReportById: async () => ({ profileId: "profile", ...(await edge.findReportById()) }),
   listReportFiles: edge.listReportFiles,
   listStudies: async (id: string) => (id === "reopened" ? [study] : []),
-  listReportMarkers: async () => [],
+  listReportMarkers: async (id: string) => (id === "risk" ? markerRepeat.earlier.markers : []),
   listFollowUps: async () => [],
   findReportInsights: async (id: string) => ({
     doctorQuestions: [oldQuestion],
@@ -374,6 +387,31 @@ test("Hindi detail restores a reopened alert body and question without calling C
     ],
   });
 });
+
+const riskQuestion =
+  "My Thyroid stimulating hormone is 6.1 µIU/mL. Should we retest or investigate?";
+const hindiRiskQuestion = "मेरा टीएसएच 6.1 µIU/mL है। क्या हमें दोबारा जाँच या और जाँच करनी चाहिए?";
+
+test.each([
+  { language: "Hindi", translated: true },
+  { language: "English", translated: false },
+])(
+  "Hindi detail restores the sixth question in $language without calling Claude",
+  async ({ translated }) => {
+    edge.create.mockClear();
+    edge.findReportById.mockResolvedValueOnce({ status: "done" });
+    edge.listReportFiles.mockResolvedValueOnce([]);
+    const text: Record<string, string> = translated ? { [riskQuestion]: hindiRiskQuestion } : {};
+    edge.translations.set("risk", { hi: { status: "done", text } });
+
+    const detail = await getReportDetail("owner", "risk", "hi");
+    expect(detail.doctorQuestions).toEqual([
+      ...sixQuestions.slice(0, 5),
+      translated ? hindiRiskQuestion : riskQuestion,
+    ]);
+    expect(edge.create).not.toHaveBeenCalled();
+  },
+);
 
 function mockHindiDraft() {
   edge.findReportById.mockResolvedValue({ status: "done" });

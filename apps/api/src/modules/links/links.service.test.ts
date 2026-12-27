@@ -1,4 +1,4 @@
-import { settleFinding, type Visit } from "@mediwise/engine";
+import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
@@ -192,11 +192,251 @@ test("restored marker questions follow open questions without moving their findi
   ]);
 });
 
-test("a reopened risk and change keep all six stored questions", () => {
-  const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
-  const findings = [...storedRisk.findings, reopenedChange];
-  const result = settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null });
+const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+const changeQuestion =
+  "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?";
+
+function restoredQuestions(
+  findings: Parameters<typeof settleStored>[2]["findings"],
+  doctorQuestions = sixQuestions,
+) {
+  return settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null })
+    .doctorQuestions;
+}
+
+test("a reopened risk replaces only the last of six stored questions", () => {
+  expect(restoredQuestions(storedRisk.findings)).toEqual([
+    ...sixQuestions.slice(0, 5),
+    riskQuestion,
+  ]);
+});
+
+function lipid(markerKey: string, value: number) {
+  return { ...risk.markers[0]!, markerKey, value, unit: "mg/dL" };
+}
+
+function lipidFinding({ markerKey }: Visit["markers"][number]) {
+  return { ...storedRisk.findings[0]!, title: markerKey, citedKeys: [markerKey] };
+}
+
+const nonHdl = lipid("non_hdl_cholesterol", 220);
+const nonHdlQuestion = "My Non-HDL cholesterol is 220 mg/dL. Should we retest or investigate?";
+
+test("two reopened risks replace the last two stored questions when a repeat confirms both", () => {
+  const markers = [nonHdl, ...risk.markers];
+  const result = settleStored(
+    earlierId,
+    { current: { ...risk, markers }, later: [{ ...newerRisk, markers }], typicalGap: null },
+    {
+      findings: [lipidFinding(nonHdl), ...storedRisk.findings],
+      doctorQuestions: sixQuestions,
+      narrative: null,
+    },
+  );
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+const lipids = [
+  nonHdl,
+  lipid("ldl_cholesterol", 180),
+  lipid("hdl_cholesterol", 30),
+  lipid("triglycerides", 300),
+  lipid("total_cholesterol", 250),
+];
+const lipidVisit = { ...earlier, markers: [...lipids, ...risk.markers] };
+const lipidSequence = { ...unlinked, current: lipidVisit };
+const lipidRisks = lipids.map(lipidFinding);
+const lipidQuestions = lipidRisks.map((finding) => reopenedAlert(finding, lipidVisit)!.askDoctor!);
+const openAlert = {
+  ...storedAlert,
+  body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+};
+
+test("a stored open alert keeps its first slot when six risks reopen", () => {
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [openAlert, ...lipidRisks, ...storedRisk.findings],
+    doctorQuestions: [question, ...sixQuestions.slice(1)],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([question, ...lipidQuestions]);
+});
+
+test("a reopened risk replaces the fifth open risk and keeps the stored alert", () => {
+  const openRisks = lipidRisks.map((finding) => ({ ...finding, body: "Review this result." }));
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [...openRisks, openAlert, ...storedRisk.findings],
+    doctorQuestions: [...lipidQuestions, question],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([...lipidQuestions.slice(0, 4), question, riskQuestion]);
+});
+
+test("a reopened risk replaces the last watch change and keeps the stored B12 pattern", () => {
+  const names = [
+    "Non-HDL cholesterol",
+    "LDL cholesterol",
+    "HDL cholesterol",
+    "Triglycerides",
+    "Total cholesterol",
+  ];
+  const changes = lipids.map((marker, i) => ({
+    ...reopenedChange,
+    citedKeys: [marker.markerKey],
+    title: `${names[i]} worsening: 60 mg/dL in Jan 2025, ${marker.value} mg/dL in Feb 2025`,
+  }));
+  const markers = lipids.map((marker) => ({ ...marker, status: "watch" as const }));
+  const current = { ...risk, markers: [...markers, ...risk.markers] };
+  const watch = changes.map((finding) => reopenedAlert(finding, current)!.askDoctor!);
+  const pattern = "Could my high homocysteine come from low vitamin B12?";
+  const sequence = { ...unlinked, current };
+  const result = settleStored(earlierId, sequence, {
+    findings: [
+      ...changes.map((finding) => ({ ...finding, body: "Review this change." })),
+      ...storedRisk.findings,
+    ],
+    doctorQuestions: [...watch, pattern],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([...watch.slice(0, 4), pattern, riskQuestion]);
+});
+
+test("an improving marker still at risk keeps its first stored question when TSH reopens", () => {
+  const vldl = lipid("vldl_cholesterol", 55);
+  const current = { ...lipidVisit, markers: [vldl, ...lipidVisit.markers] };
+  const improving = {
+    ...lipidFinding(vldl),
+    kind: "change" as const,
+    title: "VLDL cholesterol improving: 70 mg/dL in Jan 2025, 55 mg/dL in Feb 2025",
+    body: "Review this change.",
+  };
+  const first = reopenedAlert(lipidFinding(vldl), current)!.askDoctor!;
+  const openRisks = lipidRisks.map((finding) => ({ ...finding, body: "Review this result." }));
+  const sequence = { ...unlinked, current };
+  const result = settleStored(earlierId, sequence, {
+    findings: [improving, ...openRisks, ...storedRisk.findings],
+    doctorQuestions: [first, ...lipidQuestions],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([first, ...lipidQuestions.slice(0, 4), riskQuestion]);
+});
+
+test("settling HDL moves the open Non-HDL risk behind watch questions but keeps its slot", () => {
+  const hdl = lipid("hdl_cholesterol", 30);
+  const repeatHdl = { ...hdl, value: 60, status: "optimal" as const };
+  const result = settleStored(
+    earlierId,
+    {
+      current: { ...risk, markers: [hdl, nonHdl, ...risk.markers] },
+      later: [{ ...optimal, markers: [repeatHdl] }],
+      typicalGap: null,
+    },
+    {
+      findings: [
+        lipidFinding(hdl),
+        { ...lipidFinding(nonHdl), body: "Review this result." },
+        ...storedRisk.findings,
+      ],
+      doctorQuestions: [nonHdlQuestion, ...sixQuestions.slice(0, 5)],
+      narrative: null,
+    },
+  );
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+test("a stored open risk in the last slot survives ahead of a reopened risk", () => {
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [{ ...lipidFinding(nonHdl), body: "Review this result." }, ...storedRisk.findings],
+    doctorQuestions: [...sixQuestions.slice(0, 5), nonHdlQuestion],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+test("six stored open alerts leave no slot for a reopened risk", () => {
+  const studies = sixQuestions.map((id, i) => ({
+    ...originalStudy,
+    id,
+    impression: `A ${i + 1} mm nodule.`,
+  }));
+  const visit = { ...risk, studies };
+  const alerts = studies.map(({ id }) => ({ ...storedAlert, citedStudyIds: [id] }));
+  const doctorQuestions = alerts.map((finding) => reopenedAlert(finding, visit)!.askDoctor!);
+  const findings = alerts.map((finding) => ({ ...finding, body: openAlert.body }));
+  const sequence = { ...unlinked, current: visit };
+  const result = settleStored(earlierId, sequence, {
+    findings: [...findings, ...storedRisk.findings],
+    doctorQuestions,
+    narrative: null,
+  });
   expect(result.doctorQuestions).toEqual(doctorQuestions);
+});
+
+test("an open alert without a stored question takes no slot from a reopened risk", () => {
+  expect(restoredQuestions([openAlert, ...storedRisk.findings])).toEqual([
+    ...sixQuestions.slice(0, 5),
+    riskQuestion,
+  ]);
+});
+
+test("a stored risk question reopens in place without a duplicate or an eviction", () => {
+  const questions = [...sixQuestions.slice(0, 5), riskQuestion];
+  expect(restoredQuestions(storedRisk.findings, questions)).toEqual(questions);
+});
+
+test("a reopened risk fills the sixth slot without removing a stored question", () => {
+  const questions = sixQuestions.slice(0, 5);
+  expect(restoredQuestions(storedRisk.findings, questions)).toEqual([...questions, riskQuestion]);
+});
+
+test("a reopened watch change cannot displace a stored question or a reopened risk", () => {
+  const findings = [reopenedChange, ...storedRisk.findings];
+  const expected = [...sixQuestions.slice(0, 5), riskQuestion];
+  expect(restoredQuestions(findings)).toEqual(expected);
+  expect(restoredQuestions(findings, sixQuestions.slice(0, 5))).toEqual(expected);
+});
+
+test("a watch repeat removes the eviction priority of a reopened risk", () => {
+  const watch = { ...optimal, markers: [{ ...optimal.markers[0]!, status: "watch" as const }] };
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [watch], typicalGap: null },
+    { ...storedRisk, doctorQuestions: sixQuestions },
+  );
+  expect(result.doctorQuestions).toEqual(sixQuestions);
+});
+
+test("a reopened study alert stays first when a risk also needs a slot", () => {
+  expect(restoredQuestions([...storedRisk.findings, storedAlert])).toEqual([
+    question,
+    ...sixQuestions.slice(0, 4),
+    riskQuestion,
+  ]);
+});
+
+test("stored questions keep their order and duplicates when nothing reopens", () => {
+  const questions = ["One?", "Two?", "One?"];
+  expect(restoredQuestions([], questions)).toEqual(questions);
+});
+
+test("a watch change still displays before a later risk when both fit", () => {
+  const questions = sixQuestions.slice(0, 4);
+  expect(restoredQuestions([reopenedChange, ...storedRisk.findings], questions)).toEqual([
+    ...questions,
+    changeQuestion,
+    riskQuestion,
+  ]);
 });
 
 test("reopened markers and an unlinked repeat alert keep their stored order and severity", () => {

@@ -333,6 +333,20 @@ function markerQuestion({ kind, citedKeys, title }: StoredFinding, current: Visi
   return a && b ? changeQuestion(name, a, b) : undefined;
 }
 
+function alertDraft(finding: StoredFinding, current: Visit) {
+  return alertFindings(current).find(
+    ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
+  );
+}
+
+export function storedFindingQuestion(finding: StoredFinding, current: Visit) {
+  if (finding.kind === "study_alert") return alertDraft(finding, current)?.askDoctor;
+  const question = markerQuestion(finding, current);
+  if (question || finding.kind !== "change") return question;
+  const marker = pickMarkers(current).get(finding.citedKeys?.[0] ?? "");
+  return marker?.row.status === "risk" ? riskFinding(marker).askDoctor : undefined;
+}
+
 /** A stored body can still refer to a later report that no longer settles the finding. */
 export function reopenedAlert(
   finding: StoredFinding,
@@ -351,9 +365,7 @@ export function reopenedAlert(
       (kind === "risk" || kind === "change" || kind === "study_alert") &&
       /\blater (report|scan|test|study)\b|\brepeats it\b/i.test(body));
   if (kind === "study_alert") {
-    const draft = alertFindings(current).find(
-      ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
-    );
+    const draft = alertDraft(finding, current);
     if (!draft) return undefined;
     const text = `${draft.fallback} ${draft.note}`;
     if (!body.endsWith(draft.note)) return { body: text, askDoctor: draft.askDoctor };
