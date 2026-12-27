@@ -7,7 +7,7 @@ type MessagesClient = {
   };
 };
 
-const noRetryStatuses = new Set([408, 504, 524]);
+const noRetryStatuses = new Set([408, 500, 502, 503, 504, 524]);
 
 function isUncertainStatus(status: number) {
   return status === 408 || (status >= 500 && status !== 529);
@@ -64,6 +64,13 @@ class ClaudeFetchFailed extends Error {
 
 export function isClaudeConnectionError(error: unknown) {
   return error instanceof Anthropic.APIConnectionError;
+}
+
+export function isClaudeServerError(error: unknown) {
+  return (
+    error instanceof Anthropic.APIError &&
+    (error.status === 500 || error.status === 502 || error.status === 503)
+  );
 }
 
 export function mayHaveBeenBilled(error: unknown) {

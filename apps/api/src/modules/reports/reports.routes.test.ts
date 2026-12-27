@@ -266,7 +266,10 @@ const aliceProfile = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
 vi.mock("./reports.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../spend/spend.repo.js", () => ({
-  insertLostUsage: edge.insertLostUsage,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return edge.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async () => [],
   listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],

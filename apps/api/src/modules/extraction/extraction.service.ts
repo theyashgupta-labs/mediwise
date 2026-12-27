@@ -16,8 +16,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { AppError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { anthropic, isClaudeConnectionError, mayHaveBeenBilled } from "../../lib/anthropic.js";
-import { claudeMetadata } from "../../lib/claude-user.js";
+import {
+  anthropic,
+  isClaudeConnectionError,
+  isClaudeServerError,
+  mayHaveBeenBilled,
+} from "../../lib/anthropic.js";
+import { claudeMetadata, requestUsageOwner } from "../../lib/claude-user.js";
 import { assertJobClaim } from "../../lib/job-claim.js";
 import {
   compactPageTexts,
@@ -25,7 +30,12 @@ import {
   renderPdfHeader,
   renderPdfPage,
 } from "../../lib/poppler.js";
-import { isAtDailyCostLimit, isAtMonthlyCostLimit } from "../spend/index.js";
+import {
+  deleteUsageEstimate,
+  isAtDailyCostLimit,
+  isAtMonthlyCostLimit,
+  saveUsageEstimate,
+} from "../spend/index.js";
 import { checkedLabName } from "./extraction.header.js";
 import {
   addUnrecordedCall,
@@ -223,38 +233,57 @@ export async function jobCostLimit(
   if (await isAtMonthlyCostLimit(userId, usage, jobId, steps)) return "month_limit";
 }
 
+async function sendToolRequest(
+  body: Anthropic.MessageCreateParamsNonStreaming,
+  usage: StepUsage,
+  job: JobRead | undefined,
+) {
+  const prose = job && (usage === job.usage.narrative || usage === job.usage.findings);
+  for (let attempt = 1; ; attempt++) {
+    await assertJobClaim("paid");
+    const allowance = stepUsage(usage.model);
+    let estimateId: string | undefined;
+    let recorded = false;
+    try {
+      const owner = job ? (job.operatorRetry ? null : job.userId) : requestUsageOwner();
+      if (owner !== undefined) addUnrecordedCall(allowance, body);
+      if (job && !job.operatorRetry) {
+        job.reserved.add(allowance);
+        const limit = await jobCostLimit(() => job.reserved);
+        if (limit) throw new ReadStoppedError(limit);
+      }
+      if (owner !== undefined) estimateId = await saveUsageEstimate(owner, allowance);
+      let response: Anthropic.Message;
+      try {
+        response = await anthropic.messages.create(body);
+      } catch (error) {
+        if (mayHaveBeenBilled(error)) {
+          addUnrecordedCall(usage, body);
+          recorded = true;
+        }
+        if (prose && attempt === 1 && isClaudeServerError(error)) continue;
+        throw error;
+      }
+      addUsage(usage, response.usage);
+      recorded = true;
+      return response;
+    } finally {
+      job?.reserved.delete(allowance);
+      if (recorded) await job?.saveUsage?.();
+      if (estimateId) await deleteUsageEstimate(estimateId);
+    }
+  }
+}
+
 export async function callTool(
   tool: Anthropic.Tool,
   system: string,
   content: Anthropic.ContentBlockParam[],
   usage: StepUsage,
 ) {
-  await assertJobClaim("paid");
   const job = jobRead.getStore();
   const body = toolRequest(tool, system, content, usage);
-  const allowance = stepUsage(usage.model);
-  let response: Anthropic.Message;
-  let recorded = false;
-  try {
-    if (job && !job.operatorRetry) {
-      addUnrecordedCall(allowance, body);
-      job.reserved.add(allowance);
-      const limit = await jobCostLimit(() => job.reserved);
-      if (limit) throw new ReadStoppedError(limit);
-    }
-    response = await anthropic.messages.create(body).catch((error: unknown) => {
-      if (mayHaveBeenBilled(error)) {
-        addUnrecordedCall(usage, body);
-        recorded = true;
-      }
-      throw error;
-    });
-    addUsage(usage, response.usage);
-    recorded = true;
-  } finally {
-    job?.reserved.delete(allowance);
-    if (recorded) await job?.saveUsage?.();
-  }
+  const response = await sendToolRequest(body, usage, job);
   if (job && (response.stop_reason === "refusal" || response.stop_reason === "max_tokens")) {
     throw new ReadStoppedError(response.stop_reason);
   }

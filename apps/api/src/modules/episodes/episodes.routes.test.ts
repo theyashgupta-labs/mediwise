@@ -188,7 +188,12 @@ vi.mock("../findings/findings.repo.js", () => store.findingsRepo);
 vi.mock("../spend/spend.repo.js", () => ({
   countDraftsLastDay: async (userId: string) =>
     store.drafts.filter((owner) => owner === userId).length,
-  insertLostUsage: async (userId: string, tokens: { outputTokens: number; draft?: true }) => {
+  deleteUsageEstimate: vi.fn(),
+  insertLostUsage: async (
+    userId: string,
+    tokens: { outputTokens: number; draft?: true; estimate?: true },
+  ) => {
+    if (tokens.estimate) return;
     if (tokens.draft) store.drafts.push(userId);
     store.jobs.push(structuredClone({ userId, ...tokens }));
   },

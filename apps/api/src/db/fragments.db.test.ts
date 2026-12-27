@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, expect, test } from "vitest";
 import { db } from "./client.js";
-import { prepareReportStatus } from "./fragments.js";
-import { creditsLedger, userKeys } from "./schema.js";
+import { prepareReportStatus, retireJobs } from "./fragments.js";
+import { creditsLedger, jobs, userKeys } from "./schema.js";
 import { cipherFor, forgetUserKey } from "./user-keys.js";
 
 const userId = randomUUID();
@@ -32,4 +32,24 @@ test("a failed report status write preserves the outer transaction", async () =>
   expect(() => status.rethrowAfterCommit()).toThrow(
     expect.objectContaining({ cause: expect.objectContaining({ code: "22P02" }) }),
   );
+});
+
+test("account deletion discards in-flight estimates and keeps actual usage anonymous", async () => {
+  await db.transaction(async (tx) => {
+    const owner = randomUUID();
+    const job = { kind: "lost_usage", status: "failed", userId: owner } as const;
+    await tx.insert(jobs).values([
+      { ...job, payload: { userId: owner, estimate: true }, inputTokens: 0, outputTokens: 0 },
+      { ...job, payload: { userId: owner }, inputTokens: 12, outputTokens: 5 },
+    ]);
+
+    await retireJobs(tx, eq(jobs.userId, owner), null);
+
+    const rows = await tx
+      .select()
+      .from(jobs)
+      .where(eq(jobs.createdAt, sql`now()`));
+    expect(rows).toMatchObject([{ userId: null, payload: {}, inputTokens: 12, outputTokens: 5 }]);
+    await tx.delete(jobs).where(eq(jobs.id, rows[0]!.id));
+  });
 });

@@ -1,9 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { Hono } from "hono";
+import { contextStorage } from "hono/context-storage";
 import { readFile } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ReadStoppedError } from "../../common/errors.js";
+import { claudeUser } from "../../lib/claude-user.js";
 import * as poppler from "../../lib/poppler.js";
+import type { AuthEnv } from "../../middleware/auth.js";
+import { log } from "../../middleware/logger.js";
 import {
   callTool,
   extractionAllowance,
@@ -19,11 +24,19 @@ import {
 } from "./extraction.service.js";
 import { addUnrecordedCall, reportUsage, stepUsage } from "./extraction.usage.js";
 
-const edge = vi.hoisted(() => ({ create: vi.fn(), listUserJobsLastDay: vi.fn() }));
+const edge = vi.hoisted(() => ({
+  create: vi.fn(),
+  listUserJobsLastDay: vi.fn(),
+  listUserJobsLast30Days: vi.fn(),
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
 
 vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: edge.insertLostUsage,
+  deleteUsageEstimate: edge.deleteUsageEstimate,
   listUserJobsLastDay: edge.listUserJobsLastDay,
-  listUserJobsLast30Days: async () => [],
+  listUserJobsLast30Days: edge.listUserJobsLast30Days,
   listUserQuestionsLast30Days: async () => [],
 }));
 
@@ -34,7 +47,10 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 
 beforeEach(() => {
   edge.create.mockReset();
+  edge.insertLostUsage.mockReset().mockResolvedValue(undefined);
+  edge.deleteUsageEstimate.mockReset().mockResolvedValue(undefined);
   edge.listUserJobsLastDay.mockReset();
+  edge.listUserJobsLast30Days.mockReset().mockResolvedValue([]);
 });
 
 function connectionError(code: string, syscall: string) {
@@ -46,6 +62,237 @@ const recordTool: Anthropic.Tool = { name: "record", input_schema: { type: "obje
 const panel: Anthropic.TextBlockParam = { type: "text", text: "Test panel!" };
 const textTokens = 34;
 const cacheWriteTokens = 29;
+
+const recordResponse = {
+  content: [{ type: "tool_use", name: "record", input: { ok: true } }],
+  usage: { input_tokens: 10, output_tokens: 5 },
+};
+
+test.each([
+  { outcome: "success", error: null, recorded: true },
+  { outcome: "timeout", error: new Anthropic.APIConnectionTimeoutError(), recorded: true },
+  { outcome: "refusal", error: connectionError("ECONNREFUSED", "connect"), recorded: false },
+])("a job deletes its estimate after $outcome", async ({ error, recorded }) => {
+  const usage = reportUsage();
+  usage.extract = { ...stepUsage("claude-sonnet-5-5"), outputTokens: 20 };
+  const events: string[] = [];
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  edge.listUserJobsLast30Days.mockImplementationOnce(async () => {
+    await setImmediate();
+    events.push("checked");
+    return [];
+  });
+  edge.insertLostUsage.mockImplementation(async () => {
+    await setImmediate();
+    events.push("insert");
+  });
+  edge.create.mockImplementation(async () => {
+    events.push("create");
+    await setImmediate();
+    events.push("settled");
+    if (error) throw error;
+    return recordResponse;
+  });
+  const snapshots: (typeof usage.extract)[] = [];
+  const saveUsage = async () => {
+    const saved = structuredClone(usage.extract);
+    await setImmediate();
+    events.push("saved");
+    snapshots.push(saved);
+  };
+  edge.deleteUsageEstimate.mockImplementation(async () => {
+    events.push("delete");
+  });
+
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.extract);
+  const result = claudeUser.run("worker", () => withJobRead("owner", usage, read, { saveUsage }));
+  if (error) await expect(result).rejects.toBe(error);
+  else await expect(result).resolves.toEqual({ ok: true });
+
+  expect(events).toEqual([
+    "checked",
+    "insert",
+    "create",
+    "settled",
+    ...(recorded ? ["saved"] : []),
+    "delete",
+  ]);
+  const estimate = reportUsage();
+  estimate.narrative = stepUsage(usage.extract.model);
+  addUnrecordedCall(estimate.narrative, edge.create.mock.calls[0]![0]);
+  const [owner, row] = edge.insertLostUsage.mock.calls[0]!;
+  expect(owner).toBe("owner");
+  expect(row).toMatchObject({ estimate: true, usage: estimate });
+  expect(row.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(edge.deleteUsageEstimate).toHaveBeenCalledExactlyOnceWith(row.id);
+  expect(snapshots).toEqual(recorded ? [usage.extract] : []);
+  if (!error) expect(usage.extract).toMatchObject({ inputTokens: 10, outputTokens: 25 });
+  else expect(usage.extract.unrecordedCalls).toBe(recorded ? 1 : undefined);
+});
+
+function apiError(status: number) {
+  return new Anthropic.APIError(status, {}, "Unavailable", new Headers());
+}
+
+test.each([
+  { step: "narrative", status: 500 },
+  { step: "findings", status: 502 },
+  { step: "narrative", status: 503 },
+  { step: "findings", status: 503 },
+] as const)("a $step retry after $status counts both calls", async ({ step, status }) => {
+  const usage = reportUsage();
+  const input = { text: "The sample is in range." };
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  edge.create.mockRejectedValueOnce(apiError(status)).mockResolvedValueOnce({
+    ...recordResponse,
+    content: [{ type: "tool_use", name: "record", input }],
+  });
+  const saved: (typeof usage.narrative)[] = [];
+  const saveUsage = async () => {
+    saved.push(structuredClone(usage[step]));
+  };
+  const read = () => callTool(recordTool, "Use record.", [panel], usage[step]);
+
+  await expect(withJobRead("owner", usage, read, { saveUsage })).resolves.toEqual(input);
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(edge.create.mock.calls[1]).toEqual(edge.create.mock.calls[0]);
+  const first = stepUsage(usage[step].model);
+  addUnrecordedCall(first, edge.create.mock.calls[0]![0]);
+  expect(saved).toEqual([first, { ...first, inputTokens: 10, outputTokens: 5 }]);
+  const ids = edge.insertLostUsage.mock.calls.map(([, row]) => row.id);
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
+  expect(edge.deleteUsageEstimate.mock.calls).toEqual(ids.map((id) => [id]));
+});
+
+test("a second findings 503 reaches the caller after two possible charges", async () => {
+  const usage = reportUsage();
+  const last = apiError(503);
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  edge.create.mockRejectedValueOnce(apiError(503)).mockRejectedValue(last);
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.findings);
+
+  await expect(withJobRead("owner", usage, read)).rejects.toBe(last);
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(usage.findings.unrecordedCalls).toBe(2);
+  expect(edge.deleteUsageEstimate).toHaveBeenCalledTimes(2);
+});
+
+test.each(["classify", "extract"] as const)("a job sends %s only once on a 503", async (step) => {
+  const usage = reportUsage();
+  const error = apiError(503);
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  edge.create.mockRejectedValue(error);
+  const read = () => callTool(recordTool, "Use record.", [panel], usage[step]);
+
+  await expect(withJobRead("owner", usage, read)).rejects.toBe(error);
+  expect(edge.create).toHaveBeenCalledOnce();
+});
+
+test.each([apiError(504), Object.assign(new Error("Unavailable"), { status: 503 })])(
+  "a job does not retry a narrative for %s",
+  async (error) => {
+    const usage = reportUsage();
+    edge.listUserJobsLastDay.mockResolvedValue([]);
+    edge.create.mockRejectedValue(error);
+    const read = () => callTool(recordTool, "Use record.", [panel], usage.narrative);
+
+    await expect(withJobRead("owner", usage, read)).rejects.toBe(error);
+    expect(edge.create).toHaveBeenCalledOnce();
+  },
+);
+
+test("a narrative 503 cannot start a retry that would reach the daily limit", async () => {
+  const usage = reportUsage();
+  usage.narrative = stepUsage("claude-sonnet-5-5");
+  edge.listUserJobsLastDay.mockResolvedValue([
+    { usage: null, inputTokens: 0, outputTokens: 180_000 },
+  ]);
+  edge.create.mockRejectedValue(apiError(503));
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.narrative);
+
+  await expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(edge.create).toHaveBeenCalledOnce();
+  expect(edge.insertLostUsage).toHaveBeenCalledOnce();
+  expect(usage.narrative.unrecordedCalls).toBe(1);
+});
+
+test("a call without a job or request skips estimate storage and does not retry a 503", async () => {
+  const error = apiError(503);
+  edge.create.mockRejectedValue(error);
+  const call = callTool(recordTool, "Use record.", [panel], reportUsage().narrative);
+  await expect(call).rejects.toBe(error);
+  expect(edge.create).toHaveBeenCalledOnce();
+  expect(edge.insertLostUsage).not.toHaveBeenCalled();
+  expect(edge.deleteUsageEstimate).not.toHaveBeenCalled();
+});
+
+test.each([
+  { source: "request", owner: "request-user" },
+  { source: "anonymous request", owner: null },
+  { source: "operator reread", owner: null },
+  { source: "operator retry", owner: null },
+])("a call from $source saves the estimate for $owner", async ({ source, owner }) => {
+  const usage = reportUsage();
+  edge.create.mockResolvedValue(recordResponse);
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.extract);
+  const app = new Hono<AuthEnv>().use(contextStorage()).get("/", async (c) => {
+    if (source !== "anonymous request") c.set("userId", "request-user");
+    if (source === "operator reread") await claudeUser.run("report-owner", read);
+    else if (source === "operator retry") {
+      await withJobRead("report-owner", usage, read, { operatorRetry: true });
+    } else await read();
+    return c.text("ok");
+  });
+  expect((await app.request("/")).status).toBe(200);
+
+  expect(edge.insertLostUsage).toHaveBeenCalledOnce();
+  const [userId, row] = edge.insertLostUsage.mock.calls[0]!;
+  expect(userId).toBe(owner);
+  const expected = stepUsage(usage.extract.model);
+  addUnrecordedCall(expected, edge.create.mock.calls[0]![0]);
+  expect(row).toMatchObject({ estimate: true, usage: { narrative: expected } });
+  expect(edge.deleteUsageEstimate).toHaveBeenCalledExactlyOnceWith(row.id);
+});
+
+test.each(["insert", "delete"])("a failed estimate %s preserves the result", async (step) => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+  const error = vi.spyOn(log, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    vi.useRealTimers();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+  const failure = step === "insert" ? edge.insertLostUsage : edge.deleteUsageEstimate;
+  const params = ["private-owner", panel.text];
+  const offline = Object.assign(new Error("Offline\nparams: " + params.join()), { params });
+  failure.mockRejectedValue(offline);
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  edge.create.mockResolvedValue(recordResponse);
+  const usage = reportUsage();
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.extract);
+  const result = withJobRead("private-owner", usage, read);
+  await vi.advanceTimersByTimeAsync(999);
+  if (step === "delete") expect(failure).toHaveBeenCalledOnce();
+  await vi.runAllTimersAsync();
+  await expect(result).resolves.toEqual({ ok: true });
+  expect(edge.create).toHaveBeenCalledOnce();
+  expect(failure).toHaveBeenCalled();
+  if (step === "delete") {
+    const id = edge.insertLostUsage.mock.calls[0]![1].id;
+    expect(failure.mock.calls).toEqual([[id], [id]]);
+  }
+  if (step === "insert") {
+    expect(warn).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
+  }
+  const logs = [...warn.mock.calls, ...error.mock.calls];
+  expect(logs.length).toBeGreaterThan(0);
+  expect(JSON.stringify(logs)).not.toMatch(/private-owner|Test panel/);
+});
 
 test("the extraction allowance matches the request with a header, text and a scan", async () => {
   const pages = [
@@ -94,6 +341,7 @@ test("a job includes images and the output allowance in its daily limit", async 
   await expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
     new ReadStoppedError("daily_limit"),
   );
+  expect(edge.insertLostUsage).not.toHaveBeenCalled();
   expect(edge.create).not.toHaveBeenCalled();
 });
 

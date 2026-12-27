@@ -1,10 +1,12 @@
 import { and, eq, gte, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js";
+import { estimateMarker } from "../../db/fragments.js";
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
 
 const thirtyDaysAgo = sql`now() - interval '30 days'`;
 const operatorRetry = sql`${jobs.payload} @> '{"operatorRetry": true}'::jsonb`;
+const countedUsage = sql`(not (${estimateMarker}) or ${jobs.createdAt} <= now() - interval '9 minutes')`;
 const monthStart = sql`date_trunc('month', now())`;
 
 export async function countDraftsLastDay(userId: string) {
@@ -31,6 +33,7 @@ function listUserJobsSince(userId: string, since: SQL, excludeJobId: string | nu
       and(
         eq(jobs.userId, userId),
         gte(jobs.updatedAt, since),
+        countedUsage,
         sql`not (${operatorRetry})`,
         sql`${jobs.id} is distinct from ${excludeJobId}`,
       ),
@@ -72,7 +75,7 @@ export async function listJobsThisMonth() {
     .from(jobs)
     .leftJoin(reports, sql`${reports.id}::text = ${jobs.payload}->>'reportId'`)
     .leftJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(and(gte(jobs.updatedAt, monthStart), ne(jobs.kind, "reconcile_payment")));
+    .where(and(gte(jobs.updatedAt, monthStart), ne(jobs.kind, "reconcile_payment"), countedUsage));
 }
 
 /**
@@ -137,9 +140,11 @@ export async function insertLostUsage(
   ownerUserId: string | null,
   {
     draft,
+    estimate,
     ...tokens
   }: Pick<typeof jobs.$inferSelect, "id" | "usage" | "inputTokens" | "outputTokens"> & {
     draft?: true;
+    estimate?: true;
   },
   translationOf?: string,
 ) {
@@ -153,9 +158,13 @@ export async function insertLostUsage(
         kind: "lost_usage",
         status: "failed",
         userId,
-        payload: { ...(userId && { userId, translationOf, draft }) },
+        payload: { estimate, ...(userId && { userId, translationOf, draft }) },
         ...tokens,
       })
       .onConflictDoNothing({ target: jobs.id });
   });
+}
+
+export async function deleteUsageEstimate(id: string) {
+  await db.delete(jobs).where(and(eq(jobs.id, id), eq(jobs.kind, "lost_usage"), estimateMarker));
 }

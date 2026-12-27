@@ -5,7 +5,12 @@ import { AppError, ReadStoppedError } from "../../common/errors.js";
 import { db } from "../../db/client.js";
 import { jobs } from "../../db/schema.js";
 import { claudeUser } from "../../lib/claude-user.js";
-import { userDailyCostCapCents } from "../spend/index.js";
+import {
+  getSpendSummary,
+  userCostCentsLast30Days,
+  userCostCentsLastDay,
+  userDailyCostCapCents,
+} from "../spend/index.js";
 import { callTool, withJobRead } from "./extraction.service.js";
 import { reportUsage, type StepUsage } from "./extraction.usage.js";
 
@@ -77,6 +82,37 @@ function respondWithRecord(outputTokens: number) {
   });
 }
 
+test("a completed call replaces its estimate with only the actual job cost", async () => {
+  const { userId, usage, jobId } = await storedRead(0);
+  const before = await getSpendSummary();
+  const rows = () => db.select().from(jobs).where(eq(jobs.userId, userId));
+  let duringCall: Awaited<ReturnType<typeof rows>> = [];
+  edge.create.mockImplementationOnce(async () => {
+    duringCall = await rows();
+    expect(await userCostCentsLastDay(userId)).toBe(0);
+    expect(await userCostCentsLast30Days(userId)).toBe(0);
+    expect((await getSpendSummary()).costCents).toBe(before.costCents);
+    return {
+      content: [{ type: "tool_use", name: "record", input: { ok: true } }],
+      usage: { input_tokens: 5_000, output_tokens: 2_000 },
+    };
+  });
+  const saveUsage = async () => {
+    await db.update(jobs).set({ usage }).where(eq(jobs.id, jobId));
+  };
+  await expect(
+    withJobRead(userId, usage, () => read(usage.extract), { jobId, saveUsage }),
+  ).resolves.toEqual({ ok: true });
+
+  expect(duringCall.filter((row) => row.kind === "lost_usage")).toMatchObject([
+    { payload: { userId, estimate: true } },
+  ]);
+  expect(await rows()).toMatchObject([{ id: jobId, usage }]);
+  expect(await userCostCentsLastDay(userId)).toBe(3);
+  expect(await userCostCentsLast30Days(userId)).toBe(3);
+  expect((await getSpendSummary()).costCents - before.costCents).toBeCloseTo(3);
+});
+
 test("a job checks for new spending by the same user before each call", async () => {
   const userId = randomUUID();
   const usage = reportUsage();
@@ -103,7 +139,7 @@ test.each([0, 300])("a retry stops with half a cent left (%i earlier)", async (p
   await expectStopped(
     withJobRead(userId, usage, () => read(usage.extract), { jobId }),
     prior
-      ? "You reached your limit for reading reports in the last 30 days. Try again later."
+      ? "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again."
       : limitMessage,
   );
   expect(edge.create).not.toHaveBeenCalled();
@@ -179,7 +215,7 @@ test("a retry counts its usage once and stops the next call at the 30-day limit"
       await expect(read(usage.extract)).resolves.toEqual({ ok: true });
       await expectStopped(
         read(usage.map),
-        "You reached your limit for reading reports in the last 30 days. Try again later.",
+        "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.",
       );
     },
     { jobId },

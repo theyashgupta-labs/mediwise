@@ -150,7 +150,13 @@ const store = vi.hoisted(() => {
 vi.mock("./assistant.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../credits/credits.repo.js", () => store.creditsRepo);
-vi.mock("../spend/spend.repo.js", () => store.spendRepo);
+vi.mock("../spend/spend.repo.js", () => ({
+  ...store.spendRepo,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return store.spendRepo.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
+}));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },

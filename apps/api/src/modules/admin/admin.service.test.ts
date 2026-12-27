@@ -417,13 +417,11 @@ test("an operator cannot retry a HEIC renamed to JPEG", async () => {
   expect(requeueFailedReport).not.toHaveBeenCalled();
 });
 
-test("the 30-day report limit has its own error class", () => {
-  expect(
-    errorClass(
-      "You reached your limit for reading reports in the last 30 days. Try again later.",
-      null,
-    ),
-  ).toBe("month_limit");
+test.each([
+  "You reached your limit for reading reports in the last 30 days. Try again later.",
+  "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.",
+])("admin classifies '%s' as a 30-day limit", (message) => {
+  expect(errorClass(message, null)).toBe("month_limit");
 });
 
 test("the page limit has its own failure category", () => {

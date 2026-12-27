@@ -149,7 +149,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `ANTHROPIC_EXTRACT_MODEL` | no | Default `claude-haiku-5-5`. Reads the values off the report. |
 | `ANTHROPIC_NARRATIVE_MODEL` | no | Default `claude-haiku-5-5`. Writes the report narrative. |
 | `ANTHROPIC_FINDINGS_MODEL` | no | Default `claude-haiku-5-5`. Writes the text of each finding. |
-| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The credits page says that report reads are paused. Users can still buy credits. At the global cap or the user's 30-day limit, new question packs return 503 without using a credit. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. If Claude may bill a call without returning usage, we count the full input estimate and the output limit. We use the model’s rates, including cache writes, and allow up to 16,000 output tokens. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. This pause also applies to an assistant answer kept after a failed save unless the user has reached the daily question limit. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
+| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The credits page says that report reads are paused. Users can still buy credits. At the global cap or the user's 30-day limit, new question packs return 503 without using a credit. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. If Claude may bill a call without returning usage, we count the full input estimate and the output limit. We use the model’s rates, including cache writes, and allow up to 16,000 output tokens. The SDK does not retry HTTP 500, 502 or 503. For SDK retries, we count only the final result and apply the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. This pause also applies to an assistant answer kept after a failed save. It does not apply to that answer if the user has reached the daily question limit. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
 | `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. For a new question pack, `POST /me/question-packs` returns 503 without using a credit. The same rule applies at the global monthly cap and the user’s 30-day limit. The credits page says that report reads are paused. Users can still buy credits. If the user retries a paid request, the API still returns 201. If the user has questions left, the API also returns 201. The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check. Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report. The message includes emergency numbers. The engine supplies episode summaries and year review intros without calling Claude. The worker pauses queued reads and automatic retries. Stored text stays available. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
@@ -165,14 +165,37 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
 
 The API accepts up to 100 pages per upload. Each photo counts as one page.
-The worker checks the same limit before it starts a user read. It skips the count if the job already has a read result or records show that Claude already did paid work.
-Each user can spend up to 200 cents on jobs in any 24 hours.
-Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
-Before the first call of a new read, the worker checks both limits using estimated input and maximum output.
-It checks again before the first study or result call that the read still needs.
-Before each call or retry, the worker checks both limits with the estimated input and maximum output.
-The check includes other calls in progress for the same job.
+The worker checks the same limit before it starts a user read.
+It skips the count if the job has a read result or records show paid Claude work.
+
+For user report reads, the worker checks each call and retry using estimated input and maximum output.
+The limits are 200 cents in 24 hours and 400 cents in 30 days per user.
+Unless the estimate is too low, the worker blocks any call that would reach either limit.
+The check includes concurrent calls in the same job but cannot see calls in progress outside that job.
+The worker can refuse a read after Claude charges for earlier calls.
+
+1. Before the first classification, the worker checks for saved page classes or prior job usage.
+   If neither exists, it estimates classification for the first file and adds a lab estimate.
+   It estimates extraction without lab pages and mapping without a test list.
+   It includes only the maximum output for the narrative and findings.
+2. After classification, the worker checks again if any study, lab extraction or lab mapping remains incomplete.
+   It includes only the most expensive remaining study call.
+   If the report has lab pages, the worker also estimates the remaining lab work.
+   It uses the actual lab pages for any missing extraction.
+   It includes missing mapping if extraction is incomplete or the extracted tests need mapping.
+   It includes the maximum output for any missing narrative and always includes the maximum output for findings.
+
 If a classification or study batch would reach a limit, the worker tries one file at a time.
+
+Assistant answers, Hindi translations, episode summaries and year review intros check only costs already counted toward the 400-cent limit.
+These calls can exceed that limit.
+
+The Claude SDK does not resend requests after HTTP 500, 502 or 503.
+For these errors, the worker retries a narrative or findings call once if the limits permit.
+The SDK can resend requests after other errors, including HTTP 429 and 529.
+The API removes the saved estimate when the call finishes.
+If a crash interrupts the call, the estimate counts from 9 minutes after the call started.
+
 For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
 If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
 Operator retries and script re-reads have no page limit and do not count toward either user spending limit.

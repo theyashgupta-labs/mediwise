@@ -2234,7 +2234,7 @@ test("the 30-day limit stops the first attempt before Claude and refunds one cre
   expect(create).not.toHaveBeenCalled();
   await expectStoppedRead(
     film,
-    "You reached your limit for reading reports in the last 30 days. Try again later.",
+    "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.",
   );
 });
 

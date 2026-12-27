@@ -178,7 +178,10 @@ vi.mock("../spend/spend.repo.js", () => ({
     { usage: null, inputTokens: 0, outputTokens: userId === "owner" ? edge.monthCents * 1000 : 0 },
   ],
   listUserQuestionsLast30Days: async () => [],
-  insertLostUsage: edge.insertLostUsage,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return edge.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
   listJobsThisMonth: async () => [...edge.jobs],
   listQuestionsThisMonth: async () => [],
 }));
@@ -855,7 +858,7 @@ test("an incomplete upload does not wake the worker", async () => {
 
 const pageMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
 const monthMessage =
-  "You reached your limit for reading reports in the last 30 days. Try again later.";
+  "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.";
 
 async function expectReportLimit(result: Promise<unknown>, status: number, message: string) {
   await expect(result).rejects.toBeInstanceOf(AppError);

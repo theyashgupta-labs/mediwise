@@ -150,13 +150,34 @@ The total starts again each calendar month.
 The owner can raise `CLAUDE_MONTHLY_CAP_CENTS`. The owner must then restart the service.
 The worker resumes jobs when the API is awake, the hard stop is off and spending is below the cap.
 
-Each user has a limit of 200 cents for jobs in any 24 hours.
-Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
-Before the first call of a new read, the worker checks both limits using estimated input and maximum output.
-It checks again before the first study or result call that the read still needs.
-Before each call or retry, the worker checks both limits with the estimated input and maximum output.
-The check includes other calls in progress for the same job.
+For user report reads, the worker checks each call and retry using estimated input and maximum output.
+The limits are 200 cents in 24 hours and 400 cents in 30 days per user.
+Unless the estimate is too low, the worker blocks any call that would reach either limit.
+The check includes concurrent calls in the same job but cannot see calls in progress outside that job.
+The worker can refuse a read after Claude charges for earlier calls.
+
+1. Before the first classification, the worker checks for saved page classes or prior job usage.
+   If neither exists, it estimates classification for the first file and adds a lab estimate.
+   It estimates extraction without lab pages and mapping without a test list.
+   It includes only the maximum output for the narrative and findings.
+2. After classification, the worker checks again if any study, lab extraction or lab mapping remains incomplete.
+   It includes only the most expensive remaining study call.
+   If the report has lab pages, the worker also estimates the remaining lab work.
+   It uses the actual lab pages for any missing extraction.
+   It includes missing mapping if extraction is incomplete or the extracted tests need mapping.
+   It includes the maximum output for any missing narrative and always includes the maximum output for findings.
+
 If a classification or study batch would reach a limit, the worker tries one file at a time.
+
+Assistant answers, Hindi translations, episode summaries and year review intros check only costs already counted toward the 400-cent limit.
+These calls can exceed that limit.
+
+The Claude SDK does not resend requests after HTTP 500, 502 or 503.
+For these errors, the worker retries a narrative or findings call once if the limits permit.
+The SDK can resend requests after other errors, including HTTP 429 and 529.
+The API removes the saved estimate when the call finishes.
+If a crash interrupts the call, the estimate counts from 9 minutes after the call started.
+
 If a required call would reach either limit, the read fails without a pause.
 The admin page shows “Daily read limit reached” or “30-day read limit reached”.
 At the 30-day limit, new uploads and user retries return HTTP 429.

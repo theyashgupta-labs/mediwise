@@ -1,5 +1,6 @@
 export {
   atClaudeFailureLimit,
+  deleteUsageEstimate,
   getSpendSummary,
   hasParkedJobs,
   isAtDailyCostLimit,
@@ -12,6 +13,7 @@ export {
   resumeParkedJobs,
   retryAfterPause,
   runPaidCall,
+  saveUsageEstimate,
   trackClaudeFailures,
   userCostCentsLastDay,
   userCostCentsLast30Days,

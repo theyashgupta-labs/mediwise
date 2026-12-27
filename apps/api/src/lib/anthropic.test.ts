@@ -44,7 +44,12 @@ function errorResponse(status: number) {
   return new Response(null, { status, headers: { "retry-after-ms": "1" } });
 }
 
-test.each([429, 529])("the Claude client retries a %i and returns the message", async (status) => {
+vi.mock("../modules/spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
+
+test.each([409, 429, 529])("the Claude client retries a %i and succeeds", async (status) => {
   const { fetch, create } = await setup();
   fetch.mockResolvedValueOnce(errorResponse(status)).mockResolvedValueOnce(Response.json(message));
 
@@ -68,10 +73,10 @@ test.each([
 
 test.each([
   { status: 408, attempts: 1, billed: true },
-  { status: 500, attempts: 3, billed: true },
+  { status: 500, attempts: 1, billed: true },
   { status: 501, attempts: 3, billed: true },
-  { status: 502, attempts: 3, billed: true },
-  { status: 503, attempts: 3, billed: true },
+  { status: 502, attempts: 1, billed: true },
+  { status: 503, attempts: 1, billed: true },
   { status: 504, attempts: 1, billed: true },
   { status: 520, attempts: 3, billed: true },
   { status: 522, attempts: 3, billed: true },
@@ -92,11 +97,11 @@ test.each([
   },
 );
 
-async function setupToolAfter503() {
+async function setupToolAfter529() {
   const { fetch, expectBilling } = await setup();
   const { callTool, stepUsage } = await import("../modules/extraction/index.js");
   const usage = stepUsage("claude-haiku-5-5");
-  fetch.mockResolvedValueOnce(errorResponse(503));
+  fetch.mockResolvedValueOnce(errorResponse(529));
   const call = () =>
     callTool(
       { name: "record", input_schema: { type: "object" } },
@@ -107,8 +112,8 @@ async function setupToolAfter503() {
   return { fetch, call, usage, expectBilling };
 }
 
-test("a 503 followed by a 200 returns the full tool result with no allowance", async () => {
-  const { fetch, call, usage } = await setupToolAfter503();
+test("a 529 followed by a 200 returns the full tool result with no allowance", async () => {
+  const { fetch, call, usage } = await setupToolAfter529();
   const input = { markers: [{ name: "Test marker", value: 7 }] };
   fetch.mockResolvedValueOnce(
     Response.json({
@@ -125,14 +130,14 @@ test("a 503 followed by a 200 returns the full tool result with no allowance", a
 });
 
 test.each([
-  { status: 503, attempts: 3, billed: true },
+  { status: 503, attempts: 2, billed: true },
   { status: 400, attempts: 2, billed: false },
   { status: 429, attempts: 3, billed: false },
   { status: 529, attempts: 3, billed: false },
 ])(
-  "after a 503, final HTTP $status takes $attempts attempts (possible charge $billed)",
+  "after a 529, final HTTP $status takes $attempts attempts (possible charge $billed)",
   async ({ status, attempts, billed }) => {
-    const { fetch, call, usage, expectBilling } = await setupToolAfter503();
+    const { fetch, call, usage, expectBilling } = await setupToolAfter529();
     fetch.mockImplementation(async () => errorResponse(status));
 
     const result = call();
