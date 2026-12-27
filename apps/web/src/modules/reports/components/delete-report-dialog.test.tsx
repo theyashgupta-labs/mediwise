@@ -25,6 +25,7 @@ for (const locale of ["en", "hi"] as const) {
     render(
       <DeleteReportDialog
         open
+        assistantOn
         deleting={deleting}
         error={error}
         onConfirm={vi.fn()}
