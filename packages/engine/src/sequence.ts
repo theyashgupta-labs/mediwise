@@ -222,7 +222,12 @@ const organWords = [
   /\bspleen\b/i,
   /\bprostate\b/i,
   /\badrenals?\b/i,
+  /\b(ureter\w*|vuj|puj)\b/i,
+  /\bmediastin\w*\b/i,
 ];
+
+const joinsSites =
+  /&|\b(and|compressing|abutting|involving|extending|displacing|invading|encasing|infiltrating)\b/i;
 
 const separateFromFinding = /\bseparate(?:ly)? from (?:it|(?:the|this) (mass|lesion))\.?$/;
 const region =
@@ -309,7 +314,7 @@ function settleAlert(
   const type = modality(study);
   const earlierRules = alerts.flatMap((text) => {
     const positive = alertKeys([text]);
-    const organs = organWords.filter((words) => words.test(text));
+    const organs = joinsSites.test(text) ? [] : organWords.filter((words) => words.test(text));
     return studyAlertRules
       .filter(({ key }) => positive.has(key))
       .map(({ key, says }) => ({
@@ -329,7 +334,7 @@ function settleAlert(
    */
   function saysClear(sentences: string[]) {
     const gone = new Set<string>();
-    const precedingOrgans = new Set<RegExp>();
+    let lastNormalOrganSentence = "";
     let normal = false;
     for (const text of sentences) {
       const sentence = text
@@ -337,9 +342,9 @@ function settleAlert(
         .replace(/\s+/g, " ")
         .replace(/^impression: */, "");
       if (otherClear.test(sentence)) continue;
-      const organs = organWords.filter((words) => words.test(sentence));
+      if (type === "ecg" && /^normal sinus rhythm\.?$/.test(sentence)) continue;
       if (normalOrgans.test(sentence)) {
-        for (const organ of organs) precedingOrgans.add(organ);
+        lastNormalOrganSentence = sentence;
         continue;
       }
       const verdict =
@@ -355,11 +360,13 @@ function settleAlert(
       if (!alertSides.every((side) => namedSides.includes(side))) return false;
       const name = sentence.replace("x-ray", "x ray");
       const kind = modalityWords.find(([, words]) => words.test(name))?.[0];
+      const organs = organWords.filter((words) => words.test(sentence));
       const bare = !organs.length && !named.length && !kind && !/\b(study|scan)\b/.test(sentence);
-      if (bare && precedingOrgans.size) {
-        if (!alertOrgans.length || !alertOrgans.every((words) => precedingOrgans.has(words))) {
-          return false;
-        }
+      if (bare && lastNormalOrganSentence) {
+        if (!alertOrgans.length) return false;
+        if (!alertOrgans.every((words) => words.test(lastNormalOrganSentence))) return false;
+        const organSides = sides(lastNormalOrganSentence);
+        if (!alertSides.every((side) => organSides.includes(side))) return false;
       }
       if (verdict) {
         if (kind && kind !== type) return false;

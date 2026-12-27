@@ -511,5 +511,113 @@
     "answer": "No urinary bladder mass.",
     "expected": "settled"
   },
-  { "answer": "Normal study.", "detail": "See findings.", "expected": "open" }
+  { "answer": "Normal study.", "detail": "See findings.", "expected": "open" },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Left kidney is normal in size. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "A 4 cm cyst in the right ovary.",
+    "answer": "Left ovary is normal. No cyst is seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Both kidneys are normal in size. Gall bladder is normal. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal and ureteric calculi.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Mediastinal mass compressing the left lung.",
+    "answer": "No lung mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal & pelvic calculi.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass involving adjacent tissue.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right renal calculus at the VUJ.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right renal calculus at the PUJ.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal calculus with ureteric calculus.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "A lung mass with mediastinal mass.",
+    "answer": "No lung mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Both kidneys are normal. No right renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation.",
+    "answer": "Normal sinus rhythm. Normal ECG.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "An adnexal mass.",
+    "answer": "Normal sinus rhythm. Normal study.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Gall bladder is normal. Right kidney is normal. No calculus seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Right kidney is normal. Left kidney is normal. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A liver lesion. A renal lesion.",
+    "answer": "Liver is normal. Both kidneys are normal. No lesion seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A liver lesion. A renal lesion.",
+    "answer": "Liver and both kidneys are normal. No lesion seen.",
+    "expected": "settled"
+  }
 ]
