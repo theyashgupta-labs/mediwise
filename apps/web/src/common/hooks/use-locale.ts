@@ -14,12 +14,9 @@ import { supabase } from "@/lib/supabase";
 import { tryStorage } from "@/common/utils/try-storage";
 
 const storageKey = "locale";
-const pendingOwnerKey = "locale.pendingOwner";
-const pendingKey = (userId: string) => `locale.pending.${userId}`;
 const { subscribe, notify } = createListeners();
 let current: Locale = defaultLocale;
 let preference: Locale | undefined;
-let activeUserId: string | undefined;
 let saveFailed = false;
 let accountSave = Promise.resolve();
 let accountLocaleReady = Promise.resolve();
@@ -44,13 +41,9 @@ export function getLocale() {
   return current;
 }
 
-function rememberLocale(locale: Locale, pendingOwner?: string) {
+function rememberLocale(locale: Locale) {
   preference = locale;
-  tryStorage(() => {
-    localStorage.setItem(storageKey, locale);
-    if (pendingOwner) localStorage.setItem(pendingOwnerKey, pendingOwner);
-    else localStorage.removeItem(pendingOwnerKey);
-  }, undefined);
+  tryStorage(() => localStorage.setItem(storageKey, locale), undefined);
 }
 
 /**
@@ -95,40 +88,20 @@ export async function setLocale(locale: Locale) {
   return getLocaleSaveError();
 }
 
-async function saveAccountLocale(locale: Locale, session?: Session) {
-  let userId = session?.user.id ?? activeUserId;
+async function saveAccountLocale(locale: Locale) {
   try {
-    if (!session) {
-      const { data, error } = await supabase.auth.getSession();
-      userId = data.session?.user.id ?? userId;
-      if (error) throw error;
-      if (!data.session) return;
-      session = data.session;
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    if (preference !== locale || !data.session) return;
+    if (data.session.user.user_metadata.locale !== locale) {
+      const result = await supabase.auth.updateUser({ data: { locale } });
+      if (result.error) throw result.error;
     }
-    if (preference !== locale) return;
-    const { user } = session;
-    if (user.user_metadata.locale !== locale) {
-      const { error } = await supabase.auth.updateUser({ data: { locale } });
-      if (error) throw error;
-    }
-    if (preference !== locale) return;
-    tryStorage(() => {
-      localStorage.removeItem(pendingKey(user.id));
-      if (localStorage.getItem(pendingOwnerKey) === user.id) {
-        localStorage.removeItem(pendingOwnerKey);
-      }
-    }, undefined);
-    saveFailed = false;
   } catch {
     if (preference !== locale) return;
-    if (userId) {
-      const key = pendingKey(userId);
-      tryStorage(() => localStorage.setItem(key, locale), undefined);
-      rememberLocale(locale, userId);
-    }
     saveFailed = true;
+    notify();
   }
-  notify();
 }
 
 function getLocaleSaveError() {
@@ -158,32 +131,20 @@ export function adoptLangParam(url: URL) {
  * Reconciles this device with the account after sign-in.
  *
  * @remarks
- * Only the account that made an unsaved choice can retry it.
+ * The account choice wins when it exists. An account without one takes the choice made on this device, such as on the sign-in page.
  */
-export async function syncLocale(session: Session | null) {
-  const userId = session?.user.id;
-  if (activeUserId !== userId && saveFailed) {
-    saveFailed = false;
-    notify();
-  }
-  activeUserId = userId;
-  if (!session || !userId) return;
-  const pending = tryStorage(() => localStorage.getItem(pendingKey(userId)), null);
-  const owner = tryStorage(() => localStorage.getItem(pendingOwnerKey), null);
+export async function syncLocale(session: Session) {
   const saved: unknown = session.user.user_metadata.locale;
-  const device = owner && owner !== userId ? defaultLocale : (preference ?? readLocale());
-  const locale = isLocale(pending) ? pending : isLocale(saved) ? saved : device;
-  if (locale !== preference || locale !== current) {
-    rememberLocale(locale, isLocale(pending) ? userId : undefined);
-    accountLocaleReady = applyLocale(locale);
+  if (isLocale(saved)) {
+    if (saved !== preference || saved !== current) {
+      rememberLocale(saved);
+      accountLocaleReady = applyLocale(saved);
+      await accountLocaleReady;
+    }
+    return;
   }
-  if (isLocale(pending) || (!isLocale(saved) && locale !== defaultLocale)) {
-    accountSave = accountSave.then(() => {
-      if (activeUserId === userId) return saveAccountLocale(locale, session);
-    });
-    await accountSave;
-  }
-  await accountLocaleReady;
+  const locale = preference ?? readLocale();
+  if (locale !== defaultLocale) await supabase.auth.updateUser({ data: { locale } });
 }
 
 export function waitForAccountLocale() {

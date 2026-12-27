@@ -31,9 +31,7 @@ export function showStartupLoading(app: typeof router) {
 }
 
 supabase.auth.onAuthStateChange((event, session) => {
-  if (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "SIGNED_OUT") {
-    void syncLocale(session);
-  }
+  if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) void syncLocale(session);
   if (event !== "SIGNED_OUT") {
     void clearExpiredShare();
     return;
