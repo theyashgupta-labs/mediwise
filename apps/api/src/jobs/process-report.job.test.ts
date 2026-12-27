@@ -1056,10 +1056,11 @@ const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim
 test.each([
   ["folded", 1, null, []],
   ["empty", 0, null, ["file-1"]],
-  ["unknown page", 9, null, []],
+  ["unknown page", 9, null, ["file-1"]],
   ["bill page", 0, "other", ["file-1"]],
   ["study page", 0, "imaging_report", []],
-] as const)("the second lab is checked before folding (%s)", async (_, pageIndex, extra, ids) => {
+  ["empty study", 0, "imaging_report", ["file-1"]],
+] as const)("file results survive folding (%s)", async (scenario, pageIndex, extra, ids) => {
   const pages = [[...labPage, "Second panel"]];
   if (extra) pages.push(extra === "other" ? ["Invoice", "Total 100"] : xrayPage);
   addFile(1, textPdf(pages));
@@ -1067,7 +1068,9 @@ test.each([
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
     .mockResolvedValueOnce(extra ? classified("lab_panel", extra) : classified("lab_panel"));
-  if (extra === "imaging_report") edge.create.mockResolvedValueOnce(studies(xrayStudy));
+  if (extra === "imaging_report") {
+    edge.create.mockResolvedValueOnce(scenario === "empty study" ? studies() : studies(xrayStudy));
+  }
   const result = compact({ ...extraction, markers });
   edge.create.mockResolvedValueOnce(toolUse("record_extraction", result));
 
@@ -1077,18 +1080,29 @@ test.each([
   expect(edge.saved[0]?.[12]).toEqual(ids);
 });
 
-test("a second upload is read immediately while the other report is unfinished", async () => {
-  edge.holders.push({ sha256: sha256(labPdf), status: "processing" });
-  edge.create
-    .mockResolvedValueOnce(classified("lab_panel"))
-    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
-    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+test("a classified retry skips a saved twin before another Claude call", async () => {
+  const file = edge.files[0]!;
+  file.sha256 = sha256(labPdf);
+  file.pageClasses = ["lab_panel"];
+  edge.holders.push({ sha256: file.sha256, status: "done" });
 
-  await claimedRead();
+  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
+  expect(edge.create).not.toHaveBeenCalled();
+});
 
-  expect(edge.saved).toHaveLength(1);
-  expect(edge.removed).toEqual([]);
-  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+test("a retry skips the classified lab when the unclassified file also has a copy", async () => {
+  const first = edge.files[0]!;
+  first.sha256 = sha256(labPdf);
+  first.pageClasses = ["lab_panel"];
+  const other = textPdf([[...labPage, "Second panel"]]);
+  addFile(1, other);
+  edge.holders.push(
+    { sha256: first.sha256, status: "done" },
+    { sha256: sha256(other), status: "done" },
+  );
+
+  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
+  expect(edge.create).not.toHaveBeenCalled();
 });
 
 test.each(["initial save", "kept result"])(
