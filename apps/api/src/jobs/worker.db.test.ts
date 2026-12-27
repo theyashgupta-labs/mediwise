@@ -2237,7 +2237,9 @@ test.each(["payments", "refunds", "recovery", "ledger"])(
     payments.mockResolvedValue({ data: [payment] } as Awaited<
       ReturnType<Cashfree["PGOrderFetchPayments"]>
     >);
-    refunds.mockResolvedValue({ data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>);
+    refunds.mockResolvedValue({ data: [] } as unknown as Awaited<
+      ReturnType<Cashfree["PGOrderFetchRefunds"]>
+    >);
     if (scenario === "ledger") {
       await db.insert(paymentOrders).values({
         id: randomUUID(),

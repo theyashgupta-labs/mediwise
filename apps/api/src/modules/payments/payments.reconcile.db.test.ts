@@ -70,7 +70,9 @@ async function setup(delays: number[] = []) {
   const refunds = vi.spyOn(Cashfree.prototype, "PGOrderFetchRefunds");
   const single = vi.spyOn(Cashfree.prototype, "PGOrderFetchPayment");
   payments.mockResolvedValue(response([payment]));
-  refunds.mockResolvedValue({ data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>);
+  refunds.mockResolvedValue({ data: [] } as unknown as Awaited<
+    ReturnType<Cashfree["PGOrderFetchRefunds"]>
+  >);
   function detail(data: unknown) {
     single.mockResolvedValue({ data } as Awaited<ReturnType<Cashfree["PGOrderFetchPayment"]>>);
   }
@@ -183,7 +185,7 @@ test("a refund arriving during the provider read also blocks automatic credit", 
   const order = (await findOrderById(id))!;
   refunds.mockImplementationOnce(async () => {
     await recordRefund(order, randomUUID(), 19900, () => 5);
-    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+    return { data: [] } as unknown as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
   await check();
   expect(await ledger()).toMatchObject([{ reason: "refund", delta: -5 }]);
@@ -344,7 +346,7 @@ test("a stale claim during a provider read cannot write a purchase", async () =>
   let active = true;
   refunds.mockImplementationOnce(async () => {
     active = false;
-    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+    return { data: [] } as unknown as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
   await expect(jobClaim.run(async () => active, check)).rejects.toBeInstanceOf(ClaimLostError);
   expect(await ledger()).toEqual([]);
@@ -354,7 +356,7 @@ test("a check uses the current owner when deletion unlinks an order", async () =
   const { id, refunds, ledger } = await setup();
   refunds.mockImplementationOnce(async () => {
     await db.update(paymentOrders).set({ userId: null }).where(eq(paymentOrders.id, id));
-    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+    return { data: [] } as unknown as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
   await reconcilePayment(id, new Date());
   expect(await ledger()).toMatchObject([{ userId: null, delta: 5 }]);
@@ -441,7 +443,7 @@ test("the worker checks the ledger when a webhook commits during the refund read
   const { check, refunds, deliver, ledger } = await setup();
   refunds.mockImplementationOnce(async () => {
     await deliver();
-    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+    return { data: [] } as unknown as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
   await check();
   expect(log.warn).not.toHaveBeenCalled();
@@ -479,7 +481,7 @@ test("a concurrent purchase keeps the other successful payment in its note", asy
   const original = randomUUID();
   refunds.mockImplementationOnce(async () => {
     await deliver(original);
-    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+    return { data: [] } as unknown as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
   await check();
   expectAlert(id, "multiple_payments");
