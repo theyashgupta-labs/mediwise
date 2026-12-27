@@ -6,7 +6,7 @@ import { expect, onTestFinished, test } from "vitest";
 
 const sampleDelete = "https://api.invalid/profiles/sample\n";
 
-function smoke(fault) {
+function smoke(fault, signal = "") {
   const dir = mkdtempSync(join(tmpdir(), "smoke-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const deletes = join(dir, "deletes");
@@ -17,11 +17,9 @@ function smoke(fault) {
 case "$*" in
   *DELETE*)
     echo "\${!#}" >> "$deletes"
-    if [[ $fault == deleteTerm ]]; then
-      kill -TERM "$smoke_pid" "$$"
-      echo complete >> "$deletes"
-    fi
-    if [[ $fault == cleanup || $fault == delete ]]; then exit 22; fi ;;
+    if [[ $fault == DELETE ]]; then kill -s "$signal" -- "-$smoke_pid" || exit 2; fi
+    if [[ $fault == cleanup || $fault == delete ]]; then exit 22; fi
+    if [[ -n $signal ]]; then echo complete >> "$deletes"; fi ;;
   */health)
     while [[ $# -gt 0 && $1 != -D ]]; do shift; done
     : > "$2"
@@ -32,14 +30,14 @@ case "$*" in
     if [[ $fault == token ]]; then echo '{}'; else echo '{"access_token":"abc"}'; fi ;;
   */me) echo '{"email":"demo@example.invalid"}'; if [[ $fault == me ]]; then exit 18; fi ;;
   *POST*)
+    if [[ $fault == POST ]]; then kill -s "$signal" -- "-$smoke_pid" || exit 2; fi
     if [[ $fault == profile ]]; then echo '{}'; else echo '{"id":"sample"}'; fi
-    if [[ $fault == postTerm ]]; then kill -TERM "$smoke_pid"; fi
     if [[ $fault == post ]]; then exit 18; fi ;;
   */reports*)
-    if [[ $fault == empty ]]; then exit 0; fi
+    if [[ $fault == empty || $fault == rm ]]; then exit 0; fi
     if [[ $fault == reports || $fault == cleanup ]]; then echo '{}'; else echo '{"items":[]}'; fi ;;
   */export.csv)
-    if [[ $fault == term ]]; then kill -TERM "$PPID"; fi
+    if [[ $fault == export ]]; then kill -s "$signal" -- "-$smoke_pid" || exit 2; fi
     printf '\\357\\273\\277Type,'; if [[ $fault == csv ]]; then exit 18; fi ;;
   *) exit 2 ;;
 esac
@@ -59,8 +57,19 @@ PATH="$original" exec jq "$@"
       { mode: 0o700 },
     );
   }
+  if (fault === "rm") {
+    writeFileSync(
+      join(dir, "rm"),
+      `#!/bin/bash
+kill -s "$signal" -- "-$smoke_pid" || exit 2
+PATH="$original" exec rm "$@"
+`,
+      { mode: 0o700 },
+    );
+  }
   const script = join(import.meta.dirname, "smoke.sh");
   const result = spawnSync("bash", ["-c", 'export smoke_pid=$$; exec bash "$0"', script], {
+    detached: true,
     encoding: "utf8",
     env: {
       PATH: dir + ":" + process.env.PATH,
@@ -72,6 +81,7 @@ PATH="$original" exec jq "$@"
       SMOKE_PASSWORD: "fake",
       deletes,
       fault,
+      signal,
     },
   });
   return { ...result, deletes: readFileSync(deletes, "utf8") };
@@ -108,18 +118,6 @@ test.each(["cleanup", "delete"])("a failed %s request reports the profile path o
   expect(result.deletes).toBe(sampleDelete);
 });
 
-test("TERM after profile creation deletes the profile once", () => {
-  const result = smoke("term");
-  expect(result.status).toBe(143);
-  expect(result.deletes).toBe(sampleDelete);
-});
-
-test("TERM during POST deletes the returned profile once", () => {
-  const result = smoke("postTerm");
-  expect(result.status).toBe(143);
-  expect(result.deletes).toBe(sampleDelete);
-});
-
 test("a failed POST with a valid id deletes the returned profile once", () => {
   const result = smoke("post");
   expect(result.status).toBe(1);
@@ -127,8 +125,15 @@ test("a failed POST with a valid id deletes the returned profile once", () => {
   expect(result.deletes).toBe(sampleDelete);
 });
 
-test("DELETE completes once when the script and curl receive TERM", () => {
-  const result = smoke("deleteTerm");
-  expect(result.status).toBe(0);
+test.each(
+  Object.entries({ INT: 130, TERM: 143, HUP: 129 }).flatMap(([signal, status]) => [
+    [signal, "POST", status],
+    [signal, "export", status],
+    [signal, "DELETE", 0],
+    [signal, "rm", 1],
+  ]),
+)("%s during %s does not lose the profile", (signal, moment, status) => {
+  const result = smoke(moment, signal);
+  expect(result.status, result.stderr).toBe(status);
   expect(result.deletes).toBe(sampleDelete + "complete\n");
 });
