@@ -180,6 +180,37 @@ describe("labels and alerts", () => {
   });
 });
 
+const uncheckedMarkers = "We could not check any marker on this report against a calibrated range.";
+const uncheckedReport = [
+  uncheckedMarkers,
+  "Ask your doctor about each other value outside its calibrated range.",
+  "We could not check 1 study page.",
+].join(" ");
+const otherFinding = { kind: "risk", severity: "watch" } as const;
+
+test("English distinguishes other values from unchecked markers and keeps the unread page", () => {
+  const warning =
+    "At least one other value is outside its calibrated range. Ask your doctor to read the full report.";
+  const advice =
+    "Ask your doctor about the other values in the findings that are outside their calibrated ranges.";
+  const page = "We could not check 1 study page.";
+  expect(reportVerdict(uncheckedReport, [otherFinding], "en")).toBe(
+    `${uncheckedMarkers} ${advice} ${warning} ${page}`,
+  );
+  expect(reportVerdict(uncheckedReport, [], "en")).toBe(`${uncheckedMarkers} ${warning} ${page}`);
+});
+
+test("Hindi distinguishes other values from unchecked markers and keeps the unread page", () => {
+  const first = "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके।";
+  const warning = "कम से कम एक अन्य वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।";
+  const advice = "नतीजों में दी गई जो अन्य वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर हैं, उनके बारे में अपने डॉक्टर से पूछें।";
+  const page = "हम रिपोर्ट का 1 पेज नहीं जाँच सके।";
+  expect(reportVerdict(uncheckedReport, [otherFinding], "hi")).toBe(
+    `${first} ${advice} ${warning} ${page}`,
+  );
+  expect(reportVerdict(uncheckedReport, [], "hi")).toBe(`${first} ${warning} ${page}`);
+});
+
 test("repeat advice points to the findings and keeps both unchecked counts", () => {
   const text = [
     "1 of 1 markers sit in your calibrated ranges.",

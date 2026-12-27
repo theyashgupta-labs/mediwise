@@ -111,15 +111,18 @@ export function reportVerdict(
       (kind === "risk" || kind === "study" || kind === "change") && severity !== "optimal",
   );
   if (!text.includes(doctorAdvice)) return translated;
+  const unchecked = text.includes(
+    "We could not check any marker on this report against a calibrated range.",
+  );
   if (locale === "hi" && translated.includes(hindiDoctorAdvice)) {
-    const warning = "कम से कम एक वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।";
-    const advice = "नतीजों में दी गई जो वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर हैं, उनके बारे में अपने डॉक्टर से पूछें।";
+    const other = unchecked ? "अन्य " : "";
+    const warning = `कम से कम एक ${other}वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।`;
+    const advice = `नतीजों में दी गई जो ${other}वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर हैं, उनके बारे में अपने डॉक्टर से पूछें।`;
     return translated.replace(hindiDoctorAdvice, visible ? `${advice} ${warning}` : warning);
   }
-  const warning =
-    "At least one value is outside its calibrated range. Ask your doctor to read the full report.";
-  const advice =
-    "Ask your doctor about the values in the findings that are outside their calibrated ranges.";
+  const other = unchecked ? "other " : "";
+  const warning = `At least one ${other}value is outside its calibrated range. Ask your doctor to read the full report.`;
+  const advice = `Ask your doctor about the ${other}values in the findings that are outside their calibrated ranges.`;
   return translated.replace(doctorAdvice, visible ? `${advice} ${warning}` : warning);
 }
 
