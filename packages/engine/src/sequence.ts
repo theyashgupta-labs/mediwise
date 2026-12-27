@@ -206,6 +206,44 @@ function studySides(study: VisitStudy) {
 
 const mixed = /\b(normal|unremarkable)\b/i;
 
+const organWords = [
+  /\b(adnexal?|ovar(?:y|ies|ian))\b/i,
+  /\buterus\b/i,
+  /\b(renal|kidneys?)\b/i,
+  /\b(liver|hepatic)\b/i,
+  /\bgall[ -]?(bladder|stones?)\b/i,
+  /\blungs?\b/i,
+  /\bpleural\b/i,
+  /\bpericardial\b/i,
+  /\bthyroid\b/i,
+  /\bbrain\b/i,
+  /\bpancreas\b/i,
+];
+
+const separateFromFinding = /\bseparate(?:ly)? from (?:it|(?:the|this) (mass|lesion))\.?$/;
+const uncertain =
+  /\?|\b(not (?:(?:well |fully |adequately )?(?:seen|visuali[sz]ed|assessed|evaluated|examined|imaged|included|scanned|studied)|ruled out|excluded)|non[- ]visuali[sz](?:ed|ation)|incomplete|inadequate|could not|couldn[’']t|can ?not|obscured|limited|suboptimal|poor(?:ly)?|bowel gas|suspected|possible|partial(?:ly)?|persist(?:s|ent|ing)|still|residual|unchanged)\b/;
+const region = "(?:abdomen(?: and pelvis)?|pelvis|breasts?|chest|neck|head|limbs?|knee|whole body)";
+const side = "(?:left|right|lt|rt|both|either|bilateral)";
+const anatomy = `(?:${region}|adnexal?|ovarian|ovaries|ovary|uterus|renal|kidneys?|liver|hepatic|gall ?bladder|pelvic|abdominal|lungs?|thyroid|brain)`;
+const place = ` in (?:the )?(?:${side} )?${anatomy}`;
+const noun =
+  "(?:mass(?:es)?|lesions?|nodules?|cysts?|calcul(?:us|i)|(?:gall)?stones?|hydronephrosis|effusions?|consolidation|cardiomegaly|st[- ](?:segment[- ])?(?:elevation|depression)|(?:atrial )?(?:fibrillation|flutter)|complete heart block|atypia|malignancy|carcinoma|neoplasms?)";
+const findingNoun = `(?:(?:focal|solid|cystic|pleural|${side}|${anatomy}) )*${noun}`;
+const findings = `${findingNoun}(?:(?:, ?| )(?:and |or )?${findingNoun})*`;
+const observed = " (?:is |was )?(?:seen|noted|detected|identified)";
+const absent = new RegExp(
+  `^no (?:evidence of )?${findings}(?:${place}(?:${observed})?|${observed}(?:${place})?)?\\.?$`,
+);
+const resolved = new RegExp(
+  `^(?:the )?(?:previously (?:seen|noted) )?${findingNoun}(?:${place})? (?:has (?:resolved|disappeared)|is no longer (?:seen|present|visible))\\.?$`,
+);
+const area = `(?:${side} )?${region}`;
+const studySubject = `(?:study|ecg|ekg|${area}|(?:usg|ultrasound|ct|mri|x-ray)(?: (?:of (?:the )?)?${area})?)`;
+const normalStudy = new RegExp(
+  `^(?:normal pelvis scan|normal ultrasound of the whole abdomen|no significant abnormality is seen|(?:normal|unremarkable)(?: ${studySubject})?|${studySubject} is (?:normal|unremarkable)|within normal limits|no (?:significant )?abnormality(?: detected| seen)?)\\.?$`,
+);
+
 type Scan = { visit: LaterVisit; match: VisitStudy };
 type ScanDay = {
   confirmed?: Scan & { earlier: string; later: string };
@@ -219,7 +257,12 @@ type ScanDay = {
  * @remarks
  * Scan dates can reverse the report order, so a normal scan could otherwise erase a confirmation.
  */
-function reportOrderSettles(study: VisitStudy, keys: Set<string>, later: LaterVisit[]) {
+function reportOrderSettles(
+  study: VisitStudy,
+  keys: Set<string>,
+  later: LaterVisit[],
+  saysClear: (sentences: string[]) => boolean,
+) {
   for (const visit of later.toReversed()) {
     if (!visit.linked) continue;
     const kind = visit.studies.filter((other) => other.kind === study.kind);
@@ -227,10 +270,10 @@ function reportOrderSettles(study: VisitStudy, keys: Set<string>, later: LaterVi
       visit.studies.find((other) => sameStudy(study, other)) ??
       (kind.length === 1 ? kind[0] : undefined);
     if (!match) continue;
-    const texts = [match.result, match.impression];
-    if (!sentencesOf(texts).length) continue;
-    const found = alertKeys(texts);
-    if (!found.size) return true;
+    const sentences = sentencesOf([match.impression, match.result]);
+    if (!sentences.length) continue;
+    const found = alertKeys(sentences);
+    if (!found.size && saysClear(sentences)) return true;
     if ([...found].some((key) => keys.has(key))) return false;
   }
   return false;
@@ -252,6 +295,54 @@ function settleAlert(
   const sentenceSides = alerts.map((text) => (mixed.test(text) ? fallback : sides(text, fallback)));
   const alertSides = [...new Set(sentenceSides.flat())];
   const type = modality(study);
+  const earlierRules = studyAlertRules.filter(({ key }) => keys.has(key));
+
+  function saysClear(sentences: string[]) {
+    const gone = new Set<string>();
+    let normal = false;
+    for (const text of sentences) {
+      const sentence = text.toLowerCase().replace(/\s+/g, " ");
+      if (uncertain.test(sentence)) return false;
+      const mentioned = earlierRules.filter(({ says }) => says.test(sentence));
+      const verdict =
+        normalStudy.test(sentence) ||
+        (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(sentence));
+      if (!mentioned.length && !verdict) continue;
+      const named = regionWords.filter(([, words]) => words.test(sentence)).map(([key]) => key);
+      if (named.length && (!wanted.length || !wanted.every((key) => named.includes(key)))) {
+        return false;
+      }
+      const namedSides = sides(sentence, alertSides);
+      if (!alertSides.every((side) => namedSides.includes(side))) return false;
+      if (verdict) {
+        const kind = modalityWords.find(([, words]) => words.test(sentence))?.[0];
+        if (kind && kind !== type) return false;
+        normal = true;
+      }
+      if (!mentioned.length) continue;
+      if (!absent.test(sentence) && !resolved.test(sentence)) return false;
+      const organs = organWords.filter((words) => words.test(sentence));
+      for (const { key } of mentioned) {
+        if (organs.length) {
+          const earlier = alerts.filter((alert) => alertKeys([alert]).has(key));
+          const required = organWords.filter((words) => earlier.some((alert) => words.test(alert)));
+          if (!required.length || !required.every((words) => organs.includes(words))) return false;
+        }
+        if (key === "cyst" && !/\bcysts?\b/.test(sentence)) return false;
+        gone.add(key);
+      }
+    }
+    if (keys.has("not_separate") && (gone.has("mass") || gone.has("lesion"))) {
+      const references = alerts.filter((alert) => alertKeys([alert]).has("not_separate"));
+      const covered = references.every((alert) => {
+        const match = separateFromFinding.exec(alert.toLowerCase());
+        return match && (!match[1] || gone.has(match[1]));
+      });
+      if (covered) gone.add("not_separate");
+    }
+    return normal || gone.size === keys.size;
+  }
+
   const earlierDate = studyDate(current, study);
   const days = new Map<string, ScanDay>();
   for (const visit of later) {
@@ -290,9 +381,10 @@ function settleAlert(
       } else if (found.size) {
         day.blocksSettlement = true;
       } else if (
-        type === "ecg" ||
-        (wanted.every((key) => covered.has(key)) &&
-          alertSides.every((side) => scanSides.includes(side)))
+        saysClear(sentences) &&
+        (type === "ecg" ||
+          (wanted.every((key) => covered.has(key)) &&
+            alertSides.every((side) => scanSides.includes(side))))
       ) {
         day.normal = { visit, match };
       }
@@ -323,7 +415,9 @@ function settleAlert(
       alertKeys: rules,
     };
   }
-  if (settlement?.state === "settled" && !reportOrderSettles(study, keys, later)) return undefined;
+  if (settlement?.state === "settled" && !reportOrderSettles(study, keys, later, saysClear)) {
+    return undefined;
+  }
   return settlement;
 }
 
