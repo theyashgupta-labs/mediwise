@@ -77,3 +77,12 @@ test("a matching payment records the purchase without an error", async () => {
   expect(repo.recordPurchase).toHaveBeenCalledOnce();
   expect(log.error).not.toHaveBeenCalled();
 });
+
+test("a partial refund records one refund without errors or warnings", async () => {
+  repo.findOrderById.mockResolvedValueOnce({ id: orderId, amount: 39800, credits: 10 });
+  await sendWebhook(refund);
+
+  expect(repo.recordRefund).toHaveBeenCalledOnce();
+  expect(log.error).not.toHaveBeenCalled();
+  expect(log.warn).not.toHaveBeenCalled();
+});
