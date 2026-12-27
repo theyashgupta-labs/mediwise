@@ -165,6 +165,7 @@ const sumCents = (rows: { cents: number }[]) => rows.reduce((sum, row) => sum + 
 
 /** Throttle cap warnings to hourly because the worker polls continuously. */
 export async function isOverBudget() {
+  if (env.CLAUDE_HARD_STOP) return true;
   const [month, questions] = await Promise.all([monthJobs(), monthQuestions()]);
   const spentCents = sumCents(month) + sumCents(questions);
   const over = spentCents >= env.CLAUDE_MONTHLY_CAP_CENTS;
