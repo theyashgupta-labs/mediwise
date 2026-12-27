@@ -185,3 +185,9 @@ test("an unreadable crash log preserves the timeout and allows retry with a stab
   expect(await run()).toMatch(/auth-submit/);
   expect(appendFileSync).not.toHaveBeenCalled();
 });
+
+test("an empty forwarded port stops the probe before it can contact another service", async () => {
+  output["forward tcp:0 localabstract:webview_devtools_remote_123"] = [""];
+  expect(await run()).toMatch(/port/);
+  expect(fetch).not.toHaveBeenCalled();
+});

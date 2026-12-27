@@ -55,14 +55,17 @@ async function pull(cmsUrl: string) {
 async function main() {
   const cmsUrl = process.env.CMS_URL;
   if (!cmsUrl) return warn("CMS_URL is not set.");
+  let result;
   try {
-    const result = await pull(cmsUrl);
-    if (typeof result === "string") return warn(result);
-    writeFileSync(snapshotUrl, `${JSON.stringify({ pages: result }, null, 2)}\n`);
-    process.stdout.write("Wrote the legal pages from the CMS.\n");
+    result = await pull(cmsUrl);
   } catch (error) {
-    warn(`The CMS export failed: ${error instanceof Error ? error.message : String(error)}.`);
+    return warn(
+      `The CMS export failed: ${error instanceof Error ? error.message : String(error)}.`,
+    );
   }
+  if (typeof result === "string") return warn(result);
+  writeFileSync(snapshotUrl, `${JSON.stringify({ pages: result }, null, 2)}\n`);
+  process.stdout.write("Wrote the legal pages from the CMS.\n");
 }
 
 await main();

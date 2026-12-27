@@ -82,7 +82,8 @@ test("a replay clears only its own selected metadata and leaves the paid batch i
     writeFileSync(join(dir, file), "paid");
   for (const file of ["W1-1.json", "W2-1.json"]) writeFileSync(join(replay, file), "");
   const result = exhaustedBatch(context, dir, "--replay", "fixtures", "--only", "W1");
-  expect(result.status).toBe(0);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("W1 INVALID");
   expect(readdirSync(replay)).toEqual(["W2-1.json"]);
   for (const file of ["W1-1.json", "W1-1.diff", "W1-1.jsonl"])
     expect(readFileSync(join(dir, file), "utf8")).toBe("paid");

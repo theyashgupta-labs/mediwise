@@ -35,6 +35,7 @@ export function countCommentLines(text, filename = "input.ts") {
 
 export function checkCommentCount(directory, baseline, app = "API") {
   let comments = 0;
+  let files = 0;
   for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || /\.test\.tsx?$/.test(entry.name)) continue;
     if (
@@ -43,10 +44,15 @@ export function checkCommentCount(directory, baseline, app = "API") {
         : !entry.name.endsWith(".ts")
     )
       continue;
+    files++;
     comments += countCommentLines(
       readFileSync(join(entry.parentPath, entry.name), "utf8"),
       entry.name,
     );
+  }
+  if (!files) {
+    console.error(`${app}: No production source files found.`);
+    return 1;
   }
   if (comments === baseline) return 0;
 
