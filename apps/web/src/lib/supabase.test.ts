@@ -338,8 +338,10 @@ test.each([
     respond: () =>
       new Response("{", { status: 403, headers: { "Content-Type": "application/json" } }),
   },
-])("a $reply on refresh keeps the session and allows a retry", async ({ respond }) => {
+])("a $reply on refresh keeps the session after one request", async ({ respond }) => {
   const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
   const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
   localStorage.setItem(key, JSON.stringify(expired));
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -349,14 +351,13 @@ test.each([
 
   const pending = auth.getSession();
   await vi.advanceTimersByTimeAsync(26_000);
-  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
+  expect((await pending).error).toMatchObject({ name: "AuthRetryableFetchError", status: 429 });
+  expect(outage).toHaveBeenCalledOnce();
   expect(stored()).toStrictEqual(expired);
   expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
-  expect(requests.length).toBeGreaterThan(1);
-  for (const request of requests) {
-    expect(request.method).toBe("POST");
-    expect(request.url).toBe(host + "/auth/v1/token?grant_type=refresh_token");
-  }
+  expect(requests.map(({ method, url }) => [method, url])).toEqual([
+    ["POST", host + "/auth/v1/token?grant_type=refresh_token"],
+  ]);
 });
 
 test.each([
@@ -364,14 +365,56 @@ test.each([
   { status: 400, message: "Invalid refresh token" },
 ])("a JSON $status rejecting a refresh removes the session", async ({ status, message }) => {
   const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
   localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
   vi.stubGlobal("fetch", async () => Response.json({ message }, { status }));
 
   const pending = auth.getSession();
   await vi.advanceTimersByTimeAsync(26_000);
   expect((await pending).error).toMatchObject({ status, message });
+  expect(outage).not.toHaveBeenCalled();
   expect(stored()).toBeNull();
   expect(listener).toHaveBeenCalledExactlyOnceWith("SIGNED_OUT", null);
+});
+
+test("a 429 immediately returns the session when its token has 20 seconds left", async () => {
+  const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + 20 };
+  localStorage.setItem(key, JSON.stringify(current));
+  const refresh = vi.fn(async () => Response.json(limited, { status: 429 }));
+  vi.stubGlobal("fetch", refresh);
+
+  const finished = vi.fn();
+  const pending = auth.getSession().then(finished);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(finished).toHaveBeenCalledExactlyOnceWith({ data: { session: current }, error: null });
+  await pending;
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(stored()).toStrictEqual(current);
+  expect(outage).not.toHaveBeenCalled();
+  expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+});
+
+test("a 503 notifies the page if the token expires during refresh retries", async () => {
+  const { auth } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + 20 };
+  localStorage.setItem(key, JSON.stringify(current));
+  const refresh = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", refresh);
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(outage).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
+  expect(refresh.mock.calls.length).toBeGreaterThan(1);
+  expect(outage).toHaveBeenCalledOnce();
+  expect(stored()).toStrictEqual(current);
 });
 
 test.each([

@@ -2,6 +2,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
@@ -29,6 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetApp();
+  signInUnavailable.set(undefined);
   vi.restoreAllMocks();
   Reflect.deleteProperty(document, "fonts");
 });
@@ -65,6 +67,17 @@ test.each([
   });
   await renderApp("/reports/r1/export");
   expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+});
+
+test("the standalone export explains when sign-in cannot be checked", async () => {
+  const detail = messages.en.common.signInUnavailable;
+  const body = { title: "Service unavailable", code: "sign_in_unavailable", detail };
+  const outage = () => new Response(JSON.stringify(body), { status: 503 });
+  familyNetwork({ "GET /reports/r1": outage, "GET /profiles": outage });
+  await renderApp("/reports/r1/export");
+  expect(await screen.findByRole("heading", { level: 1, name: detail })).toBeTruthy();
+  expect(screen.queryByText(messages.en.reports.export.loadError)).toBeNull();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
 test("the export warns when translation fails", async () => {
