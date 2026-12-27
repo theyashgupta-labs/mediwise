@@ -8,6 +8,7 @@ import {
   type EngineValue,
   isPopulationRow,
   joinWrappedNames,
+  restoreMissingRisks,
   runEngine,
   type Visit,
 } from "@mediwise/engine";
@@ -71,6 +72,7 @@ import {
 } from "../storage-deletions/index.js";
 import { studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
+import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
@@ -1102,41 +1104,49 @@ async function readReportFiles(
       })),
     })),
   };
-  const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
+  const patterns = scored?.output.patterns ?? [];
   const dated = { id: reportId, createdAt: report.createdAt, date: current.date };
   const propose = proposeLinks.bind(null, report.ownerUserId, report.profileId, dated, current);
-  await propose();
-  const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
-  const patterns = scored?.output.patterns ?? [];
-  const {
-    findings: drafts,
-    doctorQuestions,
-    headline,
-  } = buildFindings(current, earlier, patterns, later, typicalGap);
-  const usesOtherReports =
-    pending !== undefined &&
-    (earlier.length > 0 || later.length > 0) &&
-    JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
-  const findings = await describeFindings(
-    reportId,
-    drafts,
-    current,
-    usage.findings,
-    usesOtherReports,
-    pending,
-  );
-  step(
-    "findings",
-    ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
-  );
-
+  const build = async (first?: Parameters<typeof engineFindings>[1]) => {
+    const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
+    if (!first) await propose();
+    const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
+    const built = buildFindings(current, earlier, patterns, later, typicalGap);
+    const {
+      findings: drafts,
+      doctorQuestions,
+      headline,
+    } = first ? restoreMissingRisks(current, first.drafts, built) : built;
+    const usesOtherReports =
+      !first &&
+      pending !== undefined &&
+      (earlier.length > 0 || later.length > 0) &&
+      JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
+    const findings = first
+      ? engineFindings(drafts, first)
+      : await describeFindings(
+          reportId,
+          drafts,
+          current,
+          usage.findings,
+          usesOtherReports,
+          pending,
+        );
+    step(
+      "findings",
+      ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
+    );
+    const historyIds = [...new Set([...earlier, ...later].map((visit) => visit.reportId))];
+    return { drafts, findings, doctorQuestions, headline, historyIds };
+  };
+  let result = await build();
   const title = ruleTitle({
     markerCount: countMarkers(markers),
     markerDate: collectedAt,
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
-  const save = () =>
+  const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
       {
@@ -1167,7 +1177,17 @@ async function readReportFiles(
       skip,
       pending?.jobId,
       removeDetectedLinks,
+      historyIds,
     );
+  const save = async () => {
+    const saved = await persist(result);
+    if (saved !== "stale") return saved;
+    pending?.findings.drop();
+    result = await build(result);
+    const retried = await persist(result);
+    if (retried === "stale") throw new Error("Report history changed during save");
+    return retried;
+  };
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;
   if (!saved) {

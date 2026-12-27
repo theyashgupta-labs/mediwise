@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
-import { buildFindings, reopenedAlert } from "./findings.js";
+import { buildFindings, reopenedAlert, restoreMissingRisks } from "./findings.js";
 import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
@@ -591,4 +591,26 @@ describe("study alerts", () => {
     );
     expect(findings).toEqual([]);
   });
+});
+
+test("only omitted risk changes with a current risk marker get a standalone risk", () => {
+  const current = visit("2025-02-10", [
+    marker("systolic_bp", 165, "mmHg", "risk"),
+    marker("diastolic_bp", 81, "mmHg", "watch"),
+    marker("tsh", 10.23, "µIU/mL", "risk"),
+  ]);
+  const rebuilt = buildFindings(current, [], []);
+  const changes = current.markers.map(({ markerKey }) => ({
+    kind: "change" as const,
+    severity: "risk" as const,
+    citedKeys: [markerKey],
+  }));
+  const restored = restoreMissingRisks(current, changes, rebuilt);
+  expect(restored.findings).toMatchObject([
+    { kind: "risk", citedKeys: ["tsh"] },
+    { kind: "risk", citedKeys: ["systolic_bp"], rank: 1 },
+  ]);
+  expect(restored.doctorQuestions).toContainEqual(expect.stringContaining("165 mmHg"));
+  expect(rebuilt.findings).toHaveLength(1);
+  expect(restoreMissingRisks(current, restored.findings, rebuilt)).toEqual(restored);
 });

@@ -43,7 +43,7 @@ import { createSignedUploadUrl, list, readFileHeader } from "../../lib/storage.j
 import { log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
-import { listFindings } from "../findings/index.js";
+import { findVisits, listFindings } from "../findings/index.js";
 import { loadReportLinks, settleStored } from "../links/index.js";
 import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { hindiSystem, writeHindi } from "../narrative/index.js";
@@ -62,6 +62,7 @@ import {
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import { readableClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
+import { rewriteHistory } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
@@ -701,7 +702,10 @@ export function isUnfinished(status: ReportStatus) {
 }
 
 export function deleteReportById(userId: string, id: string) {
-  return repo.deleteReport(userId, id, isUnfinished);
+  return repo.deleteReport(userId, id, isUnfinished, {
+    findVisits,
+    rewrite: rewriteHistory,
+  });
 }
 
 export function deleteDraftsCreatedBefore(userId: string, before: Date) {
