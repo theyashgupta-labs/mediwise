@@ -8,6 +8,7 @@ export {
   jobCostLimit,
   mapMarkers,
   mappingAllowance,
+  markerAliases,
   outputAllowance,
   type ReportFileData,
   type ReportPage,

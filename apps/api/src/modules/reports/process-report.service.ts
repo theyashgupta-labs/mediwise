@@ -46,6 +46,7 @@ import {
   jobCostLimit,
   mapMarkers,
   mappingAllowance,
+  markerAliases,
   outputAllowance,
   type ReportFileData,
   type ReportPage,
@@ -647,6 +648,13 @@ function engineProfile(person: Person, on: string, ageYears: number | undefined)
   return { ageYears: age, sex: person.sex ?? "other", ancestry: person.ancestry } as EngineProfile;
 }
 
+function markersToMap(extraction: ExtractedReport, pages: ReportPage[]) {
+  return joinWrappedNames(
+    extraction.markers.filter((marker) => !isPopulationRow(marker.rawName)),
+    pages.flatMap((page) => ("text" in page ? [page.text] : [])),
+  );
+}
+
 /**
  * Record usage as calls finish so failed reads still count toward spend.
  *
@@ -666,10 +674,7 @@ export async function readReport(
     extraction = facts.completed?.extraction ?? (await extractReport(pages, usage.extract));
     if (facts.completed) facts.completed.extraction = extraction;
   }
-  const extracted = joinWrappedNames(
-    extraction.markers.filter((marker) => !isPopulationRow(marker.rawName)),
-    pages.flatMap((page) => ("text" in page ? [page.text] : [])),
-  );
+  const extracted = markersToMap(extraction, pages);
   step("extract", ` markers=${extracted.length}`);
   if (extracted.length === 0 && facts.vitals.length === 0 && !facts.hasStudies) {
     throw new AppError(422, "We found no lab values in this report. Upload a lab report.");
@@ -849,8 +854,12 @@ type PendingFindings = {
 
 function labAllowances(pages: ReportPage[], usage: ReportUsage, completed?: ReportReads) {
   const steps: StepUsage[] = [];
-  if (!completed?.extraction) steps.push(extractionAllowance(pages, usage.extract));
-  if (!completed?.mappings) steps.push(mappingAllowance(usage.map));
+  const extraction = completed?.extraction;
+  if (!extraction) steps.push(extractionAllowance(pages, usage.extract));
+  if (!completed?.mappings) {
+    const needed = !extraction || markerAliases(markersToMap(extraction, pages)).needsMapping;
+    if (needed) steps.push(mappingAllowance(usage.map));
+  }
   if (completed?.narrative === undefined) steps.push(outputAllowance(usage.narrative));
   steps.push(outputAllowance(usage.findings));
   return steps;

@@ -2500,17 +2500,6 @@ test.each(["daily_limit", "month_limit"] as const)(
   },
 );
 
-test("a new film read with one cent left stops before any Claude call", async () => {
-  await photos([1]);
-  stubClassification(() => "raw_image");
-  files.spentCents = 199;
-
-  await expect(studyJob("one-cent-film")).rejects.toStrictEqual(
-    new ReadStoppedError("daily_limit"),
-  );
-  expect(edge.create).not.toHaveBeenCalled();
-});
-
 test("a new film read just below both limits finishes after classification", async () => {
   await photos([1]);
   const { calls } = stubClassification(() => "raw_image");
@@ -2543,16 +2532,6 @@ test("a retry can classify a film after an unrecorded call near the daily limit"
   usage.classify.unrecordedOutputTokens = 16_000;
 
   await expect(studyJob("unrecorded", usage, 2)).resolves.toBe(true);
-  expect(calls).toEqual([1]);
-});
-
-test("an operator retry can classify a film at both limits", async () => {
-  await photos([1]);
-  const { calls } = stubClassification(() => "raw_image");
-  files.spentCents = 200;
-  files.earlierCents = 200;
-
-  await expect(studyJob("operator-film", reportUsage(), 1, true)).resolves.toBe(true);
   expect(calls).toEqual([1]);
 });
 
@@ -2750,7 +2729,11 @@ test("a job reads a large scan separately when the batch exceeds the daily allow
 
 test.each([
   { rule: "a job far below the daily limit reads four studies in parallel", cents: 0, peak: 4 },
-  { rule: "a job reads one scan at a time with 130 cents left", cents: 70, peak: 1 },
+  {
+    rule: "scans run one at a time when 130 cents cannot cover a validation retry for every scan",
+    cents: 70,
+    peak: 1,
+  },
   {
     rule: "an operator retry near the daily limit reads four studies in parallel",
     cents: 199.9,
@@ -2838,6 +2821,76 @@ async function labWithoutBirthDate(
   return calls;
 }
 
+test.each([
+  { situation: "new read", left: 1, outcome: "refused", calls: [] },
+  { situation: "study only", left: 30, outcome: "finishes", calls: ["record_studies"] },
+  { situation: "scan and lab", left: 30, outcome: "refused", calls: [] },
+  {
+    situation: "cached extraction with only aliases",
+    left: 10,
+    outcome: "finishes",
+    calls: ["write_narrative"],
+  },
+  { situation: "cached extraction with an alias miss", left: 10, outcome: "refused", calls: [] },
+  { situation: "retry with everything cached", left: 0, outcome: "finishes", calls: [] },
+  { situation: "operator retry", left: 0, outcome: "finishes", calls: ["classify_pages"] },
+] as const)(
+  "$situation with $left cents left ($outcome)",
+  async ({ situation, left, outcome, calls }) => {
+    const usage = reportUsage();
+    const operator = situation === "operator retry";
+    const cached = situation === "retry with everything cached";
+    const aliasesOnly = situation === "cached extraction with only aliases";
+    if (operator || situation === "new read") {
+      await photos([1]);
+      stubClassification(() => "raw_image");
+      if (operator) files.earlierCents = 200;
+    } else if (situation === "study only") {
+      await photos([1]);
+      stubStudies();
+    } else if (situation === "scan and lab") {
+      await labWithoutBirthDate(true, 42);
+    } else if (cached) {
+      await labWithoutBirthDate(false, 42);
+      const failure = new Error("Visit lookup failed");
+      files.earlier.mockRejectedValueOnce(failure);
+      await expect(studyJob(situation, usage)).rejects.toBe(failure);
+    } else {
+      await labWithoutBirthDate();
+      if (aliasesOnly) {
+        const rows = [
+          ["Serum Ferritin", 65, "ng/mL", null, 1],
+          ["Adults", 30, "ng/mL", null, 1],
+        ];
+        const input = { panels: [{ name: null, rows }] };
+        edge.create.mockResolvedValueOnce({
+          content: [{ type: "tool_use", name: "record_extraction", input }],
+          usage: { input_tokens: 7, output_tokens: 5 },
+        });
+      }
+      await expectMissingAge("first");
+      files.person.dateOfBirth = "1988-01-01";
+      const headline = { section: "The headline", text: "One marker is in range.", citedKeys: [] };
+      const input = { sentences: [headline] };
+      edge.create.mockResolvedValueOnce({
+        content: [{ type: "tool_use", name: "write_narrative", input }],
+        usage: { input_tokens: 7, output_tokens: 5 },
+      });
+    }
+
+    edge.create.mockClear();
+    files.spentCents = 200 - left;
+    const attempts = cached || situation === "study only" ? 2 : 1;
+    const read = studyJob(situation, usage, attempts, operator);
+    if (outcome === "finishes") await expect(read).resolves.toBe(true);
+    else await expect(read).rejects.toStrictEqual(new ReadStoppedError("daily_limit"));
+    expect(edge.create.mock.calls.map(([request]) => request.tools[0].name)).toEqual(calls);
+    if (aliasesOnly) {
+      expect(files.saveResult.mock.calls[0]![2]).toMatchObject([{ markerKey: "ferritin" }]);
+    }
+  },
+);
+
 test.each(["daily_limit", "month_limit"] as const)(
   "a scan and lab that exceed %s stop before the study call",
   async (reason) => {
@@ -2870,15 +2923,6 @@ test("a job checks the larger scan before it reads a smaller text study", async 
     new ReadStoppedError("daily_limit"),
   );
   expect(edge.create).not.toHaveBeenCalled();
-});
-
-test("a retry with a classified scan finishes with 30 cents left", async () => {
-  await photos([1]);
-  const overlaps = stubStudies();
-  files.spentCents = 170;
-
-  await expect(studyJob("classified-scan", reportUsage(), 2)).resolves.toBe(true);
-  expect(overlaps.scan).toEqual([1]);
 });
 
 test.each([true, false])(

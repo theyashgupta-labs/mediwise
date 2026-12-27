@@ -454,15 +454,20 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
   return extractedReportSchema.parse(expandReport(report, pages));
 }
 
+export function markerAliases(extracted: ExtractedMarker[]) {
+  const byAlias = extracted.map(
+    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
+  );
+  return { byAlias, needsMapping: byAlias.includes(null) };
+}
+
 /** Send only alias misses by index with panel and unit, rejecting panel mismatches and incompatible units. */
 export async function mapMarkers(
   extracted: ExtractedMarker[],
   usage: StepUsage,
 ): Promise<MarkerMapping[]> {
-  const byAlias = extracted.map(
-    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
-  );
-  if (!byAlias.includes(null)) {
+  const { byAlias, needsMapping } = markerAliases(extracted);
+  if (!needsMapping) {
     return byAlias.map((markerKey) => ({ markerKey, suggested: false }));
   }
 
