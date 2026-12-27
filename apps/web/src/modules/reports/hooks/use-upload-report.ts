@@ -67,7 +67,11 @@ export function useUploadReport() {
   async function confirmUpload(id: string, files: File[], profileId: string, retry = false) {
     setProgress(files.map(() => 1));
     try {
-      await markReportUploaded(id, retry ? profileId : undefined);
+      const confirm = () => markReportUploaded(id, retry ? profileId : undefined);
+      await confirm().catch((error: unknown) => {
+        if (error instanceof ProblemError && error.status < 500) throw error;
+        return confirm();
+      });
     } catch (error) {
       if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
         pending.current = null;

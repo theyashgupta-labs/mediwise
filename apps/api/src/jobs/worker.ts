@@ -69,8 +69,14 @@ async function runJob(job: Job) {
   const usage = job.usage ?? reportUsage();
   const tokens = () => ({ usage, ...usageTotals(usage) });
   const line = `worker job=${job.id} kind=${job.kind} attempt=${job.attempts}`;
+  const operatorRetry =
+    job.kind === "process_report" &&
+    typeof job.payload === "object" &&
+    job.payload !== null &&
+    "operatorRetry" in job.payload &&
+    job.payload.operatorRetry === true;
   const recordStaleUsage = () =>
-    recordUsage(job.userId, usageDifference(usage, before), undefined, line);
+    recordUsage(operatorRetry ? null : job.userId, usageDifference(usage, before), undefined, line);
   let pending = Promise.resolve();
   const saveUsage = () => {
     const snapshot = structuredClone(usage);

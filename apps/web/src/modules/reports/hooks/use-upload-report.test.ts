@@ -179,6 +179,63 @@ test("a 403 from confirmation deletes the draft and preserves the error", async 
   expect(requests()).toEqual(["POST /reports", confirm, remove]);
 });
 
+test.each(["network", "server"])(
+  "a %s failure repeats confirmation for the same upload once",
+  async (failure) => {
+    let attempts = 0;
+    const requests = network(200, {
+      [confirm]: () => {
+        if (++attempts === 1) {
+          if (failure === "network") throw new TypeError("Response lost");
+          return new Response(null, { status: 503 });
+        }
+        return { id, status: "queued" };
+      },
+    });
+    const { result } = renderUpload();
+    await act(async () => {
+      await expect(result.current.mutateAsync(input)).resolves.toBe(id);
+    });
+    expect(requests()).toEqual(["POST /reports", confirm, confirm]);
+  },
+);
+
+test("a second confirmation that rejects the files removes the draft", async () => {
+  const title = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  let attempts = 0;
+  const requests = network(200, {
+    [confirm]: () => {
+      if (++attempts === 1) throw new TypeError("Response lost");
+      return new Response(JSON.stringify({ title }), { status: 422 });
+    },
+  });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toMatchObject({
+      status: 422,
+      message: title,
+    });
+  });
+  expect(requests()).toEqual(["POST /reports", confirm, confirm, remove]);
+});
+
+test("two lost confirmations keep the report and invalidate reports and credits", async () => {
+  const requests = network(200, {
+    [confirm]: () => {
+      throw new TypeError("Offline");
+    },
+  });
+  queryClient.setQueryData(["reports", "list", selfProfile.id], []);
+  queryClient.setQueryData(["me"], { credits: 1 });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toThrow(getT().common.requestFailed);
+  });
+  expect(requests()).toEqual(["POST /reports", confirm, confirm]);
+  expect(queryClient.getQueryState(["reports", "list", selfProfile.id])?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(["me"])?.isInvalidated).toBe(true);
+});
+
 test("a 500 from confirmation leaves the report in place", async () => {
   const requests = network(200, {
     [confirm]: () => problem(500),
@@ -187,7 +244,7 @@ test("a 500 from confirmation leaves the report in place", async () => {
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toMatchObject({ status: 500 });
   });
-  expect(requests()).toEqual(["POST /reports", confirm]);
+  expect(requests()).toEqual(["POST /reports", confirm, confirm]);
 });
 
 test.each([
@@ -211,7 +268,10 @@ test.each([
         await expect(first).rejects.toThrow(getT().common.requestFailed);
       }
     });
-    expect(initial()).toEqual(["POST /reports", confirm]);
+    const repeated = typeof failure !== "number" || failure >= 500;
+    expect(initial()).toEqual(
+      repeated ? ["POST /reports", confirm, confirm] : ["POST /reports", confirm],
+    );
 
     const nextId = "00000000-0000-4000-8000-000000000126";
     const retry = network(200, {
@@ -239,7 +299,7 @@ function replacementNetwork(handlers: Parameters<typeof fakeNetwork>[0] = {}) {
 }
 
 async function failedConfirmation() {
-  network(200, { [confirm]: () => problem(500) });
+  const requests = network(200, { [confirm]: () => problem(500) });
   const { result } = renderHook(useUploadReport, {
     wrapper: ({ children }) =>
       createElement(QueryClientProvider, { client: queryClient }, children),
@@ -247,8 +307,24 @@ async function failedConfirmation() {
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status: 500 });
   });
+  expect(requests()).toEqual(["POST /reports", confirm, confirm]);
   return result;
 }
+
+test("a manual retry repeats a lost confirmation with the same profile", async () => {
+  const result = await failedConfirmation();
+  let attempts = 0;
+  const requests = network(500, {
+    [confirm]: () => {
+      if (++attempts === 1) throw new TypeError("Response lost");
+      return { id, status: "queued" };
+    },
+  });
+  await act(async () => {
+    await expect(result.current.upload.mutateAsync(input)).resolves.toBe(id);
+  });
+  expect(requests()).toEqual([retryConfirm, retryConfirm]);
+});
 
 const getOriginal = `GET /reports/${id}`;
 const memberInput = { ...input, profileId: memberProfile.id };
@@ -401,7 +477,7 @@ test("repeated confirmation attempts keep the files at full progress", async () 
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status: 503 });
   });
-  expect(retry()).toEqual([retryConfirm]);
+  expect(retry()).toEqual([retryConfirm, retryConfirm]);
 
   let finish: () => void;
   const ready = new Promise<void>((resolve) => {
