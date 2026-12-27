@@ -254,15 +254,19 @@ test("an unknown well formed token cannot open an active share", async () => {
 
 test("a stranger cannot list create or revoke report links", async () => {
   const link = await activeLink();
+  await db
+    .update(reports)
+    .set({ title: null, note: null, doctorQuestions: null })
+    .where(eq(reports.id, link.reportId));
   const app = signedIn(randomUUID());
   const path = `/reports/${link.reportId}/share`;
-  expect((await app.request(path)).status).toBe(404);
+  expect.soft((await app.request(path)).status).toBe(404);
   const created = await app.request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: "{}",
   });
-  expect(created.status).toBe(404);
+  expect.soft(created.status).toBe(404);
   expect((await app.request(`${path}/${link.id}`, { method: "DELETE" })).status).toBe(404);
   const rows = await db.select().from(reportShares).where(eq(reportShares.reportId, link.reportId));
   expect(rows).toMatchObject([{ id: link.id, ownerUserId: link.owner, endedAt: null }]);

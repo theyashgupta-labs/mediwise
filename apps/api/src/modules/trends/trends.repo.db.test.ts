@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { profiles, reportMarkers, reports } from "../../db/schema.js";
+import {
+  profiles,
+  reportFiles,
+  reportMarkers,
+  reports,
+  studies,
+  studyMeasurements,
+} from "../../db/schema.js";
 import { listDoneReports, listMarkerRows } from "./trends.repo.js";
 
 test("only the profile owner can list done reports and marker rows", async () => {
@@ -30,15 +37,37 @@ test("only the profile owner can list done reports and marker rows", async () =>
     value: 1.1,
     unit: "mg/dL",
   });
+  const reportFileId = randomUUID();
+  const studyId = randomUUID();
+  await db.insert(reportFiles).values({
+    id: reportFileId,
+    reportId,
+    storagePath: `${owner}/${reportId}/ecg.pdf`,
+    mime: "application/pdf",
+    size: 200,
+  });
+  await db.insert(studies).values({
+    id: studyId,
+    reportId,
+    reportFileId,
+    kind: "ecg",
+    pageIndex: 0,
+  });
+  await db.insert(studyMeasurements).values({ studyId, key: "heart_rate", value: 72, unit: "bpm" });
 
   expect(await listDoneReports(owner, profileId)).toMatchObject([{ id: reportId }]);
-  expect(await listMarkerRows(owner, profileId)).toMatchObject([
-    { reportId, markerKey: "creatinine", value: 1.1 },
-  ]);
+  const rows = await listMarkerRows(owner, profileId);
+  expect(rows).toHaveLength(2);
+  expect(rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ reportId, markerKey: "creatinine", value: 1.1 }),
+      expect.objectContaining({ reportId, markerKey: "heart_rate", value: 72, unit: "bpm" }),
+    ]),
+  );
   const [foreignReports, foreignMarkers] = await Promise.all([
     listDoneReports(stranger, profileId),
     listMarkerRows(stranger, profileId),
   ]);
-  expect(foreignReports).toEqual([]);
-  expect(foreignMarkers).toEqual([]);
+  expect.soft(foreignReports).toEqual([]);
+  expect.soft(foreignMarkers).toEqual([]);
 });
