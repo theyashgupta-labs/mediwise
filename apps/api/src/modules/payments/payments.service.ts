@@ -67,13 +67,10 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
     }
     return;
   }
-  const credits = refundedCredits(order, event.amount);
-  if (await repo.recordRefund(order, event.refundId, credits)) {
+  const credits = await repo.recordRefund(order, event.refundId, event.amount, (totalPaise) =>
+    Math.min(order.credits, Math.round((order.credits * totalPaise) / order.amount)),
+  );
+  if (credits !== undefined) {
     log.info(`refund debited order=${order.id} credits=${credits}`);
   }
-}
-
-/** Round partial refunds proportionally so refunding three fifths of a five-credit pack debits three. */
-function refundedCredits(order: { credits: number; amount: number }, refundedAmount: number) {
-  return Math.round((order.credits * refundedAmount) / order.amount);
 }

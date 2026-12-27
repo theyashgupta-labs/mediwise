@@ -1,6 +1,7 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import {
+  hashUserId,
   isAccountDeleted,
   lockActiveAccount,
   lockUserCredits,
@@ -137,16 +138,26 @@ export async function refundReportCredit(
   });
 }
 
+/** A retry must still succeed when the original purchase spent the last credit. */
 export async function debitQuestionPack(
   userId: string,
   note: string,
   canDebit: (usage: CreditUsage) => boolean,
+  requestId: string,
 ) {
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, userId);
+    const paymentRef = `questions:${hashUserId(`${userId}:${requestId}`)}`;
+    const purchases = await tx
+      .select({ id: creditsLedger.id })
+      .from(creditsLedger)
+      .where(eq(creditsLedger.paymentRef, paymentRef));
     const usage = await readCreditUsage(userId, tx);
+    if (purchases.length) return usage.balance;
     if (!canDebit(usage)) return undefined;
-    await tx.insert(creditsLedger).values({ userId, delta: -1, reason: "questions", note });
+    await tx
+      .insert(creditsLedger)
+      .values({ userId, delta: -1, reason: "questions", note, paymentRef });
     return usage.balance - 1;
   });
 }

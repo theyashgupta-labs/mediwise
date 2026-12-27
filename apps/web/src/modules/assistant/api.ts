@@ -21,6 +21,6 @@ export async function listQuestions(profileId: string) {
   return request(api.profiles[":id"].questions.$get({ param: { id: profileId } }));
 }
 
-export async function takeQuestionPack() {
-  return request(api.me["question-packs"].$post());
+export async function takeQuestionPack(requestId: string) {
+  return request(api.me["question-packs"].$post({ json: { requestId } }));
 }

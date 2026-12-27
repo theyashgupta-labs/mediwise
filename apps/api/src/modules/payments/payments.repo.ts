@@ -66,27 +66,41 @@ export async function recordPurchase(order: PaymentOrder, providerPaymentId: str
   });
 }
 
-/** Key debits by refund ID so each partial refund counts once. */
-export async function recordRefund(order: PaymentOrder, providerRefundId: string, credits: number) {
+/** Keep the paise even for a zero debit so later refunds include the full amount. */
+export async function recordRefund(
+  order: PaymentOrder,
+  providerRefundId: string,
+  amountPaise: number,
+  creditsOwed: (totalPaise: number) => number,
+) {
   return db.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
-    if (!locked) return false;
+    if (!locked) return undefined;
+    const [prior] = await tx
+      .select({
+        paise: sql`coalesce(sum(${creditsLedger.note}::bigint), 0)`.mapWith(Number),
+        debited: sql`-coalesce(sum(${creditsLedger.delta}), 0)`.mapWith(Number),
+      })
+      .from(creditsLedger)
+      .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")));
+    const debit = Math.max(0, creditsOwed(prior!.paise + amountPaise) - prior!.debited);
     const inserted = await tx
       .insert(creditsLedger)
       .values({
         userId: locked.userId,
-        delta: -credits,
+        delta: -debit,
         reason: "refund",
+        note: String(amountPaise),
         paymentOrderId: order.id,
         paymentRef: providerRefundId,
       })
       .onConflictDoNothing({ target: creditsLedger.paymentRef })
       .returning({ id: creditsLedger.id });
-    if (inserted.length === 0) return false;
+    if (inserted.length === 0) return undefined;
     await tx
       .update(paymentOrders)
       .set({ status: "refunded" })
       .where(eq(paymentOrders.id, order.id));
-    return true;
+    return debit;
   });
 }

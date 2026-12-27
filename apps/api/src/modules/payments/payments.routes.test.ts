@@ -26,19 +26,33 @@ const store = vi.hoisted(() => ({
     reason: string;
     paymentRef: string;
     orderId: string;
+    amount: number;
   }[],
 }));
 
 vi.mock("./payments.repo.js", () => {
   /** Inserts a ledger row unless it breaks a unique index: one `paymentRef`, one purchase per order. */
-  const insertLedger = (order: Order, delta: number, reason: string, paymentRef: string) => {
+  const insertLedger = (
+    order: Order,
+    delta: number,
+    reason: string,
+    paymentRef: string,
+    amount = 0,
+  ) => {
     const taken = store.ledger.some(
       (row) =>
         row.paymentRef === paymentRef ||
         (reason === "purchase" && row.reason === "purchase" && row.orderId === order.id),
     );
     if (taken) return false;
-    store.ledger.push({ userId: order.userId, delta, reason, paymentRef, orderId: order.id });
+    store.ledger.push({
+      userId: order.userId,
+      delta,
+      reason,
+      paymentRef,
+      orderId: order.id,
+      amount,
+    });
     return true;
   };
   return {
@@ -55,10 +69,21 @@ vi.mock("./payments.repo.js", () => {
       Object.assign(order, { status: "paid", providerPaymentId: paymentId });
       return true;
     },
-    recordRefund: async (order: Order, refundId: string, credits: number) => {
-      if (!insertLedger(order, -credits, "refund", refundId)) return false;
+    recordRefund: async (
+      order: Order,
+      refundId: string,
+      amount: number,
+      creditsOwed?: (totalPaise: number) => number,
+    ) => {
+      const prior = store.ledger.filter(
+        (row) => row.orderId === order.id && row.reason === "refund",
+      );
+      const total = prior.reduce((sum, row) => sum + row.amount, amount);
+      const debited = prior.reduce((sum, row) => sum - row.delta, 0);
+      const debit = creditsOwed ? Math.max(0, creditsOwed(total) - debited) : amount;
+      if (!insertLedger(order, -debit, "refund", refundId, amount)) return undefined;
       order.status = "refunded";
-      return true;
+      return debit;
     },
   };
 });

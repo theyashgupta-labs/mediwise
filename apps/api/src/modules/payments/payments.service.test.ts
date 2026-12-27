@@ -21,7 +21,27 @@ const orderId = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
 const fixture = (name: string) =>
   readFileSync(new URL(`../../../fixtures/cashfree/${name}`, import.meta.url), "utf8");
 const payment = fixture("payment-success.json");
-const refund = fixture("refund-success.json");
+const refundBody = fixture("refund-success.json");
+
+const refunds = new Map<string, { amount: number; debit: number }>();
+
+async function recordRefund(
+  _order: unknown,
+  refundId: string,
+  amount: number,
+  creditsOwed: (totalPaise: number) => number,
+) {
+  if (refunds.has(refundId)) return undefined;
+  let total = amount;
+  let debited = 0;
+  for (const row of refunds.values()) {
+    total += row.amount;
+    debited += row.debit;
+  }
+  const debit = Math.max(0, creditsOwed(total) - debited);
+  refunds.set(refundId, { amount, debit });
+  return debit;
+}
 
 async function sendWebhook(body: string) {
   const timestamp = "1791830000000";
@@ -46,6 +66,8 @@ beforeEach(() => {
   env.CASHFREE_APP_ID = "test-app-id";
   env.CASHFREE_SECRET_KEY = secretKey;
   vi.clearAllMocks();
+  refunds.clear();
+  repo.recordRefund.mockImplementation(recordRefund);
   vi.spyOn(log, "error").mockImplementation(() => {});
   vi.spyOn(log, "warn").mockImplementation(() => {});
 });
@@ -56,7 +78,7 @@ afterEach(() => {
 
 test.each([
   { kind: "paid", body: payment, order: undefined, reason: "an unknown order" },
-  { kind: "refunded", body: refund, order: undefined, reason: "an unknown order" },
+  { kind: "refunded", body: refundBody, order: undefined, reason: "an unknown order" },
   { kind: "paid", body: payment, order: { id: orderId, amount: 9900 }, reason: "a wrong amount" },
 ])("a $kind webhook with $reason logs one error", async ({ kind, body, order }) => {
   repo.findOrderById.mockResolvedValueOnce(order);
@@ -80,9 +102,63 @@ test("a matching payment records the purchase without an error", async () => {
 
 test("a partial refund records one refund without errors or warnings", async () => {
   repo.findOrderById.mockResolvedValueOnce({ id: orderId, amount: 39800, credits: 10 });
-  await sendWebhook(refund);
+  await sendWebhook(refundBody);
 
   expect(repo.recordRefund).toHaveBeenCalledOnce();
   expect(log.error).not.toHaveBeenCalled();
   expect(log.warn).not.toHaveBeenCalled();
+});
+
+async function refund(amount: number, refundId = String(refunds.size)) {
+  repo.findOrderById.mockResolvedValueOnce({ id: orderId, credits: 5, amount: 19900 });
+  const body = JSON.parse(refundBody);
+  body.data.refund.cf_refund_id = refundId;
+  body.data.refund.refund_amount = amount / 100;
+  await sendWebhook(JSON.stringify(body));
+}
+
+function totalDebited() {
+  return [...refunds.values()].reduce((sum, row) => sum + row.debit, 0);
+}
+
+test("two half refunds debit three credits and then two", async () => {
+  await refund(9950);
+  await refund(9950);
+  expect([...refunds.values()].map((row) => row.debit)).toEqual([3, 2]);
+  expect([...refunds.values()].map((row) => row.amount)).toEqual([9950, 9950]);
+});
+
+test("eleven small refunds that cover the full price debit all five credits", async () => {
+  for (let i = 0; i < 10; i++) await refund(1800);
+  await refund(1900);
+  expect(refunds.size).toBe(11);
+  expect(totalDebited()).toBe(5);
+});
+
+test("a repeated notification does not count its amount toward the next refund", async () => {
+  await refund(1800, "first");
+  await refund(1800, "first");
+  await refund(100, "second");
+  expect(refunds.size).toBe(2);
+  expect(totalDebited()).toBe(0);
+});
+
+test.each([
+  [1800, 1900],
+  [1900, 1800],
+])("refunds of %i and %i paise debit one credit in either order", async (first, second) => {
+  await refund(first);
+  await refund(second);
+  expect(totalDebited()).toBe(1);
+});
+
+test("one full refund debits five credits", async () => {
+  await refund(19900);
+  expect(totalDebited()).toBe(5);
+});
+
+test("a refund beyond the full price cannot debit more than the pack contains", async () => {
+  await refund(9950);
+  await refund(19900);
+  expect(totalDebited()).toBe(5);
 });
