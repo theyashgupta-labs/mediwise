@@ -6,6 +6,7 @@ const plugins = vi.hoisted(() => ({
   platform: vi.fn(() => "android"),
   close: vi.fn().mockResolvedValue(undefined),
   shareListener: vi.fn().mockResolvedValue({}),
+  deleteFile: vi.fn().mockResolvedValue(undefined),
   open: vi.fn().mockResolvedValue(undefined),
   appListener: vi.fn().mockResolvedValue({}),
   keyboardListener: vi.fn().mockResolvedValue({}),
@@ -29,6 +30,7 @@ vi.mock("@capacitor/status-bar", () => ({
   StatusBar: { setBackgroundColor: plugins.background },
 }));
 vi.mock("@capacitor/core", () => ({
+  registerPlugin: () => ({ delete: plugins.deleteFile }),
   Capacitor: { getPlatform: plugins.platform, convertFileSrc: (uri: string) => "local/" + uri },
   SystemBars: { setStyle: plugins.style },
   SystemBarsStyle: { Dark: "DARK", Light: "LIGHT" },
@@ -252,6 +254,46 @@ async function deliverShare(files: (typeof pdf)[]) {
 
 const pdf = { uri: "one", name: "sample.pdf", mimeType: "application/pdf" };
 
+test("Android deletes each copy once after its body finishes loading", async () => {
+  await import("./bridge");
+  vi.useFakeTimers();
+  vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+  const blob = () => new Promise<Blob>((resolve) => setTimeout(() => resolve(new Blob()), 100));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, blob }));
+  const receiving = deliverShare([pdf, { ...pdf, uri: "two" }]);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(plugins.deleteFile).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+  await vi.advanceTimersByTimeAsync(1);
+  await receiving;
+  expect(plugins.deleteFile).toHaveBeenCalledTimes(2);
+  expect(plugins.deleteFile).toHaveBeenLastCalledWith({ path: "two" });
+});
+
+test("iOS shares open the upload page without deleting the file", async () => {
+  plugins.platform.mockReturnValueOnce("ios");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+  vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+  await share([pdf]);
+  expect(plugins.deleteFile).not.toHaveBeenCalled();
+  expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
+});
+
+test.each(["rejects", "stalls"])(
+  "the upload page opens without an alert when deletion %s",
+  async (result) => {
+    if (result === "rejects") plugins.deleteFile.mockRejectedValueOnce(new Error("unsupported"));
+    else plugins.deleteFile.mockReturnValueOnce(new Promise(() => {}));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+    await share([pdf]);
+    expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
+  },
+);
+
 test("the upload page receives failed and readable files in order through the worker cache format", async () => {
   const worker = readFileSync(new URL("../../web/public/sw.js", import.meta.url), "utf8");
   const put = vi.fn().mockResolvedValue(undefined);
@@ -310,6 +352,7 @@ test("the upload page opens with a named type error when every file fails to rea
   await response.text();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
   await share([pdf]);
+  expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
   expect(window.alert).toHaveBeenCalledExactlyOnceWith(
     "MediWise कुछ फ़ाइलें पढ़ नहीं सका। उन फ़ाइलों को फिर से चुनें।",
   );
@@ -382,10 +425,14 @@ test.each(["fetch", "body"])(
       .mockResolvedValueOnce(stage === "fetch" ? pending : { ok: true, blob: () => pending })
       .mockResolvedValueOnce(new Response("sample"));
     vi.stubGlobal("fetch", read);
-    const receiving = deliverShare([pdf, { ...pdf, name: "second.pdf" }]);
-    await vi.advanceTimersByTimeAsync(15_000);
+    const receiving = deliverShare([pdf, { ...pdf, uri: "two", name: "second.pdf" }]);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(plugins.deleteFile).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(read.mock.calls[0]![1].signal.aborted).toBe(true);
     await receiving;
+    expect(plugins.deleteFile).toHaveBeenNthCalledWith(1, { path: pdf.uri });
+    expect(plugins.deleteFile).toHaveBeenCalledTimes(2);
     const form: FormData = await put.mock.calls[0]![1].formData();
     expect(form.getAll("files")).toMatchObject([
       { name: pdf.name, size: 0, type: "application/octet-stream" },
@@ -405,6 +452,7 @@ test.each(["open", "put", "missing"])(
     vi.stubGlobal("caches", stage === "missing" ? undefined : { open });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
     await share([pdf]);
+    expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
     expect(window.alert).toHaveBeenCalledWith(
       "MediWise could not save the files. Share the files again.",
     );
