@@ -811,6 +811,26 @@ test("focus rings and outlines use the ring colour at full opacity", () => {
   expect(violations).toEqual([]);
 });
 
+test("menu items, options and toasts have solid focus outlines", () => {
+  function outlinedSelectors(css: string) {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
+    const outline = /(?:^|;)\s*outline:\s*2px solid var\(--ring\)\s*;/;
+    return [...rules]
+      .filter(([, , body = ""]) => outline.test(body))
+      .flatMap(([, selectors = ""]) => selectors.split(",").map((selector) => selector.trim()));
+  }
+
+  const faded = '[role="option"]:focus-visible { outline: 2px solid var(--ring)/50; }';
+  expect(outlinedSelectors(faded)).toEqual([]);
+  expect(outlinedSelectors(read("styles/globals.css"))).toEqual(
+    expect.arrayContaining([
+      '[role^="menuitem"]:focus-visible',
+      '[role="option"]:focus-visible',
+      "[data-sonner-toaster] [data-sonner-toast]:focus-visible",
+    ]),
+  );
+});
+
 test("use the shadcn CLI and then update the UI file hashes", () => {
   expect(uiHashes(files, read), "Use the shadcn CLI and then update the hash")
     .toMatchInlineSnapshot(`
