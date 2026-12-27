@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/config/messages";
-import { familyNetwork, never, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
+import { queryClient } from "@/config/query-client";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.mock("../components/report-export", () => ({
   ReportExport: ({ actions, notice }: { actions: ReactNode; notice?: string }) => (
@@ -65,13 +66,25 @@ test("the export warns when translation fails", async () => {
   expect(await screen.findByText(messages.hi.report.translation.failed)).toBeTruthy();
 });
 
-test("the standalone page explains an offline wait", async () => {
-  const online = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);
+test.each(["initial", "earlier"])("a paused %s export read offers retry", async (stage) => {
+  familyNetwork({
+    "GET /reports/r1": () => {
+      if (stage === "earlier") window.dispatchEvent(new Event("offline"));
+      return { status: "done", profileId: selfProfile.id };
+    },
+    "GET /compare/earlier": () => [],
+  });
+  queryClient.mount();
+  if (stage === "initial") window.dispatchEvent(new Event("offline"));
   try {
-    familyNetwork({ "GET /reports/r1": never });
     await renderApp("/reports/r1/export");
-    expect(await screen.findByTestId("shell-offline")).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: messages.en.reports.export.loadError }),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
   } finally {
-    online.mockRestore();
+    window.dispatchEvent(new Event("online"));
+    queryClient.unmount();
   }
+  expect(await screen.findByTestId("report-share")).toBeTruthy();
 });

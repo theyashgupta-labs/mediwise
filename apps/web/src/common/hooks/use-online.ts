@@ -11,6 +11,5 @@ export function useOnline() {
       };
     },
     () => navigator.onLine,
-    () => true,
   );
 }

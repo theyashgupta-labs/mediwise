@@ -2,8 +2,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { getRouteApi } from "@tanstack/react-router";
 import { FileClock } from "lucide-react";
 import { useRef } from "react";
-import { OfflineState } from "@/common/components/offline-state";
-import { useOnline } from "@/common/hooks/use-online";
 import { useT } from "@/common/hooks/use-locale";
 import { formatShortLocalDate } from "@/common/utils/date";
 import { EmptyState } from "@/common/components/empty-state";
@@ -36,7 +34,6 @@ function usePrintOnce(ready: boolean) {
 
 function Content() {
   const t = useT();
-  const online = useOnline();
   const { reportId } = route.useParams();
   const report = useReport(reportId);
   const profiles = useProfiles();
@@ -46,8 +43,18 @@ function Content() {
     report.data?.status === "done" && profiles.isSuccess && earlier.isSuccess && !translating;
   const printOnce = usePrintOnce(ready);
 
-  if (report.isPending || profiles.isPending)
-    return online ? <LoadingState variant="page" /> : <OfflineState level={1} />;
+  const reads = report.data?.status === "done" ? [report, profiles, earlier] : [report, profiles];
+  const paused = reads.filter((read) => read.isPending && read.isPaused);
+  if (paused.length > 0) {
+    return (
+      <ErrorState
+        level={1}
+        message={t.reports.export.loadError}
+        onRetry={() => paused.forEach((read) => void read.refetch())}
+      />
+    );
+  }
+  if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
     return (
       <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => report.refetch()} />
@@ -82,8 +89,7 @@ function Content() {
     );
   }
 
-  if (earlier.isPending)
-    return online ? <LoadingState variant="page" /> : <OfflineState level={1} />;
+  if (earlier.isPending) return <LoadingState variant="page" />;
   const profile = profiles.data.find((item) => item.id === report.data.profileId);
 
   return (
