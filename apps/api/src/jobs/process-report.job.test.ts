@@ -396,7 +396,13 @@ const mappings = {
 
 const narrative = {
   sections: [
-    { heading: "The headline", sentences: [{ text: "Most markers are optimal.", markerKeys: [] }] },
+    {
+      heading: "The headline",
+      sentences: [
+        { text: "Most markers are optimal.", markerKeys: [] },
+        { text: "Markers that we could not check: 4.", markerKeys: [] },
+      ],
+    },
     {
       heading: "What stands out",
       sentences: [{ text: "Total cholesterol is above range.", markerKeys: ["total_cholesterol"] }],
@@ -641,7 +647,9 @@ test("every Claude call of a worker read names the owner by a salted hash, never
 
 test("a narrative rejected twice leaves the report done with narrative status failed", async () => {
   const unknownKey = structuredClone(draft);
-  unknownKey.sentences[1]!.citedKeys = ["ldl_cholesterol"];
+  unknownKey.sentences.find(({ section }) => section === "What stands out")!.citedKeys = [
+    "ldl_cholesterol",
+  ];
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -1746,6 +1754,7 @@ test("An adnexal mass line is the first finding, a doctor question and the first
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
     "Ask your doctor about a line in your ultrasound report.",
     "Most markers are optimal.",
+    "Markers that we could not check: 4.",
   ]);
 });
 
@@ -1794,6 +1803,7 @@ test("a later ultrasound of the same region with no alert line settles the mass 
   expect(report.doctorQuestions.some((question) => question.includes("adnexa"))).toBe(false);
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
     "Most markers are optimal.",
+    "Markers that we could not check: 4.",
   ]);
 });
 

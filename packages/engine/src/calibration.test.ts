@@ -12,6 +12,8 @@ import femaleEcg from "../fixtures/female-ecg.json";
 import femaleFifty from "../fixtures/female-fifty.json";
 import femaleHormones from "../fixtures/female-hormones.json";
 import glucosePeptide from "../fixtures/glucose-peptide.json";
+import highBloodPressure from "../fixtures/high-blood-pressure.json";
+import highHomaIr from "../fixtures/high-homa-ir.json";
 import maleApolipoproteins from "../fixtures/male-apolipoproteins.json";
 import maleEcg from "../fixtures/male-ecg.json";
 import maleFifty from "../fixtures/male-fifty.json";
@@ -24,7 +26,7 @@ import teenMale from "../fixtures/teen-male.json";
 import thyroidSignal from "../fixtures/thyroid-signal.json";
 import urineKidney from "../fixtures/urine-kidney.json";
 import vitaminUnits from "../fixtures/vitamin-units.json";
-import { runEngine, type EngineInput, type MarkerStatus } from "./index.js";
+import { runEngine, verdictCaveats, type EngineInput, type MarkerStatus } from "./index.js";
 
 const panels = {
   "before-psa": beforePsa,
@@ -40,6 +42,8 @@ const panels = {
   "female-fifty": femaleFifty,
   "female-hormones": femaleHormones,
   "glucose-peptide": glucosePeptide,
+  "high-blood-pressure": highBloodPressure,
+  "high-homa-ir": highHomaIr,
   "male-apolipoproteins": maleApolipoproteins,
   "male-ecg": maleEcg,
   "male-fifty": maleFifty,
@@ -95,8 +99,24 @@ const apoB = marker("apolipoprotein_b", 90, "mg/dL", "optimal", [
   129,
 ]);
 const heartRate = marker("heart_rate", 74, "bpm", "optimal", ["ahaHeartRate", 60, 100, 50, 110]);
+const fastingGlucose = marker("glucose_fasting", 90, "mg/dL", "optimal", [
+  "ada2025",
+  70,
+  99,
+  54,
+  125,
+]);
 
 const expected = {
+  "high-blood-pressure": [
+    fastingGlucose,
+    marker("insulin_fasting", 6, "µIU/mL", "optimal", ["tietz2022", 2, 12, 2, 25]),
+    marker("systolic_bp", 150, "mmHg", "risk", ["accAha2017", null, 119, null, 139]),
+  ],
+  "high-homa-ir": [
+    fastingGlucose,
+    marker("insulin_fasting", 10, "µIU/mL", "optimal", ["tietz2022", 2, 12, 2, 25]),
+  ],
   "child-lab": [
     childHemoglobin,
     marker("glucose_fasting", 85, "mg/dL", "optimal", ["lab", 65, 97, 65, 97]),
@@ -333,6 +353,29 @@ test("the verdict counts PSA as unchecked below its age threshold", () => {
   expect(assessPanel("before-psa").verdict).toBe(
     "3 of 3 markers sit in your calibrated ranges. Markers that we could not check: 1.",
   );
+});
+
+test("high blood pressure and an unchecked marker give both headline caveats", () => {
+  const panel = highBloodPressure as EngineInput;
+  const lab = { rawName: "TSH", value: 2, unit: "bananas" };
+  const { verdict } = runEngine({ ...panel, values: [...panel.values, lab] });
+  expect(verdict).toBe(
+    "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range. Markers that we could not check: 1.",
+  );
+  expect(verdictCaveats(verdict)).toEqual([
+    "Ask your doctor about each other value outside its calibrated range.",
+    "Markers that we could not check: 1.",
+  ]);
+});
+
+test("optimal blood pressure and HOMA-IR give the all-in-range verdict without caveats", () => {
+  const panel = highBloodPressure as EngineInput;
+  const values = panel.values.map((item) =>
+    item.rawName === "Systolic blood pressure" ? { ...item, value: 115 } : item,
+  );
+  const { verdict } = runEngine({ ...panel, values });
+  expect(verdict).toBe("All 2 markers sit in your calibrated ranges. Nothing needs to move first.");
+  expect(verdictCaveats(verdict)).toEqual([]);
 });
 
 test("two optimal markers give the all-in-range verdict", () => {

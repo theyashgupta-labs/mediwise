@@ -97,6 +97,8 @@ export function hindiReviewMarkdown(): string {
     "We could not check any marker on this report against a calibrated range.",
     "All 12 markers sit in your calibrated ranges. Nothing needs to move first.",
     "67 of 81 markers sit in your calibrated ranges. LDL cholesterol is the one to move first.",
+    "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range. Markers that we could not check: 1.",
     "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
     "1 of 3 markers sit in your calibrated ranges. LDL cholesterol is the one to move first. Markers that we could not check: 2.",
     "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",

@@ -39,6 +39,8 @@ const next = {
   text: "Retest TSH and free T4 in 8 to 12 weeks.",
   citedKeys: ["tsh", "free_t4"],
 };
+const unchecked = "Markers that we could not check: 1.";
+const advice = "Ask your doctor about each other value outside its calibrated range.";
 const valid = [headline, stands, good, next];
 const long = { ...stands, text: Array.from({ length: 21 }, () => "word").join(" ") };
 
@@ -67,6 +69,31 @@ function request(call: number) {
 beforeEach(() => edge.create.mockReset());
 
 describe("validateNarrative", () => {
+  test.each([
+    "Nothing needs to move first.",
+    "All your markers are in range.",
+    "ALL values are optimal.",
+    "All test results are normal.",
+  ])('the headline allows "%s" only without a caveat', (text) => {
+    const sentences = draft([
+      { ...headline, text: unchecked },
+      { ...headline, text },
+    ]);
+    expect(validateNarrative(sentences, allowed, [unchecked])).toMatchObject([
+      { rule: "all_clear", index: 1 },
+    ]);
+    expect(validateNarrative(draft([{ ...headline, text }]), allowed)).toEqual([]);
+    const body = { ...good, text };
+    expect(validateNarrative(draft([sentences[0]!, body]), allowed, [unchecked])).toEqual([]);
+  });
+
+  test.each([unchecked, advice])("the headline must include the exact sentence %s", (text) => {
+    const sentences = draft([headline, { ...next, text }]);
+    expect(validateNarrative(sentences, allowed, [text])).toStrictEqual([
+      { rule: "missing_caveat", message: `Add "${text}" to "The headline".` },
+    ]);
+  });
+
   test("a draft that cites only keys in the report passes", () => {
     expect(validateNarrative(draft(valid), allowed)).toEqual([]);
   });
@@ -139,6 +166,49 @@ describe("validateNarrative", () => {
 });
 
 describe("writeNarrative", () => {
+  test("a citation correction keeps the exact verdict caveat in the headline", async () => {
+    const report = { ...output, verdict: `${output.verdict} ${unchecked}` };
+    const original = { ...headline, text: unchecked, citedKeys: ["ldl_cholesterol"] };
+    const fix = { ...headline, text: "One marker was unchecked.", citedKeys: ["tsh"] };
+    edge.create
+      .mockResolvedValueOnce(toolUse([headline, original]))
+      .mockResolvedValueOnce(toolUse([fix]));
+    const usage: NarrativeUsage = stepUsage("stub");
+
+    const narrative = await writeNarrative(report, profile, usage);
+    expect(narrative?.sections[0]?.sentences[1]).toEqual({ text: unchecked, markerKeys: ["tsh"] });
+    expect(usage.rejections).toEqual(["unknown_key"]);
+  });
+
+  test("a rewritten headline with both verdict caveats passes", async () => {
+    const report = {
+      ...output,
+      verdict: `2 of 2 markers sit in your calibrated ranges. ${advice} ${unchecked}`,
+    };
+    const complete = [headline, { ...headline, text: advice }, { ...headline, text: unchecked }];
+    edge.create
+      .mockResolvedValueOnce(toolUse([headline, { ...headline, text: unchecked }]))
+      .mockResolvedValueOnce(toolUse(complete));
+    const usage: NarrativeUsage = stepUsage("stub");
+
+    const narrative = await writeNarrative(report, profile, usage);
+    expect(usage.rejections).toEqual(["missing_caveat"]);
+    expect(narrative?.sections[0]?.sentences.map(({ text }) => text)).toEqual([
+      headline.text,
+      advice,
+      unchecked,
+    ]);
+  });
+
+  test("two headlines without the unchecked count leave the engine verdict in place", async () => {
+    const report = { ...output, verdict: `${output.verdict} ${unchecked}` };
+    edge.create.mockResolvedValue(toolUse(valid));
+    const usage: NarrativeUsage = stepUsage("stub");
+
+    expect(await writeNarrative(report, profile, usage)).toBeNull();
+    expect(usage.rejections).toEqual(["missing_caveat", "missing_caveat"]);
+  });
+
   test("the report facts omit the not measured line when no markers are suggested", async () => {
     edge.create.mockResolvedValueOnce(toolUse(valid));
     await writeNarrative({ ...output, unmeasured: [] }, profile, stepUsage("stub"));

@@ -4,6 +4,7 @@ import {
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
+  verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
 import { z } from "zod";
@@ -11,6 +12,7 @@ import { callTool, type StepUsage } from "../extraction/index.js";
 
 const maxSentences = 12;
 const maxWords = 20;
+const allClear = /\bnothing\s+needs\s+to\s+move\s+first\b|\ball\b.*\b(?:marker|value|result)s?\b/is;
 export const diagnosisWords = /\byou have\b|\bdiagnos|\bdisease\b/i;
 const markerCounts = /(?<![.,\d])\b(\d+)\s+of\s+(\d+)\b(?![.,]\d)/gi;
 const rawKey = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
@@ -82,7 +84,7 @@ const system = `You explain one lab report to an adult in plain English. The use
 
 Form rules:
 1. Write the sections in this order: "The headline", "What stands out", "What looks good", "What to do next".
-2. Start with "The headline". Write one or two sentences there. Base it on the verdict.
+2. Start with "The headline". Write one or two sentences based on the verdict before any required caveats.
 3. Write 6 to 10 sentences in total. Never write more than ${maxSentences}.
 4. Each sentence has ${maxWords} words or fewer. Aim for 15 words. Name three markers or fewer in one sentence.
 5. Each sentences item holds one sentence. Do not use a semicolon. Use active voice. Do not use a phrasal verb.
@@ -97,6 +99,10 @@ Content rules:
 12. Do not name a drug. Do not give a supplement dose.
 13. Use these words: report, marker, value, doctor, test, retest, calibrated range. Use the status names optimal, watch and risk.
 14. Keep the medical names the report uses, for example HbA1c or LDL.
+15. If the verdict contains either sentence below, copy it exactly as an extra sentence in "The headline". Include both when present. Keep the actual count in place of N.
+- Markers that we could not check: N.
+- Ask your doctor about each other value outside its calibrated range.
+16. With either caveat, avoid "nothing needs to move first" and "all" before markers, values or results in "The headline".
 
 Two narratives that pass every rule, as write_narrative input:
 ${narrativeExamples.map((sentences) => JSON.stringify({ sentences })).join("\n")}`;
@@ -115,6 +121,8 @@ function narrativeTool(keys: string[]): Anthropic.Tool {
 export type NarrativeRule =
   | "invalid_call"
   | "sections"
+  | "missing_caveat"
+  | "all_clear"
   | "too_many_sentences"
   | "long_sentence"
   | "reversed_count"
@@ -128,10 +136,20 @@ export type NarrativeProblem = { rule: NarrativeRule; message: string; index?: n
 export type NarrativeUsage = StepUsage & { rejections?: NarrativeRule[] };
 
 /** Indexed problems isolate sentences for retry. */
-export function validateNarrative(sentences: DraftSentence[], allowedKeys: Set<string>) {
+export function validateNarrative(
+  sentences: DraftSentence[],
+  allowedKeys: Set<string>,
+  caveats: string[] = [],
+) {
   const problems: NarrativeProblem[] = [];
-  if (!sentences.some(({ section }) => section === "The headline")) {
+  const headline = sentences.filter(({ section }) => section === "The headline");
+  if (headline.length === 0) {
     problems.push({ rule: "sections", message: "Write a headline sentence." });
+  }
+  for (const caveat of caveats) {
+    if (!headline.some(({ text }) => text.trim() === caveat.trim())) {
+      problems.push({ rule: "missing_caveat", message: `Add "${caveat}" to "The headline".` });
+    }
   }
   if (sentences.length > maxSentences) {
     problems.push({
@@ -143,6 +161,9 @@ export function validateNarrative(sentences: DraftSentence[], allowedKeys: Set<s
     const problem = (rule: NarrativeRule, message: string) =>
       problems.push({ rule, message, index });
     const words = text.split(/\s+/).length;
+    if (caveats.length > 0 && section === "The headline" && allClear.test(text)) {
+      problem("all_clear", "Remove the all-clear statement from the headline.");
+    }
     if (words > maxWords)
       problem("long_sentence", `It has ${words} words. Use ${maxWords} or fewer.`);
     if (text.includes(";")) problem("semicolon", "It has a semicolon.");
@@ -256,6 +277,7 @@ export async function writeNarrative(
     ...output.patterns.map((match) => match.key),
   ]);
   if (allowed.size === 0) return null;
+  const caveats = verdictCaveats(output.verdict);
   const tool = narrativeTool([...allowed]);
   const facts: Anthropic.TextBlockParam = {
     type: "text",
@@ -276,7 +298,7 @@ export async function writeNarrative(
   };
 
   const first = await draft(ask);
-  const problems = Array.isArray(first) ? validateNarrative(first, allowed) : [first];
+  const problems = Array.isArray(first) ? validateNarrative(first, allowed, caveats) : [first];
   if (Array.isArray(first) && problems.length === 0) return toNarrative(first);
   reject(problems);
 
@@ -297,11 +319,13 @@ export async function writeNarrative(
         : Array.isArray(fixes)
           ? first.map((sentence, index) => {
               const fix = fixes[indexes.indexOf(index)];
-              return fix ? { ...fix, section: sentence.section } : sentence;
+              if (!fix) return sentence;
+              if (caveats.includes(sentence.text)) return { ...sentence, citedKeys: fix.citedKeys };
+              return { ...fix, section: sentence.section };
             })
           : fixes;
   }
-  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed) : [next];
+  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, caveats) : [next];
   if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next);
   reject(nextProblems);
   return null;
