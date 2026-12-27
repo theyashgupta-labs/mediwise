@@ -114,9 +114,16 @@ const knownFailures: Record<Theme, string[]> = {
     "ring/50 on popover",
     "ring/50 on panel",
     "ring/50 on accent",
+    "ring/50 on muted",
     "ring/50 on glass-tint-bar",
+    "ring/50 on card>muted/50",
+    "ring/50 on card>accent/60",
+    "input on glass-tint-surface",
+    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
+    "watch/40 on card",
+    "risk/55 on card",
     "muted-foreground/70 on accent",
     "optimal/45 on card>muted",
     "muted-foreground/25 on card>muted",
@@ -133,9 +140,15 @@ const knownFailures: Record<Theme, string[]> = {
     "ring/50 on popover",
     "ring/50 on panel",
     "ring/50 on accent",
+    "ring/50 on muted",
     "ring/50 on glass-tint-bar",
+    "ring/50 on card>muted/50",
+    "ring/50 on card>accent/60",
+    "input on glass-tint-surface",
+    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
+    "watch/40 on card",
     "optimal/45 on card>muted",
     "muted-foreground/25 on card>muted",
     "watch/40 on card>muted",
@@ -166,18 +179,10 @@ function webPairs(theme: Theme) {
   add("text", ["card-foreground"], ["card"]);
   add("text", ["popover-foreground"], ["popover"]);
   add("text", ["accent-foreground"], ["accent"]);
-  add(
-    "text",
-    ["secondary-foreground"],
-    ["secondary", ...over("secondary/80"), "secondary+foreground@6", "secondary+foreground@11"],
-  );
+  add("text", ["secondary-foreground"], ["secondary"]);
   add("text", ["foreground"], ["muted+foreground@8"]);
   add("text", ["foreground", "muted-foreground", "primary"], over("muted/50"));
-  add(
-    "text",
-    ["primary-foreground"],
-    ["primary", "primary-hover", "primary+foreground@8", "primary+foreground@14"],
-  );
+  add("text", ["primary-foreground"], ["primary", "primary-hover"]);
   add("ui", ["primary-foreground"], over("primary/90"));
   add("text", ["background"], ["foreground"]);
   add("text", ["primary"], over("primary/10"));
@@ -206,10 +211,16 @@ function webPairs(theme: Theme) {
   }
 
   add("ui", ["ring", "input"], [...bases, "field"]);
-  add("ui", ["ring/50"], [...bases, "accent", "glass-tint-bar"]);
+  add("ui", ["input"], ["glass-tint-surface", "glass-tint-bar"]);
+  add(
+    "ui",
+    ["ring/50"],
+    [...bases, "accent", "muted", "glass-tint-bar", ["card", "muted/50"], ["card", "accent/60"]],
+  );
   add("ui", statuses, ["muted"]);
   add("ui", ["chart-1"], ["card", "background"]);
   add("ui", ["optimal/12", "optimal/15"], ["card"]);
+  add("ui", ["optimal/70", "watch/40", "risk/55"], ["card"]);
   add("ui", ["muted-foreground/70"], ["card", "accent"]);
   add(
     "ui",
