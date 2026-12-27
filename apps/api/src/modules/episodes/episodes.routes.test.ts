@@ -1,11 +1,13 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { format } from "node:util";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
 import { reportsRoutes } from "../reports/index.js";
-import { userCostCentsLastDay } from "../spend/index.js";
+import { atClaudeFailureLimit, recordClaudeFailure, userCostCentsLastDay } from "../spend/index.js";
 import { yearReviewRoutes } from "../year-review/index.js";
 import { episodesRoutes, profileEpisodesRoutes, reportEpisodeRoutes } from "./episodes.routes.js";
 import { currentEpisodeSummary } from "./episodes.service.js";
@@ -409,6 +411,42 @@ async function queueBehindIntro(id: string) {
 }
 
 describe("episode page", () => {
+  test.each(["success", "another 503"])(
+    "the summary uses one draft and counts both calls after a 503 followed by %s",
+    async (outcome) => {
+      const user = `summary-503-${outcome}`;
+      const id = await createWorkup();
+      store.owners[ids.profile] = user;
+      for (let i = 0; i < 4; i++) recordClaudeFailure(user);
+      const failed = outcome === "another 503";
+      const error = new Anthropic.APIError(503, {}, "Busy", new Headers());
+      store.create.mockRejectedValueOnce(error);
+      if (failed) store.create.mockRejectedValueOnce(error);
+
+      const { status, body } = await call("GET", `/episodes/${id}`, undefined, user);
+      expect(status).toBe(200);
+      if (failed) {
+        expect(body.summary).toEqual([
+          "This episode has 5 reports over 42 days.",
+          "1 marker has more than one value.",
+          "1 of them is improving.",
+        ]);
+        expect(store.episodes[0]!.summary).toBeNull();
+      } else {
+        expect(body.summary).toEqual(goodSummary.map(({ text }) => text));
+      }
+      expect(store.create).toHaveBeenCalledTimes(2);
+      expect(store.create.mock.calls[1]).toEqual(store.create.mock.calls[0]);
+      expect(store.drafts).toEqual([user]);
+      const narrative = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
+      addUnrecordedCall(narrative, store.create.mock.calls[0]![0]);
+      if (failed) addUnrecordedCall(narrative, store.create.mock.calls[1]![0]);
+      else Object.assign(narrative, { inputTokens: 1200, outputTokens: 90 });
+      expect(store.jobs).toMatchObject([{ userId: user, draft: true, usage: { narrative } }]);
+      expect(atClaudeFailureLimit(user)).toBe(failed);
+    },
+  );
+
   test("cycling report membership stops at 20 paid summaries", async () => {
     const id = await createWorkup();
     const open = () => call("GET", `/episodes/${id}`);

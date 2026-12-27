@@ -129,8 +129,18 @@ test("a 529 followed by a 200 returns the full tool result with no allowance", a
   expect(usage.unrecordedCalls).toBeUndefined();
 });
 
+test("after a 529 the SDK stops on a 503 and the tool counts both 503s", async () => {
+  const { fetch, call, usage, expectBilling } = await setupToolAfter529();
+  fetch.mockImplementation(async () => errorResponse(503));
+
+  const result = call();
+  await expect(result).rejects.toMatchObject({ status: 503 });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expectBilling(await result.catch((error: unknown) => error), true);
+  expect(usage.unrecordedCalls).toBe(2);
+});
+
 test.each([
-  { status: 503, attempts: 2, billed: true },
   { status: 400, attempts: 2, billed: false },
   { status: 429, attempts: 3, billed: false },
   { status: 529, attempts: 3, billed: false },

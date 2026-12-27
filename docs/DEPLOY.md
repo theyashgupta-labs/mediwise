@@ -194,11 +194,9 @@ The Claude SDK does not resend requests after HTTP 408, 500, 502, 503, 504 or 52
 It also skips retries if the connection fails after it sends the request.
 It can resend requests after HTTP 429 and 529.
 
-After HTTP 500, 502 or 503, report jobs can retry a narrative or findings call once.
-For these errors, the assistant retries each answer draft once.
-Script re-reads can retry any step once for the same errors.
-Each retry starts after a 1-second wait.
-The failed call and the second attempt both count toward the applicable spending limits.
+After HTTP 500, 502 or 503, report jobs retry only narrative and findings calls.
+For these errors, all calls outside report jobs qualify, including assistant answers, translations, summaries, intros and script re-reads.
+Each eligible call gets one retry after 1 second. Both attempts count toward the applicable spending limits.
 
 The API removes the saved estimate when the call finishes.
 If a crash interrupts the call, the estimate counts from 9 minutes after the call started.

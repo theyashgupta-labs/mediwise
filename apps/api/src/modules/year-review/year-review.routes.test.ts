@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { setImmediate } from "node:timers/promises";
 import { format } from "node:util";
 import { Hono } from "hono";
@@ -5,10 +6,16 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
 import { meRoutes } from "../me/index.js";
 import { profilesRoutes } from "../profiles/index.js";
 import { reportsRoutes } from "../reports/index.js";
-import { runPaidCall, userCostCentsLastDay } from "../spend/index.js";
+import {
+  atClaudeFailureLimit,
+  recordClaudeFailure,
+  runPaidCall,
+  userCostCentsLastDay,
+} from "../spend/index.js";
 import { yearReviewRoutes } from "./year-review.routes.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
@@ -410,6 +417,37 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test.each(["success", "another 503"])(
+    "the intro uses one draft and counts both calls after a 503 followed by %s",
+    async (outcome) => {
+      const user = `intro-503-${outcome}`;
+      store.account.owner = user;
+      for (let i = 0; i < 4; i++) recordClaudeFailure(user);
+      const failed = outcome === "another 503";
+      const error = new Anthropic.APIError(503, {}, "Busy", new Headers());
+      store.create.mockRejectedValueOnce(error);
+      if (failed) store.create.mockRejectedValueOnce(error);
+
+      const { status, body } = await writeIntro(user);
+      expect(status).toBe(200);
+      if (failed) {
+        expect(body.intro).toEqual(engineText);
+        expect(store.intros.size).toBe(0);
+      } else {
+        expect(body.intro).toEqual(goodIntro.map(({ text }) => text));
+      }
+      expect(store.create).toHaveBeenCalledTimes(2);
+      expect(store.create.mock.calls[1]).toEqual(store.create.mock.calls[0]);
+      expect(store.drafts).toEqual([user]);
+      const narrative = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
+      addUnrecordedCall(narrative, store.create.mock.calls[0]![0]);
+      if (failed) addUnrecordedCall(narrative, store.create.mock.calls[1]![0]);
+      else Object.assign(narrative, { inputTokens: 900, outputTokens: 80 });
+      expect(store.jobs).toMatchObject([{ userId: user, draft: true, usage: { narrative } }]);
+      expect(atClaudeFailureLimit(user)).toBe(failed);
+    },
+  );
+
   test("the twentieth intro stays cached and a new intro gets unsaved engine text", async () => {
     store.drafts.push(...Array<string>(19).fill("alice"));
     const paid = goodIntro.map(({ text }) => text);

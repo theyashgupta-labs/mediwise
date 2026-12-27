@@ -227,19 +227,24 @@ test.each(["classify", "extract", "findings"] as const)(
   },
 );
 
-test.each([true, false])("a request does not retry a 503 (signed in: %s)", async (signedIn) => {
-  const error = apiError(503);
-  edge.create.mockRejectedValue(error);
+test.each([true, false])("a request retries a 503 once (signed in: %s)", async (signedIn) => {
+  useRetryClock();
+  const usage = reportUsage().findings;
+  edge.create.mockRejectedValueOnce(apiError(503)).mockResolvedValueOnce(recordResponse);
   const app = new Hono<AuthEnv>().use(contextStorage()).get("/", async (c) => {
     if (signedIn) c.set("userId", "owner");
-    const result = callTool(recordTool, "Use record.", [panel], reportUsage().findings);
-    await expect(result).rejects.toBe(error);
-    return c.text("ok");
+    const result = await callTool(recordTool, "Use record.", [panel], usage);
+    return c.json({ result });
   });
 
-  expect((await app.request("/")).status).toBe(200);
-  expect(edge.create).toHaveBeenCalledOnce();
-  expect(edge.insertLostUsage).toHaveBeenCalledOnce();
+  const request = app.request("/");
+  await expectRetryAfterOneSecond();
+  const response = await request;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ result: { ok: true } });
+  expect(usage).toMatchObject({ unrecordedCalls: 1, inputTokens: 10, outputTokens: 5 });
+  expect(edge.insertLostUsage).toHaveBeenCalledTimes(2);
+  expect(edge.deleteUsageEstimate).toHaveBeenCalledTimes(2);
 });
 
 test.each([apiError(504), Object.assign(new Error("Unavailable"), { status: 503 })])(
@@ -275,12 +280,17 @@ test("a narrative 503 cannot start a retry that would reach the daily limit", as
   expect(usage.narrative.unrecordedCalls).toBe(1);
 });
 
-test("a call without a job or request skips estimate storage and does not retry a 503", async () => {
-  const error = apiError(503);
-  edge.create.mockRejectedValue(error);
-  const call = callTool(recordTool, "Use record.", [panel], reportUsage().narrative);
-  await expect(call).rejects.toBe(error);
-  expect(edge.create).toHaveBeenCalledOnce();
+test("a call without a job or request retries a 503 once without estimate storage", async () => {
+  useRetryClock();
+  const usage = reportUsage().narrative;
+  const last = apiError(503);
+  edge.create.mockRejectedValueOnce(apiError(503)).mockRejectedValue(last);
+  const call = callTool(recordTool, "Use record.", [panel], usage);
+  const outcome = call.catch((error: unknown) => error);
+  await vi.runAllTimersAsync();
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(await outcome).toBe(last);
+  expect(usage.unrecordedCalls).toBe(2);
   expect(edge.insertLostUsage).not.toHaveBeenCalled();
   expect(edge.deleteUsageEstimate).not.toHaveBeenCalled();
 });
