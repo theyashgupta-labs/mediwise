@@ -94,8 +94,11 @@ async function saveAccountLocale(locale: Locale, version: number) {
   try {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
-    if (version !== saveVersion || preference !== locale || !data.session) return;
-    if (data.session.user.user_metadata.locale !== locale) {
+    if (
+      preference === locale &&
+      data.session &&
+      data.session.user.user_metadata.locale !== locale
+    ) {
       const result = await supabase.auth.updateUser({ data: { locale } });
       if (result.error) throw result.error;
     }

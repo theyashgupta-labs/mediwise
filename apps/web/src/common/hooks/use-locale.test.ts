@@ -18,7 +18,7 @@ vi.mock("@/lib/supabase", () => ({
       updateUser: async (attributes: { data: { locale: string } }) => {
         if (auth.failure === "update") throw new Error("Update unavailable");
         auth.updates.push(attributes);
-        if (attributes.data.locale === "hi") await auth.pendingWrite;
+        if (auth.pendingWrite) await auth.pendingWrite;
         if (auth.session) auth.session.user.user_metadata.locale = attributes.data.locale;
         return { data: {}, error: null };
       },
@@ -252,6 +252,24 @@ test("English wins even when the Hindi account write has already started", async
   await Promise.all([hindi, english]);
   expect(auth.session.user.user_metadata.locale).toBe("en");
   expect(store.getLocale()).toBe("en");
+});
+
+test("sign-in keeps the queued Hindi save while the English save is in flight", async () => {
+  auth.session = sessionWith({ locale: "hi" });
+  const { store } = await load("hi");
+  await store.initializeLocale();
+  let release = () => {};
+  auth.pendingWrite = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const english = store.setLocale("en");
+  await vi.waitFor(() => expect(auth.updates).toEqual([{ data: { locale: "en" } }]));
+  const hindi = store.setLocale("hi");
+  await store.syncLocale(auth.session);
+  release();
+  await Promise.all([english, hindi]);
+  expect(auth.session.user.user_metadata.locale).toBe("hi");
+  expect(store.getLocale()).toBe("hi");
 });
 
 test("sign-in retries Hindi when the stored catalog failed at boot", async () => {
