@@ -351,6 +351,41 @@ test.each(["fails", "pauses offline"])(
   },
 );
 
+test("a new purchase gets a new id when reconnecting shows the pack was spent", async () => {
+  const ids: string[] = [];
+  const requests = network([], {
+    "GET /me": () => ({
+      ...meOn,
+      credits: 2 - ids.length,
+      questionsLeft: ids.length === 2 ? 20 : 0,
+      assistant: { ...meOn.assistant, outOfQuestions: ids.length === 2 ? null : "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      if (ids.length === 1) onlineManager.setOnline(false);
+      return { credits: 2 - ids.length, questionsLeft: 20 };
+    },
+  });
+  const { onlineManager } = await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  const meReads = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meReads();
+  try {
+    await userEvent.click(buy);
+    await waitFor(() => expect(ids).toHaveLength(1));
+    await waitFor(() => expect(buy.hasAttribute("disabled")).toBe(false));
+    expect(meReads()).toBe(before);
+  } finally {
+    onlineManager.setOnline(true);
+  }
+  await waitFor(() => expect(meReads()).toBeGreaterThan(before));
+  await userEvent.click(buy);
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
 test("a pack confirmed by me after a lost response gets a new purchase id once spent", async () => {
   const ids: string[] = [];
   let questionsLeft = 0;
