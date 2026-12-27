@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Camera, CircleAlert } from "lucide-react";
 import { useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { ErrorState } from "@/common/components/error-state";
 import { PageHeader } from "@/common/components/page-header";
 import { ProblemError } from "@/common/utils/problem-error";
 import { useSession } from "@/modules/auth";
@@ -19,7 +20,7 @@ import { useUploadReport } from "../hooks/use-upload-report";
 export function UploadReportContainer() {
   const t = useT();
   const navigate = useNavigate();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const me = useMe();
   const session = useSession();
   const refreshConsents = useRefreshConsents();
@@ -49,9 +50,20 @@ export function UploadReportContainer() {
     );
   }
 
+  const header = (
+    <PageHeader title={t.reports.upload.title} description={t.reports.upload.description} />
+  );
+  if (profileError) {
+    return (
+      <>
+        {header}
+        <ErrorState {...profileError} />
+      </>
+    );
+  }
   return (
     <>
-      <PageHeader title={t.reports.upload.title} description={t.reports.upload.description} />
+      {header}
       <div className="[&>[data-testid=consent-gate]]:max-w-2xl">
         <ConsentGateContainer
           signUpConsentVersion={

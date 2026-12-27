@@ -34,6 +34,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
           {buy.error instanceof ProblemError ? buy.error.message : t.payments.buy.checkoutError}
         </p>
       )}
+      {order.isLoading && <LoadingState variant="card" />}
       {order.data && <PurchaseStatus status={status} credits={order.data.credits} />}
     </section>
   );

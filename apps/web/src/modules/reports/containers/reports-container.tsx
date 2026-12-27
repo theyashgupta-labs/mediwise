@@ -24,7 +24,7 @@ function UploadButton() {
 
 export function ReportsContainer() {
   const t = useT();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const reports = useReports(profile?.id);
   const items = reports.data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -34,7 +34,8 @@ export function ReportsContainer() {
         title={t.reports.list.title}
         description={profile ? t.reports.list.description(profile.name) : undefined}
       />
-      {(!profile || reports.isPending) && <LoadingState variant="list" />}
+      {profileError && <ErrorState {...profileError} />}
+      {!profileError && reports.isPending && <LoadingState variant="list" />}
       {reports.isError && (
         <ErrorState message={t.reports.list.loadError} onRetry={() => reports.refetch()} />
       )}

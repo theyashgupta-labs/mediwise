@@ -860,7 +860,7 @@ const legacy: Record<string, Record<string, string>> = {
       "The callback test uses Response.json to simulate the server reply during sign-in.",
     "common/utils/problem-error.ts#1":
       "Error responses need schema validation before callers can trust their bodies.",
-    "modules/auth/hooks/use-auth.ts#2":
+    "modules/auth/hooks/use-auth.ts#1":
       "Supabase settings come from an external endpoint outside the typed Hono client.",
     "test/render-app.tsx#2":
       "The mock server needs Response.json to turn fixture data into fetch responses.",

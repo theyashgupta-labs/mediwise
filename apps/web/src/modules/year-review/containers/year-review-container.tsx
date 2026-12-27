@@ -16,7 +16,7 @@ const route = getRouteApi("/_app/year-review");
 
 export function YearReviewContainer() {
   const search = route.useSearch();
-  const { profile: active, profiles } = useActiveProfile();
+  const { profile: active, profiles, profileError } = useActiveProfile();
   const profile = profiles.find((p) => p.id === search.profileId) ?? active;
   const review = useYearReview(profile?.id);
   const data = review.data;
@@ -42,7 +42,11 @@ export function YearReviewContainer() {
           )
         }
       />
-      {(!profile || review.isPending) && <LoadingState variant="list" />}
+      {!profile && profileError ? (
+        <ErrorState {...profileError} />
+      ) : (
+        review.isPending && <LoadingState variant="list" />
+      )}
       {review.isError && (
         <ErrorState message={t.yearReview.page.loadError} onRetry={() => review.refetch()} />
       )}

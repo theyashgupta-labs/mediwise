@@ -29,6 +29,7 @@ const themes = [
 type ProfileMenuProps = {
   profiles: Profile[];
   active?: Profile;
+  unavailable?: boolean;
   account?: string;
   loadingAccount: boolean;
   credits?: number;
@@ -42,6 +43,7 @@ type ProfileMenuProps = {
 export function ProfileMenu({
   profiles,
   active,
+  unavailable,
   account,
   loadingAccount,
   credits,
@@ -53,7 +55,7 @@ export function ProfileMenu({
 }: ProfileMenuProps) {
   const t = useT();
   const { menu } = t.me;
-  const name = active?.name ?? t.common.loading;
+  const name = active?.name ?? (unavailable ? t.profiles.page.title : t.common.loading);
   const current = themes.find((option) => option.value === theme) ?? themes[2];
 
   return (
