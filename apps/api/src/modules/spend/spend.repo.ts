@@ -109,7 +109,7 @@ export async function insertLostUsage(
   {
     draft,
     ...tokens
-  }: Pick<typeof jobs.$inferSelect, "usage" | "inputTokens" | "outputTokens"> & {
+  }: Pick<typeof jobs.$inferSelect, "id" | "usage" | "inputTokens" | "outputTokens"> & {
     draft?: true;
   },
   translationOf?: string,
@@ -118,12 +118,15 @@ export async function insertLostUsage(
     await lockUserCredits(tx, ownerUserId ?? "");
     const deleted = ownerUserId && (await isAccountDeleted(ownerUserId, tx));
     const userId = (!deleted && ownerUserId) || null;
-    await tx.insert(jobs).values({
-      kind: "lost_usage",
-      status: "failed",
-      userId,
-      payload: { ...(userId && { userId, translationOf, draft }) },
-      ...tokens,
-    });
+    await tx
+      .insert(jobs)
+      .values({
+        kind: "lost_usage",
+        status: "failed",
+        userId,
+        payload: { ...(userId && { userId, translationOf, draft }) },
+        ...tokens,
+      })
+      .onConflictDoNothing({ target: jobs.id });
   });
 }
