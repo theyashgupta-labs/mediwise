@@ -30,7 +30,7 @@ The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows examples in both t
 | primary | `#146969` | `#76C8C7` | The one accent: actions, links, active nav, score ring |
 | primary-hover | `#055C5C` | `#8BD7D6` | Primary button hover |
 | ring | `#2D8A8A` | `#56A8A7` | Focus rings |
-| destructive | `#B42F31` | `#F47B74` | Delete actions and form errors only |
+| destructive | `#B63132` | `#F47B74` | Delete actions and form errors only |
 | chart-1 to chart-5 | `#176B6B` `#568999` `#5E617A` `#7B6F66` `#99B4B4` | `#76C8C7` `#74A8B8` `#9EA2C4` `#A69C95` `#567979` | Chart series, never status |
 
 Status scale, for results only (a marker, a pattern, a score change):

@@ -12,7 +12,7 @@ export function ReportStatusBadge({ status }: ReportStatusBadgeProps) {
   return (
     <Badge
       variant={status === "failed" ? "destructive" : status === "done" ? "secondary" : "outline"}
-      className={status === "failed" ? "dark:bg-destructive/10" : undefined}
+      className={status === "failed" ? "bg-destructive/8 dark:bg-destructive/10" : undefined}
     >
       {t.status[status]}
     </Badge>

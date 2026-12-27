@@ -19,6 +19,7 @@ function token(theme: Theme, name: string): OklchColor {
 }
 
 const themes: Theme[] = ["light", "dark"];
+const failedBadgeTint = { light: "destructive/8", dark: "destructive/10" };
 const surfaces = [
   "background",
   "card",
@@ -103,17 +104,19 @@ test.each(themes)(
       expect(contrast(input, roundTo8Bit(glass)), tint).toBeGreaterThanOrEqual(3);
     }
 
-    function roundedTextContrast(name: string, surface: Rgb) {
+    function roundedTextContrast(name: string, surface: Rgb, tint: string) {
       const text = token(theme, name);
-      const background = composite({ ...text, alpha: 0.1 }, surface);
+      const background = composite(resolveColor(theme, tint), surface);
       return contrast(roundTo8Bit(toSrgb(text)), roundTo8Bit(background));
     }
 
     const accent = toSrgb(token(theme, "accent"));
-    expect(roundedTextContrast("destructive", accent), "failed badge").toBeGreaterThanOrEqual(4.5);
+    const badge = roundedTextContrast("destructive", accent, failedBadgeTint[theme]);
+    expect(badge, "failed badge").toBeGreaterThanOrEqual(4.5);
     if (theme === "light") {
       const bar = composite(token(theme, "glass-tint-bar"), worstBackdrop[theme]);
-      expect(roundedTextContrast("primary", bar), "current tab").toBeGreaterThanOrEqual(4.5);
+      const tab = roundedTextContrast("primary", bar, "primary/10");
+      expect(tab, "current tab").toBeGreaterThanOrEqual(4.5);
     }
   },
 );
@@ -231,7 +234,7 @@ function webPairs(theme: Theme) {
     opacities.flatMap((alpha) => over(`destructive/${alpha}`)),
   );
   const destructiveTint = theme === "light" ? "destructive/10" : "destructive/20";
-  add("text", ["destructive"], [["accent", "destructive/10"]]);
+  add("text", ["destructive"], [["accent", failedBadgeTint[theme]]]);
   for (const status of statuses) {
     add("text", [status], [`${status}-soft`, ...bases]);
   }

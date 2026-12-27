@@ -48,7 +48,7 @@
   --muted-foreground: light-dark(oklch(0.5 0.01 60), oklch(0.72 0.008 75));
   --accent: light-dark(oklch(0.945 0.006 75), oklch(0.29 0.005 70));
   --accent-foreground: var(--foreground);
-  --destructive: light-dark(oklch(0.514 0.17 25), oklch(0.72 0.15 25));
+  --destructive: light-dark(oklch(0.52 0.17 25), oklch(0.72 0.15 25));
   --border: light-dark(oklch(0.9 0.006 75), oklch(0.31 0.005 70));
   --input: light-dark(oklch(0.613 0.008 70), oklch(0.604 0.006 70));
   --field: light-dark(oklch(0.997 0.002 80), oklch(0.25 0.004 70));
