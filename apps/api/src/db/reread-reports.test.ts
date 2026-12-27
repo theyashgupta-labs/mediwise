@@ -5,6 +5,7 @@ const edge = vi.hoisted(() => ({
   processReport: vi.fn(),
   isOverBudget: vi.fn(),
   userCostCentsLastDay: vi.fn(),
+  userCostCentsLast30Days: vi.fn(),
   recordUsage: vi.fn(),
   warn: vi.fn(),
   info: vi.fn(),
@@ -25,6 +26,8 @@ vi.mock("../modules/spend/index.js", () => ({
   isOverBudget: edge.isOverBudget,
   userCostCentsLastDay: edge.userCostCentsLastDay,
   userDailyCostCapCents: 200,
+  userCostCentsLast30Days: edge.userCostCentsLast30Days,
+  userMonthlyCostCapCents: 400,
   recordUsage: edge.recordUsage,
 }));
 
@@ -39,6 +42,7 @@ beforeEach(() => {
   edge.processReport.mockResolvedValue(true);
   edge.isOverBudget.mockResolvedValue(false);
   edge.userCostCentsLastDay.mockResolvedValue(0);
+  edge.userCostCentsLast30Days.mockResolvedValue(0);
   edge.query.mockResolvedValue({
     rows: [
       ["a", "owner-1"],
@@ -239,3 +243,16 @@ test.each([{ args: ["--from=b"] }, { args: ["--from", "b"] }])(
     expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-2", {});
   },
 );
+
+test("an owner's 30-day cap stops the reread at the first affected report", async () => {
+  edge.userCostCentsLast30Days.mockImplementation(async (owner: string) =>
+    owner === "owner-2" ? 400 : 399,
+  );
+  await import("./reread-reports.js");
+
+  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", {}, false);
+  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", {});
+  expect(edge.warn).toHaveBeenCalledWith(expect.stringContaining("run again with --from=b"));
+  expect(edge.info).toHaveBeenCalledWith("reread done=1 failed=0 skipped=0 stopped_by_budget=2");
+  expect(process.exitCode).toBe(1);
+});

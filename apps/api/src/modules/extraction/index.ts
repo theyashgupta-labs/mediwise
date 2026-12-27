@@ -3,7 +3,7 @@ export {
   callTool,
   extractReport,
   isClaudeConnectionError,
-  isJobAtDailyCostLimit,
+  jobCostLimit,
   mapMarkers,
   type ReportFileData,
   type ReportPage,

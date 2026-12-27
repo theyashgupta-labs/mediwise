@@ -15,6 +15,8 @@ const edge = vi.hoisted(() => ({
 }));
 
 vi.mock("../modules/spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: edge.listQuestionsThisMonth,
   listJobsThisMonth: edge.listJobsThisMonth,
   hasParkedJobs: async () => [...edge.jobs.values()].includes("paused_budget"),

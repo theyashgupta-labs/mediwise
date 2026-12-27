@@ -6,6 +6,7 @@ export const errorClassLabels: Record<string, string> = {
   duplicate: "Duplicate file",
   too_large: "Files too large",
   daily_limit: "Daily read limit reached",
+  month_limit: "30-day read limit reached",
   read_stopped: "Report not readable",
   missing_birth_date: "No date of birth",
   no_credits: "No credits left",

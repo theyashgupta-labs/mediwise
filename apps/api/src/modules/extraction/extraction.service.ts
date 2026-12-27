@@ -25,7 +25,7 @@ import {
   renderPdfHeader,
   renderPdfPage,
 } from "../../lib/poppler.js";
-import { isAtDailyCostLimit } from "../spend/index.js";
+import { isAtDailyCostLimit, isAtMonthlyCostLimit } from "../spend/index.js";
 import { checkedLabName } from "./extraction.header.js";
 import {
   addUnrecordedCall,
@@ -186,12 +186,18 @@ export function toolRequest(
   };
 }
 
-export function isJobAtDailyCostLimit(planned?: () => StepUsage[]) {
+export async function jobCostLimit(
+  planned?: () => StepUsage[],
+): Promise<"daily_limit" | "month_limit" | undefined> {
   const job = jobRead.getStore();
-  if (!job || job.operatorRetry) return false;
+  if (!job || job.operatorRetry) return;
+  const { userId, usage, jobId } = job;
   const steps = planned?.();
-  if (steps?.some((step) => step.unrecordedInputTokens === maxUnrecordedInputTokens)) return true;
-  return isAtDailyCostLimit(job.userId, job.usage, job.jobId, steps);
+  if (steps?.some((step) => step.unrecordedInputTokens === maxUnrecordedInputTokens)) {
+    return "daily_limit";
+  }
+  if (await isAtDailyCostLimit(userId, usage, jobId, steps)) return "daily_limit";
+  if (await isAtMonthlyCostLimit(userId, usage, jobId, steps)) return "month_limit";
 }
 
 export async function callTool(
@@ -201,7 +207,8 @@ export async function callTool(
   usage: StepUsage,
 ) {
   await assertJobClaim("paid");
-  if (await isJobAtDailyCostLimit()) throw new ReadStoppedError("daily_limit");
+  const limit = await jobCostLimit();
+  if (limit) throw new ReadStoppedError(limit);
   const job = jobRead.getStore();
   const body = toolRequest(tool, system, content, usage);
   const response = await anthropic.messages.create(body).catch(async (error: unknown) => {
