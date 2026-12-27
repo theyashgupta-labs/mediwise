@@ -1,4 +1,11 @@
-import { buildFindings, derived, markers, openFindingFallback } from "@mediwise/engine";
+import {
+  assessReport,
+  buildFindings,
+  derived,
+  markers,
+  openFindingFallback,
+  restoreReportFindings,
+} from "@mediwise/engine";
 import { createHash, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -19,12 +26,14 @@ import {
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
-import { findVisit } from "../findings/index.js";
+import { buildContext, type Snapshot } from "../assistant/index.js";
+import { dashboardRoutes, loadAttentionInput } from "../dashboard/index.js";
+import { findVisit, listFindings } from "../findings/index.js";
 import { ensureSelfProfile, getOwnedProfile, profilesRoutes } from "../profiles/index.js";
-import { getReportDetail } from "../reports/index.js";
+import { getReportDetail, reportsRoutes } from "../reports/index.js";
 import { listEarlierValues } from "../trends/index.js";
 import { sharedExportRoutes, sharesRoutes } from "./shares.routes.js";
-import { createShare, endShare, type getSharedExport, listShares } from "./shares.service.js";
+import { createShare, endShare, getSharedExport, listShares } from "./shares.service.js";
 
 vi.mock("../../lib/supabase.js", () => ({
   supabase: {
@@ -134,6 +143,7 @@ function signedIn(userId: string) {
     })
     .route("/reports", sharesRoutes)
     .route("/profiles", profilesRoutes)
+    .route("/dashboard", dashboardRoutes)
     .onError(handleError);
 }
 
@@ -385,7 +395,7 @@ async function sharePanel(
   const response = await open(token);
   expect(response.status).toBe(200);
   const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
-  return { report, reportId, studyId, owner, token };
+  return { report, reportId, studyId, owner, token, profileId, reportFileId };
 }
 
 test("a Hindi share describes a risk in Hindi when the owner has a detailed translation", async () => {
@@ -888,3 +898,486 @@ test("a stranger cannot list create or revoke report links", async () => {
   expect(rows).toMatchObject([{ id: link.id, ownerUserId: link.owner, endedAt: null }]);
   expect((await open(link.token)).status).toBe(200);
 });
+
+async function addVisit(snapshot: Snapshot, reportId: string) {
+  const { visit, createdAt } = (await findVisit(reportId))!;
+  snapshot.reports.push({
+    id: reportId,
+    date: visit.date,
+    createdAt,
+    labName: visit.labName,
+    score: null,
+    tier: null,
+    coverage: null,
+    verdict: null,
+    patterns: null,
+    episodeId: null,
+  });
+  for (const marker of visit.markers) {
+    snapshot.markers.push({
+      ...marker,
+      reportId,
+      rawName: marker.markerKey,
+      labRangeLow: null,
+      labRangeHigh: null,
+    });
+  }
+  for (const study of visit.studies) {
+    snapshot.studies.push({
+      ...study,
+      reportId,
+      pageIndex: 0,
+      performedAt: study.performedAt ?? null,
+      labName: study.labName ?? null,
+      findingsText: study.findings ?? null,
+      result: study.result ?? null,
+      measurements: study.measurements.map((row) => ({
+        ...row,
+        valueText: row.valueText ?? null,
+        printedRange: null,
+      })),
+    });
+  }
+}
+
+const resolvedLine = "The mass has resolved.";
+const qualifiedLine = "The mass has resolved only partially.";
+const scanTitle = (line: string) => `Your ultrasound report says: "${line}"`;
+const printedTitle = `${reactive.rawName} Reactive has risk status`;
+const pressureTitle = "Systolic blood pressure 164 mmHg has risk status";
+
+type RiskCase = {
+  name: string;
+  rows: Parameters<typeof sharePanel>[0];
+  impression?: string;
+  saved?: "marker" | "measurement" | "resolved" | "partial" | "settled";
+  expected: string[];
+};
+
+const riskCases: RiskCase[] = [
+  {
+    name: "no saved findings",
+    rows: pressure,
+    impression: scanLine,
+    expected: [scanTitle(scanLine), pressureTitle],
+  },
+  {
+    name: "an old null marker title",
+    rows: [reactive],
+    saved: "marker",
+    expected: [printedTitle],
+  },
+  {
+    name: "an old null measurement title",
+    rows: [],
+    impression: "Normal.",
+    saved: "measurement",
+    expected: ["Liver length 17 x 11 cm has risk status"],
+  },
+  {
+    name: "a resolved alert with a second finding",
+    rows: [],
+    impression: `${resolvedLine}\n${scanLine}`,
+    saved: "resolved",
+    expected: [scanTitle(scanLine)],
+  },
+  {
+    name: "a resolved alert alone",
+    rows: [],
+    impression: resolvedLine,
+    saved: "resolved",
+    expected: [],
+  },
+  {
+    name: "a partial resolution and a missing risk",
+    rows: [reactive],
+    impression: qualifiedLine,
+    saved: "partial",
+    expected: [scanTitle(qualifiedLine), printedTitle],
+  },
+  {
+    name: "a settled risk and a new risk on a linked report",
+    rows: [reactive],
+    saved: "settled",
+    expected: [printedTitle],
+  },
+];
+
+function emptySnapshot(): Snapshot {
+  return {
+    person: { ageYears: null, sex: null, ancestry: "unknown" },
+    reports: [],
+    markers: [],
+    studies: [],
+    findings: [],
+    links: [],
+    followUps: [],
+    episodes: [],
+  };
+}
+
+test.each(riskCases)("owner, share, Home and assistant agree on $name", async (item) => {
+  const { rows, impression, saved, expected } = item;
+  const linked = saved === "settled";
+  const measurement = saved === "measurement";
+  const resolved = saved === "resolved";
+  const { owner, profileId, reportId, token, studyId } = await sharePanel(rows, impression);
+  const cipher = await cipherFor(owner);
+  const snapshot = emptySnapshot();
+  if (measurement) {
+    await db.insert(studyMeasurements).values({
+      studyId,
+      key: "liver_length",
+      valueText: "17 x 11",
+      unit: "cm",
+      status: "risk",
+    });
+  }
+  if (linked) {
+    const earlierReportId = randomUUID();
+    await db.insert(reports).values({
+      id: earlierReportId,
+      profileId,
+      sourceKind: "pdf",
+      status: "done",
+      collectedAt: "2025-03-03",
+    });
+    await db.insert(reportMarkers).values([
+      { ...pressure[0]!, reportId: earlierReportId },
+      { ...panel({ systolic_bp: 115 }, "optimal")[0]!, reportId },
+    ]);
+    const link = {
+      id: randomUUID(),
+      earlierReportId,
+      laterReportId: reportId,
+      kind: "repeat" as const,
+      state: "confirmed" as const,
+    };
+    await db.insert(reportLinks).values({ ...link, createdBy: "user" });
+    snapshot.links.push(link);
+    await addVisit(snapshot, earlierReportId);
+  }
+  await addVisit(snapshot, reportId);
+  if (saved) {
+    const line = saved === "partial" ? qualifiedLine : resolvedLine;
+    const titles = {
+      settled: pressureTitle,
+      measurement: "Liver length null cm has risk status",
+      marker: `${reactive.rawName} null has risk status`,
+      partial: scanTitle(line),
+      resolved: scanTitle(line),
+    };
+    const row: Snapshot["findings"][number] = {
+      id: randomUUID(),
+      reportId: snapshot.reports[0]!.id,
+      kind: measurement ? "study" : impression ? "study_alert" : "risk",
+      severity: "risk",
+      title: titles[saved],
+      body: openFindingFallback,
+      citedKeys: impression ? [] : [linked ? "systolic_bp" : reactive.markerKey],
+      citedStudyIds: impression ? [studyId] : [],
+      rank: 0,
+    };
+    snapshot.findings.push(row);
+    await db.insert(findings).values({
+      ...row,
+      title: cipher.encrypt(row.title),
+      body: cipher.encrypt(row.body),
+    });
+    if (resolved) {
+      const question = `My ultrasound report says: "${line}" What does this line mean for me?`;
+      await db
+        .update(reports)
+        .set({
+          doctorQuestions: cipher.encryptJson([question]),
+          translations: cipher.encryptJson({ hi: { status: "done", text: {} } }),
+        })
+        .where(eq(reports.id, reportId));
+    }
+  }
+  const detail = await getReportDetail(owner, reportId);
+  const shared = await getSharedExport(token);
+  const response = await signedIn(owner).request(`/dashboard?profileId=${profileId}`);
+  expect(response.status).toBe(200);
+  const home = (await response.json()) as {
+    newestFinding: { reportId: string; title: string } | null;
+    attention: { kind: string; title?: string }[];
+  };
+  const context = buildContext(snapshot);
+  const facts = [...context.refs].flatMap(([id, ref]) => (/^F\d+$/.test(id) ? [ref] : []));
+  for (const view of [detail, shared.report]) {
+    const risks = expected.map((title) => ({ title, severity: "risk" }));
+    expect.soft(view.findings).toMatchObject(risks);
+    expect.soft(view.doctorQuestions.join(" ")).not.toContain(resolvedLine);
+    if (expected.includes(scanTitle(scanLine))) {
+      expect.soft(view.doctorQuestions.join(" ")).toContain(scanLine);
+    }
+  }
+  const first = expected[0];
+  expect.soft(home.newestFinding).toEqual(first ? { reportId, title: first } : null);
+  const alerts = home.attention.filter(({ kind }) => kind === "alert");
+  const input = await loadAttentionInput(owner, profileId);
+  expect.soft(input.alerts.map(({ title }) => title)).toEqual(alerts.map(({ title }) => title));
+  expect
+    .soft(alerts.map(({ title }) => title))
+    .toEqual(expected.filter((title) => title.startsWith("Your ultrasound")));
+  expect
+    .soft(facts.map(({ fact }) => fact))
+    .toEqual(expected.map((title) => expect.stringContaining(`, risk): ${title}.`)));
+  for (const { cite } of facts) {
+    expect.soft(cite.reportId).toBe(reportId);
+    const targets = [
+      { kind: "report", target: null },
+      ...snapshot.markers
+        .filter((row) => row.reportId === reportId)
+        .map(({ markerKey }) => ({ kind: "value", target: markerKey })),
+      ...snapshot.studies.map(({ id }) => ({ kind: "study", target: id })),
+      ...snapshot.findings
+        .filter((row) => row.reportId === reportId)
+        .map(({ id }) => ({ kind: "finding", target: id })),
+    ];
+    expect.soft(targets).toContainEqual({ kind: cite.kind, target: cite.target });
+  }
+  if (linked) {
+    const earlierId = snapshot.reports[0]!.id;
+    const earlier = await getReportDetail(owner, earlierId);
+    expect(earlier.findings).toEqual([]);
+    expect(earlier.settled).toMatchObject([{ later: { reportId } }]);
+    expect(context.settled).toMatchObject([{ state: "settled", reportId }]);
+    const earlierShare = await createShare(owner, earlierId, 7);
+    expect((await getSharedExport(earlierShare.token)).report.findings).toMatchObject([
+      { title: pressureTitle },
+    ]);
+  }
+  if (resolved && expected.length) {
+    const hindi = await getReportDetail(owner, reportId, "hi");
+    const share = await getSharedExport(token, "hi");
+    for (const view of [hindi, share.report]) {
+      expect.soft(view.findings[0]?.title).toMatch(/रिपोर्ट/);
+      expect.soft(view.findings[0]?.title).toContain(scanLine);
+      expect.soft(view.doctorQuestions[0]).toMatch(/रिपोर्ट/);
+      expect.soft(view.doctorQuestions[0]).toContain(scanLine);
+    }
+  }
+});
+
+const ecgReadings = [
+  { key: "qtc_interval", name: "QTc interval", value: 520, unit: "ms" },
+  { key: "heart_rate", name: "Heart rate on the ECG", value: 125, unit: "bpm" },
+].flatMap((reading) => (["risk", "watch"] as const).map((status) => ({ ...reading, status })));
+
+test.each(ecgReadings)("all four views flag $name once with a $status lab copy", async (item) => {
+  const { key, name, value, unit, status } = item;
+  const lab = { markerKey: key, rawName: name, value, unit, status };
+  const { owner, profileId, reportId, reportFileId, studyId, token } = await sharePanel([lab]);
+  await db
+    .insert(studies)
+    .values({ id: studyId, reportId, reportFileId, kind: "ecg", pageIndex: 1 });
+  await db.insert(studyMeasurements).values({ studyId, key, value, unit, status: "risk" });
+  const title = `${name} ${value} ${unit} has risk status`;
+  const question = `My ${name} is ${value} ${unit}. Should we retest or investigate?`;
+  const cipher = await cipherFor(owner);
+  const snapshot = emptySnapshot();
+  await addVisit(snapshot, reportId);
+  for (const kind of ["risk", "study"] as const) {
+    if (kind === "risk" && status === "watch") continue;
+    const row = {
+      id: randomUUID(),
+      reportId,
+      kind,
+      severity: "risk" as const,
+      title,
+      body: openFindingFallback,
+      citedKeys: kind === "risk" ? [key] : [],
+      citedStudyIds: kind === "study" ? [studyId] : [],
+      rank: snapshot.findings.length,
+    };
+    snapshot.findings.push(row);
+    await db.insert(findings).values({
+      ...row,
+      title: cipher.encrypt(title),
+      body: cipher.encrypt(row.body),
+    });
+  }
+  const questions = status === "risk" ? [question] : [];
+  await db
+    .update(reports)
+    .set({ doctorQuestions: cipher.encryptJson(questions) })
+    .where(eq(reports.id, reportId));
+
+  const detail = await getReportDetail(owner, reportId);
+  const shared = await getSharedExport(token);
+  for (const view of [detail, shared.report]) {
+    expect.soft(view.findings).toMatchObject([{ title, severity: "risk" }]);
+    expect.soft(view.doctorQuestions).toEqual([question]);
+    expect.soft(view.studies[0]?.measurements).toMatchObject([{ key, value, status: "risk" }]);
+    expect.soft(view.moveFirst).toEqual([]);
+  }
+  const home = await signedIn(owner).request(`/dashboard?profileId=${profileId}`);
+  expect.soft(await home.json()).toMatchObject({
+    newestFinding: { reportId, title },
+    latest: { counts: { risk: 1, watch: 0 } },
+    moveFirst: [{ markerKey: key, value, status: "risk" }],
+  });
+  const { refs } = buildContext(snapshot);
+  const study = [...refs.values()].find(({ cite }) => cite.kind === "study");
+  expect.soft(study?.fact).toContain(`${value} ${unit} risk`);
+  const facts = [...refs.values()].filter(({ fact }) => fact.includes(title));
+  expect.soft(facts).toHaveLength(1);
+});
+
+test.each([false, true])(
+  "a saved verdict keeps both warnings with an unrelated finding present %s",
+  async (unrelated) => {
+    const rows = panel({ systolic_bp: 115 }, "optimal");
+    const { reportId, owner } = await sharePanel(unrelated ? [...rows, reactive] : rows);
+    const advice = "Ask your doctor about each other value outside its calibrated range.";
+    const verdict = `1 of 1 markers sit in your calibrated ranges. ${advice}`;
+    const cipher = await cipherFor(owner);
+    const narrative = {
+      sections: [{ heading: "The headline", sentences: [{ text: advice, markerKeys: [] }] }],
+    };
+    await db
+      .update(reports)
+      .set({
+        verdict,
+        narrative: cipher.encryptJson(narrative),
+        translations: cipher.encryptJson({ hi: { status: "done", text: {} } }),
+      })
+      .where(eq(reports.id, reportId));
+
+    const snapshot = emptySnapshot();
+    await addVisit(snapshot, reportId);
+    snapshot.reports[0]!.score = 85;
+    snapshot.reports[0]!.verdict = verdict;
+    const english = await getReportDetail(owner, reportId);
+    const hindi = await getReportDetail(owner, reportId, "hi");
+    const warning = "At least one value is outside its calibrated range.";
+    expect(english.verdict).toContain(warning);
+    expect(english.verdict).not.toMatch(/each other value|Nothing needs to move first/);
+    expect(english.narrative?.sections[0]?.sentences[0]?.text).toContain(warning);
+    expect(hindi.verdict).toContain("पूरी रिपोर्ट");
+    expect(hindi.narrative?.sections[0]?.sentences[0]?.text).toContain("पूरी रिपोर्ट");
+    expect(buildContext(snapshot).text).toContain(warning);
+  },
+);
+
+test.each([
+  { key: "qtc_interval", unit: "ms", lab: 480, ecg: 520 },
+  { key: "heart_rate", unit: "bpm", lab: 105, ecg: 125 },
+])("a different $key risk on the ECG stays ahead of the lab watch", async (item) => {
+  const { key, unit, lab, ecg } = item;
+  const row = { markerKey: key, rawName: key, unit, value: lab, status: "watch" as const };
+  const { owner, reportId, profileId, reportFileId, studyId, token } = await sharePanel([row]);
+  await db
+    .insert(studies)
+    .values({ id: studyId, reportId, reportFileId, kind: "ecg", pageIndex: 1 });
+  await db.insert(studyMeasurements).values({ studyId, key, value: ecg, unit, status: "risk" });
+
+  const detail = await getReportDetail(owner, reportId);
+  const shared = await getSharedExport(token);
+  for (const view of [detail, shared.report]) {
+    expect(view.findings).toMatchObject([
+      { title: expect.stringContaining(`${ecg} ${unit}`), severity: "risk" },
+      { title: expect.stringContaining(`${lab} ${unit}`), severity: "watch" },
+    ]);
+  }
+  const home = await signedIn(owner).request(`/dashboard?profileId=${profileId}`);
+  expect(await home.json()).toMatchObject({
+    newestFinding: { reportId, title: detail.findings[0]!.title },
+    latest: { counts: { risk: 1, watch: 1 } },
+    moveFirst: [
+      { value: ecg, status: "risk" },
+      { value: lab, status: "watch" },
+    ],
+  });
+  const snapshot = emptySnapshot();
+  await addVisit(snapshot, reportId);
+  const { refs } = buildContext(snapshot);
+  expect(refs.get("F1")?.fact).toContain(detail.findings[0]!.title);
+  expect(refs.get("F2")?.fact).toContain(detail.findings[1]!.title);
+});
+
+const watchPressure = "Systolic blood pressure 132 mmHg has watch status";
+
+test.each([
+  { name: "single watch vital", key: "systolic_bp", values: [132], title: watchPressure },
+  { name: "single risk vital", key: "systolic_bp", values: [164], title: pressureTitle },
+  { name: "repeat watch", key: "systolic_bp", values: [115, 132], title: watchPressure },
+  { name: "repeat risk", key: "systolic_bp", values: [115, 164], title: pressureTitle },
+  { name: "derived BMI watch", key: "bmi", values: [26.5], title: null },
+  { name: "lab watch marker", key: "ldl_cholesterol", values: [140], title: null },
+])(
+  "owner, share, Home, assistant and history rewrite show the same findings for a reading outside range ($name)",
+  async ({ key, values, title }) => {
+    const inputs =
+      key === "bmi"
+        ? panel({ height: 166, weight: 73 }, "optimal")
+        : values.flatMap((value) => panel({ [key]: value }, "optimal"));
+    const { output, readings } = assessReport({
+      profile: { ageYears: 34, sex: "male", ancestry: "unknown" },
+      values: [...panel({ tsh: 1.6 }, "optimal"), ...inputs],
+    });
+    const rows = [...output.markers, ...output.derived].map((result) => ({
+      markerKey: result.markerKey,
+      rawName: result.markerKey,
+      value: Number(result.value),
+      unit: result.unit,
+      status: result.status === "unknown" ? null : result.status,
+      derived: "inputs" in result,
+    }));
+    const severity = title === pressureTitle ? "risk" : "watch";
+    expect([...rows, ...readings]).toContainEqual(
+      expect.objectContaining({ markerKey: key, value: values.at(-1), status: severity }),
+    );
+    const { owner, profileId, reportId, token } = await sharePanel(rows);
+    const { visit } = (await findVisit(reportId))!;
+    const saved = restoreReportFindings(visit, [], [], [], null, readings);
+    const expected = title ? [{ title, severity }] : [];
+    expect(saved.findings).toMatchObject(expected);
+
+    const snapshot = emptySnapshot();
+    await addVisit(snapshot, reportId);
+    const cipher = await cipherFor(owner);
+    const body = "The earlier report showed 178 mmHg.";
+    for (const [rank, finding] of saved.findings.entries()) {
+      const row = { ...finding, id: randomUUID(), reportId, rank, body };
+      snapshot.findings.push(row);
+      await db.insert(findings).values({
+        ...row,
+        title: cipher.encrypt(row.title),
+        body: cipher.encrypt(body),
+      });
+    }
+    const detail = await getReportDetail(owner, reportId);
+    const shared = await getSharedExport(token);
+    expect.soft(detail.findings).toMatchObject(expected);
+    expect.soft(shared.report.findings).toMatchObject(expected);
+    expect.soft(JSON.stringify(shared.report)).not.toContain("178 mmHg");
+    const app = signedIn(owner).route("/reports", reportsRoutes);
+    const home = await app.request(`/dashboard?profileId=${profileId}`);
+    expect.soft(await home.json()).toMatchObject({
+      newestFinding: title ? { reportId, title } : null,
+    });
+    const facts = [...buildContext(snapshot).refs].flatMap(([id, ref]) =>
+      /^F\d+$/.test(id) ? [ref.fact] : [],
+    );
+    expect
+      .soft(facts)
+      .toEqual(expected.map((item) => expect.stringContaining(`, ${severity}): ${item.title}.`)));
+
+    const later = randomUUID();
+    await db.insert(reports).values({
+      id: later,
+      profileId,
+      sourceKind: "pdf",
+      status: "done",
+      collectedAt: "2025-03-05",
+    });
+    const marker = rows.find(({ markerKey }) => markerKey === key)!;
+    await db.insert(reportMarkers).values({ ...marker, reportId: later });
+    const deleted = await app.request(`/reports/${later}`, { method: "DELETE" });
+    expect(deleted.status).toBe(204);
+    expect(await listFindings(reportId, owner)).toMatchObject(expected);
+  },
+);

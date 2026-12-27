@@ -3,8 +3,8 @@ import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
 import { alertHeadlineStart, openFindingFallback } from "./findings.js";
 import { links } from "./patterns/catalog.js";
-import type { FollowUpKind } from "./types.js";
-import { studyPageWarning } from "./verdict.js";
+import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
+import { doctorAdvice, studyPageWarning } from "./verdict.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
   metabolic: "ब्लड शुगर",
@@ -98,6 +98,29 @@ export function localizeVerdict(verdict: string, locale: TextLocale): string {
     if (match) return write(...match.slice(1));
   }
   return verdict;
+}
+
+export function reportVerdict(
+  text: string,
+  findings: { kind: FindingKind; severity: FindingSeverity }[],
+  locale: TextLocale,
+) {
+  const translated = localizeVerdict(text, locale);
+  const visible = findings.some(
+    ({ kind, severity }) =>
+      (kind === "risk" || kind === "study" || kind === "change") && severity !== "optimal",
+  );
+  if (!text.includes(doctorAdvice)) return translated;
+  if (locale === "hi" && translated.includes(hindiDoctorAdvice)) {
+    const warning = "कम से कम एक वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर है। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।";
+    const advice = "नतीजों में दी गई जो वैल्यू अपनी कैलिब्रेटेड रेंज से बाहर हैं, उनके बारे में अपने डॉक्टर से पूछें।";
+    return translated.replace(hindiDoctorAdvice, visible ? `${advice} ${warning}` : warning);
+  }
+  const warning =
+    "At least one value is outside its calibrated range. Ask your doctor to read the full report.";
+  const advice =
+    "Ask your doctor about the values in the findings that are outside their calibrated ranges.";
+  return translated.replace(doctorAdvice, visible ? `${advice} ${warning}` : warning);
 }
 
 const hindiFollowUps: Record<FollowUpKind, (marker: Marker) => FollowUpText> = {

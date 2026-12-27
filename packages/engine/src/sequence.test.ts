@@ -678,3 +678,27 @@ describe("buildFindings with a later report", () => {
     expect(headline).toBeDefined();
   });
 });
+
+test.each(["optimal", "watch"] as const)(
+  "a later %s row cannot settle a different printed repeat",
+  (status) => {
+    const marker = {
+      markerKey: "systolic_bp",
+      value: 115,
+      unit: "mmHg",
+      valueText: null,
+      calibratedLow: null,
+      calibratedHigh: 120,
+      status: "optimal" as const,
+    };
+    const finding = {
+      kind: "risk" as const,
+      title: "Systolic blood pressure 164 mmHg has risk status",
+      citedKeys: ["systolic_bp"],
+      citedStudyIds: [],
+    };
+    const original = { ...earlier, date: "2025-02-10", markers: [marker] };
+    const next = { ...later, date: "2025-02-20", markers: [{ ...marker, status }] };
+    expect(settleFinding(finding, original, [next])).toBeUndefined();
+  },
+);

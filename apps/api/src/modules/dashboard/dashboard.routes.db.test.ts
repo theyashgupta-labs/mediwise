@@ -76,7 +76,7 @@ async function doneReport(
   return { reportId: report!.id, studyId: stored!.id };
 }
 
-test("Home names the newest stored finding with its printed result", async () => {
+test("Home names the newest restored or stored finding with its printed result", async () => {
   const profileId = randomUUID();
   await db.insert(schema.profiles).values({
     id: profileId,
@@ -103,7 +103,9 @@ test("Home names the newest stored finding with its printed result", async () =>
     const res = await testClient(app).dashboard.$get({ query: { profileId } });
     return res.json();
   };
-  expect(await home()).toMatchObject({ newestFinding: null });
+  expect.soft(await home()).toMatchObject({
+    newestFinding: { reportId, title: `${name} Reactive has risk status` },
+  });
   await db.insert(schema.findings).values({
     reportId,
     kind: "risk",

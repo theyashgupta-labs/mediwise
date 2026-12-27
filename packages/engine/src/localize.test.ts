@@ -7,6 +7,7 @@ import {
   localizeFollowUp,
   localizeSharedText,
   localizeVerdict,
+  reportVerdict,
 } from "./localize.js";
 import { links, patterns } from "./patterns/catalog.js";
 
@@ -177,4 +178,26 @@ describe("labels and alerts", () => {
     expect(hindiCopyProblems(hindi, english)).toEqual([]);
     expect(localizeAlertText(english, "en")).toBe(english);
   });
+});
+
+test("repeat advice points to the findings and keeps both unchecked counts", () => {
+  const text = [
+    "1 of 1 markers sit in your calibrated ranges.",
+    "Ask your doctor about each other value outside its calibrated range.",
+    "Markers that we could not check: 2.",
+    "We could not check 1 study page.",
+  ].join(" ");
+  const finding = { kind: "risk", severity: "watch" } as const;
+  const english = reportVerdict(text, [finding], "en");
+  const hindi = reportVerdict(text, [finding], "hi");
+  expect(english).toContain("values in the findings");
+  expect(english).toContain("At least one value is outside its calibrated range.");
+  expect(english).toContain("Ask your doctor to read the full report.");
+  expect(hindi).toContain("कम से कम एक वैल्यू");
+  expect(hindi).toContain("पूरी रिपोर्ट");
+  expect(english).toContain("Markers that we could not check: 2.");
+  expect(english).toContain("We could not check 1 study page.");
+  expect(hindi).toContain("नतीजों");
+  expect(hindi).toContain("2 मार्कर");
+  expect(hindi).toContain("1 पेज");
 });

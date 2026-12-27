@@ -2,7 +2,13 @@ import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
-import { listReportLinks, loadLaterVisits, proposeLinks, settleStored } from "./links.service.js";
+import {
+  listReportLinks,
+  loadLaterVisits,
+  proposeLinks,
+  settleReport,
+  settleStored,
+} from "./links.service.js";
 
 const store = vi.hoisted(() => {
   type Link = {
@@ -560,4 +566,21 @@ test.each([
   const visits = await loadLaterVisits("p1", earlierId, current.date);
   const settlement = settleFinding(finding, current, visits.later, visits.typicalGap);
   expect(settlement).toMatchObject({ state, reportId });
+});
+
+test("settling the picked row keeps the other risk and its question", () => {
+  const title = "Thyroid stimulating hormone 12 µIU/mL has risk status";
+  const question = "My Thyroid stimulating hormone is 12 µIU/mL. Should we retest or investigate?";
+  const result = settleReport(
+    earlierId,
+    { current: { ...risk, studies: [] }, later: [optimal], typicalGap: null },
+    {
+      findings: [...storedRisk.findings, { ...storedRisk.findings[0]!, title, body: "Review it." }],
+      doctorQuestions: [riskQuestion, question],
+      narrative: null,
+    },
+  );
+  expect(result.settled).toMatchObject([{ title: "TSH" }]);
+  expect(result.findings).toMatchObject([{ title, severity: "risk" }]);
+  expect(result.doctorQuestions).toEqual([question]);
 });

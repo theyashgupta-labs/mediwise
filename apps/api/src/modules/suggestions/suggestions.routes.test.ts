@@ -42,6 +42,7 @@ const store = vi.hoisted(() => {
               row("potassium", 6.8, "risk", 3.5, 5, "mmol/L"),
             ]
           : [],
+      listLatestDoneReports: async () => [],
       listAlertFindings: async (owner: string, id: string) =>
         owned(owner, id)
           ? [

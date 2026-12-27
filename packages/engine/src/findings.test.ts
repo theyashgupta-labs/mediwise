@@ -875,3 +875,105 @@ describe("restoring report findings", () => {
     expect(rankReportFindings([], stored, extra).doctorQuestions).toEqual(stored);
   });
 });
+
+test.each([
+  { key: "qtc_interval", unit: "ms", high: 520, lower: 480 },
+  { key: "heart_rate", unit: "bpm", high: 125, lower: 105 },
+])("$key merges only equal lab and ECG readings and keeps the worse status", (item) => {
+  const { key, unit, high, lower } = item;
+  const risk = marker(key, high, unit, "risk");
+  const watch = marker(key, lower, unit, "watch");
+  const check = (lab: VisitMarker | null, ecg: VisitMarker | null, expected: VisitMarker[]) => {
+    const report = visit("2025-03-04", lab ? [lab] : []);
+    if (ecg) {
+      report.studies.push({
+        id: "ecg",
+        kind: "ecg",
+        bodyRegion: null,
+        impression: null,
+        measurements: [{ key, value: ecg.value, unit, status: ecg.status }],
+      });
+    }
+    const result = buildFindings(report, [], []);
+    const saved = result.findings.map((row) => ({ ...row, body: "Review this result." }));
+    const restored = restoreReportFindings(report, saved, result.doctorQuestions, [], null);
+    for (const rows of [result.findings, restored.findings]) {
+      expect.soft(rows).toHaveLength(expected.length);
+      for (const { value, status } of expected) {
+        expect.soft(rows).toContainEqual(
+          expect.objectContaining({
+            severity: status,
+            title: expect.stringContaining(`${value} ${unit}`),
+          }),
+        );
+      }
+    }
+    if (lab?.status === "risk") {
+      expect.soft(result.doctorQuestions).toEqual([expect.stringContaining(`${high} ${unit}`)]);
+    }
+  };
+  check(risk, null, [risk]);
+  check(null, risk, [risk]);
+  check(risk, watch, [risk, watch]);
+  check(watch, risk, [watch, risk]);
+  const higher = { ...risk, value: high + 5 };
+  check(risk, higher, [risk, higher]);
+  check(risk, risk, [risk]);
+  check(risk, { ...risk, status: "watch" }, [risk]);
+  check({ ...risk, status: "watch" }, risk, [risk]);
+});
+
+test("a later optimal lab result cannot clear the matching ECG study risk", () => {
+  const current = visit("2025-03-04", [marker("heart_rate", 125, "bpm", "risk")]);
+  current.studies.push({
+    id: "ecg",
+    kind: "ecg",
+    bodyRegion: null,
+    impression: null,
+    measurements: [{ key: "heart_rate", value: 125, unit: "bpm", status: "risk" }],
+  });
+  const next = {
+    ...visit("2025-03-05", [marker("heart_rate", 75, "bpm", "optimal")]),
+    reportId: "next",
+    linked: false,
+  };
+  const saved = buildFindings(current, [], []).findings.map((row) => ({ ...row, body: "" }));
+  const restored = restoreReportFindings(current, saved, [], [next], null);
+  expect(restored.findings).toContainEqual(
+    expect.objectContaining({ kind: "study", severity: "risk", citedStudyIds: ["ecg"] }),
+  );
+});
+
+test.each([
+  { performedAt: "2026-01-05", duplicate: false, count: 2 },
+  { performedAt: "2026-03-10", duplicate: false, count: 1 },
+  { performedAt: null, duplicate: false, count: 1 },
+  { performedAt: null, duplicate: true, count: 1 },
+])("QTc with study date $performedAt and duplicate lab rows $duplicate", (item) => {
+  const { performedAt, duplicate, count } = item;
+  const rows = duplicate
+    ? [marker("qtc_interval", 440, "ms", "optimal"), marker("qtc_interval", 520, "ms", null)]
+    : [marker("qtc_interval", 520, "ms", "risk")];
+  const report = visit("2026-03-10", rows);
+  report.studies.push({
+    id: "ecg",
+    kind: "ecg",
+    bodyRegion: null,
+    impression: null,
+    performedAt,
+    measurements: [{ key: "qtc_interval", value: 520, unit: "ms", status: "risk" }],
+  });
+  const built = buildFindings(report, [], []);
+  const restored = restoreReportFindings(report, [], [], [], null);
+  for (const findings of [built.findings, restored.findings]) {
+    const risks = findings.filter(({ title }) => title.includes("520 ms"));
+    expect(risks).toHaveLength(count);
+    expect(risks.every(({ severity }) => severity === "risk")).toBe(true);
+  }
+});
+
+test("a derived BMI risk still has a finding without a repeat", () => {
+  const report = visit("2026-03-10", [marker("bmi", 34, "kg/m²", "risk")]);
+  const restored = restoreReportFindings(report, [], [], [], null);
+  expect(restored.findings).toMatchObject([{ citedKeys: ["bmi"], severity: "risk" }]);
+});
