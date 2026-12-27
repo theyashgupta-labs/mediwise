@@ -88,7 +88,7 @@ function reply(sessionId?: string) {
   >;
 }
 
-async function expectSchedule(orderId: string) {
+async function expectSchedule(orderId: string, status: "queued" | "done" = "queued") {
   const checks = await db
     .select()
     .from(jobs)
@@ -99,7 +99,12 @@ async function expectSchedule(orderId: string) {
   const minutes = checks.map((row) => (row.runAfter.getTime() - start) / 60_000);
   expect(minutes).toEqual([15, 60, 1440]);
   for (const check of checks) {
-    expect(check).toMatchObject({ kind: "reconcile_payment", status: "queued", userId: null });
+    expect(check).toMatchObject({
+      kind: "reconcile_payment",
+      status,
+      error: status === "done" ? "order_create_failed" : null,
+      userId: null,
+    });
     expect(check.payload).toEqual({ orderId });
   }
 }
@@ -291,6 +296,51 @@ test("Cashfree receives the committed order ID and price once", async () => {
   expect(order.sessionId).toBe("session_test");
 });
 
+test("six failed creates leave room for a successful checkout", async () => {
+  const { create, buy } = checkout();
+  const error = new Error("timeout");
+  create.mockRejectedValue(error);
+  for (let i = 0; i < 6; i++) await expect(buy()).rejects.toBe(error);
+  create.mockResolvedValueOnce(reply("session_test"));
+  await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
+});
+
+test("ten failed creates in one hour block the eleventh order", async () => {
+  const { buy } = checkout();
+  for (let i = 0; i < 10; i++) await expect(buy()).rejects.toThrow("offline");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: hourlyMessage });
+});
+
+test("a failed create preserves unpaid slots in use by both buyers", async () => {
+  const { userId, create, buy } = availableCheckout();
+  const otherId = randomUUID();
+  const otherBuy = () => createOrder(otherId, "other@example.com", "pack_5");
+  const first = await buy();
+  const other = await otherBuy();
+  create.mockRejectedValueOnce(new Error("offline"));
+  await expect(buy()).rejects.toThrow("offline");
+  await expectSchedule(first.id);
+  await expectSchedule(other.id);
+  await seedOrders(userId, 4, "created");
+  await seedOrders(otherId, 4, "created");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+  await expect(otherBuy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("a signed payment after a failed create credits the buyer once", async () => {
+  const { userId, buy, orderId } = checkout();
+  await expect(buy()).rejects.toThrow("offline");
+  const id = orderId();
+  const body = JSON.parse(paymentBody);
+  body.data.order.order_id = id;
+  body.data.payment.cf_payment_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+  await sendWebhook(JSON.stringify(body));
+  expect(await getOrder(userId, id)).toMatchObject({ status: "paid" });
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
+  expect(await db.$count(creditsLedger, eq(creditsLedger.paymentOrderId, id))).toBe(1);
+});
+
 test.each(["offline", "missing session"])(
   "a create failure leaves the order created without credits (%s)",
   async (failure) => {
@@ -300,7 +350,7 @@ test.each(["offline", "missing session"])(
       failure === "offline" ? "offline" : "Cashfree returned no payment session",
     );
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, "done");
     expect(await findOrderById(id)).toMatchObject({
       status: "created",
       paidAt: null,
@@ -333,7 +383,7 @@ test.each(["success", "failure"])(
     if (result === "failure") await expect(buy()).rejects.toThrow("offline");
     else await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, result === "failure" ? "done" : "queued");
     expect(await findOrderById(id)).toMatchObject({ status: "paid", providerPaymentId: paymentId });
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ reason: "purchase", delta: 5, paymentRef: paymentId }]);

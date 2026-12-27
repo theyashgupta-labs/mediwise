@@ -48,16 +48,25 @@ export async function createOrder(userId: string, email: string, packId: string)
       }
     },
   );
-  const { sessionId } = await provider.createOrder({
-    orderId: id,
-    amount: pack.amount,
-    userId,
-    email,
-    packId: pack.id,
-    label: pack.label,
-  });
+  let session;
+  try {
+    session = await provider.createOrder({
+      orderId: id,
+      amount: pack.amount,
+      userId,
+      email,
+      packId: pack.id,
+      label: pack.label,
+    });
+  } catch (error) {
+    log.warn(`payment order create failed order=${id}`);
+    await repo.closeUnstartedOrder(id).catch(() => {
+      log.warn(`payment order close failed order=${id}`);
+    });
+    throw error;
+  }
   await getOrder(userId, id);
-  return { id, sessionId, amount: pack.amount, currency: paymentCurrency };
+  return { id, sessionId: session.sessionId, amount: pack.amount, currency: paymentCurrency };
 }
 
 export async function getOrder(userId: string, id: string) {

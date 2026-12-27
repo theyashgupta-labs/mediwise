@@ -6,11 +6,20 @@ import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 type PaymentOrder = typeof paymentOrders.$inferSelect;
 type NewOrder = typeof paymentOrders.$inferInsert & { userId: string };
 
+const orderCreateFailed = "order_create_failed";
+
 async function readOrderCounts(tx: Tx, userId: string) {
   const { status, createdAt } = paymentOrders;
   const [counts] = await tx
     .select({
-      unpaid: sql`count(*) filter (where ${status} = 'created')`.mapWith(Number),
+      unpaid: sql`count(*) filter (
+        where ${status} = 'created' and not exists (
+          select 1 from ${jobs}
+          where ${jobs.kind} = 'reconcile_payment'
+            and ${jobs.payload}->>'orderId' = ${paymentOrders}.id::text
+            and ${jobs.error} = ${orderCreateFailed}
+        )
+      )`.mapWith(Number),
       hourly: sql`count(*) filter (where ${createdAt} >= now() - interval '1 hour')`.mapWith(
         Number,
       ),
@@ -39,6 +48,19 @@ export async function insertOrder(
       );
     }
   });
+}
+
+export async function closeUnstartedOrder(orderId: string) {
+  await db
+    .update(jobs)
+    .set({ status: "done", error: orderCreateFailed, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(jobs.kind, "reconcile_payment"),
+        sql`${jobs.payload}->>'orderId' = ${orderId}`,
+        eq(jobs.status, "queued"),
+      ),
+    );
 }
 
 export async function findUserOrder(userId: string, id: string) {

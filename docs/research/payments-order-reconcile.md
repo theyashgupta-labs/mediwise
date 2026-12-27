@@ -85,7 +85,7 @@ Retention deletes done and failed jobs when their last update predates both this
   Collapse identical successes. If different payments qualify, prefer the existing purchase.
   Otherwise choose the smallest exact ID in lexical order. Credit once with the selected ID. Report the other payment IDs to the owner. Never add a second pack.
 - Treat an apparent missing order as uncertain. Create may still run after our timeout. Empty results, pending attempts and provider expiry cannot disprove a later success.
-  Keep later jobs. At the final check, finish silently for an empty list or only failed or abandoned attempts.
+  Keep later jobs unless the Cashfree create call fails. At the final check, finish silently for an empty list or only failed or abandoned attempts.
   These include `FAILED`, `USER_DROPPED` and `NOT_ATTEMPTED` (`SDK:7938-7947`). Alert on pending or conflicting evidence.
   Keep the row eligible for late webhooks. After the last check, the owner can queue another read.
 - Before a worker purchase, call `PGOrderFetchRefunds(orderId, undefined, undefined, options)`. This GET returns a RefundEntity array (`SDK:23402-23405,17971-17985,18163`).
