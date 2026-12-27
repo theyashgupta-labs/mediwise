@@ -250,12 +250,17 @@ test("a new date of birth under 18 needs the guardian tick unless one is on reco
 
 test("the self profile stores no consent dates", async () => {
   const [self] = (await (await call("GET", "/profiles")).json()) as { id: string }[];
-  await call("PATCH", `/profiles/${self!.id}`, "alice", {
+  const edited = await call("PATCH", `/profiles/${self!.id}`, "alice", {
     dateOfBirth: "2015-05-01",
     permissionConfirmed: true,
     guardianConfirmed: true,
   });
-  expect(rowOf(self!.id)).toMatchObject({ permissionConfirmedAt: null, guardianConfirmedAt: null });
+  expect(edited.status).toBe(200);
+  expect(await listedProfile(self!.id)).toMatchObject({
+    dateOfBirth: "2015-05-01",
+    permissionConfirmedAt: null,
+    guardianConfirmedAt: null,
+  });
 });
 
 test("GET /profiles creates the self profile on the first call", async () => {

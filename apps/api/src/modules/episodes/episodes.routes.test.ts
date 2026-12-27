@@ -128,10 +128,9 @@ const store = vi.hoisted(() => {
         }
       },
       deleteEpisode: async (_owner: string, id: string) => {
-        episodes.splice(
-          episodes.findIndex((row) => row.id === id),
-          1,
-        );
+        const index = episodes.findIndex((row) => row.id === id);
+        if (index < 0) return;
+        episodes.splice(index, 1);
         for (const report of reports.filter((r) => r.episodeId === id)) report.episodeId = null;
       },
       listEpisodeReports: async (episodeId: string) =>
@@ -651,7 +650,11 @@ describe("episode page", () => {
   test("an episode deleted during the wait returns 404", async () => {
     const id = await createWorkup();
     const { release, page } = await queueBehindIntro(id);
-    await call("DELETE", `/episodes/${id}`);
+    expect((await call("DELETE", `/episodes/${id}`)).status).toBe(204);
+    expect(await call("GET", `/profiles/${ids.profile}/episodes`)).toMatchObject({
+      status: 200,
+      body: { episodes: [] },
+    });
     release();
     expect((await page).status).toBe(404);
     expect(store.create).toHaveBeenCalledTimes(1);
@@ -808,10 +811,23 @@ describe("changes", () => {
   test("an episode ends, opens again, and rejects an end date before its start", async () => {
     const id = await createWorkup();
     expect((await call("PATCH", `/episodes/${id}`, { endedOn: "2025-03-17" })).status).toBe(200);
-    expect(store.episodes[0]?.endedOn).toBe("2025-03-17");
+    const list = () => call("GET", `/profiles/${ids.profile}/episodes`);
+    const ended = { status: 200, body: { episodes: [{ id, endedOn: "2025-03-17" }] } };
+    expect(await list()).toMatchObject(ended);
     expect((await call("PATCH", `/episodes/${id}`, { endedOn: "2025-01-01" })).status).toBe(422);
-    await call("PATCH", `/episodes/${id}`, { endedOn: null });
-    expect(store.episodes[0]?.endedOn).toBeNull();
+    expect(await list()).toMatchObject(ended);
+    expect(await call("PATCH", `/episodes/${id}`, { endedOn: null })).toMatchObject({
+      status: 200,
+      body: { id },
+    });
+    expect(await list()).toMatchObject({
+      status: 200,
+      body: { episodes: [{ id, endedOn: null }] },
+    });
+    expect(await call("GET", `/episodes/${id}`)).toMatchObject({
+      status: 200,
+      body: { id, endedOn: null },
+    });
   });
 
   test("a note over 200 characters is rejected", async () => {
