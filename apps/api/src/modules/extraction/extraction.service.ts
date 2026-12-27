@@ -192,6 +192,26 @@ export function toolRequest(
   };
 }
 
+export function hasUsage(step: StepUsage) {
+  return Boolean(
+    step.inputTokens ||
+    step.cachedInputTokens ||
+    step.cacheWriteTokens ||
+    step.outputTokens ||
+    step.unrecordedCalls,
+  );
+}
+
+export function outputAllowance(usage: StepUsage) {
+  return { ...stepUsage(usage.model), unrecordedOutputTokens: maxTokens };
+}
+
+export function mappingAllowance(usage: StepUsage) {
+  const allowance = stepUsage(usage.model);
+  addUnrecordedCall(allowance, toolRequest(mappingTool, mappingSystem, [], usage));
+  return allowance;
+}
+
 export async function jobCostLimit(
   planned: () => Iterable<StepUsage>,
 ): Promise<"daily_limit" | "month_limit" | undefined> {
@@ -394,12 +414,29 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
   };
 }
 
+const extractionPrompt =
+  "Record every test result printed in this report with the record_extraction tool.";
+
+function extractionRequest(
+  blocks: Anthropic.ContentBlockParam[],
+  usage: StepUsage,
+  text = extractionPrompt,
+) {
+  const content = [...blocks, { type: "text" as const, text }];
+  return [extractionTool, extractionSystem, content, usage] as const;
+}
+
+export function extractionAllowance(pages: ReportPage[], usage: StepUsage) {
+  const allowance = stepUsage(usage.model);
+  const request = extractionRequest(reportContent(pages), usage);
+  addUnrecordedCall(allowance, toolRequest(...request));
+  return allowance;
+}
+
 export async function extractReport(pages: ReportPage[], usage: StepUsage, call = callTool) {
   const blocks = reportContent(pages);
-  const ask = "Record every test result printed in this report with the record_extraction tool.";
-  const report = await redraft(2, ask, async (text) => {
-    const content = [...blocks, { type: "text" as const, text }];
-    const input = await call(extractionTool, extractionSystem, content, usage);
+  const report = await redraft(2, extractionPrompt, async (text) => {
+    const input = await call(...extractionRequest(blocks, usage, text));
     const parsed = compactReportSchema.safeParse(input);
     if (parsed.success) return { value: parsed.data };
     const errors =
@@ -417,15 +454,20 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
   return extractedReportSchema.parse(expandReport(report, pages));
 }
 
+export function markerAliases(extracted: ExtractedMarker[]) {
+  const byAlias = extracted.map(
+    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
+  );
+  return { byAlias, needsMapping: byAlias.includes(null) };
+}
+
 /** Send only alias misses by index with panel and unit, rejecting panel mismatches and incompatible units. */
 export async function mapMarkers(
   extracted: ExtractedMarker[],
   usage: StepUsage,
 ): Promise<MarkerMapping[]> {
-  const byAlias = extracted.map(
-    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
-  );
-  if (!byAlias.includes(null)) {
+  const { byAlias, needsMapping } = markerAliases(extracted);
+  if (!needsMapping) {
     return byAlias.map((markerKey) => ({ markerKey, suggested: false }));
   }
 

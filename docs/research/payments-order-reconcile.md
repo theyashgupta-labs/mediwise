@@ -33,7 +33,7 @@ Replace the manual credit steps with reconciliation. Use only one repair path fo
 | Payment succeeds but webhook fails, arrives late or never arrives | Keep `created` until repair | Waiting or late | Buyer paid. Credits still missing |
 | Bad signature | Reject webhook | No new confirmation | No new credits |
 | Worker sees conflicting evidence, any refund or a refund list still unreadable after retries | Alert owner | No change | Worker adds and removes nothing |
-| Owner confirms a blocked purchase after review | Record one purchase or investigate a conflict | Paid on next read if successful | No new charge or debit |
+| Owner confirms a blocked purchase after review | Record one purchase or investigate a conflict | Paid on next read if successful | No new charge. Debit only for a refund stored before the purchase |
 | Read fails, finds nothing or shows pending, failed or expired | Keep row for later evidence | No change | No new charge or credits |
 | First valid success, including late success | `paid` | Paid on next read | One pack price already paid. Add one pack |
 | Ledger transaction fails | Roll back. Retry the check | Prior status | No additional charge or partial write |
@@ -137,7 +137,7 @@ Load the local row. Fetch that payment again with `PGOrderFetchPayment(orderId, 
 Use the dashboard text as the key. Stop on any verifiable ID mismatch.
 Require the same order UUID, `SUCCESS`, INR and full amount. Stop if the read fails or any check fails.
 Skip only the refund guard. Call `repo.recordPurchase(order, paymentId)`. The purchase index blocks a late webhook.
-Investigate any false result manually. Never substitute another ID. The command never debits. The owner decides any refund debit separately.
+Investigate any false result manually. Never substitute another ID. The command debits only for a refund that MediWise stored before the purchase. The owner decides any other refund debit.
 
 ### Deletion and export
 

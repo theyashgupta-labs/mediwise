@@ -168,6 +168,8 @@ The API accepts up to 100 pages per upload. Each photo counts as one page.
 The worker checks the same limit before it starts a user read. It skips the count if the job already has a read result or records show that Claude already did paid work.
 Each user can spend up to 200 cents on jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+Before the first call of a new read, the worker checks both limits using estimated input and maximum output.
+It checks again before the first study or result call that the read still needs.
 Before each call or retry, the worker checks both limits with the estimated input and maximum output.
 The check includes other calls in progress for the same job.
 If a classification or study batch would reach a limit, the worker tries one file at a time.
@@ -973,4 +975,4 @@ Leave the worker and Cashfree keys active for scheduled checks. After a pause, c
 Do not grant credits manually for a Cashfree order. Follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
 Only Yash can approve another check for an older order or use `payments:record-purchase` after review.
 
-A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard.
+A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard. A refund can arrive before the payment confirmation. If it refunds the credited payment or names no payment, MediWise removes its credits when it adds the purchase.

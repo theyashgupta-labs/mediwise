@@ -37,6 +37,7 @@ export function errorClass(reportError: string | null, jobError: string | null) 
     [/no lab values|could not read the values/i, "no_values"],
     [/already in your reports/i, "duplicate"],
     [/larger than/i, "too_large"],
+    [/one page has more than 30,000 characters/i, "page_too_long"],
     [/limit for reading reports today/i, "daily_limit"],
     [/limit for reading reports in the last 30 days/i, "month_limit"],
     [/clearer photos or a smaller PDF/i, "read_stopped"],

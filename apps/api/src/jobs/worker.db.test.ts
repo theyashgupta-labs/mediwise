@@ -25,10 +25,17 @@ import * as poppler from "../lib/poppler.js";
 import * as storage from "../lib/storage.js";
 import { log } from "../middleware/logger.js";
 import { retryFailedReport } from "../modules/admin/admin.service.js";
+import { classificationAllowance } from "../modules/classification/index.js";
 import { giveConsents } from "../modules/consents/index.js";
 import { findCreditSummary } from "../modules/credits/credits.repo.js";
 import { assertCanRetryReport } from "../modules/credits/index.js";
-import { reportUsage, usageTotals } from "../modules/extraction/index.js";
+import {
+  extractionAllowance,
+  mappingAllowance,
+  outputAllowance,
+  reportUsage,
+  usageTotals,
+} from "../modules/extraction/index.js";
 import { listFindings } from "../modules/findings/index.js";
 import { deleteMe } from "../modules/me/me.service.js";
 import { insertOrder } from "../modules/payments/payments.repo.js";
@@ -145,7 +152,7 @@ async function unclassifiedFilm(cents = 0) {
   if (cents) {
     const usage = reportUsage();
     usage.extract.model = "claude-sonnet-5-5";
-    usage.extract.outputTokens = cents * 1_000;
+    usage.extract.outputTokens = Math.round(cents * 1_000);
     await db.insert(jobs).values({
       userId: film.userId,
       kind: "lost_usage",
@@ -423,7 +430,8 @@ async function expectStoppedRead({ id, reportId, userId }: FilmJob, error: strin
   ]);
 }
 
-const dailyLimitMessage = "You reached your limit for reading reports today. Try again tomorrow.";
+const dailyLimitMessage =
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.";
 
 function outputTokensFor(cents: number) {
   const price = spend.stepCostCents({ ...reportUsage().extract, outputTokens: 1_000_000 });
@@ -643,19 +651,26 @@ test("classification at 60% of the daily limit still allows extraction", async (
   expect(create.mock.calls[1]![0]).toMatchObject({ tools: [{ name: "record_extraction" }] });
 });
 
-test.each([0, 0.5])("the worker refunds a read with %f cents left", async (left) => {
+test.each([0, 0.5, 1, 16])("the worker refunds a film read with %f cents left", async (left) => {
   const film = await unclassifiedFilm(spend.userDailyCostCapCents - left);
   await startWorker().stop();
 
   expect(create).not.toHaveBeenCalled();
-  await expectStoppedRead(
-    film,
-    "You reached your limit for reading reports today. Try again tomorrow.",
-  );
+  await expectStoppedRead(film, dailyLimitMessage);
 });
 
 test.each(["no", "near-limit"])("a user with %s prior spend finishes the read", async (prior) => {
-  const cents = prior === "no" ? 0 : spend.userDailyCostCapCents - 1;
+  const usage = reportUsage();
+  const page = { mime: "image/jpeg", image: Buffer.alloc(0) };
+  const planned = [
+    classificationAllowance([page], usage.classify),
+    extractionAllowance([], usage.extract),
+    mappingAllowance(usage.map),
+    outputAllowance(usage.narrative),
+    outputAllowance(usage.findings),
+  ].reduce((sum, step) => sum + spend.stepCostCents(step), 0);
+  const available = (Math.floor(planned * 1000) + 1) / 1000;
+  const cents = prior === "no" ? 0 : spend.userDailyCostCapCents - available;
   const film = await unclassifiedFilm(cents);
   await startWorker().stop();
 
@@ -820,7 +835,7 @@ test("an operator retry at the limit survives a budget pause and a worker retry"
   expect(create).toHaveBeenCalledTimes(2);
   expect(await reportsRepo.findReportById(userId, next)).toMatchObject({
     status: "failed",
-    error: "You reached your limit for reading reports today. Try again tomorrow.",
+    error: dailyLimitMessage,
   });
   expect((await findCreditSummary(userId)).balance).toBe(1);
 });
@@ -848,7 +863,7 @@ test.each(["refusal", "max_tokens"])(
     expect(create).toHaveBeenCalledTimes(1);
     expect(await reportsRepo.findReportById(userId, reportId)).toMatchObject({
       status: "failed",
-      error: "You reached your limit for reading reports today. Try again tomorrow.",
+      error: dailyLimitMessage,
     });
     expect((await findCreditSummary(userId)).balance).toBe(1);
   },

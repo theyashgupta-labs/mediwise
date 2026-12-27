@@ -61,7 +61,15 @@ test("the Hindi retry limit message tells readers to try again tomorrow", () => 
   expect(problemText(message, "hi")).toContain("कल फिर कोशिश करें।");
 });
 
-test("the Hindi report cost limit tells readers to try again tomorrow", () => {
+test("the Hindi daily limit asks readers to upload the report again after the reset", () => {
+  const message =
+    "You reached your limit for reading reports today. After the limit resets, upload the report again.";
+  expect(problemText(message, "hi")).toBe(
+    "आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।",
+  );
+});
+
+test("stored daily limit messages keep their Hindi translation", () => {
   const message = "You reached your limit for reading reports today. Try again tomorrow.";
   expect(problemText(message, "hi")).toBe(
     "आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। कल फिर कोशिश करें।",

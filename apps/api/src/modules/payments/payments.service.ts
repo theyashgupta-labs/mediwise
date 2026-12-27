@@ -81,11 +81,11 @@ export async function getOrder(userId: string, id: string) {
   const order = await repo.findUserOrder(userId, id);
   if (!order) throw new AppError(404, "We could not find this order");
   const { status, credits } = order;
-  let partialRefund = false;
-  if (status === "refunded") {
-    partialRefund = paymentRule(order, await repo.findOrderLedger(userId, id)).partialRefund;
-  }
-  return { id: order.id, status, credits, partialRefund };
+  const { partialRefund, refundUnclear } =
+    status === "refunded"
+      ? paymentRule(order, await repo.findOrderLedger(userId, id))
+      : { partialRefund: false, refundUnclear: false };
+  return { id: order.id, status, credits, partialRefund, refundUnclear };
 }
 
 /** Acknowledge unrelated events to stop provider retries. */

@@ -95,6 +95,7 @@ test("small refunds keep zero debits and count each refund id once toward the fu
 
 test("a cleared refund note counts as zero paise without reversing an earlier debit", async () => {
   const order = await newOrder(19900);
+  await recordPurchase(order, randomUUID());
   await recordRefund(order, randomUUID(), 9950, creditsOwed);
   await db
     .update(creditsLedger)
@@ -118,6 +119,8 @@ test("a refund for a missing order returns undefined and writes no row", async (
 test("a second order for the same account starts with no refunded amount or debits", async () => {
   const first = await newOrder(19900);
   const second = await newOrder(19900, first.userId);
+  await recordPurchase(first, randomUUID());
+  await recordPurchase(second, randomUUID());
   expect(await recordRefund(first, randomUUID(), 9950, creditsOwed)).toBe(3);
   expect(await recordRefund(second, randomUUID(), 9950, creditsOwed)).toBe(3);
 });

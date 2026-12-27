@@ -352,6 +352,7 @@ test("a payment success credits the pack once, even when Cashfree delivers it tw
     status: "paid",
     credits: 5,
     partialRefund: false,
+    refundUnclear: false,
   });
 });
 
@@ -411,6 +412,7 @@ test("a partial refund debits only the refunded share of the pack", async () => 
     status: "refunded",
     credits: 5,
     partialRefund: true,
+    refundUnclear: false,
   });
 });
 
