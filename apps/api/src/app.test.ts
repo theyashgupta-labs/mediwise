@@ -54,6 +54,10 @@ vi.mock("./modules/credits/credits.repo.js", () => ({
   debitQuestionPack: async () => undefined,
   findCreditSummary: async () => ({ balance: 0, waiting: 0, reads: 0, packs: 0, charged: 0 }),
 }));
+vi.mock("./modules/spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+}));
 
 test("the health module is mounted at /health", async () => {
   const res = await app.request("/health");

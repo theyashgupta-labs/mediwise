@@ -14,7 +14,7 @@ import {
   type TextLocale,
   typicalGapDays,
 } from "@mediwise/engine";
-import { problemText } from "../../common/problem-copy.js";
+import { pageLimitMessage, problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
 import { loadSequences, settleStored } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -174,6 +174,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
   ]);
   const recent = reports.map((report) => ({
     ...report,
+    canRetry: report.canRetry && report.error !== pageLimitMessage,
     error: report.error && problemText(report.error, locale),
   }));
   const isFullPanel = (report: { mappedCount: number }) => report.mappedCount >= leadMinMarkers;

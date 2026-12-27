@@ -10,8 +10,12 @@ export const uncheckedFilesMessage =
 export const pdfTrimFailureMessage =
   "We could not remove the ID page from this PDF. Upload the report without that page.";
 
+export const pageLimitMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
 export const monthLimitMessage =
   "You reached your limit for reading reports in the last 30 days. Try again later.";
+
+export const questionPackLimitMessage =
+  "You reached your limit for questions in the last 30 days. We did not use your credit. Try again later.";
 
 const hindi = {
   "Not Found": review("नहीं मिला"),
@@ -91,8 +95,11 @@ const hindi = {
   "Add a date of birth to this profile. Then try again.": review(
     "इस प्रोफ़ाइल में जन्म की तारीख डालें। फिर से कोशिश करें।",
   ),
-  "This report has more than 100 pages. Upload 100 pages or fewer.": review(
+  [pageLimitMessage]: review(
     "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
+  ),
+  [questionPackLimitMessage]: review(
+    "पिछले 30 दिनों में आपके सवालों की सीमा पूरी हो गई है। हमने आपका क्रेडिट इस्तेमाल नहीं किया। बाद में फिर कोशिश करें।",
   ),
   [monthLimitMessage]: review(
     "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",

@@ -63,7 +63,10 @@ export function useUploadReport() {
         throw error;
       }
       try {
-        await markReportUploaded(id);
+        await markReportUploaded(id).catch((error: unknown) => {
+          if (error instanceof ProblemError && error.status < 500) throw error;
+          return markReportUploaded(id);
+        });
       } catch (error) {
         if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
           await deleteDraft(id);

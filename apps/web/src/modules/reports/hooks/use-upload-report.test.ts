@@ -163,6 +163,63 @@ test("a 403 from confirmation deletes the draft and preserves the error", async 
   expect(requests()).toEqual(["POST /reports", confirm, remove]);
 });
 
+test.each(["network", "server"])(
+  "a %s failure repeats confirmation for the same upload once",
+  async (failure) => {
+    let attempts = 0;
+    const requests = network(200, {
+      [confirm]: () => {
+        if (++attempts === 1) {
+          if (failure === "network") throw new TypeError("Response lost");
+          return new Response(null, { status: 503 });
+        }
+        return { id, status: "queued" };
+      },
+    });
+    const { result } = renderUpload();
+    await act(async () => {
+      await expect(result.current.mutateAsync(input)).resolves.toBe(id);
+    });
+    expect(requests()).toEqual(["POST /reports", confirm, confirm]);
+  },
+);
+
+test("a second confirmation that rejects the files removes the draft", async () => {
+  const title = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  let attempts = 0;
+  const requests = network(200, {
+    [confirm]: () => {
+      if (++attempts === 1) throw new TypeError("Response lost");
+      return new Response(JSON.stringify({ title }), { status: 422 });
+    },
+  });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toMatchObject({
+      status: 422,
+      message: title,
+    });
+  });
+  expect(requests()).toEqual(["POST /reports", confirm, confirm, remove]);
+});
+
+test("two lost confirmations keep the report and invalidate reports and credits", async () => {
+  const requests = network(200, {
+    [confirm]: () => {
+      throw new TypeError("Offline");
+    },
+  });
+  queryClient.setQueryData(["reports", "list", selfProfile.id], []);
+  queryClient.setQueryData(["me"], { credits: 1 });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toThrow(getT().common.requestFailed);
+  });
+  expect(requests()).toEqual(["POST /reports", confirm, confirm]);
+  expect(queryClient.getQueryState(["reports", "list", selfProfile.id])?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(["me"])?.isInvalidated).toBe(true);
+});
+
 test("a 500 from confirmation leaves the report in place", async () => {
   const requests = network(200, {
     [confirm]: () => new Response(null, { status: 500 }),
@@ -171,7 +228,7 @@ test("a 500 from confirmation leaves the report in place", async () => {
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toMatchObject({ status: 500 });
   });
-  expect(requests()).toEqual(["POST /reports", confirm]);
+  expect(requests()).toEqual(["POST /reports", confirm, confirm]);
 });
 
 test("a successful upload returns the report id without deleting the report", async () => {

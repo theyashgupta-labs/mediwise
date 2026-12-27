@@ -1,8 +1,9 @@
 import { AppError } from "../../common/errors.js";
-import type { ProblemText } from "../../common/problem-copy.js";
+import { type ProblemText, questionPackLimitMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
+import { isAtMonthlyCostLimit } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
@@ -105,6 +106,7 @@ export async function assertQuestionLeft(userId: string) {
 }
 
 export async function takeQuestionPack(userId: string, requestId: string) {
+  const [limit] = await Promise.allSettled([isAtMonthlyCostLimit(userId)]);
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
@@ -115,6 +117,8 @@ export async function takeQuestionPack(userId: string, requestId: string) {
           "You cannot get more questions at the moment. We did not use your credit. Try again later.",
         );
       }
+      if (limit.status === "rejected") throw limit.reason;
+      if (limit.value) throw new AppError(429, questionPackLimitMessage);
       return hasFreeCredit(usage);
     },
     requestId,

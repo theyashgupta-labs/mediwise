@@ -1,3 +1,4 @@
+import { maxReportPages } from "@mediwise/shared";
 import { plural } from "../plural";
 import { formatCount } from "../locales";
 
@@ -21,7 +22,7 @@ export const reports = {
     submit: "Read my report",
     drop: "Drop your report here, or choose files",
     limits: (files: number, each: number, total: number) =>
-      `Up to ${files} PDFs or photos, ${each} MB each and ${total} MB in total`,
+      `Up to ${files} PDFs or photos, ${each} MB each and ${total} MB in total. Upload up to ${maxReportPages} pages per report.`,
     tips: [
       "Use daylight or a bright room.",
       "Fit one full page in each photo.",

@@ -257,7 +257,7 @@ function nextQuestionId(userId: string, id: string) {
 async function store(
   ticket: QuestionTicket,
   row: Parameters<typeof repo.insertQuestion>[0],
-  prepaid = false,
+  payment = { prepaid: false, limited: false },
   kept = false,
   onFailure?: (id: string, cleared: boolean) => void,
 ): Promise<StoredQuestion> {
@@ -271,7 +271,7 @@ async function store(
     const chargeable = cited && row.refusalKind !== "fallback";
     const saved = await repo.insertQuestion(
       row,
-      chargeable && !prepaid ? charge : undefined,
+      chargeable && !payment.prepaid && !payment.limited ? charge : undefined,
       () => ticket.clears.length > 0,
     );
     const response = (stored: Pick<StoredQuestion, "id" | "createdAt" | "flaggedAt">) => ({
@@ -282,7 +282,7 @@ async function store(
       focusReportId: row.focusReportId ?? null,
     });
     if (!("conflict" in saved)) {
-      if (prepaid && chargeable) {
+      if (payment.prepaid && !payment.limited && chargeable) {
         paidQuestion(ticket, row.question).drop();
       } else if (charged && ticket.questionId) {
         paidQuestion(ticket, row.question).keep(ticket.pendingSave.canKeep, row.userId);
@@ -299,7 +299,7 @@ async function store(
       return store(
         ticket,
         { ...row, id: nextQuestionId(row.userId, row.id) },
-        prepaid,
+        payment,
         kept,
         onFailure,
       );
@@ -313,7 +313,7 @@ async function store(
     const deleted = error instanceof AppError && error.status === 401;
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "unknown";
     if (!deleted && code === "23503" && row.focusReportId) {
-      return store(ticket, { ...row, focusReportId: null }, prepaid, kept, onFailure);
+      return store(ticket, { ...row, focusReportId: null }, payment, kept, onFailure);
     }
     if (!deleted) log.error(`assistant insert failed code=${code}`);
     if (deleted || code === "23503") {
@@ -402,14 +402,18 @@ async function assertCanAsk(userId: string, mayHaveAnswer: boolean, prepaid: boo
     try {
       const stored = unwrap(daily);
       if (stored >= questionsPerDay) {
-        if (kind === "kept") return;
+        if (kind === "kept") return { prepaid, limited: false };
         throw new AppError(429, dailyCapCopy);
       }
-      if (unwrap(budget) || atClaudeFailureLimit(userId)) throw new AppError(503, unavailableCopy);
+      const limited = unwrap(budget);
+      if ((limited && kind !== "kept") || atClaudeFailureLimit(userId)) {
+        throw new AppError(503, unavailableCopy);
+      }
       unwrap(quota);
       if (kind === "paid" && stored + recentLostCalls(userId).length >= questionsPerDay) {
         throw new AppError(429, dailyCapCopy);
       }
+      return { prepaid, limited };
     } catch (error) {
       releaseAsk(userId, at);
       throw error;
@@ -721,7 +725,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
   }
   const id = kept?.id ?? asked?.id ?? randomUUID();
   let written = kept?.written;
-  check(written ? "kept" : "paid");
+  const payment = check(written ? "kept" : "paid");
   let failure: string | undefined;
   try {
     written ??= await writeAnswer(context, ask, usage);
@@ -780,7 +784,7 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
         model: usage.model,
         ...(kept ? { costCents: 0 } : { usage, costCents: stepCostCents(usage) }),
       },
-      prepaid,
+      payment,
       Boolean(kept),
       saveFailed,
     );

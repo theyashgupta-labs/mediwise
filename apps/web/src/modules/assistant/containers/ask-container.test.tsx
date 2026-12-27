@@ -1001,3 +1001,19 @@ test("a failed questions request stays inline on the assistant page", async () =
   await renderApp("/ask");
   expect((await screen.findByText(messages.en.assistant.loadError)).tagName).toBe("P");
 });
+
+test("the pack alert shows the monthly limit message", async () => {
+  const title =
+    "You reached your limit for questions in the last 30 days. We did not use your credit. Try again later.";
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "use_credit" },
+    }),
+    "POST /me/question-packs": () => new Response(JSON.stringify({ title }), { status: 429 }),
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  expect(await screen.findByText(title)).toBeTruthy();
+});

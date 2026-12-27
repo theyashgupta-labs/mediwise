@@ -156,11 +156,21 @@ At either limit, the read fails without a pause.
 The admin page shows “Daily read limit reached” or “30-day read limit reached”.
 At the 30-day limit, new uploads and user retries return HTTP 429.
 If the hard stop is active, both return HTTP 503 instead.
+At the 30-day limit, a new question pack returns HTTP 429 and costs no credit.
+A repeat request for an existing purchase returns the current balance.
 
 Each upload can contain up to 100 pages. Each photo counts as one page.
 Larger uploads and user retries return HTTP 422.
-Operator retries are exempt from the page limit and both user spending limits.
+The worker also checks queued reports before a new read. It retries temporary page count failures.
+The worker skips the count if the job already has a read result or records show that Claude already did paid work.
+If the count exceeds 100 pages, the worker fails the read and returns the credit.
+The admin page shows “Report exceeds 100 pages”.
+Home and the report page ask for a smaller upload and hide Retry.
+About one hour later, the cleanup of unchecked files replaces this message with its own message. Retry stays hidden.
+If upload confirmation fails with a network error or HTTP 5xx, the web app sends the confirmation once more.
+Operator retries and script re-reads have no page limit and do not count toward either user spending limit.
 The hard stop and the global monthly cap still apply.
+If the owner requests a Hindi translation after a re-read, its cost counts toward both of the owner's spending limits.
 
 ### Never do without the owner
 
@@ -209,7 +219,13 @@ The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
 A failed PDF download or page count returns HTTP 503.
-At the user's 30-day limit, assistant questions return HTTP 503.
+At the user's 30-day limit, new questions that need Claude return HTTP 503.
+The assistant can still deliver a matching answer that it wrote earlier.
+If the stored question count has reached the daily limit, the assistant can save a kept answer. It checks the balance at save time and uses a question only if one remains and the answer is not prepaid.
+Below the daily limit, the following checks apply.
+At a spending limit, this delivery uses no question. The usual question balance check still applies.
+At the failure limit, the assistant returns HTTP 503 even for an answer that it kept after a failed save.
+A failed daily count or budget lookup still returns an error.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 For a new question pack, `POST /me/question-packs` returns 503 without using a credit.

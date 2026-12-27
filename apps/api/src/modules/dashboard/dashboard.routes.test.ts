@@ -744,3 +744,10 @@ test("the dashboard translates stored failures only for Hindi reads", async () =
   expect((await body("hi")).recent[0]?.error).toBe("यह फ़ाइल पहले से आपकी रिपोर्ट में है।");
   expect((await body()).recent[0]?.error).toBe(error);
 });
+
+test("Home requires a new upload for a page limit failure", async () => {
+  const error = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  store.reports.push({ ...done("failed", "2026-01-01", 0), status: "failed", error });
+  expect((await body("hi")).recent[0]).toMatchObject({ canRetry: false });
+  expect((await body()).recent[0]).toMatchObject({ canRetry: false });
+});

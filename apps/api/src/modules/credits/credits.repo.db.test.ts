@@ -521,3 +521,33 @@ test("questions left is 5 per read not refunded, plus 20 per pack, minus the cha
     .values({ userId, delta: 1, reason: "refund", note: "order refund" });
   expect(await getQuestionsLeft(userId)).toBe(5 * 1 + 20 - 3);
 });
+
+test("the monthly limit preserves existing purchases and the credit balance", async () => {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+    await db.delete(assistantQuestions).where(eq(assistantQuestions.userId, userId));
+    await db.delete(creditsLedger).where(eq(creditsLedger.userId, userId));
+    await db.delete(profiles).where(eq(profiles.ownerUserId, userId));
+  });
+  await insertGrant(userId, 2, "test grant");
+  await takeQuestionPack(userId, requestId);
+  await db.insert(jobs).values({
+    userId,
+    kind: "lost_usage",
+    payload: { userId },
+    status: "failed",
+    outputTokens: 400_000,
+  });
+  expect(await takeQuestionPack(userId, randomUUID())).toEqual({ credits: 1, questionsLeft: 20 });
+  await chargedQuestions(userId, 20);
+  expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 0 });
+  const before = await ledgerOf(userId);
+  await expect(takeQuestionPack(userId, randomUUID())).rejects.toMatchObject({
+    status: 429,
+    message:
+      "You reached your limit for questions in the last 30 days. We did not use your credit. Try again later.",
+  });
+  expect(await ledgerOf(userId)).toEqual(before);
+});

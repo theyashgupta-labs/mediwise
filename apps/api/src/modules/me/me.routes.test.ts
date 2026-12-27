@@ -143,6 +143,14 @@ vi.mock("../consents/consents.repo.js", () => ({
     }
   },
 }));
+vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async (userId: string) =>
+    userId === "limit" ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }] : [],
+  listUserQuestionsLast30Days: async (userId: string) => {
+    if (userId === "unavailable") throw new Error("Spend unavailable");
+    return [];
+  },
+}));
 vi.mock("../credits/credits.repo.js", () => ({
   findCreditSummary: async () => ({
     balance: store.state.credits,
@@ -565,3 +573,40 @@ test("POST /me/consents answers 400 and stores nothing for an empty list or an u
   expect((await call("POST", "/me/consents", {})).status).toBe(400);
   expect(consents).toEqual([]);
 });
+
+test("the question pack limit explains when to try again in Hindi", async () => {
+  store.state.charged = 5;
+  const res = await app.request("/me/question-packs", {
+    method: "POST",
+    headers: { "x-user": "limit", "Content-Type": "application/json", "Accept-Language": "hi" },
+    body: JSON.stringify({ requestId: randomUUID() }),
+  });
+  expect(res.status).toBe(429);
+  expect(await res.json()).toMatchObject({
+    title:
+      "पिछले 30 दिनों में आपके सवालों की सीमा पूरी हो गई है। हमने आपका क्रेडिट इस्तेमाल नहीं किया। बाद में फिर कोशिश करें।",
+  });
+  expect(store.state.packs).toBe(0);
+});
+
+test.each(["replay", "remaining", "purchase"])(
+  "a pack %s preserves the balance during a spend outage",
+  async (kind) => {
+    const requestId = randomUUID();
+    if (kind !== "remaining") store.state.charged = 5;
+    if (kind === "replay") {
+      store.state.purchases.add(`unavailable:${requestId}`);
+      store.state.packs = 1;
+      store.state.charged = 25;
+    }
+    const response = await call("POST", "/me/question-packs", { requestId }, "unavailable");
+    expect(response.status).toBe(kind === "purchase" ? 500 : 201);
+    if (kind !== "purchase") {
+      expect(await response.json()).toEqual({
+        credits: 3,
+        questionsLeft: kind === "replay" ? 0 : 3,
+      });
+    }
+    expect(store.state.credits).toBe(3);
+  },
+);
