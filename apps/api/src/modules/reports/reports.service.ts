@@ -874,7 +874,10 @@ export async function deleteDraftReport(userId: string, id: string) {
     id,
     (status) => status === "processing" || isUnfinished(status),
   );
-  if (deletedCount === 0) throw new AppError(409, "This file is already in your reports.");
+  if (deletedCount === 0) {
+    await getReport(userId, id);
+    throw new AppError(409, "This file is already in your reports.");
+  }
   purgePendingSaves(id, `reports:${report.profileId}`);
   await drainStorageDeletions();
 }

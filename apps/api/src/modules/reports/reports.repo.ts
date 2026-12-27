@@ -1160,7 +1160,7 @@ export async function deleteReport(
 export function deleteDraftReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
   return deleteOwnedReports(
     ownerUserId,
-    and(reportNotInWork(id), ne(reports.status, "done")),
+    and(reportNotInWork(id), sql`not (${savedReport(reports)})`),
     isUnfinished,
   );
 }

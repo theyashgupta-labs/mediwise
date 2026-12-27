@@ -344,6 +344,17 @@ test.each([
   if (status === "done") expect((await upload.remove()).status).toBe(204);
 });
 
+test("draft cleanup preserves saved results and the debit during an operator reread", async () => {
+  const upload = await chargedUpload();
+  const { id, userId } = upload;
+  await db.update(jobs).set({ status: "done" }).where(eq(jobs.userId, userId));
+  await db.update(reports).set({ status: "processing", patterns: [] }).where(eq(reports.id, id));
+  const before = await upload.ledger();
+  expect((await upload.removeDraft()).status).toBe(409);
+  expect(await upload.rows()).toEqual([{ id, status: "processing" }]);
+  expect(await upload.ledger()).toEqual(before);
+});
+
 test.each([
   { status: "paused", job: "paused_budget" },
   { status: "failed", job: "failed" },

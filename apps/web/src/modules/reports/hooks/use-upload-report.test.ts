@@ -321,6 +321,31 @@ test.each(["done", 404, 409])(
   },
 );
 
+test.each([
+  { change: "profile", replacement: memberInput, status: 503 },
+  {
+    change: "files",
+    replacement: { ...input, files: [new File(["y"], "next.pdf", { type: file.type })] },
+    status: 402,
+  },
+])(
+  "a $change change shows no credit toast when creation fails",
+  async ({ replacement, status }) => {
+    const result = await failedConfirmation();
+    const requests = replacementNetwork({
+      [removeDraft]: () => problem(409),
+      "POST /reports": () => problem(status),
+    });
+    await act(async () => {
+      await expect(result.current.upload.mutateAsync(replacement)).rejects.toMatchObject({
+        status,
+      });
+    });
+    expect(requests()).toEqual([removeDraft, "POST /reports"]);
+    expectKeptToast(false);
+  },
+);
+
 test.each(["done", "queued", "draft"])(
   "returning to the first profile retries confirmation of a %s report after a 402",
   async (status) => {

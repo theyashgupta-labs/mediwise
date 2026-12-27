@@ -64,14 +64,13 @@ async function deleteReplacedUpload(id: string) {
   }
 }
 
-async function cleanupReplacement(id: string) {
-  const kept = await withDeleteTimeout(deleteReplacedUpload(id)).catch((error: unknown) => {
+function cleanupReplacement(id: string) {
+  return withDeleteTimeout(deleteReplacedUpload(id)).catch((error: unknown) => {
     if (error instanceof ProblemError && error.status === 404) return false;
     if (error instanceof ProblemError && error.status === 409) return true;
     if (error instanceof Error && error.message) throw error;
     throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
   });
-  if (kept) toast.info(reportsMessages(getT()).upload.earlierUploadKept);
 }
 
 /**
@@ -110,8 +109,9 @@ export function useUploadReport() {
         previous !== null &&
         files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
+      let kept = false;
       if (sameFiles && previous.profileId !== profileId) {
-        await cleanupReplacement(previous.id);
+        kept = await cleanupReplacement(previous.id);
       } else if (sameFiles) {
         try {
           return await confirmUpload(previous.id, files, profileId, true);
@@ -122,11 +122,12 @@ export function useUploadReport() {
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        await cleanupReplacement(previous.id).catch(() => undefined);
+        kept = await cleanupReplacement(previous.id).catch(() => false);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });
       pending.current = null;
+      if (kept) toast.info(reportsMessages(getT()).upload.earlierUploadKept);
       const controller = new AbortController();
       try {
         await Promise.all(
