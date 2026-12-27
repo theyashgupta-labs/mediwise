@@ -21,7 +21,7 @@ export function FailedReads({ failed, retryingId, onRetry }: FailedReadsProps) {
     <Section
       id="admin-failed"
       title="Failed reads"
-      description="The 50 newest reports with a failed read or step. Re-read uses the credit of the owner."
+      description="The 50 newest failed reads and the 50 newest reports with a failed step. Re-read uses the credit of the owner."
     >
       {failed.length === 0 ? (
         <p className="text-sm text-muted-foreground">No reads or steps failed.</p>

@@ -1,4 +1,4 @@
-import { type Column, type SQL, and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
+import { type Column, type SQL, and, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
@@ -92,20 +92,15 @@ export async function listFailedReports(limit: number) {
     .where(and(sql`${jobs.payload}->>'reportId' = ${reports.id}::text`, eq(jobs.status, "failed")))
     .orderBy(desc(jobs.updatedAt))
     .limit(1);
-  const rows = await db
+  const ranked = db
     .select({
       id: reports.id,
-      createdAt: reports.createdAt,
-      status: reports.status,
-      narrativeStatus: reports.narrativeStatus,
       findingsFailed: latest.findingsFailed,
-      canRetry: canRetryReport(db),
-      reportError: reports.error,
-      jobError: sql<string | null>`(${lastJobError})`,
-      ownerUserId: profiles.ownerUserId,
+      position: sql<number>`row_number() over (
+        partition by ${reports.status} order by ${reports.createdAt} desc, ${reports.id} desc
+      )`.as("position"),
     })
     .from(reports)
-    .innerJoin(profiles, eq(profiles.id, reports.profileId))
     .leftJoin(latest, eq(latest.reportId, sql`${reports.id}::text`))
     .where(
       or(
@@ -116,8 +111,24 @@ export async function listFailedReports(limit: number) {
         ),
       ),
     )
-    .orderBy(desc(reports.createdAt), desc(reports.id))
-    .limit(limit);
+    .as("ranked");
+  const rows = await db
+    .select({
+      id: reports.id,
+      createdAt: reports.createdAt,
+      status: reports.status,
+      narrativeStatus: reports.narrativeStatus,
+      findingsFailed: ranked.findingsFailed,
+      canRetry: canRetryReport(db),
+      reportError: reports.error,
+      jobError: sql<string | null>`(${lastJobError})`,
+      ownerUserId: profiles.ownerUserId,
+    })
+    .from(reports)
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .innerJoin(ranked, eq(ranked.id, reports.id))
+    .where(lte(ranked.position, limit))
+    .orderBy(desc(reports.createdAt), desc(reports.id));
   return Promise.all(
     rows.map(async ({ ownerUserId, ...row }) => ({
       ...row,

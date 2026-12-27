@@ -29,7 +29,7 @@ test("an empty list shows no retry or upload instruction", () => {
 test("a retryable report offers a re-read without an upload instruction", () => {
   const html = renderReads([retryable]);
   expect(html).toContain(
-    "The 50 newest reports with a failed read or step. Re-read uses the credit of the owner.",
+    "The 50 newest failed reads and the 50 newest reports with a failed step. Re-read uses the credit of the owner.",
   );
   expect(html).toContain("admin-retry-retryable");
   expect(html).not.toContain(notice);
