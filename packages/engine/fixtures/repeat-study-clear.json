@@ -1,6 +1,36 @@
 [
   {
     "answer": "Normal study.",
+    "findings": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is 45 mm.",
+    "withoutSize": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with a 3 mm septum\nRight ovary measures 45 x 40 mm.",
+    "withoutSize": "Right ovarian cyst with a 3 mm septum\nRight ovary measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "No hydronephrosis on Rt. Left ovarian cyst measuring\n45 mm.",
+    "withoutSize": "No hydronephrosis on Rt. Left ovarian cyst measuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\nmeasuring\n4.5 x 3\ncm",
+    "withoutSize": "Right ovarian cyst\nmeasuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Cyst in right ovary.\nIt measures 45 x 40 mm.",
+    "withoutSize": "Cyst in right ovary.\nIt measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
     "findings": "Right ovarian cyst measuring\nRight ovary is 45 mm.",
     "withoutSize": "Right ovarian cyst measuring\nRight ovary is",
     "expected": "open"
@@ -26,7 +56,8 @@
   {
     "answer": "Normal study.",
     "findings": "Right ovarian cyst 12 mm\nLeft kidney measures\n95 mm.",
-    "expected": "settled"
+    "withoutSize": "Right ovarian cyst 12 mm\nLeft kidney measures",
+    "expected": "open"
   },
   {
     "region": "Pelvis",

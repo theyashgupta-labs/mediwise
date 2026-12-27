@@ -239,44 +239,36 @@ function adequateSample(study: VisitStudy) {
   return !text || adequate.test(text);
 }
 
-const sizedRules = studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined);
-const sizedKeys = new Set(sizedRules.map(({ key }) => key));
-const unfinishedLine = /(?:[,:-]|\b(?:and|another|in|of|the|a))$/i;
-const organStatement =
-  /^(?:(?:right|left|both)\s+)?(?:uterus|endometrium|ovary|ovaries|liver|spleen|kidneys?|prostate|gall\s+bladder|urinary\s+bladder|pancreas|thyroid)\s+(?:measures|is|are)\b/i;
-
-/** A new organ's dimensions must not replace a size already printed for the finding. */
-function startsSeparateOrgan(previous: string, next: string) {
-  return (
-    /^[A-Z]/.test(next) &&
-    organStatement.test(next) &&
-    !unfinishedLine.test(previous) &&
-    /\d\s*(?:mm|cm)\b/i.test(previous) &&
-    sizedRules.some(({ says }) => says.test(previous))
-  );
-}
+const sizedKeys = new Set(
+  studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined).map(({ key }) => key),
+);
+const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
+const measurementStart = /^(?:it )?(?:measur|size|dimension)/i;
 
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
 function findingCandidates(text: string) {
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
-  const singles = sentencesOf([normalized]);
-  if (normalized !== text) singles.push(...sentencesOf([text]));
-  const candidates = singles.map((sentence) => ({
+  const variants = normalized === text ? [text] : [normalized, text];
+  const candidates = sentencesOf(variants).map((sentence) => ({
     sentence,
     found: alertKeys([sentence]),
   }));
-  const lines = normalized
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  for (let start = 0; start < lines.length; start++) {
-    let joined = lines[start]!;
-    for (let next = start + 1; next < lines.length && next <= start + 2; next++) {
-      if (startsSeparateOrgan(lines[next - 1]!, lines[next]!)) break;
-      joined += " " + lines[next]!;
-      for (const sentence of sentencesOf([joined])) {
-        const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
-        if (found.size) candidates.push({ sentence, found });
+  for (const variant of variants) {
+    const lines = variant
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (let start = 0; start < lines.length; start++) {
+      let joined = lines[start]!;
+      for (let next = start + 1; next < lines.length && next <= start + 3; next++) {
+        const line = lines[next]!;
+        if (measuredOvarianCyst.test(lines[next - 1]!) && /^Uterus measures \d/.test(line)) break;
+        if (measurementStart.test(line)) joined = joined.replace(/\.$/, "");
+        joined += " " + line;
+        for (const sentence of sentencesOf([joined])) {
+          const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
+          if (found.size) candidates.push({ sentence, found });
+        }
       }
     }
   }
