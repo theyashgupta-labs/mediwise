@@ -3,6 +3,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { FileClock } from "lucide-react";
 import { useRef } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { useSignInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { reportsMessages } from "@/config/messages/reports";
 import { reportMessages } from "@/config/messages/report";
 import { formatShortLocalDate } from "@/common/utils/date";
@@ -37,6 +38,7 @@ function usePrintOnce(ready: boolean) {
 function Content() {
   const t = useT();
   const text = reportsMessages(t).export;
+  const outage = useSignInUnavailable();
   const { reportId } = route.useParams();
   const report = useReport(reportId);
   const profiles = useProfiles();
@@ -52,20 +54,34 @@ function Content() {
     return (
       <ErrorState
         level={1}
-        message={text.loadError}
+        message={outage ?? text.loadError}
         onRetry={() => paused.forEach((read) => void read.refetch())}
       />
     );
   }
   if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
-    return <ErrorState level={1} message={text.loadError} onRetry={() => report.refetch()} />;
+    return (
+      <ErrorState level={1} message={outage ?? text.loadError} onRetry={() => report.refetch()} />
+    );
   }
   if (profiles.isError) {
-    return <ErrorState level={1} message={text.profileError} onRetry={() => profiles.refetch()} />;
+    return (
+      <ErrorState
+        level={1}
+        message={outage ?? text.profileError}
+        onRetry={() => profiles.refetch()}
+      />
+    );
   }
   if (earlier.isError) {
-    return <ErrorState level={1} message={text.previousError} onRetry={() => earlier.refetch()} />;
+    return (
+      <ErrorState
+        level={1}
+        message={outage ?? text.previousError}
+        onRetry={() => earlier.refetch()}
+      />
+    );
   }
   if (report.data.status !== "done") {
     return (

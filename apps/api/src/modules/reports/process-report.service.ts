@@ -12,6 +12,7 @@ import {
   restoreMissingRisks,
   restoreReportFindings,
   runEngine,
+  uncheckedVerdict,
   type Visit,
 } from "@mediwise/engine";
 import type { ExtractedMarker, ExtractedReport, PageClass } from "@mediwise/shared";
@@ -593,6 +594,7 @@ type Person = Pick<
 type StudyFacts = {
   vitals: EngineValue[];
   measurements?: EngineValue[];
+  uncheckedStudyPages?: number;
   ageYears?: number;
   performedAt?: string;
   hasStudies: boolean;
@@ -684,7 +686,12 @@ export async function readReport(
     labLow: marker.referenceLow,
     labHigh: marker.referenceHigh,
   }));
-  const output = runEngine({ profile, values, measurements: facts.measurements });
+  const output = runEngine({
+    profile,
+    values,
+    measurements: facts.measurements,
+    uncheckedStudyPages: facts.uncheckedStudyPages,
+  });
   const hasLab = extracted.length > 0;
   step("engine", ` patterns=${output.patterns.length}`);
 
@@ -811,6 +818,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
+  let uncheckedStudyPages = 0;
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
   const reads = pending.map((file) => {
@@ -849,6 +857,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   }
   for (const { fileId, pages } of files) {
     const read = completed.get(fileId)!;
+    uncheckedStudyPages += read.uncheckedStudyPages;
     studies.push(...read.studies.map((study) => ({ ...study, reportFileId: fileId })));
     labs.set(
       fileId,
@@ -856,7 +865,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
     );
     ageYears ??= read.ageYears;
   }
-  return { studies, ageYears, labs };
+  return { studies, ageYears, labs, uncheckedStudyPages };
 }
 
 /** Extraction returns one lab across files, so additional lab files rely on printed letterheads. */
@@ -1102,11 +1111,16 @@ async function readReportFiles(
     studies,
     ageYears,
     labs: studyLabs,
+    uncheckedStudyPages,
   } = await readStudyFiles(studyFiles, usage, completed?.studies ?? new Map());
-  const measurements = studies.flatMap((study) =>
-    [...study.measurements, ...(study.repeats ?? [])].map(studyValue),
-  );
   const vitals = vitalValues(studies);
+  const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
+  const measurements = studies.flatMap((study) => {
+    const remaining = study.measurements.filter(
+      ({ key, value }) => value === null || !promoted.delete(key),
+    );
+    return [...remaining, ...(study.repeats ?? [])].map(studyValue);
+  });
   const performedAt = studies.flatMap((study) => study.performedAt ?? []).sort()[0];
   step("studies", ` studies=${studies.length} vitals=${vitals.length}`);
 
@@ -1115,6 +1129,7 @@ async function readReportFiles(
       ? await readReport(reportId, lab, report, usage, {
           vitals,
           measurements,
+          uncheckedStudyPages,
           ageYears,
           performedAt,
           hasStudies: studies.length + films.length > 0,
@@ -1130,8 +1145,8 @@ async function readReportFiles(
   const verdict =
     read?.output.verdict ??
     (profile && studies.length > 0
-      ? runEngine({ profile, values: [], measurements }).verdict
-      : null);
+      ? runEngine({ profile, values: [], measurements, uncheckedStudyPages }).verdict
+      : uncheckedVerdict(uncheckedStudyPages));
   const filmOf = attachFilms(studies, films);
   const studyIds = completed?.studyIds ?? [];
   const studyRows = studies.map((study, index) => {
@@ -1209,6 +1224,7 @@ async function readReportFiles(
       performedAt: study.performedAt ?? null,
       labName: labOf.get(study.reportFileId) ?? null,
       impression: study.impressionText ?? null,
+      findings: study.findingsText ?? null,
       result: study.resultText ?? null,
       measurements: measurements.map(({ key, value, valueText, unit, status }) => ({
         key,

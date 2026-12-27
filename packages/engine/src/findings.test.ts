@@ -31,6 +31,17 @@ function statusOf(visitRows: Visit, key: string) {
   return visitRows.markers.find((row) => row.markerKey === key && row.status)?.status ?? null;
 }
 
+test("a lab QTc at risk has a finding and a named doctor question", () => {
+  const report = visit("2026-02-01", [marker("qtc_interval", 520, "ms", "risk", [null, 449])]);
+  const result = buildFindings(report, [], []);
+  expect(result.findings).toMatchObject([
+    { kind: "risk", title: "QTc interval 520 ms has risk status", citedKeys: ["qtc_interval"] },
+  ]);
+  expect(result.doctorQuestions).toContain(
+    "My QTc interval is 520 ms. Should we retest or investigate?",
+  );
+});
+
 describe("buildFindings on the 2024 and 2025 visits", () => {
   const { findings } = buildFindings(current, [previous], []);
 

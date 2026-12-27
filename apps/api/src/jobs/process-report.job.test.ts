@@ -1366,6 +1366,28 @@ type Saved = [
   SavedStudy[],
 ];
 
+test("an empty lab and an unreadable study fail with the original available for retry", async () => {
+  edge.files.length = 0;
+  addFile(0, textPdf([labPage, xrayPage]));
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_extraction", { panels: [] }));
+
+  const error = await read().catch((reason: unknown) => reason);
+  expect(error).toMatchObject({ status: 422 });
+  await failProcessReport({ reportId }, error);
+  expect(edge.statuses.at(-1)).toEqual([
+    reportId,
+    "failed",
+    "We found no lab values in this report. Upload a lab report.",
+  ]);
+  expect(edge.saved).toEqual([]);
+  expect(edge.removed).toEqual([]);
+  expect(edge.objects.has(edge.files[0]!.storagePath)).toBe(true);
+});
+
 test("an imaging page goes to the study reader, never to lab extraction, and its film sits with it", async () => {
   edge.files.length = 0;
   addFile(0, textPdf([labPage, xrayPage]));
@@ -1630,7 +1652,10 @@ test("a film uploaded alone is kept with no study and the report is done", async
   expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.removed).toEqual([]);
   const [[, report, , , , stored]] = edge.saved as [Saved];
-  expect(report).toMatchObject({ score: null });
+  expect(report).toMatchObject({
+    score: null,
+    verdict: "We could not check any marker on this report against a calibrated range.",
+  });
   expect(stored).toEqual([]);
 });
 

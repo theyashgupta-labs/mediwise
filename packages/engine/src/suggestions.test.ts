@@ -24,6 +24,11 @@ function visit(date: string, markers: VisitMarker[], reportId = `report-${date}`
 const kinds = (visits: AttentionVisit[], alerts: AttentionAlert[] = []) =>
   buildSuggestions(visits, alerts).map(({ kind, markerKeys }) => [kind, ...markerKeys].join(":"));
 
+test("a lab QTc at risk contributes to the doctor suggestion", () => {
+  const report = visit("2026-02-01", [row("qtc_interval", 520, "risk", [null, 449], "ms")]);
+  expect(kinds([report])).toEqual(["doctor_soon:qtc_interval"]);
+});
+
 describe("doctor-now", () => {
   test("an open study alert line gives doctor-now with its report, its headline and no marker", () => {
     const [suggestion] = buildSuggestions(

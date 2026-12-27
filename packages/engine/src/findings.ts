@@ -30,7 +30,7 @@ export const openFindingFallback =
   "This report has this result. Ask your doctor about this result.";
 const minGoodNews = 3;
 const catalog = new Map(
-  [...markers, ...derived].map((entry, order) => [entry.key, { entry, order }]),
+  [...markers, ...derived, ...studyMarkers].map((entry, order) => [entry.key, { entry, order }]),
 );
 const studyNames = new Map(studyMarkers.map((entry) => [entry.key, entry.name]));
 const core = new Set(coreMarkerKeys);
@@ -688,7 +688,10 @@ export function buildFindings(
     ...links,
     ...changes,
     ...free
-      .filter(({ entry, row }) => row.status === "risk" && countsInScore(entry))
+      .filter(
+        ({ entry, row }) =>
+          row.status === "risk" && (countsInScore(entry) || entry.category === "studies"),
+      )
       .map(riskFinding),
     ...studyFindings(current),
     ...goodNews(free.filter(({ entry, row }) => core.has(entry.key) && row.status === "optimal")),

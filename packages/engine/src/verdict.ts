@@ -5,12 +5,23 @@ import type { DerivedResult, MarkerResult } from "./types.js";
 const doctorAdvice = "Ask your doctor about each other value outside its calibrated range.";
 const noneChecked = "We could not check any marker on this report against a calibrated range.";
 
+export const studyPageWarning = /^We could not check (\d+) study pages?\.$/;
+
+function pageWarning(count: number) {
+  return count ? ` We could not check ${count} study page${count === 1 ? "" : "s"}.` : "";
+}
+
+export function uncheckedVerdict(uncheckedStudyPages = 0, outside = false) {
+  return noneChecked + (outside ? ` ${doctorAdvice}` : "") + pageWarning(uncheckedStudyPages);
+}
+
 /** Returns the exact verdict sentences that the narrative headline must keep. */
 export function verdictCaveats(verdict: string): string[] {
   return hindiSentences(verdict).filter(
     (sentence) =>
       sentence === noneChecked ||
       sentence === doctorAdvice ||
+      studyPageWarning.test(sentence) ||
       /^Markers that we could not check: \d+\.$/.test(sentence),
   );
 }
@@ -26,6 +37,8 @@ export function writeVerdict(
   top: Assessed | undefined,
   unmappedCount: number,
   readings: MarkerResult[],
+  uncheckedBmi: boolean,
+  uncheckedStudyPages = 0,
 ): string {
   const statusOnly = unmappedCount === 0 && !assessed.some(({ entry }) => countsInScore(entry));
   const calculated = derived.filter(({ markerKey }) => {
@@ -34,6 +47,7 @@ export function writeVerdict(
   });
   const checked = new Map<string, MarkerResult>();
   const uncheckedKeys = new Set<string>();
+  if (uncheckedBmi) uncheckedKeys.add("bmi");
   for (const { entry, result } of assessed) {
     const lab = countsInScore(entry);
     if (!lab && !String(result.value).trim()) continue;
@@ -55,17 +69,18 @@ export function writeVerdict(
     readings.some(outsideRange) ||
     assessed.some(({ result }) => outsideRange(result)) ||
     derived.some(outsideRange);
-  if (checked.size === 0) return outside ? `${noneChecked} ${doctorAdvice}` : noneChecked;
+  if (checked.size === 0) return uncheckedVerdict(uncheckedStudyPages, outside);
   const optimal = [...checked.values()].filter((result) => result.status === "optimal").length;
   const unknown = unmappedCount + uncheckedKeys.size;
-  const unchecked = unknown ? ` Markers that we could not check: ${unknown}.` : "";
+  const markerWarning = unknown ? ` Markers that we could not check: ${unknown}.` : "";
+  const unchecked = markerWarning + pageWarning(uncheckedStudyPages);
   if (statusOnly) {
     return `Markers in your calibrated ranges: ${optimal} of ${checked.size}. Ask your doctor to read the full report.${unchecked}`;
   }
   const summary = `${optimal} of ${checked.size} markers sit in your calibrated ranges.`;
   if (top) return `${summary} ${top.entry.name} is the one to move first.${unchecked}`;
   if (outside) return `${summary} ${doctorAdvice}${unchecked}`;
-  if (!unknown)
+  if (!unchecked)
     return `All ${checked.size} markers sit in your calibrated ranges. Nothing needs to move first.`;
   return `${summary}${unchecked}`;
 }

@@ -212,6 +212,9 @@ A failed PDF download or page count returns HTTP 503.
 At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
+For a new question pack, `POST /me/question-packs` returns 503 without using a credit.
+If the user retries a paid request, the API still returns 201.
+If the user has questions left, the API also returns 201.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
 Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report.
 The message includes emergency numbers.
@@ -223,6 +226,21 @@ The monthly cap, the user's 30-day limit or the hourly failure limit can also bl
 
 The owner can activate [`CLAUDE_HARD_STOP`](DEPLOY.md#api-render-service-environment) to stop new Claude calls.
 Do not replace keys, change limits or select “Re-read”. A manual retry uses a report credit.
+
+## A buyer cannot start a payment
+
+Each limit applies to one buyer. Match the message to the limit.
+
+| Limit                                             | Message                                                                                       | Longest wait |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------ |
+| 5 orders without payment confirmation in 24 hours | We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later. | 24 hours     |
+| 10 orders of any status in 1 hour                 | You started 10 orders in one hour. Try again later.                                           | 1 hour       |
+
+Support must not change order rows or credits.
+If the buyer paid, follow [A payment webhook fails](#a-payment-webhook-fails).
+
+A blocked Cashfree script shows “The payment window did not open. Try again.”
+This attempt creates no order. Ask the buyer to allow the script.
 
 ## A payment webhook fails
 

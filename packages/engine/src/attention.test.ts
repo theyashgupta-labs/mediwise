@@ -33,6 +33,16 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+test("attention uses the ECG direction and precision for lab QTc readings", () => {
+  const visits = [
+    visit("first", "2026-02-01", [row("qtc_interval", 420, "optimal", [null, 449], "ms")]),
+    visit("last", "2026-02-10", [row("qtc_interval", 520, "risk", [null, 449], "ms")]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "qtc_interval", group: "risk", direction: "worsening", precision: 0 },
+  ]);
+});
+
 describe("buildAttention on the dense history", () => {
   const attention = buildAttention(dense);
   const keys = attention.flatMap((item) => (item.kind === "marker" ? [item.markerKey] : []));

@@ -30,6 +30,41 @@ const emptyVisit = laterWith({
 });
 const alert = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: [earlierStudy!.id] };
 
+test("a repeat lab QTc settles the question with the catalog name", () => {
+  const row = {
+    markerKey: "qtc_interval",
+    unit: "ms",
+    valueText: null,
+    calibratedLow: null,
+    calibratedHigh: 449,
+  };
+  const result = settleFinding(
+    { kind: "risk", citedKeys: ["qtc_interval"], citedStudyIds: [] },
+    { ...earlier, markers: [{ ...row, value: 520, status: "risk" }] },
+    [{ ...later, date: "2025-02-20", markers: [{ ...row, value: 420, status: "optimal" }] }],
+  );
+  expect(result).toMatchObject({ subject: "QTc interval", state: "settled" });
+  expect(openQuestions(["My QTc interval is 520 ms. Should we retest?"], [result!])).toEqual([]);
+});
+
+test("a settled derived marker keeps the stored Non-HDL cholesterol question", () => {
+  const row = {
+    markerKey: "non_hdl_cholesterol",
+    unit: "mg/dL",
+    valueText: null,
+    calibratedLow: null,
+    calibratedHigh: 130,
+  };
+  const result = settleFinding(
+    { kind: "risk", citedKeys: [row.markerKey], citedStudyIds: [] },
+    { ...earlier, markers: [{ ...row, value: 210, status: "risk" }] },
+    [{ ...later, date: "2025-02-20", markers: [{ ...row, value: 110, status: "optimal" }] }],
+  );
+  expect(result).toMatchObject({ subject: row.markerKey, state: "settled" });
+  const question = "What does my Non-HDL cholesterol result mean?";
+  expect(openQuestions([question], [result!])).toEqual([question]);
+});
+
 describe("openQuestions", () => {
   test.each([
     ["HDL cholesterol", "Non-HDL cholesterol"],
@@ -254,18 +289,72 @@ test("no pair of fixture studies settles an alert that the original report rule 
 });
 
 describe("linked scans", () => {
+  test("a new finding after a resolved finding starts its own alert line", () => {
+    const calculus = "6 mm calculus in left kidney";
+    expect(alertLine([`Left renal cyst is no longer seen\n${calculus}`])).toBe(calculus);
+  });
+
+  test.each(["due to", "because", "secondary to", "owing to"])(
+    "a limitation starting with %s keeps the finding positive",
+    (reason) => {
+      const line = "Left ovarian mass is no longer seen";
+      expect(alertLine([`${line}\n${reason} bowel gas.`])).toBe(`${line} ${reason} bowel gas.`);
+    },
+  );
+
+  test.each(["Separately from the uterus.", "Partially.", "As before.", "On review.", "only."])(
+    "a resolution followed by %s retains both original lines",
+    (next) => {
+      const line = "Left ovarian mass is no longer seen";
+      expect(sentencesOf([`${line}\n${next}`])).toEqual([line, `${line} ${next}`, next]);
+    },
+  );
+
+  test("an unrelated line or a new finding remains separate", () => {
+    const text = "Left ovary is not seen\ndue to a large pelvic mass.";
+    expect(sentencesOf([text])).toEqual(text.split("\n"));
+    expect(alertLine([text])).toBe("due to a large pelvic mass.");
+    const separate = "The mass has resolved\nNew nodule.";
+    expect(sentencesOf([separate])).toEqual(separate.split("\n"));
+  });
+
   test.each(clear)(
-    "the alert is $expected after $answer ($detail)",
-    ({ region = "Pelvis", alert: impression = "Right mass.", answer, detail, expected }) => {
+    "the alert is $expected after $answer ($detail, $findings)",
+    ({
+      region = "Pelvis",
+      scan: name,
+      alert: impression = "Right mass.",
+      answer,
+      detail,
+      findings,
+      prior,
+      olderScan,
+      expected,
+    }) => {
       const scan =
         region === "ECG"
           ? { kind: "ecg", bodyRegion: null }
           : { kind: "ultrasound", bodyRegion: region };
       const studies = [{ ...earlierStudy!, ...scan, impression }];
-      const match = { ...laterStudy!, ...scan, impression: answer, result: detail ?? null };
+      const match = {
+        ...laterStudy!,
+        ...scan,
+        bodyRegion: name === undefined ? scan.bodyRegion : name,
+        impression: answer,
+        result: detail ?? null,
+        findings: findings ?? null,
+        performedAt: olderScan ? "2025-03-01" : null,
+      };
       const visit = laterWith({ studies: [match] });
-      const result = settleFinding(alert, { ...earlier, studies }, [visit]);
+      const normal = laterWith({
+        date: "2025-03-10",
+        reportId: "prior",
+        studies: [{ ...laterStudy!, ...scan, impression: "Normal study." }],
+      });
+      const visits = prior ? [normal, visit] : [visit];
+      const result = settleFinding(alert, { ...earlier, studies }, visits);
       expect(result?.state ?? "open").toBe(expected);
+      if (expected === "settled") expect(alertLine([answer, detail])).toBeUndefined();
     },
   );
 

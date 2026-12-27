@@ -1,9 +1,10 @@
-import { catalogWithStudiesByKey, categories } from "./catalog/index.js";
+import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
 import { alertHeadlineStart, openFindingFallback } from "./findings.js";
 import { links } from "./patterns/catalog.js";
 import type { FollowUpKind } from "./types.js";
+import { studyPageWarning } from "./verdict.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
   metabolic: "ब्लड शुगर",
@@ -39,6 +40,11 @@ function hindiUnchecked(count?: string) {
 const hindiDoctorAdvice = "बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।";
 
 const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
+  [/^Markers that we could not check: (\d+)\.$/, (count) => hindiUnchecked(count).trim()],
+  [
+    /^Ask your doctor about each other value outside its calibrated range\.$/,
+    () => hindiDoctorAdvice,
+  ],
   [
     /^We could not check any marker on this report against a calibrated range\.( Ask your doctor about each other value outside its calibrated range\.)?$/,
     (advice) =>
@@ -60,7 +66,7 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
       `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${hindiUnchecked(unknown)}`,
   ],
   [
-    /^(\d+) of (\d+) markers sit in your calibrated ranges\. Markers that we could not check: (\d+)\.$/,
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\.(?: Markers that we could not check: (\d+)\.)?$/,
     (optimal, checked, unknown) =>
       `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं।${hindiUnchecked(unknown)}`,
   ],
@@ -80,6 +86,13 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
  */
 export function localizeVerdict(verdict: string, locale: TextLocale): string {
   if (locale !== "hi") return verdict;
+  const sentences = hindiSentences(verdict);
+  const pages = studyPageWarning.exec(sentences.at(-1) ?? "")?.[1];
+  if (pages) {
+    const base = sentences.slice(0, -1).join(" ");
+    const warning = `हम रिपोर्ट ${pages === "1" ? "का" : "के"} ${pages} पेज नहीं जाँच सके।`;
+    return base ? `${localizeVerdict(base, locale)} ${warning}` : warning;
+  }
   for (const [pattern, write] of hindiVerdicts) {
     const match = pattern.exec(verdict);
     if (match) return write(...match.slice(1));

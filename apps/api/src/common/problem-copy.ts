@@ -151,6 +151,8 @@ const hindi = {
   "You have no credits available. Buy credits to get more questions.": review(
     "आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा। और सवाल पूछने के लिए क्रेडिट खरीदें।",
   ),
+  "You cannot get more questions at the moment. We did not use your credit. Try again later.":
+    review("अभी आप और सवाल नहीं ले सकते। हमने आपका क्रेडिट नहीं काटा। बाद में फिर कोशिश करें।"),
   "You have no questions left. Use 1 credit to get 20 more questions.": review(
     "आपके पास कोई सवाल बाकी नहीं है। 20 और सवालों के लिए 1 क्रेडिट इस्तेमाल करें।",
   ),
@@ -161,6 +163,11 @@ const hindi = {
     "आपके पास कोई सवाल बाकी नहीं है। 5 और सवालों के लिए एक रिपोर्ट जोड़ें।",
   ),
   "This credit pack does not exist.": review("यह पैक मौजूद नहीं है।"),
+  "We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later.":
+    review("पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।"),
+  "You started 10 orders in one hour. Try again later.": review(
+    "आपने एक घंटे में 10 ऑर्डर शुरू किए हैं। बाद में फिर से कोशिश करें।",
+  ),
   "We could not find this order": review("ऑर्डर नहीं मिला।"),
   "The webhook signature is not valid.": review("वेबहुक का हस्ताक्षर मान्य नहीं है।"),
   "We could not save this question. Try again.": review("हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।"),

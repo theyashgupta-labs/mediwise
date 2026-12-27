@@ -1,4 +1,4 @@
-import { catalogByKey } from "./catalog/index.js";
+import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { deviation, trendDirection } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -62,7 +62,7 @@ export function seriesOf(visits: AttentionVisit[]) {
 function toItem(markerKey: string, all: Point[]) {
   const last = all.at(-1)!;
   const previous = all.filter(({ row }) => row.unit === last.row.unit).at(-2);
-  const entry = catalogByKey.get(markerKey);
+  const entry = catalogWithStudiesByKey.get(markerKey);
   const optimal = { low: last.row.calibratedLow, high: last.row.calibratedHigh };
   const direction =
     entry && previous
