@@ -12,6 +12,7 @@ import {
   repeatStudyDays,
   type Settlement,
   settleFinding,
+  storedFindingQuestion,
   typicalGapDays,
   type Visit,
 } from "@mediwise/engine";
@@ -189,23 +190,52 @@ export function settleStored(
     .map(({ finding, settlement }) => ({
       finding,
       settlement,
+      severity: settlement?.severity ?? finding.severity,
       reopened: reopenedAlert(finding, current, settlement),
     }));
   const restored = ({ finding, reopened }: (typeof open)[number], studyAlert: boolean) =>
     (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
-  const questions = openQuestions(
+  let doctorQuestions = openQuestions(
     stored.doctorQuestions,
     settled.map(({ settlement }) => settlement),
   );
+  if (alerts.length || markers.length) {
+    const openAlerts = new Set<string>();
+    const openRisks = new Set<string>();
+    const openNonRisks = new Set<string>();
+    for (const { finding, severity, reopened } of open) {
+      const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
+      if (!question) continue;
+      if (finding.kind === "study_alert") openAlerts.add(question);
+      else if (severity === "risk") openRisks.add(question);
+      else openNonRisks.add(question);
+    }
+    const riskMarkers = open
+      .filter(({ severity }) => severity === "risk")
+      .flatMap((item) => restored(item, false) ?? []);
+    const wanted = [...new Set([...alerts, ...doctorQuestions, ...markers])];
+    const available = stored.doctorQuestions.filter((text) => doctorQuestions.includes(text));
+    const priority = new Set([
+      ...alerts,
+      ...available.filter((question) => openAlerts.has(question)),
+      ...riskMarkers,
+      ...available.filter((question) => openRisks.has(question)),
+      ...available.filter((question) => !openNonRisks.has(question)),
+      ...available,
+      ...markers,
+    ]);
+    const keep = new Set([...priority].slice(0, maxDoctorQuestions));
+    doctorQuestions = wanted.filter((question) => keep.has(question));
+  }
   return {
     findings: open
       .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
-      .map(({ finding, settlement, reopened }) => ({
+      .map(({ finding, settlement, severity, reopened }) => ({
         ...finding,
         body: reopened?.body ?? finding.body,
-        severity: settlement?.severity ?? finding.severity,
+        severity,
         sequence: settlement ? sequence(settlement) : null,
       })),
     settled: settled.map(({ finding, settlement }) => ({
@@ -213,10 +243,7 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions:
-      alerts.length || markers.length
-        ? [...new Set([...alerts, ...questions, ...markers])].slice(0, maxDoctorQuestions)
-        : questions,
+    doctorQuestions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }
