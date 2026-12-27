@@ -65,6 +65,12 @@ test("share views count each IPv6 /64 separately across address spellings", asyn
   expect(await viewShare("2001:db8:1:b::1")).toBe(204);
 });
 
+test("share views accept IPv6 addresses with an embedded IPv4 address", async () => {
+  for (const ip of ["::192.0.2.7", "2001:db8:3::192.0.2.7", "0:0:0:0:0:ffff:192.0.2.9"]) {
+    expect(await viewShare(ip)).toBe(204);
+  }
+});
+
 test("each IPv4-mapped address shares the limit of its IPv4 address", async () => {
   for (let i = 0; i < 60; i++) expect(await viewShare("::ffff:192.0.2.1")).toBe(204);
   expect(await viewShare("::ffff:192.0.2.2")).toBe(204);
