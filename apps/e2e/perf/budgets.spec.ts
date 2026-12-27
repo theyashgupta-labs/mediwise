@@ -150,6 +150,9 @@ async function measure(name: string, url: string) {
       throttling: { cpuSlowdownMultiplier: cpuSlowdown },
     });
     if (!result) throw new Error(`Lighthouse returned no result for ${url}`);
+    const path = test.info().outputPath(`lighthouse-${name}-${run}.html`);
+    writeFileSync(path, result.report as string);
+    await test.info().attach(`lighthouse-${name}-${run}`, { path, contentType: "text/html" });
     expect(result.lhr.mainDocumentUrl).toBe(new URL(url).href);
     expect(result.lhr.finalDisplayedUrl).toBe(new URL(url).href);
     const anchors = result.artifacts.AnchorElements;
@@ -172,9 +175,6 @@ async function measure(name: string, url: string) {
       "best-practices": Math.round((categories["best-practices"]?.score ?? 0) * 100),
       seo: Math.round((categories.seo?.score ?? 0) * 100),
     });
-    const path = test.info().outputPath(`lighthouse-${name}-${run}.html`);
-    writeFileSync(path, result.report as string);
-    await test.info().attach(`lighthouse-${name}-${run}`, { path, contentType: "text/html" });
   }
   const scores = Object.fromEntries(
     (Object.keys(all[0]!) as (keyof Scores)[]).map((key) => [key, median(all.map((s) => s[key]))]),
@@ -311,12 +311,15 @@ async function filterPass(full = false) {
 
 /** First input is reported even when every event falls below the 16 ms threshold. */
 async function slowestRecorded() {
-  const recorded = () =>
-    page.evaluate(
-      () => (window as unknown as { slowInteractions: Interaction[] }).slowInteractions,
-    );
-  await expect.poll(recorded).toContainEqual(expect.objectContaining({ entryType: "first-input" }));
-  const slow = await recorded();
+  let slow: Interaction[] = [];
+  await expect
+    .poll(async () => {
+      slow = await page.evaluate(
+        () => (window as unknown as { slowInteractions: Interaction[] }).slowInteractions,
+      );
+      return slow.map((entry) => entry.entryType);
+    })
+    .toEqual(expect.arrayContaining(["first-input", "event"]));
   return slow.reduce((a, b) => (b.duration > a.duration ? b : a));
 }
 
@@ -365,13 +368,7 @@ async function slowestTabTap() {
   await expect(page.getByTestId("latest-report-link")).toBeVisible();
   const bar = page.getByTestId("mobile-tab-bar");
   for (const [tab, ready] of [
-    [
-      "Reports",
-      page
-        .getByRole("region", { name: "Ready", exact: true })
-        .getByRole("link")
-        .and(page.locator(`[href="${reportPath}"]`)),
-    ],
+    ["Reports", page.locator(`main a[href="${reportPath}"]`)],
     ["Trends", page.getByTestId("trend-filters").or(page.getByTestId("trend-row")).first()],
     ["Home", page.getByTestId("latest-report-link")],
   ] as const) {

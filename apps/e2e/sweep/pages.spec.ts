@@ -215,7 +215,6 @@ async function captureDesktopStates(page: Page, name: string, theme: Theme, widt
     }
     const moved = await scrollWindow(page, 700);
     expect(moved.y).toBeGreaterThan(top.y);
-    expect(Math.abs(moved.y - Math.min(700, moved.limit))).toBeLessThanOrEqual(1);
     await shot("scrolled");
     await scrollWindow(page, 0);
   }

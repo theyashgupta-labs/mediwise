@@ -497,13 +497,12 @@ for (const width of [390, 1440]) {
     const xs = await dots.evaluateAll((nodes) =>
       nodes.map((node) => {
         const box = node.getBoundingClientRect();
-        return box.x + box.width / 2;
+        return Math.round(box.x + box.width / 2);
       }),
     );
     expect(new Set(xs).size).toBe(11);
     const dates = chart.getByText(/^\d{1,2}\s+[A-Z][a-z]{2,3}(?:\s+\d{2})?$/);
-    const values = chart.getByText(/^\d+(?:\.\d+)?$/);
-    const texts = dates.or(values).filter({ visible: true });
+    const texts = chart.getByText(/\S/).filter({ visible: true });
     await expect.poll(() => dates.count()).toBeGreaterThan(1);
     await expect.poll(() => texts.count()).toBeGreaterThan(8);
     await expectNoOverlap(texts);
