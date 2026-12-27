@@ -209,7 +209,7 @@ export async function markReportUploaded(
   if (complete) {
     await assertReportFileTypes(files);
     await assertReportPageLimit(id, files);
-    await repo.queueDraftReport(userId, id, profileId ?? report.profileId);
+    await repo.queueDraftReport(userId, id, profileId);
     jobQueued.emit("queued");
   }
   const { report: current, expiredDraft } = await getReportWithExpiry(userId, id, locale);

@@ -927,24 +927,26 @@ export async function insertDraftReport(
 }
 
 /** Guard draft status in the update so concurrent confirmations enqueue only once. */
-export async function queueDraftReport(ownerUserId: string, id: string, profileId: string) {
+export async function queueDraftReport(ownerUserId: string, id: string, profileId?: string) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
     const updated = await tx
       .update(reports)
-      .set({ status: "queued", profileId })
+      .set(!profileId ? { status: "queued" } : { status: "queued", profileId })
       .where(
         and(
           eq(reports.id, id),
           eq(reports.status, "draft"),
           not(expiredDraft),
           ownedBy(ownerUserId),
-          exists(
-            tx
-              .select({ id: profiles.id })
-              .from(profiles)
-              .where(and(eq(profiles.id, profileId), eq(profiles.ownerUserId, ownerUserId))),
-          ),
+          !profileId
+            ? undefined
+            : exists(
+                tx
+                  .select({ id: profiles.id })
+                  .from(profiles)
+                  .where(and(eq(profiles.id, profileId), eq(profiles.ownerUserId, ownerUserId))),
+              ),
         ),
       )
       .returning({ id: reports.id });
