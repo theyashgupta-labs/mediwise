@@ -321,7 +321,7 @@ test("a link the owner ends early answers 404 and leaves the open list", async (
 test("a short token with encoded punctuation still reaches the share lookup", async () => {
   const res = await open("a%2Bb");
   expect(res.status).toBe(404);
-  expect(await res.json()).toMatchObject({ title: "This link is no longer active" });
+  expect(await res.json()).toMatchObject({ title: "This link has ended" });
 });
 
 test("an unknown token answers 404", async () => {

@@ -42,7 +42,7 @@ export async function createProfile(userId: string, input: ProfileInput) {
 export async function updateProfile(userId: string, id: string, input: ProfileUpdate) {
   const profile = await getOwnedProfile(userId, id);
   if (input.relation && (input.relation === "self") !== profile.isSelf) {
-    throw new AppError(409, "You cannot change the relation to or from “You”");
+    throw new AppError(409, "You cannot change a relation to “You” or from “You”");
   }
   const { permissionConfirmed, guardianConfirmed, ...fields } = input;
   const changes: Partial<repo.ProfileValues> = { ...fields };

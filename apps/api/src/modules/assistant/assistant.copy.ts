@@ -13,7 +13,7 @@ export const refusalCopy: Record<AssistantRefusalKind, string> = {
   emergency:
     "MediWise cannot help with symptoms. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
   fallback:
-    "MediWise could not write a safe answer. We did not charge you for this question. Open the report to see the values.",
+    "MediWise could not write a safe answer. MediWise did not charge you for this question. Open the report to see the values.",
 };
 
 export const unavailableCopy = "The assistant is not available now. Try again later.";

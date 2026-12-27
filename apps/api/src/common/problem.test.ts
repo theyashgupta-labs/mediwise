@@ -8,7 +8,7 @@ const app = new Hono()
   .get("/report", () => {
     throw new AppError(404, "We could not find this report", { code: "missing" });
   })
-  .get("/private", (c) => problem(c, 401, "Unauthorized", "Complete sign-in to continue."))
+  .get("/private", (c) => problem(c, 401, "Unauthorized", "Sign in to continue."))
   .get("/unknown", () => {
     throw new Error("private");
   })
@@ -28,7 +28,7 @@ test.each([
   [
     "/private",
     401,
-    { title: "Unauthorized", detail: "Complete sign-in to continue." },
+    { title: "Unauthorized", detail: "Sign in to continue." },
     { title: "साइन इन ज़रूरी है।", detail: "आगे बढ़ने के लिए साइन इन करें।" },
   ],
   ["/missing", 404, { title: "Not Found" }, { title: "नहीं मिला" }],

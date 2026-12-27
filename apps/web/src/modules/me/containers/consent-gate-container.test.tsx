@@ -139,7 +139,7 @@ test("a 403 for health data consent on upload shows the gate, and agreeing sends
       reportPosts += 1;
       if (reportPosts > 1) return never();
       missing = ["health_data"];
-      return problem(403, "Accept the health data consent before MediWise reads a report.");
+      return problem(403, "Give your health data consent before MediWise reads a report.");
     },
   });
   await renderApp("/reports/upload", { metadata: { consent_version: policyVersion } });

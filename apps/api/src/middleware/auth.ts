@@ -29,7 +29,7 @@ async function authenticate(c: Context<AuthEnv>) {
     return;
   }
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
-  if (!token) return problem(c, 401, "Unauthorized", "Complete sign-in to continue.");
+  if (!token) return problem(c, 401, "Unauthorized", "Sign in to continue.");
   const payload = await jwtVerify(token, getKey, {
     algorithms: secret ? ["HS256", "ES256", "RS256"] : ["ES256", "RS256"],
     audience: "authenticated",
@@ -39,7 +39,7 @@ async function authenticate(c: Context<AuthEnv>) {
     () => undefined,
   );
   if (!payload?.sub)
-    return problem(c, 401, "Unauthorized", "Your session is not valid. Complete sign-in again.");
+    return problem(c, 401, "Unauthorized", "Your session is not valid. Sign in again.");
   if (c.req.method !== "DELETE" || c.req.path !== "/me") {
     const deleted = await isAccountDeleted(payload.sub).catch((error: unknown) => {
       log.error("Account deletion lookup failed", errorMessage(error));
@@ -55,7 +55,7 @@ async function authenticate(c: Context<AuthEnv>) {
     if (deleted) {
       const failure = await deleteSignIn(payload.sub);
       if (failure) log.warn("Sign-in deletion failed", failure);
-      return problem(c, 401, "Unauthorized", "Your session is not valid. Complete sign-in again.");
+      return problem(c, 401, "Unauthorized", "Your session is not valid. Sign in again.");
     }
   }
   c.set("userId", payload.sub);
