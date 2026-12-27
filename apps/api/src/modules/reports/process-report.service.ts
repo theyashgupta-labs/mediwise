@@ -150,6 +150,13 @@ async function requireFileWrite(write: Promise<boolean>) {
 }
 
 const flaggedPages = new Map<string, Set<number>>();
+const pendingOriginals = new Set<string>();
+
+async function queueOriginal(path: string) {
+  pendingOriginals.add(path);
+  await queueStorageDeletion(path, { untrimmed: true });
+  pendingOriginals.delete(path);
+}
 
 /** Retries in this process remove earlier ID pages. After a restart, retries fail closed. */
 function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
@@ -209,6 +216,7 @@ async function sortFiles(
     while (offset < windowEnd) {
       const file = files[offset++]!;
       try {
+        if (pendingOriginals.has(file.storagePath)) await queueOriginal(file.storagePath);
         const wasQueued =
           (file.pageClasses === null || reread) && (await hasQueuedDeletion(file.storagePath));
         if (!wasQueued) flaggedPages.delete(file.storagePath);
@@ -249,7 +257,7 @@ async function sortFiles(
         const classes = await classifyPages(item.pages, usage);
         if (classes.includes("identity_document")) {
           rememberFlags(item.file.storagePath, item.wasQueued, classes);
-          await queueStorageDeletion(item.file.storagePath, { untrimmed: true });
+          await queueOriginal(item.file.storagePath);
         }
         return classes;
       }),

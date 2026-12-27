@@ -887,15 +887,33 @@ test("a vanished claim takes priority over a failed file update", async () => {
   expect(files.saveResult).not.toHaveBeenCalled();
 });
 
-test("a failed marker write stops the attempt before upload", async () => {
-  await distinctPdfs(1);
+test("a failed marker write stops upload and protects an ID page on retry", async () => {
+  const storagePath = "failed-marker.pdf";
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  const original = { id: "file-0", storagePath, mime: "application/pdf", pageClasses: null };
+  files.rows.push(original);
+  files.raw.set(storagePath, pdf);
   stubPdfClassification();
   const failure = new Error("Marker unavailable");
   files.markOriginal.mockRejectedValueOnce(failure);
-  await expect(processReport("r", reportUsage())).rejects.toBe(failure);
+  const read = () => processReport("r", reportUsage(), false, "job");
+  await expect(read()).rejects.toBe(failure);
+  expect(files.originals.has(storagePath)).toBe(false);
   expect(files.upload).not.toHaveBeenCalled();
   expect(files.remove).not.toHaveBeenCalled();
   expect(files.saved).toEqual([]);
+
+  const input = { pages: ["lab_panel", "lab_panel"] };
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "classify_pages", input }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+  await expect(read()).rejects.toMatchObject({ status: 422, message: trimFailureMessage });
+  expect(files.markOriginal).toHaveBeenNthCalledWith(2, storagePath);
+  expect(files.originals.has(storagePath)).toBe(true);
+  expect(original.pageClasses).toBeNull();
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(files.saveResult).not.toHaveBeenCalled();
 });
 
 test("a deleted original stops the whole report before any download or Claude call", async () => {
