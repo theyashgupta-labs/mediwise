@@ -17,7 +17,7 @@ function RouteMessage({ title, body }: RouteMessageProps) {
         </div>
         <Link
           to="/"
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-transparent bg-primary bg-clip-padding px-4 text-sm font-semibold tracking-[-0.005em] whitespace-nowrap text-primary-foreground normal-case shadow-(--shadow-control) transition-[color,background-color,border-color,box-shadow,transform,filter] duration-(--duration-fast) ease-standard outline-none select-none hover:bg-[color-mix(in_oklch,var(--primary),var(--foreground)_8%)] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-[color-mix(in_oklch,var(--primary),var(--foreground)_14%)] active:shadow-none motion-safe:active:translate-y-px motion-reduce:transition-none"
+          className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-transparent font-medium whitespace-nowrap outline-none select-none transition-[color,background-color,border-color,box-shadow,transform] duration-(--duration-fast) ease-standard focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress aria-disabled:not-aria-busy:pointer-events-none aria-disabled:not-aria-busy:opacity-50 motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground shadow-(--shadow-control) hover:bg-primary-hover motion-safe:active:translate-y-px active:shadow-none h-10 px-4 text-sm"
         >
           {t.shell.notFound.home}
         </Link>
