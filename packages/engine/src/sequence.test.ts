@@ -331,6 +331,97 @@ describe("linked scans", () => {
     expect(settleFinding(alert, earlier, [laterWith({ studies: [study] })])?.state).toBe("settled");
   });
 
+  function repeatedFindings(shape: string, length: number) {
+    return shape.repeat(Math.floor(length / shape.length)).padEnd(length);
+  }
+
+  const kidneyAlert = { bodyRegion: "Right kidney", impression: "Right renal calculus." };
+
+  function sideStudies(region: string, findings: string, earlierScan = kidneyAlert) {
+    const { bodyRegion } = earlierScan;
+    const studies = [{ ...earlierStudy!, ...earlierScan }];
+    const right = { ...laterStudy!, bodyRegion, impression: "Normal study." };
+    const match = { ...right, bodyRegion: region, findings };
+    const visit = laterWith({
+      studies: region === bodyRegion ? [match] : [right, { ...match, id: "left" }],
+    });
+    return { current: { ...earlier, studies }, visit };
+  }
+
+  function kidneyStudies(region: string, findings: string) {
+    return sideStudies(region, findings, kidneyAlert);
+  }
+
+  test.each([
+    "Left renal cyst 45 mm.\nNo calculus\n",
+    "No renal cyst\n",
+    "Rt. renal cyst.\nNo calculus\n",
+    "Renal cyst.\nNo calculus\n",
+    "Left renal cyst 45 mm\n",
+    "Left renal cyst 45 mm ",
+  ])("settlement takes less than 200 ms for 18 KB of repeated %j", (shape) => {
+    const findings = repeatedFindings(shape, 18_000);
+    const { current, visit } = kidneyStudies("Left kidney", findings);
+    const start = performance.now();
+    settleFinding(alert, current, [visit]);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  test.each([
+    { length: 19_999, expected: "settled" },
+    { length: 20_000, expected: "settled" },
+    { length: 20_001, expected: "open" },
+  ])("the alert is $expected for $length characters of clear findings", ({ length, expected }) => {
+    const findings = repeatedFindings("Normal study.\n", length);
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(expected);
+  });
+
+  test.each([
+    {
+      region: "Right kidney",
+      findings: "Right renal cyst. No hydronephrosis in the Lt. kidney. Diameter 45 mm.",
+    },
+    {
+      region: "Left kidney",
+      findings: "Left renal cyst.\nNo calculus\nRenal cyst.\nDiameter 45 mm.",
+    },
+    { region: "Left kidney", findings: "Left renal cyst.\nRenal cyst.\nDiameter 45 mm." },
+    { region: "Left kidney", findings: "Left renal cyst.\nAnother renal\ncyst.\nDiameter 45 mm." },
+    { region: "Left kidney", findings: "Right renal\ncyst.\nDiameter 45 mm." },
+    {
+      region: "Left kidney",
+      findings: "Left renal cyst.\nRenal cyst.\nNo calculus\nDiameter 45 mm.",
+    },
+    {
+      region: "Left kidney",
+      findings:
+        "Left renal cyst.\nRenal cyst.\nNo calculus\nIt measures 45 mm.\nNo hydronephrosis.",
+    },
+    {
+      region: "Left kidney",
+      findings: "Renal cyst.\nNo calculus\nDiameter 45 mm\nNo left hydronephrosis.",
+    },
+    {
+      earlierScan: kidneyAlert,
+      region: "Left kidney",
+      findings:
+        "Left renal cyst 12 mm.\nRenal cyst 45 mm, larger than left.\nIt has a thin wall.\nUrinary bladder is partly filled.",
+    },
+    {
+      earlierScan: { bodyRegion: "Right hip", impression: "Right femoral head lesion." },
+      region: "Left hip",
+      findings:
+        "Left femoral\nhead cyst 45 mm.\nRight side is similar\nNo effusion\nPelvis is intact.",
+    },
+  ])(
+    "the right-side alert stays open after $region ($findings)",
+    ({ region, findings, earlierScan }) => {
+      const { current, visit } = sideStudies(region, findings, earlierScan);
+      expect(settleFinding(alert, current, [visit])).toBeUndefined();
+    },
+  );
+
   test.each(clear)(
     "the alert is $expected after $answer ($detail, $findings)",
     ({
