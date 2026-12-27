@@ -63,19 +63,23 @@ function pickPdf() {
   fireEvent.change(screen.getByTestId("upload-input"), { target: { files: [file] } });
 }
 
-test("Upload confirms the original report for the profile selected on retry", async () => {
+test("Upload creates a new report for the profile selected on retry", async () => {
   const id = "00000000-0000-4000-8000-000000000123";
-  const path = `/reports/${id}/uploaded`;
-  let attempts = 0;
+  const nextId = "00000000-0000-4000-8000-000000000124";
+  const uploadUrls = ["https://storage.example/manual.pdf"];
   const requests = familyNetwork({
     "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
-    "POST /reports": () => ({ id, uploadUrls: ["https://storage.example/manual.pdf"] }),
-    [`POST ${path}`]: () => {
-      attempts++;
-      if (attempts === 1) return problem(503, "Confirmation unavailable");
-      return { id, status: "queued", profileId: memberProfile.id };
-    },
-    [`GET /reports/${id}`]: never,
+    "POST /reports": vi
+      .fn(() => ({ id: nextId, uploadUrls }))
+      .mockReturnValueOnce({ id, uploadUrls }),
+    [`POST /reports/${id}/uploaded`]: () => problem(503, "Confirmation unavailable"),
+    [`DELETE /reports/${id}`]: () => new Response(null, { status: 204 }),
+    [`POST /reports/${nextId}/uploaded`]: () => ({
+      id: nextId,
+      status: "queued",
+      profileId: memberProfile.id,
+    }),
+    [`GET /reports/${nextId}`]: never,
   });
   vi.stubGlobal(
     "XMLHttpRequest",
@@ -102,12 +106,14 @@ test("Upload confirms the original report for the profile selected on retry", as
   await userEvent.click(await screen.findByRole("menuitemradio", { name: /Ravi Rao/ }));
   await within(switcher).findByText(memberProfile.name);
   fireEvent.click(screen.getByTestId("upload-submit"));
-  await waitFor(() => expect(window.location.pathname).toBe(`/reports/${id}`));
-  const posts = requests.filter(({ method }) => method === "POST");
-  expect(posts).toMatchObject([
-    { path: "/reports", body: { profileId: selfProfile.id } },
-    { path },
-    { path: `${path}?profileId=${memberProfile.id}` },
+  await waitFor(() => expect(window.location.pathname).toBe(`/reports/${nextId}`));
+  const writes = requests.filter(({ method }) => method === "POST" || method === "DELETE");
+  expect(writes).toMatchObject([
+    { method: "POST", path: "/reports", body: { profileId: selfProfile.id } },
+    { method: "POST", path: `/reports/${id}/uploaded` },
+    { method: "DELETE", path: `/reports/${id}` },
+    { method: "POST", path: "/reports", body: { profileId: memberProfile.id } },
+    { method: "POST", path: `/reports/${nextId}/uploaded` },
   ]);
 });
 

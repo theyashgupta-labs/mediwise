@@ -50,18 +50,18 @@ async function deleteDraft(id: string) {
 export function useUploadReport() {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<number[]>([]);
-  const pending = useRef<{ id: string; files: File[] } | null>(null);
+  const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
 
-  async function confirmUpload(id: string, files: File[], profileId?: string) {
+  async function confirmUpload(id: string, files: File[], profileId: string, retry = false) {
     setProgress(files.map(() => 1));
     try {
-      await markReportUploaded(id, profileId);
+      await markReportUploaded(id, retry ? profileId : undefined);
     } catch (error) {
       if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
         pending.current = null;
         await deleteDraft(id);
       } else {
-        pending.current = { id, files: [...files] };
+        pending.current = { id, files: [...files], profileId };
       }
       throw error;
     }
@@ -77,9 +77,12 @@ export function useUploadReport() {
         previous !== null &&
         files.length === previous.files.length &&
         files.every((file, index) => file === previous.files[index]);
-      if (sameFiles) {
+      if (sameFiles && previous.profileId !== profileId) {
+        pendingDeletes.add(previous.id);
+      } else if (sameFiles) {
+        pendingDeletes.delete(previous.id);
         try {
-          return await confirmUpload(previous.id, files, profileId);
+          return await confirmUpload(previous.id, files, profileId, true);
         } catch (error) {
           if (!(error instanceof ProblemError && [404, 409].includes(error.status))) throw error;
         }
@@ -110,7 +113,7 @@ export function useUploadReport() {
         await deleteDraft(id);
         throw error;
       }
-      return confirmUpload(id, files);
+      return confirmUpload(id, files, profileId);
     },
     onSuccess: () =>
       Promise.all([
