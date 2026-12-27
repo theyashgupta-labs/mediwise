@@ -6,7 +6,6 @@ import { db } from "../../db/client.js";
 import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
 import { giveConsents } from "../consents/index.js";
 import { failReport, pauseReport, retryReport } from "../reports/index.js";
-import * as spend from "../spend/spend.repo.js";
 import { findCreditUsage, insertGrant } from "./credits.repo.js";
 import {
   assertCanAddReport,
@@ -17,6 +16,19 @@ import {
   refundReport,
   takeQuestionPack,
 } from "./credits.service.js";
+
+const spend = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+
+vi.mock("../spend/spend.repo.js", async (importOriginal) => {
+  const original = await importOriginal<{ listJobsThisMonth: () => Promise<unknown> }>();
+  return {
+    ...original,
+    async listJobsThisMonth() {
+      if (spend.error) throw spend.error;
+      return original.listJobsThisMonth();
+    },
+  };
+});
 
 beforeEach(() => {
   const cap = env.CLAUDE_MONTHLY_CAP_CENTS;
@@ -214,10 +226,9 @@ test.each(["paid", "new"])("a %s pack preserves the ledger on a spend read error
   expect(await takeQuestionPack(userId, requestId)).toEqual({ credits: 1, questionsLeft: 20 });
   await chargedQuestions(userId, 20);
   const before = await ledgerOf(userId);
-  const error = new Error("Spend unavailable");
-  const read = vi.spyOn(spend, "listJobsThisMonth").mockRejectedValue(error);
+  spend.error = new Error("Spend unavailable");
   onTestFinished(() => {
-    read.mockRestore();
+    spend.error = undefined;
   });
 
   if (kind === "paid") {
