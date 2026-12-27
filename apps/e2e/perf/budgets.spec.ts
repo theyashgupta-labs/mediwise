@@ -309,7 +309,7 @@ async function filterPass(full = false) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
-/** First input is reported even when every event falls below the 16 ms threshold. */
+/** Require both first-input and event entries to detect missing event timings. */
 async function slowestRecorded() {
   let slow: Interaction[] = [];
   await expect
@@ -368,7 +368,7 @@ async function slowestTabTap() {
   await expect(page.getByTestId("latest-report-link")).toBeVisible();
   const bar = page.getByTestId("mobile-tab-bar");
   for (const [tab, ready] of [
-    ["Reports", page.locator(`main a[href="${reportPath}"]`)],
+    ["Reports", page.locator(`[aria-labelledby="reports-done"] a[href="${reportPath}"]`)],
     ["Trends", page.getByTestId("trend-filters").or(page.getByTestId("trend-row")).first()],
     ["Home", page.getByTestId("latest-report-link")],
   ] as const) {
