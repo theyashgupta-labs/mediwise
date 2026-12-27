@@ -71,7 +71,7 @@ function Content({ ready, trends }: ContentProps) {
 
   return (
     <div className="space-y-8 md:space-y-10">
-      <WatchList items={trends.data.attention} />
+      <WatchList items={trends.data.attention} unchecked={trends.data.unchecked} />
       <Section
         id="all-markers"
         title={t.list.all}

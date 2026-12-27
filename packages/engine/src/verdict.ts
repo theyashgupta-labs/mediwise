@@ -5,10 +5,10 @@ import type { DerivedResult, MarkerResult } from "./types.js";
 export const doctorAdvice = "Ask your doctor about each other value outside its calibrated range.";
 const noneChecked = "We could not check any marker on this report against a calibrated range.";
 
-export const studyPageWarning = /^We could not check (\d+) study pages?\.$/;
+export const studyPageWarning = /^We could not check (\d+) (?:study )?pages?\.$/;
 
 function pageWarning(count: number) {
-  return count ? ` We could not check ${count} study page${count === 1 ? "" : "s"}.` : "";
+  return count ? ` We could not check ${count} page${count === 1 ? "" : "s"}.` : "";
 }
 
 export function uncheckedVerdict(uncheckedStudyPages = 0, outside = false) {

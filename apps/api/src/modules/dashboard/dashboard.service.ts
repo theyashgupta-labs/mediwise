@@ -138,11 +138,11 @@ function alertSequences(
 }
 
 async function listAlerts(userId: string, profileId: string) {
-  const [stored, done] = await Promise.all([
+  const [stored, allDone] = await Promise.all([
     repo.listAlertFindings(userId, profileId),
-    repo.listLatestDoneReports(userId, profileId, latestLimit),
+    repo.listLatestDoneReports(userId, profileId),
   ]);
-  const { candidates, newer } = dashboardReports(done);
+  const { candidates, newer } = dashboardReports(allDone.slice(0, latestLimit));
   return settleAlerts(stored, await alertSequences(profileId, stored, candidates, newer));
 }
 
@@ -191,6 +191,10 @@ function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], local
   return { attention, suggestions, patterns };
 }
 
+export function hasUncheckedReports(reports: readonly { verdict: string | null }[]) {
+  return reports.some(({ verdict }) => hasUncheckedPages(verdict ?? ""));
+}
+
 export async function getDashboardStatus(userId: string, profileId: string) {
   await getOwnedProfile(userId, profileId);
   return { processingCount: await repo.countReportsInProgress(userId, profileId) };
@@ -205,9 +209,9 @@ export async function getDashboardStatus(userId: string, profileId: string) {
  */
 export async function getDashboard(userId: string, profileId: string, locale: TextLocale = "en") {
   await getOwnedProfile(userId, profileId);
-  const [reports, done, processingCount, newestByMarker, history, alerts] = await Promise.all([
+  const [reports, allDone, processingCount, newestByMarker, history, alerts] = await Promise.all([
     repo.listRecentReports(userId, profileId, recentLimit),
-    repo.listLatestDoneReports(userId, profileId, latestLimit),
+    repo.listLatestDoneReports(userId, profileId),
     repo.countReportsInProgress(userId, profileId),
     repo.listLatestAssessedByMarker(userId, profileId),
     repo.listMarkerHistory(userId, profileId),
@@ -218,6 +222,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     canRetry: report.canRetry && report.error !== pageLimitMessage,
     error: report.error && problemText(report.error, locale),
   }));
+  const done = allDone.slice(0, latestLimit);
   const { leadIndex, latest, candidates, newer } = dashboardReports(done);
   const [storedRows, newerRows, findings] = await Promise.all([
     latest ? repo.listAssessedMarkers(latest.id) : [],
@@ -297,9 +302,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       counts,
       deltaSincePrevious,
     },
-    latestUnchecked: done
-      .slice(0, leadIndex + 1)
-      .some(({ verdict }) => hasUncheckedPages(verdict ?? "")),
+    latestUnchecked: hasUncheckedReports(allDone),
     newSince,
     moveFirst,
     ...overview,

@@ -1431,7 +1431,7 @@ test("an imaging page goes to the study reader, never to lab extraction, and its
   const [[, report, , , , stored]] = edge.saved as [Saved];
   expect(report).toMatchObject({
     score: expect.any(Number),
-    verdict: expect.stringContaining("We could not check 1 study page."),
+    verdict: expect.stringContaining("We could not check 1 page."),
   });
   expect(stored).toEqual([
     {
@@ -1660,7 +1660,7 @@ test("a report with only an ECG is done with no score, and its values get a stat
   ]);
 });
 
-test("one scan covers only one of two film pages in its own file", async () => {
+test("a scan leaves both film pages in its own file unchecked", async () => {
   edge.files.length = 0;
   addFile(0, textPdf([xrayPage, ["Film A"], ["Film B"]]));
   edge.create
@@ -1671,7 +1671,7 @@ test("one scan covers only one of two film pages in its own file", async () => {
 
   const [[, report]] = edge.saved as [Saved];
   expect(report.verdict).toBe(
-    "We could not check any marker on this report against a calibrated range. We could not check 1 study page.",
+    "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
   );
 });
 
@@ -1686,7 +1686,7 @@ test("a blank scan leaves its own page and the film in the same file unchecked",
 
   const [[, report]] = edge.saved as [Saved];
   expect(report.verdict).toBe(
-    "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+    "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
   );
 });
 

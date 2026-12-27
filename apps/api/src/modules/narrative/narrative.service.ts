@@ -100,8 +100,8 @@ Content rules:
 14. Keep the medical names the report uses, for example HbA1c or LDL.
 15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
 - Markers that we could not check: N.
-- We could not check 1 study page.
-- We could not check N study pages.
+- We could not check 1 page.
+- We could not check N pages.
 - Ask your doctor about each other value outside its calibrated range.
 - We could not check any marker on this report against a calibrated range.
 

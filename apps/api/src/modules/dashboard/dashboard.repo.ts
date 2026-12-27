@@ -37,7 +37,7 @@ export async function listRecentReports(ownerUserId: string, profileId: string, 
 
 const mappedCount = sql<number>`(select count(*)::int from ${reportMarkers} where ${reportMarkers}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")} and ${reportMarkers}.${sql.identifier("marker_key")} is not null and not ${reportMarkers}.${sql.identifier("derived")})`;
 
-export async function listLatestDoneReports(ownerUserId: string, profileId: string, limit: number) {
+export async function listLatestDoneReports(ownerUserId: string, profileId: string) {
   const query = db
     .select({
       id: reports.id,
@@ -54,8 +54,7 @@ export async function listLatestDoneReports(ownerUserId: string, profileId: stri
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
     .where(and(ofProfile(ownerUserId, profileId), eq(reports.status, "done")))
-    .orderBy(...newestFirst)
-    .limit(limit);
+    .orderBy(...newestFirst);
   const [rows, cipher] = await Promise.all([query, cipherFor(ownerUserId)]);
   return rows.map(openReport(cipher));
 }

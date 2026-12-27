@@ -74,6 +74,32 @@ test("the trends list shows 10 rows without suggestions, and Show all reveals th
   expect(names).toEqual(markers.toReversed().map((item) => item.name));
 });
 
+test.each(["en", "hi"] as const)(
+  "an empty watch list in %s replaces the all-clear only when unchecked is true",
+  async (locale) => {
+    const warning =
+      locale === "en"
+        ? "We could not check every page of your reports."
+        : "हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।";
+    const none = messages[locale].trends.watch.none;
+    for (const flags of [{}, { unchecked: false }, { unchecked: true }]) {
+      familyNetwork({
+        "GET /trends": () => ({
+          reportCount: 2,
+          categories: [{ key: "kidney", label: "Kidney" }],
+          markers: [marker(2)],
+          attention: [],
+          ...flags,
+        }),
+      });
+      await renderApp("/trends", { locale });
+      const empty = await screen.findByTestId("watch-none");
+      expect(empty.textContent).toBe(flags.unchecked ? warning : none);
+      resetApp();
+    }
+  },
+);
+
 test("Keep an eye on shows 3 rows with one status badge each, and Show all reveals the rest", async () => {
   network();
   await renderApp("/trends");

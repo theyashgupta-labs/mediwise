@@ -3018,10 +3018,9 @@ test("a retry near the cap reuses the paid scan and reads the lab", async () => 
 });
 
 const clearLab = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
-const uncheckedPage =
-  "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.";
+const uncheckedPage = "1 of 1 markers sit in your calibrated ranges. We could not check 1 page.";
 const twoUncheckedPages =
-  "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.";
+  "1 of 1 markers sit in your calibrated ranges. We could not check 2 pages.";
 
 test.each([
   { pageFiles: ["a", "b"], page: 1, expected: uncheckedPage },
@@ -3056,7 +3055,7 @@ test.each([0, -1])(
       { pageFiles: ["a", "b"], vitals: [], hasStudies: false },
     );
     expect(read.markerRows).toMatchObject([{ reportFileId: "b" }, { reportFileId: null }]);
-    expect(read.output.verdict).toContain("We could not check 1 study page.");
+    expect(read.output.verdict).toContain("We could not check 1 page.");
   },
 );
 
@@ -3078,7 +3077,7 @@ test("a vital cannot cover the first lab file when only the second has a marker"
     vitals: [{ rawName: "Pulse", markerKey: "pulse", value: 70, unit: "bpm" }],
     hasStudies: true,
   });
-  expect(read.output.verdict).toContain("We could not check 1 study page.");
+  expect(read.output.verdict).toContain("We could not check 1 page.");
 });
 
 test("a job retry counts the empty lab file exactly once", async () => {
@@ -3104,7 +3103,7 @@ test("a scan without a film cannot cancel an unchecked study page", async () => 
   stubStudies(async (photo) => (photo === 1 ? { studies: [] } : studyResult(2)));
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 page.",
   );
 });
 
@@ -3158,7 +3157,7 @@ test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
 );
 
 test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
-  "a lab verdict counts a film according to the %s study in the same file",
+  "a lab verdict counts the film even with a %s study in the same file",
   async (kind) => {
     const input = studyResult(1);
     input.studies[0]!.kind = kind;
@@ -3168,9 +3167,7 @@ test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
     const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
     files.raw.set("path-1", pdf);
     await processReport("r", reportUsage());
-    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-      kind === "other" || kind === "ecg" ? uncheckedPage : clearLab,
-    );
+    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
   },
 );
 
@@ -3196,7 +3193,7 @@ test("a study-only verdict counts both films in other files", async () => {
   files.rows[2]!.pageClasses = ["raw_image"];
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 2 study pages.",
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 2 pages.",
   );
 });
 
@@ -3208,7 +3205,7 @@ test("a film file keeps a report available when the study read returns no rows",
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
     score: null,
     verdict:
-      "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+      "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
   });
 });
 
@@ -3221,7 +3218,7 @@ test("a scored report keeps the unreadable study page after a job retry", async 
   expect(calls.filter((name) => name === "record_studies")).toHaveLength(2);
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
     score: expect.any(Number),
-    verdict: "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.",
+    verdict: "1 of 1 markers sit in your calibrated ranges. We could not check 1 page.",
   });
 });
 
@@ -3230,7 +3227,7 @@ test("a study verdict keeps both the checked reading and the unreadable page", a
   stubStudies(async (photo) => (photo === 1 ? {} : studyResult(2)));
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 page.",
   );
 });
 
@@ -3265,7 +3262,7 @@ test("a report keeps both empty study rows and counts both unchecked pages", asy
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
     score: null,
     verdict:
-      "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+      "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
   });
 });
 
