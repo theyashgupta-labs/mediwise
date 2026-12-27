@@ -214,6 +214,17 @@ The monthly cap or the hourly failure limit can also block new Hindi translation
 The owner can activate [`CLAUDE_HARD_STOP`](DEPLOY.md#api-render-service-environment) to stop new Claude calls.
 Do not replace keys, change limits or select “Re-read”. A manual retry uses a report credit.
 
+## A buyer cannot start a payment
+
+Each limit applies to one buyer. Match the message to the limit.
+
+| Limit                                             | Message                                                                                       | Longest wait |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------ |
+| 5 orders without payment confirmation in 24 hours | We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later. | 24 hours     |
+| 10 orders of any status in 1 hour                 | You started 10 orders in one hour. Try again later.                                           | 1 hour       |
+
+Support must not change order rows or credits.
+
 ## A payment webhook fails
 
 ### How to see it

@@ -37,7 +37,7 @@ export async function createOrder(userId: string, email: string, packId: string)
       if (unpaid >= maxUnpaidOrders) {
         throw new AppError(
           429,
-          `You have ${maxUnpaidOrders} unpaid orders from the last 24 hours. Try again later.`,
+          `We have no payment confirmation for ${maxUnpaidOrders} of your orders from the last 24 hours. Try again later.`,
         );
       }
       if (hourly >= maxOrdersPerHour) {

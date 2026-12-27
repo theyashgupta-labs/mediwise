@@ -104,7 +104,8 @@ async function expectSchedule(orderId: string) {
   }
 }
 
-const unpaidMessage = "You have 5 unpaid orders from the last 24 hours. Try again later.";
+const unpaidMessage =
+  "We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later.";
 const hourlyMessage = "You started 10 orders in one hour. Try again later.";
 
 function availableCheckout() {
@@ -247,7 +248,8 @@ test.each([
     status: "created",
     count: 5,
     language: "hi",
-    title: "पिछले 24 घंटे के आपके 5 ऑर्डर का भुगतान बाकी है। बाद में फिर से कोशिश करें।",
+    title:
+      "पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।",
   },
   { status: "paid", count: 10, language: "en", title: hourlyMessage },
   {

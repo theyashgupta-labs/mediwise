@@ -147,9 +147,10 @@ const hindi = {
     "आपके पास कोई सवाल बाकी नहीं है। 5 और सवालों के लिए एक रिपोर्ट जोड़ें।",
   ),
   "This credit pack does not exist.": review("यह पैक मौजूद नहीं है।"),
-  "You have 5 unpaid orders from the last 24 hours. Try again later.": review(
-    "पिछले 24 घंटे के आपके 5 ऑर्डर का भुगतान बाकी है। बाद में फिर से कोशिश करें।",
-  ),
+  "We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later.":
+    review(
+      "पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।",
+    ),
   "You started 10 orders in one hour. Try again later.": review(
     "आपने एक घंटे में 10 ऑर्डर शुरू किए हैं। बाद में फिर से कोशिश करें।",
   ),

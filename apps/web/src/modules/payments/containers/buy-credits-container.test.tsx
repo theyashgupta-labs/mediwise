@@ -36,10 +36,10 @@ let observer: MutationObserver | undefined;
  * Stands in for Cashfree's checkout script, the third-party edge of the checkout.
  *
  * @remarks
- * jsdom never fetches a script, so the fake answers the script tag the app adds: it defines `window.Cashfree` and
- * fires `load`. The app keeps the loaded client, so its checkout calls the `checkout` of the current test.
+ * jsdom never fetches the script, so the fake fires `load` or `error`.
+ * The app caches the client after success, so test the load failure first.
  */
-function fakeCashfree() {
+function fakeCashfree(event: "load" | "error" = "load") {
   const sessions: string[] = [];
   checkout = async ({ paymentSessionId }) => {
     sessions.push(paymentSessionId);
@@ -49,8 +49,8 @@ function fakeCashfree() {
     const script = document.head.querySelector<HTMLScriptElement>("script[src*='cashfree']");
     if (!script) return;
     script.remove();
-    window.Cashfree = () => ({ checkout: (options) => checkout(options) });
-    script.dispatchEvent(new Event("load"));
+    if (event === "load") window.Cashfree = () => ({ checkout: (options) => checkout(options) });
+    script.dispatchEvent(new Event(event));
   });
   observer.observe(document.head, { childList: true });
   return sessions;
@@ -117,6 +117,20 @@ afterEach(() => {
 
 afterAll(() => {
   vi.unstubAllEnvs();
+});
+
+test("a failed Cashfree script load shows an error and sends no order request", async () => {
+  fakeCashfree("error");
+  const orders = orderNetwork(app.never);
+  await app.renderApp("/credits");
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: messages.en.payments.buy.buyPack("1 report credit"),
+    }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(messages.en.payments.buy.checkoutError);
+  expect(orders()).toEqual([]);
 });
 
 describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
@@ -576,7 +590,8 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     await app.renderApp("/credits", { locale });
 
     expect(await screen.findByText(t.credits.none)).toBeTruthy();
-    const empty = locale === "en" ? "No credit packs are available." : "कोई क्रेडिट पैक उपलब्ध नहीं है।";
+    const empty =
+      locale === "en" ? "No credit packs are available." : "कोई क्रेडिट पैक उपलब्ध नहीं है।";
     expect(await screen.findByText(empty)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: t.payments.buy.title })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.payments.buy.buy })).toBeNull();
