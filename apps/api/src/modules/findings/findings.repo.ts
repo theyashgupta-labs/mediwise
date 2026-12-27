@@ -68,6 +68,7 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
           performedAt: studies.performedAt,
           labName: reportFiles.labName,
           impression: studies.impressionText,
+          findings: studies.findingsText,
           result: studies.resultText,
         },
       })
