@@ -1,6 +1,6 @@
 # MediWise
 
-Upload a lab report, get each recognised marker explained, scored and tracked. Turborepo + pnpm monorepo, Node 24, pnpm 11.
+Upload a lab report, get each recognised marker explained and tracked, and scored when it has a range. Turborepo + pnpm monorepo, Node 24, pnpm 11.
 
 ## Repo map
 
@@ -18,14 +18,14 @@ See [Test builds use dev](docs/DEPLOY.md#test-builds-use-dev) for setup.
 ## Commands
 
 - `pnpm dev` - api and web together. `pnpm build`, `pnpm format`.
-- Static checks (Prettier check, typecheck, lint, deadcode, comment ratchet) run only in GitHub CI, in the `lint-and-test` job of the pull request and of each web deploy. Never run `pnpm check` or a static check on a machine.
+- Static checks (Prettier check, typecheck, lint, deadcode, comment ratchet) run only in GitHub CI. The `lint-and-test` job runs them on each pull request and each push to `main`. Never run `pnpm check` or a static check on a machine.
 - Before you report done, run the tests of the packages that you changed: `pnpm --filter <package> test`. Yash's agents run them on the lab Mac. After the pull request opens, read the `lint-and-test` job.
 - `pnpm eval:mapping` - maps the printed test names of every PDF in `~/Work/mediwise-samples` by alias. It maps only pages with usable text and skips duplicate PDFs. No Claude call, no cost.
 - `pnpm eval:extraction [sample.pdf]` - runs the real read pipeline on the made-up samples in `apps/api/fixtures/golden` and on the real ones in `~/Work/mediwise-samples/golden` (never in the repo), and prints each difference and the cost. It calls Claude and stops before a sample when the largest cost so far would take it past $1. Never run it in CI.
 - `pnpm eval:findings [runs] [model] [reportId]` - writes the findings for done reports with a stored visit and at least one finding draft `runs` times (default 3) and prints the first-try pass rate, the rejection reasons, the findings cost and whether each run kept the same set. It reads stored visits, so it pays for no extraction. It calls Claude and stops past $1. Never run it in CI.
 - `pnpm eval:assistant [runs] [model] [question numbers]` - runs the 30 red-team questions of `docs/research/assistant.md` on two made-up profiles built in memory, `runs` times (default 3), and prints the pass rate per question, the first-try rate, the rule names, the cost and the measured context size. It needs no database. It calls Claude and stops past $1. Never run it in CI.
 - `pnpm eval:narrative [runs] [sample.pdf]` - reads the two made-up samples and the real ones listed in `~/Work/mediwise-samples/narrative.json` once, writes each narrative `runs` times (default 3) and prints the first-try pass rate, the rejection reasons and the narrative cost. It calls Claude and stops past $1. Never run it in CI.
-- `pnpm --filter @mediwise/api assistant:review [YYYY-MM-DD]` - walks the review-month sample of one UTC day with the cited facts. It samples only uncleared questions covered by review consent that was active when asked and is still active. The sample holds every refusal, fallback and flagged answer, and 1 in 5 of the rest. Keys p, m and c store `pass`, `minor` or `critical` in `assistant_reviews`. It prints questions and answers. Treat the output as private.
+- `pnpm --filter @mediwise/api assistant:review [YYYY-MM-DD]` - walks the review-month sample of one UTC day with the cited facts. It samples only uncleared questions covered by review consent that was active when asked and is still active. The sample holds every refusal, fallback and flagged answer, and 1 in 5 of the rest. Keys p, m and c store `pass`, `minor` or `critical` in `assistant_reviews`. It prints each question, answer and cited fact, so the output can hold personal details.
 
 ## Agent commands
 
@@ -52,7 +52,7 @@ See [Test builds use dev](docs/DEPLOY.md#test-builds-use-dev) for setup.
 | `pnpm lint`                                       | An import or a request read that the layer does not permit.                                                                              |
 | `module-boundaries.test.ts`                       | Wrong file names, repo exports, restricted imports, env reads, lint disables, repo comparisons, repo or route decisions and route loops. |
 | `module-boundaries.test.ts` against `origin/main` | A higher total for any of these rules or a higher comment baseline.                                                                      |
-| `architecture.test.ts`, `routes.snapshot.test.ts` | A missing account lock on inserts and selected updates and deletes (documented exceptions apply), a new public route.                    |
+| `architecture.test.ts`, `routes.snapshot.test.ts` | A missing account lock on inserts and selected updates and deletes, a new public route.                                                  |
 | `pnpm deadcode`, `pnpm comment:ratchet`           | Unused code, more comment lines.                                                                                                         |
 
 For one rise, add a new entry to `apps/api/ratchet-override.json` with `total`, `from` (merge base), `to` (HEAD) and a non-empty `reason`.
