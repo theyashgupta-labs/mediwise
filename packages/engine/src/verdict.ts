@@ -36,9 +36,9 @@ export function writeVerdict(
   const uncheckedKeys = new Set<string>();
   for (const { entry, result } of assessed) {
     const lab = countsInScore(entry);
-    if (!lab && !String(result.value).trim()) continue;
+    if (!lab && (!entry.ranges.length || !String(result.value).trim())) continue;
     if (result.status === "unknown") {
-      if (lab || statusOnly || entry.ranges.length) uncheckedKeys.add(entry.key);
+      uncheckedKeys.add(entry.key);
     } else if (lab || statusOnly) {
       checked.set(entry.key, result);
     }
@@ -50,7 +50,19 @@ export function writeVerdict(
       checked.set(result.markerKey, result);
     }
   }
-  if (checked.size === 0) return noneChecked;
+  if (statusOnly) {
+    for (const key of uncheckedKeys) {
+      const result = checked.get(key);
+      if (!result) continue;
+      if (outsideRange(result)) uncheckedKeys.delete(key);
+      else checked.delete(key);
+    }
+  }
+  const outside =
+    readings.some(outsideRange) ||
+    assessed.some(({ result }) => outsideRange(result)) ||
+    derived.some(outsideRange);
+  if (checked.size === 0) return outside ? `${noneChecked} ${doctorAdvice}` : noneChecked;
   const optimal = [...checked.values()].filter((result) => result.status === "optimal").length;
   const unknown = unmappedCount + uncheckedKeys.size;
   const unchecked = unknown ? ` Markers that we could not check: ${unknown}.` : "";
@@ -59,13 +71,7 @@ export function writeVerdict(
   }
   const summary = `${optimal} of ${checked.size} markers sit in your calibrated ranges.`;
   if (top) return `${summary} ${top.entry.name} is the one to move first.${unchecked}`;
-  if (
-    readings.some(outsideRange) ||
-    assessed.some(({ result }) => outsideRange(result)) ||
-    derived.some(outsideRange)
-  ) {
-    return `${summary} ${doctorAdvice}${unchecked}`;
-  }
+  if (outside) return `${summary} ${doctorAdvice}${unchecked}`;
   if (!unknown)
     return `All ${checked.size} markers sit in your calibrated ranges. Nothing needs to move first.`;
   return `${summary}${unchecked}`;

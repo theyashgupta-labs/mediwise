@@ -13,8 +13,10 @@ import {
   assessMeasurements,
   derived,
   findMarker,
+  localizeVerdict,
   markers,
   runEngine,
+  verdictCaveats,
   type EngineInput,
 } from "./index.js";
 
@@ -327,17 +329,34 @@ describe("vitals and study measurements", () => {
     partial:
       "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
     none: "We could not check any marker on this report against a calibrated range.",
+    noneOutside:
+      "We could not check any marker on this report against a calibrated range. Ask your doctor about each other value outside its calibrated range.",
+    exam: "Markers in your calibrated ranges: 3 of 3. Ask your doctor to read the full report.",
   };
 
   test.each(verdictReadings)("$name", (fixture) => {
-    const profile = { ageYears: fixture.ageYears ?? 34, sex: "male", ancestry: "unknown" } as const;
-    const labs = fixture.studyOnly ? [] : [{ rawName: "Hemoglobin", value: 14, unit: "g/dL" }];
+    const profile: EngineInput["profile"] = {
+      ageYears: fixture.ageYears ?? 34,
+      sex: fixture.sex === "other" ? "other" : "male",
+      ancestry: "unknown",
+    };
+    const labs = fixture.noDefaultLab ? [] : [{ rawName: "Hemoglobin", value: 14, unit: "g/dL" }];
     const values = [...labs, ...(fixture.values ?? [])];
     const input = { profile, values, measurements: fixture.measurements };
-    expect(runEngine(input)).toEqual({
+    const output = runEngine(input);
+    expect(output).toEqual({
       ...runEngine({ profile, values }),
       verdict: verdicts[fixture.expected],
     });
+    if (fixture.expected === "noneOutside") {
+      expect(verdictCaveats(output.verdict)).toEqual([
+        "We could not check any marker on this report against a calibrated range.",
+        "Ask your doctor about each other value outside its calibrated range.",
+      ]);
+      expect(localizeVerdict(output.verdict, "hi")).toBe(
+        "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।",
+      );
+    }
   });
 
   const vitals = [

@@ -1,5 +1,78 @@
 [
   {
+    "name": "an unmapped lab row cannot hide a risky QTc",
+    "noDefaultLab": true,
+    "values": [{ "rawName": "Serum Zonulin", "value": 12, "unit": "ng/mL" }],
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "a lab row without a unit cannot hide high BP",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Hemoglobin", "value": 14 },
+      { "rawName": "Systolic BP", "value": 180, "unit": "mmHg" }
+    ],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "a lab row without a unit cannot hide a risky derived BMI",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Hemoglobin", "value": 14 },
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 100, "unit": "kg" }
+    ],
+    "expected": "noneOutside"
+  },
+  {
+    "name": "a flagged repeat removes the only optimal BP from the checked count",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "none"
+  },
+  {
+    "name": "only pulse stays checked when an optimal BP has an unchecked repeat",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "partial"
+  },
+  {
+    "name": "a risky BP takes precedence over its unchecked repeat",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Systolic BP", "value": 180, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "study"
+  },
+  {
+    "name": "an examination counts BP, pulse and derived BMI without unchecked height or weight",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Height", "value": 170, "unit": "cm" },
+      { "rawName": "Weight", "value": 62, "unit": "kg" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "expected": "exam"
+  },
+  {
+    "name": "QTc 520 blocks the all-clear as unchecked for sex other",
+    "sex": "other",
+    "noDefaultLab": true,
+    "values": [{ "rawName": "TSH", "value": 2, "unit": "µIU/mL" }],
+    "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
+    "expected": "unchecked"
+  },
+  {
     "name": "a risky ECG QTc blocks the all-clear",
     "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
     "expected": "outside"
@@ -13,13 +86,13 @@
   },
   {
     "name": "an ECG alone reports its checked values",
-    "studyOnly": true,
+    "noDefaultLab": true,
     "measurements": [{ "rawName": "QTc", "markerKey": "qtc_interval", "value": 520, "unit": "ms" }],
     "expected": "study"
   },
   {
     "name": "a study counts repeated BP once and keeps the high result",
-    "studyOnly": true,
+    "noDefaultLab": true,
     "measurements": [
       { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
       { "rawName": "Systolic BP", "value": 160, "unit": "mmHg" },
@@ -29,7 +102,7 @@
   },
   {
     "name": "a vital present in both inputs counts as unchecked only once",
-    "studyOnly": true,
+    "noDefaultLab": true,
     "values": [
       { "rawName": "Systolic BP", "value": 160, "unit": "unknown" },
       { "rawName": "Pulse", "value": 80, "unit": "bpm" }
@@ -42,7 +115,7 @@
   },
   {
     "name": "an empty study has no checked markers",
-    "studyOnly": true,
+    "noDefaultLab": true,
     "measurements": [],
     "expected": "none"
   },

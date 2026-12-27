@@ -316,17 +316,17 @@ test("an ECG reports checked measurements and asks for a doctor review", () => {
   );
 });
 
-test("a status-only report counts unchecked measurements unless a lab marker is present", () => {
+test("height does not add an unchecked marker to an ECG verdict", () => {
   const ecg = maleEcg as EngineInput;
   const values = [...ecg.values, { rawName: "Height", value: 170, unit: "cm" }];
   const output = runEngine({ ...ecg, values });
   expect(output.verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
   );
   expect(output.followUps).toEqual(runEngine({ ...ecg, values: [] }).followUps);
   const lab = { rawName: "TSH", value: 2, unit: "bananas" };
   expect(runEngine({ ...ecg, values: [...values, lab] }).verdict).toBe(
-    "We could not check any marker on this report against a calibrated range.",
+    "We could not check any marker on this report against a calibrated range. Ask your doctor about each other value outside its calibrated range.",
   );
 });
 
