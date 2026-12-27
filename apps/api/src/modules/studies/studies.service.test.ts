@@ -26,7 +26,7 @@ test("two missing study calls return no studies or patient details after one ret
 });
 
 test("each study page can contain 30,000 characters including its final line", () => {
-  const text = "x".repeat(29_990) + "\nLast line";
+  const text = "x".repeat(29_987) + "   \nLast line";
   const pages = [0, 1].map((pageIndex) => ({
     page: { text },
     pageClass: "imaging_report" as const,
@@ -37,4 +37,19 @@ test("each study page can contain 30,000 characters including its final line", (
   for (const index of [0, 1]) {
     expect(blocks[index]).toMatchObject({ type: "text", text: expect.stringContaining(text) });
   }
+});
+
+test("only oversized study pages lose extra spaces between columns", () => {
+  const lines = "A B  C   D    E\tF\n";
+  const pages = [lines, lines.repeat(2000)].map((text, pageIndex) => ({
+    page: { text },
+    pageClass: "imaging_report" as const,
+    pageIndex,
+  }));
+  const [, , blocks] = studyRequest(pages, stepUsage("stub"));
+
+  expect(blocks[0]).toMatchObject({ text: expect.stringContaining(lines) });
+  expect(blocks[1]).toMatchObject({
+    text: expect.stringContaining("A B  C  D  E\tF\n".repeat(2000)),
+  });
 });

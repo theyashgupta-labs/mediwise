@@ -31,7 +31,7 @@ import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
-import { classifyPages } from "../classification/index.js";
+import { classificationAllowance, classifyPages } from "../classification/index.js";
 import {
   addUnrecordedCall,
   callTool,
@@ -299,35 +299,48 @@ async function sortFiles(
       }
     }
 
-    const results = await Promise.allSettled(
-      prepared.map(async (item) => {
-        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
-        const classes = await classifyPages(item.pages, usage);
-        if (classes.includes("identity_document")) {
-          const { file } = item;
-          if (reread) {
-            const flagged = classes.flatMap((pageClass, index) =>
-              pageClass === "identity_document" ? [index + 1] : [],
-            );
-            log.warn(
-              `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
-            );
-          } else {
-            rememberFlags(file.storagePath, item.wasQueued, classes);
-          }
-          await queueOriginal(report.id, file, reread);
-          if (reread) {
-            await dropOriginal(file);
-            throw new AppError(422, readFailureMessage);
-          }
+    const needsClassification = (item: (typeof prepared)[number]): item is PreparedFile =>
+      !("error" in item) && (!item.file.pageClasses || reclassify);
+    const pending = prepared.filter(needsClassification);
+    const planned = () =>
+      pending.flatMap(({ pages }) => {
+        const allowance = classificationAllowance(pages, usage);
+        return [allowance, allowance];
+      });
+    const sequential = pending.length > 1 && (await jobCostLimit(planned));
+    const classify = async (item: (typeof prepared)[number]) => {
+      if (!needsClassification(item)) return undefined;
+      const classes = await classifyPages(item.pages, usage);
+      if (classes.includes("identity_document")) {
+        const { file } = item;
+        if (reread) {
+          const flagged = classes.flatMap((pageClass, index) =>
+            pageClass === "identity_document" ? [index + 1] : [],
+          );
+          log.warn(
+            `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+          );
+        } else {
+          rememberFlags(file.storagePath, item.wasQueued, classes);
         }
-        return classes;
-      }),
-    );
-    for (const result of results) {
-      if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
-        throw result.reason;
+        await queueOriginal(report.id, file, reread);
+        if (reread) {
+          await dropOriginal(file);
+          throw new AppError(422, readFailureMessage);
+        }
       }
+      return classes;
+    };
+    const results: PromiseSettledResult<PageClass[] | undefined>[] = [];
+    const batches = sequential ? prepared.map((item) => [item]) : [prepared];
+    for (const batch of batches) {
+      const settled = await Promise.allSettled(batch.map(classify));
+      for (const result of settled) {
+        if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
+          throw result.reason;
+        }
+      }
+      results.push(...settled);
     }
     for (const [i, result] of results.entries()) {
       const item = prepared[i]!;

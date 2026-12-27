@@ -169,8 +169,10 @@ Each user can spend up to 200 cents on jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
 Before each call or retry, the worker checks both limits with the estimated input and maximum output.
 The check includes other calls in progress for the same job.
+If a classification or study batch would reach a limit, the worker tries one file at a time.
 Operator retries are exempt from the 100-page limit and both user spending limits.
-A study page with more than 30,000 characters stops the read before Claude reads any studies.
+For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
+If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
 The hard stop and the global monthly cap still apply.
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)

@@ -124,20 +124,31 @@ const classNames: Partial<Record<PageClass, string>> = {
 
 const maxStudyPageChars = 30_000;
 
+function studyPageText(text: string) {
+  if (text.length <= maxStudyPageChars) return text;
+  const compact = text.replace(/ {3,}/g, "  ");
+  if (compact.length > maxStudyPageChars) {
+    throw new AppError(
+      413,
+      "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+    );
+  }
+  return compact;
+}
+
 export function assertStudyPageLength(pages: StudyPage[]) {
   for (const { page } of pages) {
-    if ("text" in page && page.text.length > maxStudyPageChars) {
-      throw new AppError(413, "One page has more than 30,000 characters. Upload a smaller PDF.");
-    }
+    if ("text" in page) studyPageText(page.text);
   }
 }
 
 function pageBlocks(pages: StudyPage[]) {
-  assertStudyPageLength(pages);
   return pages.flatMap(({ page, pageClass }, index): Anthropic.ContentBlockParam[] => {
     const label = `Page ${index + 1} is ${classNames[pageClass] ?? "a health check page"}`;
-    if ("text" in page)
-      return [{ type: "text", text: `${label}:\n<page ${index + 1}>\n${page.text}\n</page>` }];
+    if ("text" in page) {
+      const text = studyPageText(page.text);
+      return [{ type: "text", text: `${label}:\n<page ${index + 1}>\n${text}\n</page>` }];
+    }
     const mediaType = page.mime as Anthropic.Base64ImageSource["media_type"];
     return [
       { type: "text", text: `${label}, as an image:` },

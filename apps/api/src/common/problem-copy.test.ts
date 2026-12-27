@@ -70,9 +70,7 @@ test("the Hindi report cost limit tells readers to try again tomorrow", () => {
 
 test("the Hindi read failure asks for clearer photos or a smaller PDF", () => {
   const message = "We could not read this report. Upload clearer photos or a smaller PDF.";
-  expect(problemText(message, "hi")).toBe(
-    "हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।",
-  );
+  expect(problemText(message, "hi")).toBe("हम यह रिपोर्ट नहीं पढ़ सके। साफ़ फ़ोटो या छोटी PDF अपलोड करें।");
 });
 
 function missingTranslations(source: string) {
@@ -129,8 +127,8 @@ test("the Hindi upload error lists the supported file types", () => {
 
 test.each([
   [
-    "One page has more than 30,000 characters. Upload a smaller PDF.",
-    "एक पेज पर 30,000 से ज़्यादा अक्षर हैं। छोटी PDF अपलोड करें।",
+    "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+    "एक पेज पर 30,000 से ज़्यादा अक्षर हैं। PDF की जगह पेजों के फ़ोटो अपलोड करें।",
   ],
   [
     "This report has more than 100 pages. Upload 100 pages or fewer.",

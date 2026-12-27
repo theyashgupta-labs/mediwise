@@ -174,7 +174,7 @@ test("a timeout covers a cache write for the system prompt", () => {
     messages: [{ role: "user", content: "Read it" }],
   });
 
-  const written = { ...stepUsage(step.model), cacheWriteTokens: 10_000, outputTokens: 1000 };
+  const written = { ...stepUsage(step.model), cacheWriteTokens: 15_910, outputTokens: 1000 };
   expect(stepCostCents(step)).toBeGreaterThanOrEqual(stepCostCents(written));
 });
 
@@ -199,7 +199,7 @@ test("a long timeout prices the cached prefix once and preserves it across a ret
   });
 
   const delta = usageDifference(usage, before);
-  expect(stepCostCents(delta.extract)).toBeCloseTo(6, 8);
+  expect(stepCostCents(delta.extract)).toBeCloseTo(9.3977375, 8);
   expect(usageTotals(delta)).toEqual({ inputTokens: 0, outputTokens: 0 });
 });
 
@@ -213,9 +213,9 @@ test("the full input estimate sets the Haiku price for each timeout", () => {
     });
   }
 
-  reserve(350_000);
+  reserve(220_000);
   expect(stepCostCents(step)).toBe(1.8);
-  reserve(350_001);
+  reserve(220_001);
   expect(stepCostCents(step)).toBeCloseTo(10.80005, 8);
   expect(step).toMatchObject({
     unrecordedInputTokens: 200_001,

@@ -41,8 +41,8 @@ function connectionError(code: string, syscall: string) {
 
 const recordTool: Anthropic.Tool = { name: "record", input_schema: { type: "object" } };
 const panel: Anthropic.TextBlockParam = { type: "text", text: "Test panel!" };
-const textTokens = 22;
-const cacheWriteTokens = 18;
+const textTokens = 34;
+const cacheWriteTokens = 29;
 
 test("a job includes images and the output allowance in its daily limit", async () => {
   edge.listUserJobsLastDay.mockResolvedValue([
@@ -138,6 +138,28 @@ test.each([
   },
 );
 
+test("a timeout leaves only its recorded cost for later calls in the same job", async () => {
+  edge.listUserJobsLastDay.mockResolvedValue([
+    { usage: null, inputTokens: 0, outputTokens: 167_000 },
+  ]);
+  const timeout = new Anthropic.APIConnectionTimeoutError();
+  edge.create.mockRejectedValueOnce(timeout).mockResolvedValue({
+    content: [{ type: "tool_use", name: "record", input: { ok: true } }],
+    usage: { input_tokens: 10, output_tokens: 1500 },
+  });
+  const usage = reportUsage();
+  usage.extract = stepUsage("claude-sonnet-5-5");
+  const read = () => callTool(recordTool, "Use record.", [panel], usage.extract);
+
+  await withJobRead("owner", usage, async () => {
+    await expect(read()).rejects.toBe(timeout);
+    await expect(read()).resolves.toEqual({ ok: true });
+    await expect(read()).rejects.toStrictEqual(new ReadStoppedError("daily_limit"));
+  });
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(usage.extract.unrecordedCalls).toBe(1);
+});
+
 test("callTool waits for the timeout allowance to be saved and skips the save on a 429", async () => {
   const usage = reportUsage();
   const timeout = new Anthropic.APIConnectionTimeoutError();
@@ -174,7 +196,7 @@ test.each([
   {
     kind: "oversized text",
     block: { type: "text" as const, text: "x".repeat(400_000) },
-    input: 114_307,
+    input: 181_852,
   },
   {
     kind: "a tool result",

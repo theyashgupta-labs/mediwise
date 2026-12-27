@@ -154,6 +154,7 @@ Each user has a limit of 200 cents for jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
 Before each call or retry, the worker checks both limits with the estimated input and maximum output.
 The check includes other calls in progress for the same job.
+If a classification or study batch would reach a limit, the worker tries one file at a time.
 If a required call would reach either limit, the read fails without a pause.
 The admin page shows “Daily read limit reached” or “30-day read limit reached”.
 At the 30-day limit, new uploads and user retries return HTTP 429.
@@ -162,7 +163,8 @@ If the hard stop is active, both return HTTP 503 instead.
 Each upload can contain up to 100 pages. Each photo counts as one page.
 Larger uploads and user retries return HTTP 422.
 Operator retries are exempt from the 100-page limit and both user spending limits.
-A study page with more than 30,000 characters stops the read before Claude reads any studies.
+For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
+If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
 The hard stop and the global monthly cap still apply.
 
 ### Never do without the owner

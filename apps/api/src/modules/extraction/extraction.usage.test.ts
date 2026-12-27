@@ -38,6 +38,16 @@ test("a first attempt keeps the allowance on the optional translation step", () 
   expect(usageDifference(usage, null)).toStrictEqual(usage);
 });
 
+test("a timeout allows 1,000 input tokens for 2,200 characters", () => {
+  const step = stepUsage("claude-haiku-5-5");
+  addUnrecordedCall(step, {
+    model: step.model,
+    max_tokens: 1000,
+    messages: [{ role: "user", content: "x".repeat(2200) }],
+  });
+  expect(step.unrecordedInputTokens).toBe(1000);
+});
+
 test("a timed-out scan counts every image and the text at the long prompt rate", () => {
   const step = stepUsage("claude-haiku-5-5");
   const image = {
@@ -52,8 +62,8 @@ test("a timed-out scan counts every image and the text at the long prompt rate",
   });
 
   expect(step).toMatchObject({
-    unrecordedInputTokens: 120_002,
-    longInputTokens: 120_002,
+    unrecordedInputTokens: 120_004,
+    longInputTokens: 120_004,
     longOutputTokens: 16_000,
   });
 });

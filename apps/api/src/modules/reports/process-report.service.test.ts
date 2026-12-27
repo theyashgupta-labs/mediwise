@@ -2429,7 +2429,7 @@ function studyJob(id: string, usage = reportUsage(), attempts = 1, operatorRetry
   return processReport("r", usage, false, "job", operatorRetry, { id, attempts });
 }
 
-function textPdfs(texts: string[]) {
+function textPdfs(texts: (string | string[])[]) {
   const pages = vi.spyOn(pdfTools, "pdfPageTexts");
   const header = vi.spyOn(pdfTools, "renderPdfHeader").mockResolvedValue(Buffer.from("header"));
   onTestFinished(() => {
@@ -2440,9 +2440,35 @@ function textPdfs(texts: string[]) {
     const id = `pdf-${index}`;
     files.rows.push({ id, storagePath: id, mime: "application/pdf" });
     files.raw.set(id, Buffer.from(`%PDF-${index}`));
-    pages.mockResolvedValueOnce([text]);
+    pages.mockResolvedValueOnce(Array.isArray(text) ? text : [text]);
   }
 }
+
+test("a smaller ID file is removed when the first file in its batch exceeds the cap", async () => {
+  const large = Array.from({ length: 50 }, (_, i) => `Page ${i} ${"x".repeat(1000)}`);
+  textPdfs(["Warmup", large, "ID page"]);
+  files.spentCents = 180;
+  const usage = reportUsage();
+  usage.classify.model = "claude-sonnet-5-5";
+  const sent: string[] = [];
+  edge.create.mockImplementation(async ({ messages }: ToolRequest) => {
+    const block = messages[0].content[0];
+    const text = block?.type === "text" ? block.text : "";
+    sent.push(text);
+    const pages = [text.includes("ID page") ? "identity_document" : "raw_image"];
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  await expect(studyJob("identity-after-limit", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(sent).toEqual([expect.stringContaining("Warmup"), expect.stringContaining("ID page")]);
+  expect(files.skipped.get("pdf-2")).toBe("identity");
+  expect(files.remove).toHaveBeenCalledWith(["pdf-2"]);
+});
 
 test("a classification batch shares the remaining daily allowance", async () => {
   textPdfs(["First", "Second", "Third"]);
@@ -2462,7 +2488,33 @@ test("a classification batch shares the remaining daily allowance", async () => 
   await expect(studyJob("classification-budget", usage)).rejects.toStrictEqual(
     new ReadStoppedError("daily_limit"),
   );
-  expect(calls).toBeLessThanOrEqual(2);
+  expect(calls).toBe(2);
+});
+
+test.each([
+  { limit: "daily", today: 180, earlier: 0 },
+  { limit: "30-day", today: 0, earlier: 380 },
+])("files classify one at a time near the $limit limit", async ({ today, earlier }) => {
+  textPdfs(["First", "Second", "Third"]);
+  files.spentCents = today;
+  files.earlierCents = earlier;
+  const usage = reportUsage();
+  usage.classify.model = "claude-sonnet-5-5";
+  const overlaps: number[] = [];
+  let active = 0;
+  edge.create.mockImplementation(async () => {
+    overlaps.push(++active);
+    await setImmediate();
+    active--;
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages: ["raw_image"] } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  await expect(studyJob("classify-one-" + earlier, usage)).resolves.toBe(true);
+  expect(overlaps).toEqual([1, 1, 1]);
+  expect(usage.classify.inputTokens).toBe(300);
 });
 
 test("a job retry includes earlier attempts in the 30-day allowance", async () => {
@@ -2479,6 +2531,18 @@ test("a job retry includes earlier attempts in the 30-day allowance", async () =
   expect(overlaps.scan).toEqual([]);
 });
 
+test("a study file with wide columns keeps its final line", async () => {
+  textPdfs(["Scan report", "Left" + " ".repeat(30_000) + "Right\nFinal line"]);
+  const overlaps = stubStudies();
+
+  await expect(studyJob("wide-columns")).resolves.toBe(true);
+  expect(overlaps.text).toEqual([1, 1]);
+  const request = edge.create.mock.calls[1]![0] as ToolRequest;
+  expect(request.messages[0].content[0]).toMatchObject({
+    text: expect.stringContaining("Left  Right\nFinal line"),
+  });
+});
+
 test("a page over 30,000 characters stops the read before any study request", async () => {
   textPdfs(["Scan report", "x".repeat(30_001)]);
   stubStudies();
@@ -2487,7 +2551,11 @@ test("a page over 30,000 characters stops the read before any study request", as
 
   expect(edge.create).not.toHaveBeenCalled();
   expect(result).toBeInstanceOf(AppError);
-  expect(result).toMatchObject({ status: 413, message: expect.stringMatching(/page/i) });
+  expect(result).toMatchObject({
+    status: 413,
+    message:
+      "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+  });
 });
 
 test("near the daily limit a job reads studies one at a time and stops before the next paid call", async () => {

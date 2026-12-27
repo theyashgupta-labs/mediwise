@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { charsPerToken } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 
 export type StepUsage = {
@@ -67,7 +68,6 @@ export function addUsage(step: StepUsage, usage: Anthropic.Usage) {
   }
 }
 
-const charsPerToken = 3.5;
 const tokensPerImage = 4_800;
 const unknownBlockTokens = 100_000;
 const maxUnrecordedOutputTokens = 16_000;

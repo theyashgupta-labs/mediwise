@@ -16,6 +16,7 @@ import {
   type Visit,
 } from "@mediwise/engine";
 import type { AssistantCite } from "@mediwise/shared";
+import { charsPerToken } from "../../config/constants.js";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
 import { orderedLaterVisits } from "../links/index.js";
 import { computeChange } from "../trends/index.js";
@@ -132,7 +133,6 @@ export type AssistantContext = {
 };
 
 export const maxContextTokens = 60_000;
-const charsPerToken = 2.2;
 const studyFindingsChars = 1_500;
 const oldValueDays = 730;
 const keptReports = 48;
