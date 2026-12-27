@@ -2,7 +2,13 @@ import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
-import { listReportLinks, loadLaterVisits, proposeLinks, settleStored } from "./links.service.js";
+import {
+  listReportLinks,
+  loadLaterVisits,
+  proposeLinks,
+  settleReport,
+  settleStored,
+} from "./links.service.js";
 
 const store = vi.hoisted(() => {
   type Link = {
@@ -562,6 +568,23 @@ test.each([
   expect(settlement).toMatchObject({ state, reportId });
 });
 
+test("settling the picked row keeps the other risk and its question", () => {
+  const title = "Thyroid stimulating hormone 12 µIU/mL has risk status";
+  const question = "My Thyroid stimulating hormone is 12 µIU/mL. Should we retest or investigate?";
+  const result = settleReport(
+    earlierId,
+    { current: { ...risk, studies: [] }, later: [optimal], typicalGap: null },
+    {
+      findings: [...storedRisk.findings, { ...storedRisk.findings[0]!, title, body: "Review it." }],
+      doctorQuestions: [riskQuestion, question],
+      narrative: null,
+    },
+  );
+  expect(result.settled).toMatchObject([{ title: "TSH" }]);
+  expect(result.findings).toMatchObject([{ title, severity: "risk" }]);
+  expect(result.doctorQuestions).toEqual([question]);
+});
+
 test("a resolved quote gives way to the current alert and its settlement", () => {
   const old = "The mass has resolved.";
   const finding = {
@@ -634,3 +657,36 @@ test("retiring an ultrasound question keeps a CT question with the same opening 
   expect(read.findings).toMatchObject([{ citedStudyIds: [ct.id] }]);
   expect(read.doctorQuestions).toEqual([keep]);
 });
+
+test.each(["restored", "replaced"] as const)(
+  "a %s alert needs an adequate later study to settle",
+  (source) => {
+    const study = {
+      ...originalStudy,
+      result: "The mass has resolved.",
+      impression: "Left adnexal mass.",
+    };
+    const current = { ...earlier, markers: [], studies: [study] };
+    const old = { ...storedAlert, title: 'Your ultrasound report says: "The mass has resolved."' };
+    const input = {
+      findings: source === "restored" ? [] : [old],
+      doctorQuestions: [],
+      narrative: null,
+    };
+    const read = (adequacy: string | null) => {
+      const scan = { ...study, id: "later", impression: "Normal study.", result: null, adequacy };
+      const next = { ...later, studies: [scan], linked: true, reportId: laterId };
+      return settleReport(earlierId, { current, later: [next], typicalGap: null }, input);
+    };
+    const title = 'Your ultrasound report says: "Left adnexal mass."';
+    const open = read("Unsatisfactory");
+    expect(open.settled).toEqual([]);
+    expect(open.findings).toMatchObject([{ title }]);
+    expect(open.doctorQuestions).toEqual([
+      'My ultrasound report says: "Left adnexal mass." What does this line mean for me?',
+    ]);
+    const clear = read(null);
+    expect(clear.settled).toMatchObject([{ title }]);
+    expect(clear.doctorQuestions).toEqual([]);
+  },
+);

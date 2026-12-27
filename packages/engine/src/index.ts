@@ -14,7 +14,7 @@ import type {
   EngineValue,
   MarkerResult,
 } from "./types.js";
-import { writeVerdict } from "./verdict.js";
+import { doctorAdvice, writeVerdict } from "./verdict.js";
 
 const bmi = derived.find(({ key }) => key === "bmi")!;
 
@@ -71,6 +71,10 @@ function bmiReadings(items: Normalised[], profile: EngineProfile) {
  * Pure: no I/O and no clock, so the same input always gives the same output.
  */
 export function runEngine(input: EngineInput): EngineOutput {
+  return assessReport(input).output;
+}
+
+export function assessReport(input: EngineInput) {
   const { normalised, unmapped, repeats } = normaliseValues(input.values);
   const assessed = normalised.map((item) => assess(item, input.profile));
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
@@ -84,8 +88,9 @@ export function runEngine(input: EngineInput): EngineOutput {
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map((item) => assess(item, input.profile).result);
+  const additional = [...readings, ...bodyMass.results];
   const patterns = runPatterns({ markers: results, derived: derivedResults });
-  return {
+  const output: EngineOutput = {
     markers: results,
     derived: derivedResults,
     unmapped,
@@ -95,7 +100,7 @@ export function runEngine(input: EngineInput): EngineOutput {
       derivedResults,
       moveFirst[0],
       unmapped.length,
-      [...readings, ...bodyMass.results],
+      additional,
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
@@ -108,6 +113,21 @@ export function runEngine(input: EngineInput): EngineOutput {
     })),
     patterns,
     doctorQuestions: buildDoctorQuestions(results, patterns),
+  };
+  if (output.verdict.includes(doctorAdvice)) {
+    for (const { entry, result } of assessed) {
+      if (!countsInScore(entry) && result.status === "watch") additional.push(result);
+    }
+  }
+  const derivedBmi = derivedResults.find(({ markerKey }) => markerKey === "bmi");
+  return {
+    output,
+    readings: additional.filter(
+      (result) =>
+        result.markerKey !== "bmi" ||
+        result.value !== derivedBmi?.value ||
+        result.status !== derivedBmi?.status,
+    ),
   };
 }
 
@@ -126,6 +146,7 @@ export function assessMeasurements(values: EngineValue[], profile: EngineProfile
 }
 
 export * from "./catalog/index.js";
+export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export { normaliseUnit, toCanonical } from "./normalise.js";
@@ -154,7 +175,9 @@ export {
   openFindingFallback,
   reopenedAlert,
   restoreMissingRisks,
+  restoreStoredRepeats,
   restoreReportFindings,
+  restoreStudyAlerts,
   reviewStoredAlert,
   storedFindingQuestion,
 } from "./findings.js";
@@ -190,5 +213,7 @@ export {
   localizeFollowUp,
   localizeSharedText,
   localizeVerdict,
+  noMarkersChecked,
+  reportVerdict,
 } from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";

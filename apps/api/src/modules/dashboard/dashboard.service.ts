@@ -8,13 +8,17 @@ import {
   deviation,
   hasUncheckedPages,
   markerText,
+  mergeEcg,
+  otherEcgReadings,
   patternText,
+  restoreStudyAlerts,
   retestDueDate,
   reviewStoredAlert,
   sameScoreScale,
   settleFinding,
   type TextLocale,
   typicalGapDays,
+  type Visit,
 } from "@mediwise/engine";
 import { pageLimitMessage, problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
@@ -61,21 +65,9 @@ function listRetests(rows: LatestByMarker[]) {
     .sort((a, b) => a.dueOn.localeCompare(b.dueOn));
 }
 
-async function listReportMarkers(newer: { id: string; date: string; labName: string | null }[]) {
-  return Promise.all(
-    newer.map(async ({ id, date, labName }) => ({
-      id,
-      date,
-      labName,
-      markers: (await repo.listAssessedMarkers(id)).map((row) => ({
-        markerKey: row.markerKey,
-        name: catalogWithStudiesByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
-        value: row.value,
-        unit: row.unit,
-        status: row.status,
-      })),
-    })),
-  );
+function dashboardMarkers(rows: AssessedMarker[], studies: Visit["studies"], date: string) {
+  const merged = mergeEcg(rows, studies, date);
+  return [...merged.markers, ...otherEcgReadings(merged.markers, merged.studies)];
 }
 
 /** Groups stored marker rows into visits, keeping the oldest-first order of the rows. */
@@ -92,24 +84,66 @@ function toVisits(rows: Awaited<ReturnType<typeof repo.listMarkerHistory>>) {
 type AlertRows = Awaited<ReturnType<typeof repo.listAlertFindings>>;
 type Sequences = Awaited<ReturnType<typeof loadSequences>>;
 
-function settleAlerts(stored: AlertRows, sequences: Sequences) {
-  return stored.flatMap(({ reportId, date, ...finding }) => {
-    const sequence = sequences.get(reportId);
-    const alert = sequence && reviewStoredAlert(finding, sequence.current);
-    if (alert?.state === "omit") return [];
-    const title = alert?.title ?? finding.title;
-    const settlement =
-      sequence && alert?.state !== "keep"
-        ? settleFinding(finding, sequence.current, sequence.later, sequence.typicalGap)
-        : undefined;
-    return { reportId, date, title, ...(settlement && { settlement }) };
-  });
+function settleAlerts(stored: AlertRows, sequences: Sequences): AttentionAlert[] {
+  const byReport = new Map<string, AlertRows>();
+  for (const row of stored) {
+    const rows = byReport.get(row.reportId) ?? [];
+    rows.push(row);
+    byReport.set(row.reportId, rows);
+  }
+  const alerts: AttentionAlert[] = stored.flatMap(({ reportId, date, title }) =>
+    sequences.has(reportId) ? [] : [{ reportId, date, title }],
+  );
+  for (const [reportId, { current, later, typicalGap }] of sequences) {
+    const { kept, missing } = restoreStudyAlerts(current, byReport.get(reportId) ?? []);
+    for (const finding of [...kept, ...missing]) {
+      const alert = reviewStoredAlert(finding, current);
+      if (alert?.state === "omit") continue;
+      const settlement =
+        alert?.state === "keep" ? undefined : settleFinding(finding, current, later, typicalGap);
+      alerts.push({
+        reportId,
+        date: current.date,
+        title: alert?.title ?? finding.title,
+        settlement,
+      });
+    }
+  }
+  return alerts;
+}
+
+const isFullPanel = (report: { mappedCount: number }) => report.mappedCount >= leadMinMarkers;
+
+function dashboardReports(done: Awaited<ReturnType<typeof repo.listLatestDoneReports>>) {
+  const leadIndex = Math.max(
+    done.findIndex((report) => report.score !== null && isFullPanel(report)),
+    0,
+  );
+  const latest = done[leadIndex];
+  const candidates = latest ? [...new Set([done[0]!.id, latest.id])] : [];
+  const newer = done.slice(0, Math.min(leadIndex, newSinceLimit));
+  return { leadIndex, latest, candidates, newer };
+}
+
+function alertSequences(
+  profileId: string,
+  alerts: AlertRows,
+  candidates: string[],
+  newer: { id: string }[],
+) {
+  const ids = new Set(alerts.map(({ reportId }) => reportId));
+  for (const id of candidates) ids.add(id);
+  for (const { id } of newer) ids.add(id);
+  return loadSequences(profileId, [...ids]);
 }
 
 async function listAlerts(userId: string, profileId: string) {
-  const stored = await repo.listAlertFindings(userId, profileId);
-  const ids = [...new Set(stored.map(({ reportId }) => reportId))];
-  return settleAlerts(stored, await loadSequences(profileId, ids));
+  const [stored, done] = await Promise.all([
+    repo.listAlertFindings(userId, profileId),
+    repo.listLatestDoneReports(userId, profileId, latestLimit),
+  ]);
+  const { candidates, newer } = dashboardReports(done);
+  return settleAlerts(stored, await alertSequences(profileId, stored, candidates, newer));
 }
 
 export async function loadAttentionInput(userId: string, profileId: string, withAlerts = true) {
@@ -184,19 +218,30 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     canRetry: report.canRetry && report.error !== pageLimitMessage,
     error: report.error && problemText(report.error, locale),
   }));
-  const isFullPanel = (report: { mappedCount: number }) => report.mappedCount >= leadMinMarkers;
-  const leadIndex = Math.max(
-    done.findIndex((report) => report.score !== null && isFullPanel(report)),
-    0,
-  );
-  const latest = done[leadIndex];
-  const candidates = latest ? [...new Set([done[0]!.id, latest.id])] : [];
-  const [rows, newSince, findings] = await Promise.all([
+  const { leadIndex, latest, candidates, newer } = dashboardReports(done);
+  const [storedRows, newerRows, findings] = await Promise.all([
     latest ? repo.listAssessedMarkers(latest.id) : [],
-    listReportMarkers(done.slice(0, Math.min(leadIndex, newSinceLimit))),
-    dashboardFindings(userId, profileId, alerts, candidates),
+    Promise.all(newer.map(({ id }) => repo.listAssessedMarkers(id))),
+    dashboardFindings(userId, profileId, alerts, candidates, newer),
   ]);
-  const overview = buildOverview(toVisits(history), findings.alerts, locale);
+  const studiesOf = (id: string) => findings.sequences.get(id)?.current.studies ?? [];
+  const newSince = newer.map(({ id, date, labName }, index) => ({
+    id,
+    date,
+    labName,
+    markers: dashboardMarkers(newerRows[index]!, studiesOf(id), date).map((row) => ({
+      markerKey: row.markerKey,
+      name: catalogWithStudiesByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
+      value: row.value,
+      unit: row.unit,
+      status: row.status,
+    })),
+  }));
+  const visits = toVisits(history).map((visit) => ({
+    ...visit,
+    markers: mergeEcg(visit.markers, studiesOf(visit.reportId), visit.date).markers,
+  }));
+  const overview = buildOverview(visits, findings.alerts, locale);
   if (!latest)
     return {
       latest: null,
@@ -219,6 +264,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
         sameScoreScale(report.coverage ?? 100, latest.coverage ?? 100),
     );
 
+  const rows = dashboardMarkers(storedRows, studiesOf(latest.id), latest.date);
   const counts = { optimal: 0, watch: 0, risk: 0 };
   rows.forEach((row) => row.status && counts[row.status]++);
   const deltaSincePrevious =
@@ -270,6 +316,7 @@ async function dashboardFindings(
   profileId: string,
   alerts: AlertRows,
   candidates: string[],
+  newer: { id: string }[],
 ) {
   const stored = await Promise.all(
     candidates.map(async (reportId) => ({
@@ -277,20 +324,17 @@ async function dashboardFindings(
       findings: await listFindings(reportId, userId),
     })),
   );
-  const ids = new Set(alerts.map(({ reportId }) => reportId));
-  for (const { reportId, findings } of stored) {
-    if (findings.length) ids.add(reportId);
-  }
-  const sequences = await loadSequences(profileId, [...ids]);
+  const sequences = await alertSequences(profileId, alerts, candidates, newer);
   const settled = settleAlerts(alerts, sequences);
   for (const { reportId, findings } of stored) {
-    if (!findings.length) continue;
     const sequence = sequences.get(reportId);
     const input = { findings, doctorQuestions: [], narrative: null };
     const open = sequence ? settleReport(reportId, sequence, input).findings : findings;
-    if (open[0]) return { alerts: settled, newestFinding: { reportId, title: open[0].title } };
+    if (open[0]) {
+      return { sequences, alerts: settled, newestFinding: { reportId, title: open[0].title } };
+    }
   }
-  return { alerts: settled, newestFinding: null };
+  return { sequences, alerts: settled, newestFinding: null };
 }
 
 type FamilyRow = Awaited<ReturnType<typeof repo.listFamilyDoneReports>>[number];

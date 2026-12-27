@@ -118,6 +118,7 @@ const store = vi.hoisted(() => {
       findReportInsights: async () => undefined,
     },
     findingsRepo: {
+      listFindings: async () => [],
       findVisit: async () => ({
         visit: { date: "2026-09-01", markers: [], studies: [] },
         patterns: [{ askDoctor: [question] }],
