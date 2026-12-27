@@ -24,7 +24,7 @@ import { formatReportDate } from "../config/report";
 import { useReportLinks } from "../hooks/use-report-links";
 import { useReportTranslation } from "../hooks/use-report-translation";
 import { useDeleteReport } from "../hooks/use-delete-report";
-import { useReport, useSiblings } from "../hooks/use-reports";
+import { useReportDetail, useSiblings } from "../hooks/use-reports";
 import { useRetryReport } from "../hooks/use-retry-report";
 import { useUpdateReportNote } from "../hooks/use-update-report-note";
 import { useUpdateReportTitle } from "../hooks/use-update-report-title";
@@ -39,7 +39,7 @@ export function ReportContainer() {
   const { show } = route.useSearch();
   const navigate = useNavigate();
   const t = useT();
-  const report = useReport(reportId);
+  const { report, timedOut, retryLoad } = useReportDetail(reportId);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
   const remove = useDeleteReport();
@@ -57,8 +57,8 @@ export function ReportContainer() {
   const hash = useLocation({ select: (location) => location.hash });
 
   if (report.isPending) return <LoadingState variant="page" />;
-  if (report.isError) {
-    return <ErrorState level={1} message={t.report.loadError} onRetry={() => report.refetch()} />;
+  if (report.isError || timedOut) {
+    return <ErrorState level={1} message={t.report.loadError} onRetry={retryLoad} />;
   }
 
   const detail = report.data;

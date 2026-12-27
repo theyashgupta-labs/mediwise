@@ -78,6 +78,7 @@ export const reports: Messages["reports"] = {
     notOpened: "अभी तक नहीं खुला।",
     opened: (count: number, date: string) =>
       `${formatCount("hi", count)} बार खुला। आख़िरी बार ${date} को खुला।`,
+    offline: review("यह साझा रिपोर्ट देखने के लिए इंटरनेट से जुड़ें।"),
     endedTitle: "यह लिंक बंद हो गया है",
     endedBody: "जिसने आपको यह लिंक भेजा, उनसे नया लिंक माँगें।",
   },

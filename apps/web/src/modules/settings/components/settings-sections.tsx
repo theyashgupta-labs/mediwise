@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { Select, SelectItem } from "@/common/components/controls/select";
-import { useT } from "@/common/hooks/use-locale";
+import { useLocaleSaveError, useT } from "@/common/hooks/use-locale";
 import type { Theme } from "@/common/hooks/use-theme";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { isLocale, localeNames, locales, type Locale } from "@/config/messages";
@@ -157,6 +157,7 @@ export function DisplaySettings({
   setLocale,
 }: DisplaySettingsProps) {
   const copy = useT().settings;
+  const error = useLocaleSaveError();
   return (
     <SettingsGroup title={copy.display.title}>
       <SettingControlRow
@@ -192,6 +193,11 @@ export function DisplaySettings({
           ))}
         </Select>
       </SettingControlRow>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </SettingsGroup>
   );
 }

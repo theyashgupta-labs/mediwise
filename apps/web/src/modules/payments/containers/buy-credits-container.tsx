@@ -1,3 +1,5 @@
+import { CreditCard } from "lucide-react";
+import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
@@ -23,12 +25,18 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   }
   return (
     <section className="space-y-6">
-      <h2 className="text-xl font-medium">{t.payments.buy.title}</h2>
-      <PackList
-        packs={packs.data}
-        buyingPackId={buy.isPending ? buy.variables : undefined}
-        onBuy={(packId) => buy.mutate(packId)}
-      />
+      {!packs.data.length ? (
+        <EmptyState icon={CreditCard} title={t.payments.buy.title} body={t.payments.buy.empty} />
+      ) : (
+        <>
+          <h2 className="text-xl font-medium">{t.payments.buy.title}</h2>
+          <PackList
+            packs={packs.data}
+            buyingPackId={buy.isPending ? buy.variables : undefined}
+            onBuy={(packId) => buy.mutate(packId)}
+          />
+        </>
+      )}
       {buy.isError && (
         <p role="alert" className="text-destructive">
           {buy.error instanceof ProblemError ? buy.error.message : t.payments.buy.checkoutError}

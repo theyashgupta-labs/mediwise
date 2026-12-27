@@ -2,6 +2,7 @@ import { ChevronDown, FileDown } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { Logo } from "@/common/components/brand/logo";
 import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
+import { ErrorState } from "@/common/components/error-state";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { useT } from "@/common/hooks/use-locale";
 import { formatShortPlainDate } from "@/common/utils/date";
@@ -18,7 +19,7 @@ import {
 import { findingBody } from "../config/findings";
 import { conditionValue, formatReportDate } from "../config/report";
 import { printedLines, studyTitle } from "../config/studies";
-import { PagedExport } from "./paged-export";
+import { PagedExport, type PrintFailure } from "./paged-export";
 import { SequenceSteps } from "./sequence-steps";
 import type { EarlierValue, ExportDetail, ExportReport, MarkerRow } from "../types";
 
@@ -188,6 +189,7 @@ type ExportBodyProps = Pick<
   "report" | "earlier" | "person" | "actions" | "notice"
 > & {
   onPrint?: () => void;
+  printDisabled?: boolean;
 };
 
 const shownFindings = 3;
@@ -214,7 +216,15 @@ function findingText(
   return { title: named ? finding.title : `${finding.title} (${statusName})`, body };
 }
 
-function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: ExportBodyProps) {
+function ExportBody({
+  report,
+  earlier = [],
+  person,
+  actions,
+  notice,
+  onPrint,
+  printDisabled,
+}: ExportBodyProps) {
   const t = useT();
   const text = t.reports.export;
   const id = useId();
@@ -278,7 +288,7 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
           <div className="space-y-1">
             <div className="flex flex-wrap justify-end gap-2">
               {actions}
-              <Button onClick={onPrint} data-testid="export-download-pdf">
+              <Button onClick={onPrint} disabled={printDisabled} data-testid="export-download-pdf">
                 <FileDown aria-hidden />
                 {text.downloadPdf}
               </Button>
@@ -535,10 +545,20 @@ export function ReportExport({
   notice,
 }: ReportExportProps) {
   const text = useT().reports.export;
+  const [failure, setFailure] = useState<PrintFailure>();
   usePdfTitle(pdfFileName(firstName, report.header.title));
 
   return (
     <>
+      {failure && (
+        <ErrorState
+          message={text.loadError}
+          onRetry={() => {
+            if (failure === "layout") setFailure(undefined);
+            else if (navigator.onLine !== false) location.reload();
+          }}
+        />
+      )}
       <article className="space-y-8 text-sm lg:space-y-10 print:hidden" data-testid="report-export">
         <ExportBody
           report={report}
@@ -547,24 +567,28 @@ export function ReportExport({
           actions={actions}
           notice={notice}
           onPrint={onPrint}
+          printDisabled={!!failure}
         />
         <footer className="space-y-1 border-t pt-4">
           <Disclaimer />
           <p className="text-muted-foreground">{text.generated(generatedOn)}</p>
         </footer>
       </article>
-      <PagedExport
-        onPaged={onPaged}
-        footer={
-          <footer className="mt-auto space-y-0.5 border-t pt-1.5 text-muted-foreground [&_p]:text-[7.5pt]">
-            <Disclaimer />
-            <p>{text.pageLabs(report.labs.join(", "))}</p>
-            <p>{text.generated(generatedOn)}</p>
-          </footer>
-        }
-      >
-        <ExportBody report={report} earlier={earlier} person={person} />
-      </PagedExport>
+      {!failure && (
+        <PagedExport
+          onPaged={onPaged}
+          onFailure={setFailure}
+          footer={
+            <footer className="mt-auto space-y-0.5 border-t pt-1.5 text-muted-foreground [&_p]:text-[7.5pt]">
+              <Disclaimer />
+              <p>{text.pageLabs(report.labs.join(", "))}</p>
+              <p>{text.generated(generatedOn)}</p>
+            </footer>
+          }
+        >
+          <ExportBody report={report} earlier={earlier} person={person} />
+        </PagedExport>
+      )}
     </>
   );
 }

@@ -3,10 +3,10 @@ const quietErrors = new WeakSet<object>();
 let quietLoads = 0;
 
 /** A failed background import must not reload the page and discard what the user is typing. */
-export async function runQuietLoad(load: () => Promise<unknown>) {
+export async function runQuietLoad<T>(load: () => Promise<T>) {
   quietLoads++;
   try {
-    await load();
+    return await load();
   } catch (error) {
     if (typeof error === "object" && error !== null) quietErrors.add(error);
     throw error;

@@ -5,6 +5,7 @@ import {
   useInfiniteQuery,
   useQuery,
 } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports, getReportSiblings } from "../api";
 import { inProgress, reportPollMs } from "../config/status";
@@ -105,4 +106,32 @@ export function loadReport({ params }: { params: { reportId: string } }) {
 
 export function useReport(id: string) {
   return useQuery(reportQuery(id));
+}
+
+const reportWaitMs = 15 * 60_000;
+
+export function useReportDetail(id: string) {
+  const [expiredId, setExpiredId] = useState<string>();
+  const options = reportQuery(id);
+  const report = useQuery({
+    ...options,
+    refetchInterval: expiredId === id ? false : options.refetchInterval,
+  });
+  const status = report.data?.status;
+  const waiting = status === "queued" || status === "processing";
+  const timedOut = waiting && expiredId === id;
+  if (expiredId !== undefined && !timedOut) setExpiredId(undefined);
+
+  useEffect(() => {
+    if (!waiting || timedOut) return;
+    const timer = window.setTimeout(() => setExpiredId(id), reportWaitMs);
+    return () => window.clearTimeout(timer);
+  }, [id, waiting, timedOut]);
+
+  function retryLoad() {
+    setExpiredId(undefined);
+    void report.refetch();
+  }
+
+  return { report, timedOut, retryLoad };
 }
