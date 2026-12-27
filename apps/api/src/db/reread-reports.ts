@@ -8,7 +8,9 @@ import {
   isOverBudget,
   recordUsage,
   userCostCentsLastDay,
+  userCostCentsLast30Days,
   userDailyCostCapCents,
+  userMonthlyCostCapCents,
 } from "../modules/spend/index.js";
 import { db } from "./client.js";
 import { unfinishedJobsOf } from "./fragments.js";
@@ -17,6 +19,7 @@ import { jobs, profiles, reports } from "./schema.js";
 async function reachedCap(ownerUserId: string) {
   if (await isOverBudget()) return env.CLAUDE_HARD_STOP ? "hard-stop" : "monthly";
   if ((await userCostCentsLastDay(ownerUserId)) >= userDailyCostCapCents) return "daily";
+  if ((await userCostCentsLast30Days(ownerUserId)) >= userMonthlyCostCapCents) return "30-day";
 }
 
 /** Atomic replacement lets a failed re-read return to done with its old rows. */

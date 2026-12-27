@@ -5,8 +5,13 @@ const review = (text: string) => text;
 
 export const trimFailureMessage =
   "We could not remove the ID page, so we deleted every file of this report. Upload the report again.";
+export const uncheckedFilesMessage =
+  "We could not check every file for an ID page, so we deleted the unchecked files. Upload the report again.";
 export const pdfTrimFailureMessage =
   "We could not remove the ID page from this PDF. Upload the report without that page.";
+
+export const monthLimitMessage =
+  "You reached your limit for reading reports in the last 30 days. Try again later.";
 
 const hindi = {
   "Not Found": review("नहीं मिला"),
@@ -47,6 +52,9 @@ const hindi = {
     "MediWise अभी रिपोर्ट नहीं पढ़ सकता। बाद में फिर कोशिश करें।",
   ),
   [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
+  [uncheckedFilesMessage]: review(
+    "हम हर फ़ाइल में पहचान पत्र वाले पेज की जाँच नहीं कर सके। इसलिए हमने वे फ़ाइलें हटा दीं जिनकी जाँच नहीं हुई। रिपोर्ट फिर से अपलोड करें।",
+  ),
   [trimFailureMessage]: review(
     "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने इस रिपोर्ट की हर फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
   ),
@@ -82,6 +90,12 @@ const hindi = {
   ),
   "Add a date of birth to this profile. Then try again.": review(
     "इस प्रोफ़ाइल में जन्म की तारीख डालें। फिर से कोशिश करें।",
+  ),
+  "This report has more than 100 pages. Upload 100 pages or fewer.": review(
+    "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
+  ),
+  [monthLimitMessage]: review(
+    "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",
   ),
   "You reached your limit for reading reports today. Try again tomorrow.": review(
     "आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। कल फिर कोशिश करें।",

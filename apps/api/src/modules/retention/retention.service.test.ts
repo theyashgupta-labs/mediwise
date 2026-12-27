@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { uncheckedFilesMessage } from "../../common/problem-copy.js";
 
+type ListUnchecked = (before: Date) => Promise<{ id: string; owner: string }[]>;
 type Sweep = (before: Date) => Promise<number>;
 
 const repo = vi.hoisted(() => ({
+  listUncheckedReports: vi.fn<ListUnchecked>(async () => [{ id: "failed", owner: "owner" }]),
+  dropUncheckedOriginals: vi.fn(async () => {
+    pending.add("unchecked");
+  }),
   listExpiredReports: vi.fn(async () => [{ id: "queued", owner: "owner", status: "queued" }]),
   dropExpiredOriginals: vi.fn(async () => {
     pending.add("untrimmed");
@@ -122,5 +128,18 @@ test("a failed paused report does not stop the sweep from handling other reports
   await sweepIfDue();
   expect(reports.updateReportStatus.mock.calls.map(([id]) => id)).toEqual(["first", "second"]);
   expect(repo.dropExpiredOriginals).toHaveBeenCalledWith("owner", "third");
+  expect(pending.size).toBe(0);
+});
+
+test("the sweep drops unchecked files an hour after failure and drains the deletions", async () => {
+  vi.setSystemTime(new Date("2028-12-01T12:00:00Z"));
+  await sweepIfDue();
+  expect(cutoff(repo.listUncheckedReports)).toBe("2028-12-01T11:00:00.000Z");
+  expect(repo.dropUncheckedOriginals).toHaveBeenCalledWith(
+    "owner",
+    "failed",
+    new Date("2028-12-01T11:00:00Z"),
+    uncheckedFilesMessage,
+  );
   expect(pending.size).toBe(0);
 });

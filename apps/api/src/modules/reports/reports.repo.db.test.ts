@@ -80,6 +80,14 @@ async function draft() {
 const rawReport = async (id: string) =>
   (await db.select().from(reports).where(eq(reports.id, id)))[0]!;
 
+test("a retry cannot queue a report if retention dropped a file before the lock", async () => {
+  const { userId, id } = await draft();
+  await db.update(reports).set({ status: "failed" }).where(eq(reports.id, id));
+  await db.update(reportFiles).set({ skipReason: "identity" }).where(eq(reportFiles.reportId, id));
+  await requeueFailedReport(userId, id, () => {});
+  expect((await rawReport(id)).status).toBe("failed");
+});
+
 test("report detail flags only queued paths for this owner and report", async () => {
   const { userId, id } = await draft();
   const pending = async () => (await findDetailById(userId, id))?.hasStorageDeletions;

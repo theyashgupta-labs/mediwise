@@ -17,6 +17,7 @@ vi.mock("../modules/admin/index.js", () => ({ logAlerts: vi.fn() }));
 vi.mock("../modules/reports/index.js", () => ({ failReport: vi.fn() }));
 vi.mock("../modules/retention/retention.repo.js", () => ({
   listExpiredReports: async () => [],
+  listUncheckedReports: async () => [],
   dropExpiredOriginals: vi.fn(),
   deleteFinishedJobs: vi.fn(),
   blankJobErrors: vi.fn(),
@@ -156,6 +157,8 @@ test("the hard stop lets a fourth attempt fail and refund the report without par
   const updateReportStatus = vi.fn().mockResolvedValue("updated");
   const create = vi.fn();
   vi.doMock("../modules/spend/spend.repo.js", () => ({
+    listUserJobsLast30Days: async () => [],
+    listUserQuestionsLast30Days: async () => [],
     hasParkedJobs: async () => false,
     parkJob,
   }));

@@ -35,14 +35,18 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { AppError } from "../../common/errors.js";
 import {
+  monthLimitMessage,
   pdfTrimFailureMessage,
   problemText,
   trimFailureMessage,
+  uncheckedFilesMessage,
 } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
+import { releaseFileBytes } from "../../lib/file-bytes.js";
 import { jobQueued } from "../../lib/job-wake.js";
-import { createSignedUploadUrl, list, readFileHeader } from "../../lib/storage.js";
-import { log } from "../../middleware/logger.js";
+import { pdfPageCount } from "../../lib/poppler.js";
+import { createSignedUploadUrl, download, list, readFileHeader } from "../../lib/storage.js";
+import { errorMessage, log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { findVisit, findVisits, listFindings } from "../findings/index.js";
@@ -53,6 +57,7 @@ import { getOwnedProfile } from "../profiles/index.js";
 import {
   atClaudeFailureLimit,
   claudeCostCents,
+  isAtMonthlyCostLimit,
   isOverBudget,
   pendingRequest,
   purgePendingSaves,
@@ -68,6 +73,7 @@ import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
+const maxReportPages = 100;
 const pageSize = 20;
 const siblingLimit = 100;
 const draftLifetimeMs = 60 * 60 * 1000;
@@ -79,6 +85,10 @@ const extensions: Record<ReportMime, string> = {
   "image/webp": "webp",
 };
 
+async function assertReportSpend(userId: string) {
+  if (await isAtMonthlyCostLimit(userId)) throw new AppError(429, monthLimitMessage);
+}
+
 /** Upload links follow input order and last two hours, but a draft expires after one. */
 export async function createReport(userId: string, input: CreateReportInput) {
   if (env.CLAUDE_HARD_STOP) {
@@ -86,6 +96,7 @@ export async function createReport(userId: string, input: CreateReportInput) {
   }
   await getOwnedProfile(userId, input.profileId);
   await assertHealthDataConsent(userId);
+  await assertReportSpend(userId);
   const id = randomUUID();
   const files = input.files.map((file, index) => ({
     storagePath: `${userId}/${id}/${index}.${extensions[file.mime]}`,
@@ -128,6 +139,54 @@ async function assertReportFileTypes(files: Awaited<ReturnType<typeof repo.listR
   );
 }
 
+let pdfQueue = Promise.resolve();
+
+async function countStoredPdf(reportId: string, path: string) {
+  const count = pdfQueue.then(async () => {
+    const bytes = await download(path);
+    try {
+      return await pdfPageCount(bytes);
+    } finally {
+      releaseFileBytes(bytes);
+    }
+  });
+  pdfQueue = count.then(
+    () => undefined,
+    () => undefined,
+  );
+  try {
+    return await count;
+  } catch (error) {
+    const name = error instanceof Error && /^\w{1,64}$/.test(error.name) ? error.name : "unknown";
+    let code = "unknown";
+    if (error instanceof Error) {
+      const value = "code" in error ? error.code : undefined;
+      if (typeof value === "number") code = String(value);
+      else if (typeof value === "string" && /^[A-Z0-9_-]{1,64}$/.test(value)) code = value;
+      else if ("killed" in error && error.killed) code = "KILLED";
+      else if (errorMessage(error) === "pdfinfo did not return a page count") {
+        code = "NO_PAGE_COUNT";
+      }
+    }
+    log.error(`report=${reportId} step=pdf_page_count error=${name} code=${code}`);
+    throw new AppError(503, "MediWise cannot read reports at the moment. Try again later.");
+  }
+}
+
+async function assertReportPageLimit(
+  reportId: string,
+  files: Awaited<ReturnType<typeof repo.listReportFiles>>,
+) {
+  let pages = 0;
+  for (const file of files) {
+    if (file.skipReason) continue;
+    pages += file.mime === "application/pdf" ? await countStoredPdf(reportId, file.storagePath) : 1;
+    if (pages > maxReportPages) {
+      throw new AppError(422, "This report has more than 100 pages. Upload 100 pages or fewer.");
+    }
+  }
+}
+
 /** Verify declared sizes and types because signed URLs cannot enforce them. */
 export async function markReportUploaded(userId: string, id: string, locale: TextLocale = "en") {
   const report = await getReport(userId, id, locale);
@@ -143,6 +202,7 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   );
   if (complete) {
     await assertReportFileTypes(files);
+    await assertReportPageLimit(id, files);
     await repo.queueDraftReport(userId, id);
     jobQueued.emit("queued");
   }
@@ -730,7 +790,9 @@ export async function retryReport(
   const files = await repo.listReportFiles(id, userId);
   if (files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
     const message =
-      report.error === pdfTrimFailureMessage ? pdfTrimFailureMessage : trimFailureMessage;
+      report.error === pdfTrimFailureMessage || report.error === uncheckedFilesMessage
+        ? report.error
+        : trimFailureMessage;
     throw new AppError(409, message);
   }
   if (report.status !== "failed")
@@ -739,9 +801,14 @@ export async function retryReport(
     throw new AppError(503, "MediWise cannot read reports at the moment. Try again later.");
   }
   await assertHealthDataConsent(userId);
+  if (source === "user") await assertReportSpend(userId);
   await assertReportFileTypes(files);
-  if (source === "operator") await repo.requeueFailedReport(userId, id, () => {}, true);
-  else await repo.requeueFailedReport(userId, id, assertCanRetryReport);
+  if (source === "operator") {
+    await repo.requeueFailedReport(userId, id, () => {}, true);
+  } else {
+    await assertReportPageLimit(id, files);
+    await repo.requeueFailedReport(userId, id, assertCanRetryReport);
+  }
   jobQueued.emit("queued");
   return getReport(userId, id, locale);
 }
@@ -848,7 +915,12 @@ export async function translateReport(userId: string, id: string) {
       return { status: translation.status };
     };
     if (pending.value) return save(pending.value);
-    if (env.CLAUDE_HARD_STOP || atClaudeFailureLimit(userId) || (await isOverBudget())) {
+    if (
+      env.CLAUDE_HARD_STOP ||
+      atClaudeFailureLimit(userId) ||
+      (await isOverBudget()) ||
+      (await isAtMonthlyCostLimit(userId))
+    ) {
       throw new AppError(503, "We cannot write the Hindi text at the moment. Try again later.");
     }
     const usage = stepUsage(model);

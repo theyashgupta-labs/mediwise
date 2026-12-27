@@ -141,6 +141,8 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
     edge.lostUsage.push(tokens.outputTokens);
   },
   listUserJobsLastDay: async () => [],
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
   findPurchasesThisMonth: async () => ({}),
@@ -152,6 +154,7 @@ vi.mock("../modules/admin/admin.repo.js", () => ({
 }));
 vi.mock("../modules/retention/retention.repo.js", () => ({
   listExpiredReports: async () => [],
+  listUncheckedReports: async () => [],
   deleteFinishedJobs: async () => 0,
   blankJobErrors: async () => 0,
   deleteClearedQuestions: async () => 0,

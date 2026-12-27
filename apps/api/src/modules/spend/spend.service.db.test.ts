@@ -5,12 +5,18 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { jobs } from "../../db/schema.js";
+import { assistantQuestions, jobs } from "../../db/schema.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { episodesRoutes, profileEpisodesRoutes } from "../episodes/index.js";
 import { reportUsage, stepUsage } from "../extraction/index.js";
 import { countDraftsLastDay, insertLostUsage } from "./spend.repo.js";
-import { isAtDailyCostLimit, recordUsage, userCostCentsLastDay } from "./spend.service.js";
+import {
+  isAtDailyCostLimit,
+  isDraftLimited,
+  isOverBudget,
+  recordUsage,
+  userCostCentsLastDay,
+} from "./spend.service.js";
 
 const create = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -150,4 +156,39 @@ test("Hindi and assistant usage rows have no draft marker", async () => {
   expect(rows).toHaveLength(2);
   for (const row of rows) expect(row.payload).not.toHaveProperty("draft");
   expect(await countDraftsLastDay(userId)).toBe(0);
+});
+
+test("drafts stop at 400 cents of this user's jobs and questions in the last 30 days", async () => {
+  const job = jobFor();
+  const other = jobFor();
+  const cap = env.CLAUDE_MONTHLY_CAP_CENTS;
+  onTestFinished(async () => {
+    env.CLAUDE_MONTHLY_CAP_CENTS = cap;
+    for (const { userId } of [job, other]) {
+      await db.delete(assistantQuestions).where(eq(assistantQuestions.userId, userId));
+    }
+  });
+  env.CLAUDE_MONTHLY_CAP_CENTS = Number.MAX_SAFE_INTEGER;
+  const inside = sql`now() - interval '29 days 23 hours 59 minutes'`;
+  const outside = sql`now() - interval '30 days 1 minute'`;
+  await db.insert(jobs).values([
+    { ...job, createdAt: outside, updatedAt: inside, outputTokens: 199_000 },
+    { ...job, kind: "lost_usage", status: "failed", updatedAt: inside, outputTokens: 100_000 },
+    { ...job, createdAt: outside, updatedAt: outside, outputTokens: 400_000 },
+    { ...other, outputTokens: 400_000 },
+  ]);
+  const usage = { ...stepUsage("claude-sonnet-5-5"), outputTokens: 100_000 };
+  await db.insert(assistantQuestions).values([
+    { userId: job.userId, createdAt: inside, usage, clearedAt: new Date() },
+    { userId: job.userId, createdAt: outside, usage },
+    { userId: other.userId, usage },
+  ]);
+  expect(await isDraftLimited(job.userId)).toBe(false);
+  await db.insert(assistantQuestions).values({
+    userId: job.userId,
+    usage: { ...usage, outputTokens: 1000 },
+  });
+  expect(await userCostCentsLastDay(job.userId)).toBe(0);
+  expect(await isOverBudget()).toBe(false);
+  expect(await isDraftLimited(job.userId)).toBe(true);
 });

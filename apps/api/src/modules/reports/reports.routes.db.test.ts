@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
@@ -20,6 +21,7 @@ const createSignedUploadUrl = vi.hoisted(() =>
 vi.mock("../../lib/storage.js", () => ({
   list,
   readFileHeader,
+  download: async () => readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url)),
   createSignedUploadUrl,
   remove: async () => {},
 }));
