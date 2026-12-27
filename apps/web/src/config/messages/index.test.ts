@@ -71,9 +71,7 @@ function splitComponents(file: ts.SourceFile) {
   function visit(node: ts.Node) {
     if (
       ts.isPropertyAssignment(node) &&
-      ["component", "notFoundComponent", "errorComponent"].includes(
-        node.name.getText(file),
-      ) &&
+      ["component", "notFoundComponent", "errorComponent"].includes(node.name.getText(file)) &&
       ts.isIdentifier(node.initializer)
     ) {
       names.add(node.initializer.text);
