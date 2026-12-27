@@ -25,7 +25,7 @@ install_tool() {
 }
 
 setup() {
-  LAB="$HOME/app-lab"
+  LAB="${HOME:?Set HOME}/app-lab"
   export HOME="$LAB/home" PATH="/opt/homebrew/bin:$PATH"
   export TMPDIR="$LAB/tmp" COREPACK_HOME="$HOME/corepack" COLIMA_HOME="$HOME/.colima"
   export GRADLE_USER_HOME="$HOME/.gradle" ANDROID_USER_HOME="$HOME/.android"
@@ -217,7 +217,7 @@ for meta in root.glob("Containers/Shared/AppGroup/*/.com.apple.mobile_container_
 send_share() {
   local id
   id=$(adb shell content query --uri content://media/external/file --projection _id:_display_name |
-    sed -n 's/.*_id=\([0-9]*\), _display_name=sample-2025.pdf.*/\1/p')
+    sed -n 's/.*_id=\([0-9]*\), _display_name=sample-2025.pdf.*/\1/p') || return 1
   [[ $id =~ ^[0-9]+$ ]] || return 1
   adb shell am start -W -n me.theyashgupta.mediwise.test/me.theyashgupta.mediwise.MainActivity -a android.intent.action.SEND \
     -d "content://media/external/file/$id" -t application/pdf --grant-read-uri-permission --eu android.intent.extra.STREAM "content://media/external/file/$id" || return 1
@@ -237,6 +237,7 @@ run_step() {
     if (cd "$output" && maestro --device "$device" test --format junit --output report.xml \
       --test-output-dir "$output" --debug-output "$output/debug" \
       -e LAB_EMAIL="$email" -e REPORT_ID="${report:-unused}" "$work/apps/mobile/flows/$name.yaml"); then
+      grep -Eq '<testcase[[:space:]/>]' "$output/report.xml" || return 1
       return 0
     fi
     if ((attempt == 2)) || ! grep -Fq "Device server died" "$output/report.xml"; then return 1; fi
@@ -272,7 +273,8 @@ run_flows() {
       status=fail
       failed=1
     fi
-    elapsed=$(( $(node -p 'Date.now()') - start ))
+    elapsed=$(node -p 'Date.now()')
+    elapsed=$((elapsed - start))
     node "$scripts/lab-index.mjs" "$result/index.json" "$commit" "$platform" "$name" "$status" "$elapsed"
     printf '%s %s %s %d ms\n' "$platform" "$name" "$status" "$elapsed" | tee -a "$result/run.log" >&3
     publish "$private/$platform/$name" "$public" "$name"

@@ -6,6 +6,20 @@ const dayMs = 86_400_000;
 
 withDenseHistory();
 
+function apiRead(page: Page, path: string) {
+  return page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" && url.port === String(apiPort) && url.pathname === path
+    );
+  });
+}
+
+async function linkPaths(rows: Locator) {
+  const paths = await rows.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  return paths.toSorted();
+}
+
 /** Fails when two of the text boxes in a chart overlap: value labels, date ticks and value ticks. */
 async function expectNoOverlap(texts: Locator) {
   const boxes = (await texts.evaluateAll((nodes) =>
@@ -43,9 +57,8 @@ test("Home compares the full panel with the previous full panel, lists the narro
   await expect(page.getByTestId("latest-score-change")).toContainText(daysBefore(70));
   const newSince = page.getByTestId("new-since-row");
   await expect(newSince).toHaveCount(3);
-  for (const [index, days] of [0, 7, 14].entries()) {
-    await expect(newSince.nth(index)).toContainText(daysBefore(days));
-  }
+  const dates = [0, 7, 14].map((days) => new RegExp(`^${daysBefore(days)}`));
+  await expect(newSince).toHaveText(dates);
   await expect(page.getByTestId("retest-row-hba1c")).toHaveCount(0);
   const row = page.getByTestId("family-row").filter({ hasText: profileName });
   await expect(row).toBeVisible();
@@ -61,11 +74,15 @@ test("Home lists what needs attention across every report, and the risk chip kee
   await expect(rows.filter({ hasText: "Vitamin B12" })).toHaveCount(1);
   await expect(rows.filter({ hasText: /^HbA1c/ })).toHaveCount(0);
   const all = await rows.count();
+  const badge = page.getByText("Risk", { exact: true });
+  const expected = await linkPaths(rows.filter({ has: badge }));
   const risk = page.getByTestId("attention-filter-risk");
   await risk.click();
   await expect(risk).toHaveAttribute("aria-pressed", "true");
   await expect(rows.filter({ hasText: "Vitamin B12" })).toHaveCount(1);
   expect(await rows.count()).toBeLessThan(all);
+  expect(await linkPaths(rows)).toEqual(expected);
+  await expect(rows.filter({ hasNot: badge })).toHaveCount(0);
   await page.getByTestId("attention-filter-all").click();
   await expect(rows).toHaveCount(all);
 });
@@ -73,7 +90,17 @@ test("Home lists what needs attention across every report, and the risk chip kee
 test("Home leads with what needs attention, puts the advice in one Next steps card and ends each panel with one disclaimer line", async ({
   page,
 }) => {
+  const loaded = apiRead(page, "/dashboard");
   await page.goto("/");
+  const {
+    suggestions,
+    patterns: trends,
+    retests,
+  } = (await (await loaded).json()) as {
+    suggestions: { kind: string; markers: unknown[]; dueOn?: string }[];
+    patterns: unknown[];
+    retests: { measuredOn: string }[];
+  };
   await expect(page.getByTestId("attention-row").first()).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Next steps" }).getByRole("tab").first(),
@@ -91,6 +118,23 @@ test("Home leads with what needs attention, puts the advice in one Next steps ca
   expect(order).toEqual(order.toSorted((a, b) => a - b));
 
   const steps = page.getByRole("region", { name: "Next steps" });
+  const kinds = suggestions.map(({ kind }) => kind);
+  const today = new Date();
+  const cutoff = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - 30 * dayMs;
+  const due =
+    suggestions.some(({ kind, markers, dueOn }) => kind === "retest" && markers.length && dueOn) ||
+    retests.some(({ measuredOn }) => Date.parse(measuredOn) < cutoff);
+  const labels = [
+    (kinds.includes("doctor_now") || kinds.includes("doctor_soon")) && "See a doctor",
+    trends.length > 0 && "Patterns across reports",
+    kinds.includes("habit") && "Habits",
+    kinds.includes("supplement_ask") && "Questions for your doctor",
+    due && "Due for retest",
+  ].filter(Boolean);
+  await expect(steps.getByRole("tab")).toHaveCount(labels.length);
+  for (const label of labels) {
+    await expect(steps.getByRole("tab", { name: new RegExp(`^${label}\\s*\\d+$`) })).toBeVisible();
+  }
   await steps.getByRole("tab", { name: /^Patterns across reports/ }).click();
   const patterns = steps.getByRole("tabpanel");
   await expect(
@@ -152,11 +196,11 @@ async function widthAt200Percent(page: Page) {
   ).toBeLessThanOrEqual(wide.view);
 }
 
-/** Gives the id of the newest full panel, the report the Home attention rows point at. */
 async function fullPanelId(page: Page) {
   await page.goto("/");
-  const href = await page.getByTestId("attention-row").first().getAttribute("href");
-  return /\/reports\/([0-9a-f-]{36})/.exec(href ?? "")![1]!;
+  const latest = page.getByTestId("latest-report-link");
+  await expect(latest).toHaveAttribute("href", /^\/reports\/[0-9a-f-]{36}$/);
+  return (await latest.getAttribute("href"))!.slice("/reports/".length);
 }
 
 test("Home at 390 px with 200 percent text has no sideways scroll", async ({ page }) => {
@@ -182,26 +226,24 @@ for (const width of [1280, 390]) {
   });
 }
 
+async function loadTrends(page: Page) {
+  const listed = apiRead(page, "/trends");
+  await page.goto("/trends");
+  const { markers } = (await (await listed).json()) as {
+    markers: { markerKey: string; direction: string; latestStatus: string }[];
+  };
+  expect(markers.length).toBeGreaterThan(10);
+  return markers;
+}
+
 test("at 390 px every Trends filter combination shows its rows or the empty state, never neither", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const rows = page.getByTestId("trend-row");
   const empty = page.getByTestId("trend-clear-filters");
-  const listed = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return (
-      response.request().method() === "GET" &&
-      url.port === String(apiPort) &&
-      url.pathname === "/trends"
-    );
-  });
-  await page.goto("/trends");
+  const markers = await loadTrends(page);
   await expect(rows.first()).toBeVisible();
-  const { markers } = (await (await listed).json()) as {
-    markers: { markerKey: string; direction: string; latestStatus: string }[];
-  };
-  expect(markers.length).toBeGreaterThan(10);
   for (const direction of ["worsening", "improving", "stable"]) {
     for (const status of ["risk", "watch", "optimal"]) {
       await page.goto(`/trends?direction=${direction}&status=${status}`);
@@ -215,10 +257,7 @@ test("at 390 px every Trends filter combination shows its rows or the empty stat
         await expect(rows.first()).toBeVisible();
         if (expected.length > 10) await showAll(page, "All markers");
         await expect(rows).toHaveCount(expected.length);
-        const links = await rows.evaluateAll((items) =>
-          items.map((item) => item.getAttribute("href")),
-        );
-        expect(links.toSorted()).toEqual(expected.toSorted());
+        expect(await linkPaths(rows)).toEqual(expected.toSorted());
       }
       const shown = { rows: await rows.count(), empty: await empty.count() };
       expect(shown.rows > 0 !== shown.empty > 0, `${direction} and ${status}`).toBe(true);
@@ -230,11 +269,22 @@ test("at 390 px every Trends filter combination shows its rows or the empty stat
 });
 
 test("the marker crumb at 390 px keeps the whole marker name and truncates the report title first", async ({
-  page,
+  isolatedPage: page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reportId = await fullPanelId(page);
+  const loaded = apiRead(page, `/reports/${reportId}`);
   await page.goto(`/reports/${reportId}`);
+  const { header } = (await (await loaded).json()) as {
+    header: { collectedAt: string; markerCount: number };
+  };
+  const date = new Date(header.collectedAt).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const generated = `${date.replace("Sept", "Sep")} · blood panel (${header.markerCount} markers)`;
   const heading = page.getByRole("heading", { level: 1 });
   const longTitle = "Fasting lipid thyroid vitamin and urine albumin panel";
   const titleInput = page.getByLabel("Report title");
@@ -257,11 +307,18 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
   await page.getByRole("button", { name: "Save title" }).click();
   await expect(heading).toHaveText(longTitle);
 
-  for (const markerKey of ["urine_specific_gravity", "urine_epithelial_cells", "vitamin_b12"]) {
+  for (const [markerKey, name] of [
+    ["urine_specific_gravity", "Urine specific gravity"],
+    ["urine_epithelial_cells", "Urine epithelial cells"],
+    ["vitamin_b12", "B12"],
+  ] as const) {
     await page.goto(`/reports/${reportId}/markers/${markerKey}`);
     const crumbs = page.getByRole("navigation", { name: "Breadcrumb" }).filter({ visible: true });
-    const current = crumbs.locator('li[aria-current="page"]');
+    const current = crumbs.getByTitle(name, { exact: true });
+    await expect(current).toHaveAttribute("aria-current", "page");
     await expect(crumbs.getByRole("link", { name: /^Fasting lipid/ })).toBeVisible();
+    await expect(current).toBeVisible();
+    await expect(current).toHaveText(name);
     const cut = await current.evaluate((node) => node.scrollWidth > node.clientWidth);
     expect(cut, `${markerKey} crumb is cut`).toBe(false);
   }
@@ -272,6 +329,9 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
   await page.getByRole("button", { name: "Use the title MediWise made" }).click();
   await expect(titleInput).toHaveCount(0);
   await expect(heading).not.toHaveText(longTitle);
+  await expect(heading).toHaveText(generated);
+  await page.reload();
+  await expect(heading).toHaveText(generated);
 });
 
 /**
@@ -302,7 +362,10 @@ test("Trends keeps an eye on B12, filters by direction and status through the UR
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/trends");
+  const markers = await loadTrends(page);
+  const expected = markers
+    .filter((item) => item.direction === "worsening" && item.latestStatus === "watch")
+    .map((item) => `/trends/${item.markerKey}`);
   await showAll(page, "Needs attention");
   const b12 = page.getByTestId("watch-row").filter({ hasText: "Vitamin B12" });
   await expect(b12).toHaveCount(1);
@@ -332,7 +395,14 @@ test("Trends keeps an eye on B12, filters by direction and status through the UR
     );
     await expect(page.getByTestId("trend-status-watch")).toHaveAttribute("aria-pressed", "true");
   });
-  await expect(rows.first().or(page.getByTestId("trend-clear-filters"))).toBeVisible();
+  if (expected.length === 0) {
+    await expect(page.getByTestId("trend-clear-filters")).toBeVisible();
+  } else {
+    await expect(rows.first()).toBeVisible();
+    if (expected.length > 10) await showAll(page, "All markers");
+  }
+  await expect(rows).toHaveCount(expected.length);
+  expect(await linkPaths(rows)).toEqual(expected.toSorted());
   expect(await rows.count()).toBeLessThan(all);
 
   await page.goto("/trends?category=none&direction=stable");
@@ -377,15 +447,21 @@ test("a report opened low on Home starts at the top, and back restores the Home 
   const offset = await page.evaluate(() => window.scrollY);
   expect(offset).toBeGreaterThan(500);
 
+  type Frame = { y: number; home: boolean; report: boolean };
   await page.evaluate(() => {
-    const frames: { y: number; home: boolean }[] = [];
+    const frames: Frame[] = [];
     Object.assign(window, { reportFrames: frames });
+    let sawReport = false;
     const sample = () => {
+      const report = document.querySelector('[data-testid="report-done"]');
+      const visible = Boolean(report?.getClientRects().length);
+      sawReport ||= visible;
       frames.push({
+        report: visible,
         y: window.scrollY,
         home: document.querySelector('[data-testid="recent-report-link"]') !== null,
       });
-      if (frames.length < 90) requestAnimationFrame(sample);
+      if (frames.length < 90 || !sawReport) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
   });
@@ -393,9 +469,10 @@ test("a report opened low on Home starts at the top, and back restores the Home 
   await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId("report-done")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  const frames = await page.evaluate(
-    () => (window as unknown as { reportFrames: { y: number; home: boolean }[] }).reportFrames,
-  );
+  const sampled = () =>
+    page.evaluate(() => (window as unknown as { reportFrames: Frame[] }).reportFrames);
+  await expect.poll(async () => (await sampled()).some((f) => f.report && !f.home)).toBe(true);
+  const frames = await sampled();
   expect(frames.filter(({ home }) => !home).map(({ y }) => y)).toEqual(
     frames.filter(({ home }) => !home).map(() => 0),
   );
@@ -414,8 +491,19 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("value-chart")).toBeVisible();
     await expect(page.locator('[data-testid^="trend-point-"]')).toHaveCount(12);
     const chart = page.getByTestId("value-chart");
-    await expect(chart.locator(".recharts-line-dots circle").first()).toBeVisible();
-    const texts = chart.locator("text");
+    const dots = chart.getByTestId("chart-point");
+    await expect(dots).toHaveCount(11);
+    await expect(dots.filter({ visible: true })).toHaveCount(11);
+    const xs = await dots.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return Math.round(box.x + box.width / 2);
+      }),
+    );
+    expect(new Set(xs).size).toBe(11);
+    const dates = chart.getByText(/^\d{1,2}\s+[A-Z][a-z]{2,3}(?:\s+\d{2})?$/);
+    const texts = chart.getByText(/\S/).filter({ visible: true });
+    await expect.poll(() => dates.count()).toBeGreaterThan(1);
     await expect.poll(() => texts.count()).toBeGreaterThan(8);
     await expectNoOverlap(texts);
   });
@@ -439,35 +527,54 @@ for (const width of [360, 390]) {
 
     const tabs = bar.getByRole("link");
     await expect(tabs).toHaveCount(5);
-    const { left, right } = await bar.locator("ul").evaluate((list) => {
-      const [first, , upload, , last] = [...list.children].map((item) =>
-        item.getBoundingClientRect(),
-      );
-      return { left: upload!.left - first!.left, right: last!.right - upload!.right };
-    });
+    const names = ["Home", "Reports", "Upload", "Trends", "Profiles"];
+    await expect(tabs).toHaveText(names);
+    const tabLink = (name: string) =>
+      page.getByRole("link", { name: name === "Upload" ? "Upload a report" : name, exact: true });
+    const middle = bar.locator(tabLink("Upload"));
+    await expect(middle).toHaveAttribute("href", "/reports/upload");
+    await expect(middle).toHaveAccessibleName("Upload a report");
+    await expect(middle).toBeVisible();
+    const slot = async (name: string) => {
+      const item = bar.getByRole("listitem").filter({ has: tabLink(name) });
+      return item.evaluate((node) => {
+        const { left, right } = node.getBoundingClientRect();
+        return { left, right };
+      });
+    };
+    const home = await slot("Home");
+    const upload = await slot("Upload");
+    const profiles = await slot("Profiles");
+    expect(home.right).toBeLessThanOrEqual(upload.left);
+    expect(upload.right).toBeLessThanOrEqual(profiles.left);
+    const left = upload.left - home.left;
+    const right = profiles.right - upload.right;
     expect(Math.abs(left - right), `left ${left} px, right ${right} px`).toBeLessThanOrEqual(2);
-    const labels = await tabs.evaluateAll((links) =>
-      links.map((link) => {
-        const label = link.lastElementChild as HTMLElement;
-        const outer = link.getBoundingClientRect();
-        const inner = label.getBoundingClientRect();
+    for (const name of names) {
+      const link = bar.locator(tabLink(name));
+      const outer = await link.boundingBox();
+      if (!outer) throw new Error(`Missing tab bounds for ${name}`);
+      const text = link.getByText(name, { exact: true });
+      const label = await text.evaluate((node, box) => {
+        const inner = node.getBoundingClientRect();
         return {
-          text: label.textContent ?? "",
-          lines: Math.round(inner.height / parseFloat(getComputedStyle(label).lineHeight)),
-          inside: inner.left >= outer.left && inner.right <= outer.right,
-          clipped: label.scrollWidth > label.clientWidth,
+          lines: Math.round(inner.height / parseFloat(getComputedStyle(node).lineHeight)),
+          inside: inner.left >= box.x && inner.right <= box.x + box.width,
+          clipped: node.scrollWidth > node.clientWidth,
         };
-      }),
-    );
-    for (const label of labels) {
-      expect(label, label.text).toMatchObject({ lines: 1, inside: true, clipped: false });
+      }, outer);
+      expect(label, name).toMatchObject({ lines: 1, inside: true, clipped: false });
     }
 
     const corner = await launcher.boundingBox();
-    expect(corner).not.toBeNull();
-    for (const tab of await tabs.all()) {
+    if (!corner) throw new Error("Missing Ask launcher bounds");
+    const links = await tabs.all();
+    expect(links).toHaveLength(5);
+    for (const tab of links) {
       const tabBox = await tab.boundingBox();
-      if (!corner || !tabBox) continue;
+      if (!tabBox) throw new Error(`Missing tab bounds for ${await tab.getAttribute("href")}`);
+      expect(tabBox.width).toBeGreaterThan(0);
+      expect(tabBox.height).toBeGreaterThan(0);
       const apart =
         corner.x + corner.width <= tabBox.x ||
         tabBox.x + tabBox.width <= corner.x ||
@@ -521,6 +628,7 @@ for (const width of [390, 1280]) {
 
       const launcherTop = (await page.getByTestId("ask-launcher").boundingBox())?.y ?? 0;
       const links = page.getByTestId("site-footer").getByRole("link");
+      await expect(links).toHaveCount(5);
       for (const link of await links.all()) {
         const box = await link.boundingBox();
         expect
@@ -537,27 +645,62 @@ test("at 390 px the last footer link of every page sits clear of the tab bar and
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const report = await page.getByTestId("latest-report-link").getAttribute("href");
+  if (!report) throw new Error("Missing latest report link");
   const paths = [
-    "/",
-    "/reports",
-    report ?? "",
-    "/trends",
-    "/trends/glucose_fasting",
-    "/profiles",
-    "/settings",
-    "/credits",
-  ];
-  for (const path of paths) {
+    ["/", page.getByTestId("latest-report-link")],
+    ["/reports", page.locator('[aria-labelledby="reports-done"] a').first()],
+    [report, page.getByTestId("report-done")],
+    ["/trends", page.getByTestId("trend-row").first()],
+    ["/trends/glucose_fasting", page.getByTestId("value-chart")],
+    ["/profiles", page.getByTestId("profile-card").filter({ hasText: profileName })],
+    ["/settings", page.getByTestId("profile-csv")],
+    ["/credits", page.getByTestId("credits-balance")],
+  ] as const;
+  for (const [path, ready] of paths) {
     await page.goto(path);
+    await expect(ready).toBeVisible();
+    await expect(page.locator("header").getByTestId("profile-switcher-inline")).toContainText(
+      profileName,
+    );
     await expect(page.getByTestId("site-footer")).toBeVisible();
     await page.waitForLoadState("networkidle");
-    await page.evaluate(() =>
-      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }),
-    );
-    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe(path);
+    const bar = page.getByTestId("mobile-tab-bar");
+    await expect(bar).toBeVisible();
+    const minStep = 8;
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await expect
+      .poll(() =>
+        bar.evaluate(async (node, step) => {
+          const limit = document.documentElement.scrollHeight - innerHeight;
+          if (!node.hasAttribute("data-hidden") && limit >= step) {
+            const middle = limit >= 2 * step ? Math.floor(limit / 2) : 0;
+            if (scrollY !== middle) {
+              const moved = new Promise<void>((resolve) =>
+                window.addEventListener("scroll", () => resolve(), { once: true }),
+              );
+              window.scrollTo({ top: middle, behavior: "instant" });
+              await moved;
+            }
+          }
+          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+          const bottom = document.documentElement.scrollHeight - innerHeight;
+          const hidden = node.hasAttribute("data-hidden");
+          return (
+            Math.abs(scrollY - bottom) <= 1 &&
+            hidden === bottom >= step &&
+            (hidden
+              ? node.getBoundingClientRect().top >= innerHeight
+              : getComputedStyle(node).translate === "none")
+          );
+        }, minStep),
+      )
+      .toBe(true);
     await page.mouse.wheel(0, -20);
-    await expect(page.getByTestId("mobile-tab-bar")).not.toHaveAttribute("data-hidden");
-    await expect(page.getByTestId("mobile-tab-bar")).toHaveCSS("translate", "none");
+    await expect(bar).not.toHaveAttribute("data-hidden");
+    await expect(bar).toHaveCSS("translate", "none");
     const last = page.getByTestId("site-footer").getByRole("link").last();
     const hit = await last.evaluate((link) => {
       const { x, y, width, height } = link.getBoundingClientRect();
@@ -574,14 +717,18 @@ test("a pressed button and a pressed tab move with motion and stay still with re
   await page.goto("/profiles");
   const targets = [
     page.getByTestId("profile-add"),
-    page.getByTestId("mobile-tab-bar").getByRole("link").first(),
+    page.getByTestId("mobile-tab-bar").getByRole("link", { name: "Home", exact: true }),
   ];
   /** Presses the target, reads its translate and scale, and releases the pointer away from it so nothing opens. */
   const pressed = async (target: Locator) => {
     const box = (await target.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.waitForTimeout(300);
+    await expect
+      .poll(() =>
+        target.evaluate((node) => node.matches(":active") && node.getAnimations().length === 0),
+      )
+      .toBe(true);
     const style = await target.evaluate((node) => {
       const { translate, scale, transform } = getComputedStyle(node);
       return { translate, scale, transform };
@@ -612,14 +759,25 @@ for (const width of [320, 1280]) {
       .getByRole("heading", { name: `Ask about ${profileName}'s reports` });
     await expect(title).toBeVisible();
     const shown = await title.evaluate((node, first) => {
-      const text = node.firstChild!;
+      const start = (node.textContent ?? "").indexOf(first);
+      if (start < 0) throw new Error(`Missing first name ${first}`);
+      const end = start + first.length;
       const range = document.createRange();
-      const start = (text.textContent ?? "").indexOf(first);
-      range.setStart(text, start);
-      range.setEnd(text, start + first.length);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const next = offset + (text.textContent ?? "").length;
+        if (offset <= start && start < next) range.setStart(text, start - offset);
+        if (end <= next) {
+          range.setEnd(text, end - offset);
+          break;
+        }
+        offset = next;
+      }
+      const lines = new Set(Array.from(range.getClientRects(), (rect) => rect.top));
       return {
         clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight,
-        firstNameLines: range.getClientRects().length,
+        firstNameLines: lines.size,
       };
     }, profileName.split(" ")[0]!);
     expect(shown).toEqual({ clipped: false, firstNameLines: 1 });
@@ -634,6 +792,8 @@ test("on a phone the avatar menu opens Settings in two taps", async ({ page }) =
   await page.getByTestId("user-menu").click();
   await page.getByTestId("menu-settings").click();
   await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByTestId("language-select")).toBeVisible();
+  await expect(page.getByTestId("export-download")).toBeVisible();
 });
 
 test("compare takes the first and the last report, and one report never sits on both sides", async ({
@@ -703,7 +863,7 @@ async function latestFullPanelId(page: Page) {
 
 for (const locale of ["en", "hi"] as const) {
   test(`the doctor export in ${locale} keeps every marker row whole and the footer on each A4 and Letter page`, async ({
-    page,
+    isolatedPage: page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     if (locale === "hi") {
@@ -717,16 +877,21 @@ for (const locale of ["en", "hi"] as const) {
     await expect(page.getByTestId("export-download-pdf")).toBeVisible();
 
     const boxes = page.getByTestId("export-pages").locator("[data-page]");
-    await expect(boxes.first()).toBeAttached();
+    await expect.poll(() => boxes.count()).toBeGreaterThan(0);
     const layout = await page.evaluate(() => {
-      const empty = document.querySelector<HTMLElement>("[data-flow] ~ [data-page]")!;
-      const pages = [...document.querySelectorAll<HTMLElement>('[data-testid="export-pages"] > *')];
+      const source = document.querySelector('[data-testid="export-source"]');
+      if (!source) throw new Error("Missing export measurement copy");
+      const empty = source.querySelector<HTMLElement>("[data-page]");
+      if (!empty) throw new Error("Missing empty page template");
+      const pages = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-testid="export-pages"] [data-page]'),
+      );
       return {
-        rows: document.querySelectorAll("[data-flow] tr[data-atom]").length,
+        rows: source.querySelectorAll("[data-flow] tr[data-atom]").length,
         placed: pages.flatMap((box) =>
           [...box.querySelectorAll<HTMLElement>("[data-atom]")].map((atom) => atom.dataset.atom),
         ),
-        atoms: document.querySelectorAll("[data-flow] [data-atom]").length,
+        atoms: source.querySelectorAll("[data-flow] [data-atom]").length,
         pagedRows: pages.reduce(
           (sum, box) => sum + box.querySelectorAll("tr[data-atom]").length,
           0,
@@ -740,6 +905,8 @@ for (const locale of ["en", "hi"] as const) {
     expect(layout.pagedRows).toBe(layout.rows);
     expect(new Set(layout.placed).size).toBe(layout.atoms);
     expect(layout.placed).toHaveLength(layout.atoms);
+    const expectedIds = Array.from({ length: layout.atoms }, (_, index) => String(index));
+    expect(layout.placed).toEqual(expectedIds);
     expect(layout.tallest, "no page box grows past one page").toBeLessThanOrEqual(layout.limit);
     expect(layout.footers.length).toBeGreaterThan(1);
     for (const footer of layout.footers) expect(footer).toContain("Moon Labs");

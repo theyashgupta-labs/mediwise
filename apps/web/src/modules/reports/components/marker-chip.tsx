@@ -12,7 +12,7 @@ type MarkerChipProps = {
 
 export function MarkerChip({ reportId, markerKey, value, children }: MarkerChipProps) {
   return (
-    <Badge asChild variant="outline" className={chipClass}>
+    <Badge asChild variant="outline" data-card className={chipClass}>
       <Link {...markerLink(reportId, markerKey)}>
         {children}
         {value && (

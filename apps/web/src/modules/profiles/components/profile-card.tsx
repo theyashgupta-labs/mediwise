@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CalendarRange, Pencil, Trash2 } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { ageOn } from "@/common/utils/age";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/common/components/controls/button";
@@ -26,15 +27,16 @@ export function ProfileCard({
   downloadError,
   onDownload,
 }: ProfileCardProps) {
-  const t = useT();
-  const text = t.profiles.card;
+  const t = profilesMessages(useT());
+  const text = t.card;
   const details = [
-    t.profiles.relation[profile.relation],
+    t.relation[profile.relation],
     profile.dateOfBirth ? text.years(ageOn(profile.dateOfBirth)) : text.dateOfBirthMissing,
     profile.reportCount === 0 ? text.noReports : text.reports(profile.reportCount),
   ];
   return (
     <article
+      data-card
       className="flex h-full flex-col gap-4 rounded-xl border bg-card px-4 py-4"
       data-testid="profile-card"
     >
@@ -50,8 +52,8 @@ export function ProfileCard({
           <p className="text-sm text-muted-foreground">{details.join(" · ")}</p>
           {profile.dateOfBirthApproximate && (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-              <Badge variant="secondary">{t.profiles.approximate}</Badge>
-              {t.profiles.approximateBirthNote}
+              <Badge variant="secondary">{t.approximate}</Badge>
+              {t.approximateBirthNote}
             </p>
           )}
         </div>
@@ -82,7 +84,7 @@ export function ProfileCard({
         </div>
       </div>
       <ProfileCsvButton
-        caption={t.profiles.rows(profile.valueCount)}
+        caption={t.rows(profile.valueCount)}
         downloading={downloading}
         error={downloadError}
         onDownload={onDownload}

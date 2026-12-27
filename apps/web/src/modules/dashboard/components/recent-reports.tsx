@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { groupVisits, ReportStatusBadge } from "@/modules/reports";
 import type { RecentReport } from "../types";
@@ -13,7 +15,7 @@ type RecentReportsProps = {
 
 export function RecentReports({ reports, className }: RecentReportsProps) {
   const t = useT();
-  const text = t.dashboard.recent;
+  const text = dashboardMessages(t).recent;
   return (
     <Section
       id="recent-reports"
@@ -22,13 +24,13 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
       action={
         <Link
           to="/reports"
-          className="rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
         >
           {text.all}
         </Link>
       }
     >
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {groupVisits(reports).map((visit) => (
           <li key={visit.key} className="divide-y divide-dashed">
             {visit.reports.map((report) => (
@@ -37,7 +39,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
                 to="/reports/$reportId"
                 params={{ reportId: report.id }}
                 data-testid="recent-report-link"
-                className="flex items-center gap-3 py-3 pr-3 pl-4 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                className="flex items-center gap-3 py-3 pr-3 pl-4 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
@@ -52,7 +54,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
                   <span className="shrink-0 text-right">
                     <span className="block font-mono font-medium">{report.score}</span>
                     <span className="block text-xs text-muted-foreground capitalize">
-                      {report.tier && t.report.summary.tiers[report.tier]}
+                      {report.tier && reportMessages(t).summary.tiers[report.tier]}
                     </span>
                   </span>
                 ) : (

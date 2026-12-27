@@ -7,9 +7,9 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 /**
  * Creates the Style Dictionary that turns `tokens/*.json` into `build/tokens.css`.
  */
-export function createDictionary() {
+export async function createDictionary(source = [`${packageRoot}tokens/**/*.json`]) {
   const dictionary = new StyleDictionary({
-    source: [`${packageRoot}tokens/**/*.json`],
+    source,
     log: { verbosity: "silent", warnings: "disabled" },
     platforms: {
       css: {
@@ -22,7 +22,9 @@ export function createDictionary() {
     name: "mediwise/css",
     format: ({ dictionary: { allTokens } }) => cssFormat(allTokens),
   });
+  await dictionary.hasInitialized;
+  if (!dictionary.allTokens.length) throw new Error("No design tokens found.");
   return dictionary;
 }
 
-if (import.meta.main) await createDictionary().buildAllPlatforms();
+if (import.meta.main) await (await createDictionary()).buildAllPlatforms();

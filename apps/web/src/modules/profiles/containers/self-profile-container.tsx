@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { ProfileForm } from "../components/profile-form";
 import { useProfileMutations, useProfiles } from "../hooks/use-profiles";
 
@@ -13,7 +14,7 @@ export function SelfProfileContainer({ onSaved }: SelfProfileContainerProps) {
   const profiles = useProfiles();
   const { update } = useProfileMutations();
   const self = profiles.data?.find((profile) => profile.isSelf);
-  const text = useT().profiles.self;
+  const text = profilesMessages(useT()).self;
 
   if (profiles.isPending) return <LoadingState variant="card" />;
   if (!self) {

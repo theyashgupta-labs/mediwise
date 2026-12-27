@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 import { CappedList } from "@/common/components/capped-list";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
@@ -20,7 +21,7 @@ const columns =
 const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const t = useT();
   const latest = item.points.at(-1);
-  const direction = t.trends.direction[item.direction];
+  const direction = trendsMessages(t).direction[item.direction];
   return (
     <Link
       to="/trends/$markerKey"
@@ -28,7 +29,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
       data-testid="trend-row"
       className={cn(
         columns,
-        "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
+        "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
       )}
     >
       <span className="min-w-0">
@@ -62,9 +63,9 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
 });
 
 export const TrendList = memo(function TrendList({ items }: TrendListProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
-    <div className="@container overflow-hidden rounded-xl border bg-card">
+    <div data-card className="@container overflow-hidden rounded-xl border bg-card">
       <div
         aria-hidden
         className={cn(
@@ -72,11 +73,11 @@ export const TrendList = memo(function TrendList({ items }: TrendListProps) {
           "hidden border-b px-4 py-2 text-xs font-medium text-muted-foreground @2xl:grid",
         )}
       >
-        <span>{t.trends.columns.marker}</span>
-        <span>{t.trends.controls.direction}</span>
-        <span>{t.trends.columns.trend}</span>
-        <span className="text-right">{t.trends.columns.latest}</span>
-        <span className="text-right">{t.trends.columns.lastChange}</span>
+        <span>{t.columns.marker}</span>
+        <span>{t.controls.direction}</span>
+        <span>{t.columns.trend}</span>
+        <span className="text-right">{t.columns.latest}</span>
+        <span className="text-right">{t.columns.lastChange}</span>
       </div>
       <CappedList items={items} first={10} itemKey={(item) => item.markerKey}>
         {(item) => <TrendRow item={item} />}

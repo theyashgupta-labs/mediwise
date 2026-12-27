@@ -7,6 +7,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { EpisodesSectionContainer } from "@/modules/episodes";
 import { Button } from "@/common/components/controls/button";
 import { ProfileCard } from "../components/profile-card";
@@ -25,7 +26,7 @@ export function ProfilesContainer() {
   const [removing, setRemoving] = useState<Profile>();
   const saving = editing === "new" ? create : update;
   const atLimit = (profiles.data?.length ?? 0) >= maxProfilesPerUser;
-  const text = useT().profiles.page;
+  const text = profilesMessages(useT()).page;
 
   function openSheet(target: Profile | "new") {
     create.reset();

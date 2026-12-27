@@ -105,3 +105,25 @@ export const accountExportLimit = hourlyLimit<Context<AuthEnv>>({
   key: (c) => c.var.userId,
   detail: accountDetail,
 });
+
+function userLimit(method: "GET" | "POST", perHour: number) {
+  return hourlyLimit<Context<AuthEnv>>({
+    perHour,
+    method,
+    key: (c) => c.var.userId,
+    detail: {
+      en: `You can do this ${perHour} times in one hour. Try again later.`,
+      hi: `आप यह एक घंटे में ${perHour} बार कर सकते हैं। बाद में फिर से कोशिश करें।`,
+    },
+  });
+}
+
+export const questionPackLimit = userLimit("POST", 60);
+export const profileExportLimit = userLimit("GET", 120);
+export const yearReviewIntroLimit = userLimit("POST", 120);
+export const episodeViewLimit = userLimit("GET", 1200);
+export const reportUploadedLimit = userLimit("POST", 120);
+export const reportRetryLimit = userLimit("POST", 120);
+export const reportTranslationLimit = userLimit("POST", 300);
+export const shareCreateLimit = userLimit("POST", 120);
+export const adminRetryLimit = userLimit("POST", 300);

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FormError } from "@/common/components/form-error";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import { Field } from "@/common/components/controls/field";
 import { Input } from "@/common/components/controls/input";
@@ -33,7 +34,7 @@ export function ReportEpisode({
   onRemove,
   bare = false,
 }: ReportEpisodeProps) {
-  const t = useT().episodes;
+  const t = episodesMessages(useT());
   const text = t.report;
   const [choice, setChoice] = useState(episodes[0]?.id ?? newEpisode);
   const [name, setName] = useState("");
@@ -42,7 +43,10 @@ export function ReportEpisode({
   const body = (
     <>
       {current ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+        <div
+          data-card
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"
+        >
           <p className="flex flex-wrap items-center gap-2">
             <Layers className="size-4 text-primary" aria-hidden />
             {text.partOf}{" "}

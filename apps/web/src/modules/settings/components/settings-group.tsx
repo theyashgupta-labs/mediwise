@@ -23,7 +23,9 @@ export function SettingsGroup({ title, label, description, children }: SettingsG
         )}
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
-      <div className="min-w-0 divide-y overflow-hidden rounded-xl border bg-card">{children}</div>
+      <div data-card className="min-w-0 divide-y overflow-hidden rounded-xl border bg-card">
+        {children}
+      </div>
     </section>
   );
 }

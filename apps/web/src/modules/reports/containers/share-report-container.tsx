@@ -2,6 +2,7 @@ import { Share2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { IconAction } from "@/common/components/icon-action";
 import { ShareDialog } from "../components/share-dialog";
 import { shareDate, shareUrl } from "../config/share";
@@ -10,7 +11,7 @@ import { useCreateShare, useEndShare } from "../hooks/use-shares";
 type ShareReportContainerProps = { reportId: string };
 
 export function ShareReportContainer({ reportId }: ShareReportContainerProps) {
-  const t = useT();
+  const t = reportsMessages(useT());
   const create = useCreateShare();
   const end = useEndShare();
   const [open, setOpen] = useState(false);
@@ -35,7 +36,7 @@ export function ShareReportContainer({ reportId }: ShareReportContainerProps) {
     if (!link) return;
     navigator.clipboard.writeText(link.url).then(
       () => setCopied(true),
-      () => toast.error(t.reports.share.copyError),
+      () => toast.error(t.share.copyError),
     );
   }
 
@@ -46,7 +47,7 @@ export function ShareReportContainer({ reportId }: ShareReportContainerProps) {
       {
         onSuccess: () => {
           setOpen(false);
-          toast.success(t.reports.share.ended);
+          toast.success(t.share.ended);
         },
       },
     );
@@ -54,7 +55,7 @@ export function ShareReportContainer({ reportId }: ShareReportContainerProps) {
 
   return (
     <>
-      <IconAction label={t.reports.share.button} onClick={start} data-testid="report-share">
+      <IconAction label={t.share.button} onClick={start} data-testid="report-share">
         <Share2 aria-hidden />
       </IconAction>
       <ShareDialog

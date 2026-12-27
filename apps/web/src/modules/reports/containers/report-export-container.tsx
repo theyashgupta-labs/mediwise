@@ -3,6 +3,8 @@ import { getRouteApi } from "@tanstack/react-router";
 import { FileClock } from "lucide-react";
 import { useRef } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
+import { reportMessages } from "@/config/messages/report";
 import { formatShortLocalDate } from "@/common/utils/date";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
@@ -34,6 +36,7 @@ function usePrintOnce(ready: boolean) {
 
 function Content() {
   const t = useT();
+  const text = reportsMessages(t).export;
   const { reportId } = route.useParams();
   const report = useReport(reportId);
   const profiles = useProfiles();
@@ -49,43 +52,24 @@ function Content() {
     return (
       <ErrorState
         level={1}
-        message={t.reports.export.loadError}
+        message={text.loadError}
         onRetry={() => paused.forEach((read) => void read.refetch())}
       />
     );
   }
   if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
-    return (
-      <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => report.refetch()} />
-    );
+    return <ErrorState level={1} message={text.loadError} onRetry={() => report.refetch()} />;
   }
   if (profiles.isError) {
-    return (
-      <ErrorState
-        level={1}
-        message={t.reports.export.profileError}
-        onRetry={() => profiles.refetch()}
-      />
-    );
+    return <ErrorState level={1} message={text.profileError} onRetry={() => profiles.refetch()} />;
   }
   if (earlier.isError) {
-    return (
-      <ErrorState
-        level={1}
-        message={t.reports.export.previousError}
-        onRetry={() => earlier.refetch()}
-      />
-    );
+    return <ErrorState level={1} message={text.previousError} onRetry={() => earlier.refetch()} />;
   }
   if (report.data.status !== "done") {
     return (
-      <EmptyState
-        level={1}
-        icon={FileClock}
-        title={t.reports.export.notReadyTitle}
-        body={t.reports.export.notReadyBody}
-      />
+      <EmptyState level={1} icon={FileClock} title={text.notReadyTitle} body={text.notReadyBody} />
     );
   }
 
@@ -101,7 +85,7 @@ function Content() {
       firstName={profile?.name}
       onPrint={() => window.print()}
       onPaged={printOnce}
-      notice={failed ? t.report.translation.failed : undefined}
+      notice={failed ? reportMessages(t).translation.failed : undefined}
       actions={<ShareReportContainer reportId={reportId} />}
     />
   );

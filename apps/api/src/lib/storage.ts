@@ -14,7 +14,10 @@ function unwrap<T>({ data, error }: { data: T | null; error: Error | null }): T 
 export async function ensureReportsBucket() {
   const { data } = await supabase.storage.getBucket(reportsBucket);
   if (data) return;
-  unwrap(await supabase.storage.createBucket(reportsBucket, { public: false }));
+  const { error } = await supabase.storage.createBucket(reportsBucket, { public: false });
+  if (!error) return;
+  const { data: existing } = await supabase.storage.getBucket(reportsBucket);
+  if (!existing) throw error;
 }
 
 /** Returns a URL the client can PUT one file to, valid for 2 hours. */

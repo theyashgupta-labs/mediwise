@@ -203,8 +203,9 @@ export async function renderApp(
       <RouterProvider router={router} />
     </Providers>,
   );
-  await act(() => router.navigate({ href: path, replace: true }));
-  return { ...view, onlineManager };
+  const navigate = (href: string) => act(() => router.navigate({ href, replace: true }));
+  await navigate(path);
+  return { ...view, onlineManager, navigate };
 }
 
 /** Renders one container inside the app providers, for a page that has no route. */

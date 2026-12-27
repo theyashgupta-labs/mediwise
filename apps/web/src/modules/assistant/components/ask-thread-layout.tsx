@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { PageHeader } from "@/common/components/page-header";
 import { GlassButton, GlassSurface } from "@/common/components/surface/glass";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import {
   Sheet,
   SheetClose,
@@ -48,7 +49,7 @@ export function AskThreadLayout({
   factCard,
   onCloseFact,
 }: AskThreadLayoutProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const leftNote = left >= 1 && left <= 5 && (
     <span data-testid="assistant-left" className="text-sm text-muted-foreground">
       {t.left(left)}
@@ -141,7 +142,11 @@ export function AskThreadLayout({
         </section>
         {wide && (
           <aside aria-label={t.fact.title}>
-            <div className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6">
+            <div
+              data-testid="ask-fact-card"
+              data-card
+              className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6"
+            >
               {factCard ? factCard : <p className="text-muted-foreground">{t.fact.hint}</p>}
             </div>
           </aside>

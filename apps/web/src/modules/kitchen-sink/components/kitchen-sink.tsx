@@ -80,6 +80,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { locales } from "@/config/messages";
 import { en } from "@/config/messages/en";
+import { reportMessages } from "@/config/messages/report";
 import { hi } from "@/config/messages/hi";
 
 import {
@@ -190,7 +191,7 @@ function SampleHeader({ title, ...props }: ComponentProps<typeof PageHeader>) {
   );
 }
 
-function Specimens() {
+function Specimens({ theme }: { theme: (typeof themes)[number] }) {
   const messages = { en, hi };
   const id = useId();
   return (
@@ -199,7 +200,10 @@ function Specimens() {
         <div className="grid grid-cols-3 gap-3 @lg:grid-cols-4">
           {swatches.map((swatch) => (
             <div key={swatch.name} className="space-y-1.5">
-              <div className={`h-10 rounded-md border ${swatch.className}`} />
+              <div
+                data-card={swatch.className === "bg-card" || undefined}
+                className={`h-10 rounded-md border ${swatch.className}`}
+              />
               <p className="font-mono text-xs text-muted-foreground">{swatch.name}</p>
             </div>
           ))}
@@ -398,7 +402,7 @@ function Specimens() {
             Markers this panel did not test.
           </TabsContent>
         </Tabs>
-        <Progress value={62} aria-label="Upload progress" />
+        <Progress data-testid={`sink-${theme}-progress`} value={62} aria-label="Upload progress" />
         <Separator />
         <div className="flex items-center gap-3">
           <Skeleton className="size-10 rounded-full" />
@@ -517,7 +521,7 @@ function Specimens() {
               <div key={`${locale}-${size}`} lang={locale}>
                 <ScoreRing
                   score={89}
-                  tier={messages[locale].report.summary.tiers.platinum}
+                  tier={reportMessages(messages[locale]).summary.tiers.platinum}
                   size={size}
                 />
               </div>
@@ -607,7 +611,7 @@ function Specimens() {
 
       <Specimen title="GlassCard">
         <Backdrop className="pt-14">
-          <GlassCard>
+          <GlassCard data-testid={`sink-${theme}-glass-card`}>
             <CardHeader>
               <CardTitle>Sign in</CardTitle>
               <CardDescription>Sign in to see your reports.</CardDescription>
@@ -615,7 +619,9 @@ function Specimens() {
             <CardContent className="text-sm">A frame, never a result.</CardContent>
             <CardFooter className="gap-2">
               <Button size="sm">Sign in</Button>
-              <GlassButton size="sm">Create an account</GlassButton>
+              <GlassButton size="sm" data-testid={`sink-${theme}-create-account`}>
+                Create an account
+              </GlassButton>
             </CardFooter>
           </GlassCard>
         </Backdrop>
@@ -728,7 +734,7 @@ export function KitchenSink() {
             <h2 className="text-sm font-medium text-muted-foreground">
               {theme === "light" ? "Light" : "Dark"}
             </h2>
-            <Specimens />
+            <Specimens theme={theme} />
           </section>
         ))}
       </div>

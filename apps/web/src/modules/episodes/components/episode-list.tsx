@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Badge } from "@/components/ui/badge";
 import { formatEpisodeDate } from "../config/episodes";
 import type { EpisodeItem } from "../types";
@@ -9,9 +10,9 @@ type EpisodeListProps = {
 };
 
 export function EpisodeList({ episodes }: EpisodeListProps) {
-  const t = useT().episodes;
+  const t = episodesMessages(useT());
   return (
-    <ul className="divide-y rounded-xl border bg-card" data-testid="episode-list">
+    <ul data-card className="divide-y rounded-xl border bg-card" data-testid="episode-list">
       {episodes.map((episode) => (
         <li
           key={episode.id}

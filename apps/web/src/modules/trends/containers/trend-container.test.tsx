@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
 import { screen, waitFor } from "@testing-library/react";
+import { compile } from "tailwindcss";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
@@ -124,13 +126,43 @@ test("a trend with a change names its direction in visible text and marks only t
   await renderApp("/trends/tsh");
 
   const word = await screen.findByText(messages.en.trends.direction.worsening);
-  expect(word.className).not.toContain("sr-only");
+  const ancestors: HTMLElement[] = [];
+  for (let el: HTMLElement | null = word; el; el = el.parentElement) {
+    expect(el.className).not.toContain("sr-only");
+    ancestors.push(el);
+  }
+  const tokens = readFileSync("../../packages/design-tokens/build/tokens.css", "utf8");
+  const compiler = await compile(`${tokens}\n@tailwind utilities;`);
+  const sheet = document.createElement("style");
+  sheet.textContent = compiler.build(ancestors.flatMap((el) => [...el.classList]));
+  document.head.append(sheet);
+  try {
+    for (const el of ancestors) {
+      const style = getComputedStyle(el);
+      expect(el.hidden).toBe(false);
+      expect(style.display).not.toBe("none");
+      expect(style.visibility).not.toMatch(/hidden|collapse/);
+      expect(Number.parseFloat(style.opacity || "1")).toBeGreaterThan(0);
+      expect(style.clip).toMatch(/^(auto)?$/);
+      expect(style.getPropertyValue("clip-path")).toMatch(/^(none)?$/);
+    }
+  } finally {
+    sheet.remove();
+  }
+
+  const chart = screen.getByRole("img", {
+    name: /: 2\.1 µIU\/mL \(Optimal\), .*: 3\.7 µIU\/mL \(Watch\) \(Latest\),/,
+  });
   await waitFor(() => expect(screen.getAllByTestId("chart-tick")).toHaveLength(1));
-  expect(
-    screen.getByRole("img", {
-      name: /: 2\.1 µIU\/mL \(Optimal\), .*: 3\.7 µIU\/mL \(Watch\) \(Latest\),/,
-    }),
-  ).toBeTruthy();
+  const tick = screen.getByTestId("chart-tick");
+  expect(chart.contains(tick)).toBe(true);
+  const positions = Array.from(chart.querySelectorAll("circle"), (dot) =>
+    Number(dot.getAttribute("cx")),
+  );
+  expect(positions).toHaveLength(2);
+  expect(Math.max(...positions)).toBeGreaterThan(Math.min(...positions));
+  const centre = Number(tick.getAttribute("x")) + Number(tick.getAttribute("width")) / 2;
+  expect(centre).toBeCloseTo(Math.max(...positions));
 });
 
 test("a failed trend request has a page heading", async () => {

@@ -1,20 +1,36 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { runQuietLoad } from "@/common/utils/reload-new-build";
 
-type PagedExportProps = { children: ReactNode; footer: ReactNode; onPaged?: () => void };
+export type PrintFailure = "import" | "layout";
 
-export function PagedExport({ children, footer, onPaged }: PagedExportProps) {
+type PagedExportProps = {
+  children: ReactNode;
+  footer: ReactNode;
+  onPaged?: () => void;
+  onFailure: (failure: PrintFailure) => void;
+};
+
+export function PagedExport({ children, footer, onPaged, onFailure }: PagedExportProps) {
   const source = useRef<HTMLDivElement>(null);
   const pages = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     let live = true;
-    void Promise.all([import("../config/paginate"), document.fonts.ready]).then(
-      ([{ paginate }]) => {
+    async function prepare() {
+      let failure: PrintFailure = "import";
+      try {
+        const { paginate } = await runQuietLoad(() => import("../config/paginate"));
+        if (!live) return;
+        failure = "layout";
+        await document.fonts?.ready;
         if (!live || !source.current || !pages.current) return;
         paginate(source.current, pages.current);
         onPaged?.();
-      },
-    );
+      } catch {
+        if (live) onFailure(failure);
+      }
+    }
+    void prepare();
     return () => {
       live = false;
     };
@@ -24,6 +40,7 @@ export function PagedExport({ children, footer, onPaged }: PagedExportProps) {
     <div data-paged aria-hidden className="text-[9pt] leading-snug">
       <div
         ref={source}
+        data-testid="export-source"
         inert
         className="pointer-events-none fixed top-0 -left-[10000px] w-[186mm] print:hidden"
       >

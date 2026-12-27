@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { InferResponseType } from "hono/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { api } from "@/lib/api";
 import { fakeNetwork, never, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 

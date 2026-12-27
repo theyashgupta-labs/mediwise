@@ -226,7 +226,7 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 ### 5. Verify
 
 1. Create a smoke test user in Supabase, Authentication, Users, Add user. Select Auto Confirm User.
-2. Run the smoke test (next section). Check each result through `GET /me`. Follow the manual steps for the profile checks.
+2. Run the smoke test (next section). Check each result through `GET /me`.
 3. Open the web URL. Sign in. [Give the account a credit](#report-credits). Upload a report with lab results. Make sure the report goes to `done` and shows a score.
 
 ## Google sign-in
@@ -387,11 +387,11 @@ After the API returns 200 with `status` set to `ok`, the script continues.
 1. If you set `WEB_URL`, it checks CORS with another `GET /health` request. It also checks the SPA rewrite and the `noindex` header on `/share/*`.
 2. It checks that `GET /share/:token` returns 404 for an unknown token without sign-in.
 3. It signs in through Supabase and checks `GET /me`.
-4. The script stops at `POST /profiles` with HTTP 400. Its sample omits `permissionConfirmed` for a family member. The script prints `FAIL  POST /profiles` and hides the response body. To see the field, send the same request without `curl -f`.
-5. Use the smoke account to create a fictional adult family profile with the required permission confirmation.
-6. Check that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
-7. Check that `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
-8. Delete the test profile. Check that `DELETE /profiles/:id` returns 204.
+4. It sends `POST /profiles` with `permissionConfirmed` set to `true` to create a test profile.
+5. It reads the profile ID from the response.
+6. It checks that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
+7. It checks that the response to `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
+8. It deletes the test profile with `DELETE /profiles/:id`.
 
 ```sh
 API_URL=https://mediwise-api-ij2v.onrender.com \
@@ -749,7 +749,7 @@ Run these from `apps/api` with the target environment loaded.
 
 ### Before a re-read
 
-The command retries reports in `processing` with saved results. It skips a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts them as failures. After a failure, the command restores `done` only if the report has no unfinished job.
+The command retries reports in `processing` with saved results. It does not read a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts these reports as `failed`, not as `skipped`. After a failure, the command restores `done` only if the report has no unfinished job.
 
 The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for classification retries, study reads and lab processing. Only reports with extracted lab results need a narrative.
 
@@ -782,6 +782,12 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 - `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Current drafts, and queued or paused reports that have not used a credit yet, also count.
 - `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing, blank or invalid header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
+- `POST /me/question-packs` allows 60 requests per hour per user when the assistant is on.
+- `GET /profiles/:id/export.csv` and `POST /profiles/:id/year-review/intro` each allow 120 requests per hour per user. A `HEAD` request for the CSV also counts toward the export limit.
+- `GET /episodes/:id` allows 1,200 requests per hour per user. A `HEAD` request also counts.
+- `POST /reports/:id/uploaded`, `POST /reports/:id/retry` and `POST /reports/:id/share` each allow 120 requests per hour per user.
+- `POST /reports/:id/translation` allows 300 requests per hour per user.
+- `POST /admin/reports/:id/retry` allows 300 requests per hour per admin across all report owners.
 - Each hourly limit above counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
 - Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
 - Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.

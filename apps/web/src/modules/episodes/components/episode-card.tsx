@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Layers } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import { formatEpisodeDate } from "../config/episodes";
 import type { EpisodeItem } from "../types";
@@ -10,11 +11,12 @@ type EpisodeCardProps = {
 };
 
 export function EpisodeCard({ episode }: EpisodeCardProps) {
-  const t = useT().episodes;
+  const t = episodesMessages(useT());
   const headingId = `episode-card-${episode.id}`;
   return (
     <section
       aria-labelledby={headingId}
+      data-card
       className="flex flex-col gap-4 rounded-xl border bg-card p-6 sm:flex-row sm:items-center sm:justify-between"
     >
       <div className="flex min-w-0 gap-3">
