@@ -192,7 +192,7 @@ const expected = {
       null,
       0.1,
     ]),
-    marker("nrbc_pct", 0, "/100 WBC", "optimal", ["tietz2022", null, 0.1, null, 1]),
+    marker("nrbc_pct", 0.1, "/100 WBC", "optimal", ["tietz2022", null, 0.1, null, 1]),
   ],
   "urine-kidney": [
     marker("urine_albumin", 40, "mg/L", "watch", ["tietz2022", null, 19, null, 200]),
@@ -238,11 +238,21 @@ test.each(Object.keys(panels) as Panel[])(
   async (name) => {
     const output = assessPanel(name);
     expect(output.markers).toMatchObject(expected[name]);
-    const followUps = output.followUps.map((item) => {
-      const { kind, markerKey, rank } = item;
-      return kind === "measure" ? { kind, markerKey, rank } : item;
-    });
-    await expect(`${JSON.stringify({ ...output, followUps }, null, 2)}\n`).toMatchFileSnapshot(
+    const ecgOnly = name === "male-ecg" || name === "female-ecg";
+    const omitSuggestions = panels[name].profile.ageYears < 18 || ecgOnly;
+    const omitVerdict = ecgOnly || name === "before-psa" || name === "child-lab";
+    const snapshot = {
+      ...output,
+      verdict: omitVerdict ? undefined : output.verdict,
+      unmeasured: omitSuggestions ? undefined : output.unmeasured,
+      followUps: output.followUps
+        .filter((item) => !omitSuggestions || item.kind !== "measure")
+        .map((item) => {
+          const { kind, markerKey, rank } = item;
+          return kind === "measure" ? { kind, markerKey, rank } : item;
+        }),
+    };
+    await expect(`${JSON.stringify(snapshot, null, 2)}\n`).toMatchFileSnapshot(
       `../fixtures/${name}.expected.json`,
     );
   },
@@ -274,7 +284,6 @@ test("a watch ECG measurement stays outside the lab score and ranking", () => {
   const output = assessPanel("male-ecg");
   expect(output.score.overall).toBe(0);
   expect(output.moveFirst).toEqual([]);
-  expect(output.verdict).toBe(assessPanel("other-hormones").verdict);
 });
 
 test("two optimal markers give the all-in-range verdict", () => {

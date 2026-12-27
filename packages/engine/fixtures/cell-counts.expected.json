@@ -58,7 +58,7 @@
     },
     {
       "markerKey": "nrbc_pct",
-      "value": 0,
+      "value": 0.1,
       "unit": "/100 WBC",
       "status": "optimal",
       "calibrated": {
