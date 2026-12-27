@@ -7,12 +7,12 @@ type Failure = { key?: string; message: string };
 
 const legacy = Object.entries({
   "MEDI-232-O4": [
-    "320px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(1) > div:nth-child(2) > section:nth-child(10) > div:nth-child(3) > div:nth-child(1) outside viewport",
-    "320px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(1) > div:nth-child(2) > section:nth-child(22) > div:nth-child(2) > div:nth-child(2) > div:nth-child(1) > div:nth-child(3) > button:nth-child(2) outside #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(1) > div:nth-child(2) > section:nth-child(22) > div:nth-child(2) > div:nth-child(2) > div:nth-child(1)",
-    "320px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(2) > div:nth-child(2) > section:nth-child(10) > div:nth-child(3) > div:nth-child(1) outside viewport",
-    "320px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(2) > div:nth-child(2) > section:nth-child(22) > div:nth-child(2) > div:nth-child(2) > div:nth-child(1) > div:nth-child(3) > button:nth-child(2) outside #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(2) > div:nth-child(2) > section:nth-child(22) > div:nth-child(2) > div:nth-child(2) > div:nth-child(1)",
-    "390px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(1) > div:nth-child(2) > section:nth-child(10) > div:nth-child(3) > div:nth-child(1) outside viewport",
-    "390px /dev/kitchen-sink #content > div:nth-child(1) > div:nth-child(2) > section:nth-child(2) > div:nth-child(2) > section:nth-child(10) > div:nth-child(3) > div:nth-child(1) outside viewport",
+    '320px /dev/kitchen-sink [data-testid="sink-light-progress"] > [data-slot="progress-indicator"] outside viewport',
+    '320px /dev/kitchen-sink [data-testid="sink-light-create-account"] outside [data-testid="sink-light-glass-card"]',
+    '320px /dev/kitchen-sink [data-testid="sink-dark-progress"] > [data-slot="progress-indicator"] outside viewport',
+    '320px /dev/kitchen-sink [data-testid="sink-dark-create-account"] outside [data-testid="sink-dark-glass-card"]',
+    '390px /dev/kitchen-sink [data-testid="sink-light-progress"] > [data-slot="progress-indicator"] outside viewport',
+    '390px /dev/kitchen-sink [data-testid="sink-dark-progress"] > [data-slot="progress-indicator"] outside viewport',
   ],
 }).flatMap(([defect, keys]) => keys.map((key) => ({ key, defect })));
 
@@ -52,6 +52,11 @@ function measureOverflow() {
     if (node.id && !generated.test(node.id)) return "#" + CSS.escape(node.id);
     const parent = node.parentElement;
     if (!parent) return node.localName;
+    const slot = node.getAttribute("data-slot");
+    if (slot && parent.hasAttribute("data-testid")) {
+      const target = `${selector(parent)} > [data-slot="${CSS.escape(slot)}"]`;
+      if (document.querySelectorAll(target).length === 1) return target;
+    }
     return `${selector(parent)} > ${node.localName}:nth-child(${Array.from(parent.children).indexOf(node) + 1})`;
   }
 
@@ -80,14 +85,25 @@ function measureOverflow() {
     );
   }
 
+  function visuallyHidden(style: CSSStyleDeclaration) {
+    return (
+      style.position === "absolute" &&
+      style.margin === "-1px" &&
+      style.overflow === "hidden" &&
+      style.clipPath === "inset(50%)" &&
+      style.whiteSpace === "nowrap"
+    );
+  }
+
   type Boundary = { node: Element | "viewport"; left: number; right: number };
   function inspect(node: Element, boundaries: Boundary[]) {
     const style = getComputedStyle(node);
     if (
       style.display === "none" ||
       style.opacity === "0" ||
-      node.matches(".sr-only") ||
-      style.clip === "rect(0px, 0px, 0px, 0px)"
+      visuallyHidden(style) ||
+      ((style.position === "absolute" || style.position === "fixed") &&
+        style.clip === "rect(0px, 0px, 0px, 0px)")
     )
       return;
     const box = node.getBoundingClientRect();
@@ -100,7 +116,7 @@ function measureOverflow() {
       if (
         !protrudes &&
         node !== document.body &&
-        node.matches(".overflow-x-auto, .overflow-x-scroll") &&
+        node.hasAttribute("data-scroll-x") &&
         (style.overflowX === "auto" || style.overflowX === "scroll") &&
         node.scrollWidth > node.clientWidth &&
         box.left >= 0 &&
@@ -125,7 +141,16 @@ test("the gate detects document overflow, clipped content and a protruding card 
   <div id="wide" style="width:calc(100vw + 20px)"><div id="nested"></div></div>
   <div style="position:relative;left:-0.5px"></div>
   <div style="overflow:hidden"><div id="clipped" style="width:calc(100vw + 10px)"></div></div>
-  <div class="overflow-x-auto bg-card" style="width:100px;overflow-x:auto"><div id="table" style="width:200vw"></div></div>
+  <div data-scroll-x class="overflow-x-auto bg-card" style="width:100px;overflow-x:auto"><div id="table" style="width:200vw"></div></div>
+  <div class="overflow-x-auto bg-card" id="unmarked" style="width:100px;overflow-x:auto"><div id="scroll-child" style="width:112px"></div></div>
+  <div class="sr-only" id="visible" style="position:relative;left:-4px;clip:rect(0,0,0,0);background:black"></div>
+  <div class="sr-only" id="unclipped" style="position:absolute;left:-7px;width:1px;height:1px;margin:-1px;overflow:hidden;white-space:nowrap;background:black"></div>
+  <div style="position:absolute;left:-8px;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border-width:0"></div>
+  <div style="position:absolute;left:-8px;width:1px;height:1px;padding:8px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;box-sizing:border-box"></div>
+  <div data-testid="progress" style="overflow:hidden">
+    <div data-slot="progress-indicator" style="position:relative;left:-9px"></div>
+    <div data-testid="extra" style="position:relative;left:-3px"></div>
+  </div>
   <div style="overflow-y:auto"><div id="vertical-child" style="width:calc(100vw + 6px)"></div></div>
   <div id="sheet" style="position:fixed;left:0;width:calc(100vw + 8px)">
     <div><div id="sheet-child" style="width:calc(100% + 7px)"></div></div>
@@ -139,6 +164,14 @@ test("the gate detects document overflow, clipped content and a protruding card 
     { key: "html scrollWidth", pixels: 20 },
     { key: "#wide outside viewport", pixels: 20 },
     { key: "#clipped outside viewport", pixels: 10 },
+    { key: "#scroll-child outside #unmarked", pixels: 12 },
+    { key: "#visible outside viewport", pixels: 4 },
+    { key: "#unclipped outside viewport", pixels: 8 },
+    {
+      key: '[data-testid="progress"] > [data-slot="progress-indicator"] outside viewport',
+      pixels: 9,
+    },
+    { key: '[data-testid="extra"] outside viewport', pixels: 3 },
     { key: "#vertical-child outside viewport", pixels: 6 },
     { key: "#sheet outside viewport", pixels: 8 },
     { key: "#sheet-child outside #sheet", pixels: 7 },
