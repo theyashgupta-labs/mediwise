@@ -2396,6 +2396,19 @@ test("a missing age stops the read after extraction and before mapping", async (
   expect(calls).toEqual(["record_extraction"]);
 });
 
+test("a retry extracts the remaining lab again when a twin now covers the first page", async () => {
+  const calls = await labWithoutBirthDate(true);
+  files.rows[0]!.sha256 = "hash";
+  files.rows[1]!.pageClasses = ["lab_panel"];
+  await expectMissingAge("first");
+  files.known = true;
+  files.person.dateOfBirth = "1988-01-01";
+
+  await expect(studyJob("second")).resolves.toBe(true);
+  expect(calls.filter((name) => name === "record_extraction")).toHaveLength(2);
+  expect(files.saveResult.mock.calls[0]![2]).toMatchObject([{ reportFileId: "file-1" }]);
+});
+
 test("a printed age allows mapping without a birth date", async () => {
   const calls = await labWithoutBirthDate(false, 42);
   await expect(studyJob("printed")).resolves.toBe(true);

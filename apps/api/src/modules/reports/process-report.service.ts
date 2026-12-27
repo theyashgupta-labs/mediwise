@@ -71,7 +71,7 @@ import {
   hasQueuedDeletion,
   queueStorageDeletion,
 } from "../storage-deletions/index.js";
-import { studyClasses } from "./reports.pages.js";
+import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
@@ -190,7 +190,6 @@ async function sortFiles(
   for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
-  const labOnly: string[] = [];
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
@@ -227,9 +226,9 @@ async function sortFiles(
         }
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
-        if (!reread && !file.pageClasses) {
+        if (!reread) {
           const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
-          if (known.has(sha256) || hashes.includes(sha256)) {
+          if ((!file.pageClasses && known.has(sha256)) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await requireFileWrite(
               repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
@@ -385,9 +384,6 @@ async function sortFiles(
           return pageClass && pageIndex !== undefined ? [{ page, pageClass, pageIndex }] : [];
         });
         const labPages = sorted.filter(({ pageClass }) => pageClass === "lab_panel");
-        if (labPages.length && !sorted.some(({ pageClass }) => studyClasses.has(pageClass))) {
-          labOnly.push(file.id);
-        }
         const first = labPages[0];
         if (lab.length === 0 && first && "text" in first.page && !first.page.header) {
           const stored = item.raw ?? (await download(file.storagePath));
@@ -441,7 +437,7 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, labOnly, studyFiles, films, updates };
+  return { lab, labFiles, studyFiles, films, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -739,6 +735,7 @@ function firstText(pages: ReportPage[]) {
 
 type StudyReads = Map<string, Awaited<ReturnType<typeof readStudies>>>;
 type ReportReads = {
+  input: string;
   studies: StudyReads;
   studyIds: string[];
   extraction?: ExtractedReport;
@@ -884,12 +881,16 @@ function pendingReport(jobId: string, reportId: string) {
         studies.drop();
         missingAge.keep({ ownerUserId, reads }, ownerUserId, reportId, profileId);
       },
-      reportReads() {
-        if (studies.value) return studies.value.reads;
+      reportReads(input: string) {
+        if (studies.value?.reads.input === input) return studies.value.reads;
+        const previous =
+          studies.value?.reads ??
+          (missingAge.value?.ownerUserId === ownerUserId ? missingAge.value.reads : undefined);
+        studies.drop();
         const reads: ReportReads =
-          missingAge.value?.ownerUserId === ownerUserId
-            ? missingAge.value.reads
-            : { studies: new Map(), studyIds: [] };
+          previous?.input === input
+            ? previous
+            : { input, studies: previous?.studies ?? new Map(), studyIds: [] };
         missingAge.drop();
         studies.keep({ reads, profile }, ownerUserId, reportId, profileId);
         return reads;
@@ -1015,7 +1016,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, labOnly, studyFiles, films, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
@@ -1026,7 +1027,11 @@ async function readReportFiles(
     ` files=${report.files.length} pages=${lab.length} study_files=${studyFiles.length} films=${films.length}`,
   );
 
-  const completed = studyFiles.length || lab.length ? pending?.reportReads() : undefined;
+  const studyFileIds = studyFiles.map(({ fileId }) => fileId);
+  const completed =
+    studyFiles.length || lab.length
+      ? pending?.reportReads(JSON.stringify([labFiles, studyFileIds, films]))
+      : undefined;
   const {
     studies,
     ageYears,
@@ -1190,8 +1195,7 @@ async function readReportFiles(
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
-  const emptyLabs =
-    read && !read.markerFiles.has(null) ? labOnly.filter((id) => !read.markerFiles.has(id)) : [];
+  const emptyFiles = emptyResultFiles(labFiles, read?.markerFiles, studyFiles, studies);
   const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
@@ -1224,7 +1228,7 @@ async function readReportFiles(
       pending?.jobId,
       removeDetectedLinks,
       historyIds,
-      emptyLabs,
+      emptyFiles,
     );
   const save = async () => {
     const saved = await persist(result);

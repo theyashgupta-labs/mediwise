@@ -154,6 +154,199 @@ async function unclassifiedFilm(cents = 0) {
   return film;
 }
 
+async function queuedTwin(first: Awaited<ReturnType<typeof unclassifiedFilm>>) {
+  const { userId, profileId, image } = first;
+  const reportId = randomUUID();
+  const id = randomUUID();
+  await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf" });
+  await db.insert(reportFiles).values({
+    reportId,
+    storagePath: reportId,
+    mime: "image/jpeg",
+    size: image.length,
+  });
+  await db.insert(jobs).values({
+    id,
+    userId,
+    kind: "process_report",
+    payload: { userId, reportId },
+    runAfter: new Date("1901-01-01T00:00:00Z"),
+  });
+  await db
+    .update(jobs)
+    .set({ createdAt: new Date(0) })
+    .where(eq(jobs.id, first.id));
+  onTestFinished(async () => {
+    await db.delete(reportFiles).where(eq(reportFiles.reportId, reportId));
+    await db.delete(storageDeletions).where(eq(storageDeletions.storagePath, reportId));
+  });
+  return { id, reportId };
+}
+
+test("two workers claim one unknown twin and a restart skips the paid file", async () => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  await db.insert(creditsLedger).values({ userId: first.userId, reason: "grant", delta: 1 });
+  first.download.mockImplementation(async () => Buffer.from(first.image));
+  const claimed = await Promise.all([jobsRepo.claimJob(), jobsRepo.claimJob()]);
+  expect(claimed.filter(Boolean)).toMatchObject([{ id: first.id }]);
+  const [waiting] = await db.select().from(jobs).where(eq(jobs.id, twin.id));
+  expect(waiting).toMatchObject({ status: "queued", attempts: 0, error: null });
+  await db
+    .update(jobs)
+    .set({ updatedAt: sql`now() - interval '11 minutes'` })
+    .where(eq(jobs.id, first.id));
+
+  await startWorker().stop();
+  expect(await reportsRepo.findReportStatus(first.reportId)).toBe("done");
+  await startWorker().stop();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(await reportsRepo.listReportFiles(twin.reportId)).toMatchObject([
+    { skipReason: "duplicate" },
+  ]);
+  expect(await findCreditSummary(first.userId)).toMatchObject({ balance: 1, reads: 1 });
+});
+
+test.each(["failed", "deleted", "paused_budget", "abandoned", "distinct"] as const)(
+  "a retry holds a matching hash until the first job is %s",
+  async (outcome) => {
+    const first = await unclassifiedFilm();
+    const twin = await queuedTwin(first);
+    await db
+      .update(reportFiles)
+      .set({ sha256: "same" })
+      .where(inArray(reportFiles.reportId, [first.reportId, twin.reportId]));
+    await db
+      .update(jobs)
+      .set({ attempts: 1, runAfter: sql`now() + interval '30 seconds'` })
+      .where(eq(jobs.id, first.id));
+    expect(await jobsRepo.claimJob()).toBeUndefined();
+    if (outcome === "deleted") await deleteReportById(first.userId, first.reportId);
+    else if (outcome === "distinct") {
+      await db
+        .update(reportFiles)
+        .set({ sha256: "other" })
+        .where(eq(reportFiles.reportId, twin.reportId));
+    } else if (outcome === "failed") {
+      await db.update(reports).set({ status: "failed" }).where(eq(reports.id, first.reportId));
+    } else {
+      const status = outcome === "abandoned" ? "failed" : outcome;
+      await db.update(jobs).set({ status }).where(eq(jobs.id, first.id));
+    }
+    expect(await jobsRepo.claimJob()).toMatchObject({ id: twin.id, attempts: 1 });
+  },
+);
+
+test.each(["incoming", "existing"])("a skipped %s file cannot hold a job", async (side) => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: first.id });
+  expect(await jobsRepo.claimJob()).toBeUndefined();
+  const skipped = side === "incoming" ? twin : first;
+  await db
+    .update(reportFiles)
+    .set({ skipReason: "duplicate" })
+    .where(eq(reportFiles.reportId, skipped.reportId));
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: twin.id, attempts: 1 });
+});
+
+test("a worker rechecks a twin when the older job resumes between claims", async () => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  await db.update(jobs).set({ status: "paused_budget" }).where(eq(jobs.id, first.id));
+
+  const { claims } = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(1, hashtext(${first.userId}))`);
+    const waitForClaims = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const waiting = await tx.execute(sql`
+            select pid from pg_locks
+            where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          expect(waiting).toHaveLength(count);
+        },
+        { interval: 10, timeout: 2000 },
+      );
+    const newer = jobsRepo.claimJob();
+    await waitForClaims(1);
+    await db.update(jobs).set({ status: "queued" }).where(eq(jobs.id, first.id));
+    const claims = Promise.all([newer, jobsRepo.claimJob()]);
+    await waitForClaims(2);
+    return { claims };
+  });
+
+  expect(await claims).toMatchObject([undefined, { id: first.id, attempts: 1 }]);
+  const [waiting] = await db.select().from(jobs).where(eq(jobs.id, twin.id));
+  expect(waiting).toMatchObject({ status: "queued", attempts: 0 });
+}, 10_000);
+
+test("equal queue times break ties by job ID even when the other job is due first", async () => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  const [earlier, later] = [first.id, twin.id].sort();
+  await db
+    .update(jobs)
+    .set({ createdAt: new Date(0) })
+    .where(eq(jobs.id, twin.id));
+  await db
+    .update(jobs)
+    .set({ runAfter: new Date("1899-01-01") })
+    .where(eq(jobs.id, later!));
+
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: earlier });
+  expect(await jobsRepo.claimJob()).toBeUndefined();
+});
+
+test("resuming an older job cannot preempt a twin that started during the pause", async () => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  await db.update(jobs).set({ status: "paused_budget" }).where(eq(jobs.id, first.id));
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: twin.id });
+  await db.update(jobs).set({ status: "queued" }).where(eq(jobs.id, first.id));
+  expect(await jobsRepo.claimJob()).toBeUndefined();
+  await db.update(jobs).set({ status: "done" }).where(eq(jobs.id, twin.id));
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: first.id, attempts: 1 });
+});
+
+test("unknown hashes do not block another profile on the same account", async () => {
+  const first = await unclassifiedFilm();
+  const twin = await queuedTwin(first);
+  const profileId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: first.userId,
+    name: "Test",
+    relation: "child",
+    ancestry: "unknown",
+  });
+  onTestFinished(async () => {
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+  });
+  await db.update(reports).set({ profileId }).where(eq(reports.id, twin.reportId));
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: first.id });
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: twin.id });
+});
+
+test("a held twin leaves the next user's job available", async () => {
+  const first = await unclassifiedFilm();
+  await queuedTwin(first);
+  expect(await jobsRepo.claimJob()).toMatchObject({ id: first.id });
+  const id = randomUUID();
+  await db.insert(jobs).values({
+    id,
+    kind: "process_report",
+    userId: randomUUID(),
+    payload: { reportId: randomUUID() },
+    runAfter: new Date("1902-01-01"),
+  });
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, id));
+  });
+  expect(await jobsRepo.claimJob()).toMatchObject({ id });
+});
+
 async function expectStoppedRead({ id, reportId, userId }: FilmJob, error: string) {
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
   expect(job).toMatchObject({ status: "failed", attempts: 1 });
@@ -555,6 +748,7 @@ test("an operator retry at the limit survives a budget pause and a worker retry"
   await db.insert(reportFiles).values({
     reportId: next,
     storagePath: next,
+    sha256: "b".repeat(64),
     mime: "image/jpeg",
     size: 100,
     pageClasses: ["lab_panel"],
