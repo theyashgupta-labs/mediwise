@@ -12,6 +12,7 @@ import {
   repeatStudyDays,
   type Settlement,
   settleFinding,
+  storedFindingQuestion,
   typicalGapDays,
   type Visit,
 } from "@mediwise/engine";
@@ -201,12 +202,28 @@ export function settleStored(
     settled.map(({ settlement }) => settlement),
   );
   if (alerts.length || markers.length) {
+    const openAlerts = new Set<string>();
+    const openRisks = new Set<string>();
+    for (const { finding, severity, reopened } of open) {
+      const alert = finding.kind === "study_alert";
+      if (!alert && severity !== "risk") continue;
+      const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
+      if (question) (alert ? openAlerts : openRisks).add(question);
+    }
     const riskMarkers = open
       .filter(({ severity }) => severity === "risk")
       .flatMap((item) => restored(item, false) ?? []);
     const wanted = [...new Set([...alerts, ...doctorQuestions, ...markers])];
-    const priority = [...new Set([...alerts, ...riskMarkers, ...wanted])];
-    const keep = new Set(priority.slice(0, maxDoctorQuestions));
+    const available = stored.doctorQuestions.filter((text) => doctorQuestions.includes(text));
+    const priority = new Set([
+      ...alerts,
+      ...available.filter((question) => openAlerts.has(question)),
+      ...riskMarkers,
+      ...available.filter((question) => openRisks.has(question)),
+      ...available,
+      ...markers,
+    ]);
+    const keep = new Set([...priority].slice(0, maxDoctorQuestions));
     doctorQuestions = wanted.filter((question) => keep.has(question));
   }
   return {

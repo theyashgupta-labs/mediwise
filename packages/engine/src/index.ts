@@ -84,6 +84,7 @@ export {
   openFindingFallback,
   reopenedAlert,
   restoreMissingRisks,
+  storedFindingQuestion,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {

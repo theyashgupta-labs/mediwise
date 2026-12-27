@@ -1,4 +1,4 @@
-import { settleFinding, type Visit } from "@mediwise/engine";
+import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
@@ -211,19 +211,132 @@ test("a reopened risk replaces only the last of six stored questions", () => {
   ]);
 });
 
+function lipid(markerKey: string, value: number) {
+  return { ...risk.markers[0]!, markerKey, value, unit: "mg/dL" };
+}
+
+function lipidFinding({ markerKey }: Visit["markers"][number]) {
+  return { ...storedRisk.findings[0]!, title: markerKey, citedKeys: [markerKey] };
+}
+
+const nonHdl = lipid("non_hdl_cholesterol", 220);
+const nonHdlQuestion = "My Non-HDL cholesterol is 220 mg/dL. Should we retest or investigate?";
+
 test("two reopened risks replace the last two stored questions when a repeat confirms both", () => {
+  const markers = [nonHdl, ...risk.markers];
   const result = settleStored(
     earlierId,
-    { current: risk, later: [newerRisk], typicalGap: null },
+    { current: { ...risk, markers }, later: [{ ...newerRisk, markers }], typicalGap: null },
     {
-      findings: [reopenedChange, ...storedRisk.findings],
+      findings: [lipidFinding(nonHdl), ...storedRisk.findings],
       doctorQuestions: sixQuestions,
       narrative: null,
     },
   );
   expect(result.doctorQuestions).toEqual([
     ...sixQuestions.slice(0, 4),
-    changeQuestion,
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+const lipids = [
+  nonHdl,
+  lipid("ldl_cholesterol", 180),
+  lipid("hdl_cholesterol", 30),
+  lipid("triglycerides", 300),
+  lipid("total_cholesterol", 250),
+];
+const lipidVisit = { ...earlier, markers: [...lipids, ...risk.markers] };
+const lipidSequence = { ...unlinked, current: lipidVisit };
+const lipidRisks = lipids.map(lipidFinding);
+const lipidQuestions = lipidRisks.map((finding) => reopenedAlert(finding, lipidVisit)!.askDoctor!);
+const openAlert = {
+  ...storedAlert,
+  body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+};
+
+test("a stored open alert keeps its first slot when six risks reopen", () => {
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [openAlert, ...lipidRisks, ...storedRisk.findings],
+    doctorQuestions: [question, ...sixQuestions.slice(1)],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([question, ...lipidQuestions]);
+});
+
+test("a reopened risk replaces the fifth open risk and keeps the stored alert", () => {
+  const openRisks = lipidRisks.map((finding) => ({ ...finding, body: "Review this result." }));
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [...openRisks, openAlert, ...storedRisk.findings],
+    doctorQuestions: [...lipidQuestions, question],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([...lipidQuestions.slice(0, 4), question, riskQuestion]);
+});
+
+test("settling HDL moves the open Non-HDL risk behind watch questions but keeps its slot", () => {
+  const hdl = lipid("hdl_cholesterol", 30);
+  const repeatHdl = { ...hdl, value: 60, status: "optimal" as const };
+  const result = settleStored(
+    earlierId,
+    {
+      current: { ...risk, markers: [hdl, nonHdl, ...risk.markers] },
+      later: [{ ...optimal, markers: [repeatHdl] }],
+      typicalGap: null,
+    },
+    {
+      findings: [
+        lipidFinding(hdl),
+        { ...lipidFinding(nonHdl), body: "Review this result." },
+        ...storedRisk.findings,
+      ],
+      doctorQuestions: [nonHdlQuestion, ...sixQuestions.slice(0, 5)],
+      narrative: null,
+    },
+  );
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+test("a stored open risk in the last slot survives ahead of a reopened risk", () => {
+  const result = settleStored(earlierId, lipidSequence, {
+    findings: [{ ...lipidFinding(nonHdl), body: "Review this result." }, ...storedRisk.findings],
+    doctorQuestions: [...sixQuestions.slice(0, 5), nonHdlQuestion],
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    nonHdlQuestion,
+    riskQuestion,
+  ]);
+});
+
+test("six stored open alerts leave no slot for a reopened risk", () => {
+  const studies = sixQuestions.map((id, i) => ({
+    ...originalStudy,
+    id,
+    impression: `A ${i + 1} mm nodule.`,
+  }));
+  const visit = { ...risk, studies };
+  const alerts = studies.map(({ id }) => ({ ...storedAlert, citedStudyIds: [id] }));
+  const doctorQuestions = alerts.map((finding) => reopenedAlert(finding, visit)!.askDoctor!);
+  const findings = alerts.map((finding) => ({ ...finding, body: openAlert.body }));
+  const sequence = { ...unlinked, current: visit };
+  const result = settleStored(earlierId, sequence, {
+    findings: [...findings, ...storedRisk.findings],
+    doctorQuestions,
+    narrative: null,
+  });
+  expect(result.doctorQuestions).toEqual(doctorQuestions);
+});
+
+test("an open alert without a stored question takes no slot from a reopened risk", () => {
+  expect(restoredQuestions([openAlert, ...storedRisk.findings])).toEqual([
+    ...sixQuestions.slice(0, 5),
     riskQuestion,
   ]);
 });
