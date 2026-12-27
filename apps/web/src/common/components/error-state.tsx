@@ -1,5 +1,6 @@
 import { CircleAlert, RotateCw } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { userRetry } from "@/common/utils/user-retry";
 import { Button } from "@/common/components/controls/button";
 
 type ErrorStateProps = {
@@ -11,6 +12,12 @@ type ErrorStateProps = {
 export function ErrorState({ level, message, onRetry }: ErrorStateProps) {
   const t = useT();
   const Message = level === 1 ? "h1" : "p";
+
+  function retry() {
+    userRetry.notify();
+    onRetry();
+  }
+
   return (
     <section
       role="alert"
@@ -21,7 +28,7 @@ export function ErrorState({ level, message, onRetry }: ErrorStateProps) {
         <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden />
         {message}
       </Message>
-      <Button variant="outline" onClick={onRetry}>
+      <Button variant="outline" onClick={retry}>
         <RotateCw aria-hidden />
         {t.common.retry}
       </Button>

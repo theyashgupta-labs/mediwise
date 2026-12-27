@@ -1,9 +1,11 @@
 import {
   AuthClient,
+  AuthRetryableFetchError,
   AuthSessionMissingError,
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
+import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
 
 const url = env.supabaseUrl.trim();
@@ -11,7 +13,24 @@ const baseUrl = new URL(url.endsWith("/") ? url : url + "/");
 const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
 
+async function isRefreshOutage(input: string, method: string | undefined, response: Response) {
+  if (method !== "POST" || (response.status !== 429 && response.status !== 403)) return false;
+  const url = new URL(input);
+  if (!url.pathname.endsWith("/token") || url.searchParams.get("grant_type") !== "refresh_token") {
+    return false;
+  }
+  if (response.status === 429) return true;
+  try {
+    await response.clone().json();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 class BrowserAuthClient extends AuthClient {
+  private readonly refreshOutages = createListeners();
+  readonly onRefreshOutage = this.refreshOutages.subscribe;
   private readonly verifierKey = this.storageKey + "-code-verifier";
   private readonly verifiers = new WeakMap<Error, string>();
 
@@ -21,6 +40,9 @@ class BrowserAuthClient extends AuthClient {
       ...options,
       fetch: async (input, init) => {
         const response = await fetch(input, init);
+        if (await isRefreshOutage(String(input), init?.method, response)) {
+          return new Response("{}", { status: 429 });
+        }
         if (
           response.ok &&
           init?.method === "PUT" &&
@@ -33,17 +55,31 @@ class BrowserAuthClient extends AuthClient {
       },
     });
 
+    const refreshAccessToken = this["_refreshAccessToken"].bind(this);
+    const notifiedTokens = new Set<string>();
+    this["_refreshAccessToken"] = async (refreshToken: string) => {
+      const result = await refreshAccessToken(refreshToken);
+      if (result.error?.status !== 429) return result;
+      result.error = new AuthRetryableFetchError(result.error.message, 429);
+
+      const session = await this.readStoredSession();
+      if (
+        !notifiedTokens.has(refreshToken) &&
+        session?.refresh_token === refreshToken &&
+        typeof session.expires_at === "number" &&
+        session.expires_at * 1000 <= Date.now()
+      ) {
+        notifiedTokens.add(refreshToken);
+        this.refreshOutages.notify();
+      }
+      return result;
+    };
+
     const saveSession = this["_saveSession"].bind(this);
     this["_saveSession"] = async (session: Session) => {
       if (!updateBearers.has(`Bearer ${session.access_token}`)) return saveSession(session);
 
-      let current: Session | null;
-      try {
-        const stored = await this.storage.getItem(this.storageKey);
-        current = stored ? JSON.parse(stored) : null;
-      } catch {
-        current = null;
-      }
+      const current = await this.readStoredSession();
       if (
         typeof current?.access_token !== "string" ||
         !current.access_token ||
@@ -63,6 +99,15 @@ class BrowserAuthClient extends AuthClient {
       Object.assign(session, current, { user: session.user });
       return saveSession(session);
     };
+  }
+
+  private async readStoredSession(): Promise<Session | null> {
+    try {
+      const stored = await this.storage.getItem(this.storageKey);
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
   }
 
   override async updateUser(...args: Parameters<InstanceType<typeof AuthClient>["updateUser"]>) {

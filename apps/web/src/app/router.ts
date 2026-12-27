@@ -31,6 +31,8 @@ export function showStartupLoading(app: typeof router) {
   });
 }
 
+supabase.auth.onRefreshOutage(() => void router.invalidate());
+
 supabase.auth.onAuthStateChange((event, session) => {
   if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) void syncLocale(session);
   if (event !== "SIGNED_OUT") {

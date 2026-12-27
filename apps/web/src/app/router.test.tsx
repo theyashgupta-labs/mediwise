@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,7 +17,14 @@ import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
-import { fakeNetwork, familyNetwork, never, problem } from "@/test/render-app";
+import {
+  fakeNetwork,
+  familyNetwork,
+  never,
+  problem,
+  renderApp,
+  selfProfile,
+} from "@/test/render-app";
 import { router, showStartupLoading } from "./router";
 import { routeTree } from "@/routeTree.gen";
 
@@ -89,9 +96,21 @@ test("the shared page renders the export without a session", async () => {
 const auth = vi.hoisted(() => {
   type Session = { user: { id: string; user_metadata: { locale: string } } } | null;
   let session: Session = null;
+  let error: Error | null = null;
+  const outages = new Set<() => void>();
   const listeners = new Set<(event: string, session: Session) => void>();
   return {
-    getSession: async () => ({ data: { session } }),
+    getSession: async () => ({ data: { session }, error }),
+    onRefreshOutage(listener: () => void) {
+      outages.add(listener);
+      return () => outages.delete(listener);
+    },
+    expireDuringOutage() {
+      session = null;
+      error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
+      outages.forEach((listener) => listener());
+    },
+    forgetRefreshFailure: vi.fn(),
     updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
       listeners.add(listener);
@@ -99,6 +118,7 @@ const auth = vi.hoisted(() => {
     },
     reset() {
       session = null;
+      error = null;
     },
     enter(id: string | null, event = id ? "SIGNED_IN" : "SIGNED_OUT") {
       session = id ? { user: { id, user_metadata: { locale: "en" } } } : null;
@@ -112,6 +132,7 @@ vi.mock("@/lib/supabase", () => ({ supabase: { auth } }));
 afterEach(() => {
   cleanup();
   auth.reset();
+  signInUnavailable.set(undefined);
   vi.unstubAllGlobals();
   queryClient.clear();
 });
@@ -323,6 +344,26 @@ test.each(["/auth/callback", "/admin", "/credits"])("loading appears on cold %s"
   }
 });
 
+test("Try again on the export clears the refresh failure before checking the session", async () => {
+  auth.enter("sample");
+  familyNetwork({ "GET /reports/r1": () => problem(500) });
+  renderStartup("/reports/r1/export");
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("heading", { name: "We could not load this report." })).toBeTruthy();
+
+  familyNetwork({ "GET /reports/r1": () => ({ status: "failed" }) });
+  auth.forgetRefreshFailure.mockClear();
+  const session = vi.spyOn(auth, "getSession");
+  try {
+    await userEvent.click(retry);
+    expect(await screen.findByRole("heading", { name: "This report is not ready" })).toBeTruthy();
+    expect(auth.forgetRefreshFailure).toHaveBeenCalledOnce();
+    expect(auth.forgetRefreshFailure).toHaveBeenCalledBefore(session);
+  } finally {
+    session.mockRestore();
+  }
+});
+
 test("retry loads the failed route again without going home", async () => {
   let failing = true;
   fakeNetwork({ "GET /sample": () => (failing ? problem(500) : {}) });
@@ -341,7 +382,11 @@ test("retry loads the failed route again without going home", async () => {
   const retry = await screen.findByRole("button", { name: "Try again" });
   expect(screen.getByRole("link", { name: "Go to Home" })).toBeTruthy();
   failing = false;
+  auth.forgetRefreshFailure.mockClear();
+  const invalidate = vi.spyOn(app, "invalidate");
   await userEvent.click(retry);
+  expect(auth.forgetRefreshFailure).toHaveBeenCalledOnce();
+  expect(auth.forgetRefreshFailure).toHaveBeenCalledBefore(invalidate);
   expect(await screen.findByRole("heading", { name: "Sample recovered" })).toBeTruthy();
 });
 
@@ -371,3 +416,55 @@ test("a warm child navigation keeps the credits page while the admin guard waits
     });
   }
 });
+
+test("an expired session during an outage hides an open report on the same page", async () => {
+  const path = "/reports/r1";
+  const title = "Sample thyroid panel";
+  auth.enter("sample");
+  familyNetwork({
+    "GET /reports/r1": () => ({
+      ...shared.report,
+      id: "r1",
+      profileId: selfProfile.id,
+      status: "done",
+      header: {
+        ...shared.report.header,
+        title,
+        titleEdited: false,
+        dateAmbiguous: false,
+        markerCount: 0,
+        score: null,
+        tier: null,
+        coverage: { measured: 0, core: 16, pct: null },
+        capped: true,
+        formula: "Sample score formula",
+      },
+      files: { images: [], otherDocuments: [], duplicates: [], identityRemoved: false },
+      links: [],
+      followUps: [],
+      unmeasured: [],
+      note: null,
+      narrative: null,
+    }),
+  });
+  await renderApp(path, { signedIn: false });
+  expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(queryClient.getQueryData(["reports", "r1"])).toBeDefined();
+
+  const unauthorized = () => problem(401);
+  fakeNetwork({
+    "GET /me": unauthorized,
+    "GET /profiles": unauthorized,
+    "GET /reports/r1": unauthorized,
+    "GET /reports/siblings": unauthorized,
+  });
+  act(() => auth.expireDuringOutage());
+
+  expect(await screen.findByText(messages.en.common.signInUnavailable)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(title)).toBeNull());
+  expect(screen.queryByTestId("report-done")).toBeNull();
+  expect(queryClient.getQueryData(["reports", "r1"])).toBeUndefined();
+  expect(router.state.location.pathname).toBe(path);
+  expect(window.location.pathname).toBe(path);
+}, 15_000);
