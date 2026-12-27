@@ -307,7 +307,7 @@ async function sortFiles(
         const allowance = classificationAllowance(pages, usage);
         return [allowance, allowance];
       });
-    const sequential = pending.length > 1 && (await jobCostLimit(planned));
+    const sequential = pending.length > 1 && (await jobCostLimit(planned).catch(() => true));
     const classify = async (item: (typeof prepared)[number]) => {
       if (!needsClassification(item)) return undefined;
       const classes = await classifyPages(item.pages, usage);

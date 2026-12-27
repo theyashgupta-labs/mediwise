@@ -205,6 +205,7 @@ const files = vi.hoisted(() => ({
   saved: [] as string[],
   missing: false,
   downloads: 0,
+  listUserJobsLastDay: vi.fn(),
   spentCents: 0,
   earlierCents: 0,
   saveResult: vi.fn(),
@@ -326,9 +327,7 @@ vi.mock("../spend/spend.repo.js", () => ({
     { usage: null, inputTokens: 0, outputTokens: (files.spentCents + files.earlierCents) * 1000 },
   ],
   listUserQuestionsLast30Days: async () => [],
-  listUserJobsLastDay: async () => [
-    { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
-  ],
+  listUserJobsLastDay: files.listUserJobsLastDay,
 }));
 
 vi.mock("../../lib/storage.js", () => ({
@@ -384,6 +383,11 @@ beforeEach(() => {
   files.downloads = 0;
   files.spentCents = 0;
   files.earlierCents = 0;
+  files.listUserJobsLastDay
+    .mockReset()
+    .mockImplementation(async () => [
+      { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
+    ]);
   files.person = {};
   files.saveResult.mockReset().mockResolvedValue(true);
   files.transfers.length = 0;
@@ -2468,6 +2472,41 @@ test("a smaller ID file is removed when the first file in its batch exceeds the 
   expect(sent).toEqual([expect.stringContaining("Warmup"), expect.stringContaining("ID page")]);
   expect(files.skipped.get("pdf-2")).toBe("identity");
   expect(files.remove).toHaveBeenCalledWith(["pdf-2"]);
+});
+
+test("a failed batch cost check keeps individual checks and later ID removal", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  textPdfs(["Warmup", "ID one", "Second", "Third", "Fourth", "ID two"]);
+  const offline = new Error("Spend query failed");
+  files.listUserJobsLastDay
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline);
+  const checks: number[] = [];
+  edge.create.mockImplementation(async ({ messages }: ToolRequest) => {
+    checks.push(files.listUserJobsLastDay.mock.calls.length);
+    if (checks.length > 1) await setImmediate();
+    const block = messages[0].content[0];
+    const identity = block?.type === "text" && block.text.includes("ID ");
+    const pages = [identity ? "identity_document" : "raw_image"];
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  const result = Promise.allSettled([studyJob("batch-spend-retry")]);
+  await setImmediate();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await result).toEqual([{ status: "fulfilled", value: true }]);
+  expect(checks).toEqual([1, 4, 5, 6, 7, 8]);
+  for (const id of ["pdf-1", "pdf-5"]) {
+    expect(files.skipped.get(id)).toBe("identity");
+    expect(files.remove).toHaveBeenCalledWith(expect.arrayContaining([id]));
+  }
 });
 
 test("a classification batch shares the remaining daily allowance", async () => {
