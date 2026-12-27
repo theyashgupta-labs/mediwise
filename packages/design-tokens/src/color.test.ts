@@ -109,8 +109,6 @@ const knownFailures: Record<Theme, string[]> = {
   light: [
     "destructive on accent>destructive/10",
     "primary on glass-tint-bar>primary/10",
-    "input on glass-tint-surface",
-    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
     "watch/40 on card",
@@ -122,12 +120,6 @@ const knownFailures: Record<Theme, string[]> = {
     "risk/55 on card>muted",
   ],
   dark: [
-    "destructive on popover>destructive/20",
-    "destructive on accent>destructive/20",
-    "destructive on glass-tint-surface",
-    "destructive on glass-tint-overlay",
-    "input on glass-tint-surface",
-    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
     "watch/40 on card",

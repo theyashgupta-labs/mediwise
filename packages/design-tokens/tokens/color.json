@@ -95,7 +95,7 @@
       "input": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.64, 0.008, 70]
+          "components": [0.613, 0.008, 70]
         }
       },
       "field": {
@@ -317,7 +317,7 @@
       "destructive": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.72, 0.15, 25]
+          "components": [0.803, 0.15, 25]
         }
       },
       "border": {
@@ -329,7 +329,7 @@
       "input": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.54, 0.006, 70]
+          "components": [0.603, 0.006, 70]
         }
       },
       "field": {
