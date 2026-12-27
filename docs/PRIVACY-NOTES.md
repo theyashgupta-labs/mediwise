@@ -100,7 +100,7 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 
 - `read_usage` keeps the report ID and the model and token counts for each step. It stores no user ID or report content. Account deletion clears the user ID from the billing records. After the `storage_deletions` queue also removes the file paths of the account, the report ID links to no account. These records never expire.
 - The job worker runs the sweep at most once per hour and only while awake. No cron exists. The sweep runs only where `RUN_WORKER=true`.
-- `jobs`: a done or failed job goes 30 days after its last update. A job of the current calendar month stays until the month ends, because the Claude spend cap counts it. A queued, running or paused job never goes.
+- `jobs`: a done or failed job goes 30 days after its last update. A job of the current calendar month stays until the month ends, because the Claude spend cap counts it. A queued, running or paused job never goes. A job that records which files of its report were already paid stays while that report exists, so a later delete cannot charge for those files again.
 - `jobs.error`: the sweep removes the text 7 days after the last update of the job. The error can quote report content.
 - `assistant_questions`: see Assistant questions.
 - `deletion_log`: see Deletion log.

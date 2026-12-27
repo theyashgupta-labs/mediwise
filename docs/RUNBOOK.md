@@ -174,7 +174,7 @@ The list shows the newest reports first.
 The report status stays `done` in both cases. The admin page offers no Re-read action for these reports.
 The findings label comes from the latest `process_report` job.
 A re-read with `db:reread-reports` does not change this label. Read the script log for findings errors.
-Cleanup deletes completed jobs after 30 days, once their month ends.
+Cleanup deletes completed jobs after 30 days, once their month ends. A job that records which files of its report were already paid stays while that report exists.
 The findings label disappears with the job. A narrative failure stays on the report.
 
 ### First 3 checks
