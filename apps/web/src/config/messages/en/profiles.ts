@@ -46,7 +46,7 @@ export const profiles = {
       nameTooLong: "Enter a name of 80 characters or fewer",
       relationMissing: "Choose a relation",
       dateOfBirthMissing: "Enter a date of birth",
-      dateOfBirthTooEarly: "Enter a date after 1900",
+      dateOfBirthTooEarly: "Enter a date on or after 1 January 1900",
       dateOfBirthFuture: "Date of birth is in the future",
       sexMissing: "Choose a sex",
       ancestryMissing: "Choose an ancestry",
