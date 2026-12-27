@@ -387,7 +387,11 @@ test("the session result and key source come from the stream", () => {
 });
 
 test("a web run shares one budget, carries earlier spend and applies the web bars", () => {
-  const next = vi.fn(() => ({ cost: 0.5, ok: true, scores: { lint: "NOT SCORED" } }));
+  const next = vi.fn(() => ({
+    cost: 0.5,
+    ok: true,
+    scores: { cache: true, lint: "NOT SCORED" },
+  }));
   const log = vi.fn();
   expect(evaluate(next, log, { ids: ["W2"], spent: 4 })).toBe(false);
   expect(next).toHaveBeenCalledTimes(2);

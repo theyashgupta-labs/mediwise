@@ -29,13 +29,26 @@ test("remote database and auth hosts are rejected before a request", () => {
 });
 test("the deep link uses only a completed sample from this profile", async () => {
   const id = "12345678-1234-4123-8123-123456789012";
+  const session = { token: "token", profileId: "self" };
   const items = [{ status: "queued" }, { status: "done", fileNames: ["other.pdf"] }];
   vi.stubGlobal("fetch", async () => Response.json({ items }));
-  await expect(reportId(web.VITE_API_URL, {})).rejects.toThrow(/completed/);
+  await expect(reportId(web.VITE_API_URL, session)).rejects.toThrow(/completed/);
   items.push({ id, status: "done", fileNames: ["sample-2025.pdf"] });
-  expect(await reportId(web.VITE_API_URL, {})).toBe(id);
+  expect(await reportId(web.VITE_API_URL, session)).toBe(id);
 });
 test("an auth error does not expose its response body", async () => {
   vi.stubGlobal("fetch", async () => new Response("private", { status: 403 }));
   await expect(seed(api, web)).rejects.toThrow("POST /auth/v1/admin/users failed (403)");
+});
+
+test("missing credentials and profile IDs stop setup", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({}));
+  await expect(seed(api, web)).rejects.toThrow(/token/);
+  await expect(seed({ ...api, SUPABASE_SERVICE_ROLE_KEY: "" }, web)).rejects.toThrow(/key/);
+  await expect(seed(api, { ...web, VITE_SUPABASE_ANON_KEY: "" })).rejects.toThrow(/key/);
+  vi.stubGlobal("fetch", async (url) =>
+    Response.json(url.endsWith("/profiles") ? [{}] : { access_token: "abc" }),
+  );
+  await expect(seed(api, web)).rejects.toThrow(/profile/);
+  await expect(reportId(web.VITE_API_URL, {})).rejects.toThrow(/session/);
 });

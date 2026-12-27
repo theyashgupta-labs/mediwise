@@ -41,13 +41,26 @@ test("dev hosts and Cashfree pass", () => {
 });
 
 test("the guard ignores copied headers and source maps", () => {
+  writeFileSync(join(dir, "app.js"), "dev");
   writeFileSync(join(dir, "_headers"), headers);
   writeFileSync(join(dir, "app.js.map"), headers);
   expect(check().status).toBe(0);
 });
 
-test("a missing web directory passes", () => {
-  expect(check(join(dir, "missing")).status).toBe(0);
+test("missing or empty web assets stop the debug build", () => {
+  expect(check(join(dir, "missing")).status).toBe(1);
+  expect(check().status).toBe(1);
+  writeFileSync(join(dir, "app.js"), "");
+  expect(check().status).toBe(1);
+});
+
+test.each(["find", "grep"])("a failed %s stops the build", (tool) => {
+  writeFileSync(join(dir, "app.js"), "dev");
+  writeFileSync(join(dir, tool), "#!/bin/sh\nexit 2\n", { mode: 0o700 });
+  const result = spawnSync("sh", [script, dir], {
+    env: { PATH: dir + ":/usr/bin:/bin" },
+  });
+  expect(result.status).toBe(1);
 });
 
 test("the build fails if connect-src has no backend hosts", () => {
