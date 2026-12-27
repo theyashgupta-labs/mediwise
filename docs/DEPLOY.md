@@ -750,7 +750,7 @@ The command retries reports in `processing` with saved results. It skips a repor
 
 The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
 
-A re-read fails if Claude identifies a page as an identity document. It also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
+A re-read fails if Claude identifies a page as an identity document. One such flag blocks every later re-read of that report, even without `--reclassify`. A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
 
 Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
 
@@ -854,6 +854,7 @@ Content:
 - Every amount is in rupees. The page shows no Claude spend and no cost per read.
 - Failed reads show the date, the start of the report id and an error class. They show no title, lab, profile name or error text.
 - "Re-read" calls `POST /admin/reports/:id/retry`. Like an owner's retry, it queues the report again and uses one of the owner's credits. With `CLAUDE_HARD_STOP=true`, the API returns 503 and leaves the report failed without queuing a job or charging a credit.
+- After a failed trim, the page hides the "Re-read" button, because the files are deleted. The owner must upload the report again. `POST /admin/reports/:id/retry` returns 409 for this report. It does not queue a job or charge a credit.
 
 The worker checks every 15 minutes. It logs `alert kind=spend` at 80% of the monthly cap or more. It logs `alert kind=queue` when a job waits more than 30 minutes. Only the worker log shows these warnings. The worker sends no email.
 

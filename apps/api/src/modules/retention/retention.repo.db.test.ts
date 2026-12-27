@@ -203,6 +203,31 @@ test("the sweep drops all remaining files only when an original has expired", as
   );
 });
 
+test("the sweep keeps an expired original during a reread with saved results", async () => {
+  const ownerUserId = randomUUID();
+  const [profile] = await db
+    .insert(profiles)
+    .values({ ownerUserId, name: "Test", relation: "self", ancestry: "unknown" })
+    .returning();
+  const [report] = await db
+    .insert(reports)
+    .values({ profileId: profile!.id, sourceKind: "pdf", status: "processing", patterns: [] })
+    .returning();
+  const reportId = report!.id;
+  const storagePath = randomUUID();
+  const before = await db
+    .insert(reportFiles)
+    .values({ reportId, storagePath, size: 1, mime: "application/pdf", pageClasses: null })
+    .returning();
+  await db.insert(storageDeletions).values({ storagePath, verifyAfter: daysAgo(1) });
+
+  expect((await listExpiredReports()).map((row) => row.id)).not.toContain(reportId);
+  await dropExpiredOriginals(ownerUserId, reportId);
+  expect(await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId))).toEqual(
+    before,
+  );
+});
+
 test("all owners lose expired drafts and empty failures while markers or studies protect failed reads", async () => {
   const owners = await db
     .insert(profiles)

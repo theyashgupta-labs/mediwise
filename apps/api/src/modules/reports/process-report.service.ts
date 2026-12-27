@@ -149,6 +149,25 @@ async function requireFileWrite(write: Promise<boolean>) {
   throw new AppError(422, trimFailureMessage);
 }
 
+const flaggedPages = new Map<string, Set<number>>();
+const pendingOriginals = new Set<string>();
+
+async function queueOriginal(path: string) {
+  pendingOriginals.add(path);
+  await queueStorageDeletion(path, { untrimmed: true });
+  pendingOriginals.delete(path);
+}
+
+function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
+  const previous = flaggedPages.get(path);
+  if (wasQueued && !previous) return;
+  const indexes = previous ?? new Set<number>();
+  classes.forEach((pageClass, index) => {
+    if (pageClass === "identity_document") indexes.add(index);
+  });
+  flaggedPages.set(path, indexes);
+}
+
 /**
  * Upload redacted files before saving classes so a crash cannot falsely mark identity pages removed.
  *
@@ -177,6 +196,7 @@ async function sortFiles(
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
   type PreparedFile = {
     file: StoredReport["files"][number];
+    wasQueued: boolean;
     raw: Buffer | undefined;
     sha256: string;
     pages: ReportPage[];
@@ -196,6 +216,14 @@ async function sortFiles(
     while (offset < windowEnd) {
       const file = files[offset++]!;
       try {
+        if (pendingOriginals.has(file.storagePath)) await queueOriginal(file.storagePath);
+        const wasQueued =
+          (file.pageClasses === null || reread) && (await hasQueuedDeletion(file.storagePath));
+        if (!wasQueued) flaggedPages.delete(file.storagePath);
+        if (wasQueued && file.pageClasses !== null) {
+          log.warn(`reread report=${report.id} file=${file.id} step=identity_check`);
+          throw new AppError(422, readFailureMessage);
+        }
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
         if (!reread && !file.pageClasses) {
@@ -213,7 +241,7 @@ async function sortFiles(
         }
         const pages = await readPages(await readableFile(file.mime, raw));
         const canTrim = file.mime === "application/pdf" && pages.length > 1;
-        prepared.push({ file, raw: canTrim ? raw : undefined, sha256, pages });
+        prepared.push({ file, wasQueued, raw: canTrim ? raw : undefined, sha256, pages });
         if (canTrim) retainedBytes += raw.length;
         else releaseFileBytes(raw);
         if (retainedBytes >= batchRawByteLimit) break;
@@ -224,10 +252,14 @@ async function sortFiles(
     }
 
     const results = await Promise.allSettled(
-      prepared.map((item) => {
-        if ("error" in item) return undefined;
-        if (!item.file.pageClasses || reclassify) return classifyPages(item.pages, usage);
-        return undefined;
+      prepared.map(async (item) => {
+        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
+        const classes = await classifyPages(item.pages, usage);
+        if (classes.includes("identity_document")) {
+          rememberFlags(item.file.storagePath, item.wasQueued, classes);
+          await queueOriginal(item.file.storagePath);
+        }
+        return classes;
       }),
     );
     for (const result of results) {
@@ -261,8 +293,8 @@ async function sortFiles(
         let uploadedIndexes = file.pageClasses?.flatMap((pageClass, index) =>
           pageClass === "identity_document" ? [] : [index],
         );
-        const fresh = result.value;
-        if (fresh) {
+        if (result.value) {
+          let fresh = result.value;
           connectionFailures = 0;
           batchSize = 4;
           if (reread) {
@@ -277,6 +309,17 @@ async function sortFiles(
               throw new AppError(422, readFailureMessage);
             }
           }
+          const flagged = fresh.includes("identity_document");
+          const queued =
+            item.wasQueued ||
+            (!flagged && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath)));
+          if (queued && fresh.some((pageClass) => pageClass !== "identity_document")) {
+            const indexes = flaggedPages.get(file.storagePath);
+            if (!flagged || !indexes || file.pageClasses !== null) {
+              throw new AppError(422, trimFailureMessage);
+            }
+            fresh = fresh.map((pageClass, i) => (indexes.has(i) ? "identity_document" : pageClass));
+          }
           let next = 0;
           const pageClasses =
             file.pageClasses?.map((pageClass) =>
@@ -285,13 +328,13 @@ async function sortFiles(
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          if (kept.length < fresh.length) {
+          if (flagged) {
             await assertJobClaim("write");
-            await queueStorageDeletion(file.storagePath, { untrimmed: true });
             if (kept.length === 0) {
               await requireFileWrite(
                 repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
               );
+              flaggedPages.delete(file.storagePath);
               await drainStorageDeletions();
               continue;
             }
@@ -309,8 +352,6 @@ async function sortFiles(
             } finally {
               releaseFileBytes(trimmed);
             }
-          } else if (file.pageClasses === null && (await hasQueuedDeletion(file.storagePath))) {
-            throw new AppError(422, trimFailureMessage);
           }
           await assertJobClaim("write");
           if (pendingPath) {
@@ -325,6 +366,7 @@ async function sortFiles(
               ),
             );
             pendingPath = undefined;
+            flaggedPages.delete(file.storagePath);
             file.storagePath = storagePath;
             await drainStorageDeletions();
           } else if (reread) {
@@ -370,7 +412,7 @@ async function sortFiles(
       } finally {
         if (pendingPath) {
           try {
-            await queueStorageDeletion(pendingPath);
+            if (await hasQueuedDeletion(pendingPath)) await queueStorageDeletion(pendingPath);
           } catch {
             log.warn("storage deletion queue failed");
           }
