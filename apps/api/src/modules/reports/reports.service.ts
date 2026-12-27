@@ -190,9 +190,15 @@ async function assertReportPageLimit(
 }
 
 /** Verify declared sizes and types because signed URLs cannot enforce them. */
-export async function markReportUploaded(userId: string, id: string, locale: TextLocale = "en") {
+export async function markReportUploaded(
+  userId: string,
+  id: string,
+  locale: TextLocale = "en",
+  profileId?: string,
+) {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
+  if (profileId) await getOwnedProfile(userId, profileId);
   await assertHealthDataConsent(userId);
   const files = await repo.listReportFiles(id);
   const objects = await list(`${userId}/${id}`);
@@ -205,11 +211,12 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   if (complete) {
     await assertReportFileTypes(files);
     await assertReportPageLimit(id, files);
-    await repo.queueDraftReport(userId, id);
+    await repo.queueDraftReport(userId, id, profileId);
     jobQueued.emit("queued");
   }
   const { report: current, expiredDraft } = await getReportWithExpiry(userId, id, locale);
   if (current.status !== "draft") return current;
+  if (complete && profileId) await getOwnedProfile(userId, profileId);
   if (!complete && !expiredDraft) throw new AppError(409, "Some files did not finish uploading");
   throw new AppError(409, "This upload is too old. Upload the report again.");
 }
@@ -842,6 +849,14 @@ export function deleteReportById(userId: string, id: string) {
 
 export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
+}
+
+export async function deleteDraftReport(userId: string, id: string) {
+  const report = await getReport(userId, id);
+  const { deletedCount } = await repo.deleteDraftReport(userId, id, isUnfinished);
+  if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(id, `reports:${report.profileId}`);
+  await drainStorageDeletions();
 }
 
 export async function deleteReport(userId: string, id: string) {

@@ -7,9 +7,11 @@ import {
   listReportsQuerySchema,
   markerParamsSchema,
   siblingsQuerySchema,
+  uploadQuerySchema,
 } from "./reports.schemas.js";
 import {
   createReport,
+  deleteDraftReport,
   deleteReport,
   getMarkerDetail,
   getReportDetail,
@@ -33,8 +35,19 @@ export const reportsRoutes = new Hono<AuthEnv>()
   .post("/", validate("json", createReportSchema), async (c) =>
     c.json(await createReport(c.var.userId, c.req.valid("json")), 201),
   )
-  .post("/:id/uploaded", validate("param", idParamsSchema), async (c) =>
-    c.json(await markReportUploaded(c.var.userId, c.req.valid("param").id, requestLocale(c))),
+  .post(
+    "/:id/uploaded",
+    validate("param", idParamsSchema),
+    validate("query", uploadQuerySchema),
+    async (c) =>
+      c.json(
+        await markReportUploaded(
+          c.var.userId,
+          c.req.valid("param").id,
+          requestLocale(c),
+          c.req.valid("query").profileId,
+        ),
+      ),
   )
   .post("/:id/retry", validate("param", idParamsSchema), async (c) =>
     c.json(await retryReport(c.var.userId, c.req.valid("param").id, requestLocale(c))),
@@ -64,6 +77,10 @@ export const reportsRoutes = new Hono<AuthEnv>()
   .get("/:id/markers/:markerKey", validate("param", markerParamsSchema), async (c) => {
     const { id, markerKey } = c.req.valid("param");
     return c.json(await getMarkerDetail(c.var.userId, id, markerKey, requestLocale(c)));
+  })
+  .delete("/:id/draft", validate("param", idParamsSchema), async (c) => {
+    await deleteDraftReport(c.var.userId, c.req.valid("param").id);
+    return c.body(null, 204);
   })
   .delete("/:id", validate("param", idParamsSchema), async (c) => {
     await deleteReport(c.var.userId, c.req.valid("param").id);
