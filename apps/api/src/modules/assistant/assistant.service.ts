@@ -15,6 +15,7 @@ import { getOwnedProfile } from "../profiles/index.js";
 import { ageOn } from "../reports/index.js";
 import {
   atClaudeFailureLimit,
+  isAtMonthlyCostLimit,
   isOverBudget,
   pendingRequest,
   purgePendingSaves,
@@ -384,13 +385,17 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
   return result.value;
 }
 
+async function isAssistantOverBudget(userId: string) {
+  return (await isOverBudget()) || isAtMonthlyCostLimit(userId);
+}
+
 /** Reserve before awaiting to block concurrent bursts and release refusals so repeated 402s never become 429s. */
 async function assertCanAsk(userId: string, mayHaveAnswer: boolean, prepaid: boolean) {
   if (recentAsks(userId).length >= questionsPerMinute) throw new AppError(429, minuteLimitCopy);
   const at = recordAsk(userId);
   const [daily, budget, quota] = await Promise.allSettled([
     repo.countQuestionsToday(userId),
-    isOverBudget(),
+    isAssistantOverBudget(userId),
     prepaid ? undefined : assertQuestionLeft(userId),
   ]);
   const check = (kind: "initial" | "kept" | "paid") => {

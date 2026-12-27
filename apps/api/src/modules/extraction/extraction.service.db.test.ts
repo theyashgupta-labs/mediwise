@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { AppError, ReadStoppedError } from "../../common/errors.js";
@@ -142,4 +142,31 @@ test.each([
   await expect(call).rejects.not.toBeInstanceOf(ReadStoppedError);
   await expect(call).rejects.not.toBeInstanceOf(AppError);
   expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("a retry counts its usage once and stops the next call at the 30-day limit", async () => {
+  const { userId, usage, jobId } = await storedRead(99.5);
+  const earlier = await storedRead(300, userId);
+  await db
+    .update(jobs)
+    .set({ updatedAt: sql`now() - interval '2 days'`, status: "done" })
+    .where(eq(jobs.id, earlier.jobId));
+  respondWithRecord(600);
+  await withJobRead(
+    userId,
+    usage,
+    async () => {
+      await expect(read(usage.extract)).resolves.toEqual({ ok: true });
+      await expectStopped(
+        read(usage.map),
+        "You reached your limit for reading reports in the last 30 days. Try again later.",
+      );
+    },
+    { jobId },
+  );
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  await expect(
+    withJobRead(userId, usage, () => read(usage.map), { jobId, operatorRetry: true }),
+  ).resolves.toEqual({ ok: true });
+  expect(edge.create).toHaveBeenCalledTimes(2);
 });

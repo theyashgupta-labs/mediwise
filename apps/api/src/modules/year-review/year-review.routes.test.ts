@@ -148,6 +148,9 @@ vi.mock("../spend/spend.repo.js", () => ({
   },
   listJobsThisMonth: store.listJobsThisMonth,
   listUserJobsLastDay: async (userId: string) => store.jobs.filter((job) => job.userId === userId),
+  listUserJobsLast30Days: async (userId: string) =>
+    store.jobs.filter((job) => job.userId === userId),
+  listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: async () => [],
 }));
 

@@ -3,6 +3,7 @@ export {
   getSpendSummary,
   hasParkedJobs,
   isAtDailyCostLimit,
+  isAtMonthlyCostLimit,
   isDraftLimited,
   isOverBudget,
   parkJob,
@@ -13,7 +14,9 @@ export {
   runPaidCall,
   trackClaudeFailures,
   userCostCentsLastDay,
+  userCostCentsLast30Days,
   userDailyCostCapCents,
+  userMonthlyCostCapCents,
 } from "./spend.service.js";
 export { spendRoutes } from "./spend.routes.js";
 export { claudeCostCents, stepCostCents } from "./spend.cost.js";

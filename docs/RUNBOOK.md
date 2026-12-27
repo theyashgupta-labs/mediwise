@@ -150,9 +150,17 @@ The total starts again each calendar month.
 The owner can raise `CLAUDE_MONTHLY_CAP_CENTS`. The owner must then restart the service.
 The worker resumes jobs when the API is awake, the hard stop is off and spending is below the cap.
 
-Each user also has a limit of 200 cents in 24 hours.
-At this limit, the read fails without a pause.
-The log shows “You reached your limit for reading reports today.” This limit does not indicate a service failure.
+Each user has a limit of 200 cents for jobs in any 24 hours.
+Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+At either limit, the read fails without a pause.
+The admin page shows “Daily read limit reached” or “30-day read limit reached”.
+At the 30-day limit, new uploads and user retries return HTTP 429.
+If the hard stop is active, both return HTTP 503 instead.
+
+Each upload can contain up to 100 pages. Each photo counts as one page.
+Larger uploads and user retries return HTTP 422.
+Operator retries are exempt from the page limit and both user spending limits.
+The hard stop and the global monthly cap still apply.
 
 ### Never do without the owner
 
@@ -200,6 +208,8 @@ Read the text after `error=`. Compare failure times with Anthropic Console → U
 The dashboard for provider outages is UNKNOWN.
 
 For HTTP 503, read the response before you decide that Claude caused the error.
+A failed PDF download or page count returns HTTP 503.
+At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 For a new question pack, `POST /me/question-packs` returns 503 without using a credit.
@@ -210,7 +220,7 @@ Other new questions that pass the access and rate limit checks return 503, even 
 The message includes emergency numbers.
 The engine supplies new episode summaries and year review intros. Stored text stays available.
 The worker pauses queued reads and automatic retries.
-The monthly cap or the hourly failure limit can also block new Hindi translations.
+The monthly cap, the user's 30-day limit or the hourly failure limit can also block new Hindi translations.
 
 ### Never do without the owner
 

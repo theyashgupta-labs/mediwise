@@ -141,6 +141,8 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
     edge.lostUsage.push(tokens.outputTokens);
   },
   listUserJobsLastDay: async () => [],
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
   findPurchasesThisMonth: async () => ({}),

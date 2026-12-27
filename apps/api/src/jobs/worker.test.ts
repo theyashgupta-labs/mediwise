@@ -156,6 +156,8 @@ test("the hard stop lets a fourth attempt fail and refund the report without par
   const updateReportStatus = vi.fn().mockResolvedValue("updated");
   const create = vi.fn();
   vi.doMock("../modules/spend/spend.repo.js", () => ({
+    listUserJobsLast30Days: async () => [],
+    listUserQuestionsLast30Days: async () => [],
     hasParkedJobs: async () => false,
     parkJob,
   }));
