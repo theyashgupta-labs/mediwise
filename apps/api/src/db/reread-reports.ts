@@ -34,20 +34,23 @@ async function rereadReports(reclassify: boolean, from?: string) {
       ),
     )
     .orderBy(reports.id);
-  let tried = 0;
+  let done = 0;
   let failed = 0;
-  for (const { id, ownerUserId } of selected) {
+  let skipped = 0;
+  let stoppedByBudget = 0;
+  for (const [index, { id, ownerUserId }] of selected.entries()) {
     const cap = await reachedCap(ownerUserId);
     if (cap) {
+      stoppedByBudget = selected.length - index;
       log.warn(
-        `reread stopped at ${cap} cap report=${id}, ${selected.length - tried} reports not read, run again with --from=${id}`,
+        `reread stopped at ${cap} cap report=${id}, ${stoppedByBudget} reports not read, run again with --from=${id}`,
       );
       break;
     }
-    tried++;
     const usage = reportUsage();
     try {
-      await processReport(id, usage, reclassify);
+      if (await processReport(id, usage, reclassify)) done++;
+      else skipped++;
     } catch (error) {
       failed++;
       log.error(`reread report=${id} error=${errorMessage(error)}`);
@@ -63,7 +66,10 @@ async function rereadReports(reclassify: boolean, from?: string) {
       await recordUsage(ownerUserId, usage);
     }
   }
-  log.info(`reread ${tried - failed} of ${tried} reports, ${failed} failed`);
+  log.info(
+    `reread done=${done} failed=${failed} skipped=${skipped} stopped_by_budget=${stoppedByBudget}`,
+  );
+  if (failed > 0 || stoppedByBudget > 0) process.exitCode = 1;
 }
 
 const { values } = parseArgs({

@@ -749,7 +749,7 @@ Run these from `apps/api` with the target environment loaded.
 
 ### Before a re-read
 
-The command retries reports in `processing` with saved results. It skips a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts them as failures. After a failure, the command restores `done` only if the report has no unfinished job.
+The command retries reports in `processing` with saved results. It does not read a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts these reports as `failed`, not as `skipped`. After a failure, the command restores `done` only if the report has no unfinished job.
 
 The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for classification retries, study reads and lab processing. Only reports with extracted lab results need a narrative.
 

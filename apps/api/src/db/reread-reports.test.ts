@@ -29,11 +29,14 @@ vi.mock("../modules/spend/index.js", () => ({
 }));
 
 const argv = process.argv;
+const exitCode = process.exitCode;
 const saved =
   '("reports"."status" = $1 or ("reports"."status" = $2 and "reports"."patterns" is not null))';
 
 beforeEach(() => {
   process.argv = argv.slice(0, 2);
+  process.exitCode = undefined;
+  edge.processReport.mockResolvedValue(true);
   edge.isOverBudget.mockResolvedValue(false);
   edge.userCostCentsLastDay.mockResolvedValue(0);
   edge.query.mockResolvedValue({
@@ -47,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.argv = argv;
+  process.exitCode = exitCode;
   vi.resetModules();
   vi.resetAllMocks();
 });
@@ -69,6 +73,80 @@ test.each([
   expect(sql).toContain(`where ${saved} order by "reports"."id"`);
 });
 
+test("all reports finish with the exit code unset", async () => {
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=3 failed=0 skipped=0 stopped_by_budget=0",
+  );
+  expect(process.exitCode).toBeUndefined();
+});
+
+test("the script exits with code 1 when every read fails", async () => {
+  edge.processReport.mockRejectedValue(new Error("Read failed"));
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=0 failed=3 skipped=0 stopped_by_budget=0",
+  );
+  expect(process.exitCode).toBe(1);
+});
+
+test("one failed read sets exit code 1 even when later reads succeed", async () => {
+  edge.processReport.mockRejectedValueOnce(new Error("Read failed"));
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=2 failed=1 skipped=0 stopped_by_budget=0",
+  );
+  expect(process.exitCode).toBe(1);
+});
+
+test("skipped reads alone leave the exit code unset", async () => {
+  edge.processReport.mockResolvedValue(false);
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=0 failed=0 skipped=3 stopped_by_budget=0",
+  );
+  expect(process.exitCode).toBeUndefined();
+});
+
+test("an empty selection prints zero counts and leaves the exit code unset", async () => {
+  edge.query.mockResolvedValue({ rows: [] });
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=0 failed=0 skipped=0 stopped_by_budget=0",
+  );
+  expect(process.exitCode).toBeUndefined();
+});
+
+test("a budget stop preserves each earlier outcome in the summary", async () => {
+  edge.query.mockResolvedValueOnce({
+    rows: [
+      ["a", "owner-1"],
+      ["b", "owner-2"],
+      ["c", "owner-3"],
+      ["d", "owner-4"],
+      ["e", "owner-5"],
+    ],
+  });
+  edge.processReport
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("Read failed"))
+    .mockResolvedValueOnce(false);
+  edge.userCostCentsLastDay.mockImplementation(async (owner: string) =>
+    owner === "owner-4" ? 200 : 0,
+  );
+  await import("./reread-reports.js");
+
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=1 failed=1 skipped=1 stopped_by_budget=2",
+  );
+  expect(process.exitCode).toBe(1);
+});
+
 test("the monthly cap stops the run before the first read", async () => {
   edge.isOverBudget.mockResolvedValue(true);
   await import("./reread-reports.js");
@@ -78,7 +156,10 @@ test("the monthly cap stops the run before the first read", async () => {
   expect(edge.warn).toHaveBeenCalledExactlyOnceWith(
     "reread stopped at monthly cap report=a, 3 reports not read, run again with --from=a",
   );
-  expect(edge.info).toHaveBeenCalledWith("reread 0 of 0 reports, 0 failed");
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=0 failed=0 skipped=0 stopped_by_budget=3",
+  );
+  expect(process.exitCode).toBe(1);
 });
 
 test("a failed read records owner usage before the next monthly check", async () => {
@@ -97,7 +178,10 @@ test("a failed read records owner usage before the next monthly check", async ()
   expect(sql).toContain(`"jobs"."payload"->>'reportId' in ($3)`);
   expect(sql).toContain('"jobs"."status" in ($4, $5, $6)');
   expect(params).toEqual(["done", "a", "a", "queued", "running", "paused_budget"]);
-  expect(edge.info).toHaveBeenCalledWith("reread 0 of 1 reports, 1 failed");
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=0 failed=1 skipped=0 stopped_by_budget=2",
+  );
+  expect(process.exitCode).toBe(1);
 });
 
 test("the second owner's daily cap stops all remaining reads", async () => {
@@ -111,7 +195,10 @@ test("the second owner's daily cap stops all remaining reads", async () => {
   expect(edge.warn).toHaveBeenCalledExactlyOnceWith(
     "reread stopped at daily cap report=b, 2 reports not read, run again with --from=b",
   );
-  expect(edge.info).toHaveBeenCalledWith("reread 1 of 1 reports, 0 failed");
+  expect(edge.info).toHaveBeenCalledExactlyOnceWith(
+    "reread done=1 failed=0 skipped=0 stopped_by_budget=2",
+  );
+  expect(process.exitCode).toBe(1);
 });
 
 test.each(["--reclasify", "unexpected"])("%s fails before any query", async (arg) => {
