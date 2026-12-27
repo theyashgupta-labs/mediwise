@@ -261,7 +261,7 @@ The build step `apps/web/scripts/pull-content.ts` reads `CMS_URL` from the shell
 
 9. Run the [smoke test](docs/DEPLOY.md#smoke-test). Then upload a report with lab results and make sure that it shows a score.
 
-[docs/DEPLOY.md](docs/DEPLOY.md) is the production runbook. It covers [Google sign-in](docs/DEPLOY.md#google-sign-in), [auth email](docs/DEPLOY.md#auth-email), [payments](docs/DEPLOY.md#payments-cashfree), [migrations](docs/DEPLOY.md#database-migrations), [backups](docs/DEPLOY.md#backups) and the rollback steps.
+Use the [production runbook](docs/RUNBOOK.md) for incidents. [Deploy](docs/DEPLOY.md) covers [Google sign-in](docs/DEPLOY.md#google-sign-in), [auth email](docs/DEPLOY.md#auth-email), [payments](docs/DEPLOY.md#payments-cashfree), [migrations](docs/DEPLOY.md#database-migrations), [backups](docs/DEPLOY.md#backups) and the rollback steps.
 
 ### Project structure
 
@@ -280,7 +280,8 @@ docs/
   PRODUCT.md     what v1 includes
   DECISIONS.md   why the stack looks like this
   DESIGN.md      tokens, components and screenshots
-  DEPLOY.md      production runbook
+  DEPLOY.md      deploy, settings and rollback
+  RUNBOOK.md     production incidents
 ```
 
 The folder rules for each app are in [.claude/rules/structure.md](.claude/rules/structure.md). ESLint enforces the import rules.

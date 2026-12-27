@@ -226,7 +226,7 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 ### 5. Verify
 
 1. Create a smoke test user in Supabase, Authentication, Users, Add user. Select Auto Confirm User.
-2. Run the smoke test (next section). Check each result through `GET /me`. Follow the manual steps for the profile checks.
+2. Run the smoke test (next section). Check each result through `GET /me`.
 3. Open the web URL. Sign in. [Give the account a credit](#report-credits). Upload a report with lab results. Make sure the report goes to `done` and shows a score.
 
 ## Google sign-in
@@ -387,11 +387,11 @@ After the API returns 200 with `status` set to `ok`, the script continues.
 1. If you set `WEB_URL`, it checks CORS with another `GET /health` request. It also checks the SPA rewrite and the `noindex` header on `/share/*`.
 2. It checks that `GET /share/:token` returns 404 for an unknown token without sign-in.
 3. It signs in through Supabase and checks `GET /me`.
-4. The script stops at `POST /profiles` with HTTP 400. Its sample omits `permissionConfirmed` for a family member. The script prints `FAIL  POST /profiles` and hides the response body. To see the field, send the same request without `curl -f`.
-5. Use the smoke account to create a fictional adult family profile with the required permission confirmation.
-6. Check that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
-7. Check that `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
-8. Delete the test profile. Check that `DELETE /profiles/:id` returns 204.
+4. It sends `POST /profiles` with `permissionConfirmed` set to `true` to create a test profile.
+5. It reads the profile ID from the response.
+6. It checks that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
+7. It checks that the response to `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
+8. It deletes the test profile with `DELETE /profiles/:id`.
 
 ```sh
 API_URL=https://mediwise-api-ij2v.onrender.com \
