@@ -72,6 +72,10 @@ export async function dropExpiredOriginals(owner: string, id: string) {
 
 /** Keep current-month jobs because their tokens still count toward the spend cap. */
 export async function deleteFinishedJobs(before: Date) {
+  const report = db
+    .select({ id: reports.id })
+    .from(reports)
+    .where(sql`${reports.id}::text = ${jobs.payload}->>'reportId'`);
   const rows = await db
     .delete(jobs)
     .where(
@@ -79,6 +83,7 @@ export async function deleteFinishedJobs(before: Date) {
         inArray(jobs.status, ["done", "failed"]),
         lt(jobs.updatedAt, before),
         lt(jobs.updatedAt, sql`date_trunc('month', now())`),
+        or(not(sql`${jobs.payload} ? 'covered'`), notExists(report)),
       ),
     )
     .returning({ id: jobs.id });

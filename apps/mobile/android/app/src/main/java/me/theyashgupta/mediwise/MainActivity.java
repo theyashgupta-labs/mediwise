@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
             setIntent(new Intent(this, MainActivity.class));
         }
         filterStreams(getIntent());
+        registerPlugin(SharedFilePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

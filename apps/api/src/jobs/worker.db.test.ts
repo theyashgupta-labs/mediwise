@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../common/errors.js";
@@ -182,6 +182,59 @@ async function queuedTwin(first: Awaited<ReturnType<typeof unclassifiedFilm>>) {
   });
   return { id, reportId };
 }
+
+test("a classified retry retains both files and a later twin leaves two paid reads", async () => {
+  const pair = await filmJob(0);
+  const { userId, reportId, image, download } = pair;
+  const path = randomUUID();
+  const other = await sharp(image).negate().jpeg().toBuffer();
+  const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  await db.insert(creditsLedger).values({ userId, reason: "grant", delta: 2 });
+  await db
+    .update(reportFiles)
+    .set({ sha256: hash(image) })
+    .where(eq(reportFiles.reportId, reportId));
+  await db.insert(reportFiles).values({
+    reportId,
+    storagePath: path,
+    mime: "image/jpeg",
+    size: other.length,
+    pageIndex: 1,
+    pageClasses: ["raw_image"],
+    sha256: hash(other),
+  });
+  onTestFinished(async () => {
+    await db.delete(reportFiles).where(eq(reportFiles.storagePath, path));
+    await db.delete(storageDeletions).where(eq(storageDeletions.storagePath, path));
+  });
+  download
+    .mockRejectedValueOnce(
+      new AppError(422, "We could not read this report. Try again in a few minutes."),
+    )
+    .mockImplementation(async (key) => Buffer.from(key === path ? other : image));
+  await startWorker().stop();
+  expect(await reportsRepo.findReportStatus(reportId)).toBe("failed");
+
+  const single = await queuedTwin(pair);
+  await startWorker().stop();
+  expect(await reportsRepo.findReportStatus(single.reportId)).toBe("done");
+  await reportsRepo.requeueFailedReport(userId, reportId, assertCanRetryReport);
+  await prioritizeQueuedReport(userId);
+  await startWorker().stop();
+  expect(await reportsRepo.findReportStatus(reportId)).toBe("done");
+  expect(await reportsRepo.listReportFiles(reportId)).toMatchObject([
+    { skipReason: null },
+    { skipReason: null },
+  ]);
+
+  expect(await deleteReportById(userId, single.reportId)).toEqual({ deletedCount: 1 });
+  const later = await queuedTwin(pair);
+  await startWorker().stop();
+  expect(await reportsRepo.listReportFiles(later.reportId)).toMatchObject([
+    { skipReason: "duplicate", hasStoredCopy: true },
+  ]);
+  expect(await findCreditSummary(userId)).toMatchObject({ balance: 1, reads: 2 });
+});
 
 test("two workers claim one unknown twin and a restart skips the paid file", async () => {
   const first = await unclassifiedFilm();

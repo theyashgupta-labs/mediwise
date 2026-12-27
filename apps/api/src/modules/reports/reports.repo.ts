@@ -5,6 +5,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   inArray,
   isNotNull,
@@ -16,6 +17,7 @@ import {
   notInArray,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -430,12 +432,21 @@ export async function listProfileFileHashes(profileId: string, exceptReportId: s
 export async function updateReportFile(
   id: string,
   file: Pick<typeof reportFiles.$inferInsert, "sha256" | "pageClasses" | "skipReason">,
+  pathFilter?: SQL,
 ) {
   const updated = await db
     .update(reportFiles)
     .set(file)
-    .where(and(eq(reportFiles.id, id), isNull(reportFiles.skipReason)));
+    .where(and(eq(reportFiles.id, id), isNull(reportFiles.skipReason), pathFilter));
   return updated.count > 0;
+}
+
+export function dropReportFile(id: string, storagePath: string) {
+  return updateReportFile(
+    id,
+    { skipReason: "identity", pageClasses: null },
+    eq(reportFiles.storagePath, storagePath),
+  );
 }
 
 export async function swapReportFile(
@@ -637,8 +648,13 @@ function uncoveredFiles(id: string, profileId: string, required?: SQL) {
     );
 }
 
-function coveredHash() {
-  const reportId = sql`(${jobs.payload}->>'reportId')`;
+function paidReport(id: typeof reports.id, userId: string) {
+  return sql`(select ${balance} from ${creditsLedger}
+    where ${creditsLedger.userId} = ${userId} and ${creditsLedger.reportId} = ${id}) < 0`;
+}
+
+function coveredHash(payload: SQLWrapper = jobs.payload) {
+  const reportId = sql`(${payload}->>'reportId')`;
   return sql`encode(sha256(convert_to(${reportId} || ${reportFiles.sha256}, 'UTF8')), 'hex')`;
 }
 
@@ -1022,6 +1038,18 @@ async function deleteOwnedReports(
       await tx.delete(findings).where(eq(findings.reportId, id));
       if (rows.length) await tx.insert(findings).values(rows);
     }
+    const source = alias(jobs, "source_job");
+    const inherited = tx
+      .select({ id: source.id })
+      .from(source)
+      .where(
+        and(
+          eq(source.userId, ownerUserId),
+          eq(source.kind, "process_report"),
+          sql`${source.payload}->>'reportId' = ${reports.id}::text`,
+          sql`(${source.payload}->'covered') ? ${coveredHash(source.payload)}`,
+        ),
+      );
     const pending = alias(reports, "pending");
     const file = alias(reportFiles, "pending_file");
     const coverage = tx
@@ -1038,6 +1066,7 @@ async function deleteOwnedReports(
         and(
           match,
           savedReport(reports),
+          or(paidReport(reports.id, ownerUserId), exists(inherited)),
           isNull(reportFiles.skipReason),
           isNotNull(reportFiles.sha256),
           isNull(file.skipReason),

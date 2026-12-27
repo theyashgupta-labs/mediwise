@@ -70,6 +70,7 @@ import {
   drainStorageDeletions,
   hasQueuedDeletion,
   queueStorageDeletion,
+  releaseReservation,
 } from "../storage-deletions/index.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
@@ -134,6 +135,7 @@ async function readableFile(mime: string, data: Buffer): Promise<ReportFileData>
 
 type StudyFile = { fileId: string; pages: StudyPage[] };
 type StoredReport = NonNullable<Awaited<ReturnType<typeof repo.findReportForProcessing>>>;
+type StoredFile = StoredReport["files"][number];
 
 const duplicateMessage =
   "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.";
@@ -153,10 +155,24 @@ async function requireFileWrite(write: Promise<boolean>) {
 const flaggedPages = new Map<string, Set<number>>();
 const pendingOriginals = new Set<string>();
 
-async function queueOriginal(path: string) {
-  pendingOriginals.add(path);
-  await queueStorageDeletion(path, { untrimmed: true });
-  pendingOriginals.delete(path);
+async function dropOriginal(file: StoredFile) {
+  await retryAfterPause(() => repo.dropReportFile(file.id, file.storagePath));
+  pendingOriginals.delete(file.storagePath);
+  flaggedPages.delete(file.storagePath);
+  await drainStorageDeletions(file.storagePath);
+}
+
+async function queueOriginal(reportId: string, file: StoredFile, reread: boolean) {
+  pendingOriginals.add(file.storagePath);
+  try {
+    await queueStorageDeletion(file.storagePath, { untrimmed: true });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "unknown";
+    log.warn(`queue_original report=${reportId} file=${file.id} error=${name}`);
+    await dropOriginal(file);
+    throw new AppError(422, reread ? readFailureMessage : trimFailureMessage);
+  }
+  pendingOriginals.delete(file.storagePath);
 }
 
 function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
@@ -167,6 +183,19 @@ function rememberFlags(path: string, wasQueued: boolean, classes: PageClass[]) {
     if (pageClass === "identity_document") indexes.add(index);
   });
   flaggedPages.set(path, indexes);
+}
+
+async function skipClassifiedCopies(report: StoredReport, files: StoredFile[]) {
+  const stored = new Set(await repo.listProfileFileHashes(report.profileId, report.id));
+  if (!files.every((file) => file.sha256 && stored.has(file.sha256))) return;
+  for (const file of files) {
+    await assertJobClaim("write");
+    await requireFileWrite(
+      repo.updateReportFile(file.id, { sha256: file.sha256, skipReason: "duplicate" }),
+    );
+  }
+  await drainStorageDeletions();
+  throw new AppError(409, duplicateMessage);
 }
 
 /**
@@ -182,20 +211,38 @@ async function sortFiles(
   reclassify: boolean,
   reread: boolean,
 ) {
-  if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
-    throw new AppError(422, trimFailureMessage);
-  }
   const files = report.files.filter((file) => !file.skipReason);
-  const known = new Set<string>();
-  for (const file of files) if (file.pageClasses && file.sha256) known.add(file.sha256);
+  const dropped = report.files.filter(
+    (file) => file.skipReason === "identity" && file.pageClasses === null,
+  );
+  if (reread) {
+    for (const file of files) {
+      if (pendingOriginals.has(file.storagePath) || (await hasQueuedDeletion(file.storagePath))) {
+        await dropOriginal(file);
+        dropped.push(file);
+      }
+    }
+    for (const file of dropped) {
+      log.warn(`reread report=${report.id} file=${file.id} step=identity_check`);
+    }
+  }
+  if (dropped.length) throw new AppError(422, reread ? readFailureMessage : trimFailureMessage);
+  const classified = reread ? [] : files.filter((file) => file.pageClasses);
+  const known = new Set(classified.flatMap((file) => (file.sha256 ? [file.sha256] : [])));
+  const canCheckBeforeDownload =
+    classified.length > 0 &&
+    classified.length === files.length &&
+    classified.every((file) => file.sha256);
+  if (canCheckBeforeDownload) await skipClassifiedCopies(report, classified);
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
-  let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
+  const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
+  let duplicates = 0;
   type PreparedFile = {
-    file: StoredReport["files"][number];
+    file: StoredFile;
     wasQueued: boolean;
     raw: Buffer | undefined;
     sha256: string;
@@ -216,19 +263,18 @@ async function sortFiles(
     while (offset < windowEnd) {
       const file = files[offset++]!;
       try {
-        if (pendingOriginals.has(file.storagePath)) await queueOriginal(file.storagePath);
+        if (pendingOriginals.has(file.storagePath)) await queueOriginal(report.id, file, reread);
         const wasQueued =
-          (file.pageClasses === null || reread) && (await hasQueuedDeletion(file.storagePath));
+          !reread && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath));
         if (!wasQueued) flaggedPages.delete(file.storagePath);
-        if (wasQueued && file.pageClasses !== null) {
-          log.warn(`reread report=${report.id} file=${file.id} step=identity_check`);
-          throw new AppError(422, readFailureMessage);
-        }
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
-        if (!reread) {
+        if (!reread && file.pageClasses) {
+          file.sha256 = sha256;
+          known.add(sha256);
+        } else if (!reread) {
           const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
-          if ((!file.pageClasses && known.has(sha256)) || hashes.includes(sha256)) {
+          if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
             await requireFileWrite(
               repo.updateReportFile(file.id, { sha256, skipReason: "duplicate" }),
@@ -256,8 +302,22 @@ async function sortFiles(
         if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
         const classes = await classifyPages(item.pages, usage);
         if (classes.includes("identity_document")) {
-          rememberFlags(item.file.storagePath, item.wasQueued, classes);
-          await queueOriginal(item.file.storagePath);
+          const { file } = item;
+          if (reread) {
+            const flagged = classes.flatMap((pageClass, index) =>
+              pageClass === "identity_document" ? [index + 1] : [],
+            );
+            log.warn(
+              `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+            );
+          } else {
+            rememberFlags(file.storagePath, item.wasQueued, classes);
+          }
+          await queueOriginal(report.id, file, reread);
+          if (reread) {
+            await dropOriginal(file);
+            throw new AppError(422, readFailureMessage);
+          }
         }
         return classes;
       }),
@@ -297,26 +357,15 @@ async function sortFiles(
           let fresh = result.value;
           connectionFailures = 0;
           batchSize = 4;
-          if (reread) {
-            if (fresh.length === 0) throw new AppError(422, readFailureMessage);
-            const flagged = fresh.flatMap((pageClass, index) =>
-              pageClass === "identity_document" ? [index + 1] : [],
-            );
-            if (flagged.length > 0) {
-              log.warn(
-                `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
-              );
-              throw new AppError(422, readFailureMessage);
-            }
-          }
+          if (reread && fresh.length === 0) throw new AppError(422, readFailureMessage);
           const flagged = fresh.includes("identity_document");
           const queued =
             item.wasQueued ||
             (!flagged && file.pageClasses === null && (await hasQueuedDeletion(file.storagePath)));
           if (queued && fresh.some((pageClass) => pageClass !== "identity_document")) {
             const indexes = flaggedPages.get(file.storagePath);
-            if (!flagged || !indexes || file.pageClasses !== null) {
-              throw new AppError(422, trimFailureMessage);
+            if (!flagged || !indexes) {
+              throw new AppError(422, reread ? readFailureMessage : trimFailureMessage);
             }
             fresh = fresh.map((pageClass, i) => (indexes.has(i) ? "identity_document" : pageClass));
           }
@@ -409,7 +458,7 @@ async function sortFiles(
       } finally {
         if (pendingPath) {
           try {
-            if (await hasQueuedDeletion(pendingPath)) await queueStorageDeletion(pendingPath);
+            await releaseReservation(pendingPath);
           } catch {
             log.warn("storage deletion queue failed");
           }
@@ -424,8 +473,12 @@ async function sortFiles(
     }
   }
   if (firstFailure) throw firstFailure.error;
+  const remaining = files.length - duplicates;
+  if (!canCheckBeforeDownload && remaining && classified.length === remaining) {
+    await skipClassifiedCopies(report, classified);
+  }
   if (lab.length + studyFiles.length + films.length === 0) {
-    if (duplicates === report.files.length) {
+    if (duplicates + skipped === report.files.length) {
       throw new AppError(409, duplicateMessage);
     }
     throw new AppError(422, "We found no lab values in this report. Upload a lab report.");

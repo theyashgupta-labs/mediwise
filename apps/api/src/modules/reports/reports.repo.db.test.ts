@@ -22,9 +22,10 @@ import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { removeDetectedLinks } from "../links/index.js";
 import { sweepIfDue } from "../retention/index.js";
-import { queueStorageDeletion } from "../storage-deletions/index.js";
+import { queueStorageDeletion, releaseReservation } from "../storage-deletions/index.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import {
+  dropReportFile,
   findDetailById,
   findReportById,
   findReportInsights,
@@ -166,6 +167,8 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
     pageClasses: ["identity_document", "lab_panel"],
   };
   expect(await swapReportFile(userId, file!.id, oldPath, update, queueStorageDeletion)).toBe(true);
+  expect(await dropReportFile(file!.id, oldPath)).toBe(false);
+  await releaseReservation(storagePath);
   const queued = await db
     .select()
     .from(storageDeletions)
@@ -347,7 +350,7 @@ test.each([
   ["subset during re-read", ["a", "b"], ["a"], -1],
   ["free copy carries coverage", ["a"], ["a"], -1],
   ["free copy carries coverage after job retention", ["a"], ["a"], -1],
-  ["free copy passes coverage without a job record of payment", ["a"], ["a", "blank"], -1],
+  ["free copy without coverage", ["a"], ["a", "blank"], -2],
   ["covered b and missing page for new c", ["b"], ["b", "c"], -1],
   ["junk file fails after twin saves", panel, twin, -1],
   ["interrupted pair", ["a", "b"], ["a", "blank1"], -2],
@@ -442,7 +445,7 @@ test.each([
       break;
     case "free copy carries coverage":
     case "free copy carries coverage after job retention":
-    case "free copy passes coverage without a job record of payment": {
+    case "free copy without coverage": {
       await save(x);
       if (waiting.includes(scenario)) {
         await x.remove();
@@ -467,13 +470,13 @@ test.each([
         onTestFinished(() => remove.mockRestore());
         expect(await db.$count(jobs, savedJob)).toBe(1);
         await sweepIfDue();
-        expect(await db.$count(jobs, savedJob)).toBe(0);
+        expect(await db.$count(jobs, savedJob)).toBe(1);
       }
       const z = await processingUpload(userId, profileId, ["a"], undefined, "queued");
       await y.remove();
       await z.start();
       await save(z);
-      expect(await z.balance()).toBe(0);
+      expect(await z.balance()).toBe(scenario === "free copy without coverage" ? -1 : 0);
       break;
     }
     case "covered b and missing page for new c":

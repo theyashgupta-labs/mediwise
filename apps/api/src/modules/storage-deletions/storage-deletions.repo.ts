@@ -12,6 +12,10 @@ export async function hasQueuedDeletion(storagePath: string) {
   return Boolean(row);
 }
 
+export async function releaseReservation(storagePath: string) {
+  await db.update(storageDeletions).set({ verifyAfter: deadline }).where(eq(path, storagePath));
+}
+
 export async function listRemovablePaths(after?: string, prefix?: string) {
   const live = db
     .select({ id: reportFiles.id })

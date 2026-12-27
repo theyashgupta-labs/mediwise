@@ -1,6 +1,6 @@
 import { App, type BackButtonListenerEvent } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
-import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
+import { Capacitor, registerPlugin, SystemBars, SystemBarsStyle } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar } from "@capacitor/status-bar";
@@ -14,7 +14,14 @@ declare global {
   }
 }
 
-const platform = Capacitor.getPlatform() === "ios" ? "ios" : "android";
+interface SharedFilePlugin {
+  delete(options: { path: string }): Promise<void>;
+}
+
+const nativePlatform = Capacitor.getPlatform();
+const platform = nativePlatform === "ios" ? "ios" : "android";
+const sharedFile =
+  nativePlatform === "android" ? registerPlugin<SharedFilePlugin>("SharedFile") : undefined;
 
 async function withTimeout<T>(request: Promise<T>, ms = 15_000, controller?: AbortController) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -75,6 +82,8 @@ async function receiveShare({ files }: ShareReceivedEvent) {
     } catch {
       unreadable = true;
       shared = new File([], file.name, { type: "application/octet-stream" });
+    } finally {
+      void sharedFile?.delete({ path: file.uri }).catch(() => undefined);
     }
     form.append("files", shared, shared.name);
   }

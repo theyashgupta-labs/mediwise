@@ -62,6 +62,31 @@ test("the sweep deletes done and failed jobs older than 30 days and never a queu
   expect(await statusesOf(recent)).toEqual([...statuses].toSorted());
 });
 
+test("the sweep keeps coverage until the saved report is deleted", async () => {
+  const profileId = randomUUID();
+  const reportId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: randomUUID(),
+    name: "Test",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf", status: "done" });
+  const id = await insertJob("done", daysAgo(45), reportId);
+  const uncovered = await insertJob("failed", daysAgo(45), reportId);
+  await db
+    .update(jobs)
+    .set({ payload: { reportId, covered: ["a".repeat(64)] } })
+    .where(eq(jobs.id, id));
+
+  await deleteFinishedJobs(daysAgo(30));
+  expect(await statusesOf([id, uncovered])).toEqual(["done"]);
+  await db.delete(reports).where(eq(reports.id, reportId));
+  await deleteFinishedJobs(daysAgo(30));
+  expect(await statusesOf([id])).toEqual([]);
+});
+
 test("the sweep keeps a done job of the current month, which the spend cap still counts", async () => {
   const id = await insertJob("done", sql`date_trunc('month', now())`);
 
