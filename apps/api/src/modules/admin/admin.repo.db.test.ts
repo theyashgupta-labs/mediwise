@@ -6,6 +6,7 @@ import {
   jobs,
   profiles,
   reportFiles,
+  reportMarkers,
   reports,
   storageDeletions,
   userKeys,
@@ -13,6 +14,8 @@ import {
 import { forgetUserKey } from "../../db/user-keys.js";
 import { reportUsage } from "../extraction/index.js";
 import { listAbandonedReportIds, listFailedReports } from "./admin.repo.js";
+
+const keyedMarker = (reportId: string) => ({ reportId, markerKey: "tsh", rawName: "TSH" });
 
 test("only a failed report with a dropped original cannot be retried", async () => {
   const userId = randomUUID();
@@ -71,22 +74,39 @@ test("failed reads and failed steps have separate limits and share newest-first 
     await db.delete(userKeys).where(eq(userKeys.userId, userId));
     forgetUserKey(userId);
   });
-  const report = (day: number, status: "done" | "failed"): typeof reports.$inferInsert => ({
+  const report = (day: number, status: "done" | "failed") => ({
     id: randomUUID(),
     profileId,
-    sourceKind: "pdf",
+    sourceKind: "pdf" as const,
     createdAt: new Date(Date.UTC(2031, 0, day)),
     status,
-    narrativeStatus: status === "done" ? "failed" : null,
+    narrativeStatus: status === "done" ? ("failed" as const) : null,
   });
+  const empty = report(8, "done");
+  const unmatched = report(7, "done");
   const newest = report(6, "done");
   const retryable = report(5, "failed");
   const step = report(4, "done");
+  const olderStep = report(3, "done");
   const older = report(2, "failed");
   await db
     .insert(reports)
-    .values([newest, retryable, step, report(3, "done"), older, report(1, "failed")]);
+    .values([empty, unmatched, newest, retryable, step, olderStep, older, report(1, "failed")]);
+  await db
+    .insert(reportMarkers)
+    .values([
+      { reportId: unmatched.id, markerKey: null, rawName: "Unknown A" },
+      { reportId: unmatched.id, markerKey: null, rawName: "Unknown B" },
+      { reportId: newest.id, markerKey: null, rawName: "Unknown A" },
+      keyedMarker(newest.id),
+      keyedMarker(step.id),
+      keyedMarker(olderStep.id),
+    ]);
 
+  const ids = (await listFailedReports(50)).map(({ id }) => id);
+  expect(ids).not.toContain(empty.id);
+  expect(ids).not.toContain(unmatched.id);
+  expect(ids).toContain(newest.id);
   expect(await listFailedReports(2)).toMatchObject([
     { id: newest.id },
     { id: retryable.id, canRetry: true },
@@ -116,6 +136,7 @@ test("done reports show failed steps only from the current read", async () => {
   const both = randomUUID();
   const recovered = randomUUID();
   const pending = randomUUID();
+  const unmatched = randomUUID();
   const report = { profileId, sourceKind: "pdf", status: "done" } as const;
   const at = (day: number) => new Date(Date.UTC(2030, 0, day));
   await db.insert(reports).values([
@@ -124,7 +145,16 @@ test("done reports show failed steps only from the current read", async () => {
     { ...report, id: both, narrativeStatus: "failed", createdAt: at(3) },
     { ...report, id: recovered, createdAt: at(4) },
     { ...report, id: pending, status: "processing", narrativeStatus: "failed", createdAt: at(5) },
+    { ...report, id: unmatched, narrativeStatus: "failed", createdAt: at(6) },
   ]);
+  await db
+    .insert(reportMarkers)
+    .values([
+      keyedMarker(narrative),
+      keyedMarker(both),
+      keyedMarker(pending),
+      { reportId: unmatched, markerKey: null, rawName: "Unknown" },
+    ]);
   const usage = reportUsage();
   Object.assign(usage.findings, { failed: 1 });
   const read = (reportId: string) => ({
@@ -141,21 +171,24 @@ test("done reports show failed steps only from the current read", async () => {
       read(findings),
       read(both),
       read(pending),
+      read(unmatched),
       { ...read(recovered), updatedAt: at(4) },
       { ...read(recovered), createdAt: at(2), usage: reportUsage() },
       { ...read(recovered), kind: "other", createdAt: at(3) },
       { ...read(findings), kind: "other", createdAt: at(3), usage: null },
     ]);
 
-  const done = (await listFailedReports(3)).filter((row) => row.status === "done");
+  const done = (await listFailedReports(4)).filter((row) => row.status === "done");
   expect(done).toMatchObject([
-    { id: both, findingsFailed: true, narrativeStatus: "failed" },
-    { id: findings, findingsFailed: true, narrativeStatus: null },
-    { id: narrative, narrativeStatus: "failed" },
+    { id: unmatched, findingsFailed: true, narrativeFailed: false },
+    { id: both, findingsFailed: true, narrativeFailed: true },
+    { id: findings, findingsFailed: true, narrativeFailed: false },
+    { id: narrative, narrativeFailed: true },
   ]);
   await db.delete(jobs).where(eq(jobs.userId, userId));
   const ids = (await listFailedReports(50)).map(({ id }) => id);
   expect(ids).not.toContain(findings);
+  expect(ids).not.toContain(unmatched);
   expect(ids).toContain(both);
 });
 

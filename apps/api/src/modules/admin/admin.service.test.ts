@@ -79,7 +79,17 @@ vi.mock("./admin.repo.js", () => ({
       id: "r4",
       createdAt: new Date("2026-10-10T00:00:00Z"),
       status: "done",
-      narrativeStatus: "failed",
+      narrativeFailed: true,
+      findingsFailed: true,
+      reportError: null,
+      jobError: null,
+      canRetry: true,
+    },
+    {
+      id: "r5",
+      createdAt: new Date("2026-10-09T00:00:00Z"),
+      status: "done",
+      narrativeFailed: false,
       findingsFailed: true,
       reportError: null,
       jobError: null,
@@ -324,6 +334,13 @@ test("the failed reads carry an error class, never the raw error text", async ()
       errorClass: "unexpected",
       canRetry: false,
       failedSteps: ["narrative", "findings"],
+    },
+    {
+      id: "r5",
+      createdAt: "2026-10-09T00:00:00.000Z",
+      errorClass: "unexpected",
+      canRetry: false,
+      failedSteps: ["findings"],
     },
   ]);
 });

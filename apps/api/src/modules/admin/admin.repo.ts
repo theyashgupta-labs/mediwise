@@ -1,4 +1,17 @@
-import { type Column, type SQL, and, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
+import {
+  type Column,
+  type SQL,
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
@@ -9,6 +22,7 @@ import {
   jobs,
   paymentOrders,
   profiles,
+  reportMarkers,
   reports,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
@@ -92,9 +106,16 @@ export async function listFailedReports(limit: number) {
     .where(and(sql`${jobs.payload}->>'reportId' = ${reports.id}::text`, eq(jobs.status, "failed")))
     .orderBy(desc(jobs.updatedAt))
     .limit(1);
+  const matchedMarker = db
+    .select({ id: reportMarkers.id })
+    .from(reportMarkers)
+    .where(and(eq(reportMarkers.reportId, reports.id), isNotNull(reportMarkers.markerKey)));
+  const narrativeFailed = sql<boolean>`(${reports.narrativeStatus} = 'failed') is true
+    and exists ${matchedMarker}`;
   const ranked = db
     .select({
       id: reports.id,
+      narrativeFailed: narrativeFailed.as("narrative_failed"),
       findingsFailed: latest.findingsFailed,
       position: sql<number>`row_number() over (
         partition by ${reports.status} order by ${reports.createdAt} desc, ${reports.id} desc
@@ -105,10 +126,7 @@ export async function listFailedReports(limit: number) {
     .where(
       or(
         eq(reports.status, "failed"),
-        and(
-          eq(reports.status, "done"),
-          or(eq(reports.narrativeStatus, "failed"), eq(latest.findingsFailed, true)),
-        ),
+        and(eq(reports.status, "done"), or(narrativeFailed, eq(latest.findingsFailed, true))),
       ),
     )
     .as("ranked");
@@ -117,7 +135,7 @@ export async function listFailedReports(limit: number) {
       id: reports.id,
       createdAt: reports.createdAt,
       status: reports.status,
-      narrativeStatus: reports.narrativeStatus,
+      narrativeFailed: ranked.narrativeFailed,
       findingsFailed: ranked.findingsFailed,
       canRetry: canRetryReport(db),
       reportError: reports.error,

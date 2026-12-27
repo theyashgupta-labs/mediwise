@@ -168,7 +168,7 @@ Failed reads lists the 50 newest failed reads and the 50 newest completed report
 The list shows the newest reports first.
 
 - “Narrative step failed” means the narrative call failed or produced no valid text after a retry.
-  Older reports with no result to narrate can show “Narrative step failed”.
+  The list shows this label only when the engine matched at least one marker.
 - “Findings step failed” means the initial findings request or its retry failed. The report can still show fallback text.
 
 The report status stays `done` in both cases. The admin page offers no Re-read action for these reports.
