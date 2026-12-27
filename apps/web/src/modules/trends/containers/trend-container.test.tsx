@@ -127,7 +127,10 @@ test("a trend with a change names its direction in visible text and marks only t
 
   const word = await screen.findByText(messages.en.trends.direction.worsening);
   const ancestors: HTMLElement[] = [];
-  for (let el: HTMLElement | null = word; el; el = el.parentElement) ancestors.push(el);
+  for (let el: HTMLElement | null = word; el; el = el.parentElement) {
+    expect(el.className).not.toContain("sr-only");
+    ancestors.push(el);
+  }
   const tokens = readFileSync("../../packages/design-tokens/build/tokens.css", "utf8");
   const compiler = await compile(`${tokens}\n@tailwind utilities;`);
   const sheet = document.createElement("style");
@@ -139,7 +142,7 @@ test("a trend with a change names its direction in visible text and marks only t
       expect(el.hidden).toBe(false);
       expect(style.display).not.toBe("none");
       expect(style.visibility).not.toMatch(/hidden|collapse/);
-      expect(style.opacity).not.toBe("0");
+      expect(Number.parseFloat(style.opacity || "1")).toBeGreaterThan(0);
       expect(style.clip).toMatch(/^(auto)?$/);
       expect(style.getPropertyValue("clip-path")).toMatch(/^(none)?$/);
     }

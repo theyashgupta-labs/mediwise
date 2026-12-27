@@ -25,9 +25,11 @@ test("a long profile name shows whole in its menu row and wraps instead of being
     </DropdownMenu>,
   );
   const name = screen.getByText(longName);
+  expect(name.className).toContain("wrap-anywhere");
   const menu = screen.getByRole("menu");
   const ancestors: HTMLElement[] = [];
   for (let el: HTMLElement | null = name; el; el = el.parentElement) {
+    expect(el.className).not.toContain("truncate");
     ancestors.push(el);
     if (el === menu) break;
   }

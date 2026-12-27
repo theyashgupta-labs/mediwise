@@ -970,14 +970,18 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     const panel = await screen.findByRole("tabpanel");
     expect(within(panel).getByText(t.dashboard.doctor.source)).toBeTruthy();
     const now = within(panel).getByTestId("suggestion-doctor_now");
-    const today = await badgeColours(within(now).getByText(t.dashboard.doctor.now));
+    const todayBadge = within(now).getByText(t.dashboard.doctor.now);
+    expect(todayBadge.className).toContain("text-risk");
+    const today = await badgeColours(todayBadge);
     expect(
       within(now)
         .getByRole("link", { name: t.dashboard.suggestion.openStudy })
         .getAttribute("href"),
     ).toBe(`/reports/${reportId}#studies`);
     const soon = within(panel).getByTestId("suggestion-doctor_soon");
-    const later = await badgeColours(within(soon).getByText(t.dashboard.doctor.soon));
+    const laterBadge = within(soon).getByText(t.dashboard.doctor.soon);
+    expect(laterBadge.className).toContain("text-watch");
+    const later = await badgeColours(laterBadge);
     expect(today.variable).toBe("--risk");
     expect(later.variable).toBe("--watch");
     expect(today.light).not.toBe(later.light);

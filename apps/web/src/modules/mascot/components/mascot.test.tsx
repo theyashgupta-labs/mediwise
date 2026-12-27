@@ -35,11 +35,18 @@ async function motion(state: MascotState) {
       return { name, iterations };
     },
   );
-  return { css, animations };
+  const utilities = classes.filter((c) => /(^|:)(animate|transition)-/.test(c));
+  const loops = utilities.filter(
+    (c) => c.includes("animate-") && !c.endsWith("animate-mascot-enter"),
+  );
+  return { css, animations, utilities, loops };
 }
 
 test.each(states)("the %s state moves only when the user allows motion", async (state) => {
-  const { css, animations } = await motion(state);
+  const { css, animations, utilities } = await motion(state);
+  expect(utilities.length).toBeGreaterThan(0);
+  expect(utilities.filter((c) => !c.startsWith("motion-safe:"))).toEqual([]);
+  expect(utilities.filter((c) => c.endsWith("transition-all"))).toEqual([]);
   expect(animations.length).toBeGreaterThan(0);
   expect(css).not.toMatch(/transition-property:\s*all\b/);
   const reduced = css.replace(
@@ -50,14 +57,16 @@ test.each(states)("the %s state moves only when the user allows motion", async (
 });
 
 test("the idle state runs no loop, only the enter animation", async () => {
-  const { animations } = await motion("idle");
+  const { animations, loops } = await motion("idle");
+  expect(loops).toEqual([]);
   expect(animations).toEqual([{ name: "mascot-enter", iterations: "1" }]);
 });
 
 test.each(["listening", "thinking", "talking"] as const)(
   "the %s state keeps a loop because it is live",
   async (state) => {
-    const { animations } = await motion(state);
+    const { animations, loops } = await motion(state);
+    expect(loops.length).toBeGreaterThan(0);
     expect(animations.some(({ iterations }) => iterations === "infinite")).toBe(true);
   },
 );
