@@ -25,6 +25,13 @@ export async function createOrder(userId: string, email: string, packId: string)
   const pack = paymentPacks.find((candidate) => candidate.id === packId);
   if (!pack) throw new AppError(400, "This credit pack does not exist.");
   const id = randomUUID();
+  await repo.insertOrder({
+    id,
+    userId,
+    packId: pack.id,
+    credits: pack.credits,
+    amount: pack.amount,
+  });
   const { sessionId } = await provider.createOrder({
     orderId: id,
     amount: pack.amount,
@@ -33,13 +40,7 @@ export async function createOrder(userId: string, email: string, packId: string)
     packId: pack.id,
     label: pack.label,
   });
-  await repo.insertOrder({
-    id,
-    userId,
-    packId: pack.id,
-    credits: pack.credits,
-    amount: pack.amount,
-  });
+  await getOrder(userId, id);
   return { id, sessionId, amount: pack.amount, currency: paymentCurrency };
 }
 

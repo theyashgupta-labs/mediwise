@@ -7,7 +7,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
-import { findOrderById } from "./payments.repo.js";
+import { findOrderById, insertOrder } from "./payments.repo.js";
 import type { PaymentRule } from "./payments.repo.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
@@ -63,9 +63,9 @@ vi.mock("./payments.repo.js", () => {
   const purchaseFor = (order: Order) =>
     store.ledger.find((row) => row.orderId === order.id && row.reason === "purchase");
   return {
-    insertOrder: async (order: Order) => {
+    insertOrder: vi.fn(async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
-    },
+    }),
     findUserOrder: async (userId: string, id: string) => {
       const order = store.orders.find((row) => row.id === id && row.userId === userId);
       return order && { id: order.id, status: order.status, credits: order.credits };
@@ -203,6 +203,14 @@ test("an order takes its amount and credits from the pack config, never from the
 
 test("an unknown pack id answers 400 and creates no order", async () => {
   expect((await buyPack("pack_free")).res.status).toBe(400);
+  expect(cashfreeOrders).toEqual([]);
+});
+
+test("a failed order insert returns an error without starting checkout", async () => {
+  vi.mocked(insertOrder).mockRejectedValueOnce(new Error("insert failed"));
+  const { res, body } = await buyPack("pack_5");
+  expect(res.status).toBe(500);
+  expect(body).not.toHaveProperty("sessionId");
   expect(cashfreeOrders).toEqual([]);
 });
 
