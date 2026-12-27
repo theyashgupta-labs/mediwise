@@ -20,7 +20,7 @@ import { giveConsents } from "../modules/consents/index.js";
 import { findCreditSummary } from "../modules/credits/credits.repo.js";
 import { assertCanRetryReport } from "../modules/credits/index.js";
 import { reportUsage } from "../modules/extraction/index.js";
-import { reportsRoutes } from "../modules/reports/index.js";
+import { readFailureMessage, reportsRoutes } from "../modules/reports/index.js";
 import { requeueFailedReport } from "../modules/reports/reports.repo.js";
 import { failProcessReport, handleProcessReport } from "./process-report.job.js";
 
@@ -151,6 +151,67 @@ async function retryAccount(credits = 1) {
       db.select({ id: jobs.id }).from(jobs).where(eq(jobs.userId, userId)).orderBy(jobs.id),
   };
 }
+
+test("an empty study read refunds once and a successful retry costs one net credit", async () => {
+  const account = await retryAccount();
+  const id = await account.failedReport();
+  const payload = { reportId: id };
+  const status = async () => {
+    const [row] = await db
+      .select({ status: reports.status })
+      .from(reports)
+      .where(eq(reports.id, id));
+    return row?.status;
+  };
+  const refunds = () =>
+    db.$count(
+      creditsLedger,
+      and(eq(creditsLedger.reportId, id), eq(creditsLedger.reason, "refund")),
+    );
+  const study = {
+    page: 1,
+    kind: "xray",
+    bodyRegion: "Chest",
+    performedAt: null,
+    signedBy: null,
+    findings: "Clear lungs",
+    impression: null,
+    familyHistory: null,
+    measurements: [],
+  };
+  let studies: object[] = [];
+  createMessage.mockImplementation(async ({ tools }: { tools: [{ name: string }] }) => {
+    const { name } = tools[0];
+    const inputs: Record<string, object> = {
+      classify_pages: { pages: ["imaging_report"] },
+      record_studies: { studies },
+      write_findings: { findings: [] },
+    };
+    return {
+      content: [{ type: "tool_use", name, input: inputs[name] }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    };
+  });
+
+  expect((await account.retry(id)).status).toBe(200);
+  const error = await handleProcessReport(payload, reportUsage()).catch(
+    (reason: unknown) => reason,
+  );
+  expect(error).toMatchObject({ status: 422, message: readFailureMessage });
+  await failProcessReport(payload, error);
+  await failProcessReport(payload, error);
+  await db.update(jobs).set({ status: "failed" }).where(eq(jobs.userId, account.userId));
+  expect(await status()).toBe("failed");
+  expect(await refunds()).toBe(1);
+  expect((await findCreditSummary(account.userId)).balance).toBe(1);
+
+  studies = [study];
+  expect((await account.retry(id)).status).toBe(200);
+  await account.runQueuedReads();
+  expect(await status()).toBe("done");
+  expect(await refunds()).toBe(1);
+  expect((await findCreditSummary(account.userId)).balance).toBe(0);
+});
 
 test("retry eleven returns 429 without a job or another read after ten refunds", async () => {
   const account = await retryAccount();
