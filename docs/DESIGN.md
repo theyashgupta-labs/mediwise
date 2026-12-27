@@ -27,10 +27,10 @@ The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows examples in both t
 | field | card | `#232120` | Fill of inputs, selects and textareas |
 | foreground | `#201C19` | `#ECEBE8` | Text |
 | muted-foreground | `#68625E` | `#A8A49F` | Secondary text |
-| primary | `#176B6B` | `#76C8C7` | The one accent: actions, links, active nav, score ring |
+| primary | `#146969` | `#76C8C7` | The one accent: actions, links, active nav, score ring |
 | primary-hover | `#055C5C` | `#8BD7D6` | Primary button hover |
 | ring | `#2D8A8A` | `#56A8A7` | Focus rings |
-| destructive | `#B63132` | `#FF958D` | Delete actions and form errors only |
+| destructive | `#B42F31` | `#F47B74` | Delete actions and form errors only |
 | chart-1 to chart-5 | `#176B6B` `#568999` `#5E617A` `#7B6F66` `#99B4B4` | `#76C8C7` `#74A8B8` `#9EA2C4` `#A69C95` `#567979` | Chart series, never status |
 
 Status scale, for results only (a marker, a pattern, a score change):
@@ -132,7 +132,7 @@ Rules:
 
 - **Clear space.** Keep half the mark height free on every side. Between the mark and the wordmark, the gap is a third of the mark height (8 px next to a 24 px mark).
 - **Minimum size.** The mark alone is 16 px tall. The mark with the wordmark is 20 px tall. At 16 px the reading line is 2 px thick and sits on whole pixels, also at 32 and 48 px.
-- **Two colour versions.** Teal: `text-primary` (`#176B6B` light, `#76C8C7` dark). Neutral: `text-foreground` (`#201C19` light, `#ECEBE8` dark). Use teal by default and neutral where a second colour would be noise.
+- **Two colour versions.** Teal: `text-primary` (`#146969` light, `#76C8C7` dark). Neutral: `text-foreground` (`#201C19` light, `#ECEBE8` dark). Use teal by default and neutral where a second colour would be noise.
 - **App icons** reverse the teal version: a mark in the background colour (`#FBFAF7`) on a full teal tile, so it shows on any wallpaper. The mark is 55% of the tile height, inside the safe zone of a maskable icon.
 - **favicon.svg** switches to the dark teal with `prefers-color-scheme`. `favicon.ico` cannot switch, so it uses the ring teal (`#2D8A8A`), which shows on light and dark tab bars.
 - **Theme colour.** `index.html` sets `theme-color` for light (`#FBFAF7`) and dark (`#181715`) from the system setting. A theme that the user selects in the app sets both tags to its colour, so the status bar of the installed app follows the app theme. `site.webmanifest` can hold one value only, so it uses the light background.

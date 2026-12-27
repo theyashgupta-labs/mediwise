@@ -35,7 +35,7 @@
       "primary": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.48, 0.075, 195]
+          "components": [0.473, 0.075, 195]
         }
       },
       "primary-foreground": {
@@ -83,7 +83,7 @@
       "destructive": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.52, 0.17, 25]
+          "components": [0.514, 0.17, 25]
         }
       },
       "border": {
@@ -317,7 +317,7 @@
       "destructive": {
         "$value": {
           "colorSpace": "oklch",
-          "components": [0.803, 0.15, 25]
+          "components": [0.72, 0.15, 25]
         }
       },
       "border": {
