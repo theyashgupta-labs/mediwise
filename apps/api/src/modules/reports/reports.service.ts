@@ -11,6 +11,7 @@ import {
   hedgeStoredQuestion,
   localizeAlertText,
   localizeFollowUp,
+  localizeSharedText,
   localizeVerdict,
   type Marker,
   markers,
@@ -19,7 +20,8 @@ import {
   normaliseUnit,
   patternText,
   rankMoveFirst,
-  restoreMissingRisks,
+  rankReportFindings,
+  restoreReportFindings,
   reviewStoredAlert,
   scoreFormula,
   studyMarkers,
@@ -51,7 +53,7 @@ import { errorMessage, log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { findVisit, findVisits, listFindings } from "../findings/index.js";
-import { loadReportLinks, settleStored } from "../links/index.js";
+import { loadReportLinks, settleReport } from "../links/index.js";
 import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { hindiSystem, writeHindi } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -141,8 +143,9 @@ async function assertReportFileTypes(files: Awaited<ReturnType<typeof repo.listR
 }
 
 let pdfQueue = Promise.resolve();
+const pdfQueuesByUser = new Map<string, Promise<void>>();
 
-async function countStoredPdf(reportId: string, path: string) {
+function queuePdf(path: string) {
   const count = pdfQueue.then(async () => {
     const bytes = await download(path);
     try {
@@ -155,6 +158,17 @@ async function countStoredPdf(reportId: string, path: string) {
     () => undefined,
     () => undefined,
   );
+  return count;
+}
+
+async function countStoredPdf(userId: string, reportId: string, path: string) {
+  const previous = pdfQueuesByUser.get(userId) ?? Promise.resolve();
+  const count = previous.then(() => queuePdf(path));
+  const finish = () => {
+    if (pdfQueuesByUser.get(userId) === tail) pdfQueuesByUser.delete(userId);
+  };
+  const tail = count.then(finish, finish);
+  pdfQueuesByUser.set(userId, tail);
   try {
     return await count;
   } catch (error) {
@@ -175,13 +189,17 @@ async function countStoredPdf(reportId: string, path: string) {
 }
 
 async function assertReportPageLimit(
+  userId: string,
   reportId: string,
   files: Awaited<ReturnType<typeof repo.listReportFiles>>,
 ) {
   let pages = 0;
   for (const file of files) {
     if (file.skipReason) continue;
-    pages += file.mime === "application/pdf" ? await countStoredPdf(reportId, file.storagePath) : 1;
+    pages +=
+      file.mime === "application/pdf"
+        ? await countStoredPdf(userId, reportId, file.storagePath)
+        : 1;
     if (pages > maxReportPages) {
       throw new AppError(422, "This report has more than 100 pages. Upload 100 pages or fewer.");
     }
@@ -189,9 +207,15 @@ async function assertReportPageLimit(
 }
 
 /** Verify declared sizes and types because signed URLs cannot enforce them. */
-export async function markReportUploaded(userId: string, id: string, locale: TextLocale = "en") {
+export async function markReportUploaded(
+  userId: string,
+  id: string,
+  locale: TextLocale = "en",
+  profileId?: string,
+) {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
+  if (profileId) await getOwnedProfile(userId, profileId);
   await assertHealthDataConsent(userId);
   const files = await repo.listReportFiles(id);
   const objects = await list(`${userId}/${id}`);
@@ -203,12 +227,13 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   );
   if (complete) {
     await assertReportFileTypes(files);
-    await assertReportPageLimit(id, files);
-    await repo.queueDraftReport(userId, id);
+    await assertReportPageLimit(userId, id, files);
+    await repo.queueDraftReport(userId, id, profileId);
     jobQueued.emit("queued");
   }
   const { report: current, expiredDraft } = await getReportWithExpiry(userId, id, locale);
   if (current.status !== "draft") return current;
+  if (complete && profileId) await getOwnedProfile(userId, profileId);
   if (!complete && !expiredDraft) throw new AppError(409, "Some files did not finish uploading");
   throw new AppError(409, "This upload is too old. Upload the report again.");
 }
@@ -247,28 +272,27 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
   return (await getReportWithExpiry(userId, id, locale)).report;
 }
 
+function reportFinding(finding: ReturnType<typeof engineFindings>[number]) {
+  return {
+    kind: finding.kind,
+    severity: finding.severity,
+    title: finding.title,
+    body: finding.kind === "good_news" ? "" : finding.body,
+    citedKeys: finding.citedKeys,
+    citedStudyIds: finding.citedStudyIds,
+  };
+}
+
 async function singleReportFindings(id: string) {
   const current = await findVisit(id);
   if (!current) throw new AppError(404, "We could not find this report");
   const { visit, patterns } = current;
   const built = buildFindings(visit, [], patterns);
-  const previous = visit.markers
-    .filter((marker) => marker.status === "risk")
-    .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
-  const restored = restoreMissingRisks(visit, previous, built);
-  const { findings } = restored;
-  findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return {
-    findings: engineFindings(findings).map((finding) => ({
-      kind: finding.kind,
-      severity: finding.severity,
-      title: finding.title,
-      body: finding.kind === "good_news" ? "" : finding.body,
-      citedKeys: finding.citedKeys,
-      citedStudyIds: finding.citedStudyIds,
-    })),
-    doctorQuestions: [...new Set([...built.doctorQuestions, ...restored.doctorQuestions])],
-  };
+  const findings = engineFindings(built.findings).map(reportFinding);
+  const restored = restoreReportFindings(visit, findings, [], [], null);
+  return rankReportFindings(restored.findings, [
+    ...new Set([...built.doctorQuestions, ...restored.restoredQuestions]),
+  ]);
 }
 
 /** Stored scores and statuses survive catalog changes, but settlement must reflect current links. */
@@ -324,13 +348,14 @@ export async function getReportDetail(
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
   );
-  const settled = sequence
-    ? settleStored(id, sequence, {
+  const { reopenedQuestions, ...settled } = sequence
+    ? settleReport(id, sequence, {
         findings: storedFindings,
         doctorQuestions: read.doctorQuestions,
         narrative: read.narrative,
       })
     : {
+        reopenedQuestions: [],
         findings: (single?.findings ?? storedFindings).map((finding) => ({
           ...finding,
           sequence: null,
@@ -341,7 +366,7 @@ export async function getReportDetail(
       };
   const detail = {
     ...read,
-    ...withClaudeText(settled, locale, insights?.translations),
+    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions),
     studies: storedStudies.map((study) => toStudy(study, locale)),
     labs: [
       ...new Set([
@@ -363,19 +388,22 @@ export async function getReportDetail(
 }
 
 type ClaudeText = Pick<
-  ReturnType<typeof settleStored>,
+  ReturnType<typeof settleReport>,
   "findings" | "settled" | "doctorQuestions" | "narrative"
 >;
 
-/** Settle in English before translating to share one rule and retain English for missing translations. */
+/** Settle in English first. Shares translate only the single-report engine templates. */
 function withClaudeText<T extends ClaudeText>(
   text: T,
   locale: TextLocale,
   translations: StoredTranslations | undefined,
+  alone: boolean,
+  reopenedQuestions: string[],
 ): T {
-  const stored = locale === "en" ? undefined : translations?.[locale];
-  if (stored?.status !== "done") return text;
-  const put = (english: string) => stored.text[english] ?? localizeAlertText(english, locale);
+  if (locale === "en") return text;
+  const stored = alone ? undefined : translations?.[locale];
+  if (!alone && stored?.status !== "done") return text;
+  const put = (english: string) => stored?.text[english] ?? localizeSharedText(english);
   const translateSentence = (english: string) => {
     const verdict = localizeVerdict(english.trim(), locale);
     return verdict === english.trim() ? put(english) : verdict;
@@ -388,7 +416,11 @@ function withClaudeText<T extends ClaudeText>(
       body: put(finding.body),
     })),
     settled: text.settled.map((item) => ({ ...item, title: put(item.title) })),
-    doctorQuestions: text.doctorQuestions.map(put),
+    doctorQuestions: text.doctorQuestions.map((question) =>
+      reopenedQuestions.includes(question)
+        ? (stored?.text[question] ?? localizeAlertText(question, locale))
+        : put(question),
+    ),
     narrative: text.narrative && {
       sections: text.narrative.sections.map((section) => ({
         ...section,
@@ -814,7 +846,7 @@ export async function retryReport(
   if (source === "operator") {
     await repo.requeueFailedReport(userId, id, () => {}, true);
   } else {
-    await assertReportPageLimit(id, files);
+    await assertReportPageLimit(userId, id, files);
     await repo.requeueFailedReport(userId, id, assertCanRetryReport);
   }
   jobQueued.emit("queued");
@@ -834,6 +866,14 @@ export function deleteReportById(userId: string, id: string) {
 
 export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
+}
+
+export async function deleteDraftReport(userId: string, id: string) {
+  const report = await getReport(userId, id);
+  const { deletedCount } = await repo.deleteDraftReport(userId, id, isUnfinished);
+  if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(id, `reports:${report.profileId}`);
+  await drainStorageDeletions();
 }
 
 export async function deleteReport(userId: string, id: string) {

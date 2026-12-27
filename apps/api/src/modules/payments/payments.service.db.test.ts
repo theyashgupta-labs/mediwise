@@ -88,7 +88,7 @@ function reply(sessionId?: string) {
   >;
 }
 
-async function expectSchedule(orderId: string) {
+async function expectSchedule(orderId: string, status: "queued" | "done" = "queued") {
   const checks = await db
     .select()
     .from(jobs)
@@ -99,7 +99,12 @@ async function expectSchedule(orderId: string) {
   const minutes = checks.map((row) => (row.runAfter.getTime() - start) / 60_000);
   expect(minutes).toEqual([15, 60, 1440]);
   for (const check of checks) {
-    expect(check).toMatchObject({ kind: "reconcile_payment", status: "queued", userId: null });
+    expect(check).toMatchObject({
+      kind: "reconcile_payment",
+      status,
+      error: status === "done" ? "order_create_failed" : null,
+      userId: null,
+    });
     expect(check.payload).toEqual({ orderId });
   }
 }
@@ -291,6 +296,51 @@ test("Cashfree receives the committed order ID and price once", async () => {
   expect(order.sessionId).toBe("session_test");
 });
 
+test("six failed creates leave room for a successful checkout", async () => {
+  const { create, buy } = checkout();
+  const error = new Error("timeout");
+  create.mockRejectedValue(error);
+  for (let i = 0; i < 6; i++) await expect(buy()).rejects.toBe(error);
+  create.mockResolvedValueOnce(reply("session_test"));
+  await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
+});
+
+test("ten failed creates in one hour block the eleventh order", async () => {
+  const { buy } = checkout();
+  for (let i = 0; i < 10; i++) await expect(buy()).rejects.toThrow("offline");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: hourlyMessage });
+});
+
+test("a failed create preserves unpaid slots in use by both buyers", async () => {
+  const { userId, create, buy } = availableCheckout();
+  const otherId = randomUUID();
+  const otherBuy = () => createOrder(otherId, "other@example.com", "pack_5");
+  const first = await buy();
+  const other = await otherBuy();
+  create.mockRejectedValueOnce(new Error("offline"));
+  await expect(buy()).rejects.toThrow("offline");
+  await expectSchedule(first.id);
+  await expectSchedule(other.id);
+  await seedOrders(userId, 4, "created");
+  await seedOrders(otherId, 4, "created");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+  await expect(otherBuy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("a signed payment after a failed create credits the buyer once", async () => {
+  const { userId, buy, orderId } = checkout();
+  await expect(buy()).rejects.toThrow("offline");
+  const id = orderId();
+  const body = JSON.parse(paymentBody);
+  body.data.order.order_id = id;
+  body.data.payment.cf_payment_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+  await sendWebhook(JSON.stringify(body));
+  expect(await getOrder(userId, id)).toMatchObject({ status: "paid" });
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
+  expect(await db.$count(creditsLedger, eq(creditsLedger.paymentOrderId, id))).toBe(1);
+});
+
 test.each(["offline", "missing session"])(
   "a create failure leaves the order created without credits (%s)",
   async (failure) => {
@@ -300,7 +350,7 @@ test.each(["offline", "missing session"])(
       failure === "offline" ? "offline" : "Cashfree returned no payment session",
     );
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, "done");
     expect(await findOrderById(id)).toMatchObject({
       status: "created",
       paidAt: null,
@@ -333,7 +383,7 @@ test.each(["success", "failure"])(
     if (result === "failure") await expect(buy()).rejects.toThrow("offline");
     else await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, result === "failure" ? "done" : "queued");
     expect(await findOrderById(id)).toMatchObject({ status: "paid", providerPaymentId: paymentId });
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ reason: "purchase", delta: 5, paymentRef: paymentId }]);
@@ -396,6 +446,40 @@ async function newOrder(...payments: string[]) {
   return { id, userId, deliver, deltas, expectState };
 }
 
+async function refundWithId(orderId: string, paymentId: string) {
+  const body = JSON.parse(refundBody);
+  body.data.refund.order_id = orderId;
+  body.data.refund.cf_payment_id = paymentId;
+  body.data.refund.cf_refund_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+}
+
+test.each(["shared", "blank"])(
+  "two early refunds with %s payment IDs preserve both ledgers",
+  async (scenario) => {
+    const first = await newOrder();
+    const second = await newOrder();
+    const paymentId = scenario === "blank" ? "" : `${second.id}-P2`;
+    await refundWithId(first.id, paymentId);
+    await refundWithId(second.id, paymentId);
+    for (const order of [first, second]) {
+      await order.expectState(-5, "refunded", [-5]);
+      if (!paymentId) expect((await findOrderById(order.id))?.providerPaymentId).toBeNull();
+    }
+    await second.deliver("P2");
+    await first.deliver("P1");
+    for (const order of [first, second]) {
+      await order.expectState(0, "refunded", [-5]);
+      const rows = await db
+        .select({ delta: creditsLedger.delta })
+        .from(creditsLedger)
+        .where(eq(creditsLedger.paymentOrderId, order.id))
+        .orderBy(creditsLedger.delta);
+      expect(rows).toEqual([{ delta: -5 }, { delta: 5 }]);
+    }
+  },
+);
+
 test("a paid order reports no partial refund and exposes no amounts", async () => {
   const { userId, id } = await newOrder("P1");
   expect(await getOrder(userId, id)).toEqual({
@@ -414,6 +498,61 @@ test.each([
   const { userId, id, deliver } = await newOrder("P1");
   for (const amount of amounts) await deliver(refund("P1", amount));
   expect(await getOrder(userId, id)).toEqual({ id, status: "refunded", credits: 5, partialRefund });
+});
+
+test.each([
+  { amount: 19900, balance: 0, delta: -5 },
+  { amount: 9950, balance: 2, delta: -3 },
+])("an early refund of $amount preserves the ledger", async ({ amount, balance, delta }) => {
+  for (const payments of [["P1"], ["P1", "P2"], ["P2", "P1"]]) {
+    const { userId, id, deliver, expectState } = await newOrder();
+    await deliver(refund("P2", amount));
+    for (const payment of payments) await deliver(payment);
+    await expectState(balance, "refunded", [delta]);
+    expect((await getOrder(userId, id)).partialRefund).toBe(true);
+  }
+
+  for (const payment of ["P1", undefined]) {
+    const { userId, id, deliver, expectState } = await newOrder();
+    await deliver(refund(payment, amount));
+    await deliver("P1");
+    await expectState(balance, "refunded", [delta]);
+    expect((await getOrder(userId, id)).partialRefund).toBe(amount < 19900);
+  }
+
+  const { userId, id, deliver, expectState } = await newOrder();
+  await deliver(refund("P2", amount));
+  await deliver("P1");
+  await deliver(refund("P1"));
+  await expectState(0, "refunded", [delta, -5 - delta]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(amount < 19900);
+});
+
+test("two half refunds on different payments leave half the money outstanding", async () => {
+  const { userId, id, deliver, expectState } = await newOrder();
+  await deliver(refund("P2", 9950));
+  await deliver("P1");
+  await deliver(refund("P1", 9950));
+  await expectState(0, "refunded", [-3, -2]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(true);
+  await deliver("P2");
+  await deliver(refund("P1", 9950));
+  await deliver(refund("P2", 9950));
+  await expectState(0, "refunded", [-3, -2, 0, 0]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(false);
+});
+
+test("one refund with no recorded amount suppresses the partial refund message", async () => {
+  const { userId, id, deliver, expectState } = await newOrder("P1");
+  const first = refund("P1", 9950);
+  await deliver(first);
+  await deliver(refund("P1", 9950));
+  await db
+    .update(creditsLedger)
+    .set({ note: null })
+    .where(eq(creditsLedger.paymentRef, first.refundId));
+  await expectState(0, "refunded", [-3, -2]);
+  expect((await getOrder(userId, id)).partialRefund).toBe(false);
 });
 
 test("a partial refund before payment stays partial after the purchase posts", async () => {

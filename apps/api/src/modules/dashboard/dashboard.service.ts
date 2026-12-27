@@ -17,7 +17,7 @@ import {
 } from "@mediwise/engine";
 import { problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
-import { loadSequences, settleStored } from "../links/index.js";
+import { loadSequences, settleReport } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import * as repo from "./dashboard.repo.js";
 
@@ -266,9 +266,10 @@ async function dashboardFindings(
   const sequences = await loadSequences(profileId, [...ids]);
   const settled = settleAlerts(alerts, sequences);
   for (const { reportId, findings } of stored) {
+    if (!findings.length) continue;
     const sequence = sequences.get(reportId);
     const input = { findings, doctorQuestions: [], narrative: null };
-    const open = sequence ? settleStored(reportId, sequence, input).findings : findings;
+    const open = sequence ? settleReport(reportId, sequence, input).findings : findings;
     if (open[0]) return { alerts: settled, newestFinding: { reportId, title: open[0].title } };
   }
   return { alerts: settled, newestFinding: null };

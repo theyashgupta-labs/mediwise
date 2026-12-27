@@ -525,6 +525,97 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     expect(screen.queryByText(refunded)).toBeNull();
   });
 
+  test.each([true, false])(
+    "the pack list shows one notice only when reads are paused (%s)",
+    async (readsPaused) => {
+      const notice =
+        locale === "en"
+          ? "We cannot read reports at the moment. Your credits stay in your account."
+          : "अभी हम रिपोर्ट नहीं पढ़ सकते। आपके क्रेडिट आपके खाते में रहते हैं।";
+      const modal = pendingResponse();
+      fakeCashfree();
+      checkout = async () => {
+        await modal.pending;
+        return { paymentDetails: {} };
+      };
+      app.fakeNetwork({
+        "GET /me": () => app.me,
+        "GET /profiles": () => [app.selfProfile],
+        "GET /payments/packs": () => packs.map((pack) => ({ ...pack, readsPaused })),
+        "POST /payments/orders": () => createdOrderResponse(),
+        [checkOrder]: () => ({ id: orderId, status: "paid", credits: 5 }),
+      });
+      await app.renderApp("/credits", { locale });
+      const buy = await screen.findByRole("button", {
+        name: t.payments.buy.buyPack("5 report credits"),
+      });
+      const checkNotice = () =>
+        expect(screen.queryAllByText(notice)).toHaveLength(readsPaused ? 1 : 0);
+      checkNotice();
+      await userEvent.click(buy);
+      await screen.findByText(t.payments.buy.opening);
+      checkNotice();
+      modal.finish();
+      await screen.findByText(t.payments.status.paid(5));
+      checkNotice();
+    },
+  );
+
+  describe.each(["closed", "failed"])("when checkout is %s", (outcome) => {
+    test.each([
+      { state: "refunded", before: refunded, after: null },
+      { state: "loading", before: t.common.loading, after: null },
+      { state: "failed", before: checkError, after: refunded },
+      { state: "paid", before: t.payments.status.paid(5), after: t.payments.status.paid(5) },
+      { state: "created", before: t.payments.status.waiting, after: t.payments.status.waiting },
+    ])("the old order was $state when Buy was pressed", async ({ state, before, after }) => {
+      const nextId = "00000000-0000-4000-8000-0000000000c4";
+      const notice = t.payments.buy.readsPaused;
+      const firstCheck = pendingResponse();
+      const modal = pendingResponse();
+      let checks = 0;
+      fakeCashfree();
+      checkout = async () => {
+        await modal.pending;
+        if (outcome === "failed") throw new Error("offline");
+        return {};
+      };
+      app.fakeNetwork({
+        "GET /me": () => app.me,
+        "GET /profiles": () => [app.selfProfile],
+        "GET /payments/packs": () => packs.map((pack) => ({ ...pack, readsPaused: true })),
+        "POST /payments/orders": () => createdOrderResponse(nextId),
+        [checkOrder]: async () => {
+          if (state === "failed" && ++checks === 1) return app.problem(500);
+          if (state === "loading") await firstCheck.pending;
+          const status = state === "loading" || state === "failed" ? "refunded" : state;
+          return { id: orderId, status, credits: 5 };
+        },
+      });
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      const main = within(screen.getByRole("main"));
+      const buy = await main.findByRole("button", {
+        name: t.payments.buy.buyPack("5 report credits"),
+      });
+      await main.findByText(before);
+      expect(main.getByText(notice)).toBeTruthy();
+      await userEvent.click(buy);
+      await main.findByText(t.payments.buy.opening);
+      expect(main.getByText(notice)).toBeTruthy();
+      if (state === "loading") {
+        firstCheck.finish();
+        await waitFor(() => expect(main.queryByText(t.common.loading)).toBeNull());
+      }
+      modal.finish();
+      if (outcome === "failed") await main.findByText(t.payments.buy.checkoutError);
+      await waitFor(() => expect(buy).toHaveProperty("disabled", false));
+      if (state === "failed") await userEvent.click(retryFor(checkError));
+      if (after === null) expect(main.queryByTestId(/^purchase-status-/)).toBeNull();
+      else expect(await main.findByText(after)).toBeTruthy();
+      expect(main.getByText(notice)).toBeTruthy();
+    });
+  });
+
   test("checkout hides the old refund and then shows the new order status", async () => {
     const nextId = "00000000-0000-4000-8000-0000000000c4";
     const modal = pendingResponse();

@@ -8,7 +8,9 @@ import {
   type EngineValue,
   isPopulationRow,
   joinWrappedNames,
+  rankReportFindings,
   restoreMissingRisks,
+  restoreReportFindings,
   runEngine,
   uncheckedVerdict,
   type Visit,
@@ -32,7 +34,7 @@ import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
-import { classifyPages } from "../classification/index.js";
+import { classificationAllowance, classifyPages } from "../classification/index.js";
 import {
   addUnrecordedCall,
   callTool,
@@ -61,6 +63,8 @@ import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/ind
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
+  assertStudyPageLength,
+  hasStudyContent,
   readStudies,
   type StudyDraft,
   type StudyMeasurement,
@@ -241,6 +245,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
+  let mixedImagePages = 0;
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -299,35 +304,48 @@ async function sortFiles(
       }
     }
 
-    const results = await Promise.allSettled(
-      prepared.map(async (item) => {
-        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
-        const classes = await classifyPages(item.pages, usage);
-        if (classes.includes("identity_document")) {
-          const { file } = item;
-          if (reread) {
-            const flagged = classes.flatMap((pageClass, index) =>
-              pageClass === "identity_document" ? [index + 1] : [],
-            );
-            log.warn(
-              `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
-            );
-          } else {
-            rememberFlags(file.storagePath, item.wasQueued, classes);
-          }
-          await queueOriginal(report.id, file, reread);
-          if (reread) {
-            await dropOriginal(file);
-            throw new AppError(422, readFailureMessage);
-          }
+    const needsClassification = (item: (typeof prepared)[number]): item is PreparedFile =>
+      !("error" in item) && (!item.file.pageClasses || reclassify);
+    const pending = prepared.filter(needsClassification);
+    const planned = () =>
+      pending.flatMap(({ pages }) => {
+        const allowance = classificationAllowance(pages, usage);
+        return [allowance, allowance];
+      });
+    const sequential = pending.length > 1 && (await jobCostLimit(planned).catch(() => true));
+    const classify = async (item: (typeof prepared)[number]) => {
+      if (!needsClassification(item)) return undefined;
+      const classes = await classifyPages(item.pages, usage);
+      if (classes.includes("identity_document")) {
+        const { file } = item;
+        if (reread) {
+          const flagged = classes.flatMap((pageClass, index) =>
+            pageClass === "identity_document" ? [index + 1] : [],
+          );
+          log.warn(
+            `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+          );
+        } else {
+          rememberFlags(file.storagePath, item.wasQueued, classes);
         }
-        return classes;
-      }),
-    );
-    for (const result of results) {
-      if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
-        throw result.reason;
+        await queueOriginal(report.id, file, reread);
+        if (reread) {
+          await dropOriginal(file);
+          throw new AppError(422, readFailureMessage);
+        }
       }
+      return classes;
+    };
+    const results: PromiseSettledResult<PageClass[] | undefined>[] = [];
+    const batches = sequential ? prepared.map((item) => [item]) : [prepared];
+    for (const batch of batches) {
+      const settled = await Promise.allSettled(batch.map(classify));
+      for (const result of settled) {
+        if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
+          throw result.reason;
+        }
+      }
+      results.push(...settled);
     }
     for (const [i, result] of results.entries()) {
       const item = prepared[i]!;
@@ -448,9 +466,9 @@ async function sortFiles(
         labFiles.push(...labPages.map(() => file.id));
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
-        if (sorted.length > 0 && sorted.every(({ pageClass }) => pageClass === "raw_image")) {
-          films.push(file.id);
-        }
+        const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
+        if (images > 0 && images === sorted.length) films.push(file.id);
+        else mixedImagePages += images;
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
         if (isPdfTrimFailure(error)) firstFailure = { error };
@@ -492,7 +510,7 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films, updates };
+  return { lab, labFiles, studyFiles, films, mixedImagePages, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -559,7 +577,7 @@ export function ageOn(dateOfBirth: string, on: string) {
  * Clamp to month end after subtracting years and months, then subtract days.
  *
  * @remarks
- * 13 Jan 2024 minus 24 Y 8 M 21 D gives 22 Apr 1999. Years alone yield an approximate birth date.
+ * 13 Jan 2024 minus 24 Y 8 M 21 D gives an estimated birth date of 22 Apr 1999.
  */
 function birthFromAge(collectedAt: string, age: NonNullable<ExtractedReport["patient"]>) {
   const { ageYears = 0, ageMonths, ageDays } = age;
@@ -570,7 +588,7 @@ function birthFromAge(collectedAt: string, age: NonNullable<ExtractedReport["pat
   const birth = new Date(Date.UTC(birthYear, birthMonth, Math.min(day, monthEnd) - (ageDays ?? 0)));
   return {
     dateOfBirth: birth.toISOString().slice(0, 10),
-    approximate: ageMonths === undefined || ageDays === undefined,
+    approximate: true,
   };
 }
 
@@ -816,6 +834,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
+  for (const file of files) assertStudyPageLength(file.pages);
   let uncheckedStudyPages = 0;
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
@@ -1089,7 +1108,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, mixedImagePages, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
@@ -1109,8 +1128,16 @@ async function readReportFiles(
     studies,
     ageYears,
     labs: studyLabs,
-    uncheckedStudyPages,
+    uncheckedStudyPages: unreadPages,
   } = await readStudyFiles(studyFiles, usage, completed?.studies ?? new Map());
+  if (studyFiles.length && !studies.length && !lab.length && !films.length) {
+    throw new AppError(422, readFailureMessage);
+  }
+  const scans = studies.filter(
+    (study) => ["xray", "ct", "mri", "ultrasound"].includes(study.kind) && hasStudyContent(study),
+  );
+  const images = lab.length || studyFiles.length ? films.length + mixedImagePages : 0;
+  const uncheckedStudyPages = unreadPages + Math.max(0, images - scans.length);
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {
@@ -1225,9 +1252,10 @@ async function readReportFiles(
       findings: study.findingsText ?? null,
       adequacy: study.adequacy ?? null,
       result: study.resultText ?? null,
-      measurements: measurements.map(({ key, value, unit, status }) => ({
+      measurements: measurements.map(({ key, value, valueText, unit, status }) => ({
         key,
         value: value ?? null,
+        valueText,
         unit: unit ?? null,
         status,
       })),
@@ -1251,7 +1279,7 @@ async function readReportFiles(
       pending !== undefined &&
       (earlier.length > 0 || later.length > 0) &&
       JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
-    const findings = first
+    const described = first
       ? engineFindings(drafts, first)
       : await describeFindings(
           reportId,
@@ -1261,12 +1289,18 @@ async function readReportFiles(
           usesOtherReports,
           pending,
         );
+    const restored = restoreReportFindings(current, described, doctorQuestions, later, typicalGap);
+    const ranked = rankReportFindings(
+      restored.findings,
+      restored.doctorQuestions,
+      restored.restoredQuestions,
+    );
     step(
       "findings",
-      ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
+      ` drafts=${drafts.length} kept=${ranked.findings.length} earlier=${earlier.length} later=${later.length}`,
     );
     const historyIds = [...new Set([...earlier, ...later].map((visit) => visit.reportId))];
-    return { drafts, findings, doctorQuestions, headline, historyIds };
+    return { drafts, findings: described, ranked, headline, historyIds };
   };
   let result = await build();
   const title = ruleTitle({
@@ -1276,7 +1310,7 @@ async function readReportFiles(
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
   const emptyFiles = emptyResultFiles(labFiles, read?.markerFiles, studyFiles, studies);
-  const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
+  const persist = ({ ranked, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
       {
@@ -1294,7 +1328,7 @@ async function readReportFiles(
         coverage: scored ? Math.round(scored.output.score.coverage.pct) : null,
         verdict,
         patterns: scored ? scored.output.patterns : [],
-        doctorQuestions,
+        doctorQuestions: ranked.doctorQuestions,
         narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
         narrativeStatus: scored?.narrativeStatus ?? null,
       },
@@ -1302,7 +1336,7 @@ async function readReportFiles(
       read?.suggestions ?? [],
       read?.followUpRows ?? [],
       studyRows,
-      findings.map((finding) => ({ ...finding, reportId })),
+      ranked.findings.map((finding, rank) => ({ ...finding, reportId, rank })),
       fileUpdates,
       skip,
       pending?.jobId,

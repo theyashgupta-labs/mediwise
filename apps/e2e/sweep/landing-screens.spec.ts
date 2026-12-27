@@ -111,7 +111,11 @@ test("the landing phone screens in one language", async ({ browser }) => {
     "Set SCREENS_LOCALE to en or hi. The capture overwrites the committed screens.",
   );
   const password = process.env.MEDIWISE_DEMO_PASSWORD;
-  if (!password) throw new Error("MEDIWISE_DEMO_PASSWORD is not set. Run through with-env.sh.");
+  if (!password)
+    throw new Error(
+      "MEDIWISE_DEMO_PASSWORD is not set. " +
+        "Run through ~/.dispatch/vault-run --keys MEDIWISE_DEMO_PASSWORD -- <command>.",
+    );
   mkdirSync(resultsDir, { recursive: true });
   mkdirSync(outDir, { recursive: true });
 

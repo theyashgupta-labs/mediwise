@@ -1,1 +1,1 @@
-export { classifyPages } from "./classification.service.js";
+export { classificationAllowance, classifyPages } from "./classification.service.js";

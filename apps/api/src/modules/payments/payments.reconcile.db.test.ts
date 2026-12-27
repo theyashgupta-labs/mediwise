@@ -12,7 +12,7 @@ import { log } from "../../middleware/logger.js";
 import { getCreditSummary } from "../credits/index.js";
 import { reconcilePayment, recordReviewedPurchase } from "./payments.reconcile.js";
 import * as repo from "./payments.repo.js";
-import { handleWebhook } from "./payments.service.js";
+import { getOrder, handleWebhook } from "./payments.service.js";
 
 const { findOrderById, insertOrder, recordRefund } = repo;
 const secret = "test-secret";
@@ -41,6 +41,15 @@ function expectAlert(id: string, reason: string) {
   expect(log.warn).toHaveBeenCalledExactlyOnceWith(
     `alert kind=reconcile_payment order=${id} reason=${reason}`,
   );
+}
+
+async function sendWebhook(raw: string) {
+  const timestamp = "1791830000000";
+  const signature = createHmac("sha256", secret)
+    .update(timestamp + raw)
+    .digest("base64");
+  env.PAYMENTS_ENABLED = true;
+  await handleWebhook(raw, (name) => (name === "x-webhook-signature" ? signature : timestamp));
 }
 
 async function setup(delays: number[] = []) {
@@ -84,13 +93,7 @@ async function setup(delays: number[] = []) {
     const body = JSON.parse(webhook);
     body.data.order.order_id = id;
     body.data.payment.cf_payment_id = ref;
-    const raw = JSON.stringify(body);
-    const timestamp = "1791830000000";
-    const signature = createHmac("sha256", secret)
-      .update(timestamp + raw)
-      .digest("base64");
-    env.PAYMENTS_ENABLED = true;
-    await handleWebhook(raw, (name) => (name === "x-webhook-signature" ? signature : timestamp));
+    await sendWebhook(JSON.stringify(body));
   }
   return {
     id,
@@ -448,6 +451,23 @@ test("the worker checks the ledger when a webhook commits during the refund read
   await check();
   expect(log.warn).not.toHaveBeenCalled();
   expect(await ledger()).toMatchObject([{ reason: "purchase", delta: 5 }]);
+});
+
+test("an early refund raises no missing payment alert before operator review", async () => {
+  const { id, userId, payments, check, review, ledger } = await setup();
+  const fixture = new URL("../../../fixtures/cashfree/refund-success.json", import.meta.url);
+  const body = JSON.parse(readFileSync(fixture, "utf8"));
+  body.data.refund.order_id = id;
+  body.data.refund.cf_payment_id = randomUUID();
+  body.data.refund.cf_refund_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+  payments.mockResolvedValue(response([]));
+  await check();
+  expect(log.warn).not.toHaveBeenCalled();
+  await review();
+  expect((await getOrder(userId, id)).partialRefund).toBe(true);
+  expect((await ledger()).map((row) => row.delta).sort()).toEqual([-5, 5]);
+  expect((await getCreditSummary(userId, false)).credits).toBe(0);
 });
 
 test.each(["webhook", "operator"])("a %s purchase can follow a ledger refund", async (path) => {

@@ -3,9 +3,14 @@ import fixture from "../fixtures/findings.json";
 import { coreMarkerKeys, markers } from "./catalog/index.js";
 import {
   buildFindings,
+  maxDoctorQuestions,
+  rankReportFindings,
   reopenedAlert,
   restoreMissingRisks,
+  restorePrintedResults,
+  restoreReportFindings,
   reviewStoredAlert,
+  storedFindingQuestion,
 } from "./findings.js";
 import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
@@ -134,6 +139,65 @@ describe("buildFindings on the 2024 and 2025 visits", () => {
 });
 
 describe("buildFindings rules", () => {
+  test("a text risk uses the printed result in the title, facts and doctor question", () => {
+    const report = visit("2025-02-01", [
+      {
+        markerKey: "hbsag",
+        value: null,
+        valueText: "Reactive",
+        unit: null,
+        status: "risk",
+        calibratedLow: null,
+        calibratedHigh: null,
+      },
+    ]);
+    const { findings, doctorQuestions } = buildFindings(report, [], []);
+    expect(findings).toMatchObject([
+      {
+        kind: "risk",
+        severity: "risk",
+        citedKeys: ["hbsag"],
+        title: "Hepatitis B surface antigen Reactive has risk status",
+        facts: [expect.stringContaining("is Reactive with risk status")],
+      },
+    ]);
+    expect(doctorQuestions).toContainEqual(expect.stringContaining("is Reactive."));
+  });
+
+  test("stored and new study findings use the printed measurement from the cited study", () => {
+    const measurement = {
+      key: "liver_length",
+      value: null,
+      valueText: "17 x 11",
+      unit: "cm",
+      status: "watch" as const,
+    };
+    const report = visit("2025-02-01", []);
+    report.studies = [{ ...ultrasound, impression: null, measurements: [measurement] }];
+    const { findings } = buildFindings(report, [], []);
+    const title = "Liver length 17 x 11 cm has watch status";
+    expect(findings).toContainEqual(
+      expect.objectContaining({ title, facts: [expect.stringContaining("17 x 11 cm")] }),
+    );
+    const stored = {
+      kind: "study" as const,
+      citedStudyIds: [ultrasound.id],
+      title: "Liver length null cm has watch status",
+      body: "Review the measurement.",
+    };
+    expect(restorePrintedResults(report, [stored], []).findings).toEqual([{ ...stored, title }]);
+  });
+
+  test("good news uses the printed text of an optimal result", () => {
+    const report = visit("2025-02-01", [
+      { ...marker("tsh", 1, "µIU/mL", "optimal"), value: null, valueText: "<2" },
+      marker("hemoglobin", 14, "g/dL", "optimal"),
+      marker("creatinine", 0.8, "mg/dL", "optimal"),
+    ]);
+    const { findings } = buildFindings(report, [], []);
+    expect(findings[0]?.facts).toContainEqual(expect.stringContaining("is <2 µIU/mL"));
+  });
+
   test("a value in a unit the catalog cannot convert gives no change finding", () => {
     const { findings } = buildFindings(
       visit("2025-02-01", [marker("alt", 80, "mg/dL", null)]),
@@ -690,4 +754,186 @@ test("only omitted risk changes with a current risk marker get a standalone risk
   expect(restored.doctorQuestions).toContainEqual(expect.stringContaining("165 mmHg"));
   expect(rebuilt.findings).toHaveLength(1);
   expect(restoreMissingRisks(current, restored.findings, rebuilt)).toEqual(restored);
+});
+
+describe("restoring report findings", () => {
+  const pressure = visit("2025-02-10", [marker("systolic_bp", 165, "mmHg", "risk")]);
+  const line = "A mass in the left kidney.";
+  const report: Visit = {
+    ...pressure,
+    studies: [
+      {
+        ...ultrasound,
+        id: "scan",
+        impression: line,
+        measurements: [{ key: "liver_length", value: 19, unit: "cm", status: "risk" }],
+      },
+    ],
+  };
+  const alertQuestion = `My ultrasound report says: "${line}" What does this line mean for me?`;
+  const pressureQuestion =
+    "My Systolic blood pressure is 165 mmHg. Should we retest or investigate?";
+  const comparison =
+    "My Systolic blood pressure went from 118 mmHg to 165 mmHg. What could explain this change?";
+
+  test("an empty report summary gains an alert, a marker risk and a measurement risk", () => {
+    const restored = restoreReportFindings(report, [], [], [], null);
+    expect(restored.findings).toMatchObject([
+      {
+        kind: "study_alert",
+        severity: "risk",
+        citedStudyIds: ["scan"],
+        title: `Your ultrasound report says: "${line}"`,
+        body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+      },
+      { kind: "risk", severity: "risk", citedKeys: ["systolic_bp"] },
+      {
+        kind: "study",
+        severity: "risk",
+        citedStudyIds: ["scan"],
+        title: "Liver length 19 cm has risk status",
+      },
+    ]);
+    expect(restored.restoredQuestions).toEqual([alertQuestion, pressureQuestion]);
+    expect(restored.findings.map((row) => storedFindingQuestion(row, report))).toEqual([
+      alertQuestion,
+      pressureQuestion,
+      undefined,
+    ]);
+  });
+
+  test("stored alerts, marker risks and measurements keep their bodies and appear once", () => {
+    const stored = restoreReportFindings(report, [], [], [], null).findings.map((row) => ({
+      ...row,
+      body: `Stored explanation for ${row.title}.`,
+    }));
+    const questions = [alertQuestion, pressureQuestion];
+    expect(restoreReportFindings(report, stored, questions, [], null)).toEqual({
+      findings: stored,
+      doctorQuestions: questions,
+      restoredQuestions: [],
+    });
+  });
+
+  test("a stored change covers its risk marker and retains its comparison question", () => {
+    const change = {
+      kind: "change" as const,
+      severity: "risk" as const,
+      title: "Systolic blood pressure worsening: 118 mmHg in Jan 2025, 165 mmHg in Feb 2025",
+      body: "The reading rose from 118 to 165 mmHg.",
+      citedKeys: ["systolic_bp"],
+      citedStudyIds: [],
+    };
+    expect(storedFindingQuestion(change, pressure)).toBe(comparison);
+    expect(restoreReportFindings(pressure, [change], [comparison], [], null)).toEqual({
+      findings: [change],
+      doctorQuestions: [comparison],
+      restoredQuestions: [],
+    });
+  });
+
+  test("a dropped change question restores only the risk it names", () => {
+    const both = visit(pressure.date, [
+      ...pressure.markers,
+      marker("diastolic_bp", 102, "mmHg", "risk"),
+    ]);
+    const result = restoreMissingRisks(both, [], buildFindings(both, [], []), {
+      keys: new Set(["systolic_bp", "diastolic_bp"]),
+      questions: [comparison],
+    });
+    expect(result.findings).toMatchObject([{ kind: "risk", citedKeys: ["systolic_bp"] }]);
+    expect(result.doctorQuestions).toEqual([pressureQuestion]);
+  });
+
+  test("the printed text repairs its own question and leaves the next one intact", () => {
+    const text = visit(pressure.date, [
+      { ...marker("hbsag", 0, "text", "risk"), value: null, valueText: "Reactive" },
+    ]);
+    const questions = [
+      "My Hepatitis B surface antigen is  text. Should we retest or investigate?",
+      "When should I return?",
+    ];
+    expect(restoreReportFindings(text, [], questions, [], null).doctorQuestions).toEqual([
+      "My Hepatitis B surface antigen is Reactive. Should we retest or investigate?",
+      "When should I return?",
+    ]);
+  });
+
+  test("a second risk on the same scan appears beside the stored measurement", () => {
+    const scan: Visit = {
+      ...visit(pressure.date, []),
+      studies: [
+        {
+          ...ultrasound,
+          id: "scan",
+          impression: "Normal.",
+          measurements: [
+            { key: "liver_length", value: 19, unit: "cm", status: "risk" },
+            { key: "spleen_length", value: 18, unit: "cm", status: "risk" },
+            { key: "right_kidney_length", value: 9, unit: "cm", status: "watch" },
+          ],
+        },
+      ],
+    };
+    const liver = {
+      kind: "study" as const,
+      severity: "risk" as const,
+      title: "Liver length 19 cm has risk status",
+      body: "The scan lists a liver length of 19 cm.",
+      citedKeys: [],
+      citedStudyIds: ["scan"],
+    };
+    const result = restoreReportFindings(scan, [liver], [], [], null);
+    expect(result.findings).toMatchObject([
+      liver,
+      { kind: "study", citedStudyIds: ["scan"], title: "Spleen length 18 cm has risk status" },
+    ]);
+    expect(result.restoredQuestions).toEqual([]);
+  });
+
+  const thyroid = visit(pressure.date, [marker("tsh", 6.1, "µIU/mL", "risk")]);
+  const repeat = {
+    ...visit("2025-02-11", [marker("tsh", 2.1, "µIU/mL", "optimal", [0.5, 2.5])]),
+    reportId: "repeat",
+    linked: false,
+  };
+
+  test("a later optimal result settles the restored risk without adding a question", () => {
+    const result = restoreReportFindings(thyroid, [], [], [repeat], null);
+    expect(result.findings).toMatchObject([
+      { kind: "risk", citedKeys: ["tsh"], body: "Settled by the report of 11 Feb 2025." },
+    ]);
+    expect(result.doctorQuestions).toEqual([]);
+    expect(result.restoredQuestions).toEqual([]);
+  });
+
+  const watch = {
+    kind: "study" as const,
+    severity: "watch" as const,
+    title: "Spleen length 14 cm has watch status",
+    body: "The scan lists a spleen length of 14 cm.",
+    citedStudyIds: ["scan"],
+    citedKeys: [],
+  };
+
+  test("open alerts precede risks and other findings, preserving order within each group", () => {
+    const [alert, risk, study] = restoreReportFindings(report, [], [], [], null).findings;
+    const second = { ...alert!, citedStudyIds: ["second-scan"] };
+    const rows = [watch, study!, second, risk!, alert!];
+    const result = rankReportFindings(rows, [pressureQuestion]);
+    expect(result.findings).toEqual([second, alert, study, risk, watch]);
+    expect(result.doctorQuestions).toEqual([pressureQuestion]);
+  });
+
+  test("only distinct new questions fill free slots and stored questions keep their order", () => {
+    const stored = Array.from({ length: maxDoctorQuestions }, (_, i) => `When is visit ${i + 1}?`);
+    const extra = [stored[0]!, alertQuestion, alertQuestion, pressureQuestion, "When do I return?"];
+    const partial = stored.slice(0, -2);
+    expect(rankReportFindings([], partial, extra).doctorQuestions).toEqual([
+      alertQuestion,
+      pressureQuestion,
+      ...partial,
+    ]);
+    expect(rankReportFindings([], stored, extra).doctorQuestions).toEqual(stored);
+  });
 });

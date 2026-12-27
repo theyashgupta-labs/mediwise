@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { derived, type EngineValue, markers, studyMarkers } from "@mediwise/engine";
 import { type PageClass, type StudyKind, studyKinds } from "@mediwise/shared";
 import { z } from "zod";
+import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
 import { callTool, type ReportPage, type StepUsage } from "../extraction/index.js";
 
@@ -54,6 +55,7 @@ const studiesSchema = z.object({
   studies: z.array(
     z.object({
       page: z.number().int(),
+      lastPage: z.number().int().nullish(),
       kind: z.enum(studyKinds),
       bodyRegion: printed,
       performedAt: z.iso.date().nullable(),
@@ -84,6 +86,7 @@ const studiesSystem = `You copy what is printed on health check pages: imaging r
 - Never read an X-ray film, a scan image or an ECG trace. Read only the text and numbers that are printed or written on the page.
 - Never interpret a result. Do not judge whether a value is normal.
 - studies has one entry for each report on the pages. page is the number of the page where the report starts.
+- If a report continues on another page, set lastPage to the page number where the report ends.
 - kind is xray, ultrasound, ct, mri, ecg, examination for a medical examination or fitness form, pathology for a cytology, histopathology, biopsy, PAP smear or FNAC report, or other.
 - bodyRegion is the body part as printed, for example "Chest PA" or "Abdomen and pelvis", or null.
 - performedAt is the date of the study as YYYY-MM-DD, or null when no date is printed. Printed dates put the day first, so 01.02.2025 is 2025-02-01.
@@ -121,11 +124,33 @@ const classNames: Partial<Record<PageClass, string>> = {
   pathology_report: "a pathology report",
 };
 
+const maxStudyPageChars = 30_000;
+
+function studyPageText(text: string) {
+  if (text.length <= maxStudyPageChars) return text;
+  const compact = text.replace(/ {3,}/g, "  ");
+  if (compact.length > maxStudyPageChars) {
+    throw new AppError(
+      413,
+      "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+    );
+  }
+  return compact;
+}
+
+export function assertStudyPageLength(pages: StudyPage[]) {
+  for (const { page } of pages) {
+    if ("text" in page) studyPageText(page.text);
+  }
+}
+
 function pageBlocks(pages: StudyPage[]) {
   return pages.flatMap(({ page, pageClass }, index): Anthropic.ContentBlockParam[] => {
     const label = `Page ${index + 1} is ${classNames[pageClass] ?? "a health check page"}`;
-    if ("text" in page)
-      return [{ type: "text", text: `${label}:\n<page ${index + 1}>\n${page.text}\n</page>` }];
+    if ("text" in page) {
+      const text = studyPageText(page.text);
+      return [{ type: "text", text: `${label}:\n<page ${index + 1}>\n${text}\n</page>` }];
+    }
     const mediaType = page.mime as Anthropic.Base64ImageSource["media_type"];
     return [
       { type: "text", text: `${label}, as an image:` },
@@ -178,6 +203,17 @@ export function studyRequest(pages: StudyPage[], usage: StepUsage, text = studyP
   return [studiesTool, studiesSystem, content, usage] as const;
 }
 
+export function hasStudyContent(study: StudyDraft) {
+  return Boolean(
+    study.findingsText ||
+    study.impressionText ||
+    study.resultText ||
+    [...study.measurements, ...(study.repeats ?? [])].some(
+      ({ value, valueText }) => value !== null || valueText?.trim(),
+    ),
+  );
+}
+
 /** Retry validation once with feedback and let lab results survive unreadable studies. */
 export async function readStudies(pages: StudyPage[], usage: StepUsage) {
   const none = {
@@ -191,6 +227,8 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
     const input = await callTool(...studyRequest(pages, usage, text));
     const parsed = studiesSchema.safeParse(input);
     if (parsed.success) {
+      const covered = new Set<number>();
+      const empty = new Set<number>();
       const studies = parsed.data.studies.map((study): StudyDraft => {
         const seen = new Set<string>();
         const measurements: StudyMeasurement[] = [];
@@ -200,9 +238,11 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           target.push(toMeasurement(key, value, unit, range));
           seen.add(key);
         }
-        return {
+        const page = pages.length === 1 ? 1 : study.page;
+        const start = pages[page - 1];
+        const row: StudyDraft = {
           kind: study.kind,
-          pageIndex: pages[Math.min(Math.max(study.page - 1, 0), pages.length - 1)]?.pageIndex ?? 0,
+          pageIndex: pages[Math.min(Math.max(page - 1, 0), pages.length - 1)]?.pageIndex ?? 0,
           bodyRegion: blank(study.bodyRegion),
           findingsText: blank(study.findings),
           impressionText: blank(withoutLabel(study.impression)),
@@ -215,9 +255,21 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
           measurements,
           ...(repeats.length && { repeats }),
         };
+        if (start) {
+          const target = hasStudyContent(row) ? covered : empty;
+          const end = Math.max(page, study.lastPage ?? page);
+          for (let i = page - 1; i < end && i < pages.length; i++) {
+            if (pages[i]?.pageClass === start.pageClass) target.add(i);
+          }
+        } else if (!hasStudyContent(row)) {
+          empty.add(Math.min(Math.max(page - 1, 0), pages.length - 1));
+        }
+        return row;
       });
       const { ageYears, labName } = parsed.data;
-      return { value: { studies, ageYears, labName, uncheckedStudyPages: 0 } };
+      for (const index of empty) covered.delete(index);
+      const uncheckedStudyPages = pages.length - covered.size;
+      return { value: { studies, ageYears, labName, uncheckedStudyPages } };
     }
     const errors =
       input === undefined ? "No record_studies call was made." : z.prettifyError(parsed.error);

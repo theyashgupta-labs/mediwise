@@ -76,6 +76,49 @@ async function doneReport(
   return { reportId: report!.id, studyId: stored!.id };
 }
 
+test("Home names the newest stored finding with its printed result", async () => {
+  const profileId = randomUUID();
+  await db.insert(schema.profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Mira Sample",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  const { reportId } = await doneReport(
+    profileId,
+    "2025-03-18",
+    { bodyRegion: "Abdomen", impressionText: "Normal." },
+    fullPanel,
+  );
+  const name = "Hepatitis B surface antigen";
+  await db.insert(schema.reportMarkers).values({
+    reportId,
+    markerKey: "hbsag",
+    rawName: name,
+    valueText: "Reactive",
+    status: "risk",
+  });
+  const home = async () => {
+    const res = await testClient(app).dashboard.$get({ query: { profileId } });
+    return res.json();
+  };
+  expect(await home()).toMatchObject({ newestFinding: null });
+  await db.insert(schema.findings).values({
+    reportId,
+    kind: "risk",
+    severity: "risk",
+    title: `${name} null has risk status`,
+    body: "Review this result.",
+    citedKeys: ["hbsag"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  expect(await home()).toMatchObject({
+    newestFinding: { reportId, title: `${name} Reactive has risk status` },
+  });
+});
+
 test("the newest finding and the attention list drop a study alert that a confirmed link to a later report settled", async () => {
   const [profile] = await db
     .insert(schema.profiles)

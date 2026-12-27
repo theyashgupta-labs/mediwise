@@ -50,6 +50,12 @@ vi.mock("./modules/shares/shares.repo.js", () => ({
   findOpenShare: async () => undefined,
   endShare: async () => true,
 }));
+vi.mock("./modules/spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+}));
 vi.mock("./modules/credits/credits.repo.js", () => ({
   debitQuestionPack: async () => undefined,
   findCreditSummary: async () => ({ balance: 0, waiting: 0, reads: 0, packs: 0, charged: 0 }),

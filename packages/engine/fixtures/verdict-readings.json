@@ -33,6 +33,44 @@
     "expected": "clear"
   },
   {
+    "name": "a computed BMI 0.6 above the printed BMI blocks the all-clear",
+    "values": [
+      { "rawName": "BMI", "value": 24.4, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 81, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "a computed BMI below every printed BMI can block the all-clear",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "BMI", "value": 23, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": 50, "unit": "kg" }],
+    "expected": "outside"
+  },
+  {
+    "name": "one printed BMI within 0.5 of the computed BMI keeps precedence",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "BMI", "value": 24.5, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 81, "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
+    "name": "a printed BMI takes precedence over an unreadable weight",
+    "values": [
+      { "rawName": "BMI", "value": 22, "unit": "kg/m²" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": "unclear", "unit": "kg" }
+    ],
+    "expected": "clear"
+  },
+  {
     "name": "an exact weight repeat keeps the printed BMI",
     "values": [
       { "rawName": "BMI", "value": 24.9, "unit": "kg/m²" },
@@ -127,6 +165,36 @@
       { "rawName": "Weight", "value": 110, "unit": "kg" }
     ],
     "expected": "study"
+  },
+  {
+    "name": "two heights with the same weight in kg and lbs keep both BMIs checked",
+    "values": [
+      { "rawName": "Height", "value": 175, "unit": "cm" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" }
+    ],
+    "measurements": [{ "rawName": "Weight", "value": 154, "unit": "lbs" }],
+    "expected": "clear"
+  },
+  {
+    "name": "weights 0.5 kg apart still give a BMI for the heavier reading at each height",
+    "values": [
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Height", "value": 168, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" },
+      { "rawName": "Weight", "value": 70.5, "unit": "kg" }
+    ],
+    "expected": "outside"
+  },
+  {
+    "name": "two heights with weights 0.6 kg apart leave BMI unchecked",
+    "values": [
+      { "rawName": "Height", "value": 175, "unit": "cm" },
+      { "rawName": "Height", "value": 180, "unit": "cm" },
+      { "rawName": "Weight", "value": 70, "unit": "kg" },
+      { "rawName": "Weight", "value": 70.6, "unit": "kg" }
+    ],
+    "expected": "unchecked"
   },
   {
     "name": "different heights and weights count as one unchecked BMI when pairings are unclear",
