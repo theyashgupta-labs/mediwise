@@ -421,7 +421,7 @@ test.each([
   "launch keeps the %s retry until the route renders with the toaster %s",
   async (lang, timing, loading, error, retry) => {
     vi.useFakeTimers();
-    const toaster = { matches: (selector: string) => selector === "section[aria-live]" };
+    const toaster = { matches: (selector: string): boolean => selector === "section[aria-live]" };
     const root = {
       children: timing === "initial" ? [toaster] : [],
       get childElementCount() {
