@@ -1,6 +1,7 @@
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
 import { isSignInOutage } from "@/common/utils/problem-error";
+import { userRetry } from "@/common/utils/user-retry";
 import { env } from "@/config/env";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -17,6 +18,15 @@ export function wakeApi() {
 
 export function forgetRefreshFailure() {
   supabase.auth.forgetRefreshFailure();
+}
+
+userRetry.subscribe(forgetRefreshFailure);
+
+export function onRefreshOutage(listener: () => void) {
+  const unsubscribe = supabase.auth.onRefreshOutage(listener);
+  return () => {
+    unsubscribe();
+  };
 }
 
 /**

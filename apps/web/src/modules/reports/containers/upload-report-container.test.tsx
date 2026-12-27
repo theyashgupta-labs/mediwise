@@ -8,10 +8,21 @@ import {
   familyNetwork,
   memberProfile,
   never,
+  problem,
   renderApp,
   resetApp,
   selfProfile,
 } from "@/test/render-app";
+
+const forget = vi.hoisted(() => vi.fn<() => void>());
+
+vi.mock("@/lib/supabase", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/supabase")>();
+  const { auth } = original.supabase;
+  forget.mockImplementation(auth.forgetRefreshFailure.bind(auth));
+  auth.forgetRefreshFailure = forget;
+  return original;
+});
 
 const upload = messages.en.reports.upload;
 
@@ -61,7 +72,7 @@ test("Upload confirms the original report for the profile selected on retry", as
     "POST /reports": () => ({ id, uploadUrls: ["https://storage.example/manual.pdf"] }),
     [`POST ${path}`]: () => {
       attempts++;
-      if (attempts === 1) return new Response(null, { status: 500 });
+      if (attempts === 1) return problem(503, "Confirmation unavailable");
       return { id, status: "queued", profileId: memberProfile.id };
     },
     [`GET /reports/${id}`]: never,
@@ -85,7 +96,7 @@ test("Upload confirms the original report for the profile selected on retry", as
   await within(switcher).findByText(selfProfile.name);
   pickPdf();
   fireEvent.click(screen.getByTestId("upload-submit"));
-  await screen.findByText(messages.en.common.requestFailed);
+  await screen.findByText("Confirmation unavailable");
 
   await userEvent.click(switcher);
   await userEvent.click(await screen.findByRole("menuitemradio", { name: /Ravi Rao/ }));
@@ -98,6 +109,41 @@ test("Upload confirms the original report for the profile selected on retry", as
     { path },
     { path: `${path}?profileId=${memberProfile.id}` },
   ]);
+});
+
+test("Upload retries a failed create with the selected file only when pressed again", async () => {
+  const create = vi.fn(() => problem(503, "Upload unavailable"));
+  const requests = familyNetwork({
+    "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
+    "POST /reports": create,
+  });
+  await renderApp("/reports/upload");
+  const switcher = await screen.findByTestId("profile-switcher-inline");
+  await within(switcher).findByText(selfProfile.name);
+  pickPdf();
+  const submit = screen.getByTestId("upload-submit");
+  fireEvent.click(submit);
+  expect(await screen.findByText("Upload unavailable")).toBeTruthy();
+  const selected = within(screen.getByRole("region", { name: upload.selected }));
+  expect(selected.getByText("manual.pdf")).toBeTruthy();
+  expect(submit.hasAttribute("disabled")).toBe(false);
+  expect(create).toHaveBeenCalledOnce();
+
+  forget.mockClear();
+  const retry = vi.fn(() => problem(503, "Still unavailable"));
+  create.mockImplementationOnce(retry);
+  fireEvent.click(submit);
+  expect(await screen.findByText("Still unavailable")).toBeTruthy();
+  const bodies = requests
+    .filter(({ method, path }) => method === "POST" && path === "/reports")
+    .map(({ body }) => body);
+  const body = {
+    profileId: selfProfile.id,
+    files: [{ name: "manual.pdf", mime: "application/pdf", size: 6 }],
+  };
+  expect(bodies).toEqual([body, body]);
+  expect(forget).toHaveBeenCalledOnce();
+  expect(forget).toHaveBeenCalledBefore(retry);
 });
 
 test("a shared JPEG joins the selected files only after Add", async () => {
@@ -214,11 +260,24 @@ test("a shared JPEG shows the upload instructions", async () => {
   expect(await screen.findByText(upload.shared(1))).toBeTruthy();
 });
 
-test("a failed profile request offers a retry on /reports/upload", async () => {
-  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+test("retrying a profile error clears the refresh failure before loading profiles", async () => {
+  familyNetwork({
+    "GET /profiles": () => problem(500),
+    "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
+  });
   await renderApp("/reports/upload");
   expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
   const heading = screen.getByRole("heading", { level: 1 });
   expect(heading.textContent).toBe(messages.en.reports.upload.title);
-  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+  const retry = screen.getByRole("button", { name: messages.en.common.retry });
+  const profiles = vi.fn(() => [selfProfile]);
+  familyNetwork({
+    "GET /profiles": profiles,
+    "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
+  });
+  forget.mockClear();
+  fireEvent.click(retry);
+  await screen.findByTestId("upload-input");
+  expect(forget).toHaveBeenCalledOnce();
+  expect(forget).toHaveBeenCalledBefore(profiles);
 });

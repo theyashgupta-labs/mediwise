@@ -212,6 +212,9 @@ A failed PDF download or page count returns HTTP 503.
 At the user's 30-day limit, assistant questions return HTTP 503.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
+For a new question pack, `POST /me/question-packs` returns 503 without using a credit.
+If the user retries a paid request, the API still returns 201.
+If the user has questions left, the API also returns 201.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
 Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report.
 The message includes emergency numbers.

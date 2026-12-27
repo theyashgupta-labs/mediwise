@@ -6,6 +6,7 @@ import { reportsMessages } from "@/config/messages/reports";
 import { ErrorState } from "@/common/components/error-state";
 import { PageHeader } from "@/common/components/page-header";
 import { ProblemError } from "@/common/utils/problem-error";
+import { userRetry } from "@/common/utils/user-retry";
 import { useSession } from "@/modules/auth";
 import { ConsentGateContainer, useMe, useRefreshConsents } from "@/modules/me";
 import { ProfileSwitcherContainer, useActiveProfile } from "@/modules/profiles";
@@ -38,6 +39,7 @@ export function UploadReportContainer() {
 
   function submit() {
     if (!profile) return;
+    userRetry.notify();
     upload.mutate(
       { profileId: profile.id, files: selected.files },
       {

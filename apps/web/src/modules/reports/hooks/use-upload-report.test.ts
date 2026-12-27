@@ -1,12 +1,20 @@
 /** @vitest-environment jsdom */
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { Hono } from "hono";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { queryClient } from "@/config/query-client";
-import { fakeNetwork, memberProfile, resetApp, selfProfile } from "@/test/render-app";
+import {
+  fakeNetwork,
+  memberProfile,
+  never,
+  problem,
+  resetApp,
+  selfProfile,
+} from "@/test/render-app";
 import { useUploadReport } from "./use-upload-report";
 
 afterEach(resetApp);
@@ -19,6 +27,12 @@ const confirm = `POST /reports/${id}/uploaded`;
 const retryConfirm = `${confirm}?profileId=${selfProfile.id}`;
 const deletePath = `DELETE /reports/${id}`;
 const remove = `${deletePath}?draft=true`;
+const cleanup = new Hono().delete("/reports/:id", (c) => c.body(null, 204));
+
+function deleteReply(status = 204) {
+  if (status !== 204) return problem(status);
+  return cleanup.request(`/reports/${id}`, { method: "DELETE" });
+}
 
 function renderUpload() {
   return renderHook(() => useUploadReport().upload, {
@@ -46,7 +60,7 @@ function network(putStatus: number, handlers: Parameters<typeof fakeNetwork>[0] 
   );
   const requests = fakeNetwork({
     "POST /reports": () => draft,
-    [deletePath]: () => new Response(null, { status: 204 }),
+    [deletePath]: () => deleteReply(),
     ...handlers,
   });
   return () => requests.map(({ method, path }) => `${method} ${path}`);
@@ -66,7 +80,7 @@ test("a failed file upload deletes the draft without confirming it", async () =>
 test("a 409 from confirmation deletes the draft and preserves the error", async () => {
   const title = "Some files did not finish uploading";
   const requests = network(200, {
-    [confirm]: () => new Response(JSON.stringify({ title }), { status: 409 }),
+    [confirm]: () => problem(409, title),
   });
   const { result } = renderUpload();
   await act(async () => {
@@ -81,7 +95,7 @@ test("a 409 from confirmation deletes the draft and preserves the error", async 
 test("a 422 from confirmation deletes the draft and preserves the error", async () => {
   const title = reportsMessages(getT()).upload.errors.wrongType;
   const requests = network(200, {
-    [confirm]: () => new Response(JSON.stringify({ title }), { status: 422 }),
+    [confirm]: () => problem(422, title),
   });
   const { result } = renderUpload();
   await act(async () => {
@@ -123,7 +137,7 @@ test("the next upload retries a failed offline deletion even after a remount", a
 
 test("a stalled deletion releases the upload error within ten seconds and retries on the next upload", async () => {
   const first = network(500, {
-    [deletePath]: () => new Promise<Response>(() => {}),
+    [deletePath]: never,
   });
   const { result } = renderUpload();
   vi.useFakeTimers();
@@ -153,7 +167,7 @@ test("a stalled deletion releases the upload error within ten seconds and retrie
 test("a 403 from confirmation deletes the draft and preserves the error", async () => {
   const title = "Permission denied";
   const requests = network(200, {
-    [confirm]: () => new Response(JSON.stringify({ title }), { status: 403 }),
+    [confirm]: () => problem(403, title),
   });
   const { result } = renderUpload();
   await act(async () => {
@@ -167,7 +181,7 @@ test("a 403 from confirmation deletes the draft and preserves the error", async 
 
 test("a 500 from confirmation leaves the report in place", async () => {
   const requests = network(200, {
-    [confirm]: () => new Response(null, { status: 500 }),
+    [confirm]: () => problem(500),
   });
   const { result } = renderUpload();
   await act(async () => {
@@ -185,7 +199,7 @@ test.each([
   async ({ failure, profile }) => {
     const initial = network(200, {
       [confirm]: () => {
-        if (typeof failure === "number") return new Response(null, { status: failure });
+        if (typeof failure === "number") return problem(failure);
         throw new TypeError("Offline");
       },
     });
@@ -226,7 +240,7 @@ function replacementNetwork(handlers: Parameters<typeof fakeNetwork>[0] = {}) {
 }
 
 async function failedConfirmation() {
-  network(200, { [confirm]: () => new Response(null, { status: 500 }) });
+  network(200, { [confirm]: () => problem(500) });
   const { result } = renderHook(useUploadReport, {
     wrapper: ({ children }) =>
       createElement(QueryClientProvider, { client: queryClient }, children),
@@ -255,17 +269,22 @@ test.each(["processing", "done", "failed"])(
 
 test("repeated confirmation attempts keep the files at full progress", async () => {
   const result = await failedConfirmation();
-  const retry = network(500, { [confirm]: () => new Response(null, { status: 503 }) });
+  const retry = network(500, { [confirm]: () => problem(503) });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status: 503 });
   });
   expect(retry()).toEqual([retryConfirm]);
 
   let finish: () => void;
-  const response = new Promise<Response>((resolve) => {
-    finish = () => resolve(Response.json({ id, status: "queued" }));
+  const ready = new Promise<void>((resolve) => {
+    finish = resolve;
   });
-  const again = network(500, { [confirm]: () => response });
+  const again = network(500, {
+    [confirm]: async () => {
+      await ready;
+      return { id, status: "queued" };
+    },
+  });
   let attempt: Promise<string>;
   await act(async () => {
     attempt = result.current.upload.mutateAsync(input);
@@ -280,7 +299,7 @@ test("repeated confirmation attempts keep the files at full progress", async () 
 
 test("a retry creates a new report when confirmation returns 404", async () => {
   const result = await failedConfirmation();
-  const requests = replacementNetwork({ [confirm]: () => new Response(null, { status: 404 }) });
+  const requests = replacementNetwork({ [confirm]: () => problem(404) });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
@@ -289,7 +308,7 @@ test("a retry creates a new report when confirmation returns 404", async () => {
 
 test("a 409 on retry deletes the draft before creating a new report", async () => {
   const result = await failedConfirmation();
-  const requests = replacementNetwork({ [confirm]: () => new Response(null, { status: 409 }) });
+  const requests = replacementNetwork({ [confirm]: () => problem(409) });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
@@ -300,7 +319,7 @@ test.each([403, 422])(
   "a %i on retry deletes the draft and lets the next upload start again",
   async (status) => {
     const result = await failedConfirmation();
-    const requests = replacementNetwork({ [confirm]: () => new Response(null, { status }) });
+    const requests = replacementNetwork({ [confirm]: () => problem(status) });
     await act(async () => {
       await expect(result.current.upload.mutateAsync(input)).rejects.toMatchObject({ status });
     });
@@ -317,7 +336,7 @@ test.each([204, 404, 409, 500])(
   async (status) => {
     const result = await failedConfirmation();
     const requests = replacementNetwork({
-      [deletePath]: () => new Response(null, { status }),
+      [deletePath]: () => deleteReply(status),
     });
     const files = [new File(["x"], file.name, { type: file.type })];
     act(() => result.current.upload.reset());
@@ -338,7 +357,7 @@ test.each([204, 404, 409, 500])(
 test("a changed selection waits at most ten seconds for draft cleanup", async () => {
   const result = await failedConfirmation();
   const requests = replacementNetwork({
-    [deletePath]: () => new Promise<Response>(() => {}),
+    [deletePath]: never,
   });
   const files = [new File(["y"], "next.pdf", { type: file.type })];
   vi.useFakeTimers();
@@ -355,9 +374,9 @@ test("a changed selection waits at most ten seconds for draft cleanup", async ()
 async function failedReplacement(status: "queued" | "draft") {
   const result = await failedConfirmation();
   const requests = network(200, {
-    [deletePath]: () => new Response(null, { status: status === "draft" ? 204 : 409 }),
+    [deletePath]: () => deleteReply(status === "draft" ? 204 : 409),
     "POST /reports": () => {
-      if (status === "queued") return new Response(null, { status: 402 });
+      if (status === "queued") return problem(402);
       throw new TypeError("Offline");
     },
   });
@@ -387,7 +406,7 @@ test("returning to the original files after a 402 confirms only the queued repor
 
 test("the original files get a new report after the deleted draft returns 404", async () => {
   const result = await failedReplacement("draft");
-  const retry = replacementNetwork({ [confirm]: () => new Response(null, { status: 404 }) });
+  const retry = replacementNetwork({ [confirm]: () => problem(404) });
   await act(async () => {
     await expect(result.current.upload.mutateAsync(input)).resolves.toBe(replacementId);
   });
@@ -395,7 +414,7 @@ test("the original files get a new report after the deleted draft returns 404", 
 });
 
 test("a 409 ends draft cleanup after a failed file upload", async () => {
-  const first = network(500, { [deletePath]: () => new Response(null, { status: 409 }) });
+  const first = network(500, { [deletePath]: () => problem(409) });
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toThrow();
@@ -434,7 +453,7 @@ async function failedPhotoUpload() {
       id,
       uploadUrls: selected.map((photo) => `https://storage.example/${photo.name}`),
     }),
-    [deletePath]: () => new Response(null, { status: 204 }),
+    [deletePath]: () => deleteReply(),
   });
   vi.stubGlobal(
     "XMLHttpRequest",

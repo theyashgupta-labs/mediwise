@@ -108,7 +108,15 @@ export async function takeQuestionPack(userId: string, requestId: string) {
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
-    hasFreeCredit,
+    (usage) => {
+      if (env.CLAUDE_HARD_STOP) {
+        throw new AppError(
+          503,
+          "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+        );
+      }
+      return hasFreeCredit(usage);
+    },
     requestId,
     (counts) => questionsLeftOf(counts) > 0,
   );

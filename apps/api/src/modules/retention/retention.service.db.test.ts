@@ -1,15 +1,19 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { problemText, uncheckedFilesMessage } from "../../common/problem-copy.js";
 import { db } from "../../db/client.js";
 import {
   creditsLedger,
+  jobs,
   profiles,
   reportFiles,
   reports,
   storageDeletions,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
+import { retryReport } from "../reports/index.js";
+import { dropUncheckedOriginals, listUncheckedReports } from "./retention.repo.js";
 import { sweepIfDue } from "./retention.service.js";
 
 const removed = vi.hoisted(() => new Set<string>());
@@ -17,7 +21,7 @@ vi.mock("../../lib/storage.js", () => ({
   remove: async (paths: string[]) => paths.forEach((path) => removed.add(path)),
 }));
 
-test("the sweep fails and refunds paused reports and protects completed reports", async () => {
+async function account() {
   const ownerUserId = randomUUID();
   const profileId = randomUUID();
   const cipher = await cipherFor(ownerUserId);
@@ -28,6 +32,11 @@ test("the sweep fails and refunds paused reports and protects completed reports"
     relation: "self",
     ancestry: "unknown",
   });
+  return { ownerUserId, profileId, cipher };
+}
+
+test("the sweep fails and refunds paused reports and protects completed reports", async () => {
+  const { ownerUserId, profileId, cipher } = await account();
   const paused = randomUUID();
   const done = randomUUID();
   const queued = randomUUID();
@@ -80,4 +89,172 @@ test("the sweep fails and refunds paused reports and protects completed reports"
     expect(file.skipReason).toBe(file.reportId === done ? null : "identity");
     expect(removed.has(file.storagePath)).toBe(file.reportId !== done);
   }
+});
+
+const minute = 60_000;
+
+async function failedRead(now = Date.now()) {
+  const { ownerUserId, profileId, cipher } = await account();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, ownerUserId));
+  });
+  const id = randomUUID();
+  const before = new Date(now - 60 * minute);
+  await db.insert(reports).values({
+    id,
+    profileId,
+    sourceKind: "pdf",
+    status: "failed",
+    error: cipher.encrypt("Read stopped"),
+  });
+  const file = (pageIndex: number) => ({
+    reportId: id,
+    storagePath: `${ownerUserId}/${id}/${pageIndex}.pdf`,
+    pageIndex,
+    size: 1,
+    mime: "application/pdf",
+  });
+  await db
+    .insert(reportFiles)
+    .values([
+      { ...file(0), pageClasses: ["lab_panel"] },
+      ...[1, 2, 3, 4, 5].map(file),
+      { ...file(6), skipReason: "duplicate" },
+    ]);
+  const job = (status: typeof jobs.$inferSelect.status, minutes: number, kind = "process_report") =>
+    db.insert(jobs).values({
+      kind,
+      userId: ownerUserId,
+      payload: { reportId: id },
+      status,
+      createdAt: new Date(now - 90 * minute),
+      updatedAt: new Date(now - minutes * minute),
+    });
+  const drop = () => dropUncheckedOriginals(ownerUserId, id, before, uncheckedFilesMessage);
+  const files = () =>
+    db
+      .select()
+      .from(reportFiles)
+      .where(eq(reportFiles.reportId, id))
+      .orderBy(reportFiles.pageIndex);
+  const error = async () => {
+    const [row] = await db.select().from(reports).where(eq(reports.id, id));
+    return cipher.decrypt(row?.error);
+  };
+  const expectKept = async () => {
+    await drop();
+    const reasons = (await files()).map((row) => row.skipReason);
+    expect(reasons).toEqual([null, null, null, null, null, null, "duplicate"]);
+    expect(await error()).toBe("Read stopped");
+  };
+  return { id, ownerUserId, job, before, files, error, drop, expectKept };
+}
+
+test("the sweep drops only files 2 to 6 and retry returns the upload instruction", async () => {
+  const now = Date.now() + 61 * minute;
+  const { id, ownerUserId, job, files, error } = await failedRead(now);
+  await job("failed", 61);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    await sweepIfDue();
+  } finally {
+    clock.mockRestore();
+  }
+  const rows = await files();
+  const reasons = rows.map((row) => row.skipReason);
+  expect(reasons).toEqual([null, ...Array(5).fill("identity"), "duplicate"]);
+  expect(rows.map((row) => removed.has(row.storagePath))).toEqual([
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  const message =
+    "We could not check every file for an ID page, so we deleted the unchecked files. Upload the report again.";
+  expect(await error()).toBe(message);
+  expect(problemText(message, "hi")).toMatch(/पहचान पत्र/);
+  await expect(retryReport(ownerUserId, id)).rejects.toMatchObject({ status: 409, message });
+});
+
+test("a second failure does not restart the hour", async () => {
+  const { id, job, before, drop, error } = await failedRead();
+  await job("failed", 61);
+  await job("failed", 1);
+  expect((await listUncheckedReports(before)).map((row) => row.id)).toContain(id);
+  await drop();
+  expect(await error()).toBe(uncheckedFilesMessage);
+});
+
+test("a failed report loses unchecked files when its only job finished as done", async () => {
+  const { id, job, before, drop, files } = await failedRead();
+  await job("done", 80);
+  expect((await listUncheckedReports(before)).map((row) => row.id)).toContain(id);
+  await drop();
+  expect((await files())[1]?.skipReason).toBe("identity");
+});
+
+test("only a finished read older than an hour qualifies", async () => {
+  const { id, job, before, expectKept } = await failedRead();
+  const other = await failedRead();
+  await other.job("failed", 80);
+  await job("failed", 80, "translate");
+  await expectKept();
+  await job("failed", 59);
+  await expectKept();
+  await job("failed", 60);
+  expect((await listUncheckedReports(before)).map((row) => row.id)).not.toContain(id);
+  await expectKept();
+});
+
+test.each(["queued", "running", "paused_budget"] as const)(
+  "a %s job protects files even while the report still says failed",
+  async (status) => {
+    const { job, expectKept } = await failedRead();
+    await job("failed", 61);
+    await job(status, 1);
+    await expectKept();
+  },
+);
+
+test.each(["queued", "processing", "paused", "done"] as const)(
+  "the locked sweep keeps files when a failed report becomes %s",
+  async (status) => {
+    const { id, job, expectKept } = await failedRead();
+    await job("failed", 61);
+    await db.update(reports).set({ status }).where(eq(reports.id, id));
+    await expectKept();
+  },
+);
+
+test("the sweep preserves the error if every file was checked before the lock", async () => {
+  const { id, job, drop, error } = await failedRead();
+  await job("failed", 61);
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: ["lab_panel"] })
+    .where(eq(reportFiles.reportId, id));
+  await drop();
+  expect(await error()).toBe("Read stopped");
+});
+
+test("a failed report with saved patterns keeps its files", async () => {
+  const { id, job, expectKept } = await failedRead();
+  await job("failed", 61);
+  await db.update(reports).set({ patterns: [] }).where(eq(reports.id, id));
+  await expectKept();
+});
+
+test("an original already queued for ID removal keeps its own deadline", async () => {
+  const { id, job, drop, files } = await failedRead();
+  await job("failed", 61);
+  const storagePath = (await files())[1]!.storagePath;
+  await db.insert(storageDeletions).values({
+    storagePath,
+    verifyAfter: sql`now() + interval '180 minutes'`,
+  });
+  await drop();
+  expect((await files())[1]).toMatchObject({ reportId: id, skipReason: null });
 });
