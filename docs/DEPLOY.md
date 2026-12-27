@@ -149,7 +149,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `ANTHROPIC_EXTRACT_MODEL` | no | Default `claude-haiku-5-5`. Reads the values off the report. |
 | `ANTHROPIC_NARRATIVE_MODEL` | no | Default `claude-haiku-5-5`. Writes the report narrative. |
 | `ANTHROPIC_FINDINGS_MODEL` | no | Default `claude-haiku-5-5`. Writes the text of each finding. |
-| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The credits page says that report reads are paused. Users can still buy credits. At the global cap or the user's 30-day limit, new question packs return 503 without using a credit. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. For a Claude call that may be billed but returns no usage, we count its estimated input (at most 100,000 tokens) and its output limit (at most 16,000 tokens) at the price of its model. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
+| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The credits page says that report reads are paused. Users can still buy credits. At the global cap or the user's 30-day limit, new question packs return 503 without using a credit. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. If Claude may bill a call without returning usage, we count the full input estimate and the output limit. We use the model’s rates, including cache writes, and allow up to 16,000 output tokens. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. This pause also applies to an assistant answer kept after a failed save unless the user has reached the daily question limit. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
 | `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. For a new question pack, `POST /me/question-packs` returns 503 without using a credit. The same rule applies at the global monthly cap and the user’s 30-day limit. The credits page says that report reads are paused. Users can still buy credits. If the user retries a paid request, the API still returns 201. If the user has questions left, the API also returns 201. The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check. Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report. The message includes emergency numbers. The engine supplies episode summaries and year review intros without calling Claude. The worker pauses queued reads and automatic retries. Stored text stays available. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
@@ -165,10 +165,17 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
 
 The API accepts up to 100 pages per upload. Each photo counts as one page.
+The worker checks the same limit before it starts a user read. It skips the count if the job already has a read result or records show that Claude already did paid work.
 Each user can spend up to 200 cents on jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
-Operator retries are exempt from the page limit and both user spending limits.
+Before each call or retry, the worker checks both limits with the estimated input and maximum output.
+The check includes other calls in progress for the same job.
+If a classification or study batch would reach a limit, the worker tries one file at a time.
+For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
+If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
+Operator retries and script re-reads have no page limit and do not count toward either user spending limit.
 The hard stop and the global monthly cap still apply.
+If the owner requests a Hindi translation after a re-read, its cost counts toward both of the owner's spending limits.
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
@@ -757,7 +764,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the hard stop, the global monthly cap and both user spending limits. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the hard stop and the global monthly cap. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -775,11 +782,11 @@ Before you run the command, check old `step=identity_check` warnings because it 
 
 A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
 
-A large run counts toward the monthly Claude cap and can pause user reads. Each re-read counts toward the owner's 24-hour and 30-day limits. At the 30-day limit, the API blocks new uploads. One report can exceed a cap by the cost of that read.
+A large run counts toward the monthly Claude cap and can pause user reads. The script records usage without an owner. A Hindi translation that the owner requests later counts toward the owner's daily and 30-day limits. One report can exceed the global cap by the cost of that read.
 
-Before each report, the command checks the hard stop, the global monthly cap and both user spending limits.
+Before each report, the command checks the hard stop and the global monthly cap.
 The entire run stops if any check blocks the read.
-The warning gives the reason (`hard-stop`, `monthly`, `daily` or `30-day`).
+The warning gives the reason (`hard-stop` or `monthly`).
 It lists the first unread report ID and the number of unread reports.
 
 Resume when the hard stop is off and the budget permits.

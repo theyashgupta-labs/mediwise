@@ -34,7 +34,7 @@ import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
 import { errorMessage, log } from "../../middleware/logger.js";
-import { classifyPages } from "../classification/index.js";
+import { classificationAllowance, classifyPages } from "../classification/index.js";
 import {
   addUnrecordedCall,
   callTool,
@@ -50,6 +50,7 @@ import {
   type StepUsage,
   stepUsage,
   toolRequest,
+  usageTotals,
   withJobRead,
 } from "../extraction/index.js";
 import { refundReport, skipReportJob } from "../credits/index.js";
@@ -63,6 +64,7 @@ import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/ind
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
+  assertStudyPageLength,
   hasStudyContent,
   readStudies,
   type StudyDraft,
@@ -77,6 +79,7 @@ import {
   queueStorageDeletion,
   releaseReservation,
 } from "../storage-deletions/index.js";
+import { assertReportPageLimit } from "./reports.page-limit.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
@@ -244,7 +247,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
-  let mixedImagePages = 0;
+  const imagePages = new Map<string, number>();
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -303,35 +306,48 @@ async function sortFiles(
       }
     }
 
-    const results = await Promise.allSettled(
-      prepared.map(async (item) => {
-        if ("error" in item || (item.file.pageClasses && !reclassify)) return undefined;
-        const classes = await classifyPages(item.pages, usage);
-        if (classes.includes("identity_document")) {
-          const { file } = item;
-          if (reread) {
-            const flagged = classes.flatMap((pageClass, index) =>
-              pageClass === "identity_document" ? [index + 1] : [],
-            );
-            log.warn(
-              `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
-            );
-          } else {
-            rememberFlags(file.storagePath, item.wasQueued, classes);
-          }
-          await queueOriginal(report.id, file, reread);
-          if (reread) {
-            await dropOriginal(file);
-            throw new AppError(422, readFailureMessage);
-          }
+    const needsClassification = (item: (typeof prepared)[number]): item is PreparedFile =>
+      !("error" in item) && (!item.file.pageClasses || reclassify);
+    const pending = prepared.filter(needsClassification);
+    const planned = () =>
+      pending.flatMap(({ pages }) => {
+        const allowance = classificationAllowance(pages, usage);
+        return [allowance, allowance];
+      });
+    const sequential = pending.length > 1 && (await jobCostLimit(planned).catch(() => true));
+    const classify = async (item: (typeof prepared)[number]) => {
+      if (!needsClassification(item)) return undefined;
+      const classes = await classifyPages(item.pages, usage);
+      if (classes.includes("identity_document")) {
+        const { file } = item;
+        if (reread) {
+          const flagged = classes.flatMap((pageClass, index) =>
+            pageClass === "identity_document" ? [index + 1] : [],
+          );
+          log.warn(
+            `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+          );
+        } else {
+          rememberFlags(file.storagePath, item.wasQueued, classes);
         }
-        return classes;
-      }),
-    );
-    for (const result of results) {
-      if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
-        throw result.reason;
+        await queueOriginal(report.id, file, reread);
+        if (reread) {
+          await dropOriginal(file);
+          throw new AppError(422, readFailureMessage);
+        }
       }
+      return classes;
+    };
+    const results: PromiseSettledResult<PageClass[] | undefined>[] = [];
+    const batches = sequential ? prepared.map((item) => [item]) : [prepared];
+    for (const batch of batches) {
+      const settled = await Promise.allSettled(batch.map(classify));
+      for (const result of settled) {
+        if (result.status === "rejected" && result.reason instanceof ClaimLostError) {
+          throw result.reason;
+        }
+      }
+      results.push(...settled);
     }
     for (const [i, result] of results.entries()) {
       const item = prepared[i]!;
@@ -453,8 +469,10 @@ async function sortFiles(
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
         const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
-        if (images > 0 && images === sorted.length) films.push(file.id);
-        else mixedImagePages += images;
+        if (images > 0) {
+          imagePages.set(file.id, images);
+          if (images === sorted.length) films.push(file.id);
+        }
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
         if (isPdfTrimFailure(error)) firstFailure = { error };
@@ -496,7 +514,7 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films, mixedImagePages, updates };
+  return { lab, labFiles, studyFiles, films, imagePages, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -688,11 +706,14 @@ export async function readReport(
     labLow: marker.referenceLow,
     labHigh: marker.referenceHigh,
   }));
+  const fileIds = extracted.map((marker) => fileOfPage(facts.pageFiles, marker.pageIndex));
+  const markerFiles = new Set(fileIds);
+  const uncheckedLabPages = (facts.pageFiles ?? []).filter((id) => !markerFiles.has(id)).length;
   const { output, readings } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
-    uncheckedStudyPages: facts.uncheckedStudyPages,
+    uncheckedStudyPages: (facts.uncheckedStudyPages ?? 0) + uncheckedLabPages,
   });
   const hasLab = extracted.length > 0;
   step("engine", ` patterns=${output.patterns.length}`);
@@ -715,7 +736,7 @@ export async function readReport(
     return {
       id: randomUUID(),
       reportId,
-      reportFileId: i < extracted.length ? fileOfPage(facts.pageFiles, marker.pageIndex) : null,
+      reportFileId: fileIds[i] ?? null,
       markerKey,
       rawName: marker.rawName,
       value: converted?.value ?? numeric,
@@ -731,7 +752,6 @@ export async function readReport(
       note: null as string | null,
     };
   });
-  const markerFiles = new Set(printedRows.slice(0, extracted.length).map((r) => r.reportFileId));
   const markerRows = foldRepeats(printedRows);
   const derivedRows = output.derived.map((result) => ({
     reportId,
@@ -821,6 +841,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
+  for (const file of files) assertStudyPageLength(file.pages);
   let uncheckedStudyPages = 0;
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
@@ -996,6 +1017,11 @@ async function finishReport(reportId: string, result: PendingReport, pending?: P
   return saved;
 }
 
+function hasPaidWork(usage: ReportUsage) {
+  const { inputTokens, outputTokens } = usageTotals(usage);
+  return inputTokens > 0 || outputTokens > 0 || Object.values(usage).some((s) => s.unrecordedCalls);
+}
+
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
 export async function processReport(
   reportId: string,
@@ -1049,6 +1075,9 @@ export async function processReport(
       }
       return Boolean(saved);
     }
+    if (source === "job" && !operatorRetry && !hasPaidWork(usage)) {
+      await assertReportPageLimit(report.ownerUserId, reportId, report.files);
+    }
     return await claudeUser.run(report.ownerUserId, () => {
       if (reread) {
         return jobClaim.run(async () => {
@@ -1094,7 +1123,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films, mixedImagePages, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, imagePages, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
@@ -1119,11 +1148,15 @@ async function readReportFiles(
   if (studyFiles.length && !studies.length && !lab.length && !films.length) {
     throw new AppError(422, readFailureMessage);
   }
-  const scans = studies.filter(
-    (study) => ["xray", "ct", "mri", "ultrasound"].includes(study.kind) && hasStudyContent(study),
-  );
-  const images = lab.length || studyFiles.length ? films.length + mixedImagePages : 0;
-  const uncheckedStudyPages = unreadPages + Math.max(0, images - scans.length);
+  let uncheckedStudyPages = unreadPages;
+  if (lab.length || studyFiles.length) {
+    for (const study of studies) {
+      const remaining = imagePages.get(study.reportFileId);
+      if (!remaining || !["xray", "ct", "mri", "ultrasound"].includes(study.kind)) continue;
+      if (hasStudyContent(study)) imagePages.set(study.reportFileId, remaining - 1);
+    }
+    for (const count of imagePages.values()) uncheckedStudyPages += count;
+  }
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {

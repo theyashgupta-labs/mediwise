@@ -725,3 +725,25 @@ test("a second waiting report gets its own full wait on the same page", async ()
   await advance(5);
   expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
 });
+
+test("the report refreshes after a retry reaches the page limit", async () => {
+  const title = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  let failed = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({
+      ...report,
+      status: "failed",
+      canRetry: !failed,
+      error: failed ? title : "The sample read failed.",
+    }),
+    [`POST /reports/${report.id}/retry`]: () => {
+      failed = true;
+      return new Response(JSON.stringify({ title }), { status: 422 });
+    },
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.readAgain;
+  await userEvent.click(await screen.findByRole("button", { name }));
+  await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
+  expect(screen.getAllByText(title)).toHaveLength(1);
+});

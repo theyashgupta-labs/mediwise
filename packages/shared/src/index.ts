@@ -99,6 +99,7 @@ export type ReportMime = (typeof reportMimes)[number];
 export const maxFileBytes = 25 * 1024 * 1024;
 export const maxTotalBytes = 100 * 1024 * 1024;
 export const maxFiles = 20;
+export const maxReportPages = 100;
 
 export const pageClasses = [
   "lab_panel",

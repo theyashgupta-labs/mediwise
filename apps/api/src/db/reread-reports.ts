@@ -4,28 +4,19 @@ import { env } from "../config/env.js";
 import { errorMessage, log } from "../middleware/logger.js";
 import { reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
-import {
-  isOverBudget,
-  recordUsage,
-  userCostCentsLastDay,
-  userCostCentsLast30Days,
-  userDailyCostCapCents,
-  userMonthlyCostCapCents,
-} from "../modules/spend/index.js";
+import { isOverBudget, recordUsage } from "../modules/spend/index.js";
 import { db } from "./client.js";
 import { unfinishedJobsOf } from "./fragments.js";
 import { jobs, profiles, reports } from "./schema.js";
 
-async function reachedCap(ownerUserId: string) {
+async function reachedCap() {
   if (await isOverBudget()) return env.CLAUDE_HARD_STOP ? "hard-stop" : "monthly";
-  if ((await userCostCentsLastDay(ownerUserId)) >= userDailyCostCapCents) return "daily";
-  if ((await userCostCentsLast30Days(ownerUserId)) >= userMonthlyCostCapCents) return "30-day";
 }
 
 /** Atomic replacement lets a failed re-read return to done with its old rows. */
 async function rereadReports(reclassify: boolean, from?: string) {
   const selected = await db
-    .select({ id: reports.id, ownerUserId: profiles.ownerUserId })
+    .select({ id: reports.id })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
     .where(
@@ -42,8 +33,8 @@ async function rereadReports(reclassify: boolean, from?: string) {
   let failed = 0;
   let skipped = 0;
   let stoppedByBudget = 0;
-  for (const [index, { id, ownerUserId }] of selected.entries()) {
-    const cap = await reachedCap(ownerUserId);
+  for (const [index, { id }] of selected.entries()) {
+    const cap = await reachedCap();
     if (cap) {
       stoppedByBudget = selected.length - index;
       log.warn(
@@ -67,7 +58,7 @@ async function rereadReports(reclassify: boolean, from?: string) {
         .set({ status: "done" })
         .where(and(eq(reports.id, id), notExists(unfinished)));
     } finally {
-      await recordUsage(ownerUserId, usage);
+      await recordUsage(null, usage);
     }
   }
   log.info(

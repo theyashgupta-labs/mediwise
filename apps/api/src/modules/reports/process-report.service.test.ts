@@ -18,13 +18,14 @@ import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-
 import { handleError } from "../../common/problem.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
-import { pdfPageTexts, renderPdfHeader, runPdfTool } from "../../lib/poppler.js";
+import * as pdfTools from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
 import { episodesRoutes } from "../episodes/index.js";
-import { reportUsage } from "../extraction/index.js";
+import { addUnrecordedCall, reportUsage, stepUsage, toolRequest } from "../extraction/index.js";
 import { profilesRoutes } from "../profiles/index.js";
-import { pendingSave, purgePendingSaves } from "../spend/index.js";
+import { pendingSave, purgePendingSaves, stepCostCents } from "../spend/index.js";
+import { studyRequest } from "../studies/index.js";
 import {
   failReport,
   processReport,
@@ -34,6 +35,7 @@ import {
 import type { updateReportStatus } from "./reports.repo.js";
 import { deleteReport, deleteReportById, getReport, retryReport } from "./reports.service.js";
 
+const { pdfPageTexts, renderPdfHeader, runPdfTool } = pdfTools;
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -203,6 +205,7 @@ const files = vi.hoisted(() => ({
   saved: [] as string[],
   missing: false,
   downloads: 0,
+  listUserJobsLastDay: vi.fn(),
   spentCents: 0,
   earlierCents: 0,
   saveResult: vi.fn(),
@@ -324,9 +327,7 @@ vi.mock("../spend/spend.repo.js", () => ({
     { usage: null, inputTokens: 0, outputTokens: (files.spentCents + files.earlierCents) * 1000 },
   ],
   listUserQuestionsLast30Days: async () => [],
-  listUserJobsLastDay: async () => [
-    { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
-  ],
+  listUserJobsLastDay: files.listUserJobsLastDay,
 }));
 
 vi.mock("../../lib/storage.js", () => ({
@@ -382,6 +383,11 @@ beforeEach(() => {
   files.downloads = 0;
   files.spentCents = 0;
   files.earlierCents = 0;
+  files.listUserJobsLastDay
+    .mockReset()
+    .mockImplementation(async () => [
+      { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
+    ]);
   files.person = {};
   files.saveResult.mockReset().mockResolvedValue(true);
   files.transfers.length = 0;
@@ -768,6 +774,7 @@ test("a refusal trims the other large PDFs in its four-file window only", async 
 
   await expectTrimmed([0, 2, 3, 4]);
   expect(files.read.mock.calls.map(([path]) => path)).toEqual([
+    ...Array.from({ length: 6 }, (_, index) => `path-${index}`),
     "path-0",
     "path-1",
     "path-2",
@@ -1138,6 +1145,30 @@ test.each([
   },
 );
 
+test.each([
+  { inputTokens: 1 },
+  { outputTokens: 1 },
+  { cachedInputTokens: 1 },
+  { cacheWriteTokens: 1 },
+  { unrecordedCalls: 1 },
+])("a partly paid read resumes without another page count for %j", async (paid) => {
+  await distinctPdfs(1);
+  files.rows[0]!.pageClasses = ["raw_image", "raw_image"];
+  const usage = reportUsage();
+  Object.assign(usage.classify, paid);
+  await expect(processReport("r", usage, false, "job")).resolves.toBe(true);
+  expect(files.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("an operator retry reads the stored PDF once", async () => {
+  await distinctPdfs(1);
+  files.rows[0]!.pageClasses = ["raw_image", "raw_image"];
+  await expect(processReport("r", reportUsage(), false, "job", true)).resolves.toBe(true);
+  expect(files.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
 test("a job can read a queued live PDF after a lost swap response", async () => {
   await distinctPdfs(1);
   const file = files.rows[0]!;
@@ -1147,7 +1178,7 @@ test("a job can read a queued live PDF after a lost swap response", async () => 
   files.originals.add(file.storagePath);
 
   await expect(processReport("r", reportUsage(), false, "job")).resolves.toBe(true);
-  expect(files.read).toHaveBeenCalledExactlyOnceWith(file.storagePath);
+  expect(files.read.mock.calls).toEqual([[file.storagePath], [file.storagePath]]);
   expect(files.saveResult).toHaveBeenCalledTimes(1);
   expect(edge.create).not.toHaveBeenCalled();
   expect(files.remove).not.toHaveBeenCalled();
@@ -2098,6 +2129,7 @@ test("a job retries the final save without downloading or classifying the file a
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
   const paid = structuredClone(usage);
+  files.rows.push({ id: "extra", storagePath: "extra.pdf", mime: "application/pdf" });
   const info = vi.spyOn(log, "info");
   onTestFinished(() => info.mockRestore());
 
@@ -2429,11 +2461,183 @@ function studyJob(id: string, usage = reportUsage(), attempts = 1, operatorRetry
   return processReport("r", usage, false, "job", operatorRetry, { id, attempts });
 }
 
-test("near the daily limit a job reads studies one at a time and stops before the next paid call", async () => {
-  await photos([1, 2, 3, 4, 5, 6]);
-  files.spentCents = 199.9;
+function textPdfs(texts: (string | string[])[]) {
+  const count = vi.spyOn(pdfTools, "pdfPageCount");
+  const pages = vi.spyOn(pdfTools, "pdfPageTexts");
+  const header = vi.spyOn(pdfTools, "renderPdfHeader").mockResolvedValue(Buffer.from("header"));
+  onTestFinished(() => {
+    count.mockRestore();
+    pages.mockRestore();
+    header.mockRestore();
+  });
+  for (const [index, text] of texts.entries()) {
+    const id = `pdf-${index}`;
+    files.rows.push({ id, storagePath: id, mime: "application/pdf" });
+    files.raw.set(id, Buffer.from(`%PDF-${index}`));
+    const pageTexts = Array.isArray(text) ? text : [text];
+    count.mockResolvedValueOnce(pageTexts.length);
+    pages.mockResolvedValueOnce(pageTexts);
+  }
+}
+
+test("a smaller ID file is removed when the first file in its batch exceeds the cap", async () => {
+  const large = Array.from({ length: 50 }, (_, i) => `Page ${i} ${"x".repeat(1000)}`);
+  textPdfs(["Warmup", large, "ID page"]);
+  files.spentCents = 180;
+  const usage = reportUsage();
+  usage.classify.model = "claude-sonnet-5-5";
+  const sent: string[] = [];
+  edge.create.mockImplementation(async ({ messages }: ToolRequest) => {
+    const block = messages[0].content[0];
+    const text = block?.type === "text" ? block.text : "";
+    sent.push(text);
+    const pages = [text.includes("ID page") ? "identity_document" : "raw_image"];
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  await expect(studyJob("identity-after-limit", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(sent).toEqual([expect.stringContaining("Warmup"), expect.stringContaining("ID page")]);
+  expect(files.skipped.get("pdf-2")).toBe("identity");
+  expect(files.remove).toHaveBeenCalledWith(["pdf-2"]);
+});
+
+test("a failed batch cost check keeps individual checks and later ID removal", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  textPdfs(["Warmup", "ID one", "Second", "Third", "Fourth", "ID two"]);
+  const offline = new Error("Spend query failed");
+  files.listUserJobsLastDay
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline);
+  const checks: number[] = [];
+  edge.create.mockImplementation(async ({ messages }: ToolRequest) => {
+    checks.push(files.listUserJobsLastDay.mock.calls.length);
+    if (checks.length > 1) await setImmediate();
+    const block = messages[0].content[0];
+    const identity = block?.type === "text" && block.text.includes("ID ");
+    const pages = [identity ? "identity_document" : "raw_image"];
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  const result = Promise.allSettled([studyJob("batch-spend-retry")]);
+  await setImmediate();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await result).toEqual([{ status: "fulfilled", value: true }]);
+  expect(checks).toEqual([1, 4, 5, 6, 7, 8]);
+  for (const id of ["pdf-1", "pdf-5"]) {
+    expect(files.skipped.get(id)).toBe("identity");
+    expect(files.remove).toHaveBeenCalledWith(expect.arrayContaining([id]));
+  }
+});
+
+test("a classification batch shares the remaining daily allowance", async () => {
+  textPdfs(["First", "Second", "Third"]);
+  files.spentCents = 180;
+  const usage = reportUsage();
+  usage.classify.model = "claude-sonnet-5-5";
+  let calls = 0;
+  edge.create.mockImplementation(async () => {
+    const output = ++calls === 1 ? 1 : 15_000;
+    await setImmediate();
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages: ["raw_image"] } }],
+      usage: { input_tokens: 100, output_tokens: output },
+    };
+  });
+
+  await expect(studyJob("classification-budget", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(calls).toBe(2);
+});
+
+test.each([
+  { limit: "daily", today: 180, earlier: 0 },
+  { limit: "30-day", today: 0, earlier: 380 },
+])("files classify one at a time near the $limit limit", async ({ today, earlier }) => {
+  textPdfs(["First", "Second", "Third"]);
+  files.spentCents = today;
+  files.earlierCents = earlier;
+  const usage = reportUsage();
+  usage.classify.model = "claude-sonnet-5-5";
+  const overlaps: number[] = [];
+  let active = 0;
+  edge.create.mockImplementation(async () => {
+    overlaps.push(++active);
+    await setImmediate();
+    active--;
+    return {
+      content: [{ type: "tool_use", name: "classify_pages", input: { pages: ["raw_image"] } }],
+      usage: { input_tokens: 100, output_tokens: 1 },
+    };
+  });
+
+  await expect(studyJob("classify-one-" + earlier, usage)).resolves.toBe(true);
+  expect(overlaps).toEqual([1, 1, 1]);
+  expect(usage.classify.inputTokens).toBe(300);
+});
+
+test("a job retry includes earlier attempts in the 30-day allowance", async () => {
+  await photos([1]);
+  const overlaps = stubStudies();
+  files.earlierCents = 380;
   const usage = reportUsage();
   usage.studyScans.model = "claude-sonnet-5-5";
+  usage.studyScans.outputTokens = 5000;
+
+  await expect(studyJob("monthly-retry", usage, 2)).rejects.toStrictEqual(
+    new ReadStoppedError("month_limit"),
+  );
+  expect(overlaps.scan).toEqual([]);
+});
+
+test("a study file with wide columns keeps its final line", async () => {
+  textPdfs(["Scan report", "Left" + " ".repeat(30_000) + "Right\nFinal line"]);
+  const overlaps = stubStudies();
+
+  await expect(studyJob("wide-columns")).resolves.toBe(true);
+  expect(overlaps.text).toEqual([1, 1]);
+  const request = edge.create.mock.calls[1]![0] as ToolRequest;
+  expect(request.messages[0].content[0]).toMatchObject({
+    text: expect.stringContaining("Left  Right\nFinal line"),
+  });
+});
+
+test("a page over 30,000 characters stops the read before any study request", async () => {
+  textPdfs(["Scan report", "x".repeat(30_001)]);
+  stubStudies();
+
+  const result = await studyJob("study-page-length").catch((error: unknown) => error);
+
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(result).toBeInstanceOf(AppError);
+  expect(result).toMatchObject({
+    status: 413,
+    message:
+      "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.",
+  });
+});
+
+test("near the daily limit a job reads studies one at a time and stops before the next paid call", async () => {
+  await photos([1, 2, 3, 4, 5, 6]);
+  const usage = reportUsage();
+  usage.studyScans.model = "claude-sonnet-5-5";
+  const allowance = stepUsage(usage.studyScans.model);
+  const page = { mime: "image/jpeg", image: files.raw.get("path-0")! };
+  const request = studyRequest([{ page, pageClass: "imaging_report", pageIndex: 0 }], allowance);
+  addUnrecordedCall(allowance, toolRequest(...request));
+  files.spentCents = 199.9 - stepCostCents(allowance);
   const overlaps = stubStudies();
   await expect(studyJob("near-limit", usage)).rejects.toStrictEqual(
     new ReadStoppedError("daily_limit"),
@@ -2442,7 +2646,8 @@ test("near the daily limit a job reads studies one at a time and stops before th
   expect(usage.studyScans.outputTokens).toBe(6);
 });
 
-test("a job reads a group sequentially when one study reaches the input estimate cap", async () => {
+test("a job reads a large scan separately when the batch exceeds the daily allowance", async () => {
+  files.spentCents = 120;
   await photos([1, 2]);
   const dir = await mkdtemp(join(tmpdir(), "mediwise-scans-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
@@ -2459,7 +2664,7 @@ test("a job reads a group sequentially when one study reaches the input estimate
     mime: "application/pdf",
     pageClasses: scans.map(() => "imaging_report"),
   });
-  await expect(studyJob("capped-input")).resolves.toBe(true);
+  await expect(studyJob("large-scan")).resolves.toBe(true);
   expect(overlaps.scan).toEqual([1, 1, 1]);
 });
 
@@ -2556,6 +2761,76 @@ async function labWithoutBirthDate(
 const clearLab = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
 const uncheckedPage =
   "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.";
+const twoUncheckedPages =
+  "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.";
+
+test.each([
+  { pageFiles: ["a", "b"], page: 1, expected: uncheckedPage },
+  { pageFiles: ["a", "b"], page: 2, expected: uncheckedPage },
+  { pageFiles: ["a", "b", "b"], page: 1, expected: twoUncheckedPages },
+  { pageFiles: ["a", "a"], page: 2, expected: clearLab },
+  { pageFiles: ["a", "a"], page: 0, expected: clearLab },
+  { pageFiles: ["a", "a"], page: -1, expected: clearLab },
+  { pageFiles: ["a", "a"], page: 9, expected: clearLab },
+  { pageFiles: ["a", "b"], page: 9, expected: twoUncheckedPages },
+])(
+  "a marker on page $page covers only its lab file in $pageFiles",
+  async ({ pageFiles, page, expected }) => {
+    const read = await readLabRows([["Ferritin", 65, "ng/mL", null, page]], [], {
+      pageFiles,
+      vitals: [],
+      hasStudies: false,
+    });
+    expect(read.output.verdict).toBe(expected);
+  },
+);
+
+test.each([0, -1])(
+  "a marker citing page %i cannot clear the empty first lab file",
+  async (page) => {
+    const read = await readLabRows(
+      [
+        ["Ferritin", 65, "ng/mL", null, 2],
+        ["HbA1c", 5, "%", null, page],
+      ],
+      [],
+      { pageFiles: ["a", "b"], vitals: [], hasStudies: false },
+    );
+    expect(read.markerRows).toMatchObject([{ reportFileId: "b" }, { reportFileId: null }]);
+    expect(read.output.verdict).toContain("We could not check 1 study page.");
+  },
+);
+
+test("a population row leaves its lab file unchecked alongside an unread study page", async () => {
+  const read = await readLabRows(
+    [
+      ["Ferritin", 65, "ng/mL", null, 1],
+      ["> 60 years", 20, "ng/mL", null, 2],
+    ],
+    [],
+    { pageFiles: ["a", "b"], vitals: [], hasStudies: true, uncheckedStudyPages: 1 },
+  );
+  expect(read.output.verdict).toBe(twoUncheckedPages);
+});
+
+test("a vital cannot cover the first lab file when only the second has a marker", async () => {
+  const read = await readLabRows([["Ferritin", 65, "ng/mL", null, 2]], [], {
+    pageFiles: ["a", "b"],
+    vitals: [{ rawName: "Pulse", markerKey: "pulse", value: 70, unit: "bpm" }],
+    hasStudies: true,
+  });
+  expect(read.output.verdict).toContain("We could not check 1 study page.");
+});
+
+test("a job retry counts the empty lab file exactly once", async () => {
+  await labWithoutBirthDate(true, 42);
+  files.rows[1]!.pageClasses = ["lab_panel"];
+  files.earlier.mockRejectedValueOnce(new Error("Visit lookup failed"));
+  const usage = reportUsage();
+  await expect(studyJob("empty-lab", usage)).rejects.toThrow("Visit lookup failed");
+  await studyJob("empty-lab", usage, 2);
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
 
 test("a successful study read with no rows blocks the all-clear beside a scored lab", async () => {
   const input = studyResult(1);
@@ -2594,8 +2869,18 @@ test("a raw image inside a lab PDF blocks the all-clear", async () => {
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
 });
 
+test("a scan in another file cannot cover a film inside a lab PDF", async () => {
+  await labWithoutBirthDate(true, 42);
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  files.rows[0]!.mime = "application/pdf";
+  files.rows[0]!.pageClasses = ["lab_panel", "raw_image"];
+  files.raw.set("path-0", pdf);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
+
 test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
-  "a lab verdict counts a two-page film file once and checks it against a %s study",
+  "both pages of a separate film file remain unchecked beside a lab and a %s study",
   async (kind) => {
     const input = studyResult(1);
     input.studies[0]!.kind = kind;
@@ -2608,6 +2893,21 @@ test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
       pageClasses: ["raw_image", "raw_image"],
     });
     files.raw.set("film.pdf", pdf);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(twoUncheckedPages);
+  },
+);
+
+test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
+  "a lab verdict counts a film according to the %s study in the same file",
+  async (kind) => {
+    const input = studyResult(1);
+    input.studies[0]!.kind = kind;
+    await labWithoutBirthDate(true, 42, input);
+    files.rows[1]!.mime = "application/pdf";
+    files.rows[1]!.pageClasses = ["imaging_report", "raw_image"];
+    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+    files.raw.set("path-1", pdf);
     await processReport("r", reportUsage());
     expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
       kind === "other" || kind === "ecg" ? uncheckedPage : clearLab,
@@ -2627,19 +2927,17 @@ test("an empty scan leaves both its page and its film unchecked beside a lab", a
   });
   files.raw.set("film.jpg", files.raw.get("path-0")!);
   await processReport("r", reportUsage());
-  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.",
-  );
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(twoUncheckedPages);
 });
 
-test("one scan covers only one of two films in a study-only verdict", async () => {
+test("a study-only verdict counts both films in other files", async () => {
   await photos([2, 3, 4]);
   stubStudies(async () => studyResult(2));
   files.rows[1]!.pageClasses = ["raw_image"];
   files.rows[2]!.pageClasses = ["raw_image"];
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
-    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 2 study pages.",
   );
 });
 
@@ -2715,6 +3013,7 @@ test("a report keeps both empty study rows and counts both unchecked pages", asy
 function readLabRows(
   rows: (string | number | null)[][],
   mappings: { index: number; markerKey: string }[] = [],
+  facts?: Parameters<typeof readReport>[4],
 ) {
   edge.create.mockResolvedValueOnce({
     content: [
@@ -2731,9 +3030,10 @@ function readLabRows(
   edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
   return readReport(
     "r",
-    [{ text: "Blood panel" }],
+    (facts?.pageFiles ?? ["lab"]).map(() => ({ text: "Blood panel" })),
     { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
     reportUsage(),
+    facts,
   );
 }
 
@@ -3545,9 +3845,27 @@ test.each([
   },
 );
 
+test("a scan needs enough allowance for one call under both limits", async () => {
+  await photos([1]);
+  const usage = reportUsage();
+  usage.studyScans.model = "claude-sonnet-5-5";
+  const overlaps = stubStudies();
+  files.spentCents = 199.9;
+  await expect(studyJob("daily-scan", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  files.spentCents = 0;
+  files.earlierCents = 390;
+  await expect(studyJob("monthly-scan", usage)).rejects.toStrictEqual(
+    new ReadStoppedError("month_limit"),
+  );
+  expect(overlaps.scan).toEqual([]);
+  expect(usage.studyScans.outputTokens).toBe(0);
+});
+
 test("a batch that would reach the 30-day limit runs one study at a time", async () => {
   await photos([1, 2, 3, 4, 5]);
-  files.earlierCents = 390;
+  files.earlierCents = 300;
   const usage = reportUsage();
   usage.studyScans.model = "claude-sonnet-5-5";
   const overlaps = stubStudies();

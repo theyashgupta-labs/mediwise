@@ -26,6 +26,12 @@ export function verdictCaveats(verdict: string): string[] {
   );
 }
 
+export function hasUncheckedPages(verdict: string) {
+  return verdictCaveats(verdict).some(
+    (sentence) => sentence === noneChecked || studyPageWarning.test(sentence),
+  );
+}
+
 function outsideRange({ status }: MarkerResult) {
   return status === "watch" || status === "risk";
 }
