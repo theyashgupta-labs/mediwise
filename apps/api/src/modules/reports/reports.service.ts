@@ -11,6 +11,7 @@ import {
   hedgeStoredQuestion,
   localizeAlertText,
   localizeFollowUp,
+  localizeSharedText,
   localizeVerdict,
   type Marker,
   markers,
@@ -19,7 +20,8 @@ import {
   normaliseUnit,
   patternText,
   rankMoveFirst,
-  restoreMissingRisks,
+  rankReportFindings,
+  restoreReportFindings,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -50,7 +52,7 @@ import { errorMessage, log } from "../../middleware/logger.js";
 import { assertHealthDataConsent } from "../consents/index.js";
 import { assertCanAddReport, assertCanRetryReport } from "../credits/index.js";
 import { findVisit, findVisits, listFindings } from "../findings/index.js";
-import { loadReportLinks, settleStored } from "../links/index.js";
+import { loadReportLinks, settleReport } from "../links/index.js";
 import { reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { hindiSystem, writeHindi } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
@@ -204,9 +206,15 @@ async function assertReportPageLimit(
 }
 
 /** Verify declared sizes and types because signed URLs cannot enforce them. */
-export async function markReportUploaded(userId: string, id: string, locale: TextLocale = "en") {
+export async function markReportUploaded(
+  userId: string,
+  id: string,
+  locale: TextLocale = "en",
+  profileId?: string,
+) {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
+  if (profileId) await getOwnedProfile(userId, profileId);
   await assertHealthDataConsent(userId);
   const files = await repo.listReportFiles(id);
   const objects = await list(`${userId}/${id}`);
@@ -219,11 +227,12 @@ export async function markReportUploaded(userId: string, id: string, locale: Tex
   if (complete) {
     await assertReportFileTypes(files);
     await assertReportPageLimit(userId, id, files);
-    await repo.queueDraftReport(userId, id);
+    await repo.queueDraftReport(userId, id, profileId);
     jobQueued.emit("queued");
   }
   const { report: current, expiredDraft } = await getReportWithExpiry(userId, id, locale);
   if (current.status !== "draft") return current;
+  if (complete && profileId) await getOwnedProfile(userId, profileId);
   if (!complete && !expiredDraft) throw new AppError(409, "Some files did not finish uploading");
   throw new AppError(409, "This upload is too old. Upload the report again.");
 }
@@ -262,28 +271,27 @@ export async function getReport(userId: string, id: string, locale: TextLocale =
   return (await getReportWithExpiry(userId, id, locale)).report;
 }
 
+function reportFinding(finding: ReturnType<typeof engineFindings>[number]) {
+  return {
+    kind: finding.kind,
+    severity: finding.severity,
+    title: finding.title,
+    body: finding.kind === "good_news" ? "" : finding.body,
+    citedKeys: finding.citedKeys,
+    citedStudyIds: finding.citedStudyIds,
+  };
+}
+
 async function singleReportFindings(id: string) {
   const current = await findVisit(id);
   if (!current) throw new AppError(404, "We could not find this report");
   const { visit, patterns } = current;
   const built = buildFindings(visit, [], patterns);
-  const previous = visit.markers
-    .filter((marker) => marker.status === "risk")
-    .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
-  const restored = restoreMissingRisks(visit, previous, built);
-  const { findings } = restored;
-  findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return {
-    findings: engineFindings(findings).map((finding) => ({
-      kind: finding.kind,
-      severity: finding.severity,
-      title: finding.title,
-      body: finding.kind === "good_news" ? "" : finding.body,
-      citedKeys: finding.citedKeys,
-      citedStudyIds: finding.citedStudyIds,
-    })),
-    doctorQuestions: [...new Set([...built.doctorQuestions, ...restored.doctorQuestions])],
-  };
+  const findings = engineFindings(built.findings).map(reportFinding);
+  const restored = restoreReportFindings(visit, findings, [], [], null);
+  return rankReportFindings(restored.findings, [
+    ...new Set([...built.doctorQuestions, ...restored.restoredQuestions]),
+  ]);
 }
 
 /** Stored scores and statuses survive catalog changes, but settlement must reflect current links. */
@@ -322,7 +330,11 @@ export async function getReportDetail(
       ),
       studies: storedStudies
         .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
-        .map((study) => ({ ...study, impression: study.impressionText })),
+        .map((study) => ({
+          ...study,
+          impression: study.impressionText,
+          findings: study.findingsText,
+        })),
     },
     later: related.later,
     typicalGap: related.typicalGap,
@@ -335,13 +347,14 @@ export async function getReportDetail(
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
   );
-  const settled = sequence
-    ? settleStored(id, sequence, {
+  const { reopenedQuestions, ...settled } = sequence
+    ? settleReport(id, sequence, {
         findings: storedFindings,
         doctorQuestions: read.doctorQuestions,
         narrative: read.narrative,
       })
     : {
+        reopenedQuestions: [],
         findings: (single?.findings ?? storedFindings).map((finding) => ({
           ...finding,
           sequence: null,
@@ -352,7 +365,7 @@ export async function getReportDetail(
       };
   const detail = {
     ...read,
-    ...withClaudeText(settled, locale, insights?.translations),
+    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions),
     studies: storedStudies.map((study) => toStudy(study, locale)),
     labs: [
       ...new Set([
@@ -374,19 +387,26 @@ export async function getReportDetail(
 }
 
 type ClaudeText = Pick<
-  ReturnType<typeof settleStored>,
+  ReturnType<typeof settleReport>,
   "findings" | "settled" | "doctorQuestions" | "narrative"
 >;
 
-/** Settle in English before translating to share one rule and retain English for missing translations. */
+/** Settle in English first. Shares translate only the single-report engine templates. */
 function withClaudeText<T extends ClaudeText>(
   text: T,
   locale: TextLocale,
   translations: StoredTranslations | undefined,
+  alone: boolean,
+  reopenedQuestions: string[],
 ): T {
-  const stored = locale === "en" ? undefined : translations?.[locale];
-  if (stored?.status !== "done") return text;
-  const put = (english: string) => stored.text[english] ?? localizeAlertText(english, locale);
+  if (locale === "en") return text;
+  const stored = alone ? undefined : translations?.[locale];
+  if (!alone && stored?.status !== "done") return text;
+  const put = (english: string) => stored?.text[english] ?? localizeSharedText(english);
+  const translateSentence = (english: string) => {
+    const verdict = localizeVerdict(english.trim(), locale);
+    return verdict === english.trim() ? put(english) : verdict;
+  };
   return {
     ...text,
     findings: text.findings.map((finding) => ({
@@ -395,11 +415,18 @@ function withClaudeText<T extends ClaudeText>(
       body: put(finding.body),
     })),
     settled: text.settled.map((item) => ({ ...item, title: put(item.title) })),
-    doctorQuestions: text.doctorQuestions.map(put),
+    doctorQuestions: text.doctorQuestions.map((question) =>
+      reopenedQuestions.includes(question)
+        ? (stored?.text[question] ?? localizeAlertText(question, locale))
+        : put(question),
+    ),
     narrative: text.narrative && {
       sections: text.narrative.sections.map((section) => ({
         ...section,
-        sentences: section.sentences.map((sentence) => ({ ...sentence, text: put(sentence.text) })),
+        sentences: section.sentences.map((sentence) => ({
+          ...sentence,
+          text: translateSentence(sentence.text),
+        })),
       })),
     },
   };
@@ -493,7 +520,7 @@ type StoredInsights = Awaited<ReturnType<typeof repo.findReportInsights>>;
 type StoredTranslations = NonNullable<StoredInsights>["translations"];
 
 const catalog = new Map(
-  [...markers, ...derived].map((entry, order) => [entry.key, { entry, order }]),
+  [...markers, ...derived, ...studyMarkers].map((entry, order) => [entry.key, { entry, order }]),
 );
 
 /** Only the first duplicate receives an engine status, so prefer it to match the report page. */
@@ -840,6 +867,14 @@ export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
 }
 
+export async function deleteDraftReport(userId: string, id: string) {
+  const report = await getReport(userId, id);
+  const { deletedCount } = await repo.deleteDraftReport(userId, id, isUnfinished);
+  if (deletedCount === 0) throw new AppError(409, "We are reading this report");
+  purgePendingSaves(id, `reports:${report.profileId}`);
+  await drainStorageDeletions();
+}
+
 export async function deleteReport(userId: string, id: string) {
   const report = await getReport(userId, id);
   const { deletedCount } = await deleteReportById(userId, id);
@@ -880,7 +915,11 @@ export async function translateReport(userId: string, id: string) {
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
           .flatMap((section) => section.sentences.map((sentence) => sentence.text))
-          .filter((text) => !text.startsWith(alertHeadlineStart)),
+          .filter(
+            (text) =>
+              !text.startsWith(alertHeadlineStart) &&
+              localizeVerdict(text.trim(), "hi") === text.trim(),
+          ),
         ...storedFindings.flatMap((finding) => [finding.title, finding.body]),
         ...(fresh.doctorQuestions ?? []).map(hedgeStoredQuestion),
       ]),

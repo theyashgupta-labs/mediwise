@@ -3,7 +3,12 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
-import { paymentCurrency, paymentPacks } from "./payments.config.js";
+import {
+  maxOrdersPerHour,
+  maxUnpaidOrders,
+  paymentCurrency,
+  paymentPacks,
+} from "./payments.config.js";
 import type { PaymentEvent, PaymentProvider } from "./payments.provider.js";
 import * as repo from "./payments.repo.js";
 import { webhookEventSchema } from "./payments.schemas.js";
@@ -28,17 +33,40 @@ export async function createOrder(userId: string, email: string, packId: string)
   await repo.insertOrder(
     { id, userId, packId: pack.id, credits: pack.credits, amount: pack.amount },
     env.CASHFREE_STUB ? [] : checkMinutes,
+    ({ unpaid, hourly }) => {
+      if (unpaid >= maxUnpaidOrders) {
+        throw new AppError(
+          429,
+          `We have no payment confirmation for ${maxUnpaidOrders} of your orders from the last 24 hours. Try again later.`,
+        );
+      }
+      if (hourly >= maxOrdersPerHour) {
+        throw new AppError(
+          429,
+          `You started ${maxOrdersPerHour} orders in one hour. Try again later.`,
+        );
+      }
+    },
   );
-  const { sessionId } = await provider.createOrder({
-    orderId: id,
-    amount: pack.amount,
-    userId,
-    email,
-    packId: pack.id,
-    label: pack.label,
-  });
+  let session;
+  try {
+    session = await provider.createOrder({
+      orderId: id,
+      amount: pack.amount,
+      userId,
+      email,
+      packId: pack.id,
+      label: pack.label,
+    });
+  } catch (error) {
+    log.warn(`payment order create failed order=${id}`);
+    await repo.closeUnstartedOrder(id).catch(() => {
+      log.warn(`payment order close failed order=${id}`);
+    });
+    throw error;
+  }
   await getOrder(userId, id);
-  return { id, sessionId, amount: pack.amount, currency: paymentCurrency };
+  return { id, sessionId: session.sessionId, amount: pack.amount, currency: paymentCurrency };
 }
 
 export async function getOrder(userId: string, id: string) {

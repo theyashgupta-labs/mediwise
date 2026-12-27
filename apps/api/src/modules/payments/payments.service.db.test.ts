@@ -7,11 +7,12 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
-import { creditsLedger, jobs } from "../../db/schema.js";
+import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { getCreditSummary } from "../credits/index.js";
 import { meRoutes } from "../me/index.js";
 import { findOrderById, insertOrder } from "./payments.repo.js";
+import { paymentsRoutes } from "./payments.routes.js";
 import { createOrder, getOrder, handleWebhook } from "./payments.service.js";
 
 vi.mock("../../lib/delete-sign-in.js", () => ({ deleteSignIn: async () => undefined }));
@@ -87,7 +88,7 @@ function reply(sessionId?: string) {
   >;
 }
 
-async function expectSchedule(orderId: string) {
+async function expectSchedule(orderId: string, status: "queued" | "done" = "queued") {
   const checks = await db
     .select()
     .from(jobs)
@@ -98,10 +99,182 @@ async function expectSchedule(orderId: string) {
   const minutes = checks.map((row) => (row.runAfter.getTime() - start) / 60_000);
   expect(minutes).toEqual([15, 60, 1440]);
   for (const check of checks) {
-    expect(check).toMatchObject({ kind: "reconcile_payment", status: "queued", userId: null });
+    expect(check).toMatchObject({
+      kind: "reconcile_payment",
+      status,
+      error: status === "done" ? "order_create_failed" : null,
+      userId: null,
+    });
     expect(check.payload).toEqual({ orderId });
   }
 }
+
+const unpaidMessage =
+  "We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later.";
+const hourlyMessage = "You started 10 orders in one hour. Try again later.";
+
+function availableCheckout() {
+  const buyer = checkout();
+  buyer.create.mockResolvedValue(reply("session_test"));
+  return buyer;
+}
+
+async function seedOrders(
+  userId: string,
+  count: number,
+  status: "created" | "paid" | "refunded",
+  minutesAgo = 0,
+) {
+  await db.insert(paymentOrders).values(
+    Array.from({ length: count }, () => ({
+      id: randomUUID(),
+      userId,
+      packId: "pack_5",
+      credits: 5,
+      amount: 19900,
+      status,
+      createdAt: sql`now() - make_interval(mins => ${minutesAgo}::int)`,
+    })),
+  );
+}
+
+function paymentApp(userId: string) {
+  const enabled = env.PAYMENTS_ENABLED;
+  env.PAYMENTS_ENABLED = true;
+  onTestFinished(() => {
+    env.PAYMENTS_ENABLED = enabled;
+  });
+  return new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", userId);
+      c.set("email", "buyer@example.com");
+      await next();
+    })
+    .route("/payments", paymentsRoutes)
+    .onError(handleError);
+}
+
+test("a sixth unpaid order in 24 hours creates no order, job or Cashfree request", async () => {
+  const { userId, buy, create } = availableCheckout();
+  await seedOrders(userId, 5, "created", 1439);
+  const checks = () => db.$count(jobs, eq(jobs.kind, "reconcile_payment"));
+  const before = await checks();
+
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+  expect(await db.$count(paymentOrders, eq(paymentOrders.userId, userId))).toBe(5);
+  expect(await checks()).toBe(before);
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("an unpaid order older than 24 hours leaves one slot for a fifth recent order", async () => {
+  const { userId, buy } = availableCheckout();
+  await seedOrders(userId, 4, "created");
+  await seedOrders(userId, 1, "created", 1441);
+  await buy();
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("paid and refunded orders leave the fifth unpaid slot open", async () => {
+  const { userId, buy } = availableCheckout();
+  await seedOrders(userId, 4, "created");
+  await seedOrders(userId, 1, "paid");
+  await seedOrders(userId, 1, "refunded");
+  await buy();
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("ten paid orders in the last hour prevent an eleventh order", async () => {
+  const { userId, buy, create } = availableCheckout();
+  await seedOrders(userId, 10, "paid", 59);
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: hourlyMessage });
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("the hourly limit counts all statuses but excludes orders over an hour old", async () => {
+  const { userId, buy } = availableCheckout();
+  await seedOrders(userId, 1, "paid", 61);
+  await seedOrders(userId, 8, "paid");
+  await seedOrders(userId, 1, "refunded");
+  await buy();
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: hourlyMessage });
+});
+
+test("the unpaid message takes priority when both limits apply", async () => {
+  const { userId, buy } = availableCheckout();
+  await seedOrders(userId, 5, "created");
+  await seedOrders(userId, 5, "paid");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("exactly five of twenty parallel orders succeed for a new user", async () => {
+  const { userId, buy, create } = availableCheckout();
+  const results = await Promise.allSettled(Array.from({ length: 20 }, buy));
+  const refused = results.filter((result) => result.status === "rejected");
+  expect(refused).toHaveLength(15);
+  for (const result of refused) {
+    expect(result.reason).toMatchObject({ status: 429, message: unpaidMessage });
+  }
+  expect(await db.$count(paymentOrders, eq(paymentOrders.userId, userId))).toBe(5);
+  expect(create).toHaveBeenCalledTimes(5);
+});
+
+test("another user can start checkout when the first user reaches both limits", async () => {
+  const { userId, buy } = availableCheckout();
+  await seedOrders(userId, 5, "created");
+  await seedOrders(userId, 5, "paid");
+  const other = await createOrder(randomUUID(), "other@example.com", "pack_5");
+  expect(other.sessionId).toBe("session_test");
+  await expect(buy()).rejects.toMatchObject({ status: 429 });
+});
+
+test("a signed payment at the unpaid limit credits the buyer and frees one slot", async () => {
+  const { userId, buy } = availableCheckout();
+  const app = paymentApp(userId);
+  const { id } = await buy();
+  await seedOrders(userId, 4, "created");
+  const path = `/payments/orders/${id}`;
+  expect(await (await app.request(path)).json()).toMatchObject({ id, status: "created" });
+
+  const body = JSON.parse(paymentBody);
+  body.data.order.order_id = id;
+  body.data.payment.cf_payment_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
+  const response = await app.request(path);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ id, status: "paid", credits: 5, partialRefund: false });
+  await buy();
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test.each([
+  { status: "created", count: 5, language: "en", title: unpaidMessage },
+  {
+    status: "created",
+    count: 5,
+    language: "hi",
+    title: "पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।",
+  },
+  { status: "paid", count: 10, language: "en", title: hourlyMessage },
+  {
+    status: "paid",
+    count: 10,
+    language: "hi",
+    title: "आपने एक घंटे में 10 ऑर्डर शुरू किए हैं। बाद में फिर से कोशिश करें।",
+  },
+] as const)("POST returns 429 in $language after $count $status orders", async (scenario) => {
+  const { status, count, language, title } = scenario;
+  const { userId } = availableCheckout();
+  await seedOrders(userId, count, status);
+  const response = await paymentApp(userId).request("/payments/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "accept-language": language },
+    body: JSON.stringify({ packId: "pack_5" }),
+  });
+  expect(response.status).toBe(429);
+  expect(response.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await response.json()).toMatchObject({ status: 429, title });
+});
 
 test("Cashfree receives the committed order ID and price once", async () => {
   const { userId, create, buy } = checkout();
@@ -123,6 +296,51 @@ test("Cashfree receives the committed order ID and price once", async () => {
   expect(order.sessionId).toBe("session_test");
 });
 
+test("six failed creates leave room for a successful checkout", async () => {
+  const { create, buy } = checkout();
+  const error = new Error("timeout");
+  create.mockRejectedValue(error);
+  for (let i = 0; i < 6; i++) await expect(buy()).rejects.toBe(error);
+  create.mockResolvedValueOnce(reply("session_test"));
+  await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
+});
+
+test("ten failed creates in one hour block the eleventh order", async () => {
+  const { buy } = checkout();
+  for (let i = 0; i < 10; i++) await expect(buy()).rejects.toThrow("offline");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: hourlyMessage });
+});
+
+test("a failed create preserves unpaid slots in use by both buyers", async () => {
+  const { userId, create, buy } = availableCheckout();
+  const otherId = randomUUID();
+  const otherBuy = () => createOrder(otherId, "other@example.com", "pack_5");
+  const first = await buy();
+  const other = await otherBuy();
+  create.mockRejectedValueOnce(new Error("offline"));
+  await expect(buy()).rejects.toThrow("offline");
+  await expectSchedule(first.id);
+  await expectSchedule(other.id);
+  await seedOrders(userId, 4, "created");
+  await seedOrders(otherId, 4, "created");
+  await expect(buy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+  await expect(otherBuy()).rejects.toMatchObject({ status: 429, message: unpaidMessage });
+});
+
+test("a signed payment after a failed create credits the buyer once", async () => {
+  const { userId, buy, orderId } = checkout();
+  await expect(buy()).rejects.toThrow("offline");
+  const id = orderId();
+  const body = JSON.parse(paymentBody);
+  body.data.order.order_id = id;
+  body.data.payment.cf_payment_id = randomUUID();
+  await sendWebhook(JSON.stringify(body));
+  await sendWebhook(JSON.stringify(body));
+  expect(await getOrder(userId, id)).toMatchObject({ status: "paid" });
+  expect((await getCreditSummary(userId, false)).credits).toBe(5);
+  expect(await db.$count(creditsLedger, eq(creditsLedger.paymentOrderId, id))).toBe(1);
+});
+
 test.each(["offline", "missing session"])(
   "a create failure leaves the order created without credits (%s)",
   async (failure) => {
@@ -132,7 +350,7 @@ test.each(["offline", "missing session"])(
       failure === "offline" ? "offline" : "Cashfree returned no payment session",
     );
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, "done");
     expect(await findOrderById(id)).toMatchObject({
       status: "created",
       paidAt: null,
@@ -165,7 +383,7 @@ test.each(["success", "failure"])(
     if (result === "failure") await expect(buy()).rejects.toThrow("offline");
     else await expect(buy()).resolves.toMatchObject({ sessionId: "session_test" });
     const id = orderId();
-    await expectSchedule(id);
+    await expectSchedule(id, result === "failure" ? "done" : "queued");
     expect(await findOrderById(id)).toMatchObject({ status: "paid", providerPaymentId: paymentId });
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ reason: "purchase", delta: 5, paymentRef: paymentId }]);

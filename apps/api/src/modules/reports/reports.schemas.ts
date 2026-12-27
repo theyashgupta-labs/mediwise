@@ -12,6 +12,8 @@ export const listReportsQuerySchema = z.object({
 
 export const siblingsQuerySchema = listReportsQuerySchema.pick({ profileId: true });
 
+export const uploadQuerySchema = z.object({ profileId: uuidSchema.optional() });
+
 export const markerParamsSchema = z.object({
   id: uuidSchema,
   markerKey: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),

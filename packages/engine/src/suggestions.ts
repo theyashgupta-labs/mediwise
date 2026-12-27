@@ -5,7 +5,7 @@ import {
   buildAttention,
 } from "./attention.js";
 import {
-  catalogByKey,
+  catalogWithStudiesByKey,
   type Lifestyle,
   lifestyle,
   lifestyleText,
@@ -197,7 +197,7 @@ export function buildSuggestions(
       });
       continue;
     }
-    const entry = catalogByKey.get(item.markerKey);
+    const entry = catalogWithStudiesByKey.get(item.markerKey);
     if (!entry || item.status === "optimal") continue;
     const at = { markerKeys: [item.markerKey], reportId: item.reportId, date: item.date };
     const urgent = urgentSource(item, entry);

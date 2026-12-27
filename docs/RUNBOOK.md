@@ -232,6 +232,25 @@ The monthly cap, the user's 30-day limit or the hourly failure limit can also bl
 The owner can activate [`CLAUDE_HARD_STOP`](DEPLOY.md#api-render-service-environment) to stop new Claude calls.
 Do not replace keys, change limits or select “Re-read”. A manual retry uses a report credit.
 
+## A buyer cannot start a payment
+
+Each limit applies to one buyer. Match the message to the limit.
+
+| Limit                                             | Message                                                                                       | Longest wait |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------ |
+| 5 orders without payment confirmation in 24 hours | We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later. | 24 hours     |
+| 10 orders of any status in 1 hour                 | You started 10 orders in one hour. Try again later.                                           | 1 hour       |
+
+If Cashfree fails to create an order, the attempt counts toward the hourly limit and uses no unpaid slot.
+MediWise skips scheduled payment checks for that order.
+To find these attempts, search the logs for `payment order create failed`.
+
+Support must not change order rows or credits.
+If the buyer paid, follow [A payment webhook fails](#a-payment-webhook-fails).
+
+A blocked Cashfree script shows “The payment window did not open. Try again.”
+This attempt creates no order. Ask the buyer to allow the script.
+
 ## A payment webhook fails
 
 ### How to see it
@@ -259,6 +278,8 @@ Check for `payment credited` or `refund debited`.
 
 Do not grant credits manually for a Cashfree order.
 Checks run after 15 minutes, 60 minutes and 24 hours, or when the API next wakes.
+If Cashfree fails to create the order, MediWise skips all scheduled checks for that order.
+Follow step 3 below for a manual check of that order.
 Keep the worker and Cashfree keys active during a payment pause.
 Review `alert kind=reconcile_payment` in the private API logs each day.
 

@@ -24,7 +24,7 @@ export function ReportSummary({ header, verdict }: ReportSummaryProps) {
         <h2 id="verdict" className="max-w-measure text-xl text-pretty sm:text-2xl">
           {verdict ?? t.summary.score(header.score)}
         </h2>
-        {verdict && /\p{Nd}/u.test(verdict) && (
+        {verdict && /\p{Nd}/u.test(verdict.split(/[.।]/, 1)[0] ?? "") && (
           <p className="max-w-measure text-sm text-pretty text-muted-foreground">
             {t.summary.verdictHint}
           </p>

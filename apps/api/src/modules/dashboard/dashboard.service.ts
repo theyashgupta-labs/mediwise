@@ -4,7 +4,7 @@ import {
   buildAttention,
   buildPatternTrends,
   buildSuggestions,
-  catalogByKey,
+  catalogWithStudiesByKey,
   deviation,
   markerText,
   patternText,
@@ -16,7 +16,7 @@ import {
 } from "@mediwise/engine";
 import { problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
-import { loadSequences, settleStored } from "../links/index.js";
+import { loadSequences, settleReport } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import * as repo from "./dashboard.repo.js";
 
@@ -53,7 +53,7 @@ function listRetests(rows: LatestByMarker[]) {
           ? retestDueDate(markerKey, status, collectedAt)
           : undefined;
       if (!markerKey || !collectedAt || !dueOn) return [];
-      const name = catalogByKey.get(markerKey)?.name ?? rawName;
+      const name = catalogWithStudiesByKey.get(markerKey)?.name ?? rawName;
       return [{ markerKey, name, dueOn, measuredOn: collectedAt }];
     })
     .sort((a, b) => a.dueOn.localeCompare(b.dueOn));
@@ -67,7 +67,7 @@ async function listReportMarkers(newer: { id: string; date: string; labName: str
       labName,
       markers: (await repo.listAssessedMarkers(id)).map((row) => ({
         markerKey: row.markerKey,
-        name: catalogByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
+        name: catalogWithStudiesByKey.get(row.markerKey ?? "")?.name ?? row.rawName,
         value: row.value,
         unit: row.unit,
         status: row.status,
@@ -117,7 +117,7 @@ function nameAttention(visits: AttentionVisit[], alerts: AttentionAlert[]) {
   return buildAttention(visits, alerts).map((item) =>
     item.kind === "alert"
       ? { ...item, markerKey: null, name: item.title }
-      : { ...item, name: catalogByKey.get(item.markerKey)?.name ?? item.markerKey },
+      : { ...item, name: catalogWithStudiesByKey.get(item.markerKey)?.name ?? item.markerKey },
   );
 }
 
@@ -217,7 +217,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       ? { score: latest.score - previous.score, since: previous.date }
       : null;
   const moveFirst = rankStoredMoveFirst(rows, moveFirstLimit).map((row) => {
-    const entry = row.markerKey ? catalogByKey.get(row.markerKey) : undefined;
+    const entry = row.markerKey ? catalogWithStudiesByKey.get(row.markerKey) : undefined;
     return {
       reportId: latest.id,
       markerKey: row.markerKey,
@@ -260,9 +260,10 @@ async function dashboardFindings(
   const sequences = await loadSequences(profileId, [...ids]);
   const settled = settleAlerts(alerts, sequences);
   for (const { reportId, findings } of stored) {
+    if (!findings.length) continue;
     const sequence = sequences.get(reportId);
     const input = { findings, doctorQuestions: [], narrative: null };
-    const open = sequence ? settleStored(reportId, sequence, input).findings : findings;
+    const open = sequence ? settleReport(reportId, sequence, input).findings : findings;
     if (open[0]) return { alerts: settled, newestFinding: { reportId, title: open[0].title } };
   }
   return { alerts: settled, newestFinding: null };
