@@ -5,13 +5,15 @@ import {
   alertKeys,
   alertLine,
   knownAlert,
+  largestMm,
   normalOrgans,
   normalStudy,
   resolved,
   sentencesOf,
   studyAlertRules,
+  withoutSizes,
 } from "./patterns/study-alerts.js";
-import { covers, sides, sitesOf, type Sites } from "./patterns/study-sites.js";
+import { covers, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, repeatReading } from "./readings.js";
 import type {
@@ -241,11 +243,28 @@ function adequateSample(study: VisitStudy) {
   return !text || adequate.test(text);
 }
 
+const maxFindingsLength = 20_000;
 const sizedKeys = new Set(
   studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined).map(({ key }) => key),
 );
 const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
 const measurementStart = /^[-–•*(~\s]*(?:\d|approx|largest|(?:it )?(?:measur|size|dimension))/i;
+
+function runCandidates(run: string[], key: string) {
+  const found = new Set([key]);
+  const bilateral = run.some((unit) => sides(unit.split(sites).at(-1)!, []).length > 0);
+  const candidates = [{ sentence: run.join(" "), found }];
+  for (const [index, sentence] of run.entries()) {
+    candidates.push({ sentence, found });
+    if (index) {
+      const pair = run[index - 1] + " " + sentence;
+      candidates.push({ sentence: pair, found });
+      if (bilateral) candidates.push({ sentence: "bilateral " + pair, found });
+    }
+    if (bilateral) candidates.push({ sentence: "bilateral " + sentence, found });
+  }
+  return candidates;
+}
 
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
 function findingCandidates(text: string) {
@@ -271,6 +290,48 @@ function findingCandidates(text: string) {
           const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
           if (found.size) candidates.push({ sentence, found });
         }
+      }
+    }
+
+    const units = variant
+      .split(/\n|(?<=\.)\s+/)
+      .map((unit) => unit.trim())
+      .filter(Boolean);
+    for (const { key, says, minSizeMm } of studyAlertRules) {
+      if (minSizeMm === undefined) continue;
+      const run: string[] = [];
+      let first: number | undefined;
+      for (let i = 0; i <= units.length; i++) {
+        const unit = units[i];
+        const previous = units[i - 1];
+        const value = statement(unit ?? "");
+        if (
+          !unit ||
+          (unit.endsWith(".") &&
+            (!previous || previous.endsWith(".")) &&
+            [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value)))
+        ) {
+          if (first !== undefined) {
+            const text = run.slice(first).join(" ");
+            if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
+              candidates.push(...runCandidates(run, key));
+            }
+          }
+          run.length = 0;
+          first = undefined;
+          continue;
+        }
+        if (
+          /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
+          measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
+        ) {
+          continue;
+        }
+        if (first === undefined) {
+          if (previous?.endsWith(".")) run.length = 0;
+          if (says.test(unit)) first = run.length;
+        }
+        run.push(unit);
       }
     }
   }
@@ -411,6 +472,7 @@ function settleAlert(
 
   function conflicts(match: VisitStudy) {
     if (!match.findings) return false;
+    if (match.findings.length > maxFindingsLength) return true;
     const scan = scanSites(match);
     const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
     return findingCandidates(match.findings).some(({ sentence, found }) => {

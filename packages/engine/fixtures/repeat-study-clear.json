@@ -1,6 +1,160 @@
 [
   {
     "answer": "Normal study.",
+    "findings": "Right ovarian cyst abutting the Rt.\nKidney is normal.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst abutting the Rt.\nKidney is normal.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 X 40 mm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 mm.\nWall 2 X 3 mm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 cms.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nSize (mm): 45 x 40.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n45 by 12 mm",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n3.\n2 cm",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n45.\nmm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno mass\neffect. Diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno mass\neffect. Diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno free fluid\naround it. Diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno free fluid\naround it. Diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno calculus.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno calculus.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "5 mm cyst in right ovary.\nUterus measures 72 mm and the right adnexal one 45 mm.",
+    "withoutSize": "5 mm cyst in right ovary.\nUterus measures 72 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMeas. 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nMeas. 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nAppx. 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nAppx. 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMaximum diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nMaximum diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nIt\nmeasures 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nIt\nmeasures 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nThe wall is smooth. The contents are uniform. The outline is round.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nThe wall is smooth. The contents are uniform. The outline is round.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nUnremarkable\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nUnremarkable\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\n45\nx\n12\nx\n10\nmm.",
+    "withoutSize": "Right ovarian cyst measuring\n12\nx\n12\nx\n10\nmm.",
+    "expected": "open"
+  },
+  {
+    "alert": "Right calculus.",
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 30 mm.",
+    "withoutSize": "Right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "No change in right ovarian cyst.\nDiameter 45 mm.",
+    "withoutSize": "No change in right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Tiny 5 mm cyst in right ovary.\nUterus measures 72 mm.\nDiameter 45 mm.",
+    "withoutSize": "Tiny 5 mm cyst in right ovary.\nUterus measures 72 mm.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm. No hydronephrosis. Uterus measures 72 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm.\nLeft ovary is normal.\nUterus measures 72 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMaximum diameter 29 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
     "findings": "Cyst in right ovary.\n45 x 40 mm.",
     "withoutSize": "Cyst in right ovary.\n12 x 10 mm.",
     "expected": "open"

@@ -76,10 +76,13 @@ const knownPart = new RegExp(
   "gi",
 );
 
+export function withoutSizes(sentence: string) {
+  return sentence.replace(size, (text, _, unit) => (unit ? " " : text));
+}
+
 export function knownAlert(sentence: string) {
   if (/\b(?:left|right|lt|rt) of\b/i.test(sentence)) return false;
-  return !siteText(sentence)
-    .replace(size, (text, _, unit) => (unit ? " " : text))
+  return !withoutSizes(siteText(sentence))
     .replace(sites, " ")
     .replace(descriptor, " ")
     .replace(knownPart, "")
@@ -101,7 +104,7 @@ export const resolved = new RegExp(
 const clauseBreak = /\b(?:but|however|although|though)\b|[;:]/i;
 
 /** The largest printed size in a sentence, in millimetres, or 0 when it prints none. */
-function largestMm(sentence: string) {
+export function largestMm(sentence: string) {
   let largest = 0;
   for (const [, numbers = "", unit = ""] of sentence.matchAll(size)) {
     if (!unit) continue;
