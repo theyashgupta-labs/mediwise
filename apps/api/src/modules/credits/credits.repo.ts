@@ -15,6 +15,7 @@ import {
   findQuestionCounts as readQuestionCounts,
   ledgerOf,
   packCount,
+  type QuestionCounts,
   readCount,
   rowCount,
   waitingReportsOf,
@@ -144,6 +145,7 @@ export async function debitQuestionPack(
   note: string,
   canDebit: (usage: CreditUsage) => boolean,
   requestId: string,
+  hasQuestions: (counts: QuestionCounts) => boolean,
 ) {
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, userId);
@@ -154,6 +156,7 @@ export async function debitQuestionPack(
       .where(eq(creditsLedger.paymentRef, paymentRef));
     const usage = await readCreditUsage(userId, tx);
     if (purchases.length) return usage.balance;
+    if (hasQuestions(await readQuestionCounts(userId, tx))) return usage.balance;
     if (!canDebit(usage)) return undefined;
     await tx
       .insert(creditsLedger)

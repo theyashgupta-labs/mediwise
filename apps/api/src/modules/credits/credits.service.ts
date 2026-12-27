@@ -110,6 +110,7 @@ export async function takeQuestionPack(userId: string, requestId: string) {
     `${questionsPerPack} questions`,
     hasFreeCredit,
     requestId,
+    (counts) => questionsLeftOf(counts) > 0,
   );
   if (credits === undefined) {
     throw new AppError(
