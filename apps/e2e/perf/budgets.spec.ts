@@ -254,16 +254,29 @@ async function filterPass(full = false) {
   const chips = page.locator('[data-testid^="trend-category-"]');
   const allChip = page.getByTestId("trend-category-all");
   if (wide) {
+    await expect.poll(() => chips.count()).toBeGreaterThan(1);
     const row = await chips.all();
     await clickInTurn([...row, ...row, allChip]);
   }
   await filters.click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await afterNextPaint(page);
+  if (!wide) await expect.poll(() => chips.count()).toBeGreaterThan(1);
+  for (const key of [
+    "direction-worsening",
+    "direction-improving",
+    "direction-stable",
+    "status-risk",
+    "status-watch",
+    "status-optimal",
+  ]) {
+    await expect(page.getByTestId(`trend-${key}`)).toBeVisible();
+  }
   const categories = wide ? [] : await chips.all();
   const toggles = await page
     .locator('[data-testid^="trend-direction-"], [data-testid^="trend-status-"]')
     .all();
+  expect(toggles).toHaveLength(6);
   const sorts = [page.getByTestId("trend-sort-name"), page.getByTestId("trend-sort-change")];
   const once = [...categories, ...toggles, ...sorts];
   const order = full

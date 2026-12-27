@@ -168,6 +168,10 @@ test("the owner gets the dense history and one failed read with its credit retur
       select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
   `);
   expect(await ownerCredits()).toBe(1);
+  expect(await reportStatus(failedReportId)).toBe("failed");
+  const denied = await callApi("POST", `/admin/reports/${failedReportId}/retry`, ownerToken);
+  expect(denied.status).toBe(404);
+  expect(await reportStatus(failedReportId)).toBe("failed");
 });
 
 test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async () => {
@@ -184,10 +188,33 @@ test("the admin sees the credit history totals as GET /admin/credits returns the
   await expect(adminPage.getByRole("heading", { name: "Report credits" })).toBeVisible();
   await expect(adminPage.getByRole("heading", { name: "Question packs" })).toBeVisible();
 
+  expect(history.reportCredits.totals.map(({ kind }) => kind).toSorted()).toEqual([
+    "grant",
+    "purchase",
+    "purchase_refund",
+    "refund",
+    "upload",
+  ]);
+  expect(history.questionPacks.totals.map(({ kind }) => kind).toSorted()).toEqual([
+    "question",
+    "questions",
+  ]);
   for (const total of [...history.reportCredits.totals, ...history.questionPacks.totals]) {
     await expect(adminPage.getByTestId(`admin-total-${total.kind}`), total.kind).toHaveText(
       total.events.toLocaleString("en-GB"),
     );
+    if (total.kind !== "question") {
+      const count = Math.abs(total.credits);
+      const credits = `${count.toLocaleString("en-GB")} ${count === 1 ? "credit" : "credits"}`;
+      const amount = (total.amountPaise / 100).toLocaleString("en-GB", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: total.amountPaise % 100 === 0 ? 0 : 2,
+      });
+      await expect(adminPage.getByTestId(`admin-total-detail-${total.kind}`)).toHaveText(
+        total.amountPaise > 0 ? `${credits} · ${amount}` : credits,
+      );
+    }
   }
   await expect(adminPage.locator("main")).not.toContainText("$");
   await expect(adminPage.getByText(/Claude spend|cost per read/i)).toHaveCount(0);
@@ -199,7 +226,11 @@ test("the admin sees the credit history totals as GET /admin/credits returns the
 
 test("a click on a user id shows only that user's events", async () => {
   const filtered = adminPage.waitForResponse(
-    (res) => new URL(res.url()).searchParams.get("userId") === ownerId,
+    (res) =>
+      res.request().method() === "GET" &&
+      new URL(res.url()).port === String(apiPort) &&
+      new URL(res.url()).pathname === "/admin/credits" &&
+      new URL(res.url()).searchParams.get("userId") === ownerId,
   );
   await adminPage.getByTitle(ownerId).first().click();
   const history = (await (await filtered).json()) as History;
@@ -212,9 +243,12 @@ test("a click on a user id shows only that user's events", async () => {
     .getByRole("region", { name: "Report credits" })
     .getByRole("button", { name: /^Show all/ });
   if (history.reportCredits.events.length > 10) await more.click();
-  await expect(
-    adminPage.getByTestId("admin-report-credits-events").locator("tbody tr"),
-  ).toHaveCount(history.reportCredits.events.length);
+  const table = adminPage.getByTestId("admin-report-credits-events");
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(history.reportCredits.events.length);
+  await expect(rows.filter({ has: adminPage.getByTitle(ownerId, { exact: true }) })).toHaveCount(
+    history.reportCredits.events.length,
+  );
 });
 
 test("re-read sends the failed report to the queue, takes it off the failed table and debits one credit of the owner", async () => {

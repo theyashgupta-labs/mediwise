@@ -40,9 +40,16 @@ test("sign-up with both consent boxes clear makes no account", async () => {
   await page.goto("/signup");
   await page.getByTestId("auth-email").fill(email);
   await page.getByTestId("auth-password").fill(password);
+  const requests: string[] = [];
+  const record = (request: Request) => {
+    if (new URL(request.url()).pathname === "/auth/v1/signup") requests.push(request.url());
+  };
+  page.on("request", record);
   await page.getByTestId("auth-submit").click();
   await expect(page.getByText("Tick this box to continue.")).toHaveCount(2);
   await expect(page).toHaveURL(/\/signup$/);
+  page.off("request", record);
+  expect(requests).toEqual([]);
 });
 
 test("a new user signs up with one request after a double click and two Enter presses, and gets one report credit", async () => {
@@ -109,7 +116,19 @@ test("the user uploads the 2025 sample and the read reaches done", async () => {
 });
 
 test("the data download holds both consents with the policy version", async () => {
-  const { body } = await callApi("GET", "/me/export");
+  const { status, body } = await callApi("GET", "/me/export");
+  expect(status).toBe(200);
+  const profiles = body.profiles as { id: string; name: string }[];
+  const family = profiles.filter((profile) => profile.name === member);
+  expect(family).toHaveLength(1);
+  expect(family[0]).toMatchObject({ relation: "parent", dateOfBirth: "1965-04-12" });
+  expect(body.reports).toMatchObject([
+    {
+      id: new URL(page.url()).pathname.split("/").at(-1),
+      profileId: family[0]!.id,
+      status: "done",
+    },
+  ]);
   const consents = body.consents as { kind: string; policyVersion: string }[];
   expect(consents.map(({ kind }) => kind).toSorted()).toEqual(["health_data", "terms"]);
   for (const consent of consents) expect(consent.policyVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -126,21 +145,36 @@ test("the data download with files gives a 5-minute link that downloads the uplo
   };
   expect(claims.exp - claims.iat).toBe(300);
   const file = await fetch(files[0]!.url);
+  expect(file.status).toBe(200);
   expect(file.headers.get("content-disposition")).toContain("sample-2025.pdf");
-  expect(
-    Buffer.from(await file.arrayBuffer())
-      .subarray(0, 4)
-      .toString(),
-  ).toBe("%PDF");
+  const pdf = Buffer.from(await file.arrayBuffer());
+  expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+  expect(pdf.equals(await readFile(sample))).toBe(true);
 
   const reportUrl = page.url();
   await page.goto("/settings");
-  const [download] = await Promise.all([
+  const [download, exported] = await Promise.all([
     page.waitForEvent("download"),
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "GET" &&
+        url.port === String(apiPort) &&
+        url.pathname === "/me/export" &&
+        url.searchParams.get("files") === "1"
+      );
+    }),
     page.getByTestId("export-download").click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^mediwise-export-.*\.json$/);
   const saved = JSON.parse(await readFile(await download.path(), "utf8")) as object;
+  expect(exported.status()).toBe(200);
+  const data = (await exported.json()) as Record<string, unknown>;
+  expect(data.markers).toEqual(
+    expect.arrayContaining([expect.objectContaining({ markerKey: "vitamin_d", value: 13 })]),
+  );
+  delete data.files;
+  expect(saved).toEqual(data);
   expect(saved).not.toHaveProperty("files");
   await expect(page.getByTestId("export-file")).toHaveText(["sample-2025.pdf"]);
   await page.goto(reportUrl);
@@ -158,10 +192,34 @@ test("the doctor export opens with the report values", async () => {
   await page.getByTestId("report-export-link").click();
   const exportPage = await popup;
   await expect(exportPage.getByTestId("report-export")).toContainText("Sunrise Diagnostics");
+  const markers = exportPage
+    .getByTestId("report-export")
+    .getByRole("region", { name: "Markers", exact: true });
+  await markers.getByRole("button", { name: /^Show all [0-9,]+ markers$/ }).click();
+  for (const [name, value, unit] of [
+    ["Vitamin D (25-OH)", "13", "ng/mL"],
+    ["LDL cholesterol", "150", "mg/dL"],
+  ] as const) {
+    const row = markers.getByRole("row").filter({
+      has: exportPage.getByRole("rowheader", { name, exact: true }),
+    });
+    await expect(row.getByRole("cell", { name: value, exact: true })).toBeVisible();
+    await expect(row.getByRole("cell", { name: unit, exact: true })).toBeVisible();
+  }
   await exportPage.close();
 });
 
 test("the profile CSV holds every value of the report", async () => {
+  const { status, body } = await callApi("GET", "/me/export");
+  expect(status).toBe(200);
+  const markers = body.markers as {
+    markerKey: string | null;
+    value: number | null;
+    valueText: string | null;
+    unit: string | null;
+    reportId: string;
+  }[];
+  expect(markers.length).toBeGreaterThan(0);
   await page.goto("/profiles");
   const card = page.getByTestId("profile-card").filter({ hasText: member });
   const [download] = await Promise.all([
@@ -171,6 +229,21 @@ test("the profile CSV holds every value of the report", async () => {
   const csv = await readFile(await download.path(), "utf8");
 
   expect(download.suggestedFilename()).toMatch(/\.csv$/);
+  const rows = csv.trimEnd().split("\r\n").slice(1);
+  const values = rows.map((row) => {
+    const cells = Array.from(row.matchAll(/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g), (match) =>
+      match[1]!.replace(/^"|"$/g, "").replaceAll('""', '"'),
+    );
+    expect(cells).toHaveLength(13);
+    return [cells[4], cells[6], cells[7], cells[12]];
+  });
+  const expected = markers.map(({ markerKey, value, valueText, unit, reportId }) => [
+    markerKey ?? "",
+    String(value ?? valueText ?? ""),
+    unit ?? "",
+    reportId,
+  ]);
+  expect(values.toSorted()).toEqual(expected.toSorted());
   expect(csv.split("\n").find((row) => row.includes(",vitamin_d,"))).toContain(",13,");
 });
 
@@ -179,4 +252,8 @@ test("the user signs out and lands on the sign-in page", async () => {
   await page.getByTestId("sign-out").click();
 
   await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByTestId("auth-email")).toBeVisible();
+  await page.goto("/profiles");
+  await expect(page).toHaveURL(/\/login\?/);
+  await expect(page.getByTestId("auth-email")).toBeVisible();
 });
