@@ -187,6 +187,31 @@ beforeEach(async () => {
   await clearQuestions(userId, profileId);
 });
 
+test("the assistant receives a film warning instead of a saved all-clear", async () => {
+  const { owner, profile, report } = await newAsker(1);
+  const verdict = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+  await db.update(schema.reports).set({ verdict }).where(eq(schema.reports.id, report));
+  await db
+    .update(schema.reportMarkers)
+    .set({ value: 5.1, status: "optimal" })
+    .where(eq(schema.reportMarkers.reportId, report));
+  await db
+    .update(schema.reportFiles)
+    .set({ pageClasses: ["imaging_report", "lab_panel", "raw_image"] })
+    .where(eq(schema.reportFiles.reportId, report));
+  edge.create.mockResolvedValue(
+    answer({
+      kind: "answer",
+      sentences: [{ text: "Your HbA1c was 5.1 % on 4 Aug 2026.", cites: ["R1:hba1c"] }],
+    }),
+  );
+  await askQuestion(owner, profile, { question: "What was my HbA1c?", reportId: report });
+  const sent = JSON.stringify(edge.create.mock.calls);
+  expect(sent).toContain("R1:hba1c 5.1 %");
+  expect(sent).not.toContain("Nothing needs to move first.");
+  expect(sent).toContain("We could not check 1 page.");
+});
+
 test("the assistant snapshot preserves sample adequacy for the engine", async () => {
   const snapshot = await repo.findSnapshot(profileId);
   const study = snapshot?.studies.find((row) => row.reportId === reportId);

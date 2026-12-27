@@ -3023,6 +3023,47 @@ const twoUncheckedPages =
   "1 of 1 markers sit in your calibrated ranges. We could not check 2 pages.";
 
 test.each([
+  { page: 1, expected: uncheckedPage },
+  { page: 0, expected: twoUncheckedPages },
+  { page: -1, expected: twoUncheckedPages },
+  { page: 9, expected: twoUncheckedPages },
+])("a marker citing page $page covers only a valid page of one PDF", async ({ page, expected }) => {
+  const read = await readLabRows([["Ferritin", 65, "ng/mL", null, page]], [], {
+    pageFiles: ["a", "a"],
+    vitals: [],
+    hasStudies: false,
+  });
+  expect(read.output.verdict).toBe(expected);
+});
+
+test("a retry after a missing page number still warns about the uncited page", async () => {
+  const rows = [["Ferritin", 65, "ng/mL", null]];
+  const input = { panels: [{ name: null, rows }] };
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "record_extraction", input }],
+    usage: { input_tokens: 10, output_tokens: 10 },
+  });
+  const read = await readLabRows([["Ferritin", 65, "ng/mL", null, 2]], [], {
+    pageFiles: ["a", "a"],
+    vitals: [],
+    hasStudies: false,
+  });
+  expect(read.output.verdict).toBe(uncheckedPage);
+});
+
+test("two markers on the same page cannot cover a second lab page", async () => {
+  const read = await readLabRows(
+    [
+      ["Ferritin", 65, "ng/mL", null, 1],
+      ["HbA1c", 5, "%", null, 1],
+    ],
+    [],
+    { pageFiles: ["a", "a"], vitals: [], hasStudies: false },
+  );
+  expect(read.output.verdict).toContain("We could not check 1 page.");
+});
+
+test.each([
   { pageFiles: ["a", "b"], page: 1, expected: uncheckedPage },
   { pageFiles: ["a", "b"], page: 2, expected: uncheckedPage },
   { pageFiles: ["a", "b", "b"], page: 1, expected: twoUncheckedPages },
@@ -3116,6 +3157,19 @@ test("a film beside a scored lab blocks the all-clear", async () => {
     verdict: uncheckedPage,
   });
 });
+
+test.each(["other", "lab_panel"] as const)(
+  "a lab PDF counts its unread second page classified as %s",
+  async (pageClass) => {
+    await labWithoutBirthDate(false, 42);
+    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+    files.rows[0]!.mime = "application/pdf";
+    files.rows[0]!.pageClasses = ["lab_panel", pageClass];
+    files.raw.set("path-0", pdf);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+  },
+);
 
 test("a raw image inside a lab PDF blocks the all-clear", async () => {
   await labWithoutBirthDate(false, 42);

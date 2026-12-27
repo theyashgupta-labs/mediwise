@@ -2,6 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
@@ -51,6 +52,28 @@ function network(self = selfProfile) {
 }
 
 afterEach(resetApp);
+
+test.each(["en", "hi"] as const)(
+  "an episode warns in %s instead of ruling out watch or risk results",
+  async (locale) => {
+    const visit = {
+      reportId: "00000000-0000-4000-8000-0000000000a1",
+      date: episode.from,
+      title: "Sample panel",
+      markerCount: 1,
+      flaggedCount: 0,
+      studies: [],
+    };
+    familyNetwork({
+      [`GET ${path}`]: () => ({ ...episode, timeline: [visit], unchecked: true }),
+    });
+    await renderApp(path, { locale });
+    await screen.findByText(visit.title);
+    const t = messages[locale];
+    expect(screen.queryByText(t.episodes.page.outstanding.empty)).toBeNull();
+    expect(screen.getByText(t.trends.watch.unchecked)).toBeTruthy();
+  },
+);
 
 test("a failed delete shows an alert inside the episode delete dialog", async () => {
   familyNetwork({

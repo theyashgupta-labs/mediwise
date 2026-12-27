@@ -27,6 +27,21 @@ async function earlierByKey(reportId: string) {
   return new Map((await listEarlierValues(userId, reportId)).map((item) => [item.markerKey, item]));
 }
 
+test("Compare flags an unread page in either selected report only", async () => {
+  const owner = randomUUID();
+  const { reportIds } = await insertDenseHistory(owner, dense.slice(0, 3));
+  const middle = reportIds[1]!;
+  await db
+    .update(reports)
+    .set({ verdict: "We could not check 1 page." })
+    .where(eq(reports.id, middle));
+  const compare = (a: number, b: number) =>
+    compareReports(owner, { a: reportIds[a]!, b: reportIds[b]! });
+  expect(await compare(0, 2)).not.toMatchObject({ unchecked: true });
+  expect.soft(await compare(0, 1)).toMatchObject({ unchecked: true });
+  expect(await compare(1, 2)).toMatchObject({ unchecked: true });
+});
+
 test("audit row 11: two reports of one date give one glucose point, and the other value rides along", async () => {
   const { points, change } = await glucose();
 

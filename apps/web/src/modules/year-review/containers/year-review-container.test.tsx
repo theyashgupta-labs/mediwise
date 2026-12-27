@@ -94,6 +94,17 @@ describe.each(["en", "hi"] as const)("year in review in %s", (locale) => {
     ).toBe("/reports/upload");
   });
 
+  test("the review warns about unchecked pages instead of ruling out persistent risk", async () => {
+    fakeNetwork({
+      "GET /profiles": () => [selfProfile],
+      [reviewPath(selfProfile.id)]: () => ({ ...review, unchecked: true }),
+    });
+    await renderApp("/year-review", { locale });
+    await screen.findByText(introText);
+    expect(screen.queryByText(t.yearReview.risk.empty)).toBeNull();
+    expect(screen.getByText(t.trends.watch.unchecked)).toBeTruthy();
+  });
+
   test("the review shows the intro, the score change and every marker group", async () => {
     fakeNetwork({
       "GET /profiles": () => [selfProfile],

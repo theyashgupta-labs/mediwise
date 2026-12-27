@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { randomUUID } from "node:crypto";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import * as schema from "../../db/schema.js";
@@ -77,6 +77,109 @@ async function doneReport(
     );
   return { reportId: report!.id, studyId: stored!.id };
 }
+
+async function savedReport(verdict: string) {
+  const profileId = randomUUID();
+  const reportId = randomUUID();
+  await db.insert(schema.profiles).values({
+    id: profileId,
+    ownerUserId: userId,
+    name: "Mira Sample",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  await db.insert(schema.reports).values({
+    id: reportId,
+    profileId,
+    sourceKind: "pdf",
+    status: "done",
+    collectedAt: "2025-03-18",
+    verdict,
+  });
+  const file = { reportId, storagePath: `${reportId}.pdf`, mime: "application/pdf", size: 1 };
+  return { profileId, reportId, file };
+}
+
+describe.each([
+  ["dashboard", "latestUnchecked"],
+  ["trends", "unchecked"],
+] as const)("%s page warnings", (route, flag) => {
+  async function read(profileId: string) {
+    const response = await testClient(app)[route].$get({ query: { profileId } });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  test.each(["raw_image", "other"] as const)(
+    "a saved lab report with a clear verdict still warns about a %s page",
+    async (pageClass) => {
+      const { profileId, reportId, file } = await savedReport(
+        "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+      );
+      const reportFileId = randomUUID();
+      await db.insert(schema.reportFiles).values({
+        ...file,
+        id: reportFileId,
+        pageClasses: ["lab_panel", pageClass],
+      });
+      await db.insert(schema.reportMarkers).values({
+        reportId,
+        reportFileId,
+        markerKey: "ferritin",
+        rawName: "Ferritin",
+        value: 65,
+        unit: "ng/mL",
+        status: "optimal",
+      });
+      expect(await read(profileId)).toMatchObject({ [flag]: true });
+    },
+  );
+
+  test("a fully read X-ray without a checkable marker has no unread page", async () => {
+    const { profileId, reportId, file } = await savedReport(
+      "We could not check any marker on this report against a calibrated range.",
+    );
+    const reportFileId = randomUUID();
+    await db.insert(schema.reportFiles).values({
+      ...file,
+      id: reportFileId,
+      pageClasses: ["imaging_report"],
+    });
+    await db.insert(schema.studies).values({
+      reportId,
+      reportFileId,
+      pageIndex: 0,
+      kind: "xray",
+      bodyRegion: "Chest",
+      impressionText: "The lungs are clear.",
+    });
+    expect.soft(await read(profileId)).toMatchObject({ [flag]: false });
+    await db.insert(schema.reportFiles).values([
+      {
+        ...file,
+        storagePath: `${reportId}/copy.pdf`,
+        pageIndex: 1,
+        pageClasses: ["raw_image"],
+        skipReason: "duplicate",
+      },
+      {
+        ...file,
+        storagePath: `${reportId}/identity.pdf`,
+        pageIndex: 2,
+        pageClasses: ["identity_document"],
+        skipReason: "identity",
+      },
+    ]);
+    expect.soft(await read(profileId)).toMatchObject({ [flag]: false });
+    await db.insert(schema.reportFiles).values({
+      ...file,
+      storagePath: `${reportId}/film.pdf`,
+      pageIndex: 3,
+      pageClasses: ["raw_image"],
+    });
+    expect(await read(profileId)).toMatchObject({ [flag]: true });
+  });
+});
 
 test.each([
   ["dashboard", "latestUnchecked"],
