@@ -14,3 +14,15 @@ test("an ended share link has a page heading", async () => {
     await screen.findByRole("heading", { level: 1, name: "This link has ended" }),
   ).toBeTruthy();
 });
+
+test("a failed shared report request has a page heading", async () => {
+  fakeNetwork({ "GET /share/sample": () => problem(500) });
+  await renderApp("/share/sample", { signedIn: false });
+  expect(
+    await screen.findByRole(
+      "heading",
+      { level: 1, name: "We could not load this report." },
+      { timeout: 10_000 },
+    ),
+  ).toBeTruthy();
+});

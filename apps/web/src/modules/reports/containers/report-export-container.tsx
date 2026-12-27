@@ -45,16 +45,26 @@ function Content() {
 
   if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
-    return <ErrorState message={t.reports.export.loadError} onRetry={() => report.refetch()} />;
+    return (
+      <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => report.refetch()} />
+    );
   }
   if (profiles.isError) {
     return (
-      <ErrorState message={t.reports.export.profileError} onRetry={() => profiles.refetch()} />
+      <ErrorState
+        level={1}
+        message={t.reports.export.profileError}
+        onRetry={() => profiles.refetch()}
+      />
     );
   }
   if (earlier.isError) {
     return (
-      <ErrorState message={t.reports.export.previousError} onRetry={() => earlier.refetch()} />
+      <ErrorState
+        level={1}
+        message={t.reports.export.previousError}
+        onRetry={() => earlier.refetch()}
+      />
     );
   }
   if (report.data.status !== "done") {

@@ -40,7 +40,7 @@ export function EpisodeContainer() {
 
   if (episode.isPending) return <LoadingState variant="page" />;
   if (episode.isError) {
-    return <ErrorState message={text.page.loadError} onRetry={() => episode.refetch()} />;
+    return <ErrorState level={1} message={text.page.loadError} onRetry={() => episode.refetch()} />;
   }
   const data = episode.data;
   if (!data) {

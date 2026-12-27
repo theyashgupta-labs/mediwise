@@ -52,6 +52,7 @@ export const shell: Messages["shell"] = {
     nav: "जानकारी और नीतियाँ",
     about: "MediWise के बारे में",
   },
+  routeError: review("हम यह पेज नहीं दिखा सके"),
   notFound: {
     title: review("हमें यह पेज नहीं मिला"),
     body: review("यह पेज मौजूद नहीं है, या आपका अकाउंट इसे नहीं खोल सकता।"),

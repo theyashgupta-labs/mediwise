@@ -30,7 +30,9 @@ function Content() {
     );
   }
   if (shared.isError) {
-    return <ErrorState message={t.reports.export.loadError} onRetry={() => shared.refetch()} />;
+    return (
+      <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => shared.refetch()} />
+    );
   }
 
   const { report, earlier, person, expiresAt } = shared.data;

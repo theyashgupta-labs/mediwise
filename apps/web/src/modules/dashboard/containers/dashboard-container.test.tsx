@@ -969,6 +969,28 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
   });
 });
 
+test("only the active family member is current and the risk count has text", async () => {
+  fakeNetwork({
+    "GET /me": () => me,
+    "GET /profiles": () => [selfProfile, memberProfile],
+    "GET /dashboard": () => dashboard,
+    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [], proposal: null }),
+    "GET /dashboard/family": () => [
+      { ...selfProfile, latest: { ...dashboard.latest, riskCount: 2 }, typicalGapDays: null },
+      { ...memberProfile, latest: null, typicalGapDays: null },
+    ],
+  });
+  await renderApp("/");
+  const family = within(
+    await screen.findByRole("region", { name: messages.en.dashboard.family.title }),
+  );
+  const self = family.getByRole("button", { name: /Asha Rao/ });
+  const member = family.getByRole("button", { name: /Ravi Rao/ });
+  expect(within(self).getByText(messages.en.dashboard.family.atRisk(2))).toBeTruthy();
+  expect(self.getAttribute("aria-current")).toBe("true");
+  expect(member.hasAttribute("aria-current")).toBe(false);
+});
+
 /** Serves two profiles, picked by the `profileId` query, and reads the self dashboard on each request. */
 function twoProfileNetwork(self: () => object, member: object) {
   return fakeNetwork({
@@ -1016,6 +1038,10 @@ describe("state that outlives the data on Home", () => {
 
     await userEvent.click(screen.getByTestId("attention-filter-worsening"));
     expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("attention-filter-worsening").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("attention-filter-all").getAttribute("aria-pressed")).toBe("false");
     await switchProfile(/Ravi Rao/);
 
     await waitFor(() =>

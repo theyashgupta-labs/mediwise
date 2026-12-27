@@ -8,6 +8,7 @@ import {
   familyNetwork,
   me,
   memberProfile,
+  problem,
   renderApp,
   resetApp,
   selfProfile,
@@ -289,6 +290,8 @@ test("a marker filter keeps each matching group mounted and opens it, so no grou
   await waitFor(() => expect(screen.queryByRole("heading", { name: /^Kidney/ })).toBeNull());
   expect(await group()).toBe(before);
   expect(before?.open).toBe(true);
+  expect(screen.getByTestId("marker-filter-risk").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("marker-filter-all").getAttribute("aria-pressed")).toBe("false");
 
   before!.open = false;
   await userEvent.click(screen.getByTestId("marker-filter-watch"));
@@ -553,4 +556,12 @@ describe("loading reports for the link picker", () => {
     expect(screen.getByRole("link", { name: text.repeatOf(newer.title) })).toBeTruthy();
     expect(screen.getByRole("button", retry)).toBeTruthy();
   });
+});
+
+test("a failed report request has a page heading", async () => {
+  familyNetwork({ [`GET /reports/${report.id}`]: () => problem(500) });
+  await renderApp(`/reports/${report.id}`);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this report." }),
+  ).toBeTruthy();
 });

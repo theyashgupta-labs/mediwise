@@ -5,7 +5,7 @@ type EmptyStateProps = {
   level?: 1 | 2 | 4;
   icon: LucideIcon;
   title: string;
-  body: string;
+  body?: string;
   action?: ReactNode;
 };
 
@@ -18,7 +18,7 @@ export function EmptyState({ level = 2, icon: Icon, title, body, action }: Empty
       </span>
       <div className="space-y-1.5">
         <Heading className="text-lg font-medium">{title}</Heading>
-        <p className="max-w-measure text-muted-foreground">{body}</p>
+        {body && <p className="max-w-measure text-muted-foreground">{body}</p>}
       </div>
       {action}
     </section>

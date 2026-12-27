@@ -54,7 +54,9 @@ export function TrendContainer() {
 
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
   if (trend.isError) {
-    return <ErrorState message={t.trends.detail.loadError} onRetry={() => trend.refetch()} />;
+    return (
+      <ErrorState level={1} message={t.trends.detail.loadError} onRetry={() => trend.refetch()} />
+    );
   }
   if (!trend.data) {
     return (
@@ -107,6 +109,7 @@ export function TrendContainer() {
         <div className="space-y-3 rounded-xl border bg-card p-5">
           <ValueChart
             key={data.markerKey}
+            currentLabel={t.trends.columns.latest}
             points={points.map((point, index) => ({
               key: point.reportId,
               current: index === points.length - 1,

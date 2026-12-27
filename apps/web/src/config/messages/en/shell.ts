@@ -49,6 +49,7 @@ export const shell = {
     nav: "About and policies",
     about: "About MediWise",
   },
+  routeError: "We could not show this page",
   notFound: {
     title: "We could not find this page",
     body: "The page does not exist, or your account cannot open it.",

@@ -58,7 +58,7 @@ export function ReportContainer() {
 
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.isError) {
-    return <ErrorState message={t.report.loadError} onRetry={() => report.refetch()} />;
+    return <ErrorState level={1} message={t.report.loadError} onRetry={() => report.refetch()} />;
   }
 
   const detail = report.data;

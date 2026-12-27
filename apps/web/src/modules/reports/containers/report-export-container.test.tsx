@@ -3,7 +3,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { familyNetwork, renderApp, resetApp, selfProfile } from "@/test/render-app";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.mock("../components/report-export", () => ({
   ReportExport: ({ actions }: { actions: ReactNode }) => actions,
@@ -29,4 +29,18 @@ test("an unavailable export has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "This report is not ready" }),
   ).toBeTruthy();
+});
+
+test.each([
+  ["GET /reports/r1", "We could not load this report."],
+  ["GET /profiles", "We could not load the profile."],
+  ["GET /compare/earlier", "We could not load the previous values."],
+])("a failed %s request gives the export a page heading", async (request, name) => {
+  familyNetwork({
+    "GET /reports/r1": () => ({ status: "done", profileId: selfProfile.id }),
+    "GET /compare/earlier": () => [],
+    [request]: () => problem(500),
+  });
+  await renderApp("/reports/r1/export");
+  expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
 });

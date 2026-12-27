@@ -86,8 +86,10 @@ export function AskThreadContainer({
   }, [talking]);
 
   if (me.isPending) return <LoadingState variant="page" />;
-  if (me.isError && me.data === undefined)
-    return <ErrorState message={t.loadError} onRetry={() => void me.refetch()} />;
+  if (me.isError && me.data === undefined) {
+    const level = variant === "page" ? 1 : undefined;
+    return <ErrorState level={level} message={t.loadError} onRetry={() => void me.refetch()} />;
+  }
   if (!enabled) {
     return (
       <p data-testid="assistant-off" className="rounded-xl border border-dashed px-4 py-3">
