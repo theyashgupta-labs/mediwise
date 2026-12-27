@@ -500,6 +500,45 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     },
   );
 
+  test("a partial refund says the provider returned only part of the money", async () => {
+    orderNetwork(() => ({ id: orderId, status: "refunded", credits: 5, partialRefund: true }));
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+    const message =
+      locale === "en"
+        ? "The payment provider returned part of your money."
+        : "पेमेंट सेवा देने वाली कंपनी ने आपके कुछ पैसे लौटा दिए।";
+    expect(await screen.findByText(message)).toBe(screen.getByTestId("purchase-status-refunded"));
+    expect(screen.queryByText(refunded)).toBeNull();
+  });
+
+  test("checkout hides the old refund and then shows the new order status", async () => {
+    const nextId = "00000000-0000-4000-8000-0000000000c4";
+    const modal = pendingResponse();
+    fakeCashfree();
+    checkout = async () => {
+      await modal.pending;
+      return { paymentDetails: {} };
+    };
+    app.fakeNetwork({
+      "GET /me": () => app.me,
+      "GET /profiles": () => [app.selfProfile],
+      "GET /payments/packs": () => packs,
+      "POST /payments/orders": () => createdOrderResponse(nextId),
+      [checkOrder]: () => ({ id: orderId, status: "refunded", credits: 5, partialRefund: false }),
+      [`GET /payments/orders/${nextId}`]: () => ({ id: nextId, status: "paid", credits: 5 }),
+    });
+    await app.renderApp(`/credits?order=${orderId}`, { locale });
+    await screen.findByText(refunded);
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.payments.buy.buyPack("5 report credits") }),
+    );
+    await screen.findByText(t.payments.buy.opening);
+    expect(screen.queryByTestId(/^purchase-status-/)).toBeNull();
+    modal.finish();
+    expect(await screen.findByText(t.payments.status.paid(5))).toBeTruthy();
+    expect(screen.queryByText(refunded)).toBeNull();
+  });
+
   test("a refunded order updates the balance and stops polling", async () => {
     let credits = 7;
     const orders = orderNetwork(

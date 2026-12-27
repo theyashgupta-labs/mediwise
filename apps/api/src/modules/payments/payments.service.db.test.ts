@@ -12,7 +12,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { getCreditSummary } from "../credits/index.js";
 import { meRoutes } from "../me/index.js";
 import { findOrderById, insertOrder } from "./payments.repo.js";
-import { createOrder, handleWebhook } from "./payments.service.js";
+import { createOrder, getOrder, handleWebhook } from "./payments.service.js";
 
 vi.mock("../../lib/delete-sign-in.js", () => ({ deleteSignIn: async () => undefined }));
 vi.mock("../../lib/storage.js", () => ({ remove: async () => undefined }));
@@ -225,8 +225,57 @@ async function newOrder(...payments: string[]) {
   }
 
   for (const payment of payments) await deliver(payment);
-  return { deliver, deltas, expectState };
+  return { id, userId, deliver, deltas, expectState };
 }
+
+test("a paid order reports no partial refund and exposes no amounts", async () => {
+  const { userId, id } = await newOrder("P1");
+  expect(await getOrder(userId, id)).toEqual({
+    id,
+    status: "paid",
+    credits: 5,
+    partialRefund: false,
+  });
+});
+
+test.each([
+  { amounts: [19900], partialRefund: false },
+  { amounts: [19899], partialRefund: true },
+  { amounts: [9950, 9950], partialRefund: false },
+])("refunds of $amounts paise are partial=$partialRefund", async ({ amounts, partialRefund }) => {
+  const { userId, id, deliver } = await newOrder("P1");
+  for (const amount of amounts) await deliver(refund("P1", amount));
+  expect(await getOrder(userId, id)).toEqual({ id, status: "refunded", credits: 5, partialRefund });
+});
+
+test("a partial refund before payment stays partial after the purchase posts", async () => {
+  const { userId, id, deliver, expectState } = await newOrder();
+  await deliver(refund("P1", 9950));
+  const expected = { id, status: "refunded", credits: 5, partialRefund: true };
+  expect(await getOrder(userId, id)).toEqual(expected);
+  await deliver("P1");
+  expect(await getOrder(userId, id)).toEqual(expected);
+  await expectState(2, "refunded", [-3]);
+});
+
+test("returning an extra payment does not count toward the price refund", async () => {
+  const { userId, id, deliver } = await newOrder("P1", "P2");
+  await deliver(refund("P2"));
+  expect(await getOrder(userId, id)).toMatchObject({ status: "paid", partialRefund: false });
+  await deliver(refund("P1", 9950));
+  expect(await getOrder(userId, id)).toEqual({
+    id,
+    status: "refunded",
+    credits: 5,
+    partialRefund: true,
+  });
+});
+
+test("another user cannot read a partially refunded order", async () => {
+  const { id, deliver } = await newOrder("P1");
+  await deliver(refund("P1", 9950));
+  await expect(getOrder(randomUUID(), id)).rejects.toMatchObject({ status: 404 });
+});
 
 test.each(["P2", "P1"])("refunding %s keeps the pack until the next refund", async (first) => {
   const order = await newOrder("P1", "P2");

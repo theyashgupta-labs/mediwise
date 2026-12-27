@@ -144,6 +144,7 @@ export type VisitMarker = {
 };
 
 export type VisitStudy = PatternStudy & {
+  findings?: string | null;
   bodyRegion: string | null;
   performedAt?: string | null;
   labName?: string | null;

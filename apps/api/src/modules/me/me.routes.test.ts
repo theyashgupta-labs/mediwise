@@ -215,6 +215,7 @@ beforeEach(() => {
   Object.assign(store.state, { credits: 3, freeCredits: 3, packs: 0, charged: 2 });
   env.ASSISTANT_ENABLED = true;
   env.ASSISTANT_REVIEW = false;
+  env.CLAUDE_HARD_STOP = false;
   env.PAYMENTS_ENABLED = false;
   consents.length = 0;
 });
@@ -316,6 +317,22 @@ test("a replay after spending the last credit still answers 201", async () => {
   expect(replay.status).toBe(201);
   expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 20 });
   expect(store.state.packs).toBe(1);
+});
+
+test("a paused question pack returns a Hindi 503 problem without spending a credit", async () => {
+  env.CLAUDE_HARD_STOP = true;
+  store.state.charged = 5;
+  const res = await app.request("/me/question-packs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept-Language": "hi" },
+    body: JSON.stringify({ requestId: randomUUID() }),
+  });
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title: "अभी आप और सवाल नहीं ले सकते। हमने आपका क्रेडिट नहीं काटा। बाद में फिर कोशिश करें।",
+  });
+  expect(store.state.credits).toBe(3);
+  expect(store.state.packs).toBe(0);
 });
 
 test("POST /me/question-packs spends 1 credit for 20 questions", async () => {

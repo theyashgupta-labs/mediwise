@@ -6,9 +6,10 @@ import { cn } from "@/lib/utils";
 type PurchaseStatusProps = {
   status: "waiting" | "paid" | "refunded" | "late";
   credits: number;
+  partialRefund: boolean;
 };
 
-export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
+export function PurchaseStatus({ status, credits, partialRefund }: PurchaseStatusProps) {
   const t = paymentsMessages(useT());
   const Icon = status === "paid" ? CircleCheck : status === "refunded" ? Undo2 : Clock;
   return (
@@ -27,7 +28,7 @@ export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
       />
       {status === "waiting" && t.status.waiting}
       {status === "paid" && t.status.paid(credits)}
-      {status === "refunded" && t.status.refunded}
+      {status === "refunded" && (partialRefund ? t.status.partialRefund : t.status.refunded)}
       {status === "late" && t.status.late}
     </p>
   );
