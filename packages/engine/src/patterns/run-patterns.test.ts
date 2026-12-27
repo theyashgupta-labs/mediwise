@@ -18,6 +18,13 @@ function value(markerKey: string, number: number, unit: string): EngineValue {
   return { rawName: markerKey, markerKey, value: number, unit };
 }
 
+test("doctor questions use the ECG name for a lab heart rate", () => {
+  const report = runEngine({ profile, values: [value("heart_rate", 150, "bpm")] });
+  expect(report.doctorQuestions).toContain(
+    "My Heart rate on the ECG is 150 bpm. Should we retest or investigate?",
+  );
+});
+
 describe("pattern fixtures", () => {
   test("every pattern has a fixture", () => {
     expect(Object.keys(cases).sort()).toEqual(patterns.map((pattern) => pattern.key).sort());

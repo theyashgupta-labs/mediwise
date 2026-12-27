@@ -128,6 +128,33 @@ describe("keys and aliases", () => {
     expect(total / markers.length).toBeGreaterThanOrEqual(3);
   });
 
+  test("lab ECG names resolve to the same entries as keyed study readings", () => {
+    expect(findMarker("QTc Bazett")).toBe(catalogWithStudiesByKey.get("qtc_interval"));
+    const rates = [
+      "Heart rate on the ECG",
+      "ECG HR",
+      "Heart rate (ECG)",
+      "Heart rate on the EKG",
+      "EKG HR",
+      "Heart rate (EKG)",
+      "Vent rate",
+      "Vent. rate (bpm)",
+      "Ventricular rate",
+      "Ventricular rate (BPM)",
+    ];
+    for (const name of rates) {
+      expect(findMarker(name)).toBe(catalogWithStudiesByKey.get("heart_rate"));
+    }
+    expect(findMarker("QTc", "Urine")).toBeUndefined();
+  });
+
+  test("generic lab rates keep the pulse mapping path", () => {
+    expect(findMarker("HR")).toBeUndefined();
+    expect(findMarker("Heart rate")).toBeUndefined();
+    expect(findMarker("Heart rate (bpm)")).toBeUndefined();
+    expect(findMarker("Pulse")?.key).toBe("pulse");
+  });
+
   test("every marker resolves through findMarker by its name and each alias", () => {
     const misses = entries.flatMap((entry) =>
       [entry.name, ...entry.aliases]
