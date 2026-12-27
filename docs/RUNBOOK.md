@@ -224,6 +224,10 @@ Each limit applies to one buyer. Match the message to the limit.
 | 10 orders of any status in 1 hour                 | You started 10 orders in one hour. Try again later.                                           | 1 hour       |
 
 Support must not change order rows or credits.
+If the buyer paid, follow [A payment webhook fails](#a-payment-webhook-fails).
+
+A blocked Cashfree script shows “The payment window did not open. Try again.”
+This attempt creates no order. Ask the buyer to allow the script.
 
 ## A payment webhook fails
 
