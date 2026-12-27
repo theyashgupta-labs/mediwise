@@ -135,7 +135,7 @@
     "tier": "gold",
     "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
   },
-  "verdict": "1 of 2 markers sit in your calibrated ranges. Fasting glucose is the one to move first.",
+  "verdict": "1 of 2 markers sit in your calibrated ranges. Fasting glucose is the one to move first. Markers that we could not check: 6.",
   "moveFirst": [
     {
       "markerKey": "glucose_fasting",

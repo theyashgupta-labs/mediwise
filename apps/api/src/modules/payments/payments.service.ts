@@ -73,13 +73,12 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
   const event = parseWebhook(rawBody);
   if (event.kind === "ignored") return;
   const order = await repo.findOrderById(event.orderId);
-  if (!order) return log.warn(`webhook ${event.kind} for unknown order=${event.orderId}`);
+  if (!order || (event.kind === "paid" && event.amount !== order.amount)) {
+    return log.error(
+      `webhook event=${event.kind} order=${event.orderId} webhookPaise=${event.amount} orderPaise=${order?.amount ?? "none"}`,
+    );
+  }
   if (event.kind === "paid") {
-    if (event.amount !== order.amount) {
-      return log.error(
-        `webhook payment amount does not match order=${order.id} paid=${event.amount} expected=${order.amount}`,
-      );
-    }
     if (await repo.recordPurchase(order, event.paymentId)) {
       log.info(`payment credited order=${order.id} credits=${order.credits}`);
     }

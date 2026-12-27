@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
@@ -96,6 +97,7 @@ const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
     c.set("userId", c.req.header("x-user") ?? "alice");
     c.set("email", `${c.var.userId}@example.com`);
+    c.set("name", decodeURIComponent(c.req.header("x-name") ?? ""));
     await next();
   })
   .route("/profiles", profilesRoutes);
@@ -141,6 +143,40 @@ const child = { ...member, name: "Meera", relation: "child", dateOfBirth: "2015-
 function rowOf(id: string) {
   return store.rows.find((row) => row.id === id)!;
 }
+
+test("the first profile keeps whole characters within 80 UTF-16 units", async () => {
+  const full = "a".repeat(78) + "🌙";
+  const shorter = "b".repeat(78);
+  const cases = [
+    [full, full],
+    [full + "x", full],
+    [shorter + " 🌙", shorter],
+  ] as const;
+  for (const [index, [name, expected]] of cases.entries()) {
+    const res = await app.request("/profiles", {
+      headers: { "x-user": `user${index}`, "x-name": encodeURIComponent(name) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject([{ name: expected }]);
+  }
+});
+
+test("the first profile limits the email prefix to 80 characters", async () => {
+  const res = await call("GET", "/profiles", "a".repeat(81));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject([{ name: "a".repeat(80) }]);
+});
+
+test("the smoke script can create its adult profile", async () => {
+  const script = readFileSync(new URL("../../../../../scripts/smoke.sh", import.meta.url), "utf8");
+  const body = script.match(/POST "\$API_URL\/profiles" -d '([^']+)'/)?.[1];
+  const res = await app.request("/profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  expect(res.status).toBe(201);
+});
 
 test("a new family member without the permission tick is refused and not saved", async () => {
   const initial = await call("GET", "/profiles");
@@ -250,12 +286,17 @@ test("a new date of birth under 18 needs the guardian tick unless one is on reco
 
 test("the self profile stores no consent dates", async () => {
   const [self] = (await (await call("GET", "/profiles")).json()) as { id: string }[];
-  await call("PATCH", `/profiles/${self!.id}`, "alice", {
+  const edited = await call("PATCH", `/profiles/${self!.id}`, "alice", {
     dateOfBirth: "2015-05-01",
     permissionConfirmed: true,
     guardianConfirmed: true,
   });
-  expect(rowOf(self!.id)).toMatchObject({ permissionConfirmedAt: null, guardianConfirmedAt: null });
+  expect(edited.status).toBe(200);
+  expect(await listedProfile(self!.id)).toMatchObject({
+    dateOfBirth: "2015-05-01",
+    permissionConfirmedAt: null,
+    guardianConfirmedAt: null,
+  });
 });
 
 test("GET /profiles creates the self profile on the first call", async () => {

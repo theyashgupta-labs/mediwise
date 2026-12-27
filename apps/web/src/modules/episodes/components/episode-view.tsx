@@ -4,6 +4,7 @@ import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import type { Status } from "@/common/utils/status";
 import { formatValue } from "@/modules/markers";
 import { episodeDays, formatEpisodeDate, studyLabel } from "../config/episodes";
@@ -37,7 +38,7 @@ function MarkerName({ markerKey, name }: { markerKey: string; name: string }) {
 
 export function EpisodeView({ episode }: EpisodeViewProps) {
   const t = useT();
-  const text = t.episodes.page;
+  const text = episodesMessages(t).page;
   const { timeline, repeated, studies, outstanding } = episode;
   const rowClass =
     "grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4";
@@ -127,7 +128,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
 
       <Section id="episode-repeated" title={text.repeated.title} count={repeated.length}>
         {repeated.length > 0 ? (
-          <div className="rounded-xl border bg-card" data-testid="episode-repeated">
+          <div data-card className="rounded-xl border bg-card" data-testid="episode-repeated">
             <CappedList items={repeated} itemKey={(marker) => marker.markerKey}>
               {(marker) => {
                 const first = marker.points[0];
@@ -174,7 +175,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         >
           <ul className="space-y-3">
             {studies.map((study) => (
-              <li key={study.studyId} className="space-y-1 rounded-xl border bg-card p-4">
+              <li key={study.studyId} data-card className="space-y-1 rounded-xl border bg-card p-4">
                 <p className="text-sm text-muted-foreground">{formatEpisodeDate(study.date)}</p>
                 <Link
                   to="/reports/$reportId"
@@ -199,7 +200,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         description={outstandingRows.length > 0 ? text.outstanding.description : undefined}
       >
         {outstandingRows.length > 0 ? (
-          <div className="rounded-xl border bg-card" data-testid="episode-outstanding">
+          <div data-card className="rounded-xl border bg-card" data-testid="episode-outstanding">
             <CappedList items={outstandingRows} itemKey={(item) => item.key}>
               {(item) => item.row}
             </CappedList>

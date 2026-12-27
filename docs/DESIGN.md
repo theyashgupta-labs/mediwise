@@ -2,7 +2,7 @@
 
 A calm health tool. Low saturation, warm neutrals, borders instead of shadows, one accent. Every token lives in `packages/design-tokens/tokens/*.json`, and `apps/web/src/styles/globals.css` imports the CSS the package builds. Components use token classes only (`bg-card`, `text-muted-foreground`). `packages/design-tokens/src/color.test.ts` fails when a text token drops under 4.5:1 on its surfaces. See [Design v2](#design-v2-tokens-and-glass).
 
-The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows every primitive and common component in both themes side by side.
+The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows examples in both themes. The themes appear side by side from `xl`.
 
 ## Theme mechanics
 
@@ -20,7 +20,7 @@ The kitchen sink (`/dev/kitchen-sink`, dev builds only) shows every primitive an
 | card / popover | `#FFFEFD` | `#1E1D1B` / `#232120` | Raised surfaces |
 | sidebar | `#F7F5F1` | `#141211` | Side and bottom navigation |
 | panel | `#F6F3EF` | `#181715` | Desktop content panel under the top bar (MEDI-209) |
-| muted / secondary | `#F2F0EC` | `#262523` | Quiet fills, skeletons |
+| muted / secondary | `#F2F0EC` | `#262523` / `#282624` | Quiet fills, skeletons |
 | accent | `#EFECE8` | `#2D2B29` | Hover fill |
 | border | `#E0DDDA` | `#32302E` | Cards, dividers, outline buttons |
 | input | `#8F8B87` | `#716E6B` | Edge of inputs, selects, textareas, checkboxes and switches, 3:1 or higher on every surface (MEDI-191) |
@@ -56,8 +56,8 @@ Why these choices:
 | Token | Size / line height | Use |
 | - | - | - |
 | `text-display` + `font-display` | 36 / 40, Instrument Serif | The one page title (`PageHeader`) |
-| `text-3xl` | 30 / 36 | Score numbers |
-| `text-2xl` | 24 / 32 | Verdict line |
+| `text-3xl` | 30 / 36 | Large numbers. `ScoreRing` sets the score font size to `24cqw` |
+| `text-2xl` | 24 / 32 | Verdict from `sm`. Below `sm` it uses `text-xl` |
 | `text-xl` | 20 / 28 | Section titles |
 | `text-lg` | 17 / 26 | Lead text |
 | `text-base` | 15 / 24 | Body |
@@ -100,7 +100,7 @@ Why these choices:
 | Delete as a `destructive` item in `OverflowMenu`, then the confirm dialog | A delete button next to the other actions, one tap from a mistake |
 | A text label on every primary action (Read my report, Send, Save, Buy) | An icon-only primary action |
 
-**Action rule (MEDI-170).** Secondary actions with a clear icon are icon buttons with a tooltip. Destructive actions live in an overflow menu. Primary actions keep their label. `IconAction` and `OverflowMenu` in `common/components/icon-action.tsx` carry the rule: 44 px targets under `md`, 36 px from `md`, and the tooltip label is the `aria-label`. Touch does not open a tooltip, so a phone reads the `aria-label`. `PageHeader tools` puts the group at the top right. The kitchen sink shows the pattern.
+**Action rule (MEDI-170).** Secondary actions with a clear icon are icon buttons with a tooltip. Destructive actions live in an overflow menu. Primary actions keep their label. `IconAction` and `OverflowMenu` in `common/components/icon-action.tsx` carry the rule: 44 px targets under `md`, 40 px from `md` by default (32 px for `sm`), and the tooltip label is the `aria-label`. Touch does not open a tooltip, so a phone reads the `aria-label`. `PageHeader tools` puts the group at the top right. The kitchen sink shows the pattern.
 
 Screenshots on 2026-10-15, web dev server on `mediwise-dev`, the demo account. A script checked 88 combinations of report and trend pages at 390 and 1280 px, in both themes for the reports. No crumb wrapped and no page scrolled sideways.
 
@@ -126,7 +126,7 @@ The mark is a drop with a reading line: a blood sample and the value read from i
 | Components | `LogoMark`, `Wordmark` and `Logo` (mark plus wordmark) in `common/components/brand/logo.tsx`. |
 | Raster files | `node scripts/generate-brand-assets.mjs` writes `favicon.ico`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `og-image.png` in `apps/web/public`. Run it after the mark changes and commit the output. |
 
-Why Inter for the wordmark: Instrument Serif is for one heading per screen, and `PageHeader` already uses it. The logo is on every screen, so a serif logo would make two. Inter SemiBold also stays clear at 15 px in the side navigation.
+Why Inter for the wordmark: Instrument Serif is for one heading per screen, and `PageHeader` already uses it. The logo is on every screen, so a serif logo would make two. Inter SemiBold also stays clear at 15 px in the desktop top bar.
 
 Rules:
 
@@ -165,7 +165,7 @@ Every page uses the controls in `apps/web/src/common/components/controls`. They 
 - **Lint.** `pnpm lint` fails when a file imports `@/components/ui/button`, `input`, `select` or `textarea`. Only the layer and `components/ui` may import them.
 - **Forms.** A react-hook-form field keeps `FormItem`, `FormLabel` and `FormMessage`. The layer control goes inside `FormControl`. A label and a control without react-hook-form use Field.
 - **Overlays.** `globals.css` sets the radius of shadcn dialog content (24 px), menus (16 px) and menu items (12 px). The CLI files stay as generated.
-- **Screenshots.** Every page is in `design/pages` at 390 and 1280 px, in both themes. The names start with `before-medi-191-` and `after-medi-191-`. [medi-191-pair-review.md](design/medi-191-pair-review.md) has the review of each pair. To take them again, run `SWEEP_LABEL=<label> pnpm --filter @mediwise/e2e sweep` against the dev server. `SWEEP_OUT=<folder>` writes them to another folder under the repo root, and `SWEEP_PAGES=<name,name>` takes only those pages. The sweep paints rows that use `content-visibility: auto` before each full-page shot.
+- **Screenshots.** Every page is in `design/pages` at 390 and 1280 px, in both themes. The names start with `before-medi-191-` and `after-medi-191-`. [medi-191-pair-review.md](design/medi-191-pair-review.md) has the review of each pair. To repeat the sweep, start the dev server on port 5173. Set `MEDIWISE_DEMO_PASSWORD` in the sweep environment. Run `SWEEP_LABEL=<label> pnpm --filter @mediwise/e2e sweep` with your label. `SWEEP_OUT=<folder>` writes them to another folder under the repo root, and `SWEEP_PAGES=<name,name>` takes only those pages. The sweep paints rows that use `content-visibility: auto` before each full-page shot.
 
 ## Primitives and libraries
 
@@ -206,23 +206,23 @@ Every screen uses the foundation above. The patterns below repeat across pages, 
 - **Page title.** `PageHeader` on every page, with the actions on the right. The marker page and the auth card use the same display font for their title.
 - **Section.** `Section` from `common/components` gives every section one header: a `text-xl` title, an optional one-line description and an optional action link.
 - **Rows.** A list is one card with `divide-y`, rows at `px-4 py-3`, a status mark or badge, and the value right-aligned in `font-mono`.
-- **Insight card.** Patterns and findings use `InsightCard`: title, status badge on the right, body, then marker chips. A chip shows the marker name and its value in `font-mono`.
+- **Insight card.** Patterns use `InsightCard` with a title, status badge, body and marker chips. Pattern chips show names and values. Findings use `FindingItem`. A single marker with no study gets a linked title. Other citations use chips.
 - **Values.** `MarkerValue` writes every number in JetBrains Mono, with the unit in `text-muted-foreground`. Printed text values stay in Inter.
 - **Status colour.** Status colours mark results only: marker status, pattern severity, trend direction, the score change since the last visit and the status meter on the dashboard. A notice that is not a result uses `bg-muted`.
 - **Charts.** `ValueChart` in `common/components` draws the marker trajectory and the trend detail. It uses the shadcn `chart` component, the line is `--chart-1`, each dot has its status colour, and the optimal range is a `ReferenceArea` band. Sparklines draw with `stroke-chart-1`.
-- **Sticky bars.** The marker filter on the report and the compare table header stick under the app header (`top-12`).
+- **Sticky bars.** The report marker filter scrolls with the page. The compare header sticks below the app header at 48 px plus the safe inset. From `md`, it uses 64 px plus the inset.
 - **Footer.** The app shell and the auth pages show the disclaimer once, with links to the four policy pages.
 - **Doctor export.** The export page sets `data-theme="light"`, so it stays black on white in both themes and in print.
 - **Score ring (MEDI-78).** `ScoreRing` takes a `size`: `sm` (48 px), `md` (112 px, 144 px from the `sm` breakpoint) or `lg` (144 px, 160 px from the `sm` breakpoint). `sm` shows the score only and puts the tier under the ring in `text-xs`. `md` and `lg` show the tier inside. "Platinum" is the widest tier name in English and Hindi. It measures 48.8 px at 12 px, wider than the 48 px ring. The e2e spec `score-ring.spec.ts` measures the tier box against the inner circle at each size, in both languages, at 1280 px and 390 px.
-- **Previous values on the export (MEDI-53).** The Move first and Markers tables get a Previous column between Value and Unit. It shows the value from the profile's previous done report, with ↑ or ↓ when the printed values differ. The mark has a screen reader label ("Higher now", "Lower now"). One line under the profile block names the previous report. A first report shows no column and no line. The page fits A4 portrait with the column.
-- **Year in review (MEDI-60).** `/year-review` opens from a profile card (two reports or more) and from a card on Home under the latest report. The page shows the intro, three tiles (score, reports, labs), then Markers that moved, Markers still at risk and Markers measured once. The window ends at the latest report and starts 13 months before it, so a yearly test that comes a few weeks late still counts. A profile with fewer than two visits in the window gets a 404 from the API and shows no card. Print hides the app top bar, header and tab bar, so every app page prints black on white with its content only.
-- **Year in review cost (MEDI-60).** The intro is one claude-haiku-5-5 call with the narrative validator, cached on the profile under a hash of the model, prompt and facts. Measured on the demo profile on 2026-10-13, 4 runs: 578 input tokens, 1,131 cached prompt tokens and 287 to 328 output tokens, 0.021 to 0.023 cents a call. Every run passed the validator on the first try. With no prompt cache and one retry, the worst case is about 0.07 cents, under the 0.2 cent limit. A second open costs nothing.
+- **Previous values on the export (MEDI-53).** The Move first and Markers tables add Previous between Value and Unit when earlier values exist. Each marker uses its latest comparable value from an earlier day. An arrow shows when the printed numbers differ. The mark has a screen reader label ("Higher now", "Lower now"). One line names the source report if all values share it. Otherwise each earlier value shows its date. A first report shows no column and no line. The page fits A4 portrait with the column.
+- **Year in review (MEDI-60).** `/year-review` opens from a profile card (two reports or more) and from More on Home. The page shows the intro or a button to request it. Four tiles show score, reports, labs and markers moved. Markers still at risk always appears. Markers that moved and Markers measured once appear when they have entries. The window ends at the latest report and starts 13 months before it, so a yearly test that comes a few weeks late still counts. A profile with fewer than two visits in the window gets a 404 from the API and has no review row on Home. The profile card link depends on the report count. Print hides both headers and the tab bar. The footer remains.
+- **Year in review cost (MEDI-60).** Only the intro POST can call Claude. The API uses `ANTHROPIC_NARRATIVE_MODEL`. It caches the result by profile, model, prompt and facts. Measured with `claude-haiku-5-5` on the demo profile on 2026-10-13, 4 runs: 578 input tokens, 1,131 cached prompt tokens and 287 to 328 output tokens, 0.021 to 0.023 cents a call. Every run passed the validator on the first try. With no prompt cache and one retry, the worst case is about 0.07 cents, under the 0.2 cent limit. A cache hit needs no model call.
 
 Decisions:
 
 - **We capped the score** was in the watch colour. It is not a result, so it is now a neutral note with an info icon.
 - **Recharts** came in as the dependency of the shadcn `chart` registry component. It is the only new runtime dependency.
-- **Settings** puts each title and description on the left and the controls in a card on the right, from `md`.
+- **Settings** puts each title and description on the left and the controls in a card on the right, from `lg`.
 
 Screenshots: the demo account (made-up profile "Arjun Mehta", the two sample reports in `apps/api/fixtures/golden`), report "Sunrise Diagnostics, 9 Mar 2024". Desktop is a full page at 1440 px. Phone is a full page at 390 px. At 390 px no page scrolls sideways.
 
@@ -267,14 +267,14 @@ Lighthouse accessibility on 2026-10-12 (desktop, dev server, Lighthouse 12.8.2):
 
 The app shell lives in `src/layouts`. The four places are Home, Reports, Trends and Profiles, and Settings is in the profile menu. `layouts/nav.ts` holds them, their shortcut keys and the page titles for the breadcrumb.
 
-- **Top bar, from 768 px (MEDI-209).** `AppTopBar`, 64 px, sticky, `bg-card` and no blur. The page frame is `bg-card` too, and the content is a `bg-panel` panel with 32 px top corners (`rounded-t-[2rem]`), so at the top of a page the curve is the edge and the bar has no border. `panel` is a warm tint below `card` in light (oklch 0.965 0.006 78), so the bar and the cards stand out from it, and it equals `background` in dark. Once the page scrolls the bar shows its bottom border; a sentinel and an IntersectionObserver set the state, with no scroll listener. It uses the content container (`max-w-content`, 32 px gutters). Left: the logo. Centre: Home, Reports, Trends and Profiles, a 20 px icon over a 12 px label, each item at least 64 by 48 px. The active place has `bg-primary/10`, `text-primary`, the 15% icon fill and `aria-current="page"`, and it is the strongest teal in the bar. Right: Upload a report as a small outline button ("Upload" under `lg`), hidden on the upload page, then the profile menu. There is no side navigation. Screenshots: [docs/design/desktop-top-bar/pages](design/desktop-top-bar/pages).
-- **Profile menu, from 768 px.** The trigger shows the initial of the active profile, and the name from `xl` (1280 px). Below `xl` the name is in a tooltip and in the accessible name. The menu lists every profile as one radio group (the MEDI-199 switch rules apply), then Manage profiles, Settings, Report credits with the count left, Theme (a submenu with Light, Dark and Same as system, the row shows the current choice), the account line and Sign out.
+- **Top bar, from 768 px (MEDI-209).** `AppTopBar`, 64 px plus the top safe inset, sticky, `bg-card` and no blur. The page frame is `bg-card` too, and the content is a `bg-panel` panel with 32 px top corners (`rounded-t-[2rem]`), so at the top of a page the curve is the edge and the bar has no border. `panel` is a warm tint below `card` in light (oklch 0.965 0.006 78), so the bar and the cards stand out from it, and it equals `background` in dark. Once the page scrolls the bar shows its bottom border; a sentinel and an IntersectionObserver set the state, with no scroll listener. It uses the content container (`max-w-content`, 32 px gutters). Left: the logo. Centre: Home, Reports, Trends and Profiles, a 20 px icon in a target of at least 48 by 48 px. From container size `@3xl`, each target is at least 64 px wide and shows a 12 px label. The active place has `bg-primary/10`, `text-primary`, the 15% icon fill and `aria-current="page"`, and it is the strongest teal in the bar. Right: Upload a report as a small outline button (icon only below `@3xl`, "Upload" from `@3xl`, full label from `@5xl`), hidden on the upload page, then the profile menu. There is no side navigation. Screenshots: [docs/design/desktop-top-bar/pages](design/desktop-top-bar/pages).
+- **Profile menu, from 768 px.** The trigger shows the initial of the active profile, and the name from container size `@7xl`. Below `@7xl` the name is in a tooltip and in the accessible name. The menu lists every profile as one radio group (the MEDI-199 switch rules apply), then Manage profiles, Settings, Report credits with the count left, Theme (a submenu with Light, Dark and Match system, the row shows the current choice), the account line and Sign out.
 - **Page title and breadcrumb.** The page title is in the content. An inner page shows its parent crumbs above the title; from `md` the current page is left out of the crumb because the title follows it. A top place shows no crumb.
-- **Phone header, under 768 px.** 48 px: the mark, the profile switcher, the theme toggle and the user menu. A border shows only after the page scrolls.
+- **Phone header, under 768 px.** The header is 48 px tall plus the top safe inset. It holds the mark, the profile switcher, the theme toggle and the user menu. A border shows only after the page scrolls.
 - **User menu, phone only.** The avatar opens it: the account line, Settings, the theme choice and sign out (MEDI-173). It is the way to Settings, two taps from any page.
 - **Breadcrumb names.** A page names its own crumb with `useCrumbLabel(path, label)`, for example the lab name of a report. Without a label, the crumb uses the title in `nav.ts`.
 - **Phone, under 768 px.** A floating tab bar with Home, Reports, Trends and Profiles, and the upload action in the middle (MEDI-173). Settings is in the user menu. The breadcrumb of an inner page moves above the page title. See [Phone tab bar](#phone-tab-bar-medi-152).
-- **Keyboard.** `G` then `H`, `R`, `T`, `P` or `S` goes to a destination. `?` opens the shortcuts dialog. The `[` key left with the sidebar (MEDI-209). Shortcuts do not fire while focus is in a text field. Focus rings use `ring-ring/50` at 3 px.
+- **Keyboard.** `G` then `H`, `R`, `T`, `P` or `S` goes to a destination. `?` opens the shortcuts dialog. The `[` key left with the sidebar (MEDI-209). Shortcuts do not fire while focus is in a text field. Focus rings outside `components/ui` use `ring-ring` at 3 px.
 - **Overlays.** Dialogs, menus and toasts follow the page theme, as before.
 
 Screenshots on 2026-10-13, web dev server, the demo account (made-up profile "Arjun Mehta", the two sample reports in `apps/api/fixtures/golden`). Desktop is 1440 x 900.
@@ -293,13 +293,13 @@ Lighthouse accessibility on 2026-10-13 (desktop, dev server, Lighthouse 12.8.2):
 
 - **Shape.** The bar floats 16 px from the left, the right and the bottom, plus the safe-area insets, and is at most 448 px wide, centred (MEDI-169). It is 64 px tall and fully round. It uses `GlassSurface layer="bar"` (the bar tint and the 12 px blur), a 1 px border and `shadow-(--shadow-glass)`.
 - **Ask launcher.** The launcher sits above the bar at the right edge, 92 px from the bottom plus the safe-area inset, so it never covers a tab (MEDI-169). The bar no longer keeps a free corner.
-- **Items.** Each item shows its icon and a one-word label under it, 11 px, medium weight, one line (MEDI-169). The labels are `shell.tabs` in the message files: Home, Reports, Upload, Trends, Family. Settings left the bar for the user menu (MEDI-173), so Upload has two tabs on each side and sits in the exact centre of the bar. The routes and the accessible names did not change. Upload is a 48 px primary circle that rises 28 px out of its slot, with its label in line with the other labels. Its accessible name stays "Upload a report".
+- **Items.** Each item shows its icon and a one-word label under it, 11 px, medium weight, one line (MEDI-169). The labels are `shell.tabs` in the message files: Home, Reports, Upload, Trends, Profiles. Settings left the bar for the user menu (MEDI-173), so Upload has two tabs on each side and sits in the exact centre of the bar. The routes and the accessible names did not change. Upload is a 48 px primary circle that rises 28 px out of its slot, with its label in line with the other labels. Its accessible name stays "Upload a report".
 - **Active item.** A 16 px rounded `bg-primary/10` square holds the icon and the label, both in `text-primary`. The icon keeps the 15% fill and the heavier stroke. The dot is gone (MEDI-169).
 - **Hover and press.** A `foreground/5` fill on hover (pointer devices only). The item scales to 90% while pressed, only when the system allows motion (MEDI-178). With reduced motion the item does not move and the transitions are off.
 - **Hide on scroll.** The bar slides down when the page scrolls down and comes back when it scrolls up or reaches the top (`useScrollingDown`, steps under 8 px do not count). A step that comes with a new page height does not count either, because the browser makes it when rows above the view render (MEDI-178). It stays in view while focus is in it.
 - **Dialogs and sheets.** The bar slides down while a dialog, a sheet or a menu locks the page scroll (`data-scroll-locked` on `body`).
-- **Room under the bar.** The page content has 164 px of bottom padding plus the safe-area inset on every page, so the last row scrolls clear of the bar and the launcher (MEDI-169, MEDI-176, was `7rem`). The Ask composer sits 88 px from the bottom, above the bar.
-- **Long lists on a phone.** Trends rows skip rendering off screen (`content-visibility: auto`) with a size estimate per row: 4.5rem on a phone and 3rem from `md`. Rows have no suggestion line since MEDI-203 (MEDI-178). The measured averages at 390 px are 157 px and 93 px. The old 5rem estimate fits only from `sm` (79 px) and moved the page end by 1600 px after a scroll to the bottom.
+- **Room under the bar.** The page content has 164 px of bottom padding plus the safe-area inset on every page, so the last row scrolls clear of the bar and the launcher (MEDI-169, MEDI-176, was `7rem`). The Ask composer sits 88 px plus the safe inset from the bottom on phones, above the bar.
+- **Long lists on a phone.** Trends rows skip rendering off screen (`content-visibility: auto`) with a size estimate per row: 4.5rem on a phone and 3rem from container size `@2xl`. Rows have no suggestion line since MEDI-203 (MEDI-178). The measured averages at 390 px are 157 px and 93 px. The old 5rem estimate fits only from `sm` (79 px) and moved the page end by 1600 px after a scroll to the bottom.
 
 Screenshots on 2026-10-15, web dev server on the local e2e stack, the made-up dense history fixture (`db:seed-history`), 390 x 844.
 
@@ -352,14 +352,14 @@ Measured for MEDI-178: on Trends at 390 px the last footer link ends at 720 px, 
 
 - **Launcher.** A 56 px round button with the idle mascot at 48 px. It uses the bar glass, a 1 px border and `shadow-(--shadow-glass)`, as the tab bar does. On a phone it sits above the tab bar, 16 px from the right edge (MEDI-169). From `md` it is 16 px from the right and the bottom. Its accessible name is "Open the chat".
 - **When it shows.** On every app page when `GET /me` has the assistant on. It does not show when the assistant is off, on `/ask` (the page has its own mascot) or offline.
-- **Room for the launcher.** Phone pages have 152 px of bottom padding. Desktop pages now have 96 px (was 48 px), so the last row of a page can scroll clear of the launcher.
-- **Panel.** From `md`, a 400 x 600 px glass surface (`GlassSurface layer="surface"`, 24 px radius) at the launcher corner. It grows from the bottom-right corner. Under `md`, a bottom sheet with the full height of the screen and round top corners. The scrim dims the page on a phone and is clear on desktop.
-- **Keyboard and screen readers.** The panel is a modal dialog. Focus stays in the panel, Escape closes it and focus goes back to the launcher. The input gets focus when the panel opens. The thread is a `log` region named "Questions and answers". The mascot stays hidden from screen readers, and "MediWise is writing the answer." is the text status.
+- **Room for the launcher.** Phone pages have 164 px plus the bottom safe inset of bottom padding. Desktop pages now have 96 px (was 48 px), so the last row of a page can scroll clear of the launcher.
+- **Panel.** From `md`, a glass surface 400 px wide and up to 600 px tall (`GlassSurface layer="surface"`, 24 px radius) at the launcher corner. It grows from the bottom-right corner. Under `md`, a bottom sheet with round top corners leaves 8 px plus the top safe inset above it. The scrim dims the page on a phone and is clear on desktop.
+- **Keyboard and screen readers.** The panel is a modal dialog. Focus stays in the panel, Escape closes it and focus returns to the control that opened it if available. The input gets focus when the panel opens. The thread is a `log` region named "Questions and answers". The mascot stays hidden from screen readers, and "MediWise is writing the answer." is the text status.
 - **Scroll.** The page does not scroll under the panel. The thread scrolls inside the panel, and the tab bar slides down while the panel is open.
 - **Mascot state.** Listening while the input has text, thinking while the question runs, talking for 2.4 s when the answer comes in, idle at other times. The panel header shows the mascot. The launcher stays idle.
 - **Thread.** The same container renders the panel and `/ask`. A question is a `primary/10` bubble on the right. An answer is a solid card on the left with the citation chips under each sentence, because answers hold values. Send is the only primary button. "Use 1 credit" is now `secondary`.
-- **Entry points.** The Home suggestions and "Ask a question" open the widget with the question in the input. "Open the chat in a full page" in the panel header opens `/ask` with the same thread, the open report and the typed text. The report page link still opens `/ask`.
-- **Weight.** The thread code loads when the chat opens for the first time. The app shell grows by 1.8 kB gzip.
+- **Entry points.** A Home suggestion opens the widget with the question in the input. "Ask about your reports" opens it without a question. "Open the chat in a full page" in the panel header opens `/ask` with the same thread, the open report and the typed text. The report page link still opens `/ask`.
+- **Weight.** When the launcher appears, the app schedules the thread code to load during idle time. Without `requestIdleCallback`, it uses a one-second timer. MEDI-151 measured a 1.8 kB increase in the compressed shell.
 
 Screenshots on 2026-10-15, web dev server against `mediwise-dev`, the demo account (made-up profile "Arjun Mehta"), light theme. The question is "Which values are in the watch range?", answered on Haiku.
 
@@ -375,11 +375,11 @@ Screenshots on 2026-10-15, web dev server against `mediwise-dev`, the demo accou
 Every page fits the window from 390 px to 1920 px, with no sideways scroll.
 
 - **Content area.** Fluid up to 1600 px, with 32 px gutters from `md`. Before, it stopped at 1100 px and left wide empty margins.
-- **Grids.** Patterns, findings, follow-ups and studies on the report use 2 columns from `md` and 3 from `2xl` (1536 px). Unmeasured markers use 3 from `xl` (1280 px) and 4 from `2xl`. Profiles use 3 from `xl` and 4 from `2xl`.
+- **Grids.** Findings use a single list. Patterns, follow-ups and studies on the report use 2 columns from `md` and 3 from `2xl` (1536 px). Unmeasured markers use 3 from `xl` (1280 px) and 4 from `2xl`. Profiles use 2 from `sm` and 3 from `2xl`.
 - **Tables and charts** take the full content width.
 - **Prose** stays at 72ch (`max-w-measure`).
 - **Forms.** Settings stops at 1024 px (`max-w-5xl`), so a text field is not 1200 px wide.
-- **768 to 1023 px.** With no sidebar (MEDI-209) the content is 704 to 959 px wide. Page headers put their actions under the title until `lg`. The compare table keeps the phone columns until `lg`. Settings puts each title above its card until `lg`.
+- **768 to 1023 px.** With no sidebar (MEDI-209) the content is 704 to 959 px wide. Page headers put their actions under the title until `xl`. The compare table keeps the phone columns until `lg`. Settings puts each title above its card until `lg`.
 
 Checked on 2026-10-13 at 390, 768, 1024, 1440 and 1920 px: Home, Reports, report, marker, Trends, trend, Compare, Upload, Profiles, Settings and Credits.
 
@@ -435,7 +435,7 @@ New tokens:
 | `glass-tint-surface` | `card` at 92% | `card` at 88% | `GlassCard`, glass `PageHeader` |
 | `glass-tint-bar` | `background` at 92% | `background` at 88% | Phone header, phone tab bar |
 | `glass-tint-overlay` | `popover` at 92% | `popover` at 90% | `GlassDialogContent` |
-| `ambient-1`, `ambient-2` | soft teal, warm stone | dark teal, dark stone | The wash behind the shell and the auth pages |
+| `ambient-1`, `ambient-2` | soft teal, warm stone | dark teal, dark stone | The mascot uses the first tint. The shell and auth pages have no wash |
 | `blur-glass-bar`, `blur-glass-surface` | 12 px, 16 px | same | With `saturate(140%)` |
 | `shadow-glass` | lit top edge, soft shadow | same, darker | Glass panels |
 | `duration-fast`, `-base`, `-slow` | 150, 200, 300 ms | same | Hover fills, panels, sheets |
@@ -447,7 +447,7 @@ New tokens:
 - **Fallbacks.** Solid when the browser has no `backdrop-filter` (Safari 17 and older), when `prefers-reduced-transparency: reduce` is on, when `index.html` marks the device slow (`navigator.deviceMemory` under 4 GB sets `data-glass="off"` on the root), and in print.
 - **Contrast rule.** Text on glass must pass 4.5:1 with the tint composited over pure black (light theme) or pure white (dark theme), whatever is behind it. `src/color.test.ts` checks foreground, muted-foreground and primary on every tint.
 - **No colour wash (MEDI-203).** The page background is plain paper. The two radial washes behind the shell and the auth pages are gone. The `ambient-1` and `ambient-2` tokens stay, because the mascot uses `ambient-1`.
-- **No glass on glass.** A control on glass uses `GlassButton` (a transparent outline button with a hover fill), not a second glass layer. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
+- **No glass on glass.** Use `GlassButton` or the transparent `glassControl` style on glass, not a second glass layer. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
 - **At most two blurred layers in one view:** the phone header after scroll and one panel. The desktop top bar has no blur.
 - **Motion.** The glass never animates. The header fill fades in 150 ms when the page scrolls. `motion-reduce` turns transitions off.
 
@@ -460,14 +460,14 @@ They live in `apps/web/src/common/components/surface/`, not in a `packages/ui` p
 | `GlassSurface` | a `div`, or any element with `asChild` | `layer="bar"`, `"surface"` or `"overlay"`. The phone tab bar uses `layer="bar"`. |
 | Desktop top bar | `AppTopBar` | `bg-card` and a bottom border, no blur (MEDI-209, MEDI-204). The sidebar is gone. |
 | `GlassCard` | shadcn `Card` | A frame with no result in it: the sign-in card. |
-| Glass top bar | `AppHeader` | Clear over the wash at the top. It takes the bar glass and its border after the page scrolls. |
+| Glass top bar | `AppHeader` | Clear over the page at the top. It takes the bar glass and its border after the page scrolls. |
 | `GlassDialogContent` | shadcn `DialogContent` | The keyboard shortcuts dialog. |
-| `GlassButton` | shadcn `Button`, `outline` | Actions on a glass surface: Ask about this report on the report header. `IconAction` uses it for the icon group. |
+| `GlassButton` | Control layer `Button`, `outline` | Actions on a glass surface: Ask about this report on the report header. `IconAction` uses `IconButton` with the same transparent style. |
 | `GlassBadge` | shadcn `Badge`, `outline` | Labels on glass that are not a result. A status always uses `StatusBadge`. |
-| `StatTile` | `dt` and `dd` in a `dl` | One number with a label, an optional unit and an optional status mark. Always solid. The dashboard shows the marker counts by status with it. |
-| `PageHeader glass` | `GlassSurface` | The report page header. |
+| `StatTile` | `dt` and `dd` in a `dl` | One number with a label, an optional unit and an optional status mark. Always solid. Year in review uses it for the four summary tiles. |
+| `PageHeader glass` | `GlassSurface` | Optional glass header. The report uses a plain toolbar. |
 
-`/dev/kitchen-sink` (dev builds only) shows every component in both themes, over a backdrop with content under the glass. "Show the solid fallback" turns glass off for the page, the same way a slow device does.
+`/dev/kitchen-sink` (dev builds only) shows sample components in both themes, over a backdrop with content under the glass. "Show the solid fallback" turns glass off for the page, the same way a slow device does.
 
 | Do | Do not |
 | - | - |
@@ -506,9 +506,9 @@ Two changes came from the measurement:
 
 ## Performance budgets (MEDI-88)
 
-CI runs Lighthouse and an INP check on every push, in the `perf` job. How to read a failure and how to change a budget is in [testing.md](testing.md#performance-budgets). The bundle size check is in [testing.md](testing.md#bundle-size).
+The `perf` job runs Lighthouse and INP checks on pushes to `main` and on relevant non-draft pull requests. The deploy workflow also calls these checks on dispatch. How to read a failure and how to change a budget is in [testing.md](testing.md#performance-budgets). The bundle size check is in [testing.md](testing.md#bundle-size).
 
-The ticket targets were performance 85, accessibility 100, best practices 95 and SEO 95 on the app. Today's numbers are lower on every page.
+The ticket targets were performance 85, accessibility 100, best practices 95 and SEO 95 on the app. The table gives the current minimum scores.
 
 - **Performance budget:** 10 points under the lowest CI median of two runs. Lighthouse performance on the GitHub runners moves by about 7 points between runs of the same build, so 5 under one median failed the second run (trends 65 against 67).
 - **Accessibility, best practices, SEO:** these did not move between runs. Accessibility stays at 100, best practices is the target of 95, and SEO is 5 under 63 on the app.
@@ -530,7 +530,7 @@ The two CI runs of 2026-10-13, GitHub `ubuntu-latest`. Each cell is the median o
 | Trends | 72 (72, 73, 67) | 65 (65, 65, 67) | 65 |
 | INP on `/trends`, 4x throttle | 192 ms (208, 192, 192) | 176 ms (184, 176, 168) | |
 
-INP: the ticket limit is 200 ms. The test fails at 250 ms, because run 1 had one page load at 208 ms, so 200 ms would fail on noise.
+INP: the ticket limit is 200 ms. The median of three runs must stay below 250 ms. The limit is not 200 ms, because one page load in run 1 took 208 ms. Each run must stay below 400 ms. INP uses 4x CPU slowdown at a benchmark index of 3100 and scales it with the index.
 
 The bundle sizes in both runs matched `scripts/bundle-size.json` within 0.1%: web first load 473.0 kB.
 
@@ -542,7 +542,7 @@ The `perf` job took 5 min 34 s, the `e2e` job 4 min 4 s and the `check` job 2 mi
 
 - **The CPU slowdown is calibrated.** Lighthouse simulates CPU time as the real CPU time times the slowdown, so with a fixed 4x the same build scored 34 on Home in a busy pass and 68 in a quiet one. The test measures the machine with the Lighthouse benchmark (best of 3) and uses 4x at an index of 2000, scaled in proportion. This Mac measured 2500 to 2900 (5.0x to 5.9x), the CI runners 2378 and 2636.
 - **SEO 63 on the app is a baseline for a signed-in app, not a target.** `robots.txt` closes the signed-in pages to crawlers, so the `is-crawlable` audit fails. Do not open them to raise the score.
-- **Why the app scores low.** Home loads 473 kB of gzipped JavaScript and CSS before the first render, with the `trends` chunk (141 kB, it holds Recharts) in the first load. FCP is about 3.9 s and LCP about 4.2 s on simulated slow 4G. Splitting Recharts out of the first load is the next step, and the budgets go up with it.
+- **Why the app scored low in MEDI-88.** Home loaded 473 kB of compressed JavaScript and CSS before the first render. This included the 141 kB `trends` chunk with Recharts. FCP was about 3.9 s and LCP about 4.2 s on simulated slow 4G. MEDI-92 split Recharts from the first load and raised the budgets.
 - **Change a budget from CI numbers only.** The CI runner is not loaded by other sessions. Set a performance budget 10 under the lowest CI median of at least two runs, and update these tables.
 
 ## Report page performance (MEDI-92)
@@ -603,11 +603,11 @@ The MEDI-88 runs of 2026-10-13 scored the report 60 to 63 on an earlier build, a
 Yash approved the direction on 2026-12-01. The audit, the direction, the six mockups and the choices are in [design/taste-pass](design/taste-pass/index.html).
 
 - **One job per screen.** Home answers "what needs me now", the report "how did this report go", the marker "where does this value sit and where is it going".
-- **Lists start short.** `CappedList` in `common/components/capped-list.tsx` shows the first rows and a "Show all <count>" button that reveals the rest in place and moves focus to the first new row. Home attention: 3 rows, 5 from `lg`. Trends: 3 watch rows and 10 trend rows. Report findings: 2.
+- **Lists start short.** `CappedList` in `common/components/capped-list.tsx` shows the first rows and a "Show all <count>" button that reveals the rest in place and moves focus to the first new row. Home attention shows 3 rows at all widths. Trends: 3 watch rows and 10 trend rows. Report findings: 2.
 - **One status signal per row.** The `StatusBadge` or a status dot. Direction is quiet text ("Worsening, +27 since 9 Mar 2024"). No coloured side bars, no second pill.
 - **The disclaimer shows once**, in the footer. Page bodies do not repeat it. Legal pages keep their text word for word.
 - **Titles name the place.** Home is "Home". No greeting.
-- **Home.** The latest report summary with the ring and one line of counts leads. See a doctor, Patterns across reports, Habits, Questions for your doctor and Due for retest share one Next steps card with tabs. Family, Recent reports and More sit in one row from `lg`.
+- **Home.** The latest report precedes Needs attention below `lg`. On large screens, Needs attention comes first. See a doctor, Patterns across reports, Habits, Questions for your doctor and Due for retest share one Next steps card with tabs. Family, Recent reports and More sit in one row from `lg`.
 - **Report.** The verdict leads with a small ring on the right. The sections are one list of collapsed rows with counts. Rename is in the more menu.
 - **Trends filters.** On a phone one Filter button opens a bottom sheet. From `md` the body systems are one chip row and "Sort and filter" opens the rest. The button shows the active filter count.
 - **Signature.** A 2 px teal tick marks where a value sits: on the marker range bar, under the current point of the value chart, and on the last point of a sparkline. Nowhere else.

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Button } from "@/common/components/controls/button";
 import type { Me } from "../types";
 
@@ -12,7 +13,7 @@ type OutOfQuestionsProps = {
 };
 
 export function OutOfQuestions({ step, pending, error, onUseCredit }: OutOfQuestionsProps) {
-  const assistant = useT().assistant;
+  const assistant = assistantMessages(useT());
   const t = assistant.out;
   const hidePurchase = import.meta.env.MODE === "native" && step === "buy";
   return (

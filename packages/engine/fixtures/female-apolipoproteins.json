@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 43,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "ApoB",
+      "value": 0.9,
+      "unit": "g/L"
+    },
+    {
+      "rawName": "ApoA1",
+      "value": 1.06,
+      "unit": "g/L"
+    }
+  ]
+}

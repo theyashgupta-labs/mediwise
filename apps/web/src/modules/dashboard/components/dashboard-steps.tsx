@@ -1,4 +1,5 @@
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import type { Dashboard, RetestDate, RetestRow, Suggestion } from "../types";
 import { DoctorList } from "./doctor-list";
 import { NextSteps } from "./next-steps";
@@ -31,7 +32,7 @@ export function DashboardSteps({
   retests,
   onAddToCalendar,
 }: DashboardStepsProps) {
-  const text = useT().dashboard;
+  const text = dashboardMessages(useT());
   const ofKind = (...kinds: Suggestion["kind"][]) =>
     suggestions.filter(({ kind }) => kinds.includes(kind));
   const doctor = ofKind("doctor_now", "doctor_soon");

@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   me,
@@ -803,3 +803,9 @@ test.each(["en", "hi"] as const)(
     expect(within(block).queryByRole("link")).toBeNull();
   },
 );
+
+test("a failed questions request stays inline on the assistant page", async () => {
+  network([], { [questionsPath(selfProfile.id)]: () => problem(500) });
+  await renderApp("/ask");
+  expect((await screen.findByText(messages.en.assistant.loadError)).tagName).toBe("P");
+});

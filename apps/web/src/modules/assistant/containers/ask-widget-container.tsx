@@ -2,6 +2,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { runQuietLoad } from "@/common/utils/reload-new-build";
 import { SheetTitle } from "@/components/ui/sheet";
 import { useMe } from "@/modules/me";
@@ -36,7 +37,7 @@ const LazyThread = lazy(threadModule);
 type AskWidgetContainerProps = { children: ReactNode };
 
 export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const me = useMe();
   const router = useRouter();
   const path = useRouterState({ select: (state) => state.location.pathname });

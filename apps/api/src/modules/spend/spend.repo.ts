@@ -95,6 +95,15 @@ export async function parkJob(job: { id: string; attempts: number }) {
   return Boolean(parked);
 }
 
+export async function hasParkedJobs() {
+  const [parked] = await db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(eq(jobs.status, "paused_budget"))
+    .limit(1);
+  return Boolean(parked);
+}
+
 export async function resumeParkedJobs() {
   const resumed = await db
     .update(jobs)

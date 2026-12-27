@@ -364,7 +364,17 @@ describe("read", () => {
     expect(body.intro).toBeNull();
     expect(body.reportCount).toBe(3);
     expect(store.create).not.toHaveBeenCalled();
-    expect(store.intros.size).toBe(0);
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).not.toHaveBeenCalled();
+
+    const paid = goodIntro.map(({ text }) => text);
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: paid } });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: paid } });
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    store.reports.push({ id: "r5", collectedAt: "2025-09-01", score: 88, labName: "Moon Labs" });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).toHaveBeenCalledTimes(1);
   });
 
   test("a written intro comes back on the next read with no Claude call", async () => {
@@ -779,5 +789,12 @@ test("over the monthly Claude cap the intro is the engine text, with no Claude c
   expect(status).toBe(200);
   expect(body.intro).toEqual(engineText);
   expect(store.create).not.toHaveBeenCalled();
-  expect(store.intros.size).toBe(0);
+  expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+  expect(store.create).not.toHaveBeenCalled();
+
+  store.jobs.pop();
+  const paid = goodIntro.map(({ text }) => text);
+  expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: paid } });
+  expect(await getReview()).toMatchObject({ status: 200, body: { intro: paid } });
+  expect(store.create).toHaveBeenCalledTimes(1);
 });

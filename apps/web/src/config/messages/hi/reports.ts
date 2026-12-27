@@ -37,6 +37,13 @@ export const reports: Messages["reports"] = {
     uploadingFile: (name: string) => `${name} अपलोड हो रही है`,
     uploaded: "अपलोड हो गई",
     remove: (name: string) => `${name} हटाएँ`,
+    sharedPrompt: (count: number) =>
+      plural("hi", count, {
+        one: "दूसरे ऐप ने 1 फ़ाइल साझा की है। इसे तभी जोड़ें जब आपने इसे साझा किया हो।",
+        other: `दूसरे ऐप ने ${formatCount("hi", count)} फ़ाइलें साझा की हैं। इन्हें तभी जोड़ें जब आपने इन्हें साझा किया हो।`,
+      }),
+    addShared: "जोड़ें",
+    removeShared: "हटाएँ",
     shared: (count: number) =>
       `${plural("hi", count, { one: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइल जोड़ी।`, other: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइलें जोड़ीं।` })} प्रोफ़ाइल जाँचें। फिर “मेरी रिपोर्ट पढ़ें” चुनें।`,
     photo: {
@@ -49,6 +56,7 @@ export const reports: Messages["reports"] = {
       tooLarge: (name: string, max: number) => `${name} का साइज़ ${max} MB से ज़्यादा है`,
       tooLargeTogether: (max: number) => `इन फ़ाइलों का कुल साइज़ ${max} MB से ज़्यादा है`,
       wrongType: "PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें",
+      unreadable: "MediWise कुछ फ़ाइलें पढ़ नहीं सका। उन फ़ाइलों को फिर से चुनें।",
       longName: "फ़ाइल का नाम 255 अक्षर या उससे छोटा रखें",
       failed: "अपलोड नहीं हो सका। फिर से कोशिश करें।",
       notUploaded: (name: string) => `${name} अपलोड नहीं हुई`,
@@ -78,6 +86,7 @@ export const reports: Messages["reports"] = {
     notOpened: "अभी तक नहीं खुला।",
     opened: (count: number, date: string) =>
       `${formatCount("hi", count)} बार खुला। आख़िरी बार ${date} को खुला।`,
+    offline: review("यह साझा रिपोर्ट देखने के लिए इंटरनेट से जुड़ें।"),
     endedTitle: "यह लिंक बंद हो गया है",
     endedBody: "जिसने आपको यह लिंक भेजा, उनसे नया लिंक माँगें।",
   },

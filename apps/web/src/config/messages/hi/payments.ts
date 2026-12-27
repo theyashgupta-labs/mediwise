@@ -54,6 +54,7 @@ export const payments: Messages["payments"] = {
   buy: {
     title: "रिपोर्ट क्रेडिट खरीदें",
     loadError: "हम क्रेडिट पैक लोड नहीं कर सके।",
+    empty: review("कोई क्रेडिट पैक उपलब्ध नहीं है।"),
     checkoutError: review("पेमेंट विंडो नहीं खुली। फिर से कोशिश करें।"),
     buy: "खरीदें",
     buyPack: (label: string) => `${label} खरीदें`,

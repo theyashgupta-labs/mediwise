@@ -841,3 +841,19 @@ test("a newer web change blocks upload but a docs push does not", { timeout: 30_
     ]);
   }
 });
+
+test("both CI check commands include the script regression suites", () => {
+  const root = new URL("../../", import.meta.url);
+  const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+  for (const name of ["check", "check:static"]) {
+    expect(scripts[name].split(" && ")).toContain("pnpm test:scripts");
+  }
+  const [tool, action, ...patterns] = scripts["test:scripts"].split(" ");
+  expect([tool, action]).toEqual(["vitest", "run"]);
+  const selected = globSync(patterns, { cwd: root });
+  for (const folder of ["scripts", "apps/web/scripts"]) {
+    const tests = globSync(folder + "/*.test.mjs", { cwd: root });
+    expect(tests.length).toBeGreaterThan(0);
+    expect(selected).toEqual(expect.arrayContaining(tests));
+  }
+});

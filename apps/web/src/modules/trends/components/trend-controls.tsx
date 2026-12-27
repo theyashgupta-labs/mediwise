@@ -2,6 +2,7 @@ import { SheetContent } from "@/common/components/controls/overlay-content";
 import { ListFilter } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import {
   Sheet,
@@ -12,7 +13,8 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { activeFilterCount, trendDirections, trendStatuses } from "../config/trends";
+import { trendDirections, trendStatuses } from "../config/search";
+import { activeFilterCount } from "../config/trends";
 import type { TrendSearch, TrendSort, Trends } from "../types";
 
 type TrendControlsProps = {
@@ -71,9 +73,9 @@ function CategoryChips({
   onSearchChange,
   className,
 }: Pick<TrendControlsProps, "categories" | "search" | "onSearchChange"> & { className?: string }) {
-  const t = useT();
+  const t = trendsMessages(useT());
   const category = search.category ?? null;
-  return [{ key: null, label: t.trends.controls.all }, ...categories].map(({ key, label }) => (
+  return [{ key: null, label: t.controls.all }, ...categories].map(({ key, label }) => (
     <Chip
       key={key ?? "all"}
       pressed={category === key}
@@ -94,7 +96,8 @@ export function TrendControls({
   onSearchChange,
 }: TrendControlsProps) {
   const t = useT();
-  const text = t.trends.controls;
+  const trendsText = trendsMessages(t);
+  const text = trendsText.controls;
   const sort = search.sort ?? "change";
   const active = activeFilterCount(search, !wide);
   const chip = "border border-border aria-pressed:border-transparent max-md:h-11";
@@ -163,7 +166,7 @@ export function TrendControls({
                 }
                 className={chip}
               >
-                {t.trends.direction[value]}
+                {trendsText.direction[value]}
               </Chip>
             ))}
           </Group>
@@ -196,7 +199,7 @@ export function TrendControls({
                 })
               }
             >
-              {t.trends.list.clearFilters}
+              {trendsText.list.clearFilters}
             </Button>
           )}
           <SheetClose asChild>
@@ -213,6 +216,7 @@ export function TrendControls({
       <div
         role="group"
         aria-label={text.filter}
+        data-scroll-x
         className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] mask-r-from-[calc(100%-3rem)]"
       >
         <CategoryChips categories={categories} search={search} onSearchChange={onSearchChange} />

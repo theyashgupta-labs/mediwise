@@ -181,6 +181,10 @@ export async function parkJob(job: { id: string; attempts: number }) {
   return repo.parkJob(job);
 }
 
+export async function hasParkedJobs() {
+  return repo.hasParkedJobs();
+}
+
 export async function resumeParkedJobs() {
   const count = await repo.resumeParkedJobs();
   if (count > 0) log.info(`spend under cap, resumed jobs=${count}`);

@@ -1,0 +1,24 @@
+{
+  "profile": {
+    "ageYears": 35,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Vitamin A",
+      "value": 1.4,
+      "unit": "µmol/L"
+    },
+    {
+      "rawName": "Vitamin E",
+      "value": 12,
+      "unit": "µmol/L"
+    },
+    {
+      "rawName": "Vitamin B6",
+      "value": 6,
+      "unit": "ng/mL"
+    }
+  ]
+}

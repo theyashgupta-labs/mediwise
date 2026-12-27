@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { profilesMessages } from "@/config/messages/profiles";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
@@ -15,13 +18,13 @@ type FamilyListProps = {
 };
 
 const textLink =
-  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring";
 
 function MemberSummary({ member, today }: { member: FamilyMember; today: Date }) {
   const t = useT();
-  const text = t.dashboard.family;
+  const text = dashboardMessages(t).family;
   const { latest } = member;
-  const relation = t.profiles.relation[member.relation];
+  const relation = profilesMessages(t).relation[member.relation];
   if (!latest) {
     return (
       <span className="min-w-0 flex-1">
@@ -55,7 +58,7 @@ function MemberSummary({ member, today }: { member: FamilyMember; today: Date })
         <span className="shrink-0 text-right">
           <span className="block font-mono font-medium">{latest.score}</span>
           <span className="block text-xs text-muted-foreground capitalize">
-            {latest.tier && t.report.summary.tiers[latest.tier]}
+            {latest.tier && reportMessages(t).summary.tiers[latest.tier]}
           </span>
         </span>
       )}
@@ -64,25 +67,28 @@ function MemberSummary({ member, today }: { member: FamilyMember; today: Date })
 }
 
 export function FamilyList({ members, activeId, today, onSelect }: FamilyListProps) {
-  const text = useT().dashboard.family;
+  const text = dashboardMessages(useT()).family;
   return (
     <Section id="your-family" title={text.title}>
       {members.length < 2 ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3">
+        <div
+          data-card
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3"
+        >
           <p className="text-muted-foreground">{text.empty}</p>
           <Link to="/profiles" className={textLink}>
             {text.add}
           </Link>
         </div>
       ) : (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+        <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
           {members.map((member) => (
             <li key={member.id} className="flex items-center" data-testid="family-row">
               <button
                 type="button"
                 aria-current={member.id === activeId || undefined}
                 onClick={() => onSelect(member.id)}
-                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-accent/60"
+                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-accent/60"
               >
                 <MemberSummary member={member} today={today} />
               </button>

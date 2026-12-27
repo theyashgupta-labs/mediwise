@@ -186,6 +186,37 @@ test("the Claude client rejects without retrying when the response body fails", 
   expectBilling(await call.catch((error: unknown) => error), true);
 });
 
+test("a stalled HTTP 200 body times out after 180 seconds with one possible charge", async () => {
+  const { fetch, create, Anthropic, expectBilling } = await setup();
+  fetch.mockResolvedValueOnce(
+    new Response(new ReadableStream<Uint8Array>(), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const settled = vi.fn();
+    const call = create();
+    void call.then(settled, settled);
+
+    await vi.advanceTimersByTimeAsync(179_999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledOnce();
+    await expect(call).rejects.toMatchObject({
+      cause: expect.any(Anthropic.APIConnectionTimeoutError),
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expectBilling(await call.catch((error: unknown) => error), true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 function connectTimeout() {
   return Object.assign(new Error("Connect Timeout Error"), {
     name: "ConnectTimeoutError",

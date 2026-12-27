@@ -19,7 +19,11 @@ export function AdminContainer() {
   if (credits.isPending) return <LoadingState variant="page" />;
   if (credits.isError) {
     return (
-      <ErrorState message="The credit history did not load." onRetry={() => credits.refetch()} />
+      <ErrorState
+        level={1}
+        message="The credit history did not load."
+        onRetry={() => credits.refetch()}
+      />
     );
   }
   if (!credits.data) return <NotFoundState />;

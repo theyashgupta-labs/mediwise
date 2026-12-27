@@ -75,7 +75,9 @@ function payload(bytes) {
 function readDiff(dir, name) {
   const path = join(dir, name);
   if (!existsSync(path + ".json")) return { name };
-  const diff = payload(readFileSync(path + ".diff"));
+  const bytes = readFileSync(path + ".diff");
+  if (!bytes.toString().trim()) return { name };
+  const diff = payload(bytes);
   if (diff.length > 65000) return { name };
   const { base, passed } = JSON.parse(readFileSync(path + ".json", "utf8"));
   return { name, base, passed, diff };

@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import type { FindingDraft, Visit } from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ClaimLostError } from "../../common/errors.js";
@@ -436,7 +437,7 @@ describe("writeFindings", () => {
 
   const rejectedBody = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
   test.each([
-    ["throws", new Error("Provider unavailable")],
+    ["throws", new Anthropic.APIConnectionTimeoutError()],
     ["returns no bodies", toolUse([])],
     ["fails validation again", toolUse([rejectedBody])],
     ["has invalid tool input", toolUse([{ ...tshBody, body: "" }])],
@@ -447,7 +448,10 @@ describe("writeFindings", () => {
       if (retry instanceof Error) edge.create.mockRejectedValueOnce(retry);
       else edge.create.mockResolvedValueOnce(retry);
 
-      const findings = await writeFindings([tsh, liver, settledAlert], [visit], stepUsage("stub"));
+      const usage: FindingsUsage = stepUsage("stub");
+      const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+      expect(usage.failed).toBe(retry instanceof Error ? 1 : undefined);
 
       expect(edge.create).toHaveBeenCalledTimes(2);
       expect(findings.map(({ body }) => body)).toEqual([
@@ -457,6 +461,12 @@ describe("writeFindings", () => {
       ]);
     },
   );
+
+  test("a new findings write clears a previous failure even with no drafts", async () => {
+    const usage: FindingsUsage = { ...stepUsage("stub"), failed: 1 };
+    await writeFindings([], [visit], usage);
+    expect(usage.failed).toBeUndefined();
+  });
 
   test("a lost job claim on the retry still stops the write", async () => {
     const error = new ClaimLostError("missing");

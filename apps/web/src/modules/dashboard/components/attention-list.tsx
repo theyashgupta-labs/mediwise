@@ -5,6 +5,7 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { formatDelta } from "@/modules/markers";
@@ -19,7 +20,7 @@ type AttentionListProps = {
 };
 
 function AttentionRow({ item }: { item: AttentionItem }) {
-  const text = useT().dashboard.attention;
+  const text = dashboardMessages(useT()).attention;
   const date = formatShortPlainDate(item.date);
   const change =
     item.kind === "marker" && item.previous
@@ -37,7 +38,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
         ? markerLink(item.reportId, item.markerKey)
         : studiesLink(item.reportId))}
       data-testid="attention-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 lg:gap-x-4">
         <span className="min-w-0 flex-1 basis-24">
@@ -66,8 +67,8 @@ function AttentionRow({ item }: { item: AttentionItem }) {
 }
 
 export function AttentionList({ items, first }: AttentionListProps) {
-  const t = useT();
-  const text = t.dashboard.attention;
+  const t = dashboardMessages(useT());
+  const text = t.attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
   const filterable = items.length > first;
   const filter = filterable ? picked : "all";
@@ -75,7 +76,9 @@ export function AttentionList({ items, first }: AttentionListProps) {
   return (
     <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
       {items.length === 0 ? (
-        <p className="rounded-xl border bg-card p-4 text-muted-foreground">{text.none}</p>
+        <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
+          {text.none}
+        </p>
       ) : (
         <div className="space-y-3">
           {filterable && (
@@ -95,7 +98,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
             </div>
           )}
           {shown.length === 0 ? (
-            <p className="rounded-xl border bg-card p-4 text-muted-foreground">
+            <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
               {text.noneInFilter}
             </p>
           ) : (
@@ -103,6 +106,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
               items={shown}
               first={first}
               itemKey={(item) => `${item.kind}-${item.markerKey ?? item.name}`}
+              data-card
               className="overflow-hidden rounded-xl border bg-card"
             >
               {(item) => <AttentionRow item={item} />}

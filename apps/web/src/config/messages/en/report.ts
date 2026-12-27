@@ -37,8 +37,7 @@ export const report = {
     score: (score: number | null) => `Your score is ${score}.`,
     coverage: (panel: string, measured: number, core: number) =>
       `${panel}, ${formatCount("en", measured)} of ${formatCount("en", core)} core markers`,
-    verdictHint:
-      "This sentence counts only the markers in your score that have a calibrated range. The report title counts all markers.",
+    verdictHint: "This sentence and the report title can count different markers.",
     capped: (measured: number, core: number) =>
       `We capped the score. This report has ${formatCount("en", measured)} of ${formatCount("en", core)} core markers.`,
     tiers: {
@@ -146,7 +145,7 @@ export const report = {
     kinds: { retest: "Retest", supplement: "Supplement", measure: "Measure" },
   },
   unmeasured: {
-    empty: "This report has every core marker.",
+    empty: "MediWise suggests no more markers for this report.",
     intro:
       "This report does not have these markers. A report with more markers makes your score more accurate.",
   },

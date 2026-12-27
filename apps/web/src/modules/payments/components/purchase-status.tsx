@@ -1,5 +1,6 @@
 import { CircleCheck, Clock } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 
 type PurchaseStatusProps = {
   status: "waiting" | "paid" | "late";
@@ -7,7 +8,7 @@ type PurchaseStatusProps = {
 };
 
 export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
-  const t = useT();
+  const t = paymentsMessages(useT());
   return (
     <p
       role="status"
@@ -20,9 +21,9 @@ export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
       ) : (
         <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
       )}
-      {status === "waiting" && t.payments.status.waiting}
-      {status === "paid" && t.payments.status.paid(credits)}
-      {status === "late" && t.payments.status.late}
+      {status === "waiting" && t.status.waiting}
+      {status === "paid" && t.status.paid(credits)}
+      {status === "late" && t.status.late}
     </p>
   );
 }

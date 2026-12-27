@@ -4,6 +4,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { setLocale, useLocale, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { useTheme } from "@/common/hooks/use-theme";
 import { SecurityContainer, useSession, useSignOut } from "@/modules/auth";
 import { useMe, useMeMutations } from "@/modules/me";
@@ -38,11 +39,12 @@ export function SettingsContainer() {
   const { update, download, remove } = useMeMutations();
   const { theme, setTheme } = useTheme();
   const locale = useLocale();
-  const signOut = useSignOut();
+  const signOut = useSignOut({ accountDeleted: true });
   const [open, setOpen] = useState<OpenField>();
   const [deleting, setDeleting] = useState(false);
   const panelId = useId();
   const t = useT();
+  const profilesText = profilesMessages(t);
   const copy = t.settings;
   const self = profiles.data?.find((profile) => profile.isSelf);
   const googleLinked = session?.user.identities?.some((identity) => identity.provider === "google");
@@ -162,7 +164,7 @@ export function SettingsContainer() {
             onDownload={() => download.mutate()}
             csv={
               active && {
-                caption: t.profiles.rowsFor(t.profiles.rows(active.valueCount), active.name),
+                caption: profilesText.rowsFor(profilesText.rows(active.valueCount), active.name),
                 downloading: csv.isPending,
                 error: csv.error?.message,
                 onDownload: () => csv.mutate(active),

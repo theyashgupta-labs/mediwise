@@ -1,0 +1,70 @@
+{
+  "markers": [
+    {
+      "markerKey": "hemoglobin",
+      "value": 12.5,
+      "unit": "g/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 12,
+        "optimalHigh": 16,
+        "watchLow": 11,
+        "watchHigh": 16.5,
+        "source": "whoAnaemia2024"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "zinc",
+      "value": 72,
+      "unit": "µg/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 70,
+        "optimalHigh": null,
+        "watchLow": 59,
+        "watchHigh": null,
+        "source": "izincg2012"
+      },
+      "deviation": 0
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": 100,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": 100
+    },
+    "coverage": {
+      "measured": 1,
+      "core": 16,
+      "pct": 6
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "All 2 markers sit in your calibrated ranges. Nothing needs to move first.",
+  "moveFirst": [],
+  "followUps": [],
+  "patterns": [],
+  "doctorQuestions": []
+}

@@ -3,7 +3,11 @@ import { uuidSchema } from "../../common/validate.js";
 
 export const listReportsQuerySchema = z.object({
   profileId: z.uuid(),
-  cursor: z.iso.datetime().optional(),
+  cursor: z.iso
+    .datetime()
+    .max(27)
+    .refine((cursor) => !cursor.startsWith("0000"))
+    .optional(),
 });
 
 export const siblingsQuerySchema = listReportsQuerySchema.pick({ profileId: true });

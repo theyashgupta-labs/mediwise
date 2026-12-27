@@ -34,6 +34,7 @@ import { errorMessage, log } from "../../middleware/logger.js";
 import { classifyPages } from "../classification/index.js";
 import {
   addUnrecordedCall,
+  callTool,
   checkedLabName,
   extractReport,
   isClaudeConnectionError,
@@ -452,8 +453,13 @@ async function narrate(
   completed?: ReportReads,
 ) {
   if (completed?.narrative !== undefined) return completed.narrative;
+  let attempted = false;
   try {
-    const narrative = await writeNarrative(output, profile, usage);
+    const narrative = await writeNarrative(output, profile, usage, (...args) => {
+      attempted = true;
+      return callTool(...args);
+    });
+    if (!attempted) return undefined;
     if (completed) completed.narrative = narrative;
     return narrative;
   } catch (error) {
@@ -487,6 +493,7 @@ async function describeFindings(
     if (error instanceof ClaimLostError) throw error;
     await assertJobClaim("write");
     const name = error instanceof Error ? error.name : "unknown";
+    usage.failed = 1;
     log.error(`process_report report=${reportId} step=findings error=${name}`);
     return fallbackFindings(drafts);
   }
@@ -630,8 +637,10 @@ export async function readReport(
 
   const narrative = hasLab
     ? await narrate(reportId, output, profile, usage.narrative, completed)
-    : null;
-  step("narrative", ` status=${narrative ? "done" : "failed"}`);
+    : undefined;
+  const narrativeStatus: "done" | "failed" | null =
+    narrative === undefined ? null : narrative ? "done" : "failed";
+  step("narrative", ` status=${narrativeStatus ?? "skipped"}`);
 
   const results = new Map(output.markers.map((result) => [result.markerKey, result]));
   const printedRows = rows.map((marker, i) => {
@@ -705,7 +714,8 @@ export async function readReport(
     hasLab,
     profile,
     output,
-    narrative,
+    narrative: narrative ?? null,
+    narrativeStatus,
     markerFiles,
     markerRows,
     derivedRows,
@@ -1202,7 +1212,7 @@ async function readReportFiles(
         patterns: scored ? scored.output.patterns : [],
         doctorQuestions,
         narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
-        narrativeStatus: scored ? (scored.narrative ? "done" : "failed") : null,
+        narrativeStatus: scored?.narrativeStatus ?? null,
       },
       markers,
       read?.suggestions ?? [],

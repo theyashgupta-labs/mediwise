@@ -1,6 +1,7 @@
 import { FormError } from "@/common/components/form-error";
 import { DialogContent } from "@/common/components/controls/overlay-content";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Button } from "@/common/components/controls/button";
 import {
   Dialog,
@@ -26,7 +27,7 @@ export function ClearChatDialog({
   onConfirm,
   onOpenChange,
 }: ClearChatDialogProps) {
-  const t = useT().assistant.clearDialog;
+  const t = assistantMessages(useT()).clearDialog;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>

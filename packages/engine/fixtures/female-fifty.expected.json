@@ -1,0 +1,313 @@
+{
+  "markers": [
+    {
+      "markerKey": "esr",
+      "value": 25,
+      "unit": "mm/hr",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 30,
+        "watchLow": null,
+        "watchHigh": 45,
+        "source": "dacie2017"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "ck_total",
+      "value": 240,
+      "unit": "U/L",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 192,
+        "watchLow": null,
+        "watchHigh": 400,
+        "source": "tietz2022"
+      },
+      "deviation": 0.25
+    },
+    {
+      "markerKey": "copper",
+      "value": 76,
+      "unit": "µg/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 80,
+        "optimalHigh": 155,
+        "watchLow": 70,
+        "watchHigh": 175,
+        "source": "tietz2022"
+      },
+      "deviation": -0.053
+    },
+    {
+      "markerKey": "uric_acid",
+      "value": 6.4,
+      "unit": "mg/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 6,
+        "watchLow": null,
+        "watchHigh": 7,
+        "source": "tietz2022"
+      },
+      "deviation": 0.067
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": 100,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": null,
+      "electrolytes": null,
+      "urate": 60,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": 60
+    },
+    "coverage": {
+      "measured": 0,
+      "core": 16,
+      "pct": 0
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "1 of 4 markers sit in your calibrated ranges. Creatine kinase is the one to move first.",
+  "moveFirst": [
+    {
+      "markerKey": "ck_total",
+      "severity": "out_of_optimal",
+      "reason": "Creatine kinase is 240 U/L, above your optimal range of up to 192 U/L."
+    },
+    {
+      "markerKey": "uric_acid",
+      "severity": "out_of_optimal",
+      "reason": "Uric acid is 6.4 mg/dL, above your optimal range of up to 6 mg/dL."
+    },
+    {
+      "markerKey": "copper",
+      "severity": "out_of_optimal",
+      "reason": "Copper is 76 µg/dL, below your optimal range of 80 to 155 µg/dL."
+    }
+  ],
+  "followUps": [
+    {
+      "kind": "measure",
+      "markerKey": "glucose_fasting",
+      "rank": 1
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hba1c",
+      "rank": 2
+    },
+    {
+      "kind": "measure",
+      "markerKey": "insulin_fasting",
+      "rank": 3
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ldl_cholesterol",
+      "rank": 4
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hdl_cholesterol",
+      "rank": 5
+    },
+    {
+      "kind": "measure",
+      "markerKey": "triglycerides",
+      "rank": 6
+    },
+    {
+      "kind": "measure",
+      "markerKey": "apolipoprotein_b",
+      "rank": 7
+    },
+    {
+      "kind": "measure",
+      "markerKey": "lipoprotein_a",
+      "rank": 8
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hs_crp",
+      "rank": 9
+    },
+    {
+      "kind": "measure",
+      "markerKey": "alt",
+      "rank": 10
+    },
+    {
+      "kind": "measure",
+      "markerKey": "creatinine",
+      "rank": 11
+    },
+    {
+      "kind": "measure",
+      "markerKey": "tsh",
+      "rank": 12
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_d",
+      "rank": 13
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_b12",
+      "rank": 14
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ferritin",
+      "rank": 15
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hemoglobin",
+      "rank": 16
+    }
+  ],
+  "unmeasured": [
+    {
+      "markerKey": "glucose_fasting",
+      "name": "Fasting glucose",
+      "description": "Your blood sugar after at least eight hours without food."
+    },
+    {
+      "markerKey": "hba1c",
+      "name": "HbA1c",
+      "description": "Your average blood sugar over the last two to three months."
+    },
+    {
+      "markerKey": "insulin_fasting",
+      "name": "Fasting insulin",
+      "description": "How much insulin your body needs to keep fasting sugar steady."
+    },
+    {
+      "markerKey": "ldl_cholesterol",
+      "name": "LDL cholesterol",
+      "description": "The main cholesterol that collects in artery walls."
+    },
+    {
+      "markerKey": "hdl_cholesterol",
+      "name": "HDL cholesterol",
+      "description": "The cholesterol that removes fat from your arteries."
+    },
+    {
+      "markerKey": "triglycerides",
+      "name": "Triglycerides",
+      "description": "The main form of fat stored and carried in your blood."
+    },
+    {
+      "markerKey": "apolipoprotein_b",
+      "name": "Apolipoprotein B",
+      "description": "A count of the particles that can build plaque in arteries."
+    },
+    {
+      "markerKey": "lipoprotein_a",
+      "name": "Lipoprotein(a)",
+      "description": "An inherited cholesterol particle that raises heart risk."
+    },
+    {
+      "markerKey": "hs_crp",
+      "name": "High-sensitivity CRP",
+      "description": "Low-grade inflammation linked with heart and metabolic risk."
+    },
+    {
+      "markerKey": "alt",
+      "name": "ALT (SGPT)",
+      "description": "The enzyme that best reflects strain on liver cells."
+    },
+    {
+      "markerKey": "creatinine",
+      "name": "Creatinine",
+      "description": "A muscle waste product that shows how well kidneys filter."
+    },
+    {
+      "markerKey": "tsh",
+      "name": "Thyroid stimulating hormone",
+      "description": "The brain's signal to the thyroid, the best single thyroid marker."
+    },
+    {
+      "markerKey": "vitamin_d",
+      "name": "Vitamin D (25-OH)",
+      "description": "Your vitamin D stores, key for bones, muscles and immunity."
+    },
+    {
+      "markerKey": "vitamin_b12",
+      "name": "Vitamin B12",
+      "description": "A vitamin for nerves and red blood cells, found in animal foods."
+    },
+    {
+      "markerKey": "ferritin",
+      "name": "Ferritin",
+      "description": "Your body's iron stores."
+    },
+    {
+      "markerKey": "hemoglobin",
+      "name": "Hemoglobin",
+      "description": "The oxygen-carrying protein in red blood cells."
+    }
+  ],
+  "patterns": [
+    {
+      "key": "gout_risk",
+      "name": "Gout risk",
+      "description": "Uric acid above the optimal range.",
+      "severity": "watch",
+      "whatItSuggests": "High uric acid can form crystals in the joints. It also often goes with high blood pressure and insulin resistance.",
+      "whatToDo": "Retest uric acid in 3 months. Speak with your doctor if a joint becomes painful or swollen.",
+      "askDoctor": [
+        "My uric acid is high. What is my risk of gout?"
+      ],
+      "sources": [
+        {
+          "id": "acrGout2020",
+          "title": "2020 American College of Rheumatology Guideline for the Management of Gout. FitzGerald JD et al., Arthritis Care Res",
+          "year": 2020,
+          "url": "https://doi.org/10.1002/acr.24180"
+        },
+        {
+          "id": "eularGout2016",
+          "title": "2016 updated EULAR evidence-based recommendations for the management of gout. Richette P et al., Ann Rheum Dis",
+          "year": 2017,
+          "url": "https://doi.org/10.1136/annrheumdis-2016-209707"
+        }
+      ],
+      "matched": [
+        {
+          "markerKey": "uric_acid",
+          "name": "Uric acid",
+          "value": 6.4,
+          "unit": "mg/dL"
+        }
+      ]
+    }
+  ],
+  "doctorQuestions": [
+    "My uric acid is high. What is my risk of gout?"
+  ]
+}
