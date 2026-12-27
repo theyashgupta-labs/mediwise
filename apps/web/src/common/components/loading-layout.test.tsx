@@ -10,3 +10,10 @@ test("startup displays the same page skeleton and loading label as a page reques
   expect(startup).toContain('data-slot="skeleton"');
   expect(startup).toBe(renderToStaticMarkup(<LoadingState variant="page" />));
 });
+
+test("startup shows a status and skeleton without text while the locale loads", () => {
+  const startup = renderToStaticMarkup(<StartupLoading variant="page" omitLabel />);
+  expect(startup).toContain('role="status"');
+  expect(startup).toContain('data-slot="skeleton"');
+  expect(startup.replace(/<[^>]+>/g, "")).toBe("");
+});

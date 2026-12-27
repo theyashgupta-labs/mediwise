@@ -11,7 +11,7 @@ import "./styles/globals.css";
 window.addEventListener("vite:preloadError", reloadForNewBuild);
 
 const root = createRoot(document.getElementById("root")!);
-root.render(<LoadingState variant="page" />);
+root.render(<LoadingState variant="page" omitLabel />);
 
 void initializeLocale().then(() => {
   showStartupLoading(router);

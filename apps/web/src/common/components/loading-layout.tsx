@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { useT } from "@/common/hooks/use-locale";
 
 type LoadingStateProps = {
+  omitLabel?: boolean;
   skeleton?: ComponentType<{ className: string }>;
   variant: "list" | "card" | "page";
 };
@@ -10,11 +11,15 @@ function Placeholder({ className }: { className: string }) {
   return <div data-slot="skeleton" className={`animate-pulse rounded-md bg-muted ${className}`} />;
 }
 
-export function LoadingState({ variant, skeleton: Skeleton = Placeholder }: LoadingStateProps) {
+export function LoadingState({
+  variant,
+  skeleton: Skeleton = Placeholder,
+  omitLabel,
+}: LoadingStateProps) {
   const t = useT();
   return (
     <div role="status" aria-live="polite" className="space-y-4">
-      <span className="sr-only">{t.common.loading}</span>
+      {!omitLabel && <span className="sr-only">{t.common.loading}</span>}
       {variant === "page" && (
         <div className="space-y-3 pb-6">
           <Skeleton className="h-9 w-56" />

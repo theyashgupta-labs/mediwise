@@ -45,7 +45,7 @@ test("the entry shows loading until the device language is ready", async () => {
     await act(async () => {
       await import("../main");
     });
-    expect(screen.getByRole("status").textContent).toBe(messages.hi.common.loading);
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.queryByRole("heading")).toBeNull();
   } finally {
     download.mockRestore();
