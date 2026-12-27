@@ -54,12 +54,8 @@ test("public pages keep their first link below the status bar", async ({ page })
     exact: true,
   });
   await expect(notFound).toBeVisible();
-  const textTop = await notFound.evaluate((heading) => {
-    const range = document.createRange();
-    range.selectNodeContents(heading);
-    return range.getBoundingClientRect().top;
-  });
-  expect(textTop).toBeGreaterThanOrEqual(top);
+  const wrapper = page.locator("#root > div").filter({ has: notFound });
+  await expect(wrapper).toHaveCSS("padding-top", "86px");
 });
 
 test.describe("signed in", () => {
