@@ -98,7 +98,7 @@ async function family() {
     .route("/reports", reportEpisodeRoutes)
     .onError(handleError);
 
-  function call(method: string, path: string, body?: object) {
+  async function call(method: string, path: string, body?: object) {
     return app.request(path, {
       method,
       headers: { "Content-Type": "application/json" },
