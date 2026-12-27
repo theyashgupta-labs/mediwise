@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { FindingsUsage } from "../modules/findings/index.js";
 
 const edge = vi.hoisted(() => ({
   query: vi.fn<(sql: string, params: unknown[]) => Promise<{ rows: string[][] }>>(),
@@ -21,7 +20,7 @@ vi.mock("../middleware/logger.js", () => ({
   log: { warn: edge.warn, info: edge.info, error: vi.fn() },
 }));
 vi.mock("../modules/reports/index.js", () => ({ processReport: edge.processReport }));
-vi.mock("../modules/extraction/index.js", () => ({ reportUsage: () => ({ findings: {} }) }));
+vi.mock("../modules/extraction/index.js", () => ({ reportUsage: () => ({}) }));
 vi.mock("../modules/spend/index.js", () => ({
   isOverBudget: edge.isOverBudget,
   userCostCentsLastDay: edge.userCostCentsLastDay,
@@ -65,48 +64,13 @@ test.each([
   edge.query.mockResolvedValue({ rows: [["a", "owner-1"]] });
   await import("./reread-reports.js");
 
-  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", { findings: {} }, reclassify);
-  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", { findings: {} });
+  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", {}, reclassify);
+  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", {});
   const [sql, params] = edge.query.mock.calls[0]!;
   expect(params).toEqual(["done", "processing"]);
   expect(sql).toContain('select "reports"."id", "profiles"."owner_user_id"');
   expect(sql).toContain('inner join "profiles" on "profiles"."id" = "reports"."profile_id"');
   expect(sql).toContain(`where ${saved} order by "reports"."id"`);
-});
-
-test("successful re-reads set and clear the findings failure on the latest read job", async () => {
-  edge.query.mockResolvedValueOnce({
-    rows: [
-      ["a", "owner-1"],
-      ["b", "owner-2"],
-    ],
-  });
-  edge.processReport.mockImplementationOnce(async (_id, usage: { findings: FindingsUsage }) => {
-    usage.findings.failed = 1;
-    return true;
-  });
-  await import("./reread-reports.js");
-
-  const updates = edge.query.mock.calls.slice(1);
-  expect(updates).toHaveLength(2);
-  for (const [index, [sql, params]] of updates.entries()) {
-    expect(sql).toContain('update "jobs" set "usage" =');
-    expect(sql).toContain('"jobs"."usage" is not null');
-    expect(sql).toContain('"jobs"."kind" =');
-    expect(sql).toContain(`"jobs"."payload"->>'reportId'`);
-    expect(sql).toContain('order by "jobs"."created_at" desc, "jobs"."id" desc limit');
-    expect(params).toEqual(["process_report", index === 0 ? "a" : "b", 1]);
-    expect(sql).not.toMatch(/updated_at|input_tokens|output_tokens|error/);
-  }
-  expect(updates[0]![0]).toContain(`jsonb_set("jobs"."usage", '{findings,failed}', '1')`);
-  expect(updates[1]![0]).toContain("#- '{findings,failed}'");
-});
-
-test("a skipped or thrown re-read leaves the findings result unchanged", async () => {
-  edge.processReport.mockResolvedValue(false).mockRejectedValueOnce(new Error("Read failed"));
-  await import("./reread-reports.js");
-
-  expect(edge.query.mock.calls.some(([sql]) => sql.startsWith('update "jobs"'))).toBe(false);
 });
 
 test("all reports finish with the exit code unset", async () => {
@@ -203,8 +167,8 @@ test("a failed read records owner usage before the next monthly check", async ()
   edge.isOverBudget.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await import("./reread-reports.js");
 
-  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", { findings: {} }, false);
-  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", { findings: {} });
+  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", {}, false);
+  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", {});
   expect(edge.warn).toHaveBeenCalledExactlyOnceWith(
     "reread stopped at monthly cap report=b, 2 reports not read, run again with --from=b",
   );
@@ -226,8 +190,8 @@ test("the second owner's daily cap stops all remaining reads", async () => {
   );
   await import("./reread-reports.js");
 
-  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", { findings: {} }, false);
-  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", { findings: {} });
+  expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("a", {}, false);
+  expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-1", {});
   expect(edge.warn).toHaveBeenCalledExactlyOnceWith(
     "reread stopped at daily cap report=b, 2 reports not read, run again with --from=b",
   );
@@ -253,7 +217,7 @@ test.each([{ args: ["--from=b"] }, { args: ["--from", "b"] }])(
     const [sql, params] = edge.query.mock.calls[0]!;
     expect(params).toEqual(["done", "processing", "b"]);
     expect(sql).toContain(`where (${saved} and "reports"."id" >= $3) order by "reports"."id"`);
-    expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("b", { findings: {} }, true);
-    expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-2", { findings: {} });
+    expect(edge.processReport).toHaveBeenCalledExactlyOnceWith("b", {}, true);
+    expect(edge.recordUsage).toHaveBeenCalledExactlyOnceWith("owner-2", {});
   },
 );

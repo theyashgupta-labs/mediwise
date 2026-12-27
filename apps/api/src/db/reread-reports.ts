@@ -1,8 +1,7 @@
-import { and, desc, eq, gte, inArray, isNotNull, notExists, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, notExists, or } from "drizzle-orm";
 import { parseArgs } from "node:util";
 import { errorMessage, log } from "../middleware/logger.js";
 import { reportUsage } from "../modules/extraction/index.js";
-import type { FindingsUsage } from "../modules/findings/index.js";
 import { processReport } from "../modules/reports/index.js";
 import {
   isOverBudget,
@@ -17,22 +16,6 @@ import { jobs, profiles, reports } from "./schema.js";
 async function reachedCap(ownerUserId: string) {
   if (await isOverBudget()) return "monthly";
   if ((await userCostCentsLastDay(ownerUserId)) >= userDailyCostCapCents) return "daily";
-}
-
-async function saveFindingsResult(reportId: string, findings: FindingsUsage) {
-  const latest = db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(and(eq(jobs.kind, "process_report"), sql`${jobs.payload}->>'reportId' = ${reportId}`))
-    .orderBy(desc(jobs.createdAt), desc(jobs.id))
-    .limit(1);
-  const usage = findings.failed
-    ? sql`jsonb_set(${jobs.usage}, '{findings,failed}', '1')`
-    : sql`${jobs.usage} #- '{findings,failed}'`;
-  await db
-    .update(jobs)
-    .set({ usage })
-    .where(and(inArray(jobs.id, latest), isNotNull(jobs.usage)));
 }
 
 /** Atomic replacement lets a failed re-read return to done with its old rows. */
@@ -66,10 +49,8 @@ async function rereadReports(reclassify: boolean, from?: string) {
     }
     const usage = reportUsage();
     try {
-      if (await processReport(id, usage, reclassify)) {
-        await saveFindingsResult(id, usage.findings);
-        done++;
-      } else skipped++;
+      if (await processReport(id, usage, reclassify)) done++;
+      else skipped++;
     } catch (error) {
       failed++;
       log.error(`reread report=${id} error=${errorMessage(error)}`);

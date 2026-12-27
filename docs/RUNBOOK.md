@@ -173,7 +173,7 @@ The list shows the newest reports first.
 
 The report status stays `done` in both cases. The admin page offers no Re-read action for these reports.
 The findings label comes from the latest `process_report` job.
-A successful re-read updates the findings result only if that job has usage data.
+A re-read with `db:reread-reports` does not change this label. Read the script log for findings errors.
 Cleanup deletes completed jobs after 30 days, once their month ends.
 The findings label disappears with the job. A narrative failure stays on the report.
 
