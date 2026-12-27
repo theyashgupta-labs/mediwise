@@ -23,11 +23,13 @@ function bmiReadings(items: Normalised[], profile: EngineProfile) {
   const weights = new Set<number>();
   let heightCount = 0;
   let weightCount = 0;
-  let printed = false;
+  const printed: number[] = [];
   let unchecked = false;
   const results: MarkerResult[] = [];
   for (const { entry, value, canonical } of items) {
-    if (entry.key === "bmi" && canonical && Number.isFinite(value)) printed = true;
+    if (entry.key === "bmi" && canonical && typeof value === "number" && Number.isFinite(value)) {
+      printed.push(value);
+    }
     if (entry.key !== "height" && entry.key !== "weight") continue;
     if (!String(value).trim()) continue;
     if (!canonical || typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -40,10 +42,13 @@ function bmiReadings(items: Normalised[], profile: EngineProfile) {
     if (entry.key === "height") heightCount++;
     else weightCount++;
   }
-  if (!heightCount || !weightCount || (printed && heightCount === 1 && weightCount === 1)) {
+  const singlePair = heightCount === 1 && weightCount === 1;
+  if (!heightCount || !weightCount || (singlePair && printed.length && unchecked)) {
     return { results, unchecked: false };
   }
-  if (heights.size > 1 && weights.size > 1) return { results, unchecked: true };
+  if (heights.size > 1 && Math.max(...weights) - Math.min(...weights) > 0.5) {
+    return { results, unchecked: true };
+  }
   for (const height of heights) {
     for (const weight of weights) {
       const raw = computeDerived(bmi, { height, weight });
@@ -52,6 +57,7 @@ function bmiReadings(items: Normalised[], profile: EngineProfile) {
         continue;
       }
       const value = round(raw, bmi.precision);
+      if (singlePair && printed.some((reading) => Math.abs(reading - value) <= 0.5)) continue;
       results.push(assess({ entry: bmi, value, unit: bmi.unit, canonical: true }, profile).result);
     }
   }

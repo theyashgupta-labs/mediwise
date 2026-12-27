@@ -2267,7 +2267,9 @@ test("an identity photo is marked before the next damaged photo causes a 422", a
   expect(calls).toEqual([1, 2]);
 });
 
-function stubStudies(answer: (photo: number) => Promise<object> = async () => ({ studies: [] })) {
+function stubStudies(
+  answer: (photo: number) => Promise<object> = async (photo) => studyResult(photo),
+) {
   for (const file of files.rows) file.pageClasses = ["imaging_report"];
   const active = { scan: 0, text: 0 };
   const overlaps = { scan: [] as number[], text: [] as number[] };
@@ -2313,7 +2315,7 @@ test("each study model finishes its first call before running its remaining call
   }
   const overlaps = stubStudies(async () => {
     await delay(10);
-    return { studies: [] };
+    return studyResult(1);
   });
   const usage = reportUsage();
   await processReport("r", usage);
@@ -2551,6 +2553,108 @@ async function labWithoutBirthDate(
   return calls;
 }
 
+const clearLab = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+const uncheckedPage =
+  "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.";
+
+test("a successful study read with no rows blocks the all-clear beside a scored lab", async () => {
+  const input = studyResult(1);
+  input.studies = [];
+  await labWithoutBirthDate(true, 42, input);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
+
+test("a scan without a film cannot cancel an unchecked study page", async () => {
+  await photos([1, 2]);
+  stubStudies(async (photo) => (photo === 1 ? { studies: [] } : studyResult(2)));
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+  );
+});
+
+test("a film beside a scored lab blocks the all-clear", async () => {
+  await labWithoutBirthDate(true, 42);
+  files.rows[1]!.pageClasses = ["raw_image"];
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    score: expect.any(Number),
+    verdict: uncheckedPage,
+  });
+});
+
+test("a raw image inside a lab PDF blocks the all-clear", async () => {
+  await labWithoutBirthDate(false, 42);
+  const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+  files.rows[0]!.mime = "application/pdf";
+  files.rows[0]!.pageClasses = ["lab_panel", "raw_image"];
+  files.raw.set("path-0", pdf);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(uncheckedPage);
+});
+
+test.each(["xray", "ct", "mri", "ultrasound", "other", "ecg"])(
+  "a lab verdict counts a two-page film file once and checks it against a %s study",
+  async (kind) => {
+    const input = studyResult(1);
+    input.studies[0]!.kind = kind;
+    await labWithoutBirthDate(true, 42, input);
+    const pdf = await readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url));
+    files.rows.push({
+      id: "film",
+      storagePath: "film.pdf",
+      mime: "application/pdf",
+      pageClasses: ["raw_image", "raw_image"],
+    });
+    files.raw.set("film.pdf", pdf);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
+      kind === "other" || kind === "ecg" ? uncheckedPage : clearLab,
+    );
+  },
+);
+
+test("an empty scan leaves both its page and its film unchecked beside a lab", async () => {
+  const input = studyResult(1);
+  input.studies[0]!.measurements = [];
+  await labWithoutBirthDate(true, 42, input);
+  files.rows.push({
+    id: "film",
+    storagePath: "film.jpg",
+    mime: "image/jpeg",
+    pageClasses: ["raw_image"],
+  });
+  files.raw.set("film.jpg", files.raw.get("path-0")!);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
+    "1 of 1 markers sit in your calibrated ranges. We could not check 2 study pages.",
+  );
+});
+
+test("one scan covers only one of two films in a study-only verdict", async () => {
+  await photos([2, 3, 4]);
+  stubStudies(async () => studyResult(2));
+  files.rows[1]!.pageClasses = ["raw_image"];
+  files.rows[2]!.pageClasses = ["raw_image"];
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+  );
+});
+
+test("a film file keeps a report available when the study read returns no rows", async () => {
+  await photos([1, 2]);
+  stubStudies(async () => ({ studies: [] }));
+  files.rows[1]!.pageClasses = ["raw_image"];
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    score: null,
+    verdict:
+      "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+  });
+});
+
 test("a scored report keeps the unreadable study page after a job retry", async () => {
   const calls = await labWithoutBirthDate(true, 42, {});
   files.earlier.mockRejectedValueOnce(new Error("Visit lookup failed"));
@@ -2573,10 +2677,34 @@ test("a study verdict keeps both the checked reading and the unreadable page", a
   );
 });
 
-test("a report with two unreadable study pages has no score and counts both pages", async () => {
+test.each([
+  { name: "empty", input: { studies: [] } },
+  { name: "invalid", input: {} },
+])("a report with only $name study reads fails so the owner can retry", async ({ input }) => {
   await photos([1, 2]);
-  stubStudies(async () => ({}));
+  stubStudies(async () => input);
+  const read = processReport("r", reportUsage());
+  await expect(read).rejects.toBeInstanceOf(AppError);
+  await expect(read).rejects.toMatchObject(rereadFailure);
+  expect(files.saveResult).not.toHaveBeenCalled();
+});
+
+test("an empty study reread cannot replace a done report without markers or studies", async () => {
+  await photos([1]);
+  files.status = "done";
+  stubStudies(async () => ({ studies: [] }));
+  await expect(processReport("r", reportUsage())).rejects.toMatchObject(rereadFailure);
+  expect(files.saveResult).not.toHaveBeenCalled();
+  expect(files.remove).not.toHaveBeenCalled();
+});
+
+test("a report keeps both empty study rows and counts both unchecked pages", async () => {
+  await photos([1, 2]);
+  stubStudies(async (photo) => ({
+    studies: [{ ...studyResult(photo).studies[0]!, measurements: [] }],
+  }));
   await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![5]).toHaveLength(2);
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
     score: null,
     verdict:
@@ -2735,7 +2863,7 @@ test.each([
 
 test.each([
   { name: "scan", measurements: [["liver_length", 13, "cm", null]], ageYears: 42 },
-  { name: "empty scan", measurements: [], ageYears: 42 },
+  { name: "scan with findings", measurements: [], ageYears: 42 },
   { name: "vitals", measurements: [firstPressure], ageYears: 42 },
   {
     name: "scan without age",
@@ -2746,7 +2874,7 @@ test.each([
   await photos([1]);
   stubStudies(async () => ({
     ageYears,
-    studies: [{ ...studyResult(1).studies[0]!, measurements }],
+    studies: [{ ...studyResult(1).studies[0]!, findings: "Normal size", measurements }],
   }));
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({

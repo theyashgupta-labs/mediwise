@@ -63,6 +63,7 @@ import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/ind
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
+  hasStudyContent,
   readStudies,
   type StudyDraft,
   type StudyMeasurement,
@@ -243,6 +244,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
+  let mixedImagePages = 0;
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -450,9 +452,9 @@ async function sortFiles(
         labFiles.push(...labPages.map(() => file.id));
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
-        if (sorted.length > 0 && sorted.every(({ pageClass }) => pageClass === "raw_image")) {
-          films.push(file.id);
-        }
+        const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
+        if (images > 0 && images === sorted.length) films.push(file.id);
+        else mixedImagePages += images;
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
         if (isPdfTrimFailure(error)) firstFailure = { error };
@@ -494,7 +496,7 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films, updates };
+  return { lab, labFiles, studyFiles, films, mixedImagePages, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -1091,7 +1093,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, mixedImagePages, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
@@ -1111,8 +1113,16 @@ async function readReportFiles(
     studies,
     ageYears,
     labs: studyLabs,
-    uncheckedStudyPages,
+    uncheckedStudyPages: unreadPages,
   } = await readStudyFiles(studyFiles, usage, completed?.studies ?? new Map());
+  if (studyFiles.length && !studies.length && !lab.length && !films.length) {
+    throw new AppError(422, readFailureMessage);
+  }
+  const scans = studies.filter(
+    (study) => ["xray", "ct", "mri", "ultrasound"].includes(study.kind) && hasStudyContent(study),
+  );
+  const images = lab.length || studyFiles.length ? films.length + mixedImagePages : 0;
+  const uncheckedStudyPages = unreadPages + Math.max(0, images - scans.length);
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {
