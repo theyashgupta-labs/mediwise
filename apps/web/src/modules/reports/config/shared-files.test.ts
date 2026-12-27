@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { takeSharedFiles, validateUploadSearch } from "./shared-files";
+import { clearExpiredShare, takeSharedFiles, validateUploadSearch } from "./shared-files";
 
 test("the upload page keeps the shared flag and drops other search values", () => {
   expect(validateUploadSearch({ shared: 1, other: "x" })).toEqual({ shared: 1 });
@@ -32,14 +32,15 @@ function storeShare(sharedAt?: string) {
 
 test.each([0, 600_000])("a share aged %i ms can be taken once", async (age) => {
   const stored = storeShare(String(now - age));
-  const files = await takeSharedFiles();
+  const { files, unreadable } = await takeSharedFiles();
   expect(files.map((file) => file.name)).toEqual(["panel.pdf"]);
+  expect(unreadable).toBe(false);
   expect(stored.size).toBe(0);
 });
 
 test("a share from one hour ago cannot be taken", async () => {
   const stored = storeShare(String(now - 3_600_000));
-  expect(await takeSharedFiles()).toEqual([]);
+  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: false });
   expect(stored.size).toBe(0);
 });
 
@@ -50,6 +51,50 @@ test.each([
   ["future", String(now + 1)],
 ])("an invalid share (%s) is discarded", async (_, stamp) => {
   const stored = storeShare(stamp);
-  expect(await takeSharedFiles()).toEqual([]);
+  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: false });
   expect(stored.size).toBe(0);
+});
+
+test("a missing share stays silent and clears the cache", async () => {
+  const stored = storeShare();
+  vi.spyOn(caches, "match").mockResolvedValue(undefined);
+  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: false });
+  expect(stored.size).toBe(0);
+});
+
+test("session cleanup deletes a share that cannot be parsed", async () => {
+  const stored = storeShare();
+  vi.spyOn(caches, "match").mockResolvedValue(new Response("invalid"));
+  await clearExpiredShare();
+  expect(stored.size).toBe(0);
+});
+
+test("a failed cache read warns on upload", async () => {
+  vi.stubGlobal("caches", { match: vi.fn().mockRejectedValue(new Error("Unavailable")) });
+  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
+});
+
+test("a share that cannot be parsed warns on upload and is discarded", async () => {
+  const stored = storeShare();
+  vi.spyOn(caches, "match").mockResolvedValue(new Response("invalid"));
+  expect(await takeSharedFiles()).toEqual({ files: [], unreadable: true });
+  expect(stored.size).toBe(0);
+});
+
+test("a rejected read skips only that file and warns about the incomplete share", async () => {
+  const form = new FormData();
+  form.set("sharedAt", String(Date.now()));
+  const broken = new File(["missing"], "broken.pdf");
+  const slice = broken.slice(0, 1);
+  vi.spyOn(slice, "arrayBuffer").mockRejectedValue(new Error("Read failed"));
+  vi.spyOn(broken, "slice").mockReturnValue(slice);
+  form.append("files", broken);
+  form.append("files", new File(["sample"], "sample.pdf"));
+  vi.stubGlobal("caches", {
+    match: async () => ({ formData: async () => form }),
+    delete: async () => true,
+  });
+  const { files, unreadable } = await takeSharedFiles();
+  expect(files.map((file) => file.name)).toEqual(["sample.pdf"]);
+  expect(unreadable).toBe(true);
 });
