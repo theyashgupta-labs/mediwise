@@ -711,10 +711,19 @@ test("a completed question stays paid after clearing chat and deleting a report"
   expect(charges).toEqual([true, false]);
 });
 
+test("clearing chat alone charges a retry with the same question id", async () => {
+  const { ask, charges } = paidQuestions("clear-only");
+  await ask("same");
+  await clearQuestions("clear-only", "profile");
+  await ask("same");
+  expect(charges).toEqual([true, true]);
+});
+
 test("a charged question covers only one cited retry across chat clears", async () => {
   const userId = "one-retry";
   const { ask, charges } = paidQuestions(userId);
   await ask("same");
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   await ask("same");
   await clearQuestions(userId, "profile");
@@ -726,6 +735,7 @@ test("recovering a failed save uses the free retry without another Claude call",
   const userId = "retry-save";
   const { ask, charges } = paidQuestions(userId);
   await ask("same");
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   store.repo.insertQuestion.mockRejectedValueOnce(new Error("Save failed"));
   await expect(ask("same")).rejects.toMatchObject({ status: 500 });
@@ -746,6 +756,7 @@ test("a fallback leaves the next cited retry free after another chat clear", asy
   const userId = "retry-fallback";
   const { ask, charges } = paidQuestions(userId);
   await ask("same");
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   store.create.mockRejectedValueOnce(new Error("offline"));
   expect((await ask("same")).refusalKind).toBe("fallback");
@@ -757,6 +768,7 @@ test("a fallback leaves the next cited retry free after another chat clear", asy
 test("a different question with the same id costs a question after clearing chat", async () => {
   const { ask, charges } = paidQuestions("changed");
   await ask("same");
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions("changed", "profile");
   await ask("same", "Which date is on my report?");
   expect(charges).toEqual([true, true]);
@@ -768,6 +780,7 @@ test("dropping the requested report costs a question after clearing chat", async
   const body = { questionId: "same", question: "When was my report?" };
   store.repo.isProfileReport.mockResolvedValueOnce(true);
   await askQuestion(userId, "profile", { ...body, reportId: ids.report });
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   await askQuestion(userId, "profile", body);
   expect(charges).toEqual([true, true]);
@@ -781,6 +794,7 @@ test("a retry stays paid when the first insert lost its requested report", async
   store.repo.insertQuestion.mockRejectedValueOnce({ cause: { code: "23503" } });
   const first = await askQuestion(userId, "profile", body);
   expect(first.focusReportId).toBeNull();
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(userId, "profile");
   await askQuestion(userId, "profile", body);
   expect(charges).toEqual([true, false]);
@@ -791,6 +805,7 @@ test.each(["fallback", "lost quota"])("a retry costs a question after %s", async
   if (reason === "fallback") store.create.mockRejectedValueOnce(new Error("offline"));
   else store.questionsLeftOf.mockReturnValueOnce(0);
   await ask("same");
+  purgePendingSaves(ids.report, "reports:profile");
   await clearQuestions(reason, "profile");
   await ask("same");
   expect(charges).toEqual([false, true]);

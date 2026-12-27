@@ -284,7 +284,7 @@ async function store(
       if (prepaid && chargeable) {
         paidQuestion(ticket, row.question).drop();
       } else if (charged && ticket.questionId) {
-        paidQuestion(ticket, row.question).keep(true, row.userId);
+        paidQuestion(ticket, row.question).keep(ticket.pendingSave.canKeep, row.userId);
       }
       const item = response(saved);
       if (ticket.clears.length > 0 && ticket.questionId) {
@@ -461,14 +461,21 @@ function clearedAnswer(
 }
 
 /**
- * A retry after an answer purge must not be charged again.
+ * A report deletion can purge the answer, so allow one free retry.
  *
  * @remarks
  * The one-use marker stays in memory for up to one hour on one API process.
  */
 function paidQuestion(ticket: QuestionTicket, question: string) {
   const { userId, profileId, questionId, requestedReportId, pendingSave } = ticket;
-  return pendingSave<boolean>("paid", userId, profileId, questionId, question, requestedReportId);
+  return pendingSave<typeof pendingSave.canKeep>(
+    "paid",
+    userId,
+    profileId,
+    questionId,
+    question,
+    requestedReportId,
+  );
 }
 
 function keepClearedAnswer(ticket: QuestionTicket, save?: ReturnType<typeof pendingRequest>) {
@@ -601,7 +608,8 @@ async function answerQuestion(ticket: QuestionTicket, body: AskQuestionInput) {
     logQuestion(row.id, `gate:${gated}`, [], null, started);
     return withChip(userId, row);
   }
-  const prepaid = Boolean(questionId && paidQuestion(ticket, body.question).value);
+  const marker = questionId ? paidQuestion(ticket, body.question).value : undefined;
+  const prepaid = marker?.([`reports:${profileId}`]) === false;
   const check = await assertCanAsk(userId, Boolean(waiting || pending().value), prepaid);
 
   const [profile, questions] = await Promise.allSettled([
