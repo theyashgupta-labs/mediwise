@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { reportMimes } from "@mediwise/shared";
 import { expect, test } from "vitest";
 
 const xml = readFileSync(
@@ -33,7 +34,7 @@ test.each(["SEND", "SEND_MULTIPLE"])(
     expect(shares[0]).toContain("android.intent.category.DEFAULT");
     expect(
       [...shares.join("").matchAll(/android:mimeType="([^"]+)"/g)].map((match) => match[1]).sort(),
-    ).toEqual(["application/pdf", "image/heic", "image/jpeg", "image/png"]);
+    ).toEqual(reportMimes.filter((mime) => mime !== "image/webp").sort());
   },
 );
 
