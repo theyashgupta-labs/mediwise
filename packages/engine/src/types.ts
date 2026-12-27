@@ -20,6 +20,7 @@ export type EngineInput = {
   profile: EngineProfile;
   values: EngineValue[];
   measurements?: EngineValue[];
+  uncheckedStudyPages?: number;
 };
 
 export type MarkerStatus = "optimal" | "watch" | "risk" | "unknown";

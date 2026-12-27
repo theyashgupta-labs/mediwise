@@ -375,6 +375,10 @@ function withClaudeText<T extends ClaudeText>(
   const stored = locale === "en" ? undefined : translations?.[locale];
   if (stored?.status !== "done") return text;
   const put = (english: string) => stored.text[english] ?? localizeAlertText(english, locale);
+  const translateSentence = (english: string) => {
+    const verdict = localizeVerdict(english.trim(), locale);
+    return verdict === english.trim() ? put(english) : verdict;
+  };
   return {
     ...text,
     findings: text.findings.map((finding) => ({
@@ -387,7 +391,10 @@ function withClaudeText<T extends ClaudeText>(
     narrative: text.narrative && {
       sections: text.narrative.sections.map((section) => ({
         ...section,
-        sentences: section.sentences.map((sentence) => ({ ...sentence, text: put(sentence.text) })),
+        sentences: section.sentences.map((sentence) => ({
+          ...sentence,
+          text: translateSentence(sentence.text),
+        })),
       })),
     },
   };
@@ -481,7 +488,7 @@ type StoredInsights = Awaited<ReturnType<typeof repo.findReportInsights>>;
 type StoredTranslations = NonNullable<StoredInsights>["translations"];
 
 const catalog = new Map(
-  [...markers, ...derived].map((entry, order) => [entry.key, { entry, order }]),
+  [...markers, ...derived, ...studyMarkers].map((entry, order) => [entry.key, { entry, order }]),
 );
 
 /** Only the first duplicate receives an engine status, so prefer it to match the report page. */
@@ -868,7 +875,11 @@ export async function translateReport(userId: string, id: string) {
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
           .flatMap((section) => section.sentences.map((sentence) => sentence.text))
-          .filter((text) => !text.startsWith(alertHeadlineStart)),
+          .filter(
+            (text) =>
+              !text.startsWith(alertHeadlineStart) &&
+              localizeVerdict(text.trim(), "hi") === text.trim(),
+          ),
         ...storedFindings.flatMap((finding) => [finding.title, finding.body]),
         ...(fresh.doctorQuestions ?? []).map(hedgeStoredQuestion),
       ]),

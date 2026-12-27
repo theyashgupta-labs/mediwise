@@ -1,4 +1,4 @@
-import { catalogByKey } from "./catalog/index.js";
+import { catalogWithStudiesByKey } from "./catalog/index.js";
 import type { TextLocale } from "./catalog/text.js";
 import { deviation } from "./status.js";
 import type { MarkerStatus, TrendDirection } from "./types.js";
@@ -69,7 +69,7 @@ function pickRule(
  * The retest weeks are the catalog interval for the status when it has one, else 8 to 12 weeks like the retest follow-up.
  */
 export function trendSuggestion(input: TrendSuggestionInput, locale: TextLocale = "en"): string {
-  const entry = catalogByKey.get(input.markerKey);
+  const entry = catalogWithStudiesByKey.get(input.markerKey);
   const rule = pickRule(input, entry?.supplementable === true);
   const weeks = entry?.retest?.find(({ status }) => status === input.status)?.weeks;
   const weeksText =

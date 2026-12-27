@@ -321,6 +321,7 @@ describe("determinism", () => {
 
 describe("vitals and study measurements", () => {
   const verdicts: Record<string, string> = {
+    page: "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.",
     twoCheckedWithRepeat:
       "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report. Markers that we could not check: 1.",
     riskWithRepeat:
@@ -347,7 +348,12 @@ describe("vitals and study measurements", () => {
     };
     const labs = fixture.noDefaultLab ? [] : [{ rawName: "Hemoglobin", value: 14, unit: "g/dL" }];
     const values = [...labs, ...(fixture.values ?? [])];
-    const input = { profile, values, measurements: fixture.measurements };
+    const input = {
+      profile,
+      values,
+      measurements: fixture.measurements,
+      uncheckedStudyPages: fixture.uncheckedStudyPages,
+    };
     const output = runEngine(input);
     expect(output).toEqual({
       ...runEngine({ profile, values }),

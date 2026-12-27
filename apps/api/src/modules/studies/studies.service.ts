@@ -180,7 +180,12 @@ export function studyRequest(pages: StudyPage[], usage: StepUsage, text = studyP
 
 /** Retry validation once with feedback and let lab results survive unreadable studies. */
 export async function readStudies(pages: StudyPage[], usage: StepUsage) {
-  const none = { studies: [] as StudyDraft[], ageYears: undefined, labName: undefined };
+  const none = {
+    studies: [] as StudyDraft[],
+    ageYears: undefined,
+    labName: undefined,
+    uncheckedStudyPages: pages.length,
+  };
   if (pages.length === 0) return none;
   const draft = async (text: string) => {
     const input = await callTool(...studyRequest(pages, usage, text));
@@ -212,7 +217,7 @@ export async function readStudies(pages: StudyPage[], usage: StepUsage) {
         };
       });
       const { ageYears, labName } = parsed.data;
-      return { value: { studies, ageYears, labName } };
+      return { value: { studies, ageYears, labName, uncheckedStudyPages: 0 } };
     }
     const errors =
       input === undefined ? "No record_studies call was made." : z.prettifyError(parsed.error);

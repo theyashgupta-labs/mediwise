@@ -205,6 +205,35 @@ beforeEach(() => {
   store.alerts.clear();
 });
 
+test("Home names lab ECG readings in attention, suggestions, move first and newer reports", async () => {
+  store.reports.push(done("panel", "2026-10-10", 80), {
+    ...done("small", "2026-10-11", 50),
+    mappedCount: 1,
+  });
+  store.markers.set("panel", [
+    {
+      ...marker("qtc_interval", 520, "risk"),
+      unit: "ms",
+      calibratedLow: null,
+      calibratedHigh: 449,
+    },
+  ]);
+  store.markers.set("small", [
+    {
+      ...marker("heart_rate", 75, "optimal"),
+      unit: "bpm",
+      calibratedLow: 60,
+      calibratedHigh: 100,
+    },
+  ]);
+
+  const page = await body();
+  expect(page.attention).toMatchObject([{ name: "QTc interval", precision: 0 }]);
+  expect(page.suggestions).toMatchObject([{ markers: [{ name: "QTc interval" }] }]);
+  expect(page.moveFirst).toMatchObject([{ name: "QTc interval", description: expect.any(String) }]);
+  expect(page.newSince).toMatchObject([{ markers: [{ name: "Heart rate on the ECG" }] }]);
+});
+
 test("dashboard status counts only queued, processing and paused reports", async () => {
   store.reports.push(
     done("d", "2026-10-10", 80),
