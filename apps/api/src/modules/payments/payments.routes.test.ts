@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { log } from "../../middleware/logger.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
 type Order = {
@@ -174,6 +175,73 @@ test("a webhook with a wrong or missing signature answers 400 and credits nothin
   expect(balance()).toBe(0);
 });
 
+async function expectInvalidWebhook(body: string) {
+  const res = await sendWebhook(body);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+  expect(store.ledger).toEqual([]);
+}
+
+test.each([
+  ["invalid JSON", "{"],
+  ["missing event type", "{}"],
+  ["missing payment data", '{"type":"PAYMENT_SUCCESS_WEBHOOK"}'],
+  ["missing refund ID", refundSuccess.replace("cf_refund_id", "missing")],
+])("a signed webhook with %s returns a 400 problem", async (_, body) => {
+  await expectInvalidWebhook(body);
+});
+
+test("a signed webhook parse failure logs only issue paths and codes", async () => {
+  const errors = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  try {
+    const body = paymentSuccess
+      .replace(fixtureOrderId, "private-order")
+      .replace('"payment_amount": 199.0', '"payment_amount": "private-amount"');
+    await expectInvalidWebhook(body);
+    expect(errors.mock.calls).toEqual([
+      [
+        "Could not parse signed webhook",
+        [
+          { path: "data.order.order_id", code: "invalid_format" },
+          { path: "data.payment.payment_amount", code: "invalid_type" },
+        ],
+      ],
+    ]);
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+for (const [kind, fixtureBody] of [
+  ["payment", paymentSuccess],
+  ["refund", refundSuccess],
+] as const) {
+  test(`a signed ${kind} rejects a non-UUID order ID`, async () => {
+    await expectInvalidWebhook(fixtureBody.replace(fixtureOrderId, "invalid"));
+  });
+
+  test.each(["0", "-199", "90071992547409.92"])(
+    `a signed ${kind} rejects %s rupees without a ledger entry`,
+    async (amount) => {
+      const { forOrder } = await buyPack("pack_5");
+      const field = `"${kind}_amount": `;
+      await expectInvalidWebhook(forOrder(fixtureBody).replace(field + "199.0", field + amount));
+    },
+  );
+}
+
+test("a pending refund ignores the order ID and amount", async () => {
+  const body = refundSuccess
+    .replace("SUCCESS", "PENDING")
+    .replace(fixtureOrderId, "pending")
+    .replace('"refund_amount": 199.0', '"refund_amount": -1');
+  const res = await sendWebhook(body);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ received: true });
+  expect(store.ledger).toEqual([]);
+});
+
 test("a payment success credits the pack once, even when Cashfree delivers it twice", async () => {
   const { body, forOrder } = await buyPack("pack_5");
 
@@ -225,6 +293,18 @@ test("a partial refund debits only the refunded share of the pack", async () => 
 
   await sendWebhook(partial);
 
+  expect(balance()).toBe(2);
+});
+
+test("a signed partial refund accepts floating-point noise in the rupee amount", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  await sendWebhook(forOrder(paymentSuccess));
+  const partial = forOrder(refundSuccess).replace(
+    '"refund_amount": 199.0',
+    '"refund_amount": 119.40000000000001',
+  );
+
+  expect((await sendWebhook(partial)).status).toBe(200);
   expect(balance()).toBe(2);
 });
 

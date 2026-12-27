@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ZodError } from "zod";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
@@ -48,12 +49,28 @@ export async function getOrder(userId: string, id: string) {
   return order;
 }
 
+function parseWebhook(rawBody: string) {
+  try {
+    return provider.parseEvent(rawBody);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof ZodError) {
+      const details =
+        error instanceof ZodError
+          ? error.issues.map(({ path, code }) => ({ path: path.join("."), code }))
+          : "invalid JSON";
+      log.error("Could not parse signed webhook", details);
+      throw new AppError(400, "Invalid request");
+    }
+    throw error;
+  }
+}
+
 /** Acknowledge unrelated events to stop provider retries. */
 export async function handleWebhook(rawBody: string, header: (name: string) => string | undefined) {
   if (!(await provider.verifyWebhook(rawBody, header))) {
     throw new AppError(400, "The webhook signature is not valid.");
   }
-  const event = provider.parseEvent(rawBody);
+  const event = parseWebhook(rawBody);
   if (event.kind === "ignored") return;
   const order = await repo.findOrderById(event.orderId);
   if (!order) return log.warn(`webhook ${event.kind} for unknown order=${event.orderId}`);
