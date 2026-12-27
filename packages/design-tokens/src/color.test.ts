@@ -93,6 +93,18 @@ test.each(themes)(
   },
 );
 
+test.each(themes)(
+  "input edges on glass keep 3:1 over the worst backdrop after 8-bit sRGB rounding in %s",
+  (theme) => {
+    const roundTo8Bit = (rgb: Rgb) => rgb.map((v) => Math.round(v * 255) / 255) as Rgb;
+    const input = roundTo8Bit(toSrgb(token(theme, "input")));
+    for (const tint of ["glass-tint-surface", "glass-tint-bar"]) {
+      const glass = composite(token(theme, tint), worstBackdrop[theme]);
+      expect(contrast(input, roundTo8Bit(glass)), tint).toBeGreaterThanOrEqual(3);
+    }
+  },
+);
+
 test.each(themes)("result and status colours are opaque in %s", (theme) => {
   const statuses = ["optimal", "watch", "risk", "unknown"].flatMap((s) => [s, `${s}-soft`]);
   const translucent = statuses.filter((name) => token(theme, name).alpha !== undefined);
