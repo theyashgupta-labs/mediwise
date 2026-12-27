@@ -2,6 +2,7 @@ import { Layers } from "lucide-react";
 import { useState } from "react";
 import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import { formatEpisodeDate } from "../config/episodes";
 import type { Proposal } from "../types";
@@ -23,13 +24,14 @@ export function EpisodeProposal({
   onSave,
   onDismiss,
 }: EpisodeProposalProps) {
-  const t = useT().episodes.proposal;
+  const t = episodesMessages(useT()).proposal;
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   return (
     <form
       aria-labelledby="episode-proposal"
       data-testid="episode-proposal"
+      data-card
       className="space-y-4 rounded-xl border bg-card p-6"
       onSubmit={(event) => {
         event.preventDefault();

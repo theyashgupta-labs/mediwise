@@ -1,0 +1,24 @@
+{
+  "profile": {
+    "ageYears": 50,
+    "sex": "male",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "ESR",
+      "value": 19,
+      "unit": "mm/hr"
+    },
+    {
+      "rawName": "CK",
+      "value": 240,
+      "unit": "IU/L"
+    },
+    {
+      "rawName": "Copper",
+      "value": 12,
+      "unit": "µmol/L"
+    }
+  ]
+}

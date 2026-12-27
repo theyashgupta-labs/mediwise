@@ -1,0 +1,26 @@
+{
+  "profile": {
+    "ageYears": 5,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Hemoglobin",
+      "value": 117,
+      "unit": "g/L"
+    },
+    {
+      "rawName": "Glucose fasting",
+      "value": 4.7,
+      "unit": "mmol/L",
+      "labLow": 3.6,
+      "labHigh": 5.4
+    },
+    {
+      "rawName": "Zinc",
+      "value": 11,
+      "unit": "µmol/L"
+    }
+  ]
+}

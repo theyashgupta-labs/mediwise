@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { formatShortPlainDate } from "@/common/utils/date";
 import type { Cite, FactTarget } from "../types";
 
@@ -34,7 +35,7 @@ export function chipTarget(cite: Cite): ChipTarget {
 }
 
 export function chipText(cite: Cite) {
-  const t = getT().assistant.chip;
+  const t = assistantMessages(getT()).chip;
   if (cite.deleted) return cite.kind === "episode" ? t.episodeDeleted : t.deleted;
   const label = cite.label ?? (cite.kind === "link" ? t.repeatStudy : t.report);
   const date = cite.date && formatShortPlainDate(cite.date);

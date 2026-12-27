@@ -34,9 +34,7 @@ export const report: Messages["report"] = {
     score: (score: number | null) => `आपका स्कोर ${score} है।`,
     coverage: (panel: string, measured: number, core: number) =>
       review(`${panel}, ${formatCount("hi", core)} में से ${formatCount("hi", measured)} मुख्य मार्कर`),
-    verdictHint: review(
-      "यह वाक्य सिर्फ़ आपके स्कोर के वे मार्कर गिनता है जिनकी कैलिब्रेटेड रेंज है। रिपोर्ट का नाम सभी मार्कर गिनता है।",
-    ),
+    verdictHint: review("इस वाक्य और रिपोर्ट के नाम में मार्करों की गिनती अलग हो सकती है।"),
     capped: (measured: number, core: number) =>
       review(
         `हमने स्कोर की ऊपरी सीमा तय की। इस रिपोर्ट में ${formatCount("hi", core)} में से ${formatCount("hi", measured)} मुख्य मार्कर हैं।`,
@@ -154,7 +152,7 @@ export const report: Messages["report"] = {
     },
   },
   unmeasured: {
-    empty: review("इस रिपोर्ट में हर मुख्य मार्कर है।"),
+    empty: review("MediWise इस रिपोर्ट के लिए कोई और मार्कर नहीं सुझाता है।"),
     intro: review(
       "इस रिपोर्ट में ये मार्कर नहीं हैं। ज़्यादा मार्कर वाली रिपोर्ट से आपका स्कोर ज़्यादा सटीक होता है।",
     ),

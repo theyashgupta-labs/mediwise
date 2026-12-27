@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { router } from "@/app/router";
 import { queryClient } from "@/config/query-client";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { formatCount } from "@/config/messages/locales";
 import {
   familyNetwork,
@@ -28,6 +28,32 @@ afterEach(() => {
 
 describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
   const t = messages[locale];
+
+  test("a sign-in outage keeps Settings visible and retry reloads the page data", async () => {
+    const detail =
+      locale === "hi"
+        ? "हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।"
+        : "We cannot check your session. Try again later.";
+    const body = { title: "Service Unavailable", code: "sign_in_unavailable", detail };
+    const outage = () => new Response(JSON.stringify(body), { status: 503 });
+    fakeNetwork({ "GET /me": outage, "GET /profiles": outage });
+    await renderApp("/settings", { locale });
+
+    const message = await screen.findByText(detail);
+    expect(await screen.findByRole("heading", { level: 1, name: t.settings.title })).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const alert = screen.getAllByRole("alert").find((node) => node.contains(message));
+    if (!alert) throw new Error("Missing sign-in alert");
+    const requests = familyNetwork();
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    const invalidateRouter = vi.spyOn(router, "invalidate");
+    await userEvent.click(within(alert).getByRole("button", { name: t.common.retry }));
+    expect(invalidateQueries).toHaveBeenCalled();
+    expect(invalidateRouter).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText(detail)).toBeNull());
+    await waitFor(() => expect(requests.map((request) => request.path)).toContain("/me"));
+    expect(location.pathname).toBe("/settings");
+  });
 
   test("offline, the shell shows the offline state and no page content", async () => {
     const onLine = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);

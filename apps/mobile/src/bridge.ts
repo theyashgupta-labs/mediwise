@@ -16,15 +16,30 @@ declare global {
 
 const platform = Capacitor.getPlatform() === "ios" ? "ios" : "android";
 
+async function withTimeout<T>(request: Promise<T>, ms = 15_000, controller?: AbortController) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      reject(new Error("Timed out"));
+    }, ms);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 window.mediwiseNative = {
   platform,
-  getAppId: async () => (await App.getInfo()).id,
-  openBrowser: (url) => Browser.open({ url }),
+  getAppId: async () => (await withTimeout(App.getInfo())).id,
+  openBrowser: (url) => withTimeout(Browser.open({ url })),
 };
 
 async function closeBrowser() {
   try {
-    await Browser.close();
+    await withTimeout(Browser.close(), 3000);
   } catch {
     return;
   }
@@ -41,24 +56,48 @@ async function openLink({ url }: { url: string }) {
   location.replace(path);
 }
 
+async function readFile(uri: string, signal: AbortSignal) {
+  const response = await fetch(Capacitor.convertFileSrc(uri), { signal });
+  if (!response.ok) throw new Error(response.statusText);
+  return response.blob();
+}
+
 async function receiveShare({ files }: ShareReceivedEvent) {
   const form = new FormData();
+  let unreadable = false;
   for (const file of files) {
     let shared: File;
     try {
-      const response = await fetch(Capacitor.convertFileSrc(file.uri));
-      if (!response.ok) throw new Error(response.statusText);
+      const controller = new AbortController();
+      const blob = await withTimeout(readFile(file.uri, controller.signal), 15_000, controller);
       const type = file.mimeType === "application/octet-stream" ? "" : file.mimeType;
-      shared = new File([await response.blob()], file.name, { type });
+      shared = new File([blob], file.name, { type });
     } catch {
+      unreadable = true;
       shared = new File([], file.name, { type: "application/octet-stream" });
     }
     form.append("files", shared, shared.name);
   }
   if (!form.has("files")) return;
-  const cache = await caches.open("mediwise-share");
-  form.set("sharedAt", String(Date.now()));
-  await cache.put("/share-target/files", new Response(form));
+  try {
+    const cache = await withTimeout(caches.open("mediwise-share"));
+    form.set("sharedAt", String(Date.now()));
+    await withTimeout(cache.put("/share-target/files", new Response(form)));
+  } catch {
+    window.alert(
+      document.documentElement?.lang === "hi"
+        ? "MediWise फ़ाइलें सहेज नहीं सका। फ़ाइलें फिर से साझा करें।"
+        : "MediWise could not save the files. Share the files again.",
+    );
+    return;
+  }
+  if (unreadable) {
+    window.alert(
+      document.documentElement?.lang === "hi"
+        ? "MediWise कुछ फ़ाइलें पढ़ नहीं सका। उन फ़ाइलों को फिर से चुनें।"
+        : "MediWise could not read some files. Select those files again.",
+    );
+  }
   location.assign("/reports/upload?shared=1");
 }
 
@@ -114,6 +153,41 @@ function scrollFocusedField() {
   }
 }
 
+function watchLaunch() {
+  const root = document.querySelector("#root");
+  if (!root) return;
+  const hasRoute = () => [...root.children].some((child) => !child.matches("section[aria-live]"));
+  if (hasRoute()) return;
+  const hindi = document.documentElement.lang === "hi";
+  const message = document.createElement("div");
+  message.setAttribute("role", "status");
+  message.style.cssText =
+    "padding: max(2rem, env(safe-area-inset-top)) 1rem; overflow-wrap: anywhere";
+  const loading = setTimeout(() => {
+    message.textContent = hindi ? "MediWise खुल रहा है।" : "MediWise is loading.";
+    root.after(message);
+  }, 3000);
+  const failure = setTimeout(() => {
+    message.textContent = hindi ? "MediWise नहीं खुल सका।" : "MediWise could not load.";
+    const retry = document.createElement("button");
+    retry.textContent = hindi ? "फिर से कोशिश करें" : "Try again";
+    retry.style.display = "block";
+    retry.style.minHeight = "48px";
+    retry.style.minWidth = "48px";
+    retry.style.textDecoration = "underline";
+    retry.onclick = () => location.reload();
+    message.append(retry);
+  }, 15_000);
+  const observer = new MutationObserver(() => {
+    if (!hasRoute()) return;
+    clearTimeout(loading);
+    clearTimeout(failure);
+    message.remove();
+    observer.disconnect();
+  });
+  observer.observe(root, { childList: true });
+}
+
 function start() {
   void App.addListener("backButton", handleBack).catch(() => undefined);
   void Keyboard.addListener("keyboardDidShow", scrollFocusedField).catch(() => undefined);
@@ -125,8 +199,10 @@ function hideSplash() {
 }
 
 if (document.readyState === "loading") {
+  document.addEventListener("readystatechange", watchLaunch, { once: true });
   document.addEventListener("DOMContentLoaded", start, { once: true });
 } else {
+  watchLaunch();
   start();
 }
 

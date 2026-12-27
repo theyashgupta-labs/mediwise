@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { Select, SelectItem } from "@/common/components/controls/select";
-import { useT } from "@/common/hooks/use-locale";
+import { useLocaleSaveError, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import type { Theme } from "@/common/hooks/use-theme";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { isLocale, localeNames, locales, type Locale } from "@/config/messages";
@@ -45,23 +46,24 @@ export function ProfileSettings({
   children,
 }: ProfileSettingsProps) {
   const t = useT();
+  const profilesText = profilesMessages(t);
   const copy = t.settings;
   return (
     <SettingsGroup title={copy.profile.title} description={copy.profile.description}>
       {loading && <LoadingState variant="card" />}
-      {!loading && !self && <ErrorState message={t.profiles.self.loadError} onRetry={onRetry} />}
+      {!loading && !self && <ErrorState message={profilesText.self.loadError} onRetry={onRetry} />}
       {self && (
         <>
           {(
             [
               [
                 "dateOfBirth",
-                t.profiles.form.dateOfBirth,
+                profilesText.form.dateOfBirth,
                 self.dateOfBirth &&
-                  `${formatShortPlainDate(self.dateOfBirth)}${self.dateOfBirthApproximate ? ` (${t.profiles.approximate})` : ""}`,
+                  `${formatShortPlainDate(self.dateOfBirth)}${self.dateOfBirthApproximate ? ` (${profilesText.approximate})` : ""}`,
               ],
-              ["sex", t.profiles.form.sex, self.sex && t.profiles.sex[self.sex]],
-              ["ancestry", t.profiles.form.ancestry, t.profiles.ancestry[self.ancestry]],
+              ["sex", profilesText.form.sex, self.sex && profilesText.sex[self.sex]],
+              ["ancestry", profilesText.form.ancestry, profilesText.ancestry[self.ancestry]],
             ] as const
           ).map(([field, label, value]) => (
             <SettingToggleRow
@@ -94,7 +96,7 @@ export function CreditsSettings({ credits }: { credits: number }) {
       </div>
       <Link
         to="/credits"
-        className="flex min-h-14 items-center gap-3 px-4 py-3 text-primary transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:min-h-12 lg:py-2"
+        className="flex min-h-14 items-center gap-3 px-4 py-3 text-primary transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:min-h-12 lg:py-2"
       >
         <span className="flex-1">
           {import.meta.env.MODE === "native" ? t.credits.title : copy.credits.more}
@@ -157,6 +159,7 @@ export function DisplaySettings({
   setLocale,
 }: DisplaySettingsProps) {
   const copy = useT().settings;
+  const error = useLocaleSaveError();
   return (
     <SettingsGroup title={copy.display.title}>
       <SettingControlRow
@@ -192,6 +195,11 @@ export function DisplaySettings({
           ))}
         </Select>
       </SettingControlRow>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </SettingsGroup>
   );
 }

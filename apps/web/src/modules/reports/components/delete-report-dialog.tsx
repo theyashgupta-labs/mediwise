@@ -1,6 +1,7 @@
 import { FormError } from "@/common/components/form-error";
 import { DialogContent } from "@/common/components/controls/overlay-content";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { Button } from "@/common/components/controls/button";
 import {
   Dialog,
@@ -26,21 +27,21 @@ export function DeleteReportDialog({
   onConfirm,
   onOpenChange,
 }: DeleteReportDialogProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t.report.deleteDialog.title}</DialogTitle>
-          <DialogDescription>{t.report.deleteDialog.description}</DialogDescription>
+          <DialogTitle>{t.deleteDialog.title}</DialogTitle>
+          <DialogDescription>{t.deleteDialog.description}</DialogDescription>
         </DialogHeader>
         {error && <FormError message={error} />}
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{t.report.deleteDialog.cancel}</Button>
+            <Button variant="outline">{t.deleteDialog.cancel}</Button>
           </DialogClose>
           <Button variant="destructive" onClick={onConfirm} disabled={deleting}>
-            {deleting ? t.report.deleteDialog.deleting : t.report.deleteDialog.confirm}
+            {deleting ? t.deleteDialog.deleting : t.deleteDialog.confirm}
           </Button>
         </DialogFooter>
       </DialogContent>

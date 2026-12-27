@@ -1,7 +1,8 @@
 import { useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { DeleteAccountPage } from "../components/delete-account-page";
 
 export function DeleteAccountContainer() {
-  const copy = useT().payments.deletion;
+  const copy = paymentsMessages(useT()).deletion;
   return <DeleteAccountPage copy={copy} />;
 }

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { InferResponseType } from "hono/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { api } from "@/lib/api";
 import { fakeNetwork, never, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
@@ -224,4 +224,13 @@ test("the profileId in the address picks the review of that family member", asyn
   expect(await screen.findByText(introText)).toBeTruthy();
   expect(screen.getByText(/^Ravi Rao · /)).toBeTruthy();
   expect(requests.map((r) => r.path)).not.toContain(`/profiles/${selfProfile.id}/year-review`);
+});
+
+test("a failed profile request offers a retry on /year-review", async () => {
+  fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/year-review");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.yearReview.title);
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });

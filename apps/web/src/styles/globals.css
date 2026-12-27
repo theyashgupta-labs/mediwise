@@ -257,11 +257,6 @@
   }
 }
 
-/** Targets the router's default Not Found paragraph. */
-#root > p {
-  padding-top: var(--safe-top);
-}
-
 [data-slot="sheet-content"]:not([data-side="bottom"]) {
   top: var(--safe-top);
 }
@@ -300,6 +295,16 @@ div:has(> [data-slot="select-content"][data-align-trigger="true"]) {
   border-radius: var(--radius-lg);
 }
 
+[role^="menuitem"]:focus-visible,
+[role="option"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
 /**
  * Drops the overlay blur beside a sheet marked data-overlay="clear".
  *
@@ -321,7 +326,7 @@ div:has(> [data-slot="select-content"][data-align-trigger="true"]) {
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   [data-theme],
   body {

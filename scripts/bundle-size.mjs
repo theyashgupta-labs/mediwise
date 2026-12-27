@@ -18,7 +18,9 @@ const minGrowthBytes = 500;
 
 /** Returns the gzip size of one built file. */
 function gzipBytes(dir, file) {
-  return gzipSync(readFileSync(new URL(file, dir))).length;
+  const bytes = readFileSync(new URL(file, dir));
+  if (!bytes.length) throw new Error(`Empty bundle file: ${file}`);
+  return gzipSync(bytes).length;
 }
 
 /** Returns the files a manifest chunk loads at once: the chunk, its static imports and their CSS. */
@@ -70,6 +72,7 @@ for (const [name, bytes] of Object.entries(current)) {
     failures.push(`${name}: new entry (${kb(bytes)}), not in the baseline`);
     continue;
   }
+  if (!Number.isSafeInteger(before) || before <= 0) throw new Error(`Invalid size for ${name}`);
   const growth = (bytes - before) / before;
   rows.push({
     entry: name,

@@ -139,6 +139,12 @@ describe("validateNarrative", () => {
 });
 
 describe("writeNarrative", () => {
+  test("the report facts omit the not measured line when no markers are suggested", async () => {
+    edge.create.mockResolvedValueOnce(toolUse(valid));
+    await writeNarrative({ ...output, unmeasured: [] }, profile, stepUsage("stub"));
+    expect(request(0).messages[0]!.content[0]!.text).not.toContain("Not measured:");
+  });
+
   test("a sentence that still cites an unknown key after correction gives no narrative", async () => {
     const unknown = { ...good, citedKeys: ["ldl_cholesterol"] };
     edge.create
@@ -191,6 +197,9 @@ describe("writeNarrative", () => {
     expect(usage).toMatchObject({ inputTokens: 500, outputTokens: 100 });
     expect(usage.rejections).toBeUndefined();
     const [facts] = request(0).messages[0]!.content;
+    expect(facts?.text).toContain(
+      `Not measured: ${output.unmeasured.map((item) => item.name).join(", ")}.`,
+    );
     expect(facts?.cache_control).toEqual({ type: "ephemeral" });
     expect(facts?.text).toContain(
       "tsh | Thyroid stimulating hormone | 5.41 µIU/mL | watch | 0.45 to 4.12",

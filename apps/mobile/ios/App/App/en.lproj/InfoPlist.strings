@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "MediWise uses the camera to take a photo of your report.";
+"NSPhotoLibraryUsageDescription" = "MediWise gets only the report photos that you select.";

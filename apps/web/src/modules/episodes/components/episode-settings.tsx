@@ -2,6 +2,7 @@ import { DialogContent } from "@/common/components/controls/overlay-content";
 import { useState } from "react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import {
   Dialog,
@@ -41,7 +42,7 @@ export function EpisodeSettings({
   onToggleEnd,
   onDelete,
 }: EpisodeSettingsProps) {
-  const t = useT().episodes.settings;
+  const t = episodesMessages(useT()).settings;
   const [name, setName] = useState(savedName);
   const [note, setNote] = useState(savedNote ?? "");
   const [confirming, setConfirming] = useState(false);
@@ -55,6 +56,7 @@ export function EpisodeSettings({
   return (
     <Section id="episode-settings" title={t.title} className="print:hidden">
       <form
+        data-card
         className="space-y-4 rounded-xl border bg-card p-6"
         onSubmit={(event) => {
           event.preventDefault();

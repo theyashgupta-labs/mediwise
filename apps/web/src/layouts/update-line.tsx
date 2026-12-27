@@ -10,6 +10,7 @@ export function UpdateLine() {
     <div
       role="status"
       data-testid="shell-update"
+      data-card
       className="mb-4 flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-2 text-sm print:hidden"
     >
       <span>{t.shell.update.available}</span>

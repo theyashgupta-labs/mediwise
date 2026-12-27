@@ -3,13 +3,15 @@ import { expect, test } from "vitest";
 import { createDictionary } from "./build.ts";
 
 test("the committed CSS matches the tokens", async () => {
-  const [file] = await createDictionary().formatPlatform("css");
+  const dictionary = await createDictionary();
+  const [file] = await dictionary.formatPlatform("css");
   const committed = readFileSync(file!.destination!, "utf8");
   expect(committed).toBe(file!.output);
 });
 
 test("the css output carries the rounder radius steps", async () => {
-  const [file] = await createDictionary().formatPlatform("css");
+  const dictionary = await createDictionary();
+  const [file] = await dictionary.formatPlatform("css");
   for (const line of [
     "--radius: 0.75rem;",
     "--radius-lg: 0.75rem;",
@@ -18,4 +20,8 @@ test("the css output carries the rounder radius steps", async () => {
   ]) {
     expect(String(file!.output)).toContain(line);
   }
+});
+
+test("an empty token source stops the build before it can reuse old CSS", async () => {
+  await expect(createDictionary([])).rejects.toThrow("No design tokens");
 });

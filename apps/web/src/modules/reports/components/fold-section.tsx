@@ -32,7 +32,7 @@ export function FoldSection({
       onToggle={(event) => onOpenChange(event.currentTarget.open)}
       className="group scroll-mt-28"
     >
-      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1 space-y-0.5">
           <h3 className="flex items-baseline gap-2 font-medium">
             {title}

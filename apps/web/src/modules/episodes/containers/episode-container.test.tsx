@@ -144,3 +144,11 @@ test("a missing episode has a page heading", async () => {
     await screen.findByRole("heading", { level: 1, name: "We could not find this episode" }),
   ).toBeTruthy();
 });
+
+test("a failed episode request has a page heading", async () => {
+  familyNetwork({ [`GET ${path}`]: () => problem(500) });
+  await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this episode." }),
+  ).toBeTruthy();
+});

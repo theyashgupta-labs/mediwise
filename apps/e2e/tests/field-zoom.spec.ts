@@ -101,7 +101,7 @@ for (const viewport of [
       await page.getByRole("button", { name: "Add to the episode" }).click();
       await page.getByRole("link", { name: "Follow-up", exact: true }).click();
       await expect(page.getByTestId("episode-settings-name")).toBeVisible();
-      await expect(page.getByLabel("Reason (optional)")).toBeVisible();
+      await expect(page.getByLabel("Note (optional)")).toBeVisible();
       await expectTouchFields(body);
 
       await page.goto("/ask");

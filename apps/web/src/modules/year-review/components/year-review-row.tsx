@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CalendarRange, ChevronRight } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { yearReviewMessages } from "@/config/messages/year-review";
 import { formatReviewDate } from "../config/year-review";
 import type { YearReview } from "../types";
 
@@ -10,7 +11,7 @@ type YearReviewRowProps = {
 };
 
 export function YearReviewRow({ review, profileId }: YearReviewRowProps) {
-  const t = useT().yearReview;
+  const t = yearReviewMessages(useT());
   const facts = [
     t.period(formatReviewDate(review.from), formatReviewDate(review.to)),
     review.moved.length > 0 && t.card.moved(review.moved.length),
@@ -21,7 +22,7 @@ export function YearReviewRow({ review, profileId }: YearReviewRowProps) {
       <Link
         to="/year-review"
         search={{ profileId }}
-        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
       >
         <CalendarRange className="size-5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1">

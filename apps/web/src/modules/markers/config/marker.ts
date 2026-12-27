@@ -1,4 +1,5 @@
 import { getIntlTag, getT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import type { Status } from "@/common/utils/status";
 import type { Bounds } from "../types";
 
@@ -29,7 +30,7 @@ export function statusSentence(
   deviation: number | null,
   hasWatch: boolean,
 ) {
-  const t = getT().markers;
+  const t = markersMessages(getT());
   const side = t.side[!deviation ? "outside" : deviation > 0 ? "above" : "below"];
   const inSentence = nameInSentence(name);
   switch (status) {
@@ -46,7 +47,7 @@ export function statusSentence(
 
 export function formatDelta(current: number, previous: number, precision: number) {
   const delta = Number((current - previous).toFixed(precision));
-  if (delta === 0) return getT().markers.noChange;
+  if (delta === 0) return markersMessages(getT()).noChange;
   return `${delta > 0 ? "+" : "−"}${formatValue(Math.abs(delta), precision)}`;
 }
 

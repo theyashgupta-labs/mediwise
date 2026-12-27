@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { setActiveProfileId } from "./use-active-profile";
+import { setActiveProfileId } from "./use-profile-selection";
 
 /**
  * Makes the profile that owns the open report, marker or episode the active profile.

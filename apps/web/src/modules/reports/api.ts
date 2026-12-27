@@ -1,4 +1,4 @@
-import { getT } from "@/common/hooks/use-locale";
+import type { Messages } from "@/config/messages";
 import { api, request, send } from "@/lib/api";
 import type { CreateReportInput, ReportNoteInput, ReportTitleInput } from "@mediwise/shared";
 import type { LinkInput, UpdateLinkInput } from "./types";
@@ -110,6 +110,7 @@ export function uploadFile(
   file: File,
   mime: string,
   signal: AbortSignal,
+  errors: Messages["reports"]["upload"]["errors"],
   onProgress: (fraction: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
@@ -120,7 +121,6 @@ export function uploadFile(
     xhr.upload.onprogress = (event) => {
       if (!signal.aborted && event.lengthComputable) onProgress(event.loaded / event.total);
     };
-    const { errors } = getT().reports.upload;
     xhr.onload = () =>
       xhr.status < 300 ? resolve() : reject(new Error(errors.notUploaded(file.name)));
     xhr.onerror = () => reject(new Error(errors.offline(file.name)));

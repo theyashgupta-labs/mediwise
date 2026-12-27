@@ -12,7 +12,10 @@ type EmptyStateProps = {
 export function EmptyState({ level = 2, icon: Icon, title, body, action }: EmptyStateProps) {
   const Heading = `h${level}` as const;
   return (
-    <section className="flex flex-col items-start gap-4 rounded-xl border border-dashed bg-card px-6 py-10 sm:px-10">
+    <section
+      data-card
+      className="flex flex-col items-start gap-4 rounded-xl border border-dashed bg-card px-6 py-10 sm:px-10"
+    >
       <span className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <Icon className="size-5" aria-hidden />
       </span>

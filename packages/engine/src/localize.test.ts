@@ -21,6 +21,28 @@ describe("verdict", () => {
     });
   });
 
+  test.each([
+    [
+      "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+      "2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। हम 1 मार्कर नहीं जाँच सके।",
+    ],
+    [
+      "1 of 3 markers sit in your calibrated ranges. LDL cholesterol is the one to move first. Markers that we could not check: 2.",
+      "3 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले LDL cholesterol पर काम करें। हम 2 मार्कर नहीं जाँच सके।",
+    ],
+    [
+      "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
+      "2 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
+    ],
+    [
+      "Markers in your calibrated ranges: 0 of 2. Ask your doctor to read the full report. Markers that we could not check: 3.",
+      "2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें। हम 3 मार्कर नहीं जाँच सके।",
+    ],
+  ])("Hindi preserves the counts and advice in %s", (english, hindi) => {
+    expect(localizeVerdict(english, "hi")).toBe(hindi);
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+  });
+
   test("an English verdict and an unknown text pass through unchanged", () => {
     const verdict = runEngine({
       profile,
@@ -51,6 +73,22 @@ describe("follow-ups", () => {
         expect(hindiCopyProblems(hindi[part], followUp[part])).toEqual([]);
       }
     }
+  });
+
+  test("a child gets the same supplement and retest advice as an adult and no measure items", () => {
+    const values = [
+      { rawName: "Vitamin D", value: 8, unit: "ng/mL", labLow: 20 },
+      { rawName: "Anti HBs", markerKey: "anti_hbs", value: "<2.0", unit: "text" },
+    ];
+    const child = runEngine({ profile: { ...profile, ageYears: 17 }, values });
+    const adult = runEngine({ profile: { ...profile, ageYears: 18 }, values });
+    expect(adult.followUps).toEqual(followUps);
+    expect(child.followUps.map(({ kind }) => kind)).toEqual(["supplement", "retest", "retest"]);
+    const advice = adult.followUps.filter(({ kind }) => kind !== "measure");
+    expect(child.followUps).toEqual(advice);
+    expect(child.followUps.map((item) => localizeFollowUp(item, "hi"))).toEqual(
+      advice.map((item) => localizeFollowUp(item, "hi")),
+    );
   });
 
   test("an English follow-up is returned as stored", () => {

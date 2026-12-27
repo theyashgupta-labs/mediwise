@@ -1,0 +1,29 @@
+{
+  "profile": {
+    "ageYears": 49,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "ESR",
+      "value": 25,
+      "unit": "mm/hr"
+    },
+    {
+      "rawName": "CK",
+      "value": 240,
+      "unit": "IU/L"
+    },
+    {
+      "rawName": "Copper",
+      "value": 12,
+      "unit": "µmol/L"
+    },
+    {
+      "rawName": "GGT",
+      "value": 40,
+      "unit": "IU/L"
+    }
+  ]
+}
