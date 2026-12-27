@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { policyVersion } from "@mediwise/shared";
 import { afterEach, expect, test, vi } from "vitest";
-import { uncheckedFilesMessage } from "../../common/problem-copy.js";
+import { stoppedUploadMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
 import { log } from "../../middleware/logger.js";
 import {
   alertsFor,
@@ -173,6 +173,10 @@ test("the queue alert holds when a queued job is older than 30 minutes", () => {
   expect(alertsFor(0, 2000, 30 * minute)).toEqual([]);
   expect(alertsFor(0, 2000, 30 * minute + 1)).toEqual(["queue"]);
   expect(alertsFor(1600, 2000, 31 * minute)).toEqual(["spend", "queue"]);
+});
+
+test("a stopped upload is classified as replaced", () => {
+  expect(errorClass(stoppedUploadMessage, null)).toBe("replaced");
 });
 
 test("a failed read gets a fixed error class, never its raw error text", () => {

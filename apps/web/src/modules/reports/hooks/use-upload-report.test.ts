@@ -971,7 +971,7 @@ test.each([402, 429, 503, "put", "confirm"])(
     expect(toast.getToasts()).toMatchObject([
       {
         title:
-          "Your earlier upload stays in your reports. To read it, open it and select Read it again.",
+          "Your earlier upload stays in your reports. To read it, open it within 1 hour and select Read it again.",
       },
     ]);
     const retry = replacementNetwork();

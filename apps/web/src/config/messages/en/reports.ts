@@ -38,7 +38,7 @@ export const reports = {
       "Your earlier upload stays in your reports. It uses 1 credit only if we can read it.",
     earlierUploadNotStopped: "We could not stop your earlier upload. It can use 1 credit.",
     earlierUploadStopped:
-      "Your earlier upload stays in your reports. To read it, open it and select Read it again.",
+      "Your earlier upload stays in your reports. To read it, open it within 1 hour and select Read it again.",
     remove: (name: string) => `Remove ${name}`,
     sharedPrompt: (count: number) =>
       plural("en", count, {

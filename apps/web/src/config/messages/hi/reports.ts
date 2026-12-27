@@ -42,7 +42,7 @@ export const reports: Messages["reports"] = {
     ),
     earlierUploadNotStopped: review("हम आपका पिछला अपलोड रोक नहीं सके। इसके लिए 1 क्रेडिट लग सकता है।"),
     earlierUploadStopped: review(
-      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। इसे पढ़ने के लिए इसे खोलें और फिर से पढ़ें चुनें।",
+      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। इसे पढ़ने के लिए इसे 1 घंटे के अंदर खोलें और फिर से पढ़ें चुनें।",
     ),
     remove: (name: string) => `${name} हटाएँ`,
     sharedPrompt: (count: number) =>

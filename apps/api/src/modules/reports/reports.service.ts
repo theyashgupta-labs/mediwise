@@ -156,11 +156,12 @@ export async function markReportUploaded(
   replaces?: string,
 ) {
   const confirmed = await confirmUpload(userId, id, locale, profileId);
+  if (confirmed.status === "failed") return confirmed;
   for (const previousId of new Set(replaces?.split(","))) {
     if (previousId === confirmed.id) continue;
     try {
       const previous = await repo.findReportById(userId, previousId);
-      if (previous?.status !== "failed") continue;
+      if (previous?.status !== "failed" || previous.error !== stoppedUploadMessage) continue;
       const { deletedCount } = await deleteReportById(userId, previousId, "failed");
       if (deletedCount) {
         purgePendingSaves(previousId, `reports:${previous.profileId}`);
