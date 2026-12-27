@@ -449,6 +449,34 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
   });
 
   test.each(["paid", "refunded"])(
+    "a poll shows the %s message while the balance refresh stalls",
+    async (status) => {
+      let balanceRequests = 0;
+      let checks = 0;
+      app.fakeNetwork({
+        "GET /me": () => (++balanceRequests === 1 ? app.me : app.never()),
+        "GET /profiles": () => [app.selfProfile],
+        "GET /payments/packs": () => packs,
+        [checkOrder]: () => ({
+          id: orderId,
+          status: ++checks === 1 ? "created" : status,
+          credits: 5,
+        }),
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await app.renderApp(`/credits?order=${orderId}`, { locale });
+      await screen.findByText(t.payments.status.waiting);
+      expect(balanceRequests).toBe(1);
+
+      await advancePoll();
+      await waitFor(() => expect(balanceRequests).toBe(2));
+      const message = status === "paid" ? t.payments.status.paid(5) : refunded;
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.queryByText(t.payments.status.waiting)).toBeNull();
+    },
+  );
+
+  test.each(["paid", "refunded"])(
     "a failed refresh keeps the %s message without an error",
     async (status) => {
       const orders = orderNetwork((attempt) =>

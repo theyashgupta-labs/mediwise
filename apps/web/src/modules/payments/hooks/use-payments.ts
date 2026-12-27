@@ -45,7 +45,7 @@ export function useOrder(id: string | undefined) {
     queryFn: async () => {
       const order = await getOrder(id ?? "");
       if (order.status === "paid" || order.status === "refunded") {
-        await queryClient.invalidateQueries({ queryKey: ["me"] });
+        void queryClient.invalidateQueries({ queryKey: ["me"] });
       }
       return order;
     },
