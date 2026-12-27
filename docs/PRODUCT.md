@@ -53,13 +53,13 @@ In:
 11. Retest due dates and a calendar file: a due date for markers with a sourced retest interval, and an `.ics` file the user adds to the phone calendar. MediWise stores no reminder.
 12. Questions about your own reports: a person asks about the reports of one profile and gets 1 to 5 sentences that cite the report and date of every number. The assistant explains. It does not diagnose, treat or reassure (see `docs/research/assistant.md`).
 13. Suggestions for each profile: habits, retests, supplements to ask about and see-a-doctor flags. The engine makes them from the catalog by fixed rules, and each one carries the disclaimer "MediWise is for information. Ask your doctor before you act on this."
-14. Home is the health overview of a profile. The latest report card appears first with the attention list. It sits above the attention list on small screens and beside it on large screens. The tabs under Next steps are see a doctor, patterns across reports, habits, questions for your doctor and retests due. Each block names where its data comes from and links to the detail.
+14. Home is the health overview of a profile. The latest report card and the attention list come before Next steps. The report card sits above the attention list on small screens and beside it on large screens. The tabs under Next steps are see a doctor, patterns across reports, habits, questions for your doctor and retests due. Each block names where its data comes from and links to the detail.
 
 Out of v1 (do not build, do not scaffold):
 
 - Medications, vitals, push, email and WhatsApp reminders, home blood draw booking, story recap, payments and plans, landing page, iOS app.
 
-This list records the original v1 scope. The code now includes vitals from examination reports, optional payments and iOS builds.
+The code now includes vitals from examination reports, optional payments and iOS builds.
 
 ## Screens
 
