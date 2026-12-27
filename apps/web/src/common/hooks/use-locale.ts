@@ -18,6 +18,7 @@ const { subscribe, notify } = createListeners();
 let current: Locale = defaultLocale;
 let preference: Locale | undefined;
 let saveFailed = false;
+let saveVersion = 0;
 let accountSave = Promise.resolve();
 let accountLocaleReady = Promise.resolve();
 
@@ -82,26 +83,34 @@ async function applyLocale(requested: Locale) {
  */
 export async function setLocale(locale: Locale) {
   rememberLocale(locale);
-  saveFailed = false;
-  accountSave = accountSave.then(() => saveAccountLocale(locale));
+  clearLocaleSaveError();
+  const version = saveVersion;
+  accountSave = accountSave.then(() => saveAccountLocale(locale, version));
   await Promise.all([applyLocale(locale), accountSave]);
   return getLocaleSaveError();
 }
 
-async function saveAccountLocale(locale: Locale) {
+async function saveAccountLocale(locale: Locale, version: number) {
   try {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
-    if (preference !== locale || !data.session) return;
+    if (version !== saveVersion || preference !== locale || !data.session) return;
     if (data.session.user.user_metadata.locale !== locale) {
       const result = await supabase.auth.updateUser({ data: { locale } });
       if (result.error) throw result.error;
     }
   } catch {
-    if (preference !== locale) return;
+    if (version !== saveVersion || preference !== locale) return;
     saveFailed = true;
     notify();
   }
+}
+
+export function clearLocaleSaveError() {
+  saveVersion++;
+  if (!saveFailed) return;
+  saveFailed = false;
+  notify();
 }
 
 function getLocaleSaveError() {
@@ -136,6 +145,7 @@ export function adoptLangParam(url: URL) {
 export async function syncLocale(session: Session) {
   const saved: unknown = session.user.user_metadata.locale;
   if (isLocale(saved)) {
+    clearLocaleSaveError();
     if (saved !== preference || saved !== current) {
       rememberLocale(saved);
       accountLocaleReady = applyLocale(saved);

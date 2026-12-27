@@ -12,6 +12,8 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
+import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
 import { fakeNetwork, familyNetwork, never, problem } from "@/test/render-app";
@@ -89,6 +91,7 @@ const auth = vi.hoisted(() => {
   const listeners = new Set<(event: string, session: Session) => void>();
   return {
     getSession: async () => ({ data: { session } }),
+    updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
       listeners.add(listener);
       return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } };
@@ -122,6 +125,43 @@ async function signOut() {
   expect(router.state.location.pathname).toBe("/login");
   expect((await auth.getSession()).data.session).toBeNull();
 }
+
+test.each(["sign-out", "account language adopted", "successful save", "failure after sign-out"])(
+  "the language save warning is clear after %s",
+  async (event) => {
+    auth.enter("A");
+    const { result } = renderHook(useLocaleSaveError);
+    let failSave = () => {};
+    const pending = new Promise<never>((_, reject) => {
+      failSave = () => reject(new Error("Update unavailable"));
+    });
+    auth.updateUser.mockClear().mockReturnValueOnce(pending);
+    await act(async () => {
+      const save = setLocale("hi");
+      await vi.waitFor(() => expect(auth.updateUser).toHaveBeenCalled());
+      if (event === "failure after sign-out") await signOut();
+      failSave();
+      await save;
+    });
+
+    if (event === "failure after sign-out") {
+      expect(getLocale()).toBe("hi");
+    } else {
+      expect(result.current).toBe(messages.hi.common.localeSaveError);
+      if (event === "sign-out") await act(signOut);
+      if (event === "account language adopted") {
+        act(() => auth.enter("A"));
+        expect(getLocale()).toBe("en");
+      }
+      if (event === "successful save") {
+        await act(async () => {
+          await setLocale("hi");
+        });
+      }
+    }
+    expect(result.current).toBeUndefined();
+  },
+);
 
 function shareStorage() {
   const forms = new Map<string, FormData>();
