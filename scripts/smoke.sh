@@ -58,7 +58,7 @@ call() { curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: applicati
 [ "$(call "$API_URL/me" | jq -r .email)" = "$SMOKE_EMAIL" ] || fail "GET /me"
 pass "GET /me"
 
-profile=$(call -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian"}' |
+profile=$(call -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian","permissionConfirmed":true}' |
   jq -r .id) || fail "POST /profiles"
 pass "POST /profiles"
 
