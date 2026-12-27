@@ -71,14 +71,17 @@ export function FamilyList({ members, activeId, today, onSelect }: FamilyListPro
   return (
     <Section id="your-family" title={text.title}>
       {members.length < 2 ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3">
+        <div
+          data-card
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-3"
+        >
           <p className="text-muted-foreground">{text.empty}</p>
           <Link to="/profiles" className={textLink}>
             {text.add}
           </Link>
         </div>
       ) : (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+        <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
           {members.map((member) => (
             <li key={member.id} className="flex items-center" data-testid="family-row">
               <button

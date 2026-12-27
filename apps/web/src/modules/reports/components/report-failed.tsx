@@ -13,7 +13,7 @@ type ReportFailedProps = {
 export function ReportFailed({ message, retrying, retryError, onRetry }: ReportFailedProps) {
   const t = reportMessages(useT());
   return (
-    <section role="alert" className="space-y-2 rounded-xl border bg-card p-4">
+    <section role="alert" data-card className="space-y-2 rounded-xl border bg-card p-4">
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
         <p className="flex min-w-0 flex-1 items-start gap-3">
           <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden />

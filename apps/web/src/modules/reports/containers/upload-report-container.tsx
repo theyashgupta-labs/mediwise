@@ -108,6 +108,7 @@ export function UploadReportContainer() {
             {messages.length > 0 && (
               <ul
                 role="alert"
+                data-card
                 className="space-y-1 rounded-xl border bg-card p-4 text-sm text-destructive"
               >
                 {messages.map((message) => (

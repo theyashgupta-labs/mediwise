@@ -30,7 +30,10 @@ export function QuestionReply({ item, flagging, onFact, onFlag }: QuestionReplyP
     <article data-testid="assistant-item" className="space-y-3">
       <UserBubble label={t.you}>{item.question}</UserBubble>
       {(item.sentences.length > 0 || item.copy) && (
-        <div className="max-w-[92%] space-y-3 rounded-xl rounded-bl-md border bg-card px-4 py-3">
+        <div
+          data-card
+          className="max-w-[92%] space-y-3 rounded-xl rounded-bl-md border bg-card px-4 py-3"
+        >
           {item.sentences.length > 0 && (
             <div data-testid="assistant-answer" className="space-y-3 wrap-anywhere">
               {item.sentences.map((sentence, index) => (

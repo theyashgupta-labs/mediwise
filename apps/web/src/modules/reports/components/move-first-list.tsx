@@ -56,7 +56,7 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
   const rest = items.slice(shownFirst);
   return (
     <Section id="move-first" title={reportText.moveFirst.title}>
-      <div className="overflow-hidden rounded-xl border bg-card">
+      <div data-card className="overflow-hidden rounded-xl border bg-card">
         <ol className="divide-y">
           {items.slice(0, shownFirst).map((item, index) => (
             <MoveFirstRow key={item.markerKey} reportId={reportId} item={item} rank={index + 1} />

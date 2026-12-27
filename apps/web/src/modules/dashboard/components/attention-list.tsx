@@ -76,7 +76,9 @@ export function AttentionList({ items, first }: AttentionListProps) {
   return (
     <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
       {items.length === 0 ? (
-        <p className="rounded-xl border bg-card p-4 text-muted-foreground">{text.none}</p>
+        <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
+          {text.none}
+        </p>
       ) : (
         <div className="space-y-3">
           {filterable && (
@@ -96,7 +98,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
             </div>
           )}
           {shown.length === 0 ? (
-            <p className="rounded-xl border bg-card p-4 text-muted-foreground">
+            <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
               {text.noneInFilter}
             </p>
           ) : (
@@ -104,6 +106,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
               items={shown}
               first={first}
               itemKey={(item) => `${item.kind}-${item.markerKey ?? item.name}`}
+              data-card
               className="overflow-hidden rounded-xl border bg-card"
             >
               {(item) => <AttentionRow item={item} />}

@@ -144,6 +144,7 @@ export function AskThreadLayout({
           <aside aria-label={t.fact.title}>
             <div
               data-testid="ask-fact-card"
+              data-card
               className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6"
             >
               {factCard ? factCard : <p className="text-muted-foreground">{t.fact.hint}</p>}

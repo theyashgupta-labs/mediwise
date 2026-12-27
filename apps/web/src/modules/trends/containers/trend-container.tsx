@@ -94,6 +94,7 @@ export function TrendContainer() {
         {data.suggestion && (
           <p
             data-testid="trend-detail-suggestion"
+            data-card
             className="flex gap-3 rounded-xl border bg-card p-4 text-sm"
           >
             <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
@@ -103,7 +104,7 @@ export function TrendContainer() {
             </span>
           </p>
         )}
-        <div className="space-y-3 rounded-xl border bg-card p-5">
+        <div data-card className="space-y-3 rounded-xl border bg-card p-5">
           <ValueChart
             key={data.markerKey}
             currentLabel={t.columns.latest}

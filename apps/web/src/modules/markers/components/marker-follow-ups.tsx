@@ -17,7 +17,7 @@ export function MarkerFollowUps({ items, knowledge }: MarkerFollowUpsProps) {
         const why = withoutRepeats(item.why, shown);
         const next = withoutRepeats(item.next, shown);
         return (
-          <li key={item.rank} className="space-y-2 rounded-xl border bg-card p-4 lg:p-5">
+          <li key={item.rank} data-card className="space-y-2 rounded-xl border bg-card p-4 lg:p-5">
             <h3 className="font-medium">{item.title}</h3>
             {why && <p className="text-sm text-muted-foreground">{why}</p>}
             {next && (

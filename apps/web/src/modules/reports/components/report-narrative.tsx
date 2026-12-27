@@ -32,7 +32,7 @@ export function ReportNarrative({ reportId, narrative, detail }: ReportNarrative
     const patternName = patternNames.get(key);
     return (
       patternName && (
-        <Badge key={key} asChild variant="outline" className={chipClass}>
+        <Badge key={key} asChild variant="outline" data-card className={chipClass}>
           <a href={`#pattern-${key}`}>{patternName}</a>
         </Badge>
       )

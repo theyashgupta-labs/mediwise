@@ -21,6 +21,7 @@ export function MarkerNav({ reportId, previous, next }: MarkerNavProps) {
   return (
     <nav
       aria-label={t.nav.label}
+      data-card
       className="grid divide-y overflow-hidden rounded-xl border bg-card lg:grid-cols-2 lg:divide-x lg:divide-y-0"
     >
       {previous && (

@@ -10,6 +10,7 @@ export function InstallBanner({ onInstall, onDismiss }: InstallBannerProps) {
   return (
     <section
       data-testid="install-banner"
+      data-card
       className="flex flex-col items-start gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:gap-4"
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

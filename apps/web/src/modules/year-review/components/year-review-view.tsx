@@ -67,7 +67,7 @@ type ChangeListProps = {
 function ChangeList({ items, status = true }: ChangeListProps) {
   const t = yearReviewMessages(useT());
   return (
-    <ul className="divide-y rounded-xl border bg-card">
+    <ul data-card className="divide-y rounded-xl border bg-card">
       {items.map((item) => (
         <li
           key={item.markerKey}
@@ -163,7 +163,7 @@ export function YearReviewView({
           title={onceDate ? t.once.titleOn(formatReviewDate(onceDate)) : t.once.title}
           count={measuredOnce.length}
         >
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul data-card className="divide-y rounded-xl border bg-card">
             {measuredOnce.map((item) => (
               <li
                 key={item.markerKey}

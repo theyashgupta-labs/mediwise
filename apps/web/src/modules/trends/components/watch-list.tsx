@@ -58,7 +58,11 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
   return (
     <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
       {items.length === 0 ? (
-        <p data-testid="watch-none" className="rounded-xl border bg-card p-4 text-muted-foreground">
+        <p
+          data-testid="watch-none"
+          data-card
+          className="rounded-xl border bg-card p-4 text-muted-foreground"
+        >
           {t.watch.none}
         </p>
       ) : (
@@ -66,6 +70,7 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
           <CappedList
             items={items}
             itemKey={(item) => item.markerKey}
+            data-card
             className="overflow-hidden rounded-xl border bg-card"
           >
             {(item) => <WatchRow item={item} />}

@@ -27,6 +27,7 @@ export function LatestReportCard({ report }: LatestReportCardProps) {
         to="/reports/$reportId"
         params={{ reportId: report.id }}
         data-testid="latest-report-link"
+        data-card
         className="flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring lg:flex-col lg:p-6 lg:text-center"
       >
         {report.score !== null && tier && (

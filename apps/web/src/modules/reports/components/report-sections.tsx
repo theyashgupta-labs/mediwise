@@ -25,7 +25,7 @@ export function ReportSections({ hash, folds }: ReportSectionsProps) {
   useRevealHash(hash);
   return (
     <Section id="report-sections" title={t.sections.nav}>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card">
+      <div data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {folds.map(({ defaultOpen = false, content, ...fold }) => (
           <FoldSection
             key={fold.id}

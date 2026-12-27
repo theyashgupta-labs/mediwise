@@ -132,7 +132,7 @@ function SectionBody({ section, disclosure }: { section: PolicySection; disclosu
     <>
       <div className={prose} dangerouslySetInnerHTML={{ __html: section.body }} />
       {section.regions.length > 0 && (
-        <div className="divide-y rounded-xl border bg-card">
+        <div data-card className="divide-y rounded-xl border bg-card">
           {section.regions.map((region) => (
             <DisclosureSection
               key={region.id}

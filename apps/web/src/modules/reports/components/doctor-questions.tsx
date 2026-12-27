@@ -32,7 +32,7 @@ export function DoctorQuestions({ items }: DoctorQuestionsProps) {
           {t.doctorQuestions.copyAll}
         </Button>
       </div>
-      <ol className="divide-y rounded-xl border bg-card">
+      <ol data-card className="divide-y rounded-xl border bg-card">
         {items.map((item, index) => (
           <li key={item} className="flex items-start gap-4 px-4 py-3">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-sm font-medium">

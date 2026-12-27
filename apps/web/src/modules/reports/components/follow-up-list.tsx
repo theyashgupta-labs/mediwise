@@ -18,7 +18,7 @@ export function FollowUpList({ items }: FollowUpListProps) {
         const Icon = followUpIcons[item.kind];
         return (
           <li key={item.rank}>
-            <article className="flex h-full flex-col gap-2 rounded-xl border bg-card p-5">
+            <article data-card className="flex h-full flex-col gap-2 rounded-xl border bg-card p-5">
               <p className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                 <Icon className="size-4" aria-hidden />
                 {t.followUps.kinds[item.kind]}

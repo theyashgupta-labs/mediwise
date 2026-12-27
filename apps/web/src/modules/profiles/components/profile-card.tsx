@@ -36,6 +36,7 @@ export function ProfileCard({
   ];
   return (
     <article
+      data-card
       className="flex h-full flex-col gap-4 rounded-xl border bg-card px-4 py-4"
       data-testid="profile-card"
     >

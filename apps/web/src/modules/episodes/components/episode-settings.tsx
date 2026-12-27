@@ -56,6 +56,7 @@ export function EpisodeSettings({
   return (
     <Section id="episode-settings" title={t.title} className="print:hidden">
       <form
+        data-card
         className="space-y-4 rounded-xl border bg-card p-6"
         onSubmit={(event) => {
           event.preventDefault();

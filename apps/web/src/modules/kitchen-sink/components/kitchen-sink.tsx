@@ -200,7 +200,10 @@ function Specimens({ theme }: { theme: (typeof themes)[number] }) {
         <div className="grid grid-cols-3 gap-3 @lg:grid-cols-4">
           {swatches.map((swatch) => (
             <div key={swatch.name} className="space-y-1.5">
-              <div className={`h-10 rounded-md border ${swatch.className}`} />
+              <div
+                data-card={swatch.className === "bg-card" || undefined}
+                className={`h-10 rounded-md border ${swatch.className}`}
+              />
               <p className="font-mono text-xs text-muted-foreground">{swatch.name}</p>
             </div>
           ))}

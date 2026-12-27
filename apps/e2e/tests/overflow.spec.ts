@@ -37,7 +37,7 @@ function routes() {
 function measureOverflow() {
   const root = document.documentElement;
   const width = root.clientWidth;
-  const failures: { key: string; pixels: number }[] = [];
+  const failures: { key: string; pixels?: number }[] = [];
   if (root.scrollWidth > width)
     failures.push({ key: "html scrollWidth", pixels: root.scrollWidth - width });
 
@@ -124,13 +124,17 @@ function measureOverflow() {
         boundaries.every(({ left, right }) => box.left >= left && box.right <= right)
       ) {
         boundaries = [];
-      } else if (protrudes || node.matches('[data-slot="card"], .bg-card')) {
+      } else if (protrudes || node.matches('[data-slot="card"], [data-card]')) {
         boundaries = [...remaining, { node, left: box.left, right: box.right }];
       }
     }
     for (const child of Array.from(node.children)) inspect(child, boundaries);
   }
   inspect(document.body, [{ node: "viewport", left: 0, right: width }]);
+  const unmarked = document.querySelectorAll('.bg-card:not([data-card], [data-slot="card"])');
+  for (const node of Array.from(unmarked)) {
+    failures.push({ key: `${selector(node)} lacks data-card` });
+  }
   return failures;
 }
 
@@ -141,8 +145,8 @@ test("the gate detects document overflow, clipped content and a protruding card 
   <div id="wide" style="width:calc(100vw + 20px)"><div id="nested"></div></div>
   <div style="position:relative;left:-0.5px"></div>
   <div style="overflow:hidden"><div id="clipped" style="width:calc(100vw + 10px)"></div></div>
-  <div data-scroll-x class="overflow-x-auto bg-card" style="width:100px;overflow-x:auto"><div id="table" style="width:200vw"></div></div>
-  <div class="overflow-x-auto bg-card" id="unmarked" style="width:100px;overflow-x:auto"><div id="scroll-child" style="width:112px"></div></div>
+  <div data-scroll-x data-card class="overflow-x-auto bg-card" style="width:100px;overflow-x:auto"><div id="table" style="width:200vw"></div></div>
+  <div data-card class="overflow-x-auto bg-card" id="unmarked" style="width:100px;overflow-x:auto"><div id="scroll-child" style="width:112px"></div></div>
   <div class="sr-only" id="visible" style="position:relative;left:-4px;clip:rect(0,0,0,0);background:black"></div>
   <div class="sr-only" id="unclipped" style="position:absolute;left:-7px;width:1px;height:1px;margin:-1px;overflow:hidden;white-space:nowrap;background:black"></div>
   <div style="position:absolute;left:-8px;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border-width:0"></div>
@@ -155,7 +159,10 @@ test("the gate detects document overflow, clipped content and a protruding card 
   <div id="sheet" style="position:fixed;left:0;width:calc(100vw + 8px)">
     <div><div id="sheet-child" style="width:calc(100% + 7px)"></div></div>
   </div>
-  <div id="card" class="bg-card" style="width:100px;overflow:hidden"><div id="child" style="width:105px"></div></div>`);
+  <div id="missing" hidden class="bg-card"></div>
+  <div data-slot="card" class="bg-card"></div>
+  <div id="plain" data-card style="width:100px"><div id="plain-child" style="width:103px"></div></div>
+  <div id="card" data-card class="bg-card" style="width:100px;overflow:hidden"><div id="child" style="width:105px"></div></div>`);
   const issues = await page.evaluate(measureOverflow);
   expect(issues.filter(({ key }) => key.includes("#wide") || key.includes("#nested"))).toHaveLength(
     1,
@@ -175,7 +182,9 @@ test("the gate detects document overflow, clipped content and a protruding card 
     { key: "#vertical-child outside viewport", pixels: 6 },
     { key: "#sheet outside viewport", pixels: 8 },
     { key: "#sheet-child outside #sheet", pixels: 7 },
+    { key: "#plain-child outside #plain", pixels: 3 },
     { key: "#child outside #card", pixels: 5 },
+    { key: "#missing lacks data-card" },
   ]);
 });
 
@@ -313,7 +322,8 @@ async function sweep(page: Page, width: number, failures: Failure[]) {
       expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(width);
       for (const issue of await page.evaluate(measureOverflow)) {
         const key = `${width}px ${label} ${issue.key}`;
-        failures.push({ key, message: `${key} +${issue.pixels}px` });
+        const message = issue.pixels === undefined ? key : `${key} +${issue.pixels}px`;
+        failures.push({ key, message });
       }
     });
   }

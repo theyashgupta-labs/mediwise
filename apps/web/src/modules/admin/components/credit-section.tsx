@@ -42,7 +42,7 @@ export function CreditSection({
     <Section id={id} title={title} description={description}>
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {group.totals.map((total) => (
-          <div key={total.kind} className="rounded-xl border bg-card p-4">
+          <div key={total.kind} data-card className="rounded-xl border bg-card p-4">
             <dt className="text-sm text-muted-foreground">
               {kindLabels[total.kind] ?? total.kind}
             </dt>

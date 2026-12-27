@@ -65,7 +65,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
 export const TrendList = memo(function TrendList({ items }: TrendListProps) {
   const t = trendsMessages(useT());
   return (
-    <div className="@container overflow-hidden rounded-xl border bg-card">
+    <div data-card className="@container overflow-hidden rounded-xl border bg-card">
       <div
         aria-hidden
         className={cn(

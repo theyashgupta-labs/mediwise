@@ -60,9 +60,11 @@ export function Trajectory({
       action={change && <div className="hidden lg:block">{change}</div>}
     >
       {points.length < 2 ? (
-        <p className="rounded-xl border bg-card p-5 text-muted-foreground">{t.trajectory.first}</p>
+        <p data-card className="rounded-xl border bg-card p-5 text-muted-foreground">
+          {t.trajectory.first}
+        </p>
       ) : (
-        <div className="space-y-3 rounded-xl border bg-card p-5 lg:p-6">
+        <div data-card className="space-y-3 rounded-xl border bg-card p-5 lg:p-6">
           {change && <div className="lg:hidden">{change}</div>}
           <ValueChart
             points={points}
