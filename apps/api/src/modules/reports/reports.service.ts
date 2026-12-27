@@ -20,7 +20,8 @@ import {
   normaliseUnit,
   patternText,
   rankMoveFirst,
-  restoreMissingRisks,
+  rankReportFindings,
+  restoreReportFindings,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -263,16 +264,11 @@ async function singleReportFindings(id: string) {
   if (!current) throw new AppError(404, "We could not find this report");
   const { visit, patterns } = current;
   const built = buildFindings(visit, [], patterns);
-  const previous = visit.markers
-    .filter((marker) => marker.status === "risk")
-    .map(({ markerKey }) => ({ kind: "risk" as const, citedKeys: [markerKey] }));
-  const restored = restoreMissingRisks(visit, previous, built);
-  const { findings } = restored;
-  findings.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return {
-    findings: engineFindings(findings).map(reportFinding),
-    doctorQuestions: [...new Set([...built.doctorQuestions, ...restored.doctorQuestions])],
-  };
+  const findings = engineFindings(built.findings).map(reportFinding);
+  const restored = restoreReportFindings(visit, findings, [], [], null);
+  return rankReportFindings(restored.findings, [
+    ...new Set([...built.doctorQuestions, ...restored.restoredQuestions]),
+  ]);
 }
 
 /** Stored scores and statuses survive catalog changes, but settlement must reflect current links. */

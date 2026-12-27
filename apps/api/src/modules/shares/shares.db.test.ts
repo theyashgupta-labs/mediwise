@@ -337,6 +337,7 @@ const reactive = {
 async function sharePanel(
   rows: Omit<typeof reportMarkers.$inferInsert, "reportId">[],
   impressionText?: string,
+  ecg = false,
 ) {
   const owner = randomUUID();
   const profileId = await insertProfile(owner, "Mira Sample");
@@ -357,17 +358,28 @@ async function sharePanel(
     mime: "application/pdf",
     size: 1024,
   });
-  await db.insert(reportMarkers).values(rows.map((row) => ({ ...row, reportId, reportFileId })));
-  if (impressionText) {
+  if (rows.length) {
+    await db.insert(reportMarkers).values(rows.map((row) => ({ ...row, reportId, reportFileId })));
+  }
+  if (impressionText || ecg) {
     await db.insert(studies).values({
       id: studyId,
       reportId,
       reportFileId,
       pageIndex: 0,
-      kind: "ultrasound",
-      bodyRegion: "Abdomen",
+      kind: ecg ? "ecg" : "ultrasound",
+      bodyRegion: ecg ? null : "Abdomen",
       impressionText,
     });
+    if (ecg) {
+      await db.insert(studyMeasurements).values({
+        studyId,
+        key: "heart_rate",
+        value: 125,
+        unit: "bpm",
+        status: "risk",
+      });
+    }
   }
   const { token } = await createShare(owner, reportId, 7);
   const response = await open(token);
@@ -533,6 +545,59 @@ test("the owner and share show the printed result for a stored text risk", async
 
 const optimal = panel({ hemoglobin: 14, creatinine: 0.8, tsh: 1.6 }, "optimal");
 const scanLine = "A 3.2 cm mass in the right kidney.";
+
+const labRisks = panel(
+  {
+    hemoglobin: 8.1,
+    hs_crp: 12.3,
+    ferritin: 6,
+    creatinine: 2.4,
+    hdl_cholesterol: 25,
+    ldl_cholesterol: 201,
+    apolipoprotein_b: 165,
+    lipoprotein_a: 82,
+    insulin_fasting: 38,
+    tsh: 14.6,
+    vitamin_d: 9,
+    vitamin_b12: 115,
+  },
+  "risk",
+);
+const pressure = panel({ systolic_bp: 164 }, "risk");
+
+test.each([
+  { name: "twelve lab risks and an ECG risk", rows: labRisks, study: "ecg" },
+  { name: "a vital risk", rows: pressure, study: undefined },
+  { name: "a text risk", rows: [reactive], study: undefined },
+  { name: "a study risk alone", rows: [], study: "ecg" },
+  { name: "a study alert and a vital risk", rows: pressure, study: "alert" },
+])("the share and the owner page flag the same risks for $name", async ({ rows, study }) => {
+  const { report, reportId, studyId, owner } = await sharePanel(
+    rows,
+    study === "alert" ? scanLine : undefined,
+    study === "ecg",
+  );
+  expect(await db.$count(findings, eq(findings.reportId, reportId))).toBe(0);
+  const detail = await getReportDetail(owner, reportId);
+  const expected = rows.map(({ markerKey }) => markerKey);
+  if (study === "ecg") expected.push(`${studyId}:Heart rate on the ECG 125 bpm has risk status`);
+  if (study === "alert") expected.push(`${studyId}:alert`);
+  const risksOf = (view: typeof report | typeof detail) =>
+    view.findings
+      .filter(({ severity }) => severity === "risk")
+      .flatMap(({ kind, citedKeys, citedStudyIds, title }) =>
+        kind === "study" || kind === "study_alert"
+          ? [`${citedStudyIds[0]}:${kind === "study" ? title : "alert"}`]
+          : citedKeys,
+      )
+      .sort();
+  expect(risksOf(report)).toEqual(risksOf(detail));
+  expect(risksOf(report)).toEqual(expected.sort());
+  for (const view of [report, detail]) {
+    if (study === "alert") expect(view.findings[0]?.kind).toBe("study_alert");
+    if (!rows.length) expect(view.doctorQuestions).toEqual([]);
+  }
+});
 
 test.each([
   { kind: "risk", rows: panel({ systolic_bp: 164 }, "risk"), printed: "164 mmHg" },

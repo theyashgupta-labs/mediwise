@@ -76,7 +76,7 @@ async function doneReport(
   return { reportId: report!.id, studyId: stored!.id };
 }
 
-test.each([true, false])("Home shows the printed risk only when stored (%s)", async (stored) => {
+test("Home names the newest stored finding with its printed result", async () => {
   const profileId = randomUUID();
   await db.insert(schema.profiles).values({
     id: profileId,
@@ -99,21 +99,23 @@ test.each([true, false])("Home shows the printed risk only when stored (%s)", as
     valueText: "Reactive",
     status: "risk",
   });
-  if (stored) {
-    await db.insert(schema.findings).values({
-      reportId,
-      kind: "risk",
-      severity: "risk",
-      title: `${name} null has risk status`,
-      body: "Review this result.",
-      citedKeys: ["hbsag"],
-      citedStudyIds: [],
-      rank: 0,
-    });
-  }
-  const res = await testClient(app).dashboard.$get({ query: { profileId } });
-  expect(await res.json()).toMatchObject({
-    newestFinding: stored ? { reportId, title: `${name} Reactive has risk status` } : null,
+  const home = async () => {
+    const res = await testClient(app).dashboard.$get({ query: { profileId } });
+    return res.json();
+  };
+  expect(await home()).toMatchObject({ newestFinding: null });
+  await db.insert(schema.findings).values({
+    reportId,
+    kind: "risk",
+    severity: "risk",
+    title: `${name} null has risk status`,
+    body: "Review this result.",
+    citedKeys: ["hbsag"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+  expect(await home()).toMatchObject({
+    newestFinding: { reportId, title: `${name} Reactive has risk status` },
   });
 });
 

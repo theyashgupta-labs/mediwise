@@ -235,13 +235,12 @@ function printedUnit(unit: string | null) {
   return unit === "text" ? "" : (unit ?? "");
 }
 
-function studyFindings(current: Visit, includeQuestions = false): Draft[] {
+function studyFindings(current: Visit): Draft[] {
   return current.studies.flatMap((study) =>
     study.measurements.flatMap(({ key, value, valueText, unit, status }) => {
       if (status !== "watch" && status !== "risk") return [];
       const name = studyNames.get(key) ?? key;
-      const result = { markerKey: key, value: value ?? valueText ?? "", unit: printedUnit(unit) };
-      const printed = withUnit(result.value, result.unit);
+      const printed = withUnit(value ?? valueText ?? "", printedUnit(unit));
       return [
         {
           kind: "study" as const,
@@ -249,7 +248,6 @@ function studyFindings(current: Visit, includeQuestions = false): Draft[] {
           title: `${name} ${printed} has ${status} status`,
           citedKeys: [],
           citedStudyIds: [study.id],
-          ...(includeQuestions && status === "risk" && { askDoctor: riskQuestion(result) }),
           facts: [`The ${study.kind} printed ${name} as ${printed}, which has ${status} status.`],
         },
       ];
@@ -515,11 +513,18 @@ export function restoreReportFindings(
       kind === "risk" || kind === "change" ? citedKeys : [],
     ),
   );
-  const missing = [...pickMarkers(current).values()]
-    .filter(({ entry, row }) => row.status === "risk" && !covered.has(entry.key))
-    .map(riskFinding)
-    .map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
-  for (const draft of studyFindings(current, true)) {
+  const missing = [
+    ...alertFindings(current).filter(
+      ({ citedStudyIds }) =>
+        !existing.some(
+          (row) => row.kind === "study_alert" && row.citedStudyIds.includes(citedStudyIds[0]!),
+        ),
+    ),
+    ...[...pickMarkers(current).values()]
+      .filter(({ entry, row }) => row.status === "risk" && !covered.has(entry.key))
+      .map(riskFinding),
+  ].map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  for (const draft of studyFindings(current)) {
     if (draft.severity !== "risk") continue;
     const found = repaired.findings.some(
       (row) =>
@@ -531,13 +536,13 @@ export function restoreReportFindings(
   }
   const findings = [
     ...repaired.findings,
-    ...missing.map(({ kind, severity, title, citedKeys, citedStudyIds, fallback }) => ({
+    ...missing.map(({ kind, severity, title, citedKeys, citedStudyIds, fallback, note }) => ({
       kind,
       severity,
       title,
       citedKeys,
       citedStudyIds,
-      body: fallback ?? openFindingFallback,
+      body: note ? `${fallback} ${note}` : (fallback ?? openFindingFallback),
     })),
   ];
   return {
@@ -554,7 +559,7 @@ function priority(row: ReportFinding) {
 export function rankReportFindings<T extends ReportFinding>(
   findings: T[],
   questions: string[],
-  restored: string[],
+  restored: string[] = [],
 ) {
   const available = Math.max(0, maxDoctorQuestions - questions.length);
   const extra = [...new Set(restored)].filter((question) => !questions.includes(question));

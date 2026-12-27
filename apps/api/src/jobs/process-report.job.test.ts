@@ -1533,11 +1533,7 @@ test.each([true, false])("a risk measurement is stored once (body supplied %s)",
   }
   await read();
   const [[, , , , , scans]] = edge.saved as [Saved];
-  if (!body) {
-    expect(edge.saved[0]?.[1]).toMatchObject({
-      doctorQuestions: ["My Heart rate on the ECG is 125 bpm. Should we retest or investigate?"],
-    });
-  }
+  expect(edge.saved[0]?.[1]).toMatchObject({ doctorQuestions: [] });
   expect(edge.saved[0]?.[6]).toMatchObject([
     {
       kind: "study",

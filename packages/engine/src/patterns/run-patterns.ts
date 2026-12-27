@@ -1,4 +1,4 @@
-import { catalogWithStudiesByKey, derived, markers, type Marker } from "../catalog/index.js";
+import { derived, markers, type Marker } from "../catalog/index.js";
 import { round } from "../normalise.js";
 import { bySeverity, withUnit } from "../rank.js";
 import type {
@@ -189,7 +189,7 @@ export function runLinks(
 
 /** Asks the doctor about one marker with risk status. */
 export function riskQuestion(result: Pick<MarkerResult, "markerKey" | "value" | "unit">) {
-  const name = catalogWithStudiesByKey.get(result.markerKey)?.name ?? result.markerKey;
+  const name = entries.get(result.markerKey)?.name ?? result.markerKey;
   return `My ${name} is ${withUnit(result.value, result.unit)}. Should we retest or investigate?`;
 }
 

@@ -1479,10 +1479,7 @@ test("the owner sees each risk measurement once per study and keeps its stored b
     { title: "Spleen length 18 cm has risk status", citedStudyIds: ["a"] },
     { title, citedStudyIds: ["b"] },
   ]);
-  expect(detail.doctorQuestions.slice(0, 2)).toEqual([
-    "My Spleen length is 18 cm. Should we retest or investigate?",
-    "My Liver length is 19 cm. Should we retest or investigate?",
-  ]);
+  expect(detail.doctorQuestions).toEqual(["My TSH is 12. What could explain it?"]);
 });
 
 test("a translated owner report uses Hindi for restored and repaired risk text", async () => {
