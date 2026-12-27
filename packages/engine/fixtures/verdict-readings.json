@@ -26,32 +26,41 @@
     "expected": "noneOutside"
   },
   {
-    "name": "a flagged repeat removes the only optimal BP from the checked count",
+    "name": "an optimal BP stays checked alongside its flagged repeat",
     "noDefaultLab": true,
     "measurements": [
-      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
-      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
-    ],
-    "expected": "none"
-  },
-  {
-    "name": "only pulse stays checked when an optimal BP has an unchecked repeat",
-    "noDefaultLab": true,
-    "measurements": [
-      { "rawName": "Pulse", "value": 80, "unit": "bpm" },
       { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
       { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
     ],
     "expected": "partial"
   },
   {
-    "name": "a risky BP takes precedence over its unchecked repeat",
+    "name": "pulse and optimal BP stay checked alongside an unchecked BP repeat",
+    "noDefaultLab": true,
+    "measurements": [
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" },
+      { "rawName": "Systolic BP", "value": 110, "unit": "mmHg" },
+      { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
+    ],
+    "expected": "twoCheckedWithRepeat"
+  },
+  {
+    "name": "a risky BP and its unchecked repeat both affect the verdict",
     "noDefaultLab": true,
     "measurements": [
       { "rawName": "Systolic BP", "value": 180, "unit": "mmHg" },
       { "rawName": "Systolic BP", "value": "160*", "unit": "mmHg" }
     ],
-    "expected": "study"
+    "expected": "riskWithRepeat"
+  },
+  {
+    "name": "a printed range lets weight count alongside pulse",
+    "noDefaultLab": true,
+    "values": [
+      { "rawName": "Weight", "value": 95, "unit": "kg", "labLow": 50, "labHigh": 70 },
+      { "rawName": "Pulse", "value": 80, "unit": "bpm" }
+    ],
+    "expected": "oneOfTwo"
   },
   {
     "name": "an examination counts BP, pulse and derived BMI without unchecked height or weight",

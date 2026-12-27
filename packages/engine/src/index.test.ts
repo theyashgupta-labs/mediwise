@@ -321,6 +321,11 @@ describe("determinism", () => {
 
 describe("vitals and study measurements", () => {
   const verdicts: Record<string, string> = {
+    twoCheckedWithRepeat:
+      "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    riskWithRepeat:
+      "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
+    oneOfTwo: "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
     outside:
       "1 of 1 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
     unchecked: "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",

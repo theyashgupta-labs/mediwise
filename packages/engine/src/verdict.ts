@@ -36,7 +36,8 @@ export function writeVerdict(
   const uncheckedKeys = new Set<string>();
   for (const { entry, result } of assessed) {
     const lab = countsInScore(entry);
-    if (!lab && (!entry.ranges.length || !String(result.value).trim())) continue;
+    if (!lab && !String(result.value).trim()) continue;
+    if (!lab && !entry.ranges.length && result.status === "unknown") continue;
     if (result.status === "unknown") {
       uncheckedKeys.add(entry.key);
     } else if (lab || statusOnly) {
@@ -48,14 +49,6 @@ export function writeVerdict(
     if (result.status === "unknown") uncheckedKeys.add(result.markerKey);
     else if (statusOnly && (outsideRange(result) || !checked.has(result.markerKey))) {
       checked.set(result.markerKey, result);
-    }
-  }
-  if (statusOnly) {
-    for (const key of uncheckedKeys) {
-      const result = checked.get(key);
-      if (!result) continue;
-      if (outsideRange(result)) uncheckedKeys.delete(key);
-      else checked.delete(key);
     }
   }
   const outside =
