@@ -149,7 +149,7 @@ export async function recordUsage(
 async function monthJobs() {
   return (await repo.listJobsThisMonth()).map((job) => ({
     userId: job.userId,
-    done: job.kind === "process_report" && job.status === "done",
+    done: job.status === "done",
     cents: claudeCostCents(job),
   }));
 }

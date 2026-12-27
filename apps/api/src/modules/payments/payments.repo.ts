@@ -103,7 +103,7 @@ export async function recordPurchase(
         .from(creditsLedger)
         .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")))
         .limit(1);
-      if (refunds.length) return false;
+      if (refunds.length) return undefined;
     }
     const inserted = await tx
       .insert(creditsLedger)

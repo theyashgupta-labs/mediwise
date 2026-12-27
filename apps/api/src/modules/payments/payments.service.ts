@@ -47,7 +47,7 @@ export async function getOrder(userId: string, id: string) {
   return order;
 }
 
-function paymentRule(
+export function paymentRule(
   price: number,
   event: Exclude<PaymentEvent, { kind: "ignored" }>,
 ): repo.PaymentRule {

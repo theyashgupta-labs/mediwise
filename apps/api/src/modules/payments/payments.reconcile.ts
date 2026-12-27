@@ -6,11 +6,35 @@ import { log } from "../../middleware/logger.js";
 import { cashfreeProvider } from "./payments.cashfree.js";
 import { paymentCurrency } from "./payments.config.js";
 import * as repo from "./payments.repo.js";
+import { paymentRule } from "./payments.service.js";
 
 const paymentSchema = z.record(z.string(), z.unknown());
 type Payment = z.infer<typeof paymentSchema>;
 type Order = NonNullable<Awaited<ReturnType<typeof repo.findOrderById>>>;
 const failedStatuses = new Set(["FAILED", "USER_DROPPED", "NOT_ATTEMPTED"]);
+
+const categorySchema = z.enum(["configuration", "provider", "mismatch", "ledger"]);
+
+export class PaymentFailure extends Error {
+  constructor(readonly category: z.infer<typeof categorySchema>) {
+    super(category);
+  }
+
+  static from(error: unknown) {
+    if (error instanceof PaymentFailure) return error;
+    const stored = categorySchema.safeParse(error);
+    return new PaymentFailure(stored.success ? stored.data : "ledger");
+  }
+}
+
+async function readProvider<T>(read: () => Promise<T>) {
+  await assertJobClaim("write");
+  try {
+    return await read();
+  } catch {
+    throw new PaymentFailure("provider");
+  }
+}
 
 function canRead() {
   return !env.CASHFREE_STUB && Boolean(env.CASHFREE_APP_ID && env.CASHFREE_SECRET_KEY);
@@ -36,12 +60,11 @@ function exactId(value: unknown) {
   return undefined;
 }
 
-function inspect(attempts: unknown[], order: Order, final: boolean) {
+function inspect(attempts: Payment[], order: Order, final: boolean) {
   const ids = new Set<string>();
   let conflict = false;
   let pending = false;
-  for (const attempt of attempts) {
-    const payment = paymentSchema.parse(attempt);
+  for (const payment of attempts) {
     const status = payment.payment_status;
     if (typeof status === "string" && failedStatuses.has(status)) continue;
     if (status === "PENDING") {
@@ -57,40 +80,62 @@ function inspect(attempts: unknown[], order: Order, final: boolean) {
   return [...ids].sort();
 }
 
+async function purchaseForCheck(order: Order, paymentId: string) {
+  const existing = await repo.findPurchase(order.id);
+  if (existing) return { purchase: existing, inserted: false };
+
+  const refunds = await readProvider(() => cashfreeProvider.fetchRefunds(order.id));
+  if (refunds.length) {
+    alert(order.id, "refund");
+    return { purchase: await repo.findPurchase(order.id), inserted: false };
+  }
+  await assertJobClaim("write");
+  const inserted = await repo.recordPurchase(order, paymentId, undefined, {
+    allowPriorRefund: false,
+  });
+  const purchase = await repo.findPurchase(order.id);
+  if (inserted) {
+    log.info(`payment credited order=${order.id} source=reconcile_payment`);
+  } else if (!purchase) {
+    alert(order.id, inserted === undefined ? "refund" : "purchase_conflict");
+  }
+  return { purchase, inserted };
+}
+
 export async function reconcilePayment(orderId: string, runAfter: Date) {
   if (!canRead()) return alert(orderId, "configuration");
   const order = await repo.findOrderById(orderId);
   if (!order) return alert(orderId, "missing_order");
   const final = runAfter.getTime() - order.createdAt.getTime() >= dayMs;
-  const attempts = await cashfreeProvider.fetchPayments(orderId);
-  const ids = inspect(attempts ?? [], order, final);
-  const purchase = await repo.findPurchase(orderId);
+  const attempts = await readProvider(async () =>
+    paymentSchema.array().parse((await cashfreeProvider.fetchPayments(orderId)) ?? []),
+  );
+  const ids = inspect(attempts, order, final);
   if (!ids.length) {
-    if (final && (purchase || order.providerPaymentId)) alert(orderId, "missing_payment");
+    log.info(`payment check order=${orderId} result=no_payment`);
+    if (final && (order.providerPaymentId || (await repo.findPurchase(orderId)))) {
+      alert(orderId, "missing_payment");
+    }
     return;
   }
-  if (purchase) {
-    if (ids.some((id) => id !== purchase.paymentRef)) alert(orderId, "multiple_payments");
-    if (!purchase.userId) alert(orderId, "deleted_account");
-    return;
+
+  const { purchase, inserted } = await purchaseForCheck(order, ids[0]!);
+  if (ids.length > 1 || (purchase && purchase.paymentRef !== ids[0])) {
+    alert(orderId, "multiple_payments");
   }
-  const paymentId = ids[0]!;
-  if (ids.length > 1) alert(orderId, "multiple_payments");
-  await assertJobClaim("write");
-  const refunds = await cashfreeProvider.fetchRefunds(orderId);
-  if (refunds.length) return alert(orderId, "refund");
-  await assertJobClaim("write");
-  const inserted = await repo.recordPurchase(order, paymentId, undefined, {
-    allowPriorRefund: false,
-  });
-  if (!inserted) {
-    const current = await repo.findPurchase(orderId);
-    if (!current) return alert(orderId, "purchase_conflict");
-    if (current.paymentRef !== paymentId) alert(orderId, "multiple_payments");
-    return;
+  if (!purchase) return;
+  if (!purchase.userId && (inserted || final)) alert(orderId, "deleted_account");
+  for (const paymentId of ids) {
+    if (paymentId === purchase.paymentRef) continue;
+    await assertJobClaim("write");
+    const rule = paymentRule(order.amount, {
+      kind: "paid",
+      orderId,
+      paymentId,
+      amount: order.amount,
+    });
+    await repo.recordPurchase(order, paymentId, rule);
   }
-  log.info(`payment credited order=${orderId} source=reconcile_payment`);
-  if (!(await repo.findOrderById(orderId))?.userId) alert(orderId, "deleted_account");
 }
 
 /** Check SDK rounding with exact integers so the dashboard text stays the ledger key. */
@@ -108,13 +153,15 @@ function matchesDashboardId(value: unknown, id: string) {
 }
 
 export async function recordReviewedPurchase(orderId: string, paymentId: string) {
-  if (!canRead()) throw new Error("Cashfree is unavailable");
+  if (!canRead()) throw new PaymentFailure("configuration");
   const order = await repo.findOrderById(orderId);
-  if (!order) throw new Error("Missing order");
-  const payment = paymentSchema.parse(await cashfreeProvider.fetchPayment(orderId, paymentId));
+  if (!order) throw new PaymentFailure("ledger");
+  const payment = await readProvider(async () =>
+    paymentSchema.parse(await cashfreeProvider.fetchPayment(orderId, paymentId)),
+  );
   if (!matches(payment, order) || !matchesDashboardId(payment.cf_payment_id, paymentId)) {
-    throw new Error("Payment does not match the order");
+    throw new PaymentFailure("mismatch");
   }
-  if (!(await repo.recordPurchase(order, paymentId))) throw new Error("Check the purchase ledger");
+  if (!(await repo.recordPurchase(order, paymentId))) throw new PaymentFailure("ledger");
   log.info(`payment credited order=${orderId} source=operator`);
 }

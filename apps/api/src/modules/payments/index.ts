@@ -1,2 +1,2 @@
 export { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
-export { reconcilePayment, recordReviewedPurchase } from "./payments.reconcile.js";
+export { PaymentFailure, reconcilePayment, recordReviewedPurchase } from "./payments.reconcile.js";

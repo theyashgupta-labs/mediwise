@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js";
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
@@ -44,7 +44,6 @@ export async function listJobsThisMonth() {
   return db
     .select({
       userId: sql<string | null>`coalesce(${jobs.payload}->>'userId', ${profiles.ownerUserId})`,
-      kind: jobs.kind,
       status: jobs.status,
       usage: jobs.usage,
       inputTokens: jobs.inputTokens,
@@ -53,7 +52,7 @@ export async function listJobsThisMonth() {
     .from(jobs)
     .leftJoin(reports, sql`${reports.id}::text = ${jobs.payload}->>'reportId'`)
     .leftJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(gte(jobs.updatedAt, monthStart));
+    .where(and(gte(jobs.updatedAt, monthStart), ne(jobs.kind, "reconcile_payment")));
 }
 
 /**

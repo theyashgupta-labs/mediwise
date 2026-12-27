@@ -398,7 +398,7 @@ test("both webhook types stay disabled during a payment pause", async () => {
   expect(store.ledger).toEqual([]);
 });
 
-test("signed success still credits without payment status or currency", async () => {
+test("a signed payment success credits the matching order", async () => {
   const { forOrder } = await buyPack("pack_5");
   const body = JSON.parse(forOrder(paymentSuccess));
   delete body.data.payment.payment_status;

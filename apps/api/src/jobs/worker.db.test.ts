@@ -2253,6 +2253,7 @@ test.each(["payments", "refunds", "recovery", "ledger"])(
       read.mockRejectedValueOnce({ response: { status: 500 } });
       if (scenario !== "recovery") read.mockRejectedValueOnce(new Error("private timeout"));
     }
+    const category = scenario === "ledger" ? "ledger" : "provider";
     for (let attempt = 1; attempt <= 3; attempt++) {
       await db
         .update(jobs)
@@ -2262,7 +2263,7 @@ test.each(["payments", "refunds", "recovery", "ledger"])(
       const [row, ...remaining] = await list();
       expect(remaining).toEqual(later);
       expect(row).toMatchObject({ attempts: attempt, inputTokens: 0, outputTokens: 0 });
-      expect(row!.error ?? "").not.toContain("private");
+      expect(row!.error).toBe(row!.status === "done" ? null : category);
       if (attempt < 3) {
         expect(row!.status).toBe("queued");
         expect(row!.runAfter.getTime() - row!.updatedAt.getTime()).toBe(30_000);
@@ -2273,7 +2274,7 @@ test.each(["payments", "refunds", "recovery", "ledger"])(
       } else {
         expect(row!.status).toBe("failed");
         expect(warn).toHaveBeenCalledWith(
-          `alert kind=reconcile_payment order=${id} reason=attempts_exhausted`,
+          `alert kind=reconcile_payment order=${id} reason=attempts_exhausted category=${category}`,
         );
       }
     }
@@ -2283,3 +2284,33 @@ test.each(["payments", "refunds", "recovery", "ledger"])(
     );
   },
 );
+
+test("a reclaimed payment check reports a safe category after the last attempt", async () => {
+  const id = randomUUID();
+  const orderId = randomUUID();
+  const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+  const warnings = vi.spyOn(log, "warn").mockImplementation(() => {});
+  onTestFinished(async () => {
+    errors.mockRestore();
+    warnings.mockRestore();
+    await db.delete(jobs).where(eq(jobs.id, id));
+  });
+  await db.insert(jobs).values({
+    id,
+    kind: "reconcile_payment",
+    payload: { orderId },
+    status: "running",
+    attempts: 3,
+    error: "private detail",
+    runAfter: new Date("1890-01-01"),
+    updatedAt: sql`now() - interval '11 minutes'`,
+  });
+  await startWorker().stop();
+  expect(errors).toHaveBeenCalledWith(
+    `worker job=${id} kind=reconcile_payment attempt=4 status=failed error=ledger`,
+  );
+  expect(warnings).toHaveBeenCalledWith(
+    `alert kind=reconcile_payment order=${orderId} reason=attempts_exhausted category=ledger`,
+  );
+  expect(JSON.stringify(errors.mock.calls)).not.toContain("private detail");
+});

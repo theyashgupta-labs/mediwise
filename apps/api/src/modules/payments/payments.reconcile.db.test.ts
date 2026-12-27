@@ -1,12 +1,12 @@
 import { Cashfree } from "cashfree-pg";
-import { eq, or } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { ClaimLostError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
-import { creditsLedger, paymentOrders } from "../../db/schema.js";
+import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 import { jobClaim } from "../../lib/job-claim.js";
 import { log } from "../../middleware/logger.js";
 import { getCreditSummary } from "../credits/index.js";
@@ -36,11 +36,19 @@ function response(data: unknown) {
   return { data } as Awaited<ReturnType<Cashfree["PGOrderFetchPayments"]>>;
 }
 
-async function setup() {
+function expectAlert(id: string, reason: string) {
+  expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+    `alert kind=reconcile_payment order=${id} reason=${reason}`,
+  );
+}
+
+async function setup(delays: number[] = []) {
   const id = randomUUID();
   const userId = randomUUID();
   const paymentId = randomUUID();
+  const byOrder = sql`${jobs.payload}->>'orderId' = ${id}`;
   onTestFinished(async () => {
+    await db.delete(jobs).where(byOrder);
     await db
       .delete(creditsLedger)
       .where(or(eq(creditsLedger.userId, userId), eq(creditsLedger.paymentOrderId, id)));
@@ -48,7 +56,8 @@ async function setup() {
       .delete(paymentOrders)
       .where(or(eq(paymentOrders.userId, userId), eq(paymentOrders.id, id)));
   });
-  await insertOrder({ id, userId, packId: "pack_5", credits: 5, amount: 19900 });
+  await insertOrder({ id, userId, packId: "pack_5", credits: 5, amount: 19900 }, delays);
+  const schedule = () => db.select().from(jobs).where(byOrder).orderBy(jobs.runAfter);
   const payment = {
     order_id: id,
     cf_payment_id: paymentId,
@@ -82,6 +91,7 @@ async function setup() {
   }
   return {
     id,
+    schedule,
     userId,
     paymentId,
     payment,
@@ -120,13 +130,14 @@ test.each([
   { cf_payment_id: undefined },
   { cf_payment_id: 1.5 },
 ])("both paths reject conflicting payment evidence %o", async (change) => {
-  const { payments, payment, detail, check, review, ledger } = await setup();
+  const { id, payments, payment, detail, check, review, ledger } = await setup();
   const invalid = { ...payment, ...change };
   payments.mockResolvedValue(response([invalid]));
   detail(invalid);
   await check();
-  expect(log.warn).toHaveBeenCalled();
-  await expect(review()).rejects.toThrow();
+  const pending = "payment_status" in change && change.payment_status === "PENDING";
+  expectAlert(id, pending ? "pending" : "invalid_payment");
+  await expect(review()).rejects.toMatchObject({ category: "mismatch" });
   expect(await ledger()).toEqual([]);
 });
 
@@ -138,13 +149,13 @@ test.each([42, "00042", "9007199254740993"])("a payment preserves ID %s", async 
 });
 
 test.each(["PENDING", "CANCELLED", "SUCCESS"])("a %s refund blocks credit", async (status) => {
-  const { check, refunds, ledger } = await setup();
+  const { id, check, refunds, ledger } = await setup();
   refunds.mockResolvedValue({
     data: [{ refund_status: status }],
   } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>);
   await check();
   expect(await ledger()).toEqual([]);
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "refund");
 });
 
 test("a refund arriving during the provider read also blocks automatic credit", async () => {
@@ -156,7 +167,7 @@ test("a refund arriving during the provider read also blocks automatic credit", 
   });
   await check();
   expect(await ledger()).toMatchObject([{ reason: "refund", delta: -5 }]);
-  expect(log.warn).toHaveBeenCalled();
+  expectAlert(id, "refund");
 });
 
 test("review fetches the exact dashboard ID and records one purchase across replays", async () => {
@@ -166,13 +177,13 @@ test("review fetches the exact dashboard ID and records one purchase across repl
   payments.mockResolvedValue(response([rounded]));
   await check();
   expect(await ledger()).toEqual([]);
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "invalid_payment");
   detail(rounded);
   const info = vi.spyOn(log, "info");
   await recordReviewedPurchase(id, ref);
   expect(single).toHaveBeenCalledWith(id, ref, undefined, undefined, expect.anything());
-  expect(info).toHaveBeenCalledWith(expect.stringContaining(id));
-  await expect(recordReviewedPurchase(id, ref)).rejects.toThrow();
+  expect(info).toHaveBeenCalledExactlyOnceWith(`payment credited order=${id} source=operator`);
+  await expect(recordReviewedPurchase(id, ref)).rejects.toMatchObject({ category: "ledger" });
   expect(single).toHaveBeenCalledTimes(2);
   expect(refunds).not.toHaveBeenCalled();
   await deliver(ref);
@@ -184,35 +195,38 @@ test.each(["other", 42, Number("9007199254740993")])(
   async (ref) => {
     const { detail, payment, review, ledger } = await setup();
     detail({ ...payment, cf_payment_id: ref });
-    await expect(review()).rejects.toThrow();
+    await expect(review()).rejects.toMatchObject({ category: "mismatch" });
     expect(await ledger()).toEqual([]);
   },
 );
 
 test("different successes prefer the smallest ID and never replace a purchase", async () => {
   const { id, payment, payments, check, ledger } = await setup();
-  const refs = ["2", "10", "10"].map((prefix) => prefix + id);
+  const refs = ["2", "10", "10", "3"].map((prefix) => prefix + id);
   const attempts = refs.map((cf_payment_id) => ({ ...payment, cf_payment_id }));
   payments.mockResolvedValue(response(attempts));
   await check();
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "multiple_payments");
+  const first = await ledger();
+  expect(first).toMatchObject([{ paymentRef: refs[1], delta: 5 }]);
+  expect(JSON.parse(first[0]!.note!)).toEqual({ [refs[0]!]: 19900, [refs[3]!]: 19900 });
   await check();
   expect(payments).toHaveBeenCalledTimes(2);
-  expect(await ledger()).toMatchObject([{ paymentRef: refs[1], delta: 5 }]);
+  expect(await ledger()).toEqual(first);
 });
 
 test("concurrent webhook and check leave one purchase and flag another success", async () => {
-  const { payment, payments, check, deliver, ledger, paymentId } = await setup();
+  const { id, payment, payments, check, deliver, ledger, paymentId } = await setup();
   await Promise.all([deliver(), check()]);
   expect(log.warn).not.toHaveBeenCalled();
   payments.mockResolvedValue(response([{ ...payment, cf_payment_id: randomUUID() }]));
   await check();
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "multiple_payments");
   expect(await ledger()).toMatchObject([{ paymentRef: paymentId, delta: 5 }]);
 });
 
 test.each(["purchase", "refund"] as const)("a %s reference needs review", async (reason) => {
-  const { paymentId, userId, check, ledger } = await setup();
+  const { id, paymentId, userId, check, ledger } = await setup();
   const other = randomUUID();
   await insertOrder({ id: other, userId, packId: "pack_5", credits: 5, amount: 19900 });
   await db.insert(creditsLedger).values({
@@ -224,13 +238,14 @@ test.each(["purchase", "refund"] as const)("a %s reference needs review", async 
   });
   await check();
   expect(await ledger()).toEqual([]);
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "purchase_conflict");
 });
 
 test.each(["FAILED", "USER_DROPPED", "NOT_ATTEMPTED", "empty", "missing"])(
   "a final %s result leaves the order available to a late webhook",
   async (status) => {
-    const { check, payments, ledger, deliver } = await setup();
+    const { id, check, payments, ledger, deliver } = await setup();
+    const info = vi.spyOn(log, "info");
     if (status === "missing") payments.mockRejectedValueOnce({ response: { status: 404 } });
     else {
       const attempts = status === "empty" ? [] : [{ payment_status: status }];
@@ -239,38 +254,54 @@ test.each(["FAILED", "USER_DROPPED", "NOT_ATTEMPTED", "empty", "missing"])(
     await check();
     expect(await ledger()).toEqual([]);
     expect(log.warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledExactlyOnceWith(`payment check order=${id} result=no_payment`);
     await deliver();
     expect(await ledger()).toMatchObject([{ delta: 5 }]);
   },
 );
 
-test("pending evidence gets a warning at the last check", async () => {
-  const { id, payments, check } = await setup();
-  payments.mockResolvedValue(response([{ payment_status: "PENDING" }]));
-  await reconcilePayment(id, new Date());
-  expect(log.warn).not.toHaveBeenCalled();
-  await check();
-  expect(log.warn).toHaveBeenCalledOnce();
-});
-
-test("a missing provider order after payment needs review", async () => {
-  const { check, payments, deliver, ledger } = await setup();
-  await deliver();
-  payments.mockRejectedValueOnce({ response: { status: 404 } });
-  await check();
-  expect(log.warn).toHaveBeenCalledOnce();
-  expect(await ledger()).toMatchObject([{ delta: 5 }]);
-});
+test.each(["pending", "missing_payment", "deleted_account"])(
+  "the %s alert starts at the scheduled 24 hour check",
+  async (reason) => {
+    const { id, payments, deliver, ledger, schedule } = await setup([15, 60, 1440]);
+    if (reason === "pending") {
+      payments.mockResolvedValue(response([{ payment_status: "PENDING" }]));
+    } else {
+      await deliver();
+      if (reason === "missing_payment") {
+        payments.mockRejectedValue({ response: { status: 404 } });
+      } else {
+        await db.update(paymentOrders).set({ userId: null }).where(eq(paymentOrders.id, id));
+        await db
+          .update(creditsLedger)
+          .set({ userId: null })
+          .where(eq(creditsLedger.paymentOrderId, id));
+      }
+    }
+    const checks = await schedule();
+    expect(checks).toHaveLength(3);
+    for (const job of checks.slice(0, 2)) {
+      await reconcilePayment(id, job.runAfter);
+      expect(log.warn).not.toHaveBeenCalled();
+    }
+    const final = checks[2]!.runAfter;
+    await reconcilePayment(id, new Date(final.getTime() - 1));
+    expect(log.warn).not.toHaveBeenCalled();
+    await reconcilePayment(id, final);
+    expectAlert(id, reason);
+    if (reason !== "pending") expect(await ledger()).toMatchObject([{ delta: 5 }]);
+  },
+);
 
 test.each(["CASHFREE_STUB", "CASHFREE_APP_ID", "CASHFREE_SECRET_KEY"] as const)(
   "unavailable configuration %s prevents provider reads",
   async (key) => {
-    const { payments, single, check, review } = await setup();
+    const { id, payments, single, check, review } = await setup();
     if (key === "CASHFREE_STUB") env[key] = true;
     else env[key] = undefined;
     await check();
-    expect(log.warn).toHaveBeenCalledOnce();
-    await expect(review()).rejects.toThrow();
+    expectAlert(id, "configuration");
+    await expect(review()).rejects.toMatchObject({ category: "configuration" });
     expect(payments).not.toHaveBeenCalled();
     expect(single).not.toHaveBeenCalled();
   },
@@ -283,7 +314,7 @@ test("a missing local row requires review without a provider call", async () => 
   await expect(recordReviewedPurchase(id, "1")).rejects.toThrow();
   expect(payments).not.toHaveBeenCalled();
   expect(single).not.toHaveBeenCalled();
-  expect(log.warn).toHaveBeenCalledOnce();
+  expectAlert(id, "missing_order");
 });
 
 test("a stale claim during a provider read cannot write a purchase", async () => {
@@ -298,15 +329,15 @@ test("a stale claim during a provider read cannot write a purchase", async () =>
 });
 
 test("a check uses the current owner when deletion unlinks an order", async () => {
-  const { id, check, refunds, ledger } = await setup();
+  const { id, refunds, ledger } = await setup();
   refunds.mockImplementationOnce(async () => {
     await db.update(paymentOrders).set({ userId: null }).where(eq(paymentOrders.id, id));
     return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
   });
-  await check();
+  await reconcilePayment(id, new Date());
   expect(await ledger()).toMatchObject([{ userId: null, delta: 5 }]);
   expect(await findOrderById(id)).toMatchObject({ userId: null });
-  expect(log.warn).toHaveBeenCalled();
+  expectAlert(id, "deleted_account");
 });
 
 test("the owner can distinguish a grant from a purchase in credit history", async () => {
@@ -329,7 +360,7 @@ test.each([null, {}, "bad response"])("an unreadable list is retryable (%j)", as
 test("review stops when the provider read fails", async () => {
   const { single, review, ledger } = await setup();
   single.mockRejectedValueOnce(new Error("offline"));
-  await expect(review()).rejects.toThrow();
+  await expect(review()).rejects.toMatchObject({ category: "provider" });
   expect(await ledger()).toEqual([]);
 });
 
@@ -374,13 +405,14 @@ test("an expired attempt cannot prevent a later successful check", async () => {
 });
 
 test("an existing purchase takes priority over a smaller payment ID", async () => {
-  const { payment, payments, deliver, check, ledger } = await setup();
+  const { id, payment, payments, deliver, check, ledger } = await setup();
   const original = "z" + payment.cf_payment_id;
   await deliver(original);
   payments.mockResolvedValue(response([payment, { ...payment, cf_payment_id: original }]));
   await check();
-  expect(log.warn).toHaveBeenCalledOnce();
-  expect(await ledger()).toMatchObject([{ paymentRef: original, delta: 5, note: null }]);
+  expectAlert(id, "multiple_payments");
+  const note = JSON.stringify({ [payment.cf_payment_id]: 19900 });
+  expect(await ledger()).toMatchObject([{ paymentRef: original, delta: 5, note }]);
 });
 
 test("the worker checks the ledger when a webhook commits during the refund read", async () => {
@@ -392,4 +424,43 @@ test("the worker checks the ledger when a webhook commits during the refund read
   await check();
   expect(log.warn).not.toHaveBeenCalled();
   expect(await ledger()).toMatchObject([{ reason: "purchase", delta: 5 }]);
+});
+
+test.each(["webhook", "operator"])("a %s purchase can follow a ledger refund", async (path) => {
+  const { id, paymentId, ledger, deliver, review } = await setup();
+  await recordRefund((await findOrderById(id))!, randomUUID(), 19900, () => 5);
+  if (path === "webhook") await deliver();
+  else await review();
+  const rows = await ledger();
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(expect.objectContaining({ reason: "refund", delta: -5 }));
+  expect(rows).toContainEqual(
+    expect.objectContaining({ reason: "purchase", paymentRef: paymentId, delta: 5 }),
+  );
+});
+
+test.each(["payments", "refunds"])("a lost claim stops the %s read", async (read) => {
+  const { check, payments, payment, refunds, ledger } = await setup();
+  let active = read === "refunds";
+  payments.mockImplementationOnce(async () => {
+    active = false;
+    return response([payment]);
+  });
+  await expect(jobClaim.run(async () => active, check)).rejects.toBeInstanceOf(ClaimLostError);
+  expect(payments).toHaveBeenCalledTimes(read === "refunds" ? 1 : 0);
+  expect(refunds).not.toHaveBeenCalled();
+  expect(await ledger()).toEqual([]);
+});
+
+test("a concurrent purchase keeps the other successful payment in its note", async () => {
+  const { id, check, paymentId, refunds, deliver, ledger } = await setup();
+  const original = randomUUID();
+  refunds.mockImplementationOnce(async () => {
+    await deliver(original);
+    return { data: [] } as Awaited<ReturnType<Cashfree["PGOrderFetchRefunds"]>>;
+  });
+  await check();
+  expectAlert(id, "multiple_payments");
+  const note = JSON.stringify({ [paymentId]: 19900 });
+  expect(await ledger()).toMatchObject([{ paymentRef: original, delta: 5, note }]);
 });

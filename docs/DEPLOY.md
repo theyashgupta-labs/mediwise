@@ -686,6 +686,7 @@ Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage
 - Web: Cloudflare Pages, the project, Deployments. Open the last good production deploy, click the menu, Rollback to this deployment. This does not rebuild.
 - API: Render, `mediwise-api`, Events. Open the last good deploy, click Rollback.
 - Database: Drizzle has no down migrations. Write a new migration that reverses the change, then apply it. Before a risky migration, take a manual backup (see Backups).
+- After you roll the API forward, review failed `reconcile_payment` jobs. Queue the checks again, one approved order at a time, using the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
 - A rollback of the API does not undo a migration. Keep migrations additive, so the previous API version still runs on the new schema.
 - Do not roll the API back to a version before MEDI-166 after its deploy (step 3 of "Field encryption"). From that deploy on, every write is ciphertext, and the old version cannot read it.
 
@@ -948,7 +949,7 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Check `purchases` in `GET /admin/spend` with the admin account. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Check `purchases` again. It includes the refunded order and any other orders paid this month.
 
 To pause payments, set both flags to `false`. Both webhook types return 404 during the pause.
-Leave the worker and Cashfree keys active for scheduled checks. Review refunds from the pause with Yash.
+Leave the worker and Cashfree keys active for scheduled checks. After a pause, complete the private payment review with Yash.
 
 Do not grant credits manually for a Cashfree order. Follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
 Only Yash can approve another check for an older order or use `payments:record-purchase` after review.

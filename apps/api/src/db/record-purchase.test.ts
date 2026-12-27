@@ -1,7 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { recordReviewedPurchase } from "../modules/payments/index.js";
+import { log } from "../middleware/logger.js";
+import { PaymentFailure, recordReviewedPurchase } from "../modules/payments/index.js";
 
-vi.mock("../modules/payments/index.js", () => ({ recordReviewedPurchase: vi.fn() }));
+vi.mock("../modules/payments/index.js", async (original) => ({
+  ...(await original<typeof import("../modules/payments/index.js")>()),
+  recordReviewedPurchase: vi.fn(),
+}));
 vi.mock("../middleware/logger.js", () => ({ log: { error: vi.fn() } }));
 
 const id = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
@@ -36,9 +40,24 @@ test.each([
 ])("invalid arguments stop before review for %s and %s", async (...args) => {
   expect(await run(...args)).toHaveBeenCalledWith(1);
   expect(recordReviewedPurchase).not.toHaveBeenCalled();
+  expect(log.error).toHaveBeenCalledExactlyOnceWith(
+    "payment review reason=mismatch usage=payments:record-purchase <orderId> <paymentId>",
+  );
 });
 
 test("a blocked purchase exits with an error", async () => {
   vi.mocked(recordReviewedPurchase).mockRejectedValueOnce(new Error("conflict"));
   expect(await run(id, "1")).toHaveBeenCalledWith(1);
+  expect(log.error).toHaveBeenCalledExactlyOnceWith(`payment review order=${id} reason=ledger`);
 });
+
+test.each(["configuration", "provider", "mismatch", "ledger"] as const)(
+  "the command reports only the order and %s category",
+  async (category) => {
+    vi.mocked(recordReviewedPurchase).mockRejectedValueOnce(new PaymentFailure(category));
+    expect(await run(id, "1")).toHaveBeenCalledWith(1);
+    expect(log.error).toHaveBeenCalledExactlyOnceWith(
+      `payment review order=${id} reason=${category}`,
+    );
+  },
+);

@@ -117,8 +117,9 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 ### Jobs and account deletion (MEDI-167)
 
 - Migration 0031 filled `jobs.user_id` for older jobs from the payload or the report owner.
-- Account deletion removes jobs without usage or token counts. For other jobs, it replaces the job ID and clears the user ID, payload and error.
-- Completed reads still count. Unfinished jobs become failed. The original update time keeps Claude spend in the same month.
+- Payment check jobs contain only the order ID in their payload. They have no user link and remain after account deletion.
+- For jobs linked to the account, deletion removes jobs without usage or token counts. For the rest, it replaces the job ID and clears the user ID, payload and error.
+- Completed reads still count. Unfinished jobs linked to the account become failed. The original update time keeps Claude spend in the same month.
 - If the app deletes a job during a read, a `lost_usage` job keeps the token counts for that attempt. This job has no report ID. For a deleted account, it also has no user ID.
 - The usage row for a Hindi translation keeps the user ID and the report ID. Both IDs stay in the row after report deletion until the retention process removes the row. Account deletion clears both IDs.
 
