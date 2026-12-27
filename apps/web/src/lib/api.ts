@@ -27,35 +27,33 @@ async function authHeaders(): Promise<Record<string, string>> {
     : language;
 }
 
-let successCount = 0;
-
 /**
- * Calls `fetch` and signs the user out when the API answers 401.
+ * Check the current session before signing out after a 401.
  *
  * @remarks
- * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late 503 must not restore a message cleared by a success.
+ * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
  */
 async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
-  const successesAtStart = successCount;
+  const clearsAtStart = signInUnavailable.clearCount();
   const res = await fetch(input, init).catch(requestFailed);
   if (res.ok) {
-    successCount++;
     signInUnavailable.set(undefined);
   } else if (res.status === 401) {
-    const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
-    if (!new Headers(headers).has("Authorization")) {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) return res;
-    }
-    const { error } = await supabase.auth.signOut({ scope: "local" });
+    const { data, error } = await supabase.auth.getSession();
     if (isSignInOutage(error)) {
       const message = getT().common.signInUnavailable;
-      signInUnavailable.set(message);
+      if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
       throw new Error(message);
     }
+    if (data.session) {
+      const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+      const sent = new Headers(headers).get("Authorization");
+      if (sent !== `Bearer ${data.session.access_token}`) return res;
+    }
+    await supabase.auth.signOut({ scope: "local" });
   } else if (res.status === 503) {
     const detail = await signInUnavailableDetail(res.clone());
-    if (detail && successesAtStart === successCount) signInUnavailable.set(detail);
+    if (detail && clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(detail);
   }
   return res;
 }

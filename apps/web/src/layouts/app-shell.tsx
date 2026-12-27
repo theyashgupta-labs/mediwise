@@ -8,6 +8,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { OfflineState } from "@/common/components/offline-state";
 import { queryClient } from "@/config/query-client";
 import { AskWidgetContainer } from "@/modules/assistant";
+import { forgetRefreshFailure } from "@/modules/auth";
 import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
 import { AppTopBar } from "./app-top-bar";
@@ -76,6 +77,7 @@ function ShellContent() {
   const router = useRouter();
 
   function retry() {
+    forgetRefreshFailure();
     void queryClient.invalidateQueries();
     void router.invalidate();
   }

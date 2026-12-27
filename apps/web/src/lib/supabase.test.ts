@@ -318,6 +318,25 @@ test.each([503, "throws"])(
   },
 );
 
+test("forgetting a cached refresh failure lets a recovered service renew the session", async () => {
+  const { auth } = await prepareSignOut();
+  const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  const refresh = vi.fn(async () => Response.json({ message: "Unavailable" }, { status: 503 }));
+  vi.stubGlobal("fetch", refresh);
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
+  expect(refresh).toHaveBeenCalled();
+
+  refresh.mockClear().mockImplementation(async () => Response.json(session));
+  expect((await auth.getSession()).error?.name).toBe("AuthRetryableFetchError");
+  expect(refresh).not.toHaveBeenCalled();
+  auth.forgetRefreshFailure();
+  expect((await auth.getSession()).data.session).toStrictEqual(session);
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
 test("plain local sign-out emits SIGNED_OUT once on a rejected refresh", async () => {
   const { auth, listener } = await prepareSignOut();
   const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };

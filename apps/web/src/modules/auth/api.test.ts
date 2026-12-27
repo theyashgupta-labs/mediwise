@@ -1,5 +1,6 @@
 import type { ParsedLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { finishOAuth, requireSession } from "./api";
 
 const auth = vi.hoisted(() => ({ session: null as object | null, error: null as Error | null }));
@@ -17,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  queryClient.clear();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -103,7 +105,17 @@ test("a visitor without a session goes to sign in with the page they asked for",
 test("an online visitor stays in the shell when session refresh can retry", async () => {
   vi.stubGlobal("navigator", { onLine: true });
   auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
+  queryClient.setQueryData(["reports"], ["private-report"]);
   await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
+  expect(queryClient.getQueryData(["reports"])).toBeUndefined();
+});
+
+test("an offline refresh failure keeps cached reports", async () => {
+  vi.stubGlobal("navigator", { onLine: false });
+  auth.error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
+  queryClient.setQueryData(["reports"], ["private-report"]);
+  await expect(requireSession(at("/reports"))).resolves.toBeUndefined();
+  expect(queryClient.getQueryData(["reports"])).toEqual(["private-report"]);
 });
 
 test("a rejected session still sends an online visitor to sign in", async () => {

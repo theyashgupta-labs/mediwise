@@ -21,7 +21,7 @@ const issuer = new URL("/auth/v1", env.SUPABASE_URL).href;
 
 class KeyFetchError extends Error {}
 
-const keyFetchCooldownMs = 10_000;
+const keyFetchCooldownMs = 5_000;
 let retryKeysAt = 0;
 
 function keyFetchFailed(): never {
@@ -34,8 +34,8 @@ function keyFetchFailed(): never {
 }
 
 const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
-  async [customFetch](url, options) {
-    if (Date.now() < retryKeysAt) throw new KeyFetchError();
+  async [customFetch](url, options): Promise<Response> {
+    if (!jwks.fresh && Date.now() < retryKeysAt) throw new KeyFetchError();
     return fetch(url, options);
   },
 });
@@ -56,7 +56,7 @@ function hasInvalidClaims(token: string) {
   }
 }
 
-/** HS256 uses the JWT secret. All lookup errors except key mismatches are outages so users stay signed in. Only fetches pause so jose can still verify tokens with fresh keys. */
+/** HS256 uses the JWT secret. All lookup errors except key mismatches are outages so users stay signed in. */
 const getKey: JWTVerifyGetKey = (header, token) => {
   if (header.alg === "HS256" && secret) return secret;
   return jwks(header, token).catch((error: unknown) => {

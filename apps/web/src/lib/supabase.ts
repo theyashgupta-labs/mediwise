@@ -74,6 +74,10 @@ class BrowserAuthClient extends AuthClient {
     return result;
   }
 
+  forgetRefreshFailure() {
+    this["lastRefreshFailure"] = null;
+  }
+
   override async signOut(...args: Parameters<InstanceType<typeof AuthClient>["signOut"]>) {
     if (args[0]?.scope === "local") {
       const { error } = await this.getSession();
