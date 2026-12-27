@@ -30,9 +30,9 @@ import { checkedLabName } from "./extraction.header.js";
 import {
   addUnrecordedCall,
   addUsage,
-  maxUnrecordedInputTokens,
   type ReportUsage,
   type StepUsage,
+  stepUsage,
 } from "./extraction.usage.js";
 
 export { isClaudeConnectionError };
@@ -146,7 +146,13 @@ type JobReadOptions = {
   saveUsage?: () => Promise<void>;
 };
 
-const jobRead = new AsyncLocalStorage<JobReadOptions & { userId: string; usage: ReportUsage }>();
+type JobRead = JobReadOptions & {
+  userId: string;
+  usage: ReportUsage;
+  reserved: Set<StepUsage>;
+};
+
+const jobRead = new AsyncLocalStorage<JobRead>();
 
 export function withJobRead<T>(
   userId: string,
@@ -154,7 +160,7 @@ export function withJobRead<T>(
   read: () => Promise<T>,
   options: JobReadOptions = {},
 ) {
-  return jobRead.run({ userId, usage, ...options }, read);
+  return jobRead.run({ userId, usage, reserved: new Set<StepUsage>(), ...options }, read);
 }
 
 /** Sonnet 5.5 rejects disabled and requires between_tools. */
@@ -187,15 +193,12 @@ export function toolRequest(
 }
 
 export async function jobCostLimit(
-  planned?: () => StepUsage[],
+  planned: () => Iterable<StepUsage>,
 ): Promise<"daily_limit" | "month_limit" | undefined> {
   const job = jobRead.getStore();
   if (!job || job.operatorRetry) return;
   const { userId, usage, jobId } = job;
-  const steps = planned?.();
-  if (steps?.some((step) => step.unrecordedInputTokens === maxUnrecordedInputTokens)) {
-    return "daily_limit";
-  }
+  const steps = planned();
   if (await isAtDailyCostLimit(userId, usage, jobId, steps)) return "daily_limit";
   if (await isAtMonthlyCostLimit(userId, usage, jobId, steps)) return "month_limit";
 }
@@ -207,19 +210,31 @@ export async function callTool(
   usage: StepUsage,
 ) {
   await assertJobClaim("paid");
-  const limit = await jobCostLimit();
-  if (limit) throw new ReadStoppedError(limit);
   const job = jobRead.getStore();
   const body = toolRequest(tool, system, content, usage);
-  const response = await anthropic.messages.create(body).catch(async (error: unknown) => {
-    if (mayHaveBeenBilled(error)) {
-      addUnrecordedCall(usage, body);
-      await job?.saveUsage?.();
+  const allowance = stepUsage(usage.model);
+  let response: Anthropic.Message;
+  let recorded = false;
+  try {
+    if (job && !job.operatorRetry) {
+      addUnrecordedCall(allowance, body);
+      job.reserved.add(allowance);
+      const limit = await jobCostLimit(() => job.reserved);
+      if (limit) throw new ReadStoppedError(limit);
     }
-    throw error;
-  });
-  addUsage(usage, response.usage);
-  await job?.saveUsage?.();
+    response = await anthropic.messages.create(body).catch((error: unknown) => {
+      if (mayHaveBeenBilled(error)) {
+        addUnrecordedCall(usage, body);
+        recorded = true;
+      }
+      throw error;
+    });
+    addUsage(usage, response.usage);
+    recorded = true;
+  } finally {
+    job?.reserved.delete(allowance);
+    if (recorded) await job?.saveUsage?.();
+  }
   if (job && (response.stop_reason === "refusal" || response.stop_reason === "max_tokens")) {
     throw new ReadStoppedError(response.stop_reason);
   }

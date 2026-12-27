@@ -85,6 +85,8 @@ const hindi = {
   "We found no lab values in this report. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
   ),
+  "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.":
+    review("एक पेज पर 30,000 से ज़्यादा अक्षर हैं। PDF की जगह पेजों के फ़ोटो अपलोड करें।"),
   "These files are larger than 40 MB together. Upload a smaller PDF.": review(
     "इन फ़ाइलों का कुल साइज़ 40 MB से ज़्यादा है। छोटी PDF अपलोड करें।",
   ),

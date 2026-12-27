@@ -1,4 +1,5 @@
 export {
+  assertStudyPageLength,
   hasStudyContent,
   isVital,
   readStudies,
