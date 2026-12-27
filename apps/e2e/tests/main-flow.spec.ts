@@ -90,7 +90,7 @@ test("both consents are stored with the policy version right after the sign-up",
 });
 
 test("the user adds a family member profile", async ({ page }) => {
-  await signUp(page);
+  const { token } = await signUp(page);
   await page.goto("/profiles");
   await page.getByTestId("profile-add").click();
   await page.getByTestId("profile-name").fill(member);
@@ -105,10 +105,24 @@ test("the user adds a family member profile", async ({ page }) => {
   await page.getByTestId("profile-submit").click();
 
   await expect(page.getByTestId("profile-card").filter({ hasText: member })).toBeVisible();
+
+  const response = await callApi("GET", "/profiles", token);
+  expect(response.status).toBe(200);
+  const profiles = (await response.json()) as { name: string }[];
+  expect(profiles.filter((profile) => profile.name === member)).toMatchObject([
+    {
+      name: member,
+      relation: "parent",
+      dateOfBirth: "1965-04-12",
+      sex: "male",
+      ancestry: "unknown",
+    },
+  ]);
 });
 
 test("the user uploads the 2025 sample and the read reaches done", async ({ page }) => {
-  await addMember(page);
+  test.setTimeout(150_000);
+  const { token, profileId } = await addMember(page);
   await page.goto("/reports/upload");
   const switcher = page.locator("main").getByTestId("profile-switcher-inline");
   await switcher.click();
@@ -119,6 +133,17 @@ test("the user uploads the 2025 sample and the read reaches done", async ({ page
 
   await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId("report-done")).toBeVisible({ timeout: 90_000 });
+
+  const reportId = new URL(page.url()).pathname.split("/").at(-1);
+  const { status, body } = await get("/me/export?files=1", token);
+  expect(status).toBe(200);
+  expect(body.reports).toMatchObject([{ id: reportId, profileId, status: "done" }]);
+  const files = body.files as { reportId: string; name: string; url: string }[];
+  expect(files).toMatchObject([{ reportId, name: "sample-2025.pdf" }]);
+  const file = await fetch(files[0]!.url);
+  expect(file.status).toBe(200);
+  const pdf = Buffer.from(await file.arrayBuffer());
+  expect(pdf.equals(await readFile(sample))).toBe(true);
 });
 
 test("the data download holds both consents with the policy version", async ({ page }) => {

@@ -276,7 +276,6 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
   page: adminPage,
   failed: read,
 }) => {
-  test.setTimeout(120_000);
   const { failedReportId, ownerToken } = read;
   await signInAdmin(adminPage);
   await adminPage.goto("/admin");

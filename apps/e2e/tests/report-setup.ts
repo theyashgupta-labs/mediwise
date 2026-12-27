@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { apiEnv, apiPort } from "../local-env";
 import { runCommand } from "../run-command";
 
@@ -80,6 +80,8 @@ export async function reportStatus(token: string, id: string) {
 }
 
 export async function readReport(token: string, profileId: string, path = sample.pathname) {
+  const { timeout } = test.info();
+  if (timeout > 0 && timeout < 150_000) test.setTimeout(150_000);
   const pdf = await readFile(path);
   const mime = "application/pdf";
   const created = await callApi("POST", "/reports", token, {
