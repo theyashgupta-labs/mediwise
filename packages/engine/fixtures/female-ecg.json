@@ -1,0 +1,21 @@
+{
+  "profile": {
+    "ageYears": 34,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "QTc",
+      "value": 455,
+      "unit": "ms",
+      "markerKey": "qtc_interval"
+    },
+    {
+      "rawName": "Heart rate",
+      "value": 74,
+      "unit": "beats/min",
+      "markerKey": "heart_rate"
+    }
+  ]
+}

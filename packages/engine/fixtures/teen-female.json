@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 15,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Hemoglobin",
+      "value": 125,
+      "unit": "g/L"
+    },
+    {
+      "rawName": "Zinc",
+      "value": 11,
+      "unit": "µmol/L"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 10,
+    "sex": "male",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Hemoglobin",
+      "value": 117,
+      "unit": "g/L"
+    },
+    {
+      "rawName": "Zinc",
+      "value": 11,
+      "unit": "µmol/L"
+    }
+  ]
+}

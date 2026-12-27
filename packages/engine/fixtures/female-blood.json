@@ -1,0 +1,34 @@
+{
+  "profile": {
+    "ageYears": 18,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Hematocrit",
+      "value": 0.38,
+      "unit": "L/L"
+    },
+    {
+      "rawName": "RBC count",
+      "value": 4.2,
+      "unit": "10^12/L"
+    },
+    {
+      "rawName": "Iron",
+      "value": 10,
+      "unit": "µmol/L"
+    },
+    {
+      "rawName": "Transferrin",
+      "value": 2.6,
+      "unit": "g/L"
+    },
+    {
+      "rawName": "Reticulocytes",
+      "value": 1.4,
+      "unit": "%"
+    }
+  ]
+}

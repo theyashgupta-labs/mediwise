@@ -1,0 +1,38 @@
+{
+  "profile": {
+    "ageYears": 54,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "Urine albumin",
+      "value": 4,
+      "unit": "mg/dL"
+    },
+    {
+      "rawName": "Urine creatinine",
+      "value": 10,
+      "unit": "mmol/L"
+    },
+    {
+      "rawName": "Urine albumin to creatinine ratio",
+      "value": 4,
+      "unit": "mg/mmol"
+    },
+    {
+      "rawName": "eGFR",
+      "value": 79,
+      "unit": "mL/min/1.73m²"
+    },
+    {
+      "rawName": "Cystatin C",
+      "value": 1.06,
+      "unit": "mg/L"
+    },
+    {
+      "rawName": "Urine leukocyte esterase",
+      "value": 0
+    }
+  ]
+}
