@@ -17,7 +17,14 @@ import {
 const now = new Date("2026-10-14T05:00:00Z");
 const at = (iso: string) => new Date(iso);
 
+const dailyLimitMessage =
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.";
+const pageTooLongMessage =
+  "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.";
+
 test.each([
+  [dailyLimitMessage, "daily_limit"],
+  [pageTooLongMessage, "page_too_long"],
   ["You reached your limit for reading reports today. Try again tomorrow.", "daily_limit"],
   ["We could not read this report. Upload clearer photos or a smaller PDF.", "read_stopped"],
   ["This file is damaged or is not a PDF. Upload the report again.", "unreadable_file"],
@@ -191,6 +198,8 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
       null,
     ),
   ).toBe("duplicate");
+  expect(errorClass(pageTooLongMessage, null)).toBe("page_too_long");
+  expect(errorClass(dailyLimitMessage, null)).toBe("daily_limit");
   expect(errorClass("You have no report credits left.", null)).toBe("no_credits");
   expect(
     errorClass("You reached your limit for reading reports today. Try again tomorrow.", null),

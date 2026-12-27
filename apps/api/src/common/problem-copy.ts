@@ -99,6 +99,8 @@ const hindi = {
   [monthLimitMessage]: review(
     "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",
   ),
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.":
+    review("आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।"),
   "You reached your limit for reading reports today. Try again tomorrow.": review(
     "आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। कल फिर कोशिश करें।",
   ),

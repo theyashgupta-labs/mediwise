@@ -1,10 +1,14 @@
 export { checkedLabName } from "./extraction.header.js";
 export {
   callTool,
+  extractionAllowance,
   extractReport,
+  hasUsage,
   isClaudeConnectionError,
   jobCostLimit,
   mapMarkers,
+  mappingAllowance,
+  outputAllowance,
   type ReportFileData,
   type ReportPage,
   printedRange,

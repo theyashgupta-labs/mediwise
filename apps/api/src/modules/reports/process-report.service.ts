@@ -39,10 +39,14 @@ import {
   addUnrecordedCall,
   callTool,
   checkedLabName,
+  extractionAllowance,
   extractReport,
+  hasUsage,
   isClaudeConnectionError,
   jobCostLimit,
   mapMarkers,
+  mappingAllowance,
+  outputAllowance,
   type ReportFileData,
   type ReportPage,
   readPages,
@@ -61,7 +65,7 @@ import {
 } from "../findings/index.js";
 import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/index.js";
 import { withHeadline, writeNarrative } from "../narrative/index.js";
-import { pendingSave, retryAfterPause } from "../spend/index.js";
+import { pendingSave, retryAfterPause, stepCostCents } from "../spend/index.js";
 import {
   assertStudyPageLength,
   hasStudyContent,
@@ -213,7 +217,7 @@ async function skipClassifiedCopies(report: StoredReport, files: StoredFile[]) {
  */
 async function sortFiles(
   report: StoredReport,
-  usage: StepUsage,
+  usage: ReportUsage,
   reclassify: boolean,
   reread: boolean,
 ) {
@@ -256,6 +260,8 @@ async function sortFiles(
     pages: ReportPage[];
   };
 
+  let checkFirst =
+    !report.files.some((file) => file.pageClasses) && !Object.values(usage).some(hasUsage);
   let batchSize = 1;
   let windowEnd = 0;
   let firstFailure: { error: unknown } | undefined;
@@ -309,13 +315,21 @@ async function sortFiles(
     const pending = prepared.filter(needsClassification);
     const planned = () =>
       pending.flatMap(({ pages }) => {
-        const allowance = classificationAllowance(pages, usage);
+        const allowance = classificationAllowance(pages, usage.classify);
         return [allowance, allowance];
       });
     const sequential = pending.length > 1 && (await jobCostLimit(planned).catch(() => true));
     const classify = async (item: (typeof prepared)[number]) => {
       if (!needsClassification(item)) return undefined;
-      const classes = await classifyPages(item.pages, usage);
+      if (checkFirst) {
+        const limit = await jobCostLimit(() => [
+          classificationAllowance(item.pages, usage.classify),
+          ...labAllowances([], usage),
+        ]);
+        if (limit) throw new ReadStoppedError(limit);
+        checkFirst = false;
+      }
+      const classes = await classifyPages(item.pages, usage.classify);
       if (classes.includes("identity_document")) {
         const { file } = item;
         if (reread) {
@@ -833,6 +847,25 @@ type PendingFindings = {
   value: Awaited<ReturnType<typeof writeFindings>>;
 };
 
+function labAllowances(pages: ReportPage[], usage: ReportUsage, completed?: ReportReads) {
+  const steps: StepUsage[] = [];
+  if (!completed?.extraction) steps.push(extractionAllowance(pages, usage.extract));
+  if (!completed?.mappings) steps.push(mappingAllowance(usage.map));
+  if (completed?.narrative === undefined) steps.push(outputAllowance(usage.narrative));
+  steps.push(outputAllowance(usage.findings));
+  return steps;
+}
+
+function studyAllowance(pages: StudyPage[], step: StepUsage) {
+  const allowance = stepUsage(step.model);
+  addUnrecordedCall(allowance, toolRequest(...studyRequest(pages, step)));
+  return allowance;
+}
+
+function studyStep(file: StudyFile, usage: ReportUsage) {
+  return file.pages.some(({ page }) => !("text" in page)) ? usage.studyScans : usage.studies;
+}
+
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
 async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed: StudyReads) {
   const studies: (StudyDraft & { reportFileId: string })[] = [];
@@ -842,10 +875,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   let uncheckedStudyPages = 0;
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
-  const reads = pending.map((file) => {
-    const scanned = file.pages.some(({ page }) => !("text" in page));
-    return { ...file, step: scanned ? usage.studyScans : usage.studies };
-  });
+  const reads = pending.map((file) => ({ ...file, step: studyStep(file, usage) }));
   const readFile = async ({ fileId, pages, step }: (typeof reads)[number]) => {
     completed.set(fileId, await readStudies(pages, step));
   };
@@ -859,8 +889,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
     offset = end;
     const planned = () =>
       batch.flatMap(({ pages, step }) => {
-        const allowance = stepUsage(step.model);
-        addUnrecordedCall(allowance, toolRequest(...studyRequest(pages, step)));
+        const allowance = studyAllowance(pages, step);
         return [allowance, allowance];
       });
     if (batch.length > 1 && (await jobCostLimit(planned))) {
@@ -1114,7 +1143,7 @@ async function readReportFiles(
 
   const { lab, labFiles, studyFiles, films, imagePages, updates } = await sortFiles(
     report,
-    usage.classify,
+    usage,
     reclassify,
     reread,
   );
@@ -1128,6 +1157,20 @@ async function readReportFiles(
     studyFiles.length || lab.length
       ? pending?.reportReads(JSON.stringify([labFiles, studyFileIds, films]))
       : undefined;
+  const missing = studyFiles.filter(({ fileId }) => !completed?.studies.has(fileId));
+  if (missing.length || (lab.length && (!completed?.extraction || !completed.mappings))) {
+    const limit = await jobCostLimit(() => {
+      const steps = lab.length ? labAllowances(lab, usage, completed) : [];
+      let largest: StepUsage | undefined;
+      for (const file of missing) {
+        const allowance = studyAllowance(file.pages, studyStep(file, usage));
+        if (!largest || stepCostCents(allowance) > stepCostCents(largest)) largest = allowance;
+      }
+      if (largest) steps.push(largest);
+      return steps;
+    });
+    if (limit) throw new ReadStoppedError(limit);
+  }
   const {
     studies,
     ageYears,

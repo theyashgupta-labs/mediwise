@@ -19,7 +19,7 @@ export class ReadStoppedError extends Error {
   constructor(reason: "daily_limit" | "month_limit" | "refusal" | "max_tokens") {
     const message: ProblemText =
       reason === "daily_limit"
-        ? "You reached your limit for reading reports today. Try again tomorrow."
+        ? "You reached your limit for reading reports today. After the limit resets, upload the report again."
         : reason === "month_limit"
           ? monthLimitMessage
           : "We could not read this report. Upload clearer photos or a smaller PDF.";

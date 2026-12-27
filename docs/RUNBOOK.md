@@ -152,6 +152,7 @@ The worker resumes jobs when the API is awake, the hard stop is off and spending
 
 Each user has a limit of 200 cents for jobs in any 24 hours.
 Jobs and assistant questions share a limit of 400 cents per user in any 30 days.
+The worker checks the planned output against both limits before the first call and again after classification.
 Before each call or retry, the worker checks both limits with the estimated input and maximum output.
 The check includes other calls in progress for the same job.
 If a classification or study batch would reach a limit, the worker tries one file at a time.
