@@ -431,6 +431,7 @@ test.each(["empty study", "lab and study without markers", "missing studies", "f
     const scan = vi.spyOn(scans, "readStudies").mockResolvedValue({
       ageYears: 37,
       labName: undefined,
+      uncheckedStudyPages: 0,
       studies: mixed
         ? [
             {

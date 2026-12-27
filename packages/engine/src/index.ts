@@ -1,14 +1,62 @@
-import { countsInScore } from "./catalog/index.js";
+import { computeDerived, countsInScore, derived } from "./catalog/index.js";
 import { adultAge } from "./catalog/range.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
-import { normaliseValues } from "./normalise.js";
+import { type Normalised, normaliseValues, round } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
 import { assess } from "./status.js";
-import type { EngineInput, EngineOutput, EngineProfile, EngineValue } from "./types.js";
+import type {
+  EngineInput,
+  EngineOutput,
+  EngineProfile,
+  EngineValue,
+  MarkerResult,
+} from "./types.js";
 import { writeVerdict } from "./verdict.js";
+
+const bmi = derived.find(({ key }) => key === "bmi")!;
+
+function bmiReadings(items: Normalised[], profile: EngineProfile) {
+  const heights = new Set<number>();
+  const weights = new Set<number>();
+  let heightCount = 0;
+  let weightCount = 0;
+  let printed = false;
+  let unchecked = false;
+  const results: MarkerResult[] = [];
+  for (const { entry, value, canonical } of items) {
+    if (entry.key === "bmi" && canonical && Number.isFinite(value)) printed = true;
+    if (entry.key !== "height" && entry.key !== "weight") continue;
+    if (!String(value).trim()) continue;
+    if (!canonical || typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      unchecked = true;
+    } else {
+      const values = entry.key === "height" ? heights : weights;
+      if (values.has(value)) continue;
+      values.add(value);
+    }
+    if (entry.key === "height") heightCount++;
+    else weightCount++;
+  }
+  if (!heightCount || !weightCount || (printed && heightCount === 1 && weightCount === 1)) {
+    return { results, unchecked: false };
+  }
+  if (heights.size > 1 && weights.size > 1) return { results, unchecked: true };
+  for (const height of heights) {
+    for (const weight of weights) {
+      const raw = computeDerived(bmi, { height, weight });
+      if (raw === undefined || !Number.isFinite(raw)) {
+        unchecked = true;
+        continue;
+      }
+      const value = round(raw, bmi.precision);
+      results.push(assess({ entry: bmi, value, unit: bmi.unit, canonical: true }, profile).result);
+    }
+  }
+  return { results, unchecked };
+}
 
 /**
  * Turns a profile and extracted values into statuses, score, ranking, follow-ups and the unmeasured list.
@@ -25,7 +73,9 @@ export function runEngine(input: EngineInput): EngineOutput {
   const results = assessed.map(({ result }) => result);
   const derivedResults = deriveMarkers(assessed, input.profile);
   const studies = normaliseValues(input.measurements ?? []);
-  const readings = [...repeats, ...studies.normalised, ...studies.repeats]
+  const extra = [...repeats, ...studies.normalised, ...studies.repeats];
+  const bodyMass = bmiReadings([...normalised, ...extra], input.profile);
+  const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map((item) => assess(item, input.profile).result);
   const patterns = runPatterns({ markers: results, derived: derivedResults });
@@ -34,7 +84,15 @@ export function runEngine(input: EngineInput): EngineOutput {
     derived: derivedResults,
     unmapped,
     score: scorePanel(scored),
-    verdict: writeVerdict(assessed, derivedResults, moveFirst[0], unmapped.length, readings),
+    verdict: writeVerdict(
+      assessed,
+      derivedResults,
+      moveFirst[0],
+      unmapped.length,
+      [...readings, ...bodyMass.results],
+      bodyMass.unchecked,
+      input.uncheckedStudyPages,
+    ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
     unmeasured: unmeasured.map(({ key, name, description }) => ({
@@ -65,7 +123,7 @@ export * from "./catalog/index.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export { normaliseUnit, toCanonical } from "./normalise.js";
-export { verdictCaveats } from "./verdict.js";
+export { uncheckedVerdict, verdictCaveats } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,
@@ -86,9 +144,11 @@ export {
   alertHeadlineStart,
   buildFindings,
   maxDoctorQuestions,
+  rankReportFindings,
   openFindingFallback,
   reopenedAlert,
   restoreMissingRisks,
+  restoreReportFindings,
   storedFindingQuestion,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
@@ -117,5 +177,11 @@ export {
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
 export { alertKeys } from "./patterns/study-alerts.js";
-export { categoryLabel, localizeAlertText, localizeFollowUp, localizeVerdict } from "./localize.js";
+export {
+  categoryLabel,
+  localizeAlertText,
+  localizeFollowUp,
+  localizeSharedText,
+  localizeVerdict,
+} from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";

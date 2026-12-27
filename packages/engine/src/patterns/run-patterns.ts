@@ -1,4 +1,4 @@
-import { derived, markers, type Marker } from "../catalog/index.js";
+import { catalogWithStudiesByKey as entries } from "../catalog/index.js";
 import { round } from "../normalise.js";
 import { bySeverity, withUnit } from "../rank.js";
 import type {
@@ -15,7 +15,6 @@ import { links, patterns } from "./catalog.js";
 import { linkOnlyNegation, negation, sentenceNegation, unassertedFinding } from "./negation.js";
 
 const maxDoctorQuestions = 8;
-const entries = new Map<string, Marker>([...markers, ...derived].map((e) => [e.key, e]));
 
 type Results = Map<string, MarkerResult>;
 

@@ -82,6 +82,7 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
         data: {
           key: studyMeasurements.key,
           value: studyMeasurements.value,
+          valueText: studyMeasurements.valueText,
           unit: studyMeasurements.unit,
           status: studyMeasurements.status,
         },

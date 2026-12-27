@@ -2521,7 +2521,11 @@ function deletionApp() {
     .onError(handleError);
 }
 
-async function labWithoutBirthDate(withStudy = false, age?: number, studyInput = studyResult(1)) {
+async function labWithoutBirthDate(
+  withStudy = false,
+  age?: number,
+  studyInput: ReturnType<typeof studyResult> | Record<string, never> = studyResult(1),
+) {
   onTestFinished(() => purgePendingSaves("owner"));
   await photos(withStudy ? [1, 2] : [1]);
   files.rows[0]!.pageClasses = ["lab_panel"];
@@ -2547,6 +2551,100 @@ async function labWithoutBirthDate(withStudy = false, age?: number, studyInput =
   return calls;
 }
 
+test("a scored report keeps the unreadable study page after a job retry", async () => {
+  const calls = await labWithoutBirthDate(true, 42, {});
+  files.earlier.mockRejectedValueOnce(new Error("Visit lookup failed"));
+  const usage = reportUsage();
+  await expect(studyJob("partial", usage)).rejects.toThrow("Visit lookup failed");
+  await studyJob("partial", usage, 2);
+  expect(calls.filter((name) => name === "record_studies")).toHaveLength(2);
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    score: expect.any(Number),
+    verdict: "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.",
+  });
+});
+
+test("a study verdict keeps both the checked reading and the unreadable page", async () => {
+  await photos([1, 2]);
+  stubStudies(async (photo) => (photo === 1 ? {} : studyResult(2)));
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1].verdict).toBe(
+    "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report. We could not check 1 study page.",
+  );
+});
+
+test("a report with two unreadable study pages has no score and counts both pages", async () => {
+  await photos([1, 2]);
+  stubStudies(async () => ({}));
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
+    score: null,
+    verdict:
+      "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+  });
+});
+
+function readLabRows(
+  rows: (string | number | null)[][],
+  mappings: { index: number; markerKey: string }[] = [],
+) {
+  edge.create.mockResolvedValueOnce({
+    content: [
+      { type: "tool_use", name: "record_extraction", input: { panels: [{ name: null, rows }] } },
+    ],
+    usage: { input_tokens: 10, output_tokens: 10 },
+  });
+  if (mappings.length) {
+    edge.create.mockResolvedValueOnce({
+      content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+      usage: { input_tokens: 10, output_tokens: 10 },
+    });
+  }
+  edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
+  return readReport(
+    "r",
+    [{ text: "Blood panel" }],
+    { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
+    reportUsage(),
+  );
+}
+
+test.each(["Heart rate", "HR"])("a lab %s can share the wrist pulse key", async (name) => {
+  const read = await readLabRows(
+    [
+      [name, 76, "bpm", null, 1],
+      ["Pulse", 77, "bpm", null, 1],
+    ],
+    [{ index: 0, markerKey: "pulse" }],
+  );
+  expect(read.markerRows).toMatchObject([{ markerKey: "pulse", value: 76 }]);
+});
+
+test("the mapping model cannot assign ECG keys to unknown lab tests", async () => {
+  const read = await readLabRows(
+    [
+      ["Sample A", 76, "bpm", null, 1],
+      ["Sample B", 420, "ms", null, 1],
+    ],
+    [
+      { index: 0, markerKey: "heart_rate" },
+      { index: 1, markerKey: "qtc_interval" },
+    ],
+  );
+  expect(read.markerRows).toMatchObject([{ markerKey: null }, { markerKey: null }]);
+  expect(read.output.score.coverage.measured).toBe(0);
+});
+
+test("a lab QTc keeps its ECG status and doctor advice", async () => {
+  const rows = [
+    ["Hemoglobin", 14, "g/dL", null, 1],
+    ["QTc", 520, "ms", null, 1],
+  ];
+  const read = await readLabRows(rows);
+  expect(read.markerRows[1]).toMatchObject({ markerKey: "qtc_interval", status: "risk" });
+  expect(read.output.verdict).toContain(outsideAdvice);
+});
+
 const firstPressure = ["systolic_bp", 110, "mmHg", null];
 const highPressure = ["systolic_bp", 160, "mmHg", null];
 const outsideAdvice = "Ask your doctor about each other value outside its calibrated range.";
@@ -2559,19 +2657,7 @@ test.each([
     ["Hemoglobin", 14, "g/dL", null, 1],
     ...readings.map((value) => ["Systolic BP", value, "mmHg", null, 1]),
   ];
-  edge.create.mockResolvedValueOnce({
-    content: [
-      { type: "tool_use", name: "record_extraction", input: { panels: [{ name: null, rows }] } },
-    ],
-    usage: { input_tokens: 10, output_tokens: 10 },
-  });
-  edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
-  const read = await readReport(
-    "r",
-    [{ text: "Blood panel" }],
-    { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
-    reportUsage(),
-  );
+  const read = await readLabRows(rows);
   expect(read.markerRows).toMatchObject([
     { markerKey: "hemoglobin" },
     { markerKey: "systolic_bp", value: first },
@@ -2580,6 +2666,38 @@ test.each([
 });
 
 test.each([
+  {
+    name: "printed BMI",
+    groups: [
+      [
+        ["height", 170, "cm", null],
+        ["weight", 72.2, "kg", null],
+        ["bmi", 24.9, "kg/m²", null],
+      ],
+    ],
+    advice: "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+  },
+  {
+    name: "repeat weight",
+    groups: [
+      [
+        ["height", 170, "cm", null],
+        ["weight", 65, "kg", null],
+        ["weight", 110, "kg", null],
+      ],
+    ],
+    advice: outsideAdvice,
+  },
+  {
+    name: "unreadable height",
+    groups: [
+      [
+        ["height", "170*", "cm", null],
+        ["weight", 65, "kg", null],
+      ],
+    ],
+    advice: "Markers that we could not check: 1.",
+  },
   { name: "ECG", groups: [[["qtc_interval", 520, "ms", null]]], advice: outsideAdvice },
   { name: "scan", groups: [[["liver_length", 19, "cm", null]]], advice: outsideAdvice },
   { name: "one form", groups: [[firstPressure, highPressure]], advice: outsideAdvice },
@@ -2633,11 +2751,9 @@ test.each([
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![1]).toMatchObject({
     verdict:
-      ageYears === undefined
-        ? null
-        : measurements.length
-          ? "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report."
-          : "We could not check any marker on this report against a calibrated range.",
+      ageYears !== undefined && measurements.length
+        ? "Markers in your calibrated ranges: 1 of 1. Ask your doctor to read the full report."
+        : "We could not check any marker on this report against a calibrated range.",
     score: null,
     tier: null,
     coverage: null,

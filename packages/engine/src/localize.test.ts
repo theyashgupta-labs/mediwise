@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { hindiCopyProblems } from "./catalog/index.js";
 import { runEngine } from "./index.js";
-import { categoryLabel, localizeAlertText, localizeFollowUp, localizeVerdict } from "./localize.js";
+import {
+  categoryLabel,
+  localizeAlertText,
+  localizeFollowUp,
+  localizeSharedText,
+  localizeVerdict,
+} from "./localize.js";
+import { links, patterns } from "./patterns/catalog.js";
 
 const profile = { ageYears: 40, sex: "male" as const, ancestry: "south_asian" as const };
 
@@ -22,6 +29,23 @@ describe("verdict", () => {
   });
 
   test.each([
+    [
+      "1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.",
+      "1 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। हम रिपोर्ट का 1 पेज नहीं जाँच सके।",
+    ],
+    ["Markers that we could not check: 2.", "हम 2 मार्कर नहीं जाँच सके।"],
+    [
+      "Ask your doctor about each other value outside its calibrated range.",
+      "बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।",
+    ],
+    [
+      "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    ],
+    [
+      "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1. We could not check 1 study page.",
+      "2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। हम 1 मार्कर नहीं जाँच सके। हम रिपोर्ट का 1 पेज नहीं जाँच सके।",
+    ],
     [
       "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
       "2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।",
@@ -102,6 +126,24 @@ describe("follow-ups", () => {
   test("an English follow-up is returned as stored", () => {
     for (const followUp of followUps) expect(localizeFollowUp(followUp, "en")).toBe(followUp);
   });
+});
+
+test.each([...patterns, ...links])("a Hindi share keeps the questions for $key", (pattern) => {
+  for (const english of pattern.askDoctor) {
+    const hindi = localizeSharedText(english);
+    expect(hindi).not.toBe(english);
+    expect(hindi).not.toBe("मैं अपने डॉक्टर से क्या पूछूँ?");
+    expect(hindiCopyProblems(hindi, english)).toEqual([]);
+  }
+});
+
+test.each([
+  "A printed title",
+  "The lab printed 14 mg/dL.",
+  "What does this line mean?",
+  "Ask your doctor about a line in your notes.",
+])("the Hindi templates preserve unrecognized text %s", (text) => {
+  expect(localizeSharedText(text)).toBe(text);
 });
 
 describe("labels and alerts", () => {
