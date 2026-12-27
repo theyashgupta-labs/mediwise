@@ -143,13 +143,19 @@ vi.mock("../consents/consents.repo.js", () => ({
     }
   },
 }));
-const spend = vi.hoisted(() => ({ global: false, user: false }));
+const spend = vi.hoisted(() => ({ global: false, user: false, offline: false }));
 vi.mock("../spend/spend.repo.js", () => ({
-  listJobsThisMonth: async () => (spend.global ? [{ outputTokens: 2_000_000 }] : []),
+  listJobsThisMonth: async () => {
+    if (spend.offline) throw new Error("Spend unavailable");
+    return spend.global ? [{ outputTokens: 2_000_000 }] : [];
+  },
   listQuestionsThisMonth: async () => [],
   listUserJobsLast30Days: async (userId: string) =>
     spend.user && userId === "alice" ? [{ outputTokens: 400_000 }] : [],
-  listUserQuestionsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async (userId: string) => {
+    if (userId === "unavailable") throw new Error("Spend unavailable");
+    return [];
+  },
 }));
 vi.mock("../credits/credits.repo.js", () => ({
   findCreditSummary: async () => ({
@@ -213,6 +219,7 @@ function call(method: string, path: string, body?: object, user = "alice", name?
 }
 
 beforeEach(() => {
+  spend.offline = false;
   spend.global = false;
   spend.user = false;
   env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
@@ -593,4 +600,32 @@ test("POST /me/consents answers 400 and stores nothing for an empty list or an u
   expect((await call("POST", "/me/consents", { kinds: ["marketing"] })).status).toBe(400);
   expect((await call("POST", "/me/consents", {})).status).toBe(400);
   expect(consents).toEqual([]);
+});
+
+test.each([
+  { kind: "replay", source: "global" },
+  { kind: "remaining", source: "global" },
+  { kind: "purchase", source: "global" },
+  { kind: "replay", source: "user" },
+  { kind: "remaining", source: "user" },
+  { kind: "purchase", source: "user" },
+])("a pack $kind preserves the balance during a $source spend outage", async ({ kind, source }) => {
+  spend.offline = source === "global";
+  const userId = spend.offline ? "alice" : "unavailable";
+  const requestId = randomUUID();
+  if (kind !== "remaining") store.state.charged = 5;
+  if (kind === "replay") {
+    store.state.purchases.add(`${userId}:${requestId}`);
+    store.state.packs = 1;
+    store.state.charged = 25;
+  }
+  const response = await call("POST", "/me/question-packs", { requestId }, userId);
+  expect(response.status).toBe(kind === "purchase" ? 500 : 201);
+  if (kind !== "purchase") {
+    expect(await response.json()).toEqual({
+      credits: 3,
+      questionsLeft: kind === "replay" ? 0 : 3,
+    });
+  }
+  expect(store.state.credits).toBe(3);
 });

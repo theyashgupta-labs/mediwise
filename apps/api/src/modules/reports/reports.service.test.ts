@@ -158,6 +158,7 @@ vi.mock("./reports.repo.js", () => ({
   saveTranslation: edge.saveTranslation,
   queueDraftReport: vi.fn(),
   requeueFailedReport: vi.fn(),
+  updateReportStatus: vi.fn(),
   deleteReport: edge.drop,
   deleteDraftReport: vi.fn(),
   deleteDraftsCreatedBefore: edge.drop,
@@ -916,8 +917,17 @@ test.each([
     edge.monthCents = cents;
     edge.download.mockImplementation(async () => Buffer.alloc(1, pages));
     edge.findReportById.mockResolvedValue({ status: "failed" });
+    const update = vi.mocked(repo.updateReportStatus).mockClear();
     await expectReportLimit(retryReport("owner", "id", "en", "user"), status, message);
     expect(repo.requeueFailedReport).not.toHaveBeenCalled();
+    if (status === 422) {
+      expect(update).toHaveBeenCalledWith("id", "failed", pageMessage, expect.any(Function));
+      const skip = update.mock.calls[0]![3]!;
+      expect(skip("failed")).toBe(false);
+      expect(skip("queued")).toBe(true);
+    } else {
+      expect(update).not.toHaveBeenCalled();
+    }
 
     edge.findReportById
       .mockResolvedValueOnce({ status: "failed" })

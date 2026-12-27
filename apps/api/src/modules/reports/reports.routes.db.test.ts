@@ -7,6 +7,7 @@ import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { creditsLedger, jobs, profiles, reportFiles, reports } from "../../db/schema.js";
+import * as poppler from "../../lib/poppler.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { giveConsents } from "../consents/index.js";
 import { chargeReport } from "../credits/index.js";
@@ -497,11 +498,14 @@ test("a 59-minute draft confirms and queues one job", async () => {
 test("confirming a queued report again after an hour returns 200 without another job", async () => {
   const upload = await draft(59);
   expect((await upload.confirm()).status).toBe(200);
+  await chargeReport(upload.id, "job");
+  const charged = await upload.ledger();
   await upload.expire();
   const response = await upload.confirm();
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ id: upload.id, status: "queued" });
   expect(await upload.queued()).toHaveLength(1);
+  expect(await upload.ledger()).toEqual(charged);
 });
 
 test("the hard stop refuses an owner's retry and leaves the report failed", async () => {
@@ -528,4 +532,31 @@ test("the hard stop refuses an owner's retry and leaves the report failed", asyn
   expect(await upload.rows()).toEqual([{ id: upload.id, status: "failed" }]);
   expect(await upload.queued()).toMatchObject([{ status: "failed" }]);
   expect(await upload.ledger()).toEqual(ledger);
+});
+
+test("concurrent confirmations queue one read with one debit", async () => {
+  const upload = await draft(0);
+  const responses = await Promise.all([upload.confirm(), upload.confirm()]);
+  expect(responses.map((response) => response.status)).toEqual([200, 200]);
+  expect(await upload.queued()).toHaveLength(1);
+  await Promise.all([chargeReport(upload.id, "job"), chargeReport(upload.id, "job")]);
+  expect((await upload.ledger()).filter((row) => row.reason === "upload")).toHaveLength(1);
+});
+
+test("a retry over the page limit stores the failure and keeps the credit", async () => {
+  const upload = await draft(0);
+  const before = await upload.ledger();
+  await db.update(reports).set({ status: "failed" }).where(eq(reports.id, upload.id));
+  const count = vi.spyOn(poppler, "pdfPageCount").mockResolvedValue(101);
+  onTestFinished(() => count.mockRestore());
+  const path = `/reports/${upload.id}`;
+  const response = await upload.app.request(`${path}/retry`, { method: "POST" });
+  expect(response.status).toBe(422);
+  expect(await (await upload.app.request(path)).json()).toMatchObject({
+    status: "failed",
+    error: "This report has more than 100 pages. Upload 100 pages or fewer.",
+    canRetry: false,
+  });
+  expect(await upload.queued()).toEqual([]);
+  expect(await upload.ledger()).toEqual(before);
 });

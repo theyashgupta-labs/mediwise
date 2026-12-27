@@ -1,3 +1,4 @@
+import { maxReportPages } from "@mediwise/shared";
 import type { Messages } from "..";
 import { plural } from "../plural";
 import { review } from "../review";
@@ -23,7 +24,7 @@ export const reports: Messages["reports"] = {
     submit: "मेरी रिपोर्ट पढ़ें",
     drop: "अपनी रिपोर्ट यहाँ छोड़ें, या फ़ाइलें चुनें",
     limits: (files: number, each: number, total: number) =>
-      `ज़्यादा से ज़्यादा ${files} PDF या फ़ोटो, हर फ़ाइल ${each} MB तक और कुल ${total} MB तक`,
+      `ज़्यादा से ज़्यादा ${files} PDF या फ़ोटो, हर फ़ाइल ${each} MB तक और कुल ${total} MB तक। एक रिपोर्ट में अधिकतम ${maxReportPages} पेज अपलोड करें।`,
     tips: [
       "दिन की रोशनी या तेज़ रोशनी वाले कमरे में फ़ोटो लें।",
       "हर फ़ोटो में एक पूरा पेज लें।",
