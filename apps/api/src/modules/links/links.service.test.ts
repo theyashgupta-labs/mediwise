@@ -192,11 +192,89 @@ test("restored marker questions follow open questions without moving their findi
   ]);
 });
 
-test("a reopened risk and change keep all six stored questions", () => {
-  const doctorQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
-  const findings = [...storedRisk.findings, reopenedChange];
-  const result = settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null });
-  expect(result.doctorQuestions).toEqual(doctorQuestions);
+const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+const changeQuestion =
+  "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?";
+
+function restoredQuestions(
+  findings: Parameters<typeof settleStored>[2]["findings"],
+  doctorQuestions = sixQuestions,
+) {
+  return settleStored(earlierId, unlinked, { findings, doctorQuestions, narrative: null })
+    .doctorQuestions;
+}
+
+test("a reopened risk replaces only the last of six stored questions", () => {
+  expect(restoredQuestions(storedRisk.findings)).toEqual([
+    ...sixQuestions.slice(0, 5),
+    riskQuestion,
+  ]);
+});
+
+test("two reopened risks replace the last two stored questions when a repeat confirms both", () => {
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [newerRisk], typicalGap: null },
+    {
+      findings: [reopenedChange, ...storedRisk.findings],
+      doctorQuestions: sixQuestions,
+      narrative: null,
+    },
+  );
+  expect(result.doctorQuestions).toEqual([
+    ...sixQuestions.slice(0, 4),
+    changeQuestion,
+    riskQuestion,
+  ]);
+});
+
+test("a stored risk question reopens in place without a duplicate or an eviction", () => {
+  const questions = [...sixQuestions.slice(0, 5), riskQuestion];
+  expect(restoredQuestions(storedRisk.findings, questions)).toEqual(questions);
+});
+
+test("a reopened risk fills the sixth slot without removing a stored question", () => {
+  const questions = sixQuestions.slice(0, 5);
+  expect(restoredQuestions(storedRisk.findings, questions)).toEqual([...questions, riskQuestion]);
+});
+
+test("a reopened watch change cannot displace a stored question or a reopened risk", () => {
+  const findings = [reopenedChange, ...storedRisk.findings];
+  const expected = [...sixQuestions.slice(0, 5), riskQuestion];
+  expect(restoredQuestions(findings)).toEqual(expected);
+  expect(restoredQuestions(findings, sixQuestions.slice(0, 5))).toEqual(expected);
+});
+
+test("a watch repeat removes the eviction priority of a reopened risk", () => {
+  const watch = { ...optimal, markers: [{ ...optimal.markers[0]!, status: "watch" as const }] };
+  const result = settleStored(
+    earlierId,
+    { current: risk, later: [watch], typicalGap: null },
+    { ...storedRisk, doctorQuestions: sixQuestions },
+  );
+  expect(result.doctorQuestions).toEqual(sixQuestions);
+});
+
+test("a reopened study alert stays first when a risk also needs a slot", () => {
+  expect(restoredQuestions([...storedRisk.findings, storedAlert])).toEqual([
+    question,
+    ...sixQuestions.slice(0, 4),
+    riskQuestion,
+  ]);
+});
+
+test("stored questions keep their order and duplicates when nothing reopens", () => {
+  const questions = ["One?", "Two?", "One?"];
+  expect(restoredQuestions([], questions)).toEqual(questions);
+});
+
+test("a watch change still displays before a later risk when both fit", () => {
+  const questions = sixQuestions.slice(0, 4);
+  expect(restoredQuestions([reopenedChange, ...storedRisk.findings], questions)).toEqual([
+    ...questions,
+    changeQuestion,
+    riskQuestion,
+  ]);
 });
 
 test("reopened markers and an unlinked repeat alert keep their stored order and severity", () => {
