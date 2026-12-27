@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 
 /** Returns the note to save when the field loses focus, or undefined when it did not change. */
 export function changedNote(draft: string, saved: string | null) {
@@ -18,7 +19,7 @@ export function noteStatus({
   saved: boolean;
   changed: boolean;
 }) {
-  const { note } = getT().report;
+  const { note } = reportMessages(getT());
   if (saving) return note.saving;
   if (failed && changed) return note.saveError;
   if (saved && !changed) return note.saved;

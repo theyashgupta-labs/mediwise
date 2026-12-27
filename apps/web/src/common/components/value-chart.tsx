@@ -97,6 +97,7 @@ function StatusDot({ cx, cy, payload }: DotProps) {
         cy={cy}
         r={r}
         strokeWidth="2"
+        data-testid="chart-point"
         className={cn("stroke-card", statusStyles[payload.status].fill)}
       />
     </g>

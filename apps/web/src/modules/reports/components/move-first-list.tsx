@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { StatusBadge } from "@/common/components/status-badge";
 import { markerLink } from "../config/report";
 import type { ReportDetail } from "../types";
@@ -27,7 +28,7 @@ function MoveFirstRow({
     <li>
       <Link
         {...markerLink(reportId, item.markerKey)}
-        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className="flex min-h-14 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="w-4 shrink-0 font-mono text-sm text-muted-foreground">{rank}</span>
         <span className="min-w-0 flex-1">
@@ -51,10 +52,11 @@ function MoveFirstRow({
 
 export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
   const t = useT();
+  const reportText = reportMessages(t);
   const rest = items.slice(shownFirst);
   return (
-    <Section id="move-first" title={t.report.moveFirst.title}>
-      <div className="overflow-hidden rounded-xl border bg-card">
+    <Section id="move-first" title={reportText.moveFirst.title}>
+      <div data-card className="overflow-hidden rounded-xl border bg-card">
         <ol className="divide-y">
           {items.slice(0, shownFirst).map((item, index) => (
             <MoveFirstRow key={item.markerKey} reportId={reportId} item={item} rank={index + 1} />
@@ -62,12 +64,12 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
         </ol>
         {rest.length > 0 && (
           <details className="group/more border-t">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
               <ChevronDown
                 className="size-4 transition-transform duration-(--duration-fast) group-open/more:rotate-180 motion-reduce:transition-none"
                 aria-hidden
               />
-              {t.report.moveFirst.more(rest.length)}
+              {reportText.moveFirst.more(rest.length)}
             </summary>
             <ol className="divide-y border-t">
               {rest.map((item, index) => (

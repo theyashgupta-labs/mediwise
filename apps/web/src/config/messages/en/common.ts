@@ -2,6 +2,7 @@ import { formatCount } from "../locales";
 
 export const common = {
   close: "Close",
+  localeSaveError: "We could not save your language choice to your account.",
   requestFailed: "We could not complete this request. Try again in a few minutes.",
   httpError: (status: number) => `Something went wrong (HTTP ${status})`,
   retry: "Try again",

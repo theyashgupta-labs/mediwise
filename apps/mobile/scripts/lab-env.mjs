@@ -14,6 +14,8 @@ function pnpm(env, ...args) {
 }
 switch (mode) {
   case "build":
+    if (!webEnv.VITE_SUPABASE_URL) throw new Error("Missing VITE_SUPABASE_URL.");
+    checkLocal(webEnv.VITE_SUPABASE_URL);
     pnpm(
       { ...webEnv, VITE_LANDING_URL: webEnv.VITE_APP_ORIGIN },
       "turbo",
@@ -24,10 +26,14 @@ switch (mode) {
       "--force",
     );
     break;
-  case "port":
-    process.stdout.write(new URL(apiEnv.SUPABASE_URL).port);
+  case "port": {
+    const { port } = new URL(apiEnv.SUPABASE_URL);
+    if (!port || port === "0") throw new Error("Missing Supabase port.");
+    process.stdout.write(port);
     break;
+  }
   case "grant":
+    if (!email?.trim()) throw new Error("Missing lab email.");
     pnpm(
       apiEnv,
       "--filter",
@@ -42,6 +48,7 @@ switch (mode) {
     );
     break;
   case "api": {
+    if (!process.argv[3]) throw new Error("Missing API ready file.");
     pnpm(apiEnv, "--filter", "@mediwise/api", "db:migrate");
     Object.assign(process.env, apiEnv, { CORS_ORIGINS: "https://localhost,capacitor://localhost" });
     const apiRequire = createRequire(new URL("../../api/package.json", import.meta.url));

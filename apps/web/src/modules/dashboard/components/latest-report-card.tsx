@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { ScoreRing } from "@/common/components/score-ring";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import { scoreChange } from "../config/score-change";
@@ -15,8 +17,8 @@ const statuses = ["risk", "watch", "optimal"] as const;
 
 export function LatestReportCard({ report }: LatestReportCardProps) {
   const t = useT();
-  const text = t.dashboard.latest;
-  const tier = report.tier && t.report.summary.tiers[report.tier];
+  const text = dashboardMessages(t).latest;
+  const tier = report.tier && reportMessages(t).summary.tiers[report.tier];
   const change = report.deltaSincePrevious && scoreChange(report.deltaSincePrevious, report.date);
   const total = statuses.reduce((sum, status) => sum + report.counts[status], 0);
   return (
@@ -25,7 +27,8 @@ export function LatestReportCard({ report }: LatestReportCardProps) {
         to="/reports/$reportId"
         params={{ reportId: report.id }}
         data-testid="latest-report-link"
-        className="flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:flex-col lg:p-6 lg:text-center"
+        data-card
+        className="flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring lg:flex-col lg:p-6 lg:text-center"
       >
         {report.score !== null && tier && (
           <ScoreRing score={report.score} tier={tier} size="sm" className="shrink-0 lg:hidden" />

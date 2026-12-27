@@ -164,11 +164,13 @@ export function useUpdatePassword() {
  * @remarks
  * The router listens for `SIGNED_OUT`, clears the query cache and opens `/login`.
  */
-export function useSignOut() {
+export function useSignOut({ accountDeleted = false } = {}) {
   return useMutation({
     networkMode: "always",
     meta: { skipDashboardRefetch: true },
     mutationFn: () => supabase.auth.signOutThisDevice(),
-    onError: () => toast.error(getT().common.requestFailed),
+    onError: () => {
+      if (!accountDeleted) toast.error(getT().common.requestFailed);
+    },
   });
 }

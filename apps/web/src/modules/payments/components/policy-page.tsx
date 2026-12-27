@@ -14,6 +14,7 @@ import { Logo } from "@/common/components/brand/logo";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { PageHeader } from "@/common/components/page-header";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { env } from "@/config/env";
 import { cn } from "@/lib/utils";
 import {
@@ -34,7 +35,7 @@ const prose =
   "space-y-3 [&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6";
 
 const footerLink =
-  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[status=active]:text-foreground";
+  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring data-[status=active]:text-foreground";
 
 const openPages: Page[] = ["refunds", "contact"];
 
@@ -105,7 +106,7 @@ function DisclosureSection({
           aria-controls={`${id}-panel`}
           onClick={() => disclosure.toggle(id)}
           className={cn(
-            "flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
             buttonClassName,
           )}
         >
@@ -131,7 +132,7 @@ function SectionBody({ section, disclosure }: { section: PolicySection; disclosu
     <>
       <div className={prose} dangerouslySetInnerHTML={{ __html: section.body }} />
       {section.regions.length > 0 && (
-        <div className="divide-y rounded-xl border bg-card">
+        <div data-card className="divide-y rounded-xl border bg-card">
           {section.regions.map((region) => (
             <DisclosureSection
               key={region.id}
@@ -207,7 +208,7 @@ function useDisclosure(sections: PolicySection[], hash: string) {
 }
 
 export function PolicyPage({ page }: PolicyPageProps) {
-  const t = useT();
+  const t = paymentsMessages(useT());
   const policy = policies[page];
   const updated = new Intl.DateTimeFormat(getIntlTag(), {
     day: "numeric",
@@ -225,7 +226,7 @@ export function PolicyPage({ page }: PolicyPageProps) {
       <main onClick={revealOnClick}>
         <PageHeader
           title={policy.title}
-          description={`${t.payments.policy.version(policyVersion)} ${t.payments.policy.lastChange(updated)}`}
+          description={`${t.policy.version(policyVersion)} ${t.policy.lastChange(updated)}`}
         />
         {page === "privacy" && (
           <p className="-mt-4 mb-10 flex flex-col items-start gap-3">
@@ -233,10 +234,10 @@ export function PolicyPage({ page }: PolicyPageProps) {
               href={`#${washingtonSectionId}`}
               className="font-medium underline underline-offset-4"
             >
-              {t.payments.policy.washingtonLink}
+              {t.policy.washingtonLink}
             </a>
             <Link to="/delete-account" className="font-medium underline underline-offset-4">
-              {t.payments.deletion.title}
+              {t.deletion.title}
             </Link>
           </p>
         )}
@@ -288,8 +289,12 @@ export function PolicyPage({ page }: PolicyPageProps) {
 
 export function PolicyFrame({ children }: { children: ReactNode }) {
   const t = useT();
+  const paymentsText = paymentsMessages(t);
   return (
-    <div className="safe-area-cover mx-auto flex min-h-svh max-w-measure flex-col gap-10 px-4 pt-[calc(--spacing(12)+var(--safe-top))] pb-12 md:px-8">
+    <div
+      data-testid="policy-frame"
+      className="safe-area-cover mx-auto flex min-h-svh max-w-measure flex-col gap-10 px-4 pt-[calc(--spacing(12)+var(--safe-top))] pb-12 md:px-8"
+    >
       <Link to="/" className="w-fit">
         <Logo className="text-lg" />
       </Link>
@@ -306,14 +311,14 @@ export function PolicyFrame({ children }: { children: ReactNode }) {
             {policyLinks.map((link) => (
               <li key={link.page} className="inline">
                 <Link to={link.to} className={footerLink}>
-                  {t.payments.policyLinks[link.page]}
+                  {paymentsText.policyLinks[link.page]}
                 </Link>
               </li>
             ))}
           </ul>
         </nav>
         <p className="text-xs text-muted-foreground">
-          {t.payments.policy.copyright(new Date().getFullYear(), contact.businessName)}
+          {paymentsText.policy.copyright(new Date().getFullYear(), contact.businessName)}
         </p>
       </footer>
     </div>

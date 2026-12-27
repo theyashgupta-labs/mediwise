@@ -1,0 +1,46 @@
+import { createRequire } from "node:module";
+import { expect, test, vi } from "vitest";
+import { cashfreeProvider } from "./payments.cashfree.js";
+
+vi.mock("../../config/env.js", () => ({
+  env: {
+    CASHFREE_APP_ID: "test-app",
+    CASHFREE_SECRET_KEY: "test-secret",
+    CASHFREE_ENV: "sandbox",
+    CORS_ORIGINS: ["https://app.example.com"],
+    PAYMENTS_WEBHOOK_URL: "https://api.example.com/payments/webhook",
+  },
+}));
+
+test("a stalled Cashfree order rejects after 30 seconds without a retry", async () => {
+  const sdkRequire = createRequire(createRequire(import.meta.url).resolve("cashfree-pg"));
+  const { defaults } = sdkRequire("axios") as { defaults: { adapter: unknown } };
+  const original = defaults.adapter;
+  const deadline = new AbortController();
+  const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const stalled = vi.fn(({ signal }: { signal: AbortSignal }) => {
+    expect(signal).toBe(deadline.signal);
+    return new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+      queueMicrotask(() => deadline.abort());
+    });
+  });
+  defaults.adapter = stalled;
+  try {
+    const order = cashfreeProvider.createOrder({
+      orderId: "test-order",
+      amount: 9900,
+      userId: "test-user",
+      email: "test@example.com",
+      packId: "test-pack",
+      label: "Test pack",
+    });
+    await expect(order).rejects.toThrow();
+    expect(deadline.signal.aborted).toBe(true);
+    expect(limit).toHaveBeenCalledWith(30_000);
+    expect(stalled).toHaveBeenCalledOnce();
+  } finally {
+    defaults.adapter = original;
+    limit.mockRestore();
+  }
+});

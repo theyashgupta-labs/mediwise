@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "sweep",
   timeout: 900_000,
+  expect: { timeout: 30_000 },
   workers: 1,
   retries: 0,
   reporter: "list",

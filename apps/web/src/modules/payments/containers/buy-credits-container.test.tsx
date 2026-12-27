@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { CheckoutResult } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -112,6 +112,8 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     await app.renderApp("/credits", { locale });
 
     expect(await screen.findByText(t.credits.none)).toBeTruthy();
+    const empty = locale === "en" ? "No credit packs are available." : "कोई क्रेडिट पैक उपलब्ध नहीं है।";
+    expect(await screen.findByText(empty)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: t.payments.buy.title })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.payments.buy.buy })).toBeNull();
   });

@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import type { Status } from "@/common/utils/status";
 import { Button } from "@/common/components/controls/button";
 import { markerFilters } from "../config/report";
@@ -37,16 +38,17 @@ function Group({ id, title, count, statuses, labs = [], open, filter, children }
     <details
       ref={ref}
       open={open}
+      data-card
       className="group/markers overflow-hidden rounded-xl border bg-card"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
           <h4 id={`section-${id}`} className="flex items-baseline gap-2 font-semibold">
             {title}
             <span className="font-mono text-sm font-normal text-muted-foreground">{count}</span>
           </h4>
           {labs.length > 0 && (
-            <span className="text-sm text-muted-foreground">{t.report.labs(labs)}</span>
+            <span className="text-sm text-muted-foreground">{reportMessages(t).labs(labs)}</span>
           )}
           <span className="flex flex-wrap gap-1.5">
             <StatusCounts items={statuses} />
@@ -64,6 +66,7 @@ function Group({ id, title, count, statuses, labs = [], open, filter, children }
 
 export function MarkerSections({ reportId, detail, filter, onFilterChange }: MarkerSectionsProps) {
   const t = useT();
+  const reportText = reportMessages(t);
   const visible = (rows: MarkerRowData[]) =>
     filter === "all" ? rows : rows.filter((row) => row.status === filter);
   const sections = [
@@ -73,7 +76,7 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
       labs: labNames,
       markers: visible(markers),
     })),
-    { key: "ratios", label: t.report.markers.ratios, markers: visible(detail.derived) },
+    { key: "ratios", label: reportText.markers.ratios, markers: visible(detail.derived) },
   ].filter((section) => section.markers.length > 0);
   const showUnmapped = filter === "all" && detail.unmapped.length > 0;
   const shown =
@@ -86,7 +89,7 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="group"
-          aria-label={t.report.markers.filterLabel}
+          aria-label={reportText.markers.filterLabel}
           className="flex flex-wrap gap-1"
         >
           {markerFilters.map((value) => (
@@ -98,16 +101,16 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
               data-testid={`marker-filter-${value}`}
               onClick={() => onFilterChange(value)}
             >
-              {value === "all" ? t.report.markers.all : t.common.status[value]}
+              {value === "all" ? reportText.markers.all : t.common.status[value]}
             </Button>
           ))}
         </div>
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          <span className="font-mono">{shown}</span> {t.report.markers.shown}
+          <span className="font-mono">{shown}</span> {reportText.markers.shown}
         </p>
       </div>
       {sections.length === 0 && !showUnmapped && (
-        <p className="text-muted-foreground">{t.report.markers.noneInFilter}</p>
+        <p className="text-muted-foreground">{reportText.markers.noneInFilter}</p>
       )}
       {sections.map((section) => (
         <Group
@@ -130,7 +133,7 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
       {showUnmapped && (
         <Group
           id="unmapped"
-          title={t.report.markers.unmapped}
+          title={reportText.markers.unmapped}
           count={detail.unmapped.length}
           statuses={[]}
           open={false}
@@ -140,7 +143,7 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
               <span className="min-w-0 space-y-1">
                 <span className="block font-medium break-words">{item.rawName}</span>
                 <span className="block text-sm text-muted-foreground">
-                  {t.report.markers.unmappedNote}
+                  {reportText.markers.unmappedNote}
                 </span>
               </span>
               <MarkerValue

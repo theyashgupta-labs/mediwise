@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { ReportDetail } from "../types";
 import { ReportSummary } from "./report-summary";
 

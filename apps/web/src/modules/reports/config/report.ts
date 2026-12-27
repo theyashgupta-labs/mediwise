@@ -1,5 +1,6 @@
 import { FlaskConical, type LucideIcon, Pill, RotateCw } from "lucide-react";
 import { getIntlTag, getT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { formatShortLocalDate, formatShortPlainDate } from "@/common/utils/date";
 import type { Status } from "@/common/utils/status";
 import type { FollowUp, MarkerFilter } from "../types";
@@ -20,7 +21,7 @@ export const followUpIcons: Record<FollowUp["kind"], LucideIcon> = {
  * A capped panel is always "Partial", so the name never contradicts the capped-score warning.
  */
 export function panelLabel({ pct }: { pct: number | null }, capped: boolean) {
-  const { panels } = getT().report.summary;
+  const { panels } = reportMessages(getT()).summary;
   if (capped) return panels.partial;
   return (pct ?? 0) >= 75 ? panels.comprehensive : panels.standard;
 }
@@ -53,13 +54,6 @@ export function formatReportDate(collectedAt: string | null, createdAt: string) 
 }
 
 export const markerFilters = ["all", "risk", "watch", "optimal"] as const satisfies MarkerFilter[];
-
-export function validateReportSearch(search: Record<string, unknown>): {
-  show?: Exclude<MarkerFilter, "all">;
-} {
-  const { show } = search;
-  return show === "risk" || show === "watch" || show === "optimal" ? { show } : {};
-}
 
 const statusOrder: Status[] = ["risk", "watch", "optimal", "unknown"];
 

@@ -46,6 +46,7 @@ export const reports = {
       tooLarge: (name: string, max: number) => `${name} is larger than ${max} MB`,
       tooLargeTogether: (max: number) => `These files are larger than ${max} MB together`,
       wrongType: "Upload a PDF or photos in JPEG, PNG or WebP",
+      unreadable: "MediWise could not read some files. Select those files again.",
       longName: "Rename the file to 255 characters or fewer",
       failed: "The upload failed. Try again.",
       notUploaded: (name: string) => `${name} did not upload`,
@@ -74,6 +75,7 @@ export const reports = {
     notOpened: "Not opened yet.",
     opened: (count: number, date: string) =>
       `Opened ${plural("en", count, { one: `${formatCount("en", count)} time`, other: `${formatCount("en", count)} times` })}. Last opened on ${date}.`,
+    offline: "Connect to the internet to see this shared report.",
     endedTitle: "This link has ended",
     endedBody: "Request a new link from the person who sent you this one.",
   },

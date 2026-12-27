@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { familyNetwork, problem, renderApp, resetApp } from "@/test/render-app";
 
 afterEach(resetApp);
