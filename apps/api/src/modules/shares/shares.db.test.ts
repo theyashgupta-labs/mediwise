@@ -5,15 +5,21 @@ import { expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import {
+  findings,
   profiles,
+  reportFiles,
+  reportLinks,
   reportMarkers,
   reports,
   reportShareOpens,
   reportShares,
+  studies,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { ensureSelfProfile, getOwnedProfile } from "../profiles/index.js";
+import { getReportDetail } from "../reports/index.js";
+import { listEarlierValues } from "../trends/index.js";
 import { sharedExportRoutes, sharesRoutes } from "./shares.routes.js";
 import { createShare, endShare, listShares } from "./shares.service.js";
 
@@ -30,7 +36,7 @@ vi.mock("../../lib/supabase.js", () => ({
 const appWithoutSession = new Hono().route("/share", sharedExportRoutes);
 appWithoutSession.onError(handleError);
 
-async function doneReport(userId: string, name: string, markerName: string, isSelf = false) {
+async function insertProfile(userId: string, name: string, isSelf = false) {
   const cipher = await cipherFor(userId);
   const [profile] = await db
     .insert(profiles)
@@ -42,10 +48,16 @@ async function doneReport(userId: string, name: string, markerName: string, isSe
       ancestry: "unknown",
     })
     .returning({ id: profiles.id });
+  return profile!.id;
+}
+
+async function doneReport(userId: string, name: string, markerName: string, isSelf = false) {
+  const profileId = await insertProfile(userId, name, isSelf);
+  const cipher = await cipherFor(userId);
   const [report] = await db
     .insert(reports)
     .values({
-      profileId: profile!.id,
+      profileId,
       sourceKind: "pdf",
       status: "done",
       collectedAt: "2025-03-01",
@@ -57,7 +69,7 @@ async function doneReport(userId: string, name: string, markerName: string, isSe
   await db
     .insert(reportMarkers)
     .values({ reportId: report!.id, rawName: markerName, value: 12.5, unit: "mg/L" });
-  return { profileId: profile!.id, reportId: report!.id };
+  return { profileId, reportId: report!.id };
 }
 
 test("an anonymous request with an open token reads the shared report only", async () => {
@@ -77,8 +89,9 @@ test("an anonymous request with an open token reads the shared report only", asy
   expect(JSON.parse(body).report).toMatchObject({
     header: { title: "Shared marker title" },
     note: "Shared marker note",
-    doctorQuestions: ["Shared marker question?"],
+    doctorQuestions: [],
   });
+  expect(body).not.toContain("Shared marker question?");
   expect(body).not.toContain("v1:");
   for (const hidden of [
     "Testcase",
@@ -130,6 +143,142 @@ async function activeLink() {
 const open = (token: string) => appWithoutSession.request(`/share/${token}`);
 const opens = (id: string) => db.$count(reportShareOpens, eq(reportShareOpens.shareId, id));
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+test("an anonymous link hides earlier and later visits on the same profile", async () => {
+  const owner = randomUUID();
+  const profileId = await insertProfile(owner, "Mira Sample");
+  const cipher = await cipherFor(owner);
+  const markerKey = "ldl_cholesterol";
+
+  async function visit(date: string, labName: string, value: number, impression: string) {
+    const reportId = randomUUID();
+    const reportFileId = randomUUID();
+    const studyId = randomUUID();
+    await db.insert(reports).values({
+      id: reportId,
+      profileId,
+      sourceKind: "pdf",
+      status: "done",
+      collectedAt: date,
+      labName,
+    });
+    await db.insert(reportFiles).values({
+      id: reportFileId,
+      reportId,
+      storagePath: `${owner}/${reportId}/scan.pdf`,
+      mime: "application/pdf",
+      size: 1024,
+      labName,
+    });
+    await db.insert(reportMarkers).values({
+      reportId,
+      reportFileId,
+      markerKey,
+      rawName: "LDL cholesterol",
+      value,
+      unit: "mg/dL",
+      status: "risk",
+    });
+    await db.insert(studies).values({
+      id: studyId,
+      reportId,
+      reportFileId,
+      pageIndex: 0,
+      kind: "ultrasound",
+      bodyRegion: "Pelvis",
+      impressionText: impression,
+    });
+    return { reportId, studyId, date, labName, value, impression };
+  }
+
+  const older = await visit("2024-11-17", "Amberfin Lab", 193.47, "Bladder partly filled.");
+  const shared = await visit(
+    "2025-03-04",
+    "Bluefern Lab",
+    237.69,
+    "A 4.2 x 3.1 cm complex mass in the right adnexa.",
+  );
+  const prior = `${older.value} mg/dL at ${older.labName} on ${older.date}`;
+  const title = "LDL rose since the previous visit";
+  const comparison = `Your LDL rose from ${prior} to ${shared.value} mg/dL.`;
+  const question = `Why did my LDL rise from ${prior}?`;
+  await db
+    .update(reports)
+    .set({ doctorQuestions: cipher.encryptJson([question]) })
+    .where(eq(reports.id, shared.reportId));
+  await db.insert(findings).values([
+    {
+      reportId: shared.reportId,
+      kind: "change",
+      severity: "risk",
+      title: cipher.encrypt(title),
+      body: cipher.encrypt(comparison),
+      citedKeys: [markerKey],
+      citedStudyIds: [],
+      rank: 0,
+    },
+    {
+      reportId: shared.reportId,
+      kind: "study_alert",
+      severity: "risk",
+      title: cipher.encrypt(`Your ultrasound report says: "${shared.impression}"`),
+      body: cipher.encrypt("Ask your doctor about this line of the report."),
+      citedKeys: [],
+      citedStudyIds: [shared.studyId],
+      rank: 1,
+    },
+  ]);
+  const { token } = await createShare(owner, shared.reportId, 7);
+  const newer = await visit("2025-03-21", "Quartzwing Lab", 219.83, "No adnexal mass is seen.");
+  await db.insert(reportLinks).values({
+    earlierReportId: shared.reportId,
+    laterReportId: newer.reportId,
+    kind: "repeat",
+    createdBy: "user",
+    state: "confirmed",
+  });
+
+  expect(await listEarlierValues(owner, shared.reportId)).toMatchObject([
+    { reportId: older.reportId, markerKey, value: older.value, labName: older.labName },
+  ]);
+  const detail = await getReportDetail(owner, shared.reportId);
+  expect(detail.doctorQuestions).toContain(question);
+  expect(detail.findings).toMatchObject([
+    {
+      body: comparison,
+      sequence: { state: "confirmed", later: { reportId: newer.reportId, date: newer.date } },
+    },
+  ]);
+  expect(detail.settled).toMatchObject([
+    { later: { reportId: newer.reportId, labName: newer.labName, text: newer.impression } },
+  ]);
+
+  const response = await open(token);
+  expect(response.status).toBe(200);
+  const body = await response.text();
+  const data = JSON.parse(body);
+  expect.soft(data).not.toHaveProperty("earlier");
+  expect.soft(data.report.settled).toEqual([]);
+  for (const finding of data.report.findings) {
+    expect.soft(finding.sequence).toBeNull();
+  }
+  for (const other of [older, newer]) {
+    for (const hidden of Object.values(other)) {
+      expect.soft(body).not.toContain(String(hidden));
+    }
+  }
+  expect.soft(body).not.toContain(title);
+  expect.soft(body).not.toContain(comparison);
+  expect.soft(body).not.toContain(question);
+  expect(body).toContain(String(shared.value));
+  expect(body).toContain(shared.impression);
+  expect
+    .soft(data.report.doctorQuestions)
+    .toContainEqual(expect.stringContaining(String(shared.value)));
+  expect(data.report.findings).toContainEqual(
+    expect.objectContaining({ kind: "risk", citedKeys: [markerKey] }),
+  );
+});
 
 test("each share stores only the hash of its distinct 32 byte token", async () => {
   const first = await activeLink();

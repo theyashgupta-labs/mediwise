@@ -77,7 +77,7 @@ A file that ends in `.db.test.ts` runs only in the db project (`apps/api/vitest.
 - No table has a policy. The API reads as `mediwise_app`, which bypasses RLS, so PostgREST shows no row to a user, also not the user's own rows. The test checks the results of reads, updates and deletes for each table.
 - The local keys come from `supabase status`. The test has no key in it.
 
-`apps/api/src/modules/shares/shares.db.test.ts` checks the share link. A request with no session and an open token reads the export of the shared report only: no other report of the owner, no data of another user, no user id, report id or token hash. A wrong or ended token reads nothing.
+`apps/api/src/modules/shares/shares.db.test.ts` checks the share link. A request with no session and an open token reads the export of the shared report only: no other report of the owner, no data of another user, no user id, report id or token hash. The link shows no earlier or later values. Its findings and questions come from the shared report alone. A wrong or ended token reads nothing.
 
 Run it on your machine:
 

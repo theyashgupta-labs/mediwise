@@ -48,7 +48,7 @@ In:
 6. Dashboard: active profile, latest report, needs attention, reports list.
 7. Report page, marker page, trends across reports, comparison of two reports.
 8. Settings: account, self profile, delete report, sign out.
-9. Doctor export: printable summary of one report.
+9. Doctor export: a printable summary with previous values for the owner. A share link shows only the shared report, without earlier or later values. Its findings and questions come from that report alone.
 10. Deploy: web on Cloudflare Pages, API on Render free, Supabase hosted (see DECISIONS.md).
 11. Retest due dates and a calendar file: a due date for markers with a sourced retest interval, and an `.ics` file the user adds to the phone calendar. MediWise stores no reminder.
 12. Questions about your own reports: a person asks about the reports of one profile and gets 1 to 5 sentences that cite the report and date of every number. The assistant explains. It does not diagnose, treat or reassure (see `docs/research/assistant.md`).
