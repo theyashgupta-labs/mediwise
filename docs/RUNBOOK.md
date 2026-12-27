@@ -203,7 +203,7 @@ For HTTP 503, read the response before you decide that Claude caused the error.
 With `CLAUDE_HARD_STOP` active, new uploads return “We do not accept new reports at the moment. Try again later.”
 The API also returns 503 for manual retries and new Hindi translations.
 The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check.
-All other new questions return 503, even if the profile has no finished report.
+Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report.
 The message includes emergency numbers.
 The engine supplies new episode summaries and year review intros. Stored text stays available.
 The worker pauses queued reads and automatic retries.
