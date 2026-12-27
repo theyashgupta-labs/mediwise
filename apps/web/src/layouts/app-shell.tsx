@@ -106,7 +106,7 @@ function ShellContent() {
             />
             <UpdateLine />
             {message && (
-              <div className="print:hidden">
+              <div className="mb-6 print:hidden">
                 <ErrorState message={message} onRetry={retry} />
               </div>
             )}
