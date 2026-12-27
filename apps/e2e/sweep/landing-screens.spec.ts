@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { runCommand } from "../run-command";
-import { expectContentLoaded, waitForLayout } from "./readiness";
+import { checkSelection, expectContentLoaded, visit, waitForLayout } from "./readiness";
 
 const locale = process.env.SCREENS_LOCALE === "hi" ? "hi" : "en";
 const asked = process.env.SCREENS_LOCALE === "en" || process.env.SCREENS_LOCALE === "hi";
@@ -151,6 +151,10 @@ test("the landing phone screens in one language", async ({ browser }) => {
     ] satisfies Shot[]
   ).filter((shot) => !only || only.includes(shot.name));
 
+  checkSelection(
+    only,
+    shots.map((shot) => shot.name),
+  );
   for (const theme of themes) {
     const context = await browser.newContext({
       viewport: { width: 400, height: 866 },
@@ -168,7 +172,8 @@ test("the landing phone screens in one language", async ({ browser }) => {
     await skipConsentGate(context);
     const shotPage = await context.newPage();
     for (const shot of shots) {
-      await shotPage.goto(shot.path);
+      await visit(shotPage, shot.path);
+      await expect(shotPage.locator("html")).toHaveAttribute("lang", locale);
       const profile = shot.name === "alert" ? "Meera Mehta" : "Arjun Mehta";
       const switcher = shotPage.locator("header").getByTestId("profile-switcher-inline");
       await expect(switcher).toContainText(profile);
@@ -182,7 +187,20 @@ test("the landing phone screens in one language", async ({ browser }) => {
               : shotPage.getByTestId("report-done").locator("#report-sections");
       await expect(ready).toBeVisible();
       if (shot.name === "upload") {
-        await expect(shotPage.getByTestId("upload-input")).toBeAttached();
+        const input = shotPage.getByTestId("upload-input");
+        await expect(input).toBeAttached();
+        await expect(input).toHaveAttribute("type", "file");
+        await expect(input).toBeEnabled();
+        await expect(shotPage.locator("label").filter({ has: input })).toBeVisible();
+      } else if (shot.name === "marker") {
+        await expect(shotPage.locator("main #knowledge")).toBeVisible();
+      } else if (shot.name === "trends") {
+        await expect(ready).toHaveAttribute("href", /^\/trends\/[^/]+$/);
+      } else {
+        const reportStatus = shotPage
+          .getByTestId("report-done")
+          .locator(':scope > [role="status"]');
+        await expect(reportStatus).toHaveCount(0);
       }
       await expect(shotPage.locator('[role="status"] .animate-spin')).toHaveCount(0);
       await expectContentLoaded(shotPage);
@@ -191,6 +209,9 @@ test("the landing phone screens in one language", async ({ browser }) => {
         await scrollTo(shot.anchor(shotPage));
         await waitForLayout(shotPage);
       }
+      await expectContentLoaded(shotPage);
+      await expect(switcher).toContainText(profile);
+      await expect(shotPage.locator("html")).toHaveAttribute("lang", locale);
       await expect(ready).toBeVisible();
       expect(new URL(shotPage.url()).pathname).toBe(shot.path);
       const png = fileURLToPath(new URL(`${shot.name}-${theme}.png`, resultsDir));

@@ -57,9 +57,8 @@ test("Home compares the full panel with the previous full panel, lists the narro
   await expect(page.getByTestId("latest-score-change")).toContainText(daysBefore(70));
   const newSince = page.getByTestId("new-since-row");
   await expect(newSince).toHaveCount(3);
-  for (const [index, days] of [0, 7, 14].entries()) {
-    await expect(newSince.nth(index)).toContainText(daysBefore(days));
-  }
+  const dates = [0, 7, 14].map((days) => new RegExp(`^${daysBefore(days)}`));
+  await expect(newSince).toHaveText(dates);
   await expect(page.getByTestId("retest-row-hba1c")).toHaveCount(0);
   const row = page.getByTestId("family-row").filter({ hasText: profileName });
   await expect(row).toBeVisible();
@@ -197,11 +196,11 @@ async function widthAt200Percent(page: Page) {
   ).toBeLessThanOrEqual(wide.view);
 }
 
-/** Gives the id of the newest full panel, the report the Home attention rows point at. */
 async function fullPanelId(page: Page) {
   await page.goto("/");
-  const href = await page.getByTestId("attention-row").first().getAttribute("href");
-  return /\/reports\/([0-9a-f-]{36})/.exec(href ?? "")![1]!;
+  const latest = page.getByTestId("latest-report-link");
+  await expect(latest).toHaveAttribute("href", /^\/reports\/[0-9a-f-]{36}$/);
+  return (await latest.getAttribute("href"))!.slice("/reports/".length);
 }
 
 test("Home at 390 px with 200 percent text has no sideways scroll", async ({ page }) => {
@@ -315,7 +314,8 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
   ] as const) {
     await page.goto(`/reports/${reportId}/markers/${markerKey}`);
     const crumbs = page.getByRole("navigation", { name: "Breadcrumb" }).filter({ visible: true });
-    const current = crumbs.locator('li[aria-current="page"]');
+    const current = crumbs.getByTitle(name, { exact: true });
+    await expect(current).toHaveAttribute("aria-current", "page");
     await expect(crumbs.getByRole("link", { name: /^Fasting lipid/ })).toBeVisible();
     await expect(current).toBeVisible();
     await expect(current).toHaveText(name);
@@ -491,12 +491,19 @@ for (const width of [390, 1440]) {
     await expect(page.getByTestId("value-chart")).toBeVisible();
     await expect(page.locator('[data-testid^="trend-point-"]')).toHaveCount(12);
     const chart = page.getByTestId("value-chart");
-    await expect(chart.locator(".recharts-line-dots circle").first()).toBeVisible();
-    const dots = chart.locator(".recharts-line-dots circle.stroke-card:visible");
+    const dots = chart.getByTestId("chart-point");
     await expect(dots).toHaveCount(11);
-    const xs = await dots.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("cx")));
+    await expect(dots.filter({ visible: true })).toHaveCount(11);
+    const xs = await dots.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return Math.round(box.x + box.width / 2);
+      }),
+    );
     expect(new Set(xs).size).toBe(11);
-    const texts = chart.locator("text");
+    const dates = chart.getByText(/^\d{1,2}\s+[A-Z][a-z]{2,3}(?:\s+\d{2})?$/);
+    const texts = chart.getByText(/\S/).filter({ visible: true });
+    await expect.poll(() => dates.count()).toBeGreaterThan(1);
     await expect.poll(() => texts.count()).toBeGreaterThan(8);
     await expectNoOverlap(texts);
   });
@@ -520,39 +527,54 @@ for (const width of [360, 390]) {
 
     const tabs = bar.getByRole("link");
     await expect(tabs).toHaveCount(5);
-    const middle = bar.locator("ul > li").nth(2).getByRole("link");
+    const names = ["Home", "Reports", "Upload", "Trends", "Profiles"];
+    await expect(tabs).toHaveText(names);
+    const tabLink = (name: string) =>
+      page.getByRole("link", { name: name === "Upload" ? "Upload a report" : name, exact: true });
+    const middle = bar.locator(tabLink("Upload"));
     await expect(middle).toHaveAttribute("href", "/reports/upload");
     await expect(middle).toHaveAccessibleName("Upload a report");
     await expect(middle).toBeVisible();
-    const { left, right } = await bar.locator("ul").evaluate((list) => {
-      const [first, , upload, , last] = [...list.children].map((item) =>
-        item.getBoundingClientRect(),
-      );
-      return { left: upload!.left - first!.left, right: last!.right - upload!.right };
-    });
+    const slot = async (name: string) => {
+      const item = bar.getByRole("listitem").filter({ has: tabLink(name) });
+      return item.evaluate((node) => {
+        const { left, right } = node.getBoundingClientRect();
+        return { left, right };
+      });
+    };
+    const home = await slot("Home");
+    const upload = await slot("Upload");
+    const profiles = await slot("Profiles");
+    expect(home.right).toBeLessThanOrEqual(upload.left);
+    expect(upload.right).toBeLessThanOrEqual(profiles.left);
+    const left = upload.left - home.left;
+    const right = profiles.right - upload.right;
     expect(Math.abs(left - right), `left ${left} px, right ${right} px`).toBeLessThanOrEqual(2);
-    const labels = await tabs.evaluateAll((links) =>
-      links.map((link) => {
-        const label = link.lastElementChild as HTMLElement;
-        const outer = link.getBoundingClientRect();
-        const inner = label.getBoundingClientRect();
+    for (const name of names) {
+      const link = bar.locator(tabLink(name));
+      const outer = await link.boundingBox();
+      if (!outer) throw new Error(`Missing tab bounds for ${name}`);
+      const text = link.getByText(name, { exact: true });
+      const label = await text.evaluate((node, box) => {
+        const inner = node.getBoundingClientRect();
         return {
-          text: label.textContent ?? "",
-          lines: Math.round(inner.height / parseFloat(getComputedStyle(label).lineHeight)),
-          inside: inner.left >= outer.left && inner.right <= outer.right,
-          clipped: label.scrollWidth > label.clientWidth,
+          lines: Math.round(inner.height / parseFloat(getComputedStyle(node).lineHeight)),
+          inside: inner.left >= box.x && inner.right <= box.x + box.width,
+          clipped: node.scrollWidth > node.clientWidth,
         };
-      }),
-    );
-    for (const label of labels) {
-      expect(label, label.text).toMatchObject({ lines: 1, inside: true, clipped: false });
+      }, outer);
+      expect(label, name).toMatchObject({ lines: 1, inside: true, clipped: false });
     }
 
     const corner = await launcher.boundingBox();
-    expect(corner).not.toBeNull();
-    for (const tab of await tabs.all()) {
+    if (!corner) throw new Error("Missing Ask launcher bounds");
+    const links = await tabs.all();
+    expect(links).toHaveLength(5);
+    for (const tab of links) {
       const tabBox = await tab.boundingBox();
-      if (!corner || !tabBox) continue;
+      if (!tabBox) throw new Error(`Missing tab bounds for ${await tab.getAttribute("href")}`);
+      expect(tabBox.width).toBeGreaterThan(0);
+      expect(tabBox.height).toBeGreaterThan(0);
       const apart =
         corner.x + corner.width <= tabBox.x ||
         tabBox.x + tabBox.width <= corner.x ||
@@ -695,7 +717,7 @@ test("a pressed button and a pressed tab move with motion and stay still with re
   await page.goto("/profiles");
   const targets = [
     page.getByTestId("profile-add"),
-    page.getByTestId("mobile-tab-bar").getByRole("link").first(),
+    page.getByTestId("mobile-tab-bar").getByRole("link", { name: "Home", exact: true }),
   ];
   /** Presses the target, reads its translate and scale, and releases the pointer away from it so nothing opens. */
   const pressed = async (target: Locator) => {
@@ -737,14 +759,25 @@ for (const width of [320, 1280]) {
       .getByRole("heading", { name: `Ask about ${profileName}'s reports` });
     await expect(title).toBeVisible();
     const shown = await title.evaluate((node, first) => {
-      const text = node.firstChild!;
+      const start = (node.textContent ?? "").indexOf(first);
+      if (start < 0) throw new Error(`Missing first name ${first}`);
+      const end = start + first.length;
       const range = document.createRange();
-      const start = (text.textContent ?? "").indexOf(first);
-      range.setStart(text, start);
-      range.setEnd(text, start + first.length);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const next = offset + (text.textContent ?? "").length;
+        if (offset <= start && start < next) range.setStart(text, start - offset);
+        if (end <= next) {
+          range.setEnd(text, end - offset);
+          break;
+        }
+        offset = next;
+      }
+      const lines = new Set(Array.from(range.getClientRects(), (rect) => rect.top));
       return {
         clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight,
-        firstNameLines: range.getClientRects().length,
+        firstNameLines: lines.size,
       };
     }, profileName.split(" ")[0]!);
     expect(shown).toEqual({ clipped: false, firstNameLines: 1 });
@@ -844,16 +877,21 @@ for (const locale of ["en", "hi"] as const) {
     await expect(page.getByTestId("export-download-pdf")).toBeVisible();
 
     const boxes = page.getByTestId("export-pages").locator("[data-page]");
-    await expect(boxes.first()).toBeAttached();
+    await expect.poll(() => boxes.count()).toBeGreaterThan(0);
     const layout = await page.evaluate(() => {
-      const empty = document.querySelector<HTMLElement>("[data-flow] ~ [data-page]")!;
-      const pages = [...document.querySelectorAll<HTMLElement>('[data-testid="export-pages"] > *')];
+      const source = document.querySelector('[data-testid="export-source"]');
+      if (!source) throw new Error("Missing export measurement copy");
+      const empty = source.querySelector<HTMLElement>("[data-page]");
+      if (!empty) throw new Error("Missing empty page template");
+      const pages = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-testid="export-pages"] [data-page]'),
+      );
       return {
-        rows: document.querySelectorAll("[data-flow] tr[data-atom]").length,
+        rows: source.querySelectorAll("[data-flow] tr[data-atom]").length,
         placed: pages.flatMap((box) =>
           [...box.querySelectorAll<HTMLElement>("[data-atom]")].map((atom) => atom.dataset.atom),
         ),
-        atoms: document.querySelectorAll("[data-flow] [data-atom]").length,
+        atoms: source.querySelectorAll("[data-flow] [data-atom]").length,
         pagedRows: pages.reduce(
           (sum, box) => sum + box.querySelectorAll("tr[data-atom]").length,
           0,
@@ -867,6 +905,8 @@ for (const locale of ["en", "hi"] as const) {
     expect(layout.pagedRows).toBe(layout.rows);
     expect(new Set(layout.placed).size).toBe(layout.atoms);
     expect(layout.placed).toHaveLength(layout.atoms);
+    const expectedIds = Array.from({ length: layout.atoms }, (_, index) => String(index));
+    expect(layout.placed).toEqual(expectedIds);
     expect(layout.tallest, "no page box grows past one page").toBeLessThanOrEqual(layout.limit);
     expect(layout.footers.length).toBeGreaterThan(1);
     for (const footer of layout.footers) expect(footer).toContain("Moon Labs");
