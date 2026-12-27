@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, decodeJwt, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { problem } from "../common/problem.js";
 import { env } from "../config/env.js";
 import { isAccountDeleted } from "../db/deleted-accounts.js";
@@ -19,15 +19,7 @@ function keyFetchFailed(): never {
   throw new KeyFetchError();
 }
 
-const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
-  async [customFetch](url, options) {
-    const response = await fetch(url, options).catch(keyFetchFailed);
-    if (response.status >= 500 && response.status < 600) keyFetchFailed();
-    if (response.status !== 200) return response;
-    const bytes = await response.arrayBuffer().catch(keyFetchFailed);
-    return new Response(bytes);
-  },
-});
+const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
 
 function hasInvalidClaims(token: string) {
   try {
@@ -45,9 +37,14 @@ function hasInvalidClaims(token: string) {
   }
 }
 
-/** Legacy HS256 uses the JWT secret while ES256 and RS256 projects publish verification keys via JWKS. */
-const getKey: JWTVerifyGetKey = (header, token) =>
-  header.alg === "HS256" && secret ? secret : jwks(header, token);
+const getKey: JWTVerifyGetKey = (header, token) => {
+  if (header.alg === "HS256" && secret) return secret;
+  return jwks(header, token).catch((error: unknown) => {
+    if (error instanceof errors.JWKSNoMatchingKey) throw error;
+    if (error instanceof errors.JWKSMultipleMatchingKeys) throw error;
+    return keyFetchFailed();
+  });
+};
 
 /**
  * Allow DELETE /me after deletion so sign-in removal can retry.

@@ -223,10 +223,10 @@ async function keyServer() {
     return protectedApp.request("/", { headers: { Authorization: `Bearer ${token}` } });
   }
 
-  async function visit({ forged = false, kid = jwk.kid, exp = "1h" } = {}) {
+  async function visit({ forged = false, kid = jwk.kid, exp = "1h", omitKid = false } = {}) {
     const key = forged ? (await generateKeyPair("ES256")).privateKey : privateKey;
     const token = await new SignJWT({ email: "test@example.com" })
-      .setProtectedHeader({ alg: "ES256", kid })
+      .setProtectedHeader(omitKid ? { alg: "ES256" } : { alg: "ES256", kid })
       .setSubject("test-user")
       .setAudience("authenticated")
       .setIssuer(issuer)
@@ -242,7 +242,7 @@ async function keyServer() {
     return request(token);
   }
 
-  return { fetchKeys, handler, visit, visitPayload };
+  return { fetchKeys, handler, visit, visitPayload, jwk };
 }
 
 function interruptedBody() {
@@ -262,8 +262,24 @@ test.each([
   ["network failure", () => Promise.reject(new TypeError("test-user test@example.com"))],
   ["timeout", () => Promise.reject(new DOMException("timeout", "TimeoutError"))],
   ["interrupted body", interruptedBody],
+  ["302", () => Response.redirect("https://example.com", 302)],
+  ["400", () => new Response(null, { status: 400 })],
+  ["401", () => new Response(null, { status: 401 })],
+  ["403", () => new Response(null, { status: 403 })],
+  ["404", () => new Response('{"keys":[]}', { status: 404 })],
+  ["429", () => new Response(null, { status: 429 })],
   ["500", () => new Response(null, { status: 500 })],
   ["503", () => new Response(null, { status: 503 })],
+  ["invalid JSON", () => new Response("invalid")],
+  ["HTML response", () => new Response("<html>Unavailable</html>")],
+  ["empty body", () => new Response(null)],
+  ["missing keys array", () => Response.json({})],
+  ["non-array keys field", () => Response.json({ keys: "x" })],
+  [
+    "matching key with invalid coordinates",
+    () =>
+      Response.json({ keys: [{ kty: "EC", crv: "P-256", kid: "published", x: "AA", y: "AA" }] }),
+  ],
 ] as const)("a JWKS %s stops the request with a temporary sign-in problem", async (_, reply) => {
   const { fetchKeys, handler, visit } = await keyServer();
   fetchKeys.mockImplementationOnce(async () => reply());
@@ -279,7 +295,7 @@ test.each([
     detail: "We cannot check your session. Try again later.",
     code: "sign_in_unavailable",
   });
-  expect(edge.error).toHaveBeenCalled();
+  expect(edge.error).toHaveBeenCalledWith("Sign-in key fetch failed");
   expect(logs()).not.toMatch(/test-user|test@example.com|eyJ/);
 });
 
@@ -364,11 +380,31 @@ test.each([
 });
 
 test.each([
-  [404, '{"keys":[]}'],
-  [200, "invalid"],
-] as const)("an unusable JWKS answer with status %i returns 401", async (status, body) => {
+  ["forged", { forged: true }, 503],
+  ["expired", { exp: "-1m" }, 401],
+] as const)("a JWKS 429 blocks a %s token", async (_, options, status) => {
   const { fetchKeys, handler, visit } = await keyServer();
-  fetchKeys.mockResolvedValueOnce(new Response(body, { status }));
+  fetchKeys.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  const response = await visit(options);
+  expect(response.status).toBe(status);
+  if (status === 503) expect(await response.json()).toMatchObject({ code: "sign_in_unavailable" });
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test("a token without a kid returns 401 when two keys match", async () => {
+  const { fetchKeys, handler, visit, jwk } = await keyServer();
+  const { publicKey } = await generateKeyPair("ES256");
+  const other = { ...(await exportJWK(publicKey)), kid: "other", alg: "ES256" };
+  fetchKeys.mockResolvedValueOnce(Response.json({ keys: [jwk, other] }));
+  expect((await visit({ omitKid: true })).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledOnce();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+test("an empty JWKS returns 401", async () => {
+  const { fetchKeys, handler, visit } = await keyServer();
+  fetchKeys.mockResolvedValueOnce(Response.json({ keys: [] }));
   expect((await visit()).status).toBe(401);
   expect(fetchKeys).toHaveBeenCalledOnce();
   expect(handler).not.toHaveBeenCalled();
