@@ -190,6 +190,13 @@ export async function retireJobs(tx: Tx, match: SQL | undefined, userId: string 
     .where(and(inArray(jobs.id, ids), unfinishedJob));
 }
 
+export async function clearReportJobErrors(tx: Tx, reportIds: string[]) {
+  await tx
+    .update(jobs)
+    .set({ error: null })
+    .where(and(inArray(sql`${jobs.payload}->>'reportId'`, reportIds), isNotNull(jobs.error)));
+}
+
 export async function closeReportJobs(tx: Tx, reportIds: string[]) {
   await tx.update(jobs).set({ status: "done", error: null }).where(unfinishedJobsOf(reportIds));
 }

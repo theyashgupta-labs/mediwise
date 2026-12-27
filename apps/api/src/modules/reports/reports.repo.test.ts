@@ -5,9 +5,10 @@ import { db } from "../../db/client.js";
 import type { Tx } from "../../db/deleted-accounts.js";
 import { reportColumns } from "../../db/fragments.js";
 import { episodes, jobs, profiles, reportFiles, reports } from "../../db/schema.js";
-import { saveReportResult } from "./reports.repo.js";
+import { deleteReport, saveReportResult } from "./reports.repo.js";
 
 vi.mock("../../db/user-keys.js", () => ({
+  cipherFor: async () => ({}),
   cipherForReport: async () => ({ encrypt: () => undefined, encryptJson: () => undefined }),
 }));
 
@@ -28,12 +29,13 @@ function recordRead() {
         }),
         where: () => {
           if (table === jobs) return [{ id: "job" }];
+          if (columns.id === reports.id) return { for: async () => [] };
           const episodeId = columns.episodeId === reports.episodeId ? "episode" : undefined;
           return { limit: async () => [], for: async () => [{ status: "done", episodeId }] };
         },
       }),
     }),
-    delete: () => ({ where: async () => undefined }),
+    delete: vi.fn(() => ({ where: async () => undefined })),
     update: (table: Table) => ({
       set: (values: unknown) => ({
         where: (condition: SQL) => {
@@ -47,8 +49,15 @@ function recordRead() {
   const transaction = vi.spyOn(db, "transaction");
   transaction.mockImplementation((run) => run(tx as unknown as Tx));
   onTestFinished(() => transaction.mockRestore());
-  return { transaction, writes };
+  return { transaction, writes, remove: tx.delete };
 }
+
+test("a report skipped by the rewrite lock cannot be deleted if its job finishes next", async () => {
+  const { remove } = recordRead();
+  const history = { findVisits: vi.fn(), rewrite: vi.fn() };
+  expect(await deleteReport("owner", "report", () => false, history)).toEqual({ deletedCount: 0 });
+  expect(remove).not.toHaveBeenCalled();
+});
 
 test("a saved read clears both texts in the report transaction", async () => {
   const { transaction, writes } = recordRead();

@@ -30,6 +30,7 @@ import {
 import {
   balance,
   canRetryReport,
+  clearReportJobErrors,
   clearReportText,
   closeReportJobs,
   deletedReportColumns,
@@ -58,6 +59,7 @@ import {
   profiles,
   readUsage,
   reportFiles,
+  reportLinks,
   reportMarkers,
   reports,
   storageDeletions,
@@ -66,7 +68,9 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForReport } from "../../db/user-keys.js";
 import type { StepUsage } from "../extraction/index.js";
+import type { findVisits } from "../findings/index.js";
 import { readableClasses } from "./reports.pages.js";
+import type { rewriteHistory } from "./reports.rewrite.js";
 
 const ownedBy = (ownerUserId: string) =>
   inArray(
@@ -697,7 +701,8 @@ export async function saveReportResult(
   skip: (current: ReportStatus) => boolean = () => false,
   jobId?: string,
   onDuplicate?: (tx: Tx, reportId: string) => Promise<void>,
-): Promise<boolean | "skipped" | "duplicate"> {
+  historyIds: string[] = [],
+): Promise<boolean | "skipped" | "stale" | "duplicate"> {
   const cipher = await cipherForReport(id);
   if (!cipher) return false;
   const { title: plainTitle, doctorQuestions, narrative, birth, ...rest } = report;
@@ -726,6 +731,14 @@ export async function saveReportResult(
     if (skip(locked.status)) return "skipped" as const;
     const funded = await hasFundedJob(tx, id, jobId);
     if (!funded) return "skipped" as const;
+    if (historyIds.length > 0) {
+      const [history] = await tx
+        .select({ complete: sql<boolean>`count(*) = ${historyIds.length}` })
+        .from(reports)
+        .where(and(eq(reports.profileId, owner.profileId), inArray(reports.id, historyIds)));
+      const complete = history?.complete;
+      if (!complete) return "stale" as const;
+    }
     const rows = !jobId
       ? []
       : await tx
@@ -928,14 +941,98 @@ export async function queueDraftReport(ownerUserId: string, id: string) {
 
 type IsUnfinished = (status: ReportStatus) => boolean;
 
+type HistoryRewrite = { findVisits: typeof findVisits; rewrite: typeof rewriteHistory };
+
+async function loadRewrites(
+  tx: Tx,
+  match: SQL | undefined,
+  history?: HistoryRewrite & { cipher: Cipher },
+) {
+  if (!history) return [];
+  const { cipher, findVisits, rewrite } = history;
+  const [target] = await tx
+    .select({ id: reports.id, profileId: reports.profileId })
+    .from(reports)
+    .where(match)
+    .for("update");
+  if (!target) return;
+  const others = await tx
+    .select({ id: reports.id, status: reports.status, questions: reports.doctorQuestions })
+    .from(reports)
+    .where(
+      and(
+        eq(reports.profileId, target.profileId),
+        inArray(reports.status, ["done", "processing"]),
+        ne(reports.id, target.id),
+      ),
+    );
+  if (!others.length) return [];
+  const ids = others.map(({ id }) => id);
+  const visits = await findVisits([target.id, ...ids], tx);
+  const removed = { ...visits.get(target.id)!.visit, reportId: target.id };
+  const remaining = new Map(
+    others.map(({ id, status }) => [id, { ...visits.get(id)!, status }] as const),
+  );
+  const links = await tx
+    .select({
+      earlierReportId: reportLinks.earlierReportId,
+      laterReportId: reportLinks.laterReportId,
+      state: reportLinks.state,
+    })
+    .from(reportLinks)
+    .where(inArray(reportLinks.earlierReportId, ids));
+  const rows = await tx.select().from(findings).where(inArray(findings.reportId, ids));
+  const grouped = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = grouped.get(row.reportId) ?? [];
+    group.push(row);
+    grouped.set(row.reportId, group);
+  }
+  const stored = others.flatMap(({ id, questions }) => {
+    try {
+      const doctorQuestions = cipher.decryptJson<string[]>(questions) ?? [];
+      const findings = (grouped.get(id) ?? []).map((row) => ({
+        ...row,
+        title: cipher.decrypt(row.title),
+        body: cipher.decrypt(row.body),
+      }));
+      return [{ id, doctorQuestions, findings }];
+    } catch {
+      return [];
+    }
+  });
+  return rewrite(removed, remaining, stored, links).map(({ id, findings, doctorQuestions }) => ({
+    id,
+    doctorQuestions: cipher.encryptJson(doctorQuestions),
+    rows: findings?.map((row) => ({
+      ...row,
+      reportId: id,
+      title: cipher.encrypt(row.title),
+      body: cipher.encrypt(row.body),
+    })),
+  }));
+}
+
 async function deleteOwnedReports(
   ownerUserId: string,
   where: SQL | undefined,
   isUnfinished: IsUnfinished,
+  history?: HistoryRewrite & { cipher: Cipher },
 ) {
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
     const match = and(where, ownedBy(ownerUserId));
+    const changes = await loadRewrites(tx, match, history);
+    if (!changes) return { deletedCount: 0 };
+    for (const { id, rows, doctorQuestions } of changes) {
+      await tx
+        .update(reports)
+        .set({ doctorQuestions, translations: null })
+        .where(eq(reports.id, id));
+      if (!rows) continue;
+      await tx.delete(findings).where(eq(findings.reportId, id));
+      if (rows.length) await tx.insert(findings).values(rows);
+    }
     const deleted = await tx
       .delete(reports)
       .where(match)
@@ -960,12 +1057,19 @@ async function deleteOwnedReports(
     await closeReportJobs(tx, completed);
     await refundHeldCredits(tx, ownerUserId, unfinished);
     const ids = deleted.map((row) => row.id);
+    await clearReportJobErrors(tx, ids);
     if (ids.length > 0) await retireJobs(tx, unfinishedJobsOf(ids), ownerUserId);
     return { deletedCount: ids.length };
   });
 }
 
-export async function deleteReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
+export async function deleteReport(
+  ownerUserId: string,
+  id: string,
+  isUnfinished: IsUnfinished,
+  history: HistoryRewrite,
+) {
+  const cipher = await cipherFor(ownerUserId);
   return deleteOwnedReports(
     ownerUserId,
     and(
@@ -981,6 +1085,7 @@ export async function deleteReport(ownerUserId: string, id: string, isUnfinished
       ),
     ),
     isUnfinished,
+    { ...history, cipher },
   );
 }
 
