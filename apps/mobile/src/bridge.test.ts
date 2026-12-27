@@ -487,9 +487,7 @@ test.each(["open", "put"])(
     Object.assign(document, { documentElement: { lang: "hi" } });
     const receiving = deliverShare([pdf]);
     await vi.advanceTimersByTimeAsync(16_000);
-    expect(window.alert).toHaveBeenCalledWith(
-      "MediWise फ़ाइलें सहेज नहीं सका। फ़ाइलें फिर से साझा करें।",
-    );
+    expect(window.alert).toHaveBeenCalledWith("MediWise फ़ाइलें सहेज नहीं सका। फ़ाइलें फिर से साझा करें।");
     await receiving;
     expect(location.assign).not.toHaveBeenCalled();
   },
