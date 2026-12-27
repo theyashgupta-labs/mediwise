@@ -143,6 +143,14 @@ vi.mock("../consents/consents.repo.js", () => ({
     }
   },
 }));
+const spend = vi.hoisted(() => ({ global: false, user: false }));
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => (spend.global ? [{ outputTokens: 2_000_000 }] : []),
+  listQuestionsThisMonth: async () => [],
+  listUserJobsLast30Days: async (userId: string) =>
+    spend.user && userId === "alice" ? [{ outputTokens: 400_000 }] : [],
+  listUserQuestionsLast30Days: async () => [],
+}));
 vi.mock("../credits/credits.repo.js", () => ({
   findCreditSummary: async () => ({
     balance: store.state.credits,
@@ -205,6 +213,9 @@ function call(method: string, path: string, body?: object, user = "alice", name?
 }
 
 beforeEach(() => {
+  spend.global = false;
+  spend.user = false;
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
   store.state.purchases.clear();
   store.state.names.clear();
   store.state.paths.clear();
@@ -316,6 +327,24 @@ test("a replay after spending the last credit still answers 201", async () => {
   const replay = await buyPack(requestId);
   expect(replay.status).toBe(201);
   expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 20 });
+  expect(store.state.packs).toBe(1);
+});
+
+test.each(["global", "user"] as const)("the %s monthly cap blocks only new packs", async (cap) => {
+  store.state.charged = 5;
+  const requestId = randomUUID();
+  expect((await buyPack(requestId)).status).toBe(201);
+  spend[cap] = true;
+  expect((await buyPack()).status).toBe(201);
+  store.state.charged += 20;
+  expect((await buyPack(requestId)).status).toBe(201);
+  const res = await buyPack();
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(store.state.credits).toBe(2);
   expect(store.state.packs).toBe(1);
 });
 

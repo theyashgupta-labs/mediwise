@@ -19,12 +19,16 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   const packs = usePacks();
   const buy = useBuyPack();
   const [checkoutOrderId, setCheckoutOrderId] = useState<string>();
-  const order = useOrder(checkoutOrderId ?? returnedOrderId);
+  const [hiddenRefundId, setHiddenRefundId] = useState<string>();
+  const orderId = checkoutOrderId ?? returnedOrderId;
+  const order = useOrder(orderId);
   const status = order.data?.status;
   const finalStatus = status === "paid" || status === "refunded" ? status : undefined;
   const showCheckError = order.isError && !finalStatus;
+  const hideRefund = status === "refunded" && order.data?.id === hiddenRefundId;
 
   function onBuy(packId: string) {
+    if (status === "refunded" || order.isPending) setHiddenRefundId(orderId);
     buy.mutate(packId, {
       onSuccess: (id) => {
         if (id) setCheckoutOrderId(id);
@@ -43,6 +47,9 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
       ) : (
         <>
           <h2 className="text-xl font-medium">{t.buy.title}</h2>
+          {packs.data.some((pack) => pack.readsPaused) && (
+            <p className="text-muted-foreground">{t.buy.readsPaused}</p>
+          )}
           <PackList
             packs={packs.data}
             buyingPackId={buy.isPending ? buy.variables : undefined}
@@ -57,7 +64,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
       )}
       {order.isLoading && <LoadingState variant="card" />}
       {showCheckError && <ErrorState message={t.status.checkError} onRetry={order.retry} />}
-      {order.data && !showCheckError && !buy.isPending && (
+      {order.data && !showCheckError && !buy.isPending && !hideRefund && (
         <PurchaseStatus
           status={finalStatus ?? (order.late ? "late" : "waiting")}
           credits={order.data.credits}
