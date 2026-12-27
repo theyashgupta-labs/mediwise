@@ -223,8 +223,11 @@ async function keyServer() {
     return protectedApp.request("/", { headers: { Authorization: `Bearer ${token}` } });
   }
 
-  async function visit({ forged = false, kid = jwk.kid, exp = "1h", omitKid = false } = {}) {
-    const key = forged ? (await generateKeyPair("ES256")).privateKey : privateKey;
+  async function visit(
+    { forged = false, kid = jwk.kid, exp = "1h", omitKid = false } = {},
+    signingKey = privateKey,
+  ) {
+    const key = forged ? (await generateKeyPair("ES256")).privateKey : signingKey;
     const token = await new SignJWT({ email: "test@example.com" })
       .setProtectedHeader(omitKid ? { alg: "ES256" } : { alg: "ES256", kid })
       .setSubject("test-user")
@@ -242,8 +245,57 @@ async function keyServer() {
     return request(token);
   }
 
-  return { fetchKeys, handler, visit, visitPayload, jwk };
+  return { fetchKeys, handler, visit, visitPayload, jwk, request };
 }
+
+test("a 429 pauses key requests for five seconds from the failure", async () => {
+  const { fetchKeys, visit, request } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  fetchKeys.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  expect((await visit()).status).toBe(503);
+  expect((await visit()).status).toBe(503);
+  expect((await visit({ exp: "-1m" })).status).toBe(401);
+  expect((await request(await sign())).status).toBe(200);
+  vi.setSystemTime(Date.now() + 4_999);
+  const response = await visit();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ code: "sign_in_unavailable" });
+  expect(fetchKeys).toHaveBeenCalledOnce();
+
+  vi.setSystemTime(Date.now() + 1);
+  expect((await visit()).status).toBe(200);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+});
+
+test("an unknown kid retries a failed refresh immediately and drops a withdrawn key", async () => {
+  const { fetchKeys, visit } = await keyServer();
+  const { publicKey, privateKey } = await generateKeyPair("ES256");
+  const next = { ...(await exportJWK(publicKey)), kid: "new", alg: "ES256" };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  expect((await visit()).status).toBe(200);
+  vi.setSystemTime(Date.now() + 31_000);
+  fetchKeys.mockRejectedValueOnce(new TypeError());
+  expect((await visit({ kid: next.kid }, privateKey)).status).toBe(503);
+  expect((await visit()).status).toBe(200);
+  expect((await visit({ forged: true })).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+
+  fetchKeys.mockResolvedValueOnce(Response.json({ keys: [next] }));
+  expect((await visit({ kid: next.kid }, privateKey)).status).toBe(200);
+  expect((await visit()).status).toBe(401);
+  expect(fetchKeys).toHaveBeenCalledTimes(3);
+});
+
+test("an expired key cache stays unusable throughout a refresh outage", async () => {
+  const { fetchKeys, visit } = await keyServer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  expect((await visit()).status).toBe(200);
+  vi.setSystemTime(Date.now() + 601_000);
+  fetchKeys.mockImplementationOnce(async () => interruptedBody());
+  expect((await visit()).status).toBe(503);
+  expect((await visit()).status).toBe(503);
+  expect(fetchKeys).toHaveBeenCalledTimes(2);
+});
 
 function interruptedBody() {
   return new Response(

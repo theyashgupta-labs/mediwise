@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { router } from "@/app/router";
 import { queryClient } from "@/config/query-client";
+import * as auth from "@/modules/auth";
 import { messages } from "@/test/messages";
 import { formatCount } from "@/config/messages/locales";
 import {
@@ -45,9 +46,13 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     const alert = screen.getAllByRole("alert").find((node) => node.contains(message));
     if (!alert) throw new Error("Missing sign-in alert");
     const requests = familyNetwork();
+    const forget = vi.spyOn(auth, "forgetRefreshFailure");
     const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
     const invalidateRouter = vi.spyOn(router, "invalidate");
     await userEvent.click(within(alert).getByRole("button", { name: t.common.retry }));
+    expect(forget).toHaveBeenCalledOnce();
+    expect(forget).toHaveBeenCalledBefore(invalidateQueries);
+    expect(forget).toHaveBeenCalledBefore(invalidateRouter);
     expect(invalidateQueries).toHaveBeenCalled();
     expect(invalidateRouter).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText(detail)).toBeNull());
@@ -157,6 +162,21 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     act(() => report([{ isIntersecting: true }]));
     expect(bar.hasAttribute("data-at-top")).toBe(true);
   });
+});
+
+test("reconnecting forgets the cached refresh failure before rerunning the guards", async () => {
+  familyNetwork();
+  await renderApp("/settings");
+  await screen.findByTestId("app-top-bar");
+  const forget = vi.spyOn(auth, "forgetRefreshFailure");
+  const invalidate = vi.spyOn(router, "invalidate");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await invalidate.mock.results[0]?.value;
+  });
+  expect(forget).toHaveBeenCalledOnce();
+  expect(invalidate).toHaveBeenCalled();
+  expect(forget).toHaveBeenCalledBefore(invalidate);
 });
 
 test("the shell opens the profile tooltip on hover", async () => {

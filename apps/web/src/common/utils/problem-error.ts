@@ -2,6 +2,15 @@ import { getT } from "@/common/hooks/use-locale";
 
 type ProblemResponse = { status: number; json(): Promise<unknown> };
 
+export function isSignInOutage(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    error.name === "AuthRetryableFetchError"
+  );
+}
+
 function isProblem(value: unknown): value is { title: string; detail?: string; code?: unknown } {
   return (
     typeof value === "object" &&

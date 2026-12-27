@@ -1,15 +1,24 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
-import { creditsLedger, paymentOrders } from "../../db/schema.js";
+import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 
 type PaymentOrder = typeof paymentOrders.$inferSelect;
 type NewOrder = typeof paymentOrders.$inferInsert & { userId: string };
 
-export async function insertOrder(order: NewOrder) {
+export async function insertOrder(order: NewOrder, delays: readonly number[] = []) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, order.userId);
     await tx.insert(paymentOrders).values(order);
+    if (delays.length) {
+      await tx.insert(jobs).values(
+        delays.map((minutes) => ({
+          kind: "reconcile_payment",
+          payload: { orderId: order.id },
+          runAfter: sql`now() + make_interval(mins => ${minutes}::int)`,
+        })),
+      );
+    }
   });
 }
 
@@ -39,6 +48,14 @@ async function lockOrder(tx: Tx, id: string) {
     .where(eq(paymentOrders.id, id))
     .for("update");
   return order;
+}
+
+export async function findPurchase(orderId: string) {
+  const [purchase] = await db
+    .select({ paymentRef: creditsLedger.paymentRef, userId: creditsLedger.userId })
+    .from(creditsLedger)
+    .where(and(eq(creditsLedger.paymentOrderId, orderId), eq(creditsLedger.reason, "purchase")));
+  return purchase;
 }
 
 export type PaymentRule = (
@@ -75,10 +92,19 @@ export async function recordPurchase(
   order: PaymentOrder,
   providerPaymentId: string,
   rule?: PaymentRule,
+  { allowPriorRefund } = { allowPriorRefund: true },
 ) {
   return db.transaction(async (tx) => {
     const locked = await lockOrder(tx, order.id);
     if (!locked) return false;
+    if (!allowPriorRefund) {
+      const refunds = await tx
+        .select({ id: creditsLedger.id })
+        .from(creditsLedger)
+        .where(and(eq(creditsLedger.paymentOrderId, order.id), eq(creditsLedger.reason, "refund")))
+        .limit(1);
+      if (refunds.length) return undefined;
+    }
     const inserted = await tx
       .insert(creditsLedger)
       .values({

@@ -8,23 +8,27 @@ import type { PaymentEvent, PaymentProvider } from "./payments.provider.js";
 import * as repo from "./payments.repo.js";
 import { webhookEventSchema } from "./payments.schemas.js";
 
-const provider: PaymentProvider = env.CASHFREE_STUB
-  ? {
-      ...cashfreeProvider,
-      /** Stub order creation only so even e2e credits require a signed webhook. */
-      createOrder: ({ orderId }) => Promise.resolve({ sessionId: `session_stub_${orderId}` }),
-    }
-  : cashfreeProvider;
+const stubProvider: PaymentProvider = {
+  ...cashfreeProvider,
+  /** Stub order creation only so even e2e credits require a signed webhook. */
+  createOrder: ({ orderId }) => Promise.resolve({ sessionId: `session_stub_${orderId}` }),
+};
+
+const checkMinutes = [15, 60, 24 * 60];
 
 export function listPacks() {
   return paymentPacks;
 }
 
-/** Only server configuration can set prices and credits. */
 export async function createOrder(userId: string, email: string, packId: string) {
   const pack = paymentPacks.find((candidate) => candidate.id === packId);
   if (!pack) throw new AppError(400, "This credit pack does not exist.");
   const id = randomUUID();
+  const provider = env.CASHFREE_STUB ? stubProvider : cashfreeProvider;
+  await repo.insertOrder(
+    { id, userId, packId: pack.id, credits: pack.credits, amount: pack.amount },
+    env.CASHFREE_STUB ? [] : checkMinutes,
+  );
   const { sessionId } = await provider.createOrder({
     orderId: id,
     amount: pack.amount,
@@ -33,13 +37,7 @@ export async function createOrder(userId: string, email: string, packId: string)
     packId: pack.id,
     label: pack.label,
   });
-  await repo.insertOrder({
-    id,
-    userId,
-    packId: pack.id,
-    credits: pack.credits,
-    amount: pack.amount,
-  });
+  await getOrder(userId, id);
   return { id, sessionId, amount: pack.amount, currency: paymentCurrency };
 }
 
@@ -49,7 +47,7 @@ export async function getOrder(userId: string, id: string) {
   return order;
 }
 
-function paymentRule(
+export function paymentRule(
   price: number,
   event: Exclude<PaymentEvent, { kind: "ignored" }>,
 ): repo.PaymentRule {
@@ -76,10 +74,10 @@ function paymentRule(
 
 /** Acknowledge unrelated events to stop provider retries. */
 export async function handleWebhook(rawBody: string, header: (name: string) => string | undefined) {
-  if (!(await provider.verifyWebhook(rawBody, header))) {
+  if (!(await cashfreeProvider.verifyWebhook(rawBody, header))) {
     throw new AppError(400, "The webhook signature is not valid.");
   }
-  const event = provider.parseEvent(rawBody);
+  const event = cashfreeProvider.parseEvent(rawBody);
   if (event.kind === "ignored") return;
   const parsed = webhookEventSchema.safeParse(event);
   if (!parsed.success) {
