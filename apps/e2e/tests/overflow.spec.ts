@@ -72,7 +72,8 @@ function measureOverflow() {
   /** PDF pagination lays out a second, non-interactive copy entirely outside the screen. */
   function isPrintCopy(node: Element, style: CSSStyleDeclaration, box: DOMRect) {
     return (
-      node.parentElement?.matches('[data-paged][aria-hidden="true"]') &&
+      node.matches('[data-testid="export-source"], [data-testid="export-pages"]') &&
+      node.closest('[data-paged][aria-hidden="true"]') !== null &&
       style.position === "fixed" &&
       style.pointerEvents === "none" &&
       box.right <= 0
@@ -223,13 +224,26 @@ async function settled(page: Page, route: string, ready: Locator) {
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map((animation) => animation.finished.catch(() => undefined)),
-    );
   });
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const active = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.effect?.getComputedTiming().iterations !== Infinity &&
+                (animation.pending || animation.playState !== "finished"),
+            );
+        await frame();
+        if (active()) return true;
+        await frame();
+        return active();
+      }),
+    )
+    .toBe(false);
   await expect(ready).toBeVisible();
 }
 

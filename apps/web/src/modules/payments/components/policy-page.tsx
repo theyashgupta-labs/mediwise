@@ -289,7 +289,10 @@ export function PolicyPage({ page }: PolicyPageProps) {
 export function PolicyFrame({ children }: { children: ReactNode }) {
   const t = useT();
   return (
-    <div className="safe-area-cover mx-auto flex min-h-svh max-w-measure flex-col gap-10 px-4 pt-[calc(--spacing(12)+var(--safe-top))] pb-12 md:px-8">
+    <div
+      data-testid="policy-frame"
+      className="safe-area-cover mx-auto flex min-h-svh max-w-measure flex-col gap-10 px-4 pt-[calc(--spacing(12)+var(--safe-top))] pb-12 md:px-8"
+    >
       <Link to="/" className="w-fit">
         <Logo className="text-lg" />
       </Link>

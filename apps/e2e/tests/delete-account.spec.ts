@@ -11,7 +11,12 @@ for (const [lang, title, signIn] of [
     await page.getByRole("link", { name: title }).click();
     await expect(page).toHaveURL(/\/delete-account$/);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
-    await expect(page.locator("main li").first()).toHaveText(signIn);
+    const steps = page
+      .getByRole("main")
+      .getByRole("list")
+      .filter({ has: page.getByText(signIn, { exact: true }) })
+      .getByRole("listitem");
+    await expect(steps).toHaveText([signIn, /.+/, /.+/, /.+/, /.+/, /.+/]);
     const email = page.locator('main a[href^="mailto:"]');
     await expect(email).toBeVisible();
     await expect(email).toHaveText("yashguptaab66@gmail.com");

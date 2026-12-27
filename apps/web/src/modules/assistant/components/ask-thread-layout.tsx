@@ -141,7 +141,10 @@ export function AskThreadLayout({
         </section>
         {wide && (
           <aside aria-label={t.fact.title}>
-            <div className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6">
+            <div
+              data-testid="ask-fact-card"
+              className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6"
+            >
               {factCard ? factCard : <p className="text-muted-foreground">{t.fact.hint}</p>}
             </div>
           </aside>

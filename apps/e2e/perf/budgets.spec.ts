@@ -95,17 +95,24 @@ test.beforeAll(async () => {
   await page.addInitScript(() => {
     const slow: Interaction[] = [];
     Object.assign(window, { slowInteractions: slow });
-    new PerformanceObserver((list) => {
+    const observer = new PerformanceObserver((list) => {
       for (const entry of list.getEntries() as PerformanceEventTiming[]) {
-        if (!entry.interactionId) continue;
+        if (entry.entryType !== "first-input" && !entry.interactionId) continue;
         const target = entry.target instanceof Element ? entry.target : null;
         slow.push({
+          entryType: entry.entryType,
           duration: entry.duration,
           event: entry.name,
           target: target?.closest("[data-testid]")?.getAttribute("data-testid") ?? "page",
         });
       }
-    }).observe({ type: "event", durationThreshold: 16, buffered: true } as PerformanceObserverInit);
+    });
+    observer.observe({ type: "first-input", buffered: true });
+    observer.observe({
+      type: "event",
+      durationThreshold: 16,
+      buffered: true,
+    } as PerformanceObserverInit);
   });
 
   await page.goto(webOrigin);
@@ -143,6 +150,24 @@ async function measure(name: string, url: string) {
       throttling: { cpuSlowdownMultiplier: cpuSlowdown },
     });
     if (!result) throw new Error(`Lighthouse returned no result for ${url}`);
+    const path = test.info().outputPath(`lighthouse-${name}-${run}.html`);
+    writeFileSync(path, result.report as string);
+    await test.info().attach(`lighthouse-${name}-${run}`, { path, contentType: "text/html" });
+    expect(result.lhr.mainDocumentUrl).toBe(new URL(url).href);
+    expect(result.lhr.finalDisplayedUrl).toBe(new URL(url).href);
+    const anchors = result.artifacts.AnchorElements;
+    if (!Array.isArray(anchors)) throw new Error(`Missing Lighthouse links for ${name}`);
+    const links = anchors.map((anchor) => anchor.href);
+    if (name === "trends") {
+      const prefix = `${webOrigin}/trends/`;
+      const details = links.filter(
+        (href) => href.startsWith(prefix) && href.length > prefix.length,
+      );
+      expect(details.length, "Lighthouse trend detail links").toBeGreaterThan(0);
+    } else {
+      const path = name === "home" ? reportPath : `${reportPath}/export`;
+      expect(links).toContain(new URL(path, webOrigin).href);
+    }
     const { categories } = result.lhr;
     all.push({
       performance: Math.round((categories.performance?.score ?? 0) * 100),
@@ -150,9 +175,6 @@ async function measure(name: string, url: string) {
       "best-practices": Math.round((categories["best-practices"]?.score ?? 0) * 100),
       seo: Math.round((categories.seo?.score ?? 0) * 100),
     });
-    const path = test.info().outputPath(`lighthouse-${name}-${run}.html`);
-    writeFileSync(path, result.report as string);
-    await test.info().attach(`lighthouse-${name}-${run}`, { path, contentType: "text/html" });
   }
   const scores = Object.fromEntries(
     (Object.keys(all[0]!) as (keyof Scores)[]).map((key) => [key, median(all.map((s) => s[key]))]),
@@ -198,7 +220,7 @@ for (const { name, url, budget } of [
   });
 }
 
-type Interaction = { duration: number; event: string; target: string };
+type Interaction = { entryType: string; duration: number; event: string; target: string };
 
 /**
  * Measures an interaction `runs` times at 4x the CPU of the median CI runner and checks the median and the worst run.
@@ -287,6 +309,20 @@ async function filterPass(full = false) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
+/** Require both first-input and event entries to detect missing event timings. */
+async function slowestRecorded() {
+  let slow: Interaction[] = [];
+  await expect
+    .poll(async () => {
+      slow = await page.evaluate(
+        () => (window as unknown as { slowInteractions: Interaction[] }).slowInteractions,
+      );
+      return slow.map((entry) => entry.entryType);
+    })
+    .toEqual(expect.arrayContaining(["first-input", "event"]));
+  return slow.reduce((a, b) => (b.duration > a.duration ? b : a));
+}
+
 /**
  * Returns the slowest Trends interaction over one filter pass on the capped list and one on the full list.
  *
@@ -294,14 +330,10 @@ async function filterPass(full = false) {
  * With fewer than 50 interactions on a page, INP is the slowest one.
  */
 async function slowestInteraction() {
-  const recorded = () =>
-    page.evaluate(
-      () => (window as unknown as { slowInteractions: Interaction[] }).slowInteractions,
-    );
   await page.goto(`${webOrigin}/trends`);
   await expect(page.getByTestId("trend-filters")).toBeVisible();
   await filterPass();
-  const capped = await recorded();
+  const capped = await slowestRecorded();
   await page.goto(`${webOrigin}/trends`);
   await expect(page.getByTestId("trend-filters")).toBeVisible();
   const more = page
@@ -311,11 +343,8 @@ async function slowestInteraction() {
   await clickInTurn([more]);
   await expect.poll(() => page.getByTestId("trend-row").count()).toBeGreaterThan(10);
   await filterPass(true);
-  return [...capped, ...(await recorded())].reduce((a, b) => (b.duration > a.duration ? b : a), {
-    duration: 0,
-    event: "none",
-    target: "none",
-  });
+  const full = await slowestRecorded();
+  return full.duration > capped.duration ? full : capped;
 }
 
 for (const viewport of [
@@ -339,7 +368,7 @@ async function slowestTabTap() {
   await expect(page.getByTestId("latest-report-link")).toBeVisible();
   const bar = page.getByTestId("mobile-tab-bar");
   for (const [tab, ready] of [
-    ["Reports", page.locator('main li a[href^="/reports/"]').first()],
+    ["Reports", page.locator(`[aria-labelledby="reports-done"] a[href="${reportPath}"]`)],
     ["Trends", page.getByTestId("trend-filters").or(page.getByTestId("trend-row")).first()],
     ["Home", page.getByTestId("latest-report-link")],
   ] as const) {
@@ -347,14 +376,7 @@ async function slowestTabTap() {
     await expect(ready).toBeVisible();
     await afterNextPaint(page);
   }
-  const slow = await page.evaluate(
-    () => (window as unknown as { slowInteractions: Interaction[] }).slowInteractions,
-  );
-  return slow.reduce((a, b) => (b.duration > a.duration ? b : a), {
-    duration: 0,
-    event: "none",
-    target: "none",
-  });
+  return slowestRecorded();
 }
 
 test(`a tab tap at 390 px stays under ${maxInpMs} ms with a 4x CPU throttle`, async () => {

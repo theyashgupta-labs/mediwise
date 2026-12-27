@@ -19,26 +19,40 @@ async function expectSafe(control: Locator, minimum = top) {
 
 test("public pages keep their first link below the status bar", async ({ page }) => {
   await setTopInset(page);
-  const logo = page.locator('a[href="/"]').first();
-  for (const path of ["/login", "/signup", "/forgot-password", "/reset-password"]) {
-    await page.goto(path);
+  const logo = page.getByRole("link", { name: "MediWise", exact: true });
+  for (const [path, name] of Object.entries({
+    "/login": "Sign in",
+    "/signup": "Create an account",
+    "/forgot-password": "Reset your password",
+    "/reset-password": "This link does not work",
+    "/privacy": "Privacy policy",
+    "/terms": "Terms of use",
+    "/refunds": "Refund policy",
+    "/contact": "Contact",
+    "/delete-account": "Delete your MediWise account",
+  })) {
+    const response = await page.goto(path);
+    expect(response?.ok()).toBe(true);
+    expect(response?.request().redirectedFrom()).toBeNull();
+    await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+    await expect(logo).toHaveAttribute("href", "/");
     await expectSafe(logo);
-    await expect(logo.locator("..")).toHaveCSS("padding-top", "110px");
-  }
-  for (const path of ["/privacy", "/terms", "/refunds", "/contact", "/delete-account"]) {
-    await page.goto(path);
-    await expectSafe(logo);
+    expect(new URL(page.url()).pathname).toBe(path);
+    if (["/login", "/signup", "/forgot-password", "/reset-password"].includes(path)) {
+      const frame = page.getByTestId("auth-frame").filter({ has: logo });
+      await expect(frame).toHaveCSS("padding-top", "110px");
+    }
     if (path === "/privacy") {
-      const covered = await logo.evaluate((link) => {
-        const { x, y, width } = link.getBoundingClientRect();
+      const frame = page.getByTestId("policy-frame").filter({ has: logo });
+      const box = await logo.boundingBox();
+      if (!box) throw new Error("Missing logo bounds");
+      const covered = await frame.evaluate((cover, { x, y, width }) => {
         window.scrollBy(0, y - 10);
         return (
           window.scrollY > 0 &&
-          [1, 30, 61].every(
-            (at) => document.elementFromPoint(x + width / 2, at) === link.parentElement,
-          )
+          [1, 30, 61].every((at) => document.elementFromPoint(x + width / 2, at) === cover)
         );
-      });
+      }, box);
       expect(covered).toBe(true);
     }
   }
@@ -54,7 +68,7 @@ test("public pages keep their first link below the status bar", async ({ page })
     exact: true,
   });
   await expect(notFound).toBeVisible();
-  const wrapper = page.locator("#root > div").filter({ has: notFound });
+  const wrapper = page.getByTestId("route-message").filter({ has: notFound });
   await expect(wrapper).toHaveCSS("padding-top", "86px");
 });
 
@@ -113,9 +127,9 @@ test.describe("signed in", () => {
     await page.getByTestId("report-b").click();
     await page.getByTestId("report-b-option").first().click();
     await page.getByTestId("compare-show").click();
-    const table = page.getByRole("table").first();
+    const heading = page.getByRole("columnheader", { name: "Marker", exact: true });
+    const table = page.getByRole("table").filter({ has: heading });
     await table.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top + 100));
-    const heading = table.getByRole("columnheader").first();
     await expectSafe(heading, top + 48);
     await expect.poll(async () => (await heading.boundingBox())?.y).toBe(top + 48);
 
@@ -153,8 +167,12 @@ test.describe("signed in", () => {
     await expectSafe(page.getByTestId("ask-panel"));
     await expect(page.getByTestId("ask-panel")).toHaveCSS("height", "506px");
     await page.goto("/ask");
-    const card = page.locator("main aside > .sticky");
+    const card = page
+      .getByRole("main")
+      .getByRole("complementary", { name: "Cited value" })
+      .getByTestId("ask-fact-card");
     await expectSafe(card, top + 96);
+    await expect(card).toHaveCSS("position", "sticky");
     await expect(card).toHaveCSS("top", `${top + 96}px`);
   });
 
