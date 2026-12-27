@@ -5,12 +5,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/config/messages";
 import { fakeNetwork, familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
-/**
- * Drops the catalog that the setup file loaded.
- *
- * @remarks
- * The "fails" row stays first, because one successful load keeps the catalog.
- */
 vi.hoisted(() => vi.resetModules());
 
 afterEach(() => {
