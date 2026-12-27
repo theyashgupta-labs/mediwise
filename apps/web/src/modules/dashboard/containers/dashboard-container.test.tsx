@@ -1050,3 +1050,10 @@ describe("state that outlives the data on Home", () => {
     expect(rows()).toHaveLength(3);
   });
 });
+
+test("a failed profile request offers a retry on /", async () => {
+  fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});

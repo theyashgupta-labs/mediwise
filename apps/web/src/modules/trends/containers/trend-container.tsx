@@ -34,7 +34,7 @@ function BackLink() {
 
 export function TrendContainer() {
   const { markerKey } = route.useParams();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const trend = useTrend(profile?.id, markerKey);
   useCrumbLabel(`/trends/${markerKey}`, trend.data?.name);
   const t = useT();
@@ -52,6 +52,7 @@ export function TrendContainer() {
     if (switchedAway) void navigate({ to: "/trends", replace: true });
   }, [switchedAway, navigate]);
 
+  if (profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
   if (trend.isError) {
     return (

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { fakeNetwork, problem, renderApp, resetApp } from "@/test/render-app";
+import { fakeNetwork, never, problem, renderApp, resetApp } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -28,5 +28,16 @@ test("a failed shared report request has a page heading", async () => {
     ).toBeTruthy();
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("the standalone page explains an offline wait", async () => {
+  const online = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);
+  try {
+    fakeNetwork({ "GET /share/sample": never });
+    await renderApp("/share/sample", { signedIn: false });
+    expect(await screen.findByTestId("shell-offline")).toBeTruthy();
+  } finally {
+    online.mockRestore();
   }
 });

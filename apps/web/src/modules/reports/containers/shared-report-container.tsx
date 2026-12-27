@@ -1,5 +1,7 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { Link2Off } from "lucide-react";
+import { OfflineState } from "@/common/components/offline-state";
+import { useOnline } from "@/common/hooks/use-online";
 import { useT } from "@/common/hooks/use-locale";
 import { formatShortLocalDate } from "@/common/utils/date";
 import { EmptyState } from "@/common/components/empty-state";
@@ -15,10 +17,12 @@ const route = getRouteApi("/share/$token");
 
 function Content() {
   const t = useT();
+  const online = useOnline();
   const { token } = route.useParams();
   const shared = useSharedReport(token);
 
-  if (shared.isPending) return <LoadingState variant="page" />;
+  if (shared.isPending)
+    return online ? <LoadingState variant="page" /> : <OfflineState level={1} />;
   if (shared.error instanceof ProblemError && shared.error.status === 404) {
     return (
       <EmptyState

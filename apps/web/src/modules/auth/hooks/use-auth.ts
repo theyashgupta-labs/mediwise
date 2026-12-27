@@ -66,7 +66,10 @@ async function assertGoogleEnabled() {
     headers: { apikey: env.supabaseAnonKey },
   }).catch(() => undefined);
   if (!res?.ok) throw new Error(authErrorMessage({}));
-  const settings = (await res.json()) as { external?: { google?: boolean } };
+  const settings = (await res.json().catch(() => null)) as {
+    external?: { google?: boolean };
+  } | null;
+  if (!settings) throw new Error(authErrorMessage({}));
   if (!settings.external?.google) throw new Error(authErrorMessage({ code: "provider_disabled" }));
 }
 

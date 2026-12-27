@@ -34,3 +34,10 @@ test("a shared JPEG shows the upload instructions", async () => {
   await sharePhoto("jpeg");
   expect(await screen.findByText(upload.shared(1))).toBeTruthy();
 });
+
+test("a failed profile request offers a retry on /reports/upload", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/reports/upload");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});

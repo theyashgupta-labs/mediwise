@@ -225,3 +225,10 @@ test("the profileId in the address picks the review of that family member", asyn
   expect(screen.getByText(/^Ravi Rao · /)).toBeTruthy();
   expect(requests.map((r) => r.path)).not.toContain(`/profiles/${selfProfile.id}/year-review`);
 });
+
+test("a failed profile request offers a retry on /year-review", async () => {
+  fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/year-review");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});

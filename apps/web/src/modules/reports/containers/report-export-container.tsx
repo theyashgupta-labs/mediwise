@@ -2,6 +2,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { getRouteApi } from "@tanstack/react-router";
 import { FileClock } from "lucide-react";
 import { useRef } from "react";
+import { OfflineState } from "@/common/components/offline-state";
+import { useOnline } from "@/common/hooks/use-online";
 import { useT } from "@/common/hooks/use-locale";
 import { formatShortLocalDate } from "@/common/utils/date";
 import { EmptyState } from "@/common/components/empty-state";
@@ -34,16 +36,18 @@ function usePrintOnce(ready: boolean) {
 
 function Content() {
   const t = useT();
+  const online = useOnline();
   const { reportId } = route.useParams();
   const report = useReport(reportId);
   const profiles = useProfiles();
   const earlier = useEarlierValues(reportId, report.data?.status === "done");
-  const { translating } = useReportTranslation(reportId, report.data?.translation);
+  const { translating, failed } = useReportTranslation(reportId, report.data?.translation);
   const ready =
     report.data?.status === "done" && profiles.isSuccess && earlier.isSuccess && !translating;
   const printOnce = usePrintOnce(ready);
 
-  if (report.isPending || profiles.isPending) return <LoadingState variant="page" />;
+  if (report.isPending || profiles.isPending)
+    return online ? <LoadingState variant="page" /> : <OfflineState level={1} />;
   if (report.isError) {
     return (
       <ErrorState level={1} message={t.reports.export.loadError} onRetry={() => report.refetch()} />
@@ -78,7 +82,8 @@ function Content() {
     );
   }
 
-  if (earlier.isPending) return <LoadingState variant="page" />;
+  if (earlier.isPending)
+    return online ? <LoadingState variant="page" /> : <OfflineState level={1} />;
   const profile = profiles.data.find((item) => item.id === report.data.profileId);
 
   return (
@@ -90,6 +95,7 @@ function Content() {
       firstName={profile?.name}
       onPrint={() => window.print()}
       onPaged={printOnce}
+      notice={failed ? t.report.translation.failed : undefined}
       actions={<ShareReportContainer reportId={reportId} />}
     />
   );

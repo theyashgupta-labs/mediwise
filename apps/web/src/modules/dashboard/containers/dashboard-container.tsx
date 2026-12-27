@@ -37,7 +37,7 @@ import type { RetestDate } from "../types";
 export function DashboardContainer() {
   const t = useT();
   const text = t.dashboard;
-  const { profile, setActiveProfileId } = useActiveProfile();
+  const { profile, profileError, setActiveProfileId } = useActiveProfile();
   const dashboard = useDashboard(profile?.id);
   const episodes = useEpisodes(profile?.id);
   const yearReview = useYearReview(profile?.id);
@@ -70,6 +70,7 @@ export function DashboardContainer() {
   };
   const recent = data?.recent.filter(({ id }) => id !== latest?.id) ?? [];
 
+  if (profileError) return <ErrorState {...profileError} />;
   return (
     <>
       <DashboardHeader name={profile?.name} latestDate={latest?.date} />

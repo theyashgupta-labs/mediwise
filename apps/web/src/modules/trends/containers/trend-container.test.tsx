@@ -140,3 +140,12 @@ test("a failed trend request has a page heading", async () => {
     await screen.findByRole("heading", { level: 1, name: "We could not load this trend." }),
   ).toBeTruthy();
 });
+
+test("a failed profile request offers a retry on /trends/tsh", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/trends/tsh");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: messages.en.profiles.page.loadError }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});

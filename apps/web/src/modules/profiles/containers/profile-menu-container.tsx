@@ -6,7 +6,7 @@ import { useActiveProfile } from "../hooks/use-active-profile";
 import { useSwitchProfile } from "../hooks/use-switch-profile";
 
 export function ProfileMenuContainer() {
-  const { profile, profiles } = useActiveProfile();
+  const { profile, profiles, profileError } = useActiveProfile();
   const switchProfile = useSwitchProfile();
   const session = useSession();
   const signOut = useSignOut();
@@ -16,6 +16,7 @@ export function ProfileMenuContainer() {
     <ProfileMenu
       profiles={profiles}
       active={profile}
+      unavailable={!!profileError}
       account={session?.user.email}
       loadingAccount={session === undefined}
       credits={me.data?.credits}

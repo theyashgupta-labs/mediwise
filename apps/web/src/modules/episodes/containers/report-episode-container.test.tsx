@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { fakeNetwork, never, renderInApp, resetApp, selfProfile } from "@/test/render-app";
 import { ReportEpisodeContainer } from "./report-episode-container";
@@ -23,4 +24,16 @@ test("the episode fold shows the episode form when the episodes load", async () 
 
   expect(await screen.findByText("Choose an episode")).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("the episode fold can retry a failed request", async () => {
+  let failed = true;
+  fakeNetwork({
+    [path]: () => (failed ? new Response(null, { status: 500 }) : { episodes: [] }),
+  });
+  await renderInApp(<ReportEpisodeContainer reportId={reportId} profileId={selfProfile.id} bare />);
+  expect(await screen.findByText("We could not load the episodes.")).toBeTruthy();
+  failed = false;
+  await userEvent.click(screen.getByRole("button"));
+  expect(await screen.findByText("Choose an episode")).toBeTruthy();
 });

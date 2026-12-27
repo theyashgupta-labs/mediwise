@@ -16,10 +16,11 @@ import { ProfileRadioItems } from "./profile-radio-items";
 type ProfileSwitcherProps = {
   profiles: Profile[];
   active?: Profile;
+  unavailable?: boolean;
   onSelect: (id: string) => void;
 };
 
-export function ProfileSwitcher({ profiles, active, onSelect }: ProfileSwitcherProps) {
+export function ProfileSwitcher({ profiles, active, unavailable, onSelect }: ProfileSwitcherProps) {
   const t = useT();
   return (
     <DropdownMenu>
@@ -28,7 +29,9 @@ export function ProfileSwitcher({ profiles, active, onSelect }: ProfileSwitcherP
         className="flex h-8 max-w-full min-w-0 items-center gap-2 rounded-lg px-1.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:bg-accent"
       >
         <ProfileInitial name={active?.name} className="size-6 text-xs" />
-        <span className="truncate text-sm font-medium">{active?.name ?? t.common.loading}</span>
+        <span className="truncate text-sm font-medium">
+          {active?.name ?? (unavailable ? t.profiles.page.title : t.common.loading)}
+        </span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="start" className="w-60">

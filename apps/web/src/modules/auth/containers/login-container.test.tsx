@@ -130,3 +130,12 @@ test.each([
   },
   15_000,
 );
+
+test("an unreadable Google settings response shows the sign-in error", async () => {
+  fakeNetwork({ "GET /auth/v1/settings": () => new Response(null, { status: 204 }) });
+  await renderApp("/login", { signedIn: false });
+  await userEvent.click(
+    await screen.findByRole("button", { name: messages.en.auth.google.continue }),
+  );
+  expect(await screen.findByText(messages.en.auth.errorFallback)).toBeTruthy();
+});

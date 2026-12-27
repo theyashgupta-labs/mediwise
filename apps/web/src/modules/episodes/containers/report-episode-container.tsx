@@ -1,3 +1,5 @@
+import { ErrorState } from "@/common/components/error-state";
+import { useT } from "@/common/hooks/use-locale";
 import { LoadingState } from "@/common/components/loading-state";
 import { ReportEpisode } from "../components/report-episode";
 import { useEpisodeMutations, useEpisodes } from "../hooks/use-episodes";
@@ -9,10 +11,13 @@ type ReportEpisodeContainerProps = {
 };
 
 export function ReportEpisodeContainer({ reportId, profileId, bare }: ReportEpisodeContainerProps) {
+  const t = useT();
   const episodes = useEpisodes(profileId);
   const { create, setReport } = useEpisodeMutations();
   if (episodes.isPending) return <LoadingState variant="card" />;
-  if (!episodes.data) return null;
+  if (episodes.isError) {
+    return <ErrorState message={t.episodes.loadError} onRetry={() => episodes.refetch()} />;
+  }
   const current = episodes.data.episodes.find((episode) => episode.reportIds.includes(reportId));
   return (
     <ReportEpisode

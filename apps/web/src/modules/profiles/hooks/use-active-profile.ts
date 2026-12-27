@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { useT } from "@/common/hooks/use-locale";
 import type { Profile } from "../types";
 import { ensureProfiles, useProfiles } from "./use-profiles";
 import { tryStorage } from "@/common/utils/try-storage";
@@ -43,6 +44,7 @@ export async function loadActiveProfile() {
  * Falls back to the self profile when nothing is stored or the stored profile was removed.
  */
 export function useActiveProfile() {
+  const t = useT();
   const profiles = useProfiles();
   const storedId = useSyncExternalStore((listener) => {
     listeners.add(listener);
@@ -50,5 +52,9 @@ export function useActiveProfile() {
   }, readStoredId);
   const list = profiles.data ?? [];
   const profile = activeProfile(list, storedId);
-  return { profile, profiles: list, setActiveProfileId };
+  const profileError =
+    !profile && !profiles.isPending
+      ? { message: t.profiles.page.loadError, onRetry: () => profiles.refetch() }
+      : undefined;
+  return { profile, profiles: list, profileError, setActiveProfileId };
 }

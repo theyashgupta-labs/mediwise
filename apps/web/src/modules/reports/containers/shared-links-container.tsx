@@ -1,4 +1,6 @@
 import { toast } from "sonner";
+import { ErrorState } from "@/common/components/error-state";
+import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
 import { ShareList } from "../components/share-list";
 import { useEndShare, useShares } from "../hooks/use-shares";
@@ -7,7 +9,14 @@ export function SharedLinksContainer({ reportId }: { reportId: string }) {
   const t = useT();
   const shares = useShares(reportId);
   const end = useEndShare();
-  if (!shares.data) return null;
+  if (shares.isPending) return null;
+  if (shares.isError) {
+    return (
+      <Section id="shared-links" title={t.reports.share.listTitle}>
+        <ErrorState message={t.common.requestFailed} onRetry={() => shares.refetch()} />
+      </Section>
+    );
+  }
   return (
     <ShareList
       links={shares.data}

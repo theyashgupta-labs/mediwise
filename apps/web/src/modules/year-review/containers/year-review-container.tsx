@@ -16,7 +16,7 @@ const route = getRouteApi("/_app/year-review");
 
 export function YearReviewContainer() {
   const search = route.useSearch();
-  const { profile: active, profiles } = useActiveProfile();
+  const { profile: active, profiles, profileError } = useActiveProfile();
   const profile = profiles.find((p) => p.id === search.profileId) ?? active;
   const review = useYearReview(profile?.id);
   const data = review.data;
@@ -24,6 +24,7 @@ export function YearReviewContainer() {
   const writeIntro = useWriteYearReviewIntro();
   const write = useInFlight(() => writeIntro.mutateAsync(profile?.id ?? ""));
 
+  if (!profile && profileError) return <ErrorState {...profileError} />;
   return (
     <>
       <PageHeader

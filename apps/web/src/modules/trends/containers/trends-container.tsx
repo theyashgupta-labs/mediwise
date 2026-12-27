@@ -123,8 +123,9 @@ function Content({ ready, trends }: ContentProps) {
 
 export function TrendsContainer() {
   const t = useT();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
+  if (profileError) return <ErrorState {...profileError} />;
   const data = trends.data;
   return (
     <>

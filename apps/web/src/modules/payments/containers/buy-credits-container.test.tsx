@@ -274,3 +274,15 @@ test("a closed checkout shows no status and lets the user buy again", async () =
   expect(screen.queryByRole("status")).toBeNull();
   expect(requests.some((r) => r.path.startsWith("/payments/orders/"))).toBe(false);
 });
+
+test("the page shows progress while it checks a returned order", async () => {
+  app.fakeNetwork({
+    "GET /me": () => app.me,
+    "GET /profiles": () => [app.selfProfile],
+    "GET /payments/packs": () => packs,
+    [`GET /payments/orders/${orderId}`]: app.never,
+  });
+  await app.renderApp(`/credits?order=${orderId}`);
+  await screen.findByRole("heading", { name: messages.en.payments.buy.title });
+  expect(within(screen.getByRole("main")).getByText(messages.en.common.loading)).toBeTruthy();
+});

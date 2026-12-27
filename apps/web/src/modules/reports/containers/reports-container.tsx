@@ -24,10 +24,11 @@ function UploadButton() {
 
 export function ReportsContainer() {
   const t = useT();
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const reports = useReports(profile?.id);
   const items = reports.data?.pages.flatMap((page) => page.items) ?? [];
 
+  if (profileError) return <ErrorState {...profileError} />;
   return (
     <>
       <PageHeader
