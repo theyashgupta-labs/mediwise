@@ -14,6 +14,8 @@ import {
 
 const now = new Date("2026-10-14T05:00:00Z");
 const at = (iso: string) => new Date(iso);
+const claudeError = (status: number, type: string, message: string) =>
+  `${status} ${JSON.stringify({ type: "error", error: { type, message } })}`;
 const ledgerRow = (reason: string, delta: number, createdAt: string, extra = {}) => ({
   id: `${reason}-${createdAt}`,
   createdAt: at(createdAt),
@@ -38,7 +40,7 @@ vi.mock("./admin.repo.js", () => ({
       id: "r1",
       createdAt: new Date("2026-10-13T00:00:00Z"),
       reportError: "This file is already in your reports.",
-      jobError: null,
+      jobError: claudeError(402, "billing_error", "Billing failed"),
       canRetry: true,
     },
     {
@@ -47,6 +49,13 @@ vi.mock("./admin.repo.js", () => ({
       reportError: null,
       jobError: null,
       canRetry: false,
+    },
+    {
+      id: "r3",
+      createdAt: new Date("2026-10-11T00:00:00Z"),
+      reportError: null,
+      jobError: claudeError(401, "authentication_error", "invalid x-api-key: sk-ant-test-only"),
+      canRetry: true,
     },
   ],
   listLedgerEvents: async (_filter: unknown, reasons: string[]) =>
@@ -152,6 +161,33 @@ test("a failed read gets a fixed error class, never its raw error text", () => {
   expect(errorClass(null, null)).toBe("unexpected");
 });
 
+test.each([
+  [401, "authentication_error", "invalid x-api-key", "claude_key"],
+  [403, "permission_error", "Access denied", "claude_key"],
+  [402, "billing_error", "Billing failed", "claude_billing"],
+  [400, "invalid_request_error", "Your credit balance is too low.", "claude_billing"],
+  [400, "invalid_request_error", "You reached your specified API usage limits.", "claude_billing"],
+  [429, "rate_limit_error", "Too many requests", "upstream"],
+  [400, "invalid_request_error", "Missing messages", "unexpected"],
+])("a %i %s job error with message '%s' is classified as %s", (status, type, message, expected) => {
+  const reportError = "We could not read this report. Try again in a few minutes.";
+  expect(errorClass(reportError, claudeError(status, type, message))).toBe(expected);
+});
+
+test.each(["401 Unauthorized", "Invalid API key", "402 Payment Required", "403 Forbidden"])(
+  "a generic job error of '%s' stays unexpected",
+  (message) => {
+    expect(errorClass(null, message)).toBe("unexpected");
+  },
+);
+
+test("only job errors can identify a Claude key or billing problem", () => {
+  expect(errorClass(claudeError(401, "authentication_error", "invalid x-api-key"), null)).toBe(
+    "unexpected",
+  );
+  expect(errorClass(claudeError(402, "billing_error", "Billing failed"), null)).toBe("unexpected");
+});
+
 test("a refund with a report returns a read credit, a refund without one takes back a purchase", () => {
   expect(kindOf({ reason: "refund", fromReport: true })).toBe("refund");
   expect(kindOf({ reason: "refund", fromReport: false })).toBe("purchase_refund");
@@ -195,6 +231,7 @@ test("the failed reads carry an error class, never the raw error text", async ()
   expect(await listFailedReads()).toEqual([
     { id: "r1", createdAt: "2026-10-13T00:00:00.000Z", errorClass: "duplicate", canRetry: true },
     { id: "r2", createdAt: "2026-10-12T00:00:00.000Z", errorClass: "unexpected", canRetry: false },
+    { id: "r3", createdAt: "2026-10-11T00:00:00.000Z", errorClass: "claude_key", canRetry: true },
   ]);
 });
 

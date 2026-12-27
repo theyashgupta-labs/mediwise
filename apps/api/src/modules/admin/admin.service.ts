@@ -38,12 +38,19 @@ export function errorClass(reportError: string | null, jobError: string | null) 
   ];
   const known = classes.find(([pattern]) => pattern.test(reportError ?? ""));
   if (known) return known[1];
-  if (/worker stopped/i.test(jobError ?? "")) return "worker_stopped";
+  const job = jobError ?? "";
   if (
-    /overloaded|rate.?limit|timed? ?out|ECONN|fetch failed|connection|\b(429|5\d\d)\b/i.test(
-      jobError ?? "",
-    )
+    /^401\b.*"type"\s*:\s*"authentication_error"/.test(job) ||
+    /^403\b.*"type"\s*:\s*"permission_error"/.test(job)
   )
+    return "claude_key";
+  if (
+    /^402\b.*"type"\s*:\s*"billing_error"/.test(job) ||
+    /^400\b.*(credit balance is too low|reached your specified API usage limits)/i.test(job)
+  )
+    return "claude_billing";
+  if (/worker stopped/i.test(job)) return "worker_stopped";
+  if (/overloaded|rate.?limit|timed? ?out|ECONN|fetch failed|connection|\b(429|5\d\d)\b/i.test(job))
     return "upstream";
   return "unexpected";
 }
