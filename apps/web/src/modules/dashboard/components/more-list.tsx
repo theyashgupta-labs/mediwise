@@ -3,6 +3,7 @@ import { ChevronRight, FileText, MessagesSquare } from "lucide-react";
 import type { ReactNode } from "react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +17,7 @@ const row =
   "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset";
 
 export function MoreList({ yearReview, recent, ask }: MoreListProps) {
-  const text = useT().dashboard;
+  const text = dashboardMessages(useT());
   if (!yearReview && !recent && !ask) return null;
   return (
     <Section id="more" title={text.more} className={cn(!yearReview && !ask && "lg:hidden")}>

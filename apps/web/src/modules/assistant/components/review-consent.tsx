@@ -1,5 +1,6 @@
 import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Checkbox } from "@/components/ui/checkbox";
 
 type ReviewConsentProps = {
@@ -9,7 +10,7 @@ type ReviewConsentProps = {
 };
 
 export function ReviewConsent({ pending, error, onAgree }: ReviewConsentProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   return (
     <div
       data-testid="assistant-consent"

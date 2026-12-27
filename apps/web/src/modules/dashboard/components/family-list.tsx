@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { profilesMessages } from "@/config/messages/profiles";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
@@ -19,9 +22,9 @@ const textLink =
 
 function MemberSummary({ member, today }: { member: FamilyMember; today: Date }) {
   const t = useT();
-  const text = t.dashboard.family;
+  const text = dashboardMessages(t).family;
   const { latest } = member;
-  const relation = t.profiles.relation[member.relation];
+  const relation = profilesMessages(t).relation[member.relation];
   if (!latest) {
     return (
       <span className="min-w-0 flex-1">
@@ -55,7 +58,7 @@ function MemberSummary({ member, today }: { member: FamilyMember; today: Date })
         <span className="shrink-0 text-right">
           <span className="block font-mono font-medium">{latest.score}</span>
           <span className="block text-xs text-muted-foreground capitalize">
-            {latest.tier && t.report.summary.tiers[latest.tier]}
+            {latest.tier && reportMessages(t).summary.tiers[latest.tier]}
           </span>
         </span>
       )}
@@ -64,7 +67,7 @@ function MemberSummary({ member, today }: { member: FamilyMember; today: Date })
 }
 
 export function FamilyList({ members, activeId, today, onSelect }: FamilyListProps) {
-  const text = useT().dashboard.family;
+  const text = dashboardMessages(useT()).family;
   return (
     <Section id="your-family" title={text.title}>
       {members.length < 2 ? (

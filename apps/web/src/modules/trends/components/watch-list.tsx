@@ -5,6 +5,7 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
@@ -15,7 +16,7 @@ type WatchListProps = {
 };
 
 function WatchRow({ item }: { item: WatchItem }) {
-  const text = useT().trends.watch;
+  const text = trendsMessages(useT()).watch;
   const change =
     item.previous &&
     text.change(
@@ -53,12 +54,12 @@ function WatchRow({ item }: { item: WatchItem }) {
 }
 
 export const WatchList = memo(function WatchList({ items }: WatchListProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
-    <Section id="keep-an-eye" title={t.trends.watch.title} count={items.length}>
+    <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
       {items.length === 0 ? (
         <p data-testid="watch-none" className="rounded-xl border bg-card p-4 text-muted-foreground">
-          {t.trends.watch.none}
+          {t.watch.none}
         </p>
       ) : (
         <div className="space-y-3">
@@ -69,7 +70,7 @@ export const WatchList = memo(function WatchList({ items }: WatchListProps) {
           >
             {(item) => <WatchRow item={item} />}
           </CappedList>
-          <p className="text-sm text-muted-foreground">{t.trends.watch.description}</p>
+          <p className="text-sm text-muted-foreground">{t.watch.description}</p>
         </div>
       )}
     </Section>

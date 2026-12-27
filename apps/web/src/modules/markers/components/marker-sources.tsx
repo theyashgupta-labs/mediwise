@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import type { MarkerDetail } from "../types";
 
 type MarkerSourcesProps = {
@@ -8,7 +9,7 @@ type MarkerSourcesProps = {
 };
 
 export function MarkerSources({ sources, calibratedId }: MarkerSourcesProps) {
-  const t = useT();
+  const t = markersMessages(useT());
   const ordered = [
     ...sources.filter((source) => source.id === calibratedId),
     ...sources.filter((source) => source.id !== calibratedId),
@@ -33,7 +34,7 @@ export function MarkerSources({ sources, calibratedId }: MarkerSourcesProps) {
             </span>
           )}
           {source.id === calibratedId && (
-            <span className="block text-xs">{t.markers.sit.calibratedSource}</span>
+            <span className="block text-xs">{t.sit.calibratedSource}</span>
           )}
         </li>
       ))}

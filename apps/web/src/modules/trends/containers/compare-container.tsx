@@ -6,6 +6,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
 import { formatReportDate } from "@/modules/reports";
@@ -23,21 +24,24 @@ function Content() {
   const comparison = useComparison({ a, b, profileId: b ? undefined : profile?.id });
   const [changedOnly, setChangedOnly] = useState(true);
   const t = useT();
+  const trendsText = trendsMessages(t);
 
   if (!b && profileError) return <ErrorState {...profileError} />;
   if (comparison.isPending) return <LoadingState variant="list" />;
   if (comparison.isError) {
-    return <ErrorState message={t.trends.compare.loadError} onRetry={() => comparison.refetch()} />;
+    return (
+      <ErrorState message={trendsText.compare.loadError} onRetry={() => comparison.refetch()} />
+    );
   }
   if (!comparison.data) {
     return (
       <EmptyState
         icon={GitCompareArrows}
-        title={t.trends.compare.notFoundTitle}
-        body={t.trends.compare.notFoundBody}
+        title={trendsText.compare.notFoundTitle}
+        body={trendsText.compare.notFoundBody}
         action={
           <Button asChild variant="outline">
-            <Link to="/compare">{t.trends.compare.latestTwo}</Link>
+            <Link to="/compare">{trendsText.compare.latestTwo}</Link>
           </Button>
         }
       />
@@ -49,13 +53,13 @@ function Content() {
     return (
       <EmptyState
         icon={GitCompareArrows}
-        title={t.trends.compare.emptyTitle}
-        body={t.trends.compare.emptyBody}
+        title={trendsText.compare.emptyTitle}
+        body={trendsText.compare.emptyBody}
         action={
           <Button asChild>
             <Link to="/reports/upload">
               <Upload aria-hidden />
-              {t.trends.upload}
+              {trendsText.upload}
             </Link>
           </Button>
         }
@@ -81,7 +85,7 @@ function Content() {
         onChange={(next) => void navigate({ to: "/compare", search: next, replace: true })}
       />
       {!data.a || !data.b ? (
-        <p className="text-muted-foreground">{t.trends.compare.firstReport}</p>
+        <p className="text-muted-foreground">{trendsText.compare.firstReport}</p>
       ) : (
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -95,11 +99,11 @@ function Content() {
               className="self-start max-md:h-11"
               onClick={() => setChangedOnly(!changedOnly)}
             >
-              {changedOnly ? t.common.showAll(total) : t.trends.compare.changedOnly}
+              {changedOnly ? t.common.showAll(total) : trendsText.compare.changedOnly}
             </Button>
           </div>
           {groups.length === 0 ? (
-            <p className="text-muted-foreground">{t.trends.compare.noChange}</p>
+            <p className="text-muted-foreground">{trendsText.compare.noChange}</p>
           ) : (
             <CompareGroups
               groups={groups}
@@ -114,10 +118,10 @@ function Content() {
 }
 
 export function CompareContainer() {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
     <>
-      <PageHeader title={t.trends.compare.title} description={t.trends.compare.description} />
+      <PageHeader title={t.compare.title} description={t.compare.description} />
       <Content />
     </>
   );

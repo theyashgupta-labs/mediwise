@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 
 export type PhotoFlags = { small: boolean; dark: boolean; blurred: boolean };
 
@@ -35,7 +36,7 @@ export function photoFlags(width: number, height: number, grey: ArrayLike<number
 
 export function photoWarnings(flags: PhotoFlags | undefined) {
   if (!flags) return [];
-  const { photo } = getT().reports.upload;
+  const { photo } = reportsMessages(getT()).upload;
   return [
     flags.small && photo.small,
     flags.dark && photo.dark,

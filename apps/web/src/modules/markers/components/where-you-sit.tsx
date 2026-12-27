@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import { formatRange, type Range, rangeScale } from "@/common/utils/range-scale";
 import { type Status, statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,7 @@ export function WhereYouSit({
 }: WhereYouSitProps) {
   const clipId = useId();
   const t = useT();
+  const markersText = markersMessages(t);
   const scale = rangeScale(value, toRange(lab), toRange(optimal), toRange(watch));
   const segments = bandSegments(optimal, watch)
     .map((segment) => ({
@@ -67,12 +69,12 @@ export function WhereYouSit({
     const parts = segments
       .filter((segment) => segment.kind === kind)
       .map((segment) => formatRange({ low: segment.low, high: segment.high }));
-    return parts.length > 0 ? [{ kind, range: parts.reduce(t.markers.sit.either) }] : [];
+    return parts.length > 0 ? [{ kind, range: parts.reduce(markersText.sit.either) }] : [];
   });
   const shown = formatValue(value, precision);
   const label = [
     t.common.range.barLabel(`${shown}${unit ? ` ${unit}` : ""}`, t.common.status[status]),
-    ...legend.map(({ kind, range }) => t.markers.sit[kind](unit ? `${range} ${unit}` : range)),
+    ...legend.map(({ kind, range }) => markersText.sit[kind](unit ? `${range} ${unit}` : range)),
     lab && t.common.range.labLabel(formatRange(toRange(lab) ?? {}, unit)),
   ]
     .filter(Boolean)
@@ -182,7 +184,7 @@ export function WhereYouSit({
       )}
       {!calibrated && (
         <p className="text-sm text-muted-foreground">
-          {optimal ? t.markers.sit.noCalibrated : t.markers.sit.noRange}
+          {optimal ? markersText.sit.noCalibrated : markersText.sit.noRange}
         </p>
       )}
     </div>

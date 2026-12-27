@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
 import { verdictStyles } from "../config/trends";
@@ -25,9 +26,9 @@ const headCell =
   "sticky top-[calc(--spacing(12)+var(--safe-top))] z-10 md:top-[calc(--spacing(16)+var(--safe-top))] border-b bg-card px-3 py-2.5 text-left text-xs font-medium text-muted-foreground";
 
 function Side({ value, status, unit, precision, badge = true }: SideProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   if (status === null) {
-    return <span className="text-sm text-muted-foreground">{t.trends.compare.notMeasured}</span>;
+    return <span className="text-sm text-muted-foreground">{t.compare.notMeasured}</span>;
   }
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-[22.5rem]:[&>[data-slot=badge]]:gap-1 max-[22.5rem]:[&>[data-slot=badge]]:px-1">
@@ -44,28 +45,28 @@ function Side({ value, status, unit, precision, badge = true }: SideProps) {
 }
 
 function Verdict({ row, className }: { row: CompareRow; className?: string }) {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
     <span
       className={cn("block text-sm whitespace-nowrap", verdictStyles[row.verdictChange], className)}
     >
-      {t.trends.verdict[row.verdictChange]}
+      {t.verdict[row.verdictChange]}
     </span>
   );
 }
 
 export function CompareGroups({ groups, labelA, labelB }: CompareGroupsProps) {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
     <div className="rounded-xl border bg-card">
       <table className="w-full table-fixed border-separate border-spacing-0 text-left">
         <thead>
           <tr>
             <th scope="col" className={cn(headCell, "w-[40%] rounded-tl-xl pl-4 lg:w-[26%]")}>
-              {t.trends.columns.marker}
+              {t.columns.marker}
             </th>
             <th scope="col" className={cn(headCell, "w-[30%] max-[22.5rem]:px-1 lg:w-[21%]")}>
-              {t.trends.columns.a} <span className="font-normal">· {labelA}</span>
+              {t.columns.a} <span className="font-normal">· {labelA}</span>
             </th>
             <th
               scope="col"
@@ -74,16 +75,16 @@ export function CompareGroups({ groups, labelA, labelB }: CompareGroupsProps) {
                 "w-[30%] rounded-tr-xl max-[22.5rem]:px-1 lg:w-[21%] lg:rounded-none",
               )}
             >
-              {t.trends.columns.b} <span className="font-normal">· {labelB}</span>
+              {t.columns.b} <span className="font-normal">· {labelB}</span>
             </th>
             <th scope="col" className={cn(headCell, "hidden w-[20%] lg:table-cell")}>
-              {t.trends.columns.change}
+              {t.columns.change}
             </th>
             <th
               scope="col"
               className={cn(headCell, "hidden w-[12%] rounded-tr-xl pr-4 lg:table-cell")}
             >
-              {t.trends.columns.status}
+              {t.columns.status}
             </th>
           </tr>
         </thead>

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatPlainDate, formatShortPlainDate } from "@/common/utils/date";
 import { MarkerValue } from "@/modules/reports";
 import type { NewSinceReport } from "../types";
@@ -12,7 +13,7 @@ type NewSinceStripProps = {
 };
 
 export function NewSinceStrip({ since, reports }: NewSinceStripProps) {
-  const text = useT().dashboard.newSince;
+  const text = dashboardMessages(useT()).newSince;
   const sinceDate = formatShortPlainDate(since);
   return (
     <section

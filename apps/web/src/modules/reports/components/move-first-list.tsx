@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { StatusBadge } from "@/common/components/status-badge";
 import { markerLink } from "../config/report";
 import type { ReportDetail } from "../types";
@@ -51,9 +52,10 @@ function MoveFirstRow({
 
 export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
   const t = useT();
+  const reportText = reportMessages(t);
   const rest = items.slice(shownFirst);
   return (
-    <Section id="move-first" title={t.report.moveFirst.title}>
+    <Section id="move-first" title={reportText.moveFirst.title}>
       <div className="overflow-hidden rounded-xl border bg-card">
         <ol className="divide-y">
           {items.slice(0, shownFirst).map((item, index) => (
@@ -67,7 +69,7 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
                 className="size-4 transition-transform duration-(--duration-fast) group-open/more:rotate-180 motion-reduce:transition-none"
                 aria-hidden
               />
-              {t.report.moveFirst.more(rest.length)}
+              {reportText.moveFirst.more(rest.length)}
             </summary>
             <ol className="divide-y border-t">
               {rest.map((item, index) => (

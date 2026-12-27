@@ -1,10 +1,11 @@
 import type { ComponentProps } from "react";
 import { GlassSurface } from "@/common/components/surface/glass";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Mascot } from "@/modules/mascot";
 
 export function AskLauncher(props: ComponentProps<"button">) {
-  const t = useT().assistant.widget;
+  const t = assistantMessages(useT()).widget;
   return (
     <GlassSurface asChild layer="bar">
       <button

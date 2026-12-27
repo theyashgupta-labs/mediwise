@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { formatShortPlainDate } from "@/common/utils/date";
 
 export function formatEpisodeDate(date: string) {
@@ -11,7 +12,8 @@ export function episodeDays(from: string, to: string) {
 
 /** Names a study by its kind and the body region the report prints, for example "Ultrasound, Pelvis". */
 export function studyLabel(kind: string, bodyRegion: string | null) {
-  const kinds: Record<string, string> = getT().report.studies.kinds;
-  const name = kinds[kind] ?? getT().report.studies.kinds.other;
+  const { studies } = reportMessages(getT());
+  const kinds: Record<string, string> = studies.kinds;
+  const name = kinds[kind] ?? studies.kinds.other;
   return bodyRegion ? `${name}, ${bodyRegion}` : name;
 }

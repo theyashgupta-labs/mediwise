@@ -3,6 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
 import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { ErrorState } from "@/common/components/error-state";
@@ -38,7 +39,7 @@ export function ReportContainer() {
   const { reportId } = route.useParams();
   const { show } = route.useSearch();
   const navigate = useNavigate();
-  const t = useT();
+  const t = reportMessages(useT());
   const { report, timedOut, retryLoad } = useReportDetail(reportId);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
@@ -58,9 +59,8 @@ export function ReportContainer() {
 
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.isError || timedOut) {
-    return <ErrorState level={1} message={t.report.loadError} onRetry={retryLoad} />;
+    return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
-
   const detail = report.data;
   const { header, status } = detail;
   const filter: MarkerFilter = show ?? "all";
@@ -89,13 +89,13 @@ export function ReportContainer() {
   function confirmDelete() {
     remove.mutate(reportId, {
       onSuccess: () => {
-        toast.success(t.report.deleted);
+        toast.success(t.deleted);
         void navigate({ to: "/reports" });
       },
     });
   }
 
-  const title = header.title ?? t.report.title;
+  const title = header.title ?? t.title;
   return (
     <>
       <ReportToolbar
@@ -124,7 +124,7 @@ export function ReportContainer() {
       />
       {status === "failed" && (
         <ReportFailed
-          message={report.data.error ?? t.report.readError}
+          message={report.data.error ?? t.readError}
           retrying={retry.isPending}
           retryError={retry.error?.message}
           onRetry={report.data.canRetry ? () => retry.mutate(reportId) : undefined}
@@ -137,7 +137,7 @@ export function ReportContainer() {
               {translation.translating && (
                 <LoaderCircle className="size-4 animate-spin" aria-hidden />
               )}
-              {translation.translating ? t.report.translation.writing : t.report.translation.failed}
+              {translation.translating ? t.translation.writing : t.translation.failed}
             </p>
           )}
           {header.score !== null && <ReportSummary header={header} verdict={detail.verdict} />}

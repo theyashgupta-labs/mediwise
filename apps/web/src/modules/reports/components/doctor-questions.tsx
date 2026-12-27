@@ -1,6 +1,7 @@
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { Button } from "@/common/components/controls/button";
 
 type DoctorQuestionsProps = {
@@ -8,27 +9,27 @@ type DoctorQuestionsProps = {
 };
 
 export function DoctorQuestions({ items }: DoctorQuestionsProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   if (items.length === 0) {
-    return <p className="text-muted-foreground">{t.report.doctorQuestions.empty}</p>;
+    return <p className="text-muted-foreground">{t.doctorQuestions.empty}</p>;
   }
 
   async function copyAll() {
     try {
       await navigator.clipboard.writeText(items.map((item, i) => `${i + 1}. ${item}`).join("\n"));
-      toast.success(t.report.doctorQuestions.copied);
+      toast.success(t.doctorQuestions.copied);
     } catch {
-      toast.error(t.report.doctorQuestions.copyError);
+      toast.error(t.doctorQuestions.copyError);
     }
   }
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground">{t.report.doctorQuestions.intro}</p>
+        <p className="text-muted-foreground">{t.doctorQuestions.intro}</p>
         <Button variant="outline" size="sm" onClick={() => void copyAll()}>
           <Copy aria-hidden />
-          {t.report.doctorQuestions.copyAll}
+          {t.doctorQuestions.copyAll}
         </Button>
       </div>
       <ol className="divide-y rounded-xl border bg-card">

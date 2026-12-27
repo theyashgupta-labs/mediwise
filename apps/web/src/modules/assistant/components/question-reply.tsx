@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Flag } from "lucide-react";
 import { Button } from "@/common/components/controls/button";
 import type { FactTarget, Question } from "../types";
@@ -24,7 +25,7 @@ type QuestionReplyProps = {
 };
 
 export function QuestionReply({ item, flagging, onFact, onFlag }: QuestionReplyProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   return (
     <article data-testid="assistant-item" className="space-y-3">
       <UserBubble label={t.you}>{item.question}</UserBubble>
