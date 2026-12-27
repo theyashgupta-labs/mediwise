@@ -1,6 +1,6 @@
 # MediWise
 
-Upload a lab report, get each recognised marker explained and tracked, and scored when it has a range. Turborepo + pnpm monorepo, Node 24, pnpm 11.
+Upload a lab report, get each recognised marker explained and tracked, and scored when the engine can give it a status. Turborepo + pnpm monorepo, Node 24, pnpm 11.
 
 ## Repo map
 
@@ -52,7 +52,7 @@ See [Test builds use dev](docs/DEPLOY.md#test-builds-use-dev) for setup.
 | `pnpm lint`                                       | An import or a request read that the layer does not permit.                                                                              |
 | `module-boundaries.test.ts`                       | Wrong file names, repo exports, restricted imports, env reads, lint disables, repo comparisons, repo or route decisions and route loops. |
 | `module-boundaries.test.ts` against `origin/main` | A higher total for any of these rules or a higher comment baseline.                                                                      |
-| `architecture.test.ts`, `routes.snapshot.test.ts` | A missing account lock on inserts and selected updates and deletes, a new public route.                                                  |
+| `architecture.test.ts`, `routes.snapshot.test.ts` | A missing account lock on inserts and selected updates and deletes outside the listed exceptions, a new public route.                    |
 | `pnpm deadcode`, `pnpm comment:ratchet`           | Unused code, more comment lines.                                                                                                         |
 
 For one rise, add a new entry to `apps/api/ratchet-override.json` with `total`, `from` (merge base), `to` (HEAD) and a non-empty `reason`.
