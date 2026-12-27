@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { studiesLink } from "@/modules/reports";
 import type { Suggestion } from "../types";
 import { MarkerChipList } from "./marker-chip-list";
@@ -11,7 +12,7 @@ type SuggestionRowProps = {
 };
 
 export function SuggestionRow({ suggestion, badge }: SuggestionRowProps) {
-  const text = useT().dashboard.suggestion;
+  const text = dashboardMessages(useT()).suggestion;
   return (
     <li data-testid={`suggestion-${suggestion.kind}`} className="space-y-2 px-4 py-3">
       <div className="flex items-start justify-between gap-2">

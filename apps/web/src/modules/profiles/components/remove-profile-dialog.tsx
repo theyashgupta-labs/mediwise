@@ -1,6 +1,7 @@
 import { FormError } from "@/common/components/form-error";
 import { DialogContent } from "@/common/components/controls/overlay-content";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { Button } from "@/common/components/controls/button";
 import {
   Dialog,
@@ -26,8 +27,8 @@ export function RemoveProfileDialog({
   onConfirm,
   onOpenChange,
 }: RemoveProfileDialogProps) {
-  const t = useT();
-  const text = t.profiles.remove;
+  const t = profilesMessages(useT());
+  const text = t.remove;
   return (
     <Dialog open={name !== undefined} onOpenChange={onOpenChange}>
       <DialogContent>

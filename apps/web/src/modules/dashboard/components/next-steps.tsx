@@ -2,6 +2,7 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { type ReactNode, useState } from "react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type NextStepsTab = {
@@ -19,7 +20,7 @@ type NextStepsProps = {
 };
 
 export function NextSteps({ tabs, vertical }: NextStepsProps) {
-  const text = useT().dashboard;
+  const text = dashboardMessages(useT());
   const [picked, setPicked] = useState<string>();
   const shown = tabs.filter(({ count }) => count > 0);
   if (!shown[0]) return null;

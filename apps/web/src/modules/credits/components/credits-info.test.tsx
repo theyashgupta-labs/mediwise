@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { screen, within } from "@testing-library/react";
 import { afterAll, afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 
 vi.stubEnv("MODE", "native");
 vi.stubEnv("VITE_PAYMENTS_ENABLED", "true");

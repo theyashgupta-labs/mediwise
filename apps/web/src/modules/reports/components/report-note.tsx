@@ -2,6 +2,7 @@ import { maxReportNoteLength } from "@mediwise/shared";
 import { useState } from "react";
 import { Textarea } from "@/common/components/controls/textarea";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { cn } from "@/lib/utils";
 import { changedNote, noteStatus } from "../config/note";
 
@@ -14,7 +15,7 @@ type ReportNoteProps = {
 };
 
 export function ReportNote({ note, saving, saved, failed, onSave }: ReportNoteProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   const [draft, setDraft] = useState(note ?? "");
   const changed = changedNote(draft, note) !== undefined;
   const status = noteStatus({ saving, failed, saved, changed });
@@ -22,17 +23,17 @@ export function ReportNote({ note, saving, saved, failed, onSave }: ReportNotePr
   return (
     <section className="max-w-measure space-y-2">
       <label htmlFor="report-note" className="sr-only">
-        {t.report.note.label}
+        {t.note.label}
       </label>
       <p id="report-note-help" className="text-sm text-muted-foreground">
-        {t.report.note.help}
+        {t.note.help}
       </p>
       <Textarea
         id="report-note"
         value={draft}
         maxLength={maxReportNoteLength}
         rows={3}
-        placeholder={t.report.note.placeholder}
+        placeholder={t.note.placeholder}
         aria-describedby="report-note-help report-note-status"
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
@@ -50,7 +51,7 @@ export function ReportNote({ note, saving, saved, failed, onSave }: ReportNotePr
           {status}
         </p>
         <p className="ml-auto shrink-0 text-muted-foreground tabular-nums">
-          {t.report.note.characters(
+          {t.note.characters(
             draft.length.toLocaleString(getIntlTag()),
             maxReportNoteLength.toLocaleString(getIntlTag()),
           )}

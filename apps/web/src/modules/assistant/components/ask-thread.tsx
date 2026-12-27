@@ -1,6 +1,7 @@
 import { MessagesSquare } from "lucide-react";
 import { EmptyState } from "@/common/components/empty-state";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import type { FactTarget, Question } from "../types";
 import { QuestionReply, UserBubble } from "./question-reply";
 
@@ -14,7 +15,7 @@ type AskThreadProps = {
 };
 
 export function AskThread({ items, pending, error, flagging, onFact, onFlag }: AskThreadProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   return (
     <div role="log" aria-label={t.widget.thread} data-testid="assistant-chat" className="space-y-8">
       {items.length === 0 && pending === null && (

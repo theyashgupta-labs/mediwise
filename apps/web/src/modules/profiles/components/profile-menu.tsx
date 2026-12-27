@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Coins, LogOut, Monitor, Moon, Settings, Sun, Users } from "lucide-react";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { Button } from "@/common/components/controls/button";
 import {
   DropdownMenu,
@@ -54,8 +55,9 @@ export function ProfileMenu({
   onSignOut,
 }: ProfileMenuProps) {
   const t = useT();
+  const profilesText = profilesMessages(t);
   const { menu } = t.me;
-  const name = active?.name ?? (unavailable ? t.profiles.page.title : t.common.loading);
+  const name = active?.name ?? (unavailable ? profilesText.page.title : t.common.loading);
   const current = themes.find((option) => option.value === theme) ?? themes[2];
 
   return (
@@ -66,7 +68,7 @@ export function ProfileMenu({
             <Button
               variant="ghost"
               className="h-10 gap-2 pr-2 pl-1.5"
-              aria-label={t.profiles.switcher.menu(name)}
+              aria-label={profilesText.switcher.menu(name)}
               data-testid="profile-menu"
             >
               <ProfileInitial
@@ -84,13 +86,13 @@ export function ProfileMenu({
       </Tooltip>
       <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          {t.profiles.switcher.viewingFor}
+          {profilesText.switcher.viewingFor}
         </DropdownMenuLabel>
         <ProfileRadioItems profiles={profiles} active={active} onSelect={onSelect} />
         <DropdownMenuItem asChild>
           <Link to="/profiles">
             <Users aria-hidden />
-            {t.profiles.switcher.manage}
+            {profilesText.switcher.manage}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

@@ -1,4 +1,5 @@
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { cn } from "@/lib/utils";
 
 type Reading = { value: number; unit: string };
@@ -30,15 +31,13 @@ export function MarkerValue({
   equation,
   className,
 }: MarkerValueProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   const format = (number: number, digits: number) =>
     number.toLocaleString(getIntlTag(), { maximumFractionDigits: digits });
   const numeric = printed ?? (value === null ? null : { value, unit });
   return (
     <span className={cn("font-medium whitespace-nowrap", numeric && "font-mono", className)}>
-      {numeric
-        ? format(numeric.value, printed ? 3 : precision)
-        : (valueText ?? t.report.markers.noValue)}
+      {numeric ? format(numeric.value, printed ? 3 : precision) : (valueText ?? t.markers.noValue)}
       <UnitText unit={numeric ? numeric.unit : unit} />
       {equation && (
         <span className="block font-sans text-sm font-normal text-muted-foreground">

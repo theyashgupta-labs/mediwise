@@ -2,6 +2,7 @@ import { maxReportTitleLength } from "@mediwise/shared";
 import { useState } from "react";
 import { FormError } from "@/common/components/form-error";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { Button } from "@/common/components/controls/button";
 import { Input } from "@/common/components/controls/input";
 
@@ -24,9 +25,9 @@ export function ReportTitle({
   editing,
   onEditingChange,
 }: ReportTitleProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   const [draft, setDraft] = useState(title);
-  const error = failed && <FormError message={t.report.rename.saveError} />;
+  const error = failed && <FormError message={t.rename.saveError} />;
 
   if (!editing) {
     return (
@@ -49,7 +50,7 @@ export function ReportTitle({
     >
       <h1 className="sr-only">{title}</h1>
       <label htmlFor="report-title" className="text-sm font-medium">
-        {t.report.rename.label}
+        {t.rename.label}
       </label>
       <Input
         id="report-title"
@@ -60,9 +61,9 @@ export function ReportTitle({
         onChange={(event) => setDraft(event.target.value)}
       />
       <div className="flex justify-between gap-4 text-sm text-muted-foreground">
-        <p id="report-title-help">{t.report.rename.help}</p>
+        <p id="report-title-help">{t.rename.help}</p>
         <p className="shrink-0 tabular-nums">
-          {t.report.rename.characters(
+          {t.rename.characters(
             draft.length.toLocaleString(getIntlTag()),
             maxReportTitleLength.toLocaleString(getIntlTag()),
           )}
@@ -70,10 +71,10 @@ export function ReportTitle({
       </div>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" disabled={saving || !draft.trim()}>
-          {t.report.rename.save}
+          {t.rename.save}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => onEditingChange(false)}>
-          {t.report.rename.cancel}
+          {t.rename.cancel}
         </Button>
         {edited && (
           <Button
@@ -86,7 +87,7 @@ export function ReportTitle({
               onEditingChange(false);
             }}
           >
-            {t.report.rename.restore}
+            {t.rename.restore}
           </Button>
         )}
       </div>

@@ -1,5 +1,6 @@
 import { Download } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import type { ExportFiles } from "../types";
 import { SettingActionRow } from "./setting-row";
 
@@ -22,6 +23,7 @@ function ErrorLine({ message }: { message?: string }) {
 
 export function DataActions({ downloading, files, error, onDownload, csv }: DataActionsProps) {
   const t = useT();
+  const profilesText = profilesMessages(t);
   return (
     <>
       <SettingActionRow
@@ -56,7 +58,7 @@ export function DataActions({ downloading, files, error, onDownload, csv }: Data
       {csv && (
         <>
           <SettingActionRow
-            label={csv.downloading ? t.profiles.csv.preparing : t.profiles.csv.download}
+            label={csv.downloading ? profilesText.csv.preparing : profilesText.csv.download}
             hint={csv.caption}
             icon={<Download aria-hidden />}
             onClick={csv.onDownload}

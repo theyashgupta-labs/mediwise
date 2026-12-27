@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
-import { messages } from ".";
+import { messages } from "@/test/messages";
 
 /**
  * Lists every leaf of a message tree as `path:kind`, where kind is the type and, for a function, its arity.

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ErrorState } from "@/common/components/error-state";
 import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { Field } from "@/common/components/controls/field";
@@ -31,8 +32,8 @@ export function ReportLinks({
   onUpdate,
   onLink,
 }: ReportLinksProps) {
-  const t = useT();
-  const text = t.report.links;
+  const t = reportMessages(useT());
+  const text = t.links;
   const [otherId, setOtherId] = useState("");
   const [kind, setKind] = useState<LinkKind>("repeat");
   const detected = (link: ReportLink) =>

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { screen, waitFor } from "@testing-library/react";
 import { compile } from "tailwindcss";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,

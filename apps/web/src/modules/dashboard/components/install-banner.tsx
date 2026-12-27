@@ -1,11 +1,12 @@
 import { Smartphone } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { Button } from "@/common/components/controls/button";
 
 type InstallBannerProps = { onInstall: () => void; onDismiss: () => void };
 
 export function InstallBanner({ onInstall, onDismiss }: InstallBannerProps) {
-  const t = useT().dashboard.install;
+  const t = dashboardMessages(useT()).install;
   return (
     <section
       data-testid="install-banner"

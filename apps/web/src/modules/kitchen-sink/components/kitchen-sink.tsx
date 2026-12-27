@@ -80,6 +80,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { locales } from "@/config/messages";
 import { en } from "@/config/messages/en";
+import { reportMessages } from "@/config/messages/report";
 import { hi } from "@/config/messages/hi";
 
 import {
@@ -517,7 +518,7 @@ function Specimens() {
               <div key={`${locale}-${size}`} lang={locale}>
                 <ScoreRing
                   score={89}
-                  tier={messages[locale].report.summary.tiers.platinum}
+                  tier={reportMessages(messages[locale]).summary.tiers.platinum}
                   size={size}
                 />
               </div>
