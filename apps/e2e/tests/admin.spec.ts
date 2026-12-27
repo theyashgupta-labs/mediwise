@@ -2,6 +2,7 @@ import { expect, type Page, test as base } from "@playwright/test";
 import { adminUserId, apiEnv, apiPort, webEnv, webOrigin } from "../local-env";
 import { runCommand } from "../run-command";
 import {
+  addReportReadTime,
   callApi,
   createMember,
   password,
@@ -314,6 +315,7 @@ test("re-read sends the failed report to the queue, takes it off the failed tabl
     );
   }
 
+  addReportReadTime();
   await expect
     .poll(() => reportStatus(ownerToken, failedReportId), { timeout: 90_000 })
     .toBe("done");

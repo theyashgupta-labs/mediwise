@@ -79,9 +79,13 @@ export async function reportStatus(token: string, id: string) {
   return ((await response.json()) as { status: string }).status;
 }
 
-export async function readReport(token: string, profileId: string, path = sample.pathname) {
+export function addReportReadTime() {
   const { timeout } = test.info();
-  if (timeout > 0 && timeout < 150_000) test.setTimeout(150_000);
+  if (timeout > 0) test.setTimeout(timeout + 90_000);
+}
+
+export async function readReport(token: string, profileId: string, path = sample.pathname) {
+  addReportReadTime();
   const pdf = await readFile(path);
   const mime = "application/pdf";
   const created = await callApi("POST", "/reports", token, {

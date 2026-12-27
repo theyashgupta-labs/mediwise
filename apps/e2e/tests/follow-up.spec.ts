@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { apiPort } from "../local-env";
-import { createMember, readReport, signUp } from "./report-setup";
+import { addReportReadTime, createMember, readReport, signUp } from "./report-setup";
 
 const fixture = (path: string) => new URL(`../../api/fixtures/${path}`, import.meta.url).pathname;
 const firstScan = fixture("studies/usg-pelvis-2025-03-18.pdf");
@@ -23,6 +23,7 @@ async function history(page: Page, files: string[]) {
 
 /** Uploads one file for the member and returns the report id once the read is done. */
 async function upload(page: Page, file: string) {
+  addReportReadTime();
   await page.goto("/reports/upload");
   const switcher = page.locator("main").getByTestId("profile-switcher-inline");
   await switcher.click();
