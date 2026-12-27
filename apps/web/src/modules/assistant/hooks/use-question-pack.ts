@@ -22,6 +22,7 @@ export function useQuestionPack(userId: string, questionsLeft: number) {
         pendingPacks.set(userId, pack);
       }
       const result = await takeQuestionPack(pack.requestId);
+      await queryClient.cancelQueries({ queryKey: meQuery.queryKey });
       pack.meUpdatedAtOnConfirmation ??= meUpdatedAt();
       return result;
     },

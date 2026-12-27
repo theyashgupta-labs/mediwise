@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   fakeNetwork,
@@ -350,6 +351,57 @@ test.each(["fails", "pauses offline"])(
     expect(ids).toEqual([ids[0], ids[0]]);
   },
 );
+
+test("a late account read after leaving Ask preserves the purchase id on return", async () => {
+  const ids: string[] = [];
+  let holdRead = false;
+  let releaseRead!: () => void;
+  let releasePurchase!: () => void;
+  network([], {
+    "GET /me": async () => {
+      if (ids.length === 1) return never();
+      if (holdRead) {
+        holdRead = false;
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      return {
+        ...meOn,
+        questionsLeft: ids.length === 2 ? 20 : 0,
+        assistant: { ...meOn.assistant, outOfQuestions: ids.length === 2 ? null : "use_credit" },
+      };
+    },
+    "POST /me/question-packs": async ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      if (ids.length === 1) {
+        await new Promise<void>((resolve) => {
+          releasePurchase = resolve;
+        });
+      }
+      return { credits: 1, questionsLeft: 20 };
+    },
+  });
+  const { navigate } = await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  holdRead = true;
+  const olderRead = queryClient.refetchQueries({ queryKey: ["me"] });
+  await waitFor(() => expect(releaseRead).toBeDefined());
+  await userEvent.click(buy);
+  await waitFor(() => expect(ids).toHaveLength(1));
+  await navigate("/privacy");
+  await waitFor(() => expect(screen.queryByTestId("assistant-use-credit")).toBeNull());
+  releasePurchase();
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  releaseRead();
+  await olderRead;
+  await navigate("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(ids).toHaveLength(2));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+});
 
 test("a new purchase gets a new id when reconnecting shows the pack was spent", async () => {
   const ids: string[] = [];

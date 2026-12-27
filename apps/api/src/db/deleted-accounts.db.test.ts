@@ -410,7 +410,13 @@ test.each(["report debit", "report refund", "question pack"] as const)(
     await race(userId, async () => {
       if (kind === "report debit") return debitReportCredit(reportId);
       if (kind === "report refund") return refundReportCredit(reportId);
-      return debitQuestionPack(userId, "Test", () => true, randomUUID());
+      return debitQuestionPack(
+        userId,
+        "Test",
+        () => true,
+        randomUUID(),
+        () => false,
+      );
     });
     expect(await ledger()).toEqual(before);
   },

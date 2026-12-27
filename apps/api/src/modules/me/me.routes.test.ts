@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
+import type { QuestionCounts } from "../../db/fragments.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import type { exportByOwner } from "./me.repo.js";
 import { meRoutes } from "./me.routes.js";
@@ -160,9 +161,12 @@ vi.mock("../credits/credits.repo.js", () => ({
     _note: string,
     canDebit: (usage: { balance: number; waiting: number }) => boolean,
     requestId: string,
+    hasQuestions: (counts: QuestionCounts) => boolean,
   ) => {
     const key = `${userId}:${requestId}`;
     if (store.state.purchases.has(key)) return store.state.credits;
+    const { packs, charged } = store.state;
+    if (hasQuestions({ reads: 1, packs, charged })) return store.state.credits;
     const usage = {
       balance: store.state.credits,
       waiting: store.state.credits - store.state.freeCredits,
@@ -281,37 +285,48 @@ test.each([undefined, {}, { requestId: "invalid" }])(
   },
 );
 
-test("a replay buys one pack and a different request buys a second pack", async () => {
+test("a request with questions left answers 201 without spending a credit", async () => {
+  const res = await buyPack();
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({ credits: 3, questionsLeft: 3 });
+  expect(store.state.packs).toBe(0);
+});
+
+test("a different request buys a second pack after the first is used", async () => {
+  store.state.charged = 5;
   const requestId = randomUUID();
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await buyPack(requestId);
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ credits: 2, questionsLeft: 23 });
+    expect(await res.json()).toEqual({ credits: 2, questionsLeft: 20 });
   }
   expect(store.state.packs).toBe(1);
+  store.state.charged += 20;
   const second = await buyPack();
   expect(second.status).toBe(201);
-  expect(await second.json()).toEqual({ credits: 1, questionsLeft: 43 });
+  expect(await second.json()).toEqual({ credits: 1, questionsLeft: 20 });
   expect(store.state.packs).toBe(2);
 });
 
 test("a replay after spending the last credit still answers 201", async () => {
-  Object.assign(store.state, { credits: 1, freeCredits: 1 });
+  Object.assign(store.state, { charged: 5, credits: 1, freeCredits: 1 });
   const requestId = randomUUID();
   expect((await buyPack(requestId)).status).toBe(201);
   const replay = await buyPack(requestId);
   expect(replay.status).toBe(201);
-  expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 23 });
+  expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 20 });
   expect(store.state.packs).toBe(1);
 });
 
 test("POST /me/question-packs spends 1 credit for 20 questions", async () => {
+  store.state.charged = 5;
   const res = await buyPack();
   expect(res.status).toBe(201);
-  expect(await res.json()).toEqual({ credits: 2, questionsLeft: 23 });
+  expect(await res.json()).toEqual({ credits: 2, questionsLeft: 20 });
 });
 
 test("POST /me/question-packs with no free credit answers 402 with the no-free-credit copy while payments are off", async () => {
+  store.state.charged = 5;
   store.state.freeCredits = 0;
   const res = await buyPack();
   expect(res.status).toBe(402);
@@ -320,6 +335,7 @@ test("POST /me/question-packs with no free credit answers 402 with the no-free-c
 });
 
 test("POST /me/question-packs with no free credit answers 402 with the buy copy while payments are on", async () => {
+  store.state.charged = 5;
   store.state.freeCredits = 0;
   env.PAYMENTS_ENABLED = true;
   expect(await (await buyPack()).json()).toMatchObject({
