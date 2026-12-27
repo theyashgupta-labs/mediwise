@@ -398,23 +398,91 @@ test("a 429 immediately returns the session when its token has 20 seconds left",
   expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
 });
 
-test("a 503 notifies the page if the token expires during refresh retries", async () => {
+test("a limited refresh sends one POST without the static Response.json method", async () => {
+  const { auth } = await prepareSignOut();
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  class BrowserResponse extends Response {}
+  Object.defineProperty(BrowserResponse, "json", { value: undefined });
+  vi.stubGlobal("Response", BrowserResponse);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return new Response(null, { status: 429 });
+  });
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error).toMatchObject({ name: "AuthRetryableFetchError", status: 429 });
+  expect(stored()).toStrictEqual(expired);
+  expect(requests.map(({ method, url }) => [method, url])).toEqual([
+    ["POST", host + "/auth/v1/token?grant_type=refresh_token"],
+  ]);
+});
+
+test.each([
+  { reply: 429, expired: true, notified: true },
+  { reply: 429, expired: false, notified: false },
+  { reply: 403, expired: true, notified: true },
+  { reply: 403, expired: false, notified: false },
+  { reply: 503, expired: true, notified: false },
+  { reply: 503, expired: false, notified: false },
+  { reply: "network", expired: true, notified: false },
+  { reply: "network", expired: false, notified: false },
+] as const)(
+  "a refresh with $reply and expired=$expired gives notified=$notified",
+  async ({ reply, expired, notified }) => {
+    const { auth, listener } = await prepareSignOut();
+    const outage = vi.fn();
+    auth.onRefreshOutage(outage);
+    const seconds = expired ? -1 : 60;
+    const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + seconds };
+    localStorage.setItem(key, JSON.stringify(current));
+    const refresh = vi.fn(async () => {
+      if (reply === "network") throw new TypeError("Failed to fetch");
+      return blocked(reply);
+    });
+    vi.stubGlobal("fetch", refresh);
+
+    const pending = auth.getSession();
+    await vi.advanceTimersByTimeAsync(26_000);
+    const result = await pending;
+    if (expired) expect(result.error?.name).toBe("AuthRetryableFetchError");
+    else expect(result.data.session).toStrictEqual(current);
+    if (reply === 503 || reply === "network") expect(refresh.mock.calls.length).toBeGreaterThan(1);
+    else expect(refresh).toHaveBeenCalledOnce();
+    expect(outage).toHaveBeenCalledTimes(notified ? 1 : 0);
+    expect(stored()).toStrictEqual(current);
+    expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+  },
+);
+
+test("limited refreshes notify at most once per expired refresh token", async () => {
   const { auth } = await prepareSignOut();
   const outage = vi.fn();
   auth.onRefreshOutage(outage);
-  const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + 20 };
-  localStorage.setItem(key, JSON.stringify(current));
-  const refresh = vi.fn(async () => new Response(null, { status: 503 }));
+  const refresh = vi.fn(async () => blocked(429));
   vi.stubGlobal("fetch", refresh);
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
 
-  const pending = auth.getSession();
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(outage).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(16_000);
-  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
-  expect(refresh.mock.calls.length).toBeGreaterThan(1);
+  await auth.getSession();
   expect(outage).toHaveBeenCalledOnce();
-  expect(stored()).toStrictEqual(current);
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(outage).toHaveBeenCalledOnce();
+
+  localStorage.setItem(key, JSON.stringify({ ...expired, refresh_token: "next-refresh" }));
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(outage).toHaveBeenCalledTimes(2);
+
+  localStorage.setItem(key, JSON.stringify(expired));
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(4);
+  expect(outage).toHaveBeenCalledTimes(2);
 });
 
 test.each([

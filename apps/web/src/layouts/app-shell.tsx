@@ -8,7 +8,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { OfflineState } from "@/common/components/offline-state";
 import { queryClient } from "@/config/query-client";
 import { AskWidgetContainer } from "@/modules/assistant";
-import { forgetRefreshFailure } from "@/modules/auth";
+import { forgetRefreshFailure, onRefreshOutage } from "@/modules/auth";
 import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
 import { AppTopBar } from "./app-top-bar";
@@ -72,6 +72,8 @@ export function AppShell() {
 
 function ShellContent() {
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [pageKey, setPageKey] = useState(0);
+  useEffect(() => onRefreshOutage(() => setPageKey((key) => key + 1)), []);
   const t = useT();
   useShellShortcuts(setShowShortcuts);
   useRecheckOnReconnect();
@@ -116,7 +118,7 @@ function ShellContent() {
             )}
             {!online && <OfflineState level={1} />}
             <div hidden={!online} className="min-h-svh">
-              <AskWidgetContainer>
+              <AskWidgetContainer key={pageKey}>
                 <Outlet />
               </AskWidgetContainer>
             </div>

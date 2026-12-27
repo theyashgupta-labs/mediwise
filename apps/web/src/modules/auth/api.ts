@@ -22,6 +22,13 @@ export function forgetRefreshFailure() {
 
 userRetry.subscribe(forgetRefreshFailure);
 
+export function onRefreshOutage(listener: () => void) {
+  const unsubscribe = supabase.auth.onRefreshOutage(listener);
+  return () => {
+    unsubscribe();
+  };
+}
+
 /**
  * Route guard: sends a visitor without a session to `/login`, and keeps the page they asked for.
  *

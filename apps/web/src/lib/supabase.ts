@@ -2,7 +2,6 @@ import {
   AuthClient,
   AuthRetryableFetchError,
   AuthSessionMissingError,
-  isAuthRetryableFetchError,
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
@@ -42,7 +41,7 @@ class BrowserAuthClient extends AuthClient {
       fetch: async (input, init) => {
         const response = await fetch(input, init);
         if (await isRefreshOutage(String(input), init?.method, response)) {
-          return Response.json({}, { status: 429 });
+          return new Response("{}", { status: 429 });
         }
         if (
           response.ok &&
@@ -57,16 +56,21 @@ class BrowserAuthClient extends AuthClient {
     });
 
     const refreshAccessToken = this["_refreshAccessToken"].bind(this);
+    const notifiedTokens = new Set<string>();
     this["_refreshAccessToken"] = async (refreshToken) => {
       const result = await refreshAccessToken(refreshToken);
-      if (result.error?.status === 429) {
-        result.error = new AuthRetryableFetchError(result.error.message, 429);
-      }
-      if (isAuthRetryableFetchError(result.error)) {
-        const session = await this.readStoredSession();
-        if (typeof session?.expires_at === "number" && session.expires_at * 1000 <= Date.now()) {
-          this.refreshOutages.notify();
-        }
+      if (result.error?.status !== 429) return result;
+      result.error = new AuthRetryableFetchError(result.error.message, 429);
+
+      const session = await this.readStoredSession();
+      if (
+        !notifiedTokens.has(refreshToken) &&
+        session?.refresh_token === refreshToken &&
+        typeof session.expires_at === "number" &&
+        session.expires_at * 1000 <= Date.now()
+      ) {
+        notifiedTokens.add(refreshToken);
+        this.refreshOutages.notify();
       }
       return result;
     };

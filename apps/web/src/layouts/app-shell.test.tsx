@@ -18,11 +18,15 @@ import {
   selfProfile,
 } from "@/test/render-app";
 
+const checkSession = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const forget = vi.hoisted(() => vi.fn<() => void>());
 
 vi.mock("@/lib/supabase", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/supabase")>();
   const { auth } = original.supabase;
+  checkSession.mockImplementation(async () => {
+    await auth.getSession();
+  });
   forget.mockImplementation(auth.forgetRefreshFailure.bind(auth));
   auth.forgetRefreshFailure = forget;
   return original;
@@ -171,6 +175,38 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     act(() => report([{ isIntersecting: true }]));
     expect(bar.hasAttribute("data-at-top")).toBe(true);
   });
+});
+
+test("a limited refresh after expiry closes the profile sheet and removes its values", async () => {
+  familyNetwork({
+    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [] }),
+  });
+  await renderApp("/profiles");
+  const edit = await screen.findByRole("button", { name: `Edit ${memberProfile.name}` });
+  await userEvent.click(edit);
+  const sheet = await screen.findByRole("dialog", { name: "Edit profile" });
+  expect(within(sheet).getByDisplayValue(memberProfile.name)).toBeTruthy();
+  const birth = memberProfile.dateOfBirth ?? "";
+  expect(within(sheet).getByDisplayValue(birth)).toBeTruthy();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  const key = "sb-localhost-auth-token";
+  const session = JSON.parse(localStorage.getItem(key) ?? "null");
+  localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
+  fakeNetwork({
+    "POST /auth/v1/token": () => problem(429),
+    "GET /me": () => problem(401),
+    "GET /profiles": () => problem(401),
+  });
+  await act(async () => {
+    await checkSession();
+  });
+
+  expect(await screen.findByText(messages.en.common.signInUnavailable)).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+  expect(screen.queryByDisplayValue(memberProfile.name)).toBeNull();
+  expect(screen.queryByDisplayValue(birth)).toBeNull();
+  expect(location.pathname).toBe("/profiles");
 });
 
 test("reconnecting forgets the cached refresh failure before rerunning the guards", async () => {
