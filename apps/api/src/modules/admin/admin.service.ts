@@ -1,5 +1,9 @@
 import { AppError } from "../../common/errors.js";
-import { isProblemText, uncheckedFilesMessage } from "../../common/problem-copy.js";
+import {
+  isProblemText,
+  pageLimitMessage,
+  uncheckedFilesMessage,
+} from "../../common/problem-copy.js";
 import { dayMs } from "../../config/constants.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import { readFailureMessage, retryReport } from "../reports/index.js";
@@ -27,6 +31,7 @@ export function kindOf(row: { reason: string; fromReport: boolean }): CreditKind
 
 /** Classify failures without exposing raw text, using the last job error when the report gives no file issue. */
 export function errorClass(reportError: string | null, jobError: string | null) {
+  if (reportError === pageLimitMessage) return "page_limit";
   const classes: [RegExp, string][] = [
     [/damaged|not a PDF|open the photos/i, "unreadable_file"],
     [/no lab values|could not read the values/i, "no_values"],
@@ -43,6 +48,7 @@ export function errorClass(reportError: string | null, jobError: string | null) 
     reportError === uncheckedFilesMessage && isProblemText(jobError ?? "") ? jobError : reportError;
   const known = classes.find(([pattern]) => pattern.test(error ?? ""));
   if (known) return known[1];
+  if (jobError === pageLimitMessage) return "page_limit";
   const job = jobError ?? "";
   if (
     /^401\b.*(?:\(|, )type: authentication_error\)/s.test(job) ||

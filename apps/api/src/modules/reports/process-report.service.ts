@@ -55,6 +55,7 @@ import {
   type StepUsage,
   stepUsage,
   toolRequest,
+  usageTotals,
   withJobRead,
 } from "../extraction/index.js";
 import { refundReport, skipReportJob } from "../credits/index.js";
@@ -83,6 +84,7 @@ import {
   queueStorageDeletion,
   releaseReservation,
 } from "../storage-deletions/index.js";
+import { assertReportPageLimit } from "./reports.page-limit.js";
 import { emptyResultFiles, studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
@@ -1052,6 +1054,11 @@ async function finishReport(reportId: string, result: PendingReport, pending?: P
   return saved;
 }
 
+function hasPaidWork(usage: ReportUsage) {
+  const { inputTokens, outputTokens } = usageTotals(usage);
+  return inputTokens > 0 || outputTokens > 0 || Object.values(usage).some((s) => s.unrecordedCalls);
+}
+
 /** Workers lack request context, so carry the owner on each call and keep failed-attempt usage on the job. */
 export async function processReport(
   reportId: string,
@@ -1104,6 +1111,9 @@ export async function processReport(
         log.info(`process_report report=${reportId} step=save_kept job=${claim.id}`);
       }
       return Boolean(saved);
+    }
+    if (source === "job" && !operatorRetry && !hasPaidWork(usage)) {
+      await assertReportPageLimit(report.ownerUserId, reportId, report.files);
     }
     return await claudeUser.run(report.ownerUserId, () => {
       if (reread) {

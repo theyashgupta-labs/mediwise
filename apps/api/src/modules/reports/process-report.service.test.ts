@@ -783,6 +783,7 @@ test("a refusal trims the other large PDFs in its four-file window only", async 
 
   await expectTrimmed([0, 2, 3, 4]);
   expect(files.read.mock.calls.map(([path]) => path)).toEqual([
+    ...Array.from({ length: 6 }, (_, index) => `path-${index}`),
     "path-0",
     "path-1",
     "path-2",
@@ -1153,6 +1154,30 @@ test.each([
   },
 );
 
+test.each([
+  { inputTokens: 1 },
+  { outputTokens: 1 },
+  { cachedInputTokens: 1 },
+  { cacheWriteTokens: 1 },
+  { unrecordedCalls: 1 },
+])("a partly paid read resumes without another page count for %j", async (paid) => {
+  await distinctPdfs(1);
+  files.rows[0]!.pageClasses = ["raw_image", "raw_image"];
+  const usage = reportUsage();
+  Object.assign(usage.classify, paid);
+  await expect(processReport("r", usage, false, "job")).resolves.toBe(true);
+  expect(files.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("an operator retry reads the stored PDF once", async () => {
+  await distinctPdfs(1);
+  files.rows[0]!.pageClasses = ["raw_image", "raw_image"];
+  await expect(processReport("r", reportUsage(), false, "job", true)).resolves.toBe(true);
+  expect(files.downloads).toBe(1);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
 test("a job can read a queued live PDF after a lost swap response", async () => {
   await distinctPdfs(1);
   const file = files.rows[0]!;
@@ -1162,7 +1187,7 @@ test("a job can read a queued live PDF after a lost swap response", async () => 
   files.originals.add(file.storagePath);
 
   await expect(processReport("r", reportUsage(), false, "job")).resolves.toBe(true);
-  expect(files.read).toHaveBeenCalledExactlyOnceWith(file.storagePath);
+  expect(files.read.mock.calls).toEqual([[file.storagePath], [file.storagePath]]);
   expect(files.saveResult).toHaveBeenCalledTimes(1);
   expect(edge.create).not.toHaveBeenCalled();
   expect(files.remove).not.toHaveBeenCalled();
@@ -2113,6 +2138,7 @@ test("a job retries the final save without downloading or classifying the file a
   expect(files.saveResult).toHaveBeenCalledTimes(2);
   expect(usage.classify).toMatchObject({ inputTokens: 100, outputTokens: 10 });
   const paid = structuredClone(usage);
+  files.rows.push({ id: "extra", storagePath: "extra.pdf", mime: "application/pdf" });
   const info = vi.spyOn(log, "info");
   onTestFinished(() => info.mockRestore());
 
@@ -2445,9 +2471,11 @@ function studyJob(id: string, usage = reportUsage(), attempts = 1, operatorRetry
 }
 
 function textPdfs(texts: (string | string[])[]) {
+  const count = vi.spyOn(pdfTools, "pdfPageCount");
   const pages = vi.spyOn(pdfTools, "pdfPageTexts");
   const header = vi.spyOn(pdfTools, "renderPdfHeader").mockResolvedValue(Buffer.from("header"));
   onTestFinished(() => {
+    count.mockRestore();
     pages.mockRestore();
     header.mockRestore();
   });
@@ -2455,7 +2483,9 @@ function textPdfs(texts: (string | string[])[]) {
     const id = `pdf-${index}`;
     files.rows.push({ id, storagePath: id, mime: "application/pdf" });
     files.raw.set(id, Buffer.from(`%PDF-${index}`));
-    pages.mockResolvedValueOnce(Array.isArray(text) ? text : [text]);
+    const pageTexts = Array.isArray(text) ? text : [text];
+    count.mockResolvedValueOnce(pageTexts.length);
+    pages.mockResolvedValueOnce(pageTexts);
   }
 }
 

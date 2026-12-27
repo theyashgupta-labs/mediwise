@@ -21,6 +21,7 @@ import {
   userKeys,
 } from "../db/schema.js";
 import { forgetUserKey } from "../db/user-keys.js";
+import * as poppler from "../lib/poppler.js";
 import * as storage from "../lib/storage.js";
 import { log } from "../middleware/logger.js";
 import { retryFailedReport } from "../modules/admin/admin.service.js";
@@ -805,8 +806,12 @@ test("an operator retry at the limit survives a budget pause and a worker retry"
     unrecordedInputTokens: expect.any(Number),
     unrecordedOutputTokens: 16_000,
   });
-  const allowance = spend.stepCostCents(held);
-  expect(await spend.userCostCentsLastDay(userId)).toBeCloseTo(cost + allowance, 8);
+  expect(await spend.userCostCentsLastDay(userId)).toBe(0);
+  expect(await spend.userCostCentsLast30Days(userId)).toBe(spend.userDailyCostCapCents);
+  await db
+    .update(jobs)
+    .set({ updatedAt: sql`now()` })
+    .where(and(eq(jobs.userId, userId), eq(jobs.kind, "lost_usage")));
   env.CLAUDE_MONTHLY_CAP_CENTS += cost;
 
   const next = randomUUID();
@@ -1476,8 +1481,14 @@ async function stalledFilmJob() {
   return { ...job, finishFirst };
 }
 
-async function stalledClassification() {
+async function stalledClassification(operatorRetry?: true) {
   const job = await unclassifiedFilm();
+  if (operatorRetry) {
+    await db
+      .update(jobs)
+      .set({ payload: { userId: job.userId, reportId: job.reportId, operatorRetry } })
+      .where(eq(jobs.id, job.id));
+  }
   job.usage.classify.inputTokens = 4;
   await db.update(jobs).set({ usage: job.usage }).where(eq(jobs.id, job.id));
   const response = classificationResponse();
@@ -2213,7 +2224,7 @@ test.each([9, 10])(
 );
 
 test("the 30-day limit stops the first attempt before Claude and refunds one credit", async () => {
-  const film = await unclassifiedFilm(400);
+  const film = await unclassifiedFilm(spend.userMonthlyCostCapCents);
   await db
     .update(jobs)
     .set({ updatedAt: sql`now() - interval '2 days'` })
@@ -2345,4 +2356,55 @@ test("a reclaimed payment check reports a safe category after the last attempt",
     `alert kind=reconcile_payment order=${orderId} reason=attempts_exhausted category=ledger`,
   );
   expect(JSON.stringify(errors.mock.calls)).not.toContain("private detail");
+});
+
+test("retired operator reads and late usage stay in the global budget", async () => {
+  const anonymous = () => db.select().from(jobs).where(isNull(jobs.userId));
+  const prior = new Set((await anonymous()).map((row) => row.id));
+  const film = await stalledClassification(true);
+  await failReport(film.reportId, new Error("Read failed"), { id: film.id, attempts: 1 });
+  await reportsRepo.requeueFailedReport(film.userId, film.reportId, () => {});
+  await film.finishFirst();
+
+  const lost = (await anonymous()).filter((row) => !prior.has(row.id));
+  onTestFinished(async () => {
+    const ids = lost.map((row) => row.id);
+    await db.delete(jobs).where(inArray(jobs.id, ids));
+  });
+  expect(lost).toMatchObject([{ kind: "lost_usage", inputTokens: 12, outputTokens: 5 }]);
+  expect(await spend.userCostCentsLastDay(film.userId)).toBe(0);
+  expect(await spend.userCostCentsLast30Days(film.userId)).toBe(0);
+});
+
+test("a queued report over 100 pages fails with a full refund", async () => {
+  const film = await unclassifiedFilm();
+  await db
+    .update(reportFiles)
+    .set({ mime: "application/pdf" })
+    .where(eq(reportFiles.reportId, film.reportId));
+  const count = vi.spyOn(poppler, "pdfPageCount").mockResolvedValue(101);
+  onTestFinished(() => count.mockRestore());
+  await startWorker().stop();
+
+  expect(create).not.toHaveBeenCalled();
+  await expectStoppedRead(film, "This report has more than 100 pages. Upload 100 pages or fewer.");
+});
+
+test("a temporary page count failure leaves the job ready for another attempt", async () => {
+  const film = await unclassifiedFilm();
+  await db
+    .update(reportFiles)
+    .set({ mime: "application/pdf" })
+    .where(eq(reportFiles.reportId, film.reportId));
+  const count = vi.spyOn(poppler, "pdfPageCount").mockRejectedValue(new Error("Unavailable"));
+  onTestFinished(() => count.mockRestore());
+  await startWorker().stop();
+
+  expect(create).not.toHaveBeenCalled();
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, film.id));
+  expect(job).toMatchObject({
+    status: "queued",
+    attempts: 1,
+    error: "MediWise cannot read reports at the moment. Try again later.",
+  });
 });

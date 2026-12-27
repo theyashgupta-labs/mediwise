@@ -425,3 +425,9 @@ test("the 30-day report limit has its own error class", () => {
     ),
   ).toBe("month_limit");
 });
+
+test("the page limit has its own failure category", () => {
+  const message = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  expect(errorClass(message, "Connection lost")).toBe("page_limit");
+  expect(errorClass(null, message)).toBe("page_limit");
+});
