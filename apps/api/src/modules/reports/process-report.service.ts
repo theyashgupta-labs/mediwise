@@ -8,6 +8,7 @@ import {
   type EngineValue,
   isPopulationRow,
   joinWrappedNames,
+  restoreMissingRisks,
   runEngine,
   type Visit,
 } from "@mediwise/engine";
@@ -25,7 +26,7 @@ import { pdfTrimFailureMessage, trimFailureMessage } from "../../common/problem-
 import { isAccountDeleted } from "../../db/deleted-accounts.js";
 import { claudeUser } from "../../lib/claude-user.js";
 import { releaseFileBytes } from "../../lib/file-bytes.js";
-import { assertJobClaim } from "../../lib/job-claim.js";
+import { assertJobClaim, jobClaim } from "../../lib/job-claim.js";
 import { keepPdfPages } from "../../lib/pdf-pages.js";
 import { renderPdfHeader } from "../../lib/poppler.js";
 import { download, upload } from "../../lib/storage.js";
@@ -64,9 +65,14 @@ import {
   studyRequest,
   vitalValues,
 } from "../studies/index.js";
-import { drainStorageDeletions, queueStorageDeletion } from "../storage-deletions/index.js";
+import {
+  drainStorageDeletions,
+  hasQueuedDeletion,
+  queueStorageDeletion,
+} from "../storage-deletions/index.js";
 import { studyClasses } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
+import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
 import { countMarkers, ruleTitle } from "./reports.title.js";
 
@@ -150,7 +156,12 @@ async function requireFileWrite(write: Promise<boolean>) {
  * Run the first classification alone so parallel calls can reuse its cached prompt.
  * Reclassification updates surviving pages only and cannot restore removed pages.
  */
-async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boolean) {
+async function sortFiles(
+  report: StoredReport,
+  usage: StepUsage,
+  reclassify: boolean,
+  reread: boolean,
+) {
   if (report.files.some((file) => file.skipReason === "identity" && file.pageClasses === null)) {
     throw new AppError(422, trimFailureMessage);
   }
@@ -160,6 +171,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   const lab: ReportPage[] = [];
   const labFiles: string[] = [];
   const labOnly: string[] = [];
+  const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
   let duplicates = report.files.filter((file) => file.skipReason === "duplicate").length;
@@ -186,7 +198,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
       try {
         const raw = await download(file.storagePath);
         const sha256 = file.sha256 ?? createHash("sha256").update(raw).digest("hex");
-        if (!file.pageClasses) {
+        if (!reread && !file.pageClasses) {
           const hashes = await repo.listProfileFileHashes(report.profileId, report.id);
           if (known.has(sha256) || hashes.includes(sha256)) {
             await assertJobClaim("write");
@@ -253,6 +265,18 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
         if (fresh) {
           connectionFailures = 0;
           batchSize = 4;
+          if (reread) {
+            if (fresh.length === 0) throw new AppError(422, readFailureMessage);
+            const flagged = fresh.flatMap((pageClass, index) =>
+              pageClass === "identity_document" ? [index + 1] : [],
+            );
+            if (flagged.length > 0) {
+              log.warn(
+                `reread report=${report.id} file=${file.id} pages=${flagged.join(",")} step=identity_check`,
+              );
+              throw new AppError(422, readFailureMessage);
+            }
+          }
           let next = 0;
           const pageClasses =
             file.pageClasses?.map((pageClass) =>
@@ -261,17 +285,16 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
           const kept = fresh.flatMap((pageClass, index) =>
             pageClass === "identity_document" ? [] : [index],
           );
-          if (kept.length === 0) {
-            await assertJobClaim("write");
-            await requireFileWrite(
-              repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
-            );
-            await drainStorageDeletions();
-            continue;
-          }
           if (kept.length < fresh.length) {
             await assertJobClaim("write");
             await queueStorageDeletion(file.storagePath, { untrimmed: true });
+            if (kept.length === 0) {
+              await requireFileWrite(
+                repo.updateReportFile(file.id, { sha256, pageClasses, skipReason: "identity" }),
+              );
+              await drainStorageDeletions();
+              continue;
+            }
             const trimmed = await keepPdfPages(item.raw!, kept);
             releaseFileBytes(item.raw!);
             item.raw = undefined;
@@ -286,6 +309,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             } finally {
               releaseFileBytes(trimmed);
             }
+          } else if (file.pageClasses === null && (await hasQueuedDeletion(file.storagePath))) {
+            throw new AppError(422, trimFailureMessage);
           }
           await assertJobClaim("write");
           if (pendingPath) {
@@ -302,6 +327,8 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
             pendingPath = undefined;
             file.storagePath = storagePath;
             await drainStorageDeletions();
+          } else if (reread) {
+            updates.set(file.id, { sha256, pageClasses });
           } else {
             await requireFileWrite(repo.updateReportFile(file.id, { sha256, pageClasses }));
           }
@@ -371,7 +398,7 @@ async function sortFiles(report: StoredReport, usage: StepUsage, reclassify: boo
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, labOnly, studyFiles, films };
+  return { lab, labFiles, labOnly, studyFiles, films, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -402,14 +429,17 @@ async function describeFindings(
   drafts: FindingDraft[],
   current: Visit,
   usage: FindingsUsage,
-  completed?: ReportReads,
+  usesOtherReports: boolean,
+  pending?: PendingJob,
 ) {
   const visits = [current];
-  const input = completed && JSON.stringify([drafts, visits]);
-  if (completed?.findings && completed.findings.input === input) return completed.findings.value;
+  const input = pending && JSON.stringify([drafts, visits]);
+  const kept = pending?.findings.value;
+  if (kept && kept.input === input) return kept.value;
+  pending?.findings.drop();
   try {
     const value = await writeFindings(drafts, visits, usage);
-    if (completed && input) completed.findings = { input, value };
+    if (input) pending?.keepFindings({ input, value }, usesOtherReports);
     return value;
   } catch (error) {
     if (error instanceof ClaimLostError) throw error;
@@ -663,7 +693,11 @@ type ReportReads = {
   fallbackDate?: string;
   mappings?: Awaited<ReturnType<typeof mapMarkers>>;
   narrative?: Awaited<ReturnType<typeof writeNarrative>>;
-  findings?: { input: string; value: Awaited<ReturnType<typeof writeFindings>> };
+};
+
+type PendingFindings = {
+  input: string;
+  value: Awaited<ReturnType<typeof writeFindings>>;
 };
 
 /** Each model reads its first file alone to warm its prompt cache for later calls. */
@@ -734,7 +768,7 @@ function fileLabs(
       labs.set(fileId, checkedLabName({}, firstText(pages)) ?? labs.get(fileId));
     }
   });
-  return [...labs].map(([id, labName]) => ({ id, labName: labName ?? null }));
+  return labs;
 }
 
 function checkRereadJobs(state: { latest: string; hasUnfinished: boolean } | undefined) {
@@ -750,8 +784,10 @@ type PendingReport = {
 function pendingReport(jobId: string, reportId: string) {
   const result = pendingSave<PendingReport & { profile: string }>("report", jobId, reportId);
   const studies = pendingSave<{ profile: string; reads: ReportReads }>("studies", jobId, reportId);
+  const findings = pendingSave<PendingFindings & { profile: string }>("findings", jobId, reportId);
   const missingAge = pendingSave<{ ownerUserId: string; reads: ReportReads }>("studies", reportId);
   function drop() {
+    findings.drop();
     result.drop();
     studies.drop();
   }
@@ -760,7 +796,8 @@ function pendingReport(jobId: string, reportId: string) {
     const profile = JSON.stringify([ownerUserId, profileId, dateOfBirth, sex, ancestry]);
     if (
       (result.value && result.value.profile !== profile) ||
-      (studies.value && studies.value.profile !== profile)
+      (studies.value && studies.value.profile !== profile) ||
+      (findings.value && findings.value.profile !== profile)
     ) {
       drop();
     }
@@ -771,13 +808,29 @@ function pendingReport(jobId: string, reportId: string) {
         return result.value;
       },
       keep(value: PendingReport) {
-        result.keep({ ...value, profile }, ownerUserId);
+        result.keep(
+          { ...value, profile },
+          ownerUserId,
+          reportId,
+          profileId,
+          `reports:${profileId}`,
+        );
+      },
+      findings,
+      keepFindings(value: PendingFindings, usesOtherReports: boolean) {
+        findings.keep(
+          { ...value, profile },
+          ownerUserId,
+          reportId,
+          profileId,
+          ...(usesOtherReports ? [`reports:${profileId}`] : []),
+        );
       },
       onMissingAge() {
         if (!studies.value) return;
         const { reads } = studies.value;
         studies.drop();
-        missingAge.keep({ ownerUserId, reads }, ownerUserId);
+        missingAge.keep({ ownerUserId, reads }, ownerUserId, reportId, profileId);
       },
       reportReads() {
         if (studies.value) return studies.value.reads;
@@ -786,7 +839,7 @@ function pendingReport(jobId: string, reportId: string) {
             ? missingAge.value.reads
             : { studies: new Map(), studyIds: [] };
         missingAge.drop();
-        studies.keep({ reads, profile }, ownerUserId);
+        studies.keep({ reads, profile }, ownerUserId, reportId, profileId);
         return reads;
       },
     };
@@ -831,7 +884,7 @@ export async function processReport(
   claim?: { id: string; attempts: number },
   saveUsage?: () => Promise<void>,
 ) {
-  const job = claim && pendingReport(claim.id, reportId);
+  const job = source === "job" && claim ? pendingReport(claim.id, reportId) : undefined;
   const report = await repo.findReportForProcessing(reportId);
   if (!report) job?.drop();
   if (report === null) return false;
@@ -853,7 +906,9 @@ export async function processReport(
     pending?.drop();
     return started === "skipped";
   }
-  const read = () => readReportFiles(report, usage, reclassify, skip, pending);
+  const reread =
+    source === "operator" && (report.status === "done" || report.status === "processing");
+  const read = () => readReportFiles(report, usage, reclassify, reread, skip, pending);
   try {
     const kept = pending?.value;
     if (claim && pending && kept) {
@@ -872,15 +927,20 @@ export async function processReport(
       }
       return Boolean(saved);
     }
-    return await claudeUser.run(report.ownerUserId, () =>
-      source === "job"
-        ? withJobRead(report.ownerUserId, usage, read, {
-            operatorRetry,
-            jobId: claim?.id,
-            saveUsage,
-          })
-        : read(),
-    );
+    return await claudeUser.run(report.ownerUserId, () => {
+      if (reread) {
+        return jobClaim.run(async () => {
+          if (!(await repo.findReportStatus(reportId))) throw new ClaimLostError("missing");
+          return true;
+        }, read);
+      }
+      if (source === "operator") return read();
+      return withJobRead(report.ownerUserId, usage, read, {
+        operatorRetry,
+        jobId: claim?.id,
+        saveUsage,
+      });
+    });
   } catch (error) {
     if (error instanceof ClaimLostError) {
       pending?.drop();
@@ -895,6 +955,7 @@ async function readReportFiles(
   report: StoredReport,
   usage: ReportUsage,
   reclassify: boolean,
+  reread: boolean,
   skip: (status: string) => boolean,
   pending?: PendingJob,
 ) {
@@ -902,10 +963,11 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, labOnly, studyFiles, films } = await sortFiles(
+  const { lab, labFiles, labOnly, studyFiles, films, updates } = await sortFiles(
     report,
     usage.classify,
     reclassify,
+    reread,
   );
   step(
     "sort",
@@ -988,12 +1050,31 @@ async function readReportFiles(
     };
   });
 
-  const labs = fileLabs(lab, labFiles, read?.extraction.lab?.name, studyLabs);
-  const labOf = new Map(labs.map((file) => [file.id, file.labName]));
+  const markers = read ? [...read.markerRows, ...read.derivedRows] : [];
+  const scored = read?.hasLab ? read : undefined;
+  if (reread) {
+    const previous = await repo.findReportSections(reportId);
+    if (!previous) throw new ClaimLostError("missing");
+    if (
+      (previous.markers > 0 && markers.length === 0) ||
+      (previous.studies > 0 && studyRows.length === 0) ||
+      (previous.hasScore && !scored) ||
+      (previous.hasNarrative && !scored?.narrative)
+    ) {
+      throw new AppError(422, readFailureMessage);
+    }
+  }
+
+  const labOf = fileLabs(lab, labFiles, read?.extraction.lab?.name, studyLabs);
+  const fileUpdates = [...new Set([...labOf.keys(), ...updates.keys()])].map((id) => ({
+    id,
+    ...(labOf.has(id) && { labName: labOf.get(id) ?? null }),
+    ...updates.get(id),
+  }));
   const current: Visit = {
     date: collectedAt ?? report.createdAt.toISOString().slice(0, 10),
     labName: read?.extraction.lab?.name ?? null,
-    markers: [...(read?.markerRows ?? []), ...(read?.derivedRows ?? [])].flatMap(
+    markers: markers.flatMap(
       ({ markerKey, value, valueText, unit, status, calibratedLow, calibratedHigh }) =>
         markerKey
           ? [{ markerKey, value, valueText, unit, status, calibratedLow, calibratedHigh }]
@@ -1015,32 +1096,51 @@ async function readReportFiles(
       })),
     })),
   };
-  const scored = read?.hasLab ? read : undefined;
-  const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
+  const patterns = scored?.output.patterns ?? [];
   const dated = { id: reportId, createdAt: report.createdAt, date: current.date };
   const propose = proposeLinks.bind(null, report.ownerUserId, report.profileId, dated, current);
-  await propose();
-  const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
-  const {
-    findings: drafts,
-    doctorQuestions,
-    headline,
-  } = buildFindings(current, earlier, scored?.output.patterns ?? [], later, typicalGap);
-  const findings = await describeFindings(reportId, drafts, current, usage.findings, completed);
-  step(
-    "findings",
-    ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
-  );
-
+  const build = async (first?: Parameters<typeof engineFindings>[1]) => {
+    const earlier = await findEarlierVisits(report.profileId, reportId, current.date);
+    if (!first) await propose();
+    const { later, typicalGap } = await loadLaterVisits(report.profileId, reportId, current.date);
+    const built = buildFindings(current, earlier, patterns, later, typicalGap);
+    const {
+      findings: drafts,
+      doctorQuestions,
+      headline,
+    } = first ? restoreMissingRisks(current, first.drafts, built) : built;
+    const usesOtherReports =
+      !first &&
+      pending !== undefined &&
+      (earlier.length > 0 || later.length > 0) &&
+      JSON.stringify(drafts) !== JSON.stringify(buildFindings(current, [], patterns).findings);
+    const findings = first
+      ? engineFindings(drafts, first)
+      : await describeFindings(
+          reportId,
+          drafts,
+          current,
+          usage.findings,
+          usesOtherReports,
+          pending,
+        );
+    step(
+      "findings",
+      ` drafts=${drafts.length} kept=${findings.length} earlier=${earlier.length} later=${later.length}`,
+    );
+    const historyIds = [...new Set([...earlier, ...later].map((visit) => visit.reportId))];
+    return { drafts, findings, doctorQuestions, headline, historyIds };
+  };
+  let result = await build();
   const title = ruleTitle({
-    markerCount: countMarkers([...(read?.markerRows ?? []), ...(read?.derivedRows ?? [])]),
+    markerCount: countMarkers(markers),
     markerDate: collectedAt,
     studies: studyRows.map(({ study }) => study),
     uploadDate: report.createdAt.toISOString().slice(0, 10),
   });
   const emptyLabs =
     read && !read.markerFiles.has(null) ? labOnly.filter((id) => !read.markerFiles.has(id)) : [];
-  const save = () =>
+  const persist = ({ findings, doctorQuestions, headline, historyIds }: typeof result) =>
     repo.saveReportResult(
       reportId,
       {
@@ -1062,17 +1162,27 @@ async function readReportFiles(
         narrative: scored?.narrative ? withHeadline(scored.narrative, headline) : null,
         narrativeStatus: scored ? (scored.narrative ? "done" : "failed") : null,
       },
-      read ? [...read.markerRows, ...read.derivedRows] : [],
+      markers,
       read?.suggestions ?? [],
       read?.followUpRows ?? [],
       studyRows,
       findings.map((finding) => ({ ...finding, reportId })),
-      labs,
+      fileUpdates,
       skip,
       pending?.jobId,
       removeDetectedLinks,
+      historyIds,
       emptyLabs,
     );
+  const save = async () => {
+    const saved = await persist(result);
+    if (saved !== "stale") return saved;
+    pending?.findings.drop();
+    result = await build(result);
+    const retried = await persist(result);
+    if (retried === "stale") throw new Error("Report history changed during save");
+    return retried;
+  };
   const saved = await finishReport(reportId, { propose, save }, pending);
   if (saved === "skipped") return true;
   if (!saved) {

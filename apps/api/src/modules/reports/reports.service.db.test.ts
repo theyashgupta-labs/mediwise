@@ -4,7 +4,15 @@ import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { findings, jobs, profiles, readUsage, reports, userKeys } from "../../db/schema.js";
+import {
+  creditsLedger,
+  findings,
+  jobs,
+  profiles,
+  readUsage,
+  reports,
+  userKeys,
+} from "../../db/schema.js";
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import { log } from "../../middleware/logger.js";
 import { reportUsage, stepUsage, usageTotals } from "../extraction/index.js";
@@ -446,4 +454,64 @@ test("deleting a report paused by the monthly cap preserves its daily cost", asy
 
   expect(await db.$count(reports, eq(reports.id, reportId))).toBe(0);
   expect(await userCostCentsLastDay(owner)).toBeCloseTo(cost, 8);
+});
+
+test.each([
+  { history: [], blocked: false, refund: false },
+  { history: ["failed", "done"], blocked: false, refund: false },
+  { history: ["done", "failed"], blocked: false, refund: true },
+  { history: ["queued"], blocked: true, refund: false },
+  { history: ["running"], blocked: true, refund: false },
+  { history: ["paused_budget"], blocked: true, refund: false },
+  { history: ["running", "done"], blocked: true, refund: false },
+] as const)("jobs $history set deletion and refund eligibility", async (scenario) => {
+  const { history, blocked, refund } = scenario;
+  const owner = randomUUID();
+  const { profileId } = await insertDenseHistory(owner, []);
+  const reportId = randomUUID();
+  onTestFinished(async () => {
+    forgetUserKey(owner);
+    await db.delete(creditsLedger).where(eq(creditsLedger.userId, owner));
+    await db.delete(jobs).where(eq(jobs.userId, owner));
+    await db.delete(profiles).where(eq(profiles.id, profileId));
+    await db.delete(userKeys).where(eq(userKeys.userId, owner));
+  });
+  await db.insert(reports).values({
+    id: reportId,
+    profileId,
+    sourceKind: "pdf",
+    status: "processing",
+  });
+  await db.insert(creditsLedger).values({ userId: owner, reportId, delta: -1, reason: "upload" });
+  for (const [index, status] of history.entries()) {
+    await db.insert(jobs).values({
+      userId: owner,
+      kind: "process_report",
+      payload: { userId: owner, reportId },
+      status,
+      createdAt: new Date(Date.UTC(2025, 0, 1, 0, index)),
+    });
+  }
+
+  const otherId = randomUUID();
+  await db.insert(reports).values({ id: otherId, profileId, sourceKind: "pdf", status: "done" });
+  await db.insert(jobs).values({
+    userId: owner,
+    kind: "process_report",
+    payload: { userId: owner, reportId: otherId },
+    status: refund ? "done" : "failed",
+    createdAt: new Date("2025-01-02"),
+  });
+
+  if (blocked) await expect(deleteReport(owner, reportId)).rejects.toMatchObject({ status: 409 });
+  else await deleteReport(owner, reportId);
+
+  expect(await db.$count(reports, eq(reports.id, reportId))).toBe(blocked ? 1 : 0);
+  const ledger = await db
+    .select({ reason: creditsLedger.reason, delta: creditsLedger.delta })
+    .from(creditsLedger)
+    .where(eq(creditsLedger.reportId, reportId));
+  expect(ledger.filter((row) => row.reason === "refund")).toEqual(
+    refund ? [{ reason: "refund", delta: 1 }] : [],
+  );
 });

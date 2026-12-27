@@ -5,9 +5,17 @@ import { db } from "../../db/client.js";
 import { profiles, reports, reportFiles, storageDeletions } from "../../db/schema.js";
 import {
   finishDeletions,
+  hasQueuedDeletion,
   listRemovablePaths,
   queueStorageDeletion,
 } from "./storage-deletions.repo.js";
+
+test("a queued original matches only its exact path before removal is due", async () => {
+  const prefix = `${randomUUID()}/report/`;
+  await queueStorageDeletion(prefix + "0.pdf", { untrimmed: true });
+  expect(await hasQueuedDeletion(prefix + "0.pdf")).toBe(true);
+  expect(await hasQueuedDeletion(prefix + "1.pdf")).toBe(false);
+});
 
 test("retrying a trim keeps the original one-hour deadline", async () => {
   const path = `${randomUUID()}/report/0.pdf`;

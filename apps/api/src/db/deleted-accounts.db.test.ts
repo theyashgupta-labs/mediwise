@@ -859,6 +859,7 @@ test.each(["done", "failed", "draft", "queued", "paused"] as const)(
 
 test("A debit waiting for report deletion takes no credit after the deletion commits.", async () => {
   const { userId, reportId } = await fixture();
+  await cipherFor(userId);
   await insertGrant(userId, 1, "Test");
   const results = await raceAfterWrite(
     reports,

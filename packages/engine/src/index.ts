@@ -82,6 +82,7 @@ export {
   maxDoctorQuestions,
   openFindingFallback,
   reopenedAlert,
+  restoreMissingRisks,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {

@@ -136,8 +136,12 @@ function statusText(status: VisitMarker["status"]) {
   return status ? `${status} status` : "no status";
 }
 
+function changeQuestionStart(name: string) {
+  return `My ${name} went from `;
+}
+
 function changeQuestion(name: string, a: string, b: string) {
-  return `My ${name} went from ${a} to ${b}. What could explain this change?`;
+  return `${changeQuestionStart(name)}${a} to ${b}. What could explain this change?`;
 }
 
 /**
@@ -432,6 +436,57 @@ function riskFinding({ entry, row, value }: Picked): Draft {
       value: value ?? row.value ?? "",
       unit: entry.unit,
     }),
+  };
+}
+
+export function restoreMissingRisks(
+  current: Visit,
+  previous: Pick<FindingDraft, "kind" | "citedKeys">[],
+  rebuilt: ReturnType<typeof buildFindings>,
+  dropped?: { keys: ReadonlySet<string>; questions: string[] },
+) {
+  const missing = new Set(
+    previous.flatMap(({ kind, citedKeys }) =>
+      kind === "change" || kind === "risk" ? citedKeys : [],
+    ),
+  );
+  const covered = new Set(
+    rebuilt.findings.flatMap((row) =>
+      isSettled(row) || (row.kind !== "link" && row.askDoctor) ? row.citedKeys : [],
+    ),
+  );
+  for (const key of covered) missing.delete(key);
+  if (dropped?.questions.length) {
+    for (const key of dropped.keys) {
+      if (covered.has(key)) continue;
+      const name = catalog.get(key)?.entry.name;
+      if (name && dropped.questions.some((q) => q.startsWith(changeQuestionStart(name)))) {
+        missing.add(key);
+      }
+    }
+  }
+  if (!missing.size) return rebuilt;
+  const picked = pickMarkers(current);
+  const risks = [...missing].flatMap((key) => {
+    const item = picked.get(key);
+    return item?.row.status === "risk" ? [riskFinding(item)] : [];
+  });
+  const questions = risks.flatMap(({ askDoctor }) => askDoctor ?? []);
+  const changes = new Set(
+    rebuilt.findings.flatMap(({ kind, citedKeys }) => (kind === "change" ? citedKeys : [])),
+  );
+  return {
+    ...rebuilt,
+    findings: [
+      ...rebuilt.findings,
+      ...risks
+        .filter((risk) => !changes.has(risk.citedKeys[0]!))
+        .map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
+    ],
+    doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
+      0,
+      Math.max(maxDoctorQuestions, questions.length),
+    ),
   };
 }
 

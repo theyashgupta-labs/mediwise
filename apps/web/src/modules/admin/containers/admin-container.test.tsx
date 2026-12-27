@@ -51,9 +51,9 @@ const history = {
   eventLimit: 200,
 };
 const failed = [
-  { id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream" },
-  { id: "r2", createdAt: "2026-10-14T04:00:00.000Z", errorClass: "daily_limit" },
-  { id: "r3", createdAt: "2026-10-14T03:00:00.000Z", errorClass: "read_stopped" },
+  { id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream", canRetry: true },
+  { id: "r2", createdAt: "2026-10-14T04:00:00.000Z", errorClass: "daily_limit", canRetry: true },
+  { id: "r3", createdAt: "2026-10-14T03:00:00.000Z", errorClass: "read_stopped", canRetry: true },
 ];
 
 const shell = { "GET /me": () => me, "GET /profiles": () => [selfProfile] };

@@ -149,7 +149,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `ANTHROPIC_EXTRACT_MODEL` | no | Default `claude-haiku-5-5`. Reads the values off the report. |
 | `ANTHROPIC_NARRATIVE_MODEL` | no | Default `claude-haiku-5-5`. Writes the report narrative. |
 | `ANTHROPIC_FINDINGS_MODEL` | no | Default `claude-haiku-5-5`. Writes the text of each finding. |
-| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. For a Claude call that may be billed but returns no usage, we count its estimated input (at most 100,000 tokens) and its output limit (at most 16,000 tokens) at the price of its model. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
+| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. For a Claude call that may be billed but returns no usage, we count its estimated input (at most 100,000 tokens) and its output limit (at most 16,000 tokens) at the price of its model. If the SDK retries a call, we use only the final result and count the allowance at most once. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
 | `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. Cached Hindi stays available. Queued reads and automatic worker retries continue subject to the monthly cap. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
@@ -590,7 +590,7 @@ Do these steps in this order on `mediwise-prod`:
 
 4. Make sure that the log line gives the number of done reports.
 
-A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. To get the lab of each file and study, read the report again with `pnpm db:reread-reports --keep-classes`. That costs one read for each report.
+A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. Run `pnpm db:reread-reports` to get the lab for each file and study. The command uses stored page classes by default. It costs one read per report.
 
 ### Consent records (MEDI-165)
 
@@ -738,7 +738,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). The command reads `done` reports again with Claude. The command does not read a report again if one of its `process_report` jobs is unfinished. It also does not read a report again if its latest job failed. It logs the error and counts the report as failed for this run. It classifies the pages of every file again (one Haiku call per file) and stores the new classes. Add `--keep-classes` to use the stored classes. One Claude extraction and one narrative call per report. A report that fails stays `done` with its old results. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. A re-read never removes a file or page. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -746,7 +746,17 @@ Run these from `apps/api` with the target environment loaded.
 
 ### Before a re-read
 
-A re-read counts toward the monthly cap. The command does not check the cap. A large run can pause user reads until the next month or until you increase the cap.
+The command retries reports in `processing` with saved results. It skips a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts them as failures. After a failure, the command restores `done` only if the report has no unfinished job.
+
+The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
+
+A re-read fails if Claude identifies a page as an identity document. It also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
+
+Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
+
+A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
+
+The command stops the entire run when spending reaches either cap. The warning gives the cap, the first unread report ID and the number of unread reports. When the budget permits, run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 
@@ -771,6 +781,7 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
 - Each rate limit counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
 - Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
+- Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.
 - Only the API process that keeps an unsaved result can retry the save without another Claude call.
 - CORS allows the origins in `CORS_ORIGINS` only.
 
