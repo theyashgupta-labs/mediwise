@@ -223,13 +223,26 @@ async function settled(page: Page, route: string, ready: Locator) {
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map((animation) => animation.finished.catch(() => undefined)),
-    );
   });
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const active = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.effect?.getComputedTiming().iterations !== Infinity &&
+                (animation.pending || animation.playState !== "finished"),
+            );
+        await frame();
+        if (active()) return true;
+        await frame();
+        return active();
+      }),
+    )
+    .toBe(false);
   await expect(ready).toBeVisible();
 }
 

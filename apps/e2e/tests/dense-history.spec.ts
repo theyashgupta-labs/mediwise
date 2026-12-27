@@ -549,10 +549,14 @@ for (const width of [360, 390]) {
     }
 
     const corner = await launcher.boundingBox();
-    expect(corner).not.toBeNull();
-    for (const tab of await tabs.all()) {
+    if (!corner) throw new Error("Missing Ask launcher bounds");
+    const links = await tabs.all();
+    expect(links).toHaveLength(5);
+    for (const tab of links) {
       const tabBox = await tab.boundingBox();
-      if (!corner || !tabBox) continue;
+      if (!tabBox) throw new Error(`Missing tab bounds for ${await tab.getAttribute("href")}`);
+      expect(tabBox.width).toBeGreaterThan(0);
+      expect(tabBox.height).toBeGreaterThan(0);
       const apart =
         corner.x + corner.width <= tabBox.x ||
         tabBox.x + tabBox.width <= corner.x ||
@@ -867,6 +871,8 @@ for (const locale of ["en", "hi"] as const) {
     expect(layout.pagedRows).toBe(layout.rows);
     expect(new Set(layout.placed).size).toBe(layout.atoms);
     expect(layout.placed).toHaveLength(layout.atoms);
+    const expectedIds = Array.from({ length: layout.atoms }, (_, index) => String(index));
+    expect(layout.placed).toEqual(expectedIds);
     expect(layout.tallest, "no page box grows past one page").toBeLessThanOrEqual(layout.limit);
     expect(layout.footers.length).toBeGreaterThan(1);
     for (const footer of layout.footers) expect(footer).toContain("Moon Labs");

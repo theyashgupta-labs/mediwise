@@ -20,14 +20,26 @@ async function expectSafe(control: Locator, minimum = top) {
 test("public pages keep their first link below the status bar", async ({ page }) => {
   await setTopInset(page);
   const logo = page.locator('a[href="/"]').first();
-  for (const path of ["/login", "/signup", "/forgot-password", "/reset-password"]) {
-    await page.goto(path);
+  for (const [path, name] of Object.entries({
+    "/login": "Sign in",
+    "/signup": "Create an account",
+    "/forgot-password": "Reset your password",
+    "/reset-password": "This link does not work",
+    "/privacy": "Privacy policy",
+    "/terms": "Terms of use",
+    "/refunds": "Refund policy",
+    "/contact": "Contact",
+    "/delete-account": "Delete your MediWise account",
+  })) {
+    const response = await page.goto(path);
+    expect(response?.ok()).toBe(true);
+    expect(response?.request().redirectedFrom()).toBeNull();
+    await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
     await expectSafe(logo);
-    await expect(logo.locator("..")).toHaveCSS("padding-top", "110px");
-  }
-  for (const path of ["/privacy", "/terms", "/refunds", "/contact", "/delete-account"]) {
-    await page.goto(path);
-    await expectSafe(logo);
+    expect(new URL(page.url()).pathname).toBe(path);
+    if (["/login", "/signup", "/forgot-password", "/reset-password"].includes(path)) {
+      await expect(logo.locator("..")).toHaveCSS("padding-top", "110px");
+    }
     if (path === "/privacy") {
       const covered = await logo.evaluate((link) => {
         const { x, y, width } = link.getBoundingClientRect();
