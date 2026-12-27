@@ -304,12 +304,6 @@ async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool,
   return null;
 }
 
-/**
- * A change in database row order can change the summary hash and buy the summary again.
- *
- * @remarks
- * The last row wins, so put the preferred row last.
- */
 function byRow(a: Parameters<typeof preference>[0], b: Parameters<typeof preference>[0]) {
   const order = preference(b) - preference(a);
   if (order !== 0) return order;
