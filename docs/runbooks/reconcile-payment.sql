@@ -5,4 +5,5 @@
 INSERT INTO jobs (kind, payload, run_after)
 SELECT 'reconcile_payment', jsonb_build_object('orderId', id), now()
 FROM payment_orders
-WHERE id = $1::uuid;
+WHERE id = $1::uuid
+RETURNING id;

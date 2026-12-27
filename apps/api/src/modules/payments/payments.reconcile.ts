@@ -93,10 +93,11 @@ async function purchaseForCheck(order: Order, paymentId: string) {
   const inserted = await repo.recordPurchase(order, paymentId, undefined, {
     allowPriorRefund: false,
   });
-  const purchase = await repo.findPurchase(order.id);
   if (inserted) {
     log.info(`payment credited order=${order.id} source=reconcile_payment`);
-  } else if (!purchase) {
+  }
+  const purchase = await repo.findPurchase(order.id);
+  if (!inserted && !purchase) {
     alert(order.id, inserted === undefined ? "refund" : "purchase_conflict");
   }
   return { purchase, inserted };
@@ -112,7 +113,7 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
   );
   const ids = inspect(attempts, order, final);
   if (!ids.length) {
-    log.info(`payment check order=${orderId} result=no_payment`);
+    log.info(`payment check order=${orderId} result=no_qualifying_payment`);
     if (final && (order.providerPaymentId || (await repo.findPurchase(orderId)))) {
       alert(orderId, "missing_payment");
     }

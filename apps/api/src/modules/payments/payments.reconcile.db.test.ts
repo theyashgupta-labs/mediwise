@@ -11,9 +11,10 @@ import { jobClaim } from "../../lib/job-claim.js";
 import { log } from "../../middleware/logger.js";
 import { getCreditSummary } from "../credits/index.js";
 import { reconcilePayment, recordReviewedPurchase } from "./payments.reconcile.js";
-import { findOrderById, insertOrder, recordRefund } from "./payments.repo.js";
+import * as repo from "./payments.repo.js";
 import { handleWebhook } from "./payments.service.js";
 
+const { findOrderById, insertOrder, recordRefund } = repo;
 const secret = "test-secret";
 const webhook = readFileSync(
   new URL("../../../fixtures/cashfree/payment-success.json", import.meta.url),
@@ -106,6 +107,21 @@ async function setup(delays: number[] = []) {
   };
 }
 
+test("a committed purchase is logged even if the next ledger read fails", async () => {
+  const { id, check, ledger } = await setup();
+  const info = vi.spyOn(log, "info");
+  const firstRead = repo.findPurchase;
+  vi.spyOn(repo, "findPurchase")
+    .mockImplementationOnce(firstRead)
+    .mockRejectedValueOnce(new Error("read failed"));
+
+  await expect(check()).rejects.toThrow("read failed");
+  expect(await ledger()).toMatchObject([{ reason: "purchase", delta: 5 }]);
+  expect(info).toHaveBeenCalledExactlyOnceWith(
+    `payment credited order=${id} source=reconcile_payment`,
+  );
+});
+
 test("a paused checkout can receive one pack across a check and a late webhook", async () => {
   const { check, payments, payment, ledger, deliver, userId } = await setup();
   payments.mockResolvedValue(response([{ payment_status: "FAILED" }, payment, payment]));
@@ -132,10 +148,14 @@ test.each([
 ])("both paths reject conflicting payment evidence %o", async (change) => {
   const { id, payments, payment, detail, check, review, ledger } = await setup();
   const invalid = { ...payment, ...change };
+  const info = vi.spyOn(log, "info");
   payments.mockResolvedValue(response([invalid]));
   detail(invalid);
   await check();
   const pending = "payment_status" in change && change.payment_status === "PENDING";
+  expect(info).toHaveBeenCalledExactlyOnceWith(
+    `payment check order=${id} result=no_qualifying_payment`,
+  );
   expectAlert(id, pending ? "pending" : "invalid_payment");
   await expect(review()).rejects.toMatchObject({ category: "mismatch" });
   expect(await ledger()).toEqual([]);
@@ -254,7 +274,9 @@ test.each(["FAILED", "USER_DROPPED", "NOT_ATTEMPTED", "empty", "missing"])(
     await check();
     expect(await ledger()).toEqual([]);
     expect(log.warn).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledExactlyOnceWith(`payment check order=${id} result=no_payment`);
+    expect(info).toHaveBeenCalledExactlyOnceWith(
+      `payment check order=${id} result=no_qualifying_payment`,
+    );
     await deliver();
     expect(await ledger()).toMatchObject([{ delta: 5 }]);
   },
