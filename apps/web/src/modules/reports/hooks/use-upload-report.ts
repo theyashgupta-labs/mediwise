@@ -1,5 +1,5 @@
 import { reportFilesSchema } from "@mediwise/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
@@ -17,7 +17,22 @@ import { toReportFile } from "./use-selected-files";
 
 const pendingDeletes = new Set<string>();
 
-async function withDeleteTimeout<T>(request: Promise<T>) {
+function hasStatus(error: unknown, ...statuses: number[]) {
+  return error instanceof ProblemError && statuses.includes(error.status);
+}
+
+async function cleanup(id: string, replacement = false) {
+  const request = replacement
+    ? deleteReportDraft(id).catch(async (error: unknown) => {
+        if (!hasStatus(error, 404)) throw error;
+        const report = await getReport(id).catch((lookupError: unknown) => {
+          if (!hasStatus(lookupError, 409)) throw lookupError;
+        });
+        if (!report) return;
+        if (report.status === "done") return true;
+        return deleteReport(id);
+      })
+    : deleteReport(id);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -26,6 +41,11 @@ async function withDeleteTimeout<T>(request: Promise<T>) {
         timer = setTimeout(reject, 10_000);
       }),
     ]);
+  } catch (error) {
+    if (hasStatus(error, 404)) return false;
+    if (hasStatus(error, 409)) return true;
+    if (error instanceof Error && error.message) throw error;
+    throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
   } finally {
     clearTimeout(timer);
   }
@@ -33,44 +53,11 @@ async function withDeleteTimeout<T>(request: Promise<T>) {
 
 async function deleteDraft(id: string) {
   try {
-    await withDeleteTimeout(deleteReport(id));
-  } catch (error) {
-    if (!(error instanceof ProblemError && [404, 409].includes(error.status))) {
-      pendingDeletes.add(id);
-      return;
-    }
+    await cleanup(id);
+    pendingDeletes.delete(id);
+  } catch {
+    pendingDeletes.add(id);
   }
-  pendingDeletes.delete(id);
-}
-
-async function deleteUnlessRead(id: string) {
-  const report = await getReport(id).catch((error: unknown) => {
-    if (error instanceof ProblemError && [404, 409].includes(error.status)) return;
-    throw error;
-  });
-  if (!report) return false;
-  if (report.status === "done") return true;
-  await deleteReport(id);
-  return false;
-}
-
-async function deleteReplacedUpload(id: string) {
-  try {
-    await deleteReportDraft(id);
-    return false;
-  } catch (error) {
-    if (error instanceof ProblemError && error.status === 404) return deleteUnlessRead(id);
-    throw error;
-  }
-}
-
-function cleanupReplacement(id: string) {
-  return withDeleteTimeout(deleteReplacedUpload(id)).catch((error: unknown) => {
-    if (error instanceof ProblemError && error.status === 404) return false;
-    if (error instanceof ProblemError && error.status === 409) return true;
-    if (error instanceof Error && error.message) throw error;
-    throw new Error(reportsMessages(getT()).upload.errors.failed, { cause: error });
-  });
 }
 
 /**
@@ -80,7 +67,6 @@ function cleanupReplacement(id: string) {
  * Resolves with the report id. `progress` holds one 0 to 1 fraction per file, in input order.
  */
 export function useUploadReport() {
-  const queryClient = useQueryClient();
   const [progress, setProgress] = useState<number[]>([]);
   const pending = useRef<{ id: string; files: File[]; profileId: string } | null>(null);
 
@@ -89,7 +75,7 @@ export function useUploadReport() {
     try {
       await markReportUploaded(id, retry ? profileId : undefined);
     } catch (error) {
-      if (error instanceof ProblemError && [403, 409, 422].includes(error.status)) {
+      if (hasStatus(error, 403, 409, 422)) {
         pending.current = null;
         await deleteDraft(id);
       } else {
@@ -106,23 +92,22 @@ export function useUploadReport() {
       const described = reportFilesSchema.parse(files.map(toReportFile));
       const previous = pending.current;
       const sameFiles =
-        previous !== null &&
-        files.length === previous.files.length &&
+        files.length === previous?.files.length &&
         files.every((file, index) => file === previous.files[index]);
-      let kept = false;
+      let kept: boolean | void = false;
       if (sameFiles && previous.profileId !== profileId) {
-        kept = await cleanupReplacement(previous.id);
+        kept = await cleanup(previous.id, true);
       } else if (sameFiles) {
         try {
           return await confirmUpload(previous.id, files, profileId, true);
         } catch (error) {
-          if (!(error instanceof ProblemError && [404, 409].includes(error.status))) throw error;
+          if (!hasStatus(error, 404, 409)) throw error;
         }
       }
 
       setProgress(files.map(() => 0));
       if (previous && !sameFiles) {
-        kept = await cleanupReplacement(previous.id).catch(() => false);
+        kept = await cleanup(previous.id, true).catch(() => false);
       }
       if (pendingDeletes.size) await Promise.all([...pendingDeletes].map(deleteDraft));
       const { id, uploadUrls } = await createReport({ profileId, files: described });
@@ -148,10 +133,10 @@ export function useUploadReport() {
       }
       return confirmUpload(id, files, profileId);
     },
-    onSuccess: () =>
+    onSuccess: (_id, _input, _result, { client }) =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["reports"] }),
-        queryClient.invalidateQueries({ queryKey: ["me"] }),
+        client.invalidateQueries({ queryKey: ["reports"] }),
+        client.invalidateQueries({ queryKey: ["me"] }),
       ]),
   });
   return { upload, progress };
