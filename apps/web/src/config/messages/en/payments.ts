@@ -46,7 +46,7 @@ export const payments = {
   buy: {
     title: "Buy report credits",
     loadError: "We could not load the credit packs.",
-    empty: () => "No credit packs are available.",
+    empty: "No credit packs are available.",
     checkoutError: "The payment window did not open. Try again.",
     buy: "Buy",
     buyPack: (label: string) => `Buy ${label}`,

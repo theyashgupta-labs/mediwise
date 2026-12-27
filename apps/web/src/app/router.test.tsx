@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,8 +14,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
-import { fakeNetwork, never, problem } from "@/test/render-app";
-import { router } from "./router";
+import { fakeNetwork, familyNetwork, never, problem } from "@/test/render-app";
+import { router, showStartupLoading } from "./router";
 import { routeTree } from "@/routeTree.gen";
 
 const token = "a".repeat(43);
@@ -241,29 +241,34 @@ test("a chunk error gives the update message a page heading", async () => {
   expect(screen.queryByRole("link")).toBeNull();
 });
 
-test.each(["/auth/callback", "/admin"])("loading appears while %s waits", async (path) => {
+function renderStartup(path: string) {
+  const app = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  showStartupLoading(app);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={app} />
+    </QueryClientProvider>,
+  );
+  return app;
+}
+
+test.each(["/auth/callback", "/admin", "/credits"])("loading appears on cold %s", async (path) => {
   auth.enter("sample");
   const requests = fakeNetwork({ "GET /admin/failed-reports": never });
   const session = vi.spyOn(auth, "getSession");
-  if (path === "/auth/callback") session.mockImplementation(() => new Promise(() => {}));
+  if (path !== "/admin") session.mockImplementation(() => new Promise(() => {}));
   try {
-    const app = createRouter({
-      routeTree,
-      history: createMemoryHistory({ initialEntries: [path] }),
-      defaultPendingComponent: router.options.defaultPendingComponent,
-      defaultPendingMs: router.options.defaultPendingMs,
-    });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={app} />
-      </QueryClientProvider>,
-    );
+    renderStartup(path);
     if (path === "/admin") {
       await vi.waitFor(() =>
         expect(requests.some(({ path }) => path === "/admin/failed-reports")).toBe(true),
       );
     }
-    expect((await screen.findAllByText("Loading")).length).toBeGreaterThan(0);
+    const loading = await screen.findAllByText("Loading", {}, { timeout: 500 });
+    expect(loading.length).toBeGreaterThan(0);
   } finally {
     session.mockRestore();
   }
@@ -289,4 +294,31 @@ test("retry loads the failed route again without going home", async () => {
   failing = false;
   await userEvent.click(retry);
   expect(await screen.findByRole("heading", { name: "Sample recovered" })).toBeTruthy();
+});
+
+test("a warm child navigation keeps the credits page while the admin guard waits", async () => {
+  auth.enter("sample");
+  let finish = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    finish = () => resolve(problem(404));
+  });
+  const requests = familyNetwork({ "GET /admin/failed-reports": () => pending });
+  const app = renderStartup("/credits");
+  const heading = await screen.findByRole("heading", { level: 1, name: "Report credits" });
+  let navigation: Promise<void> | undefined;
+  try {
+    await act(async () => {
+      navigation = app.navigate({ to: "/admin" });
+      await vi.waitFor(() =>
+        expect(requests.some(({ path }) => path === "/admin/failed-reports")).toBe(true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+  } finally {
+    finish();
+    await act(async () => {
+      await navigation;
+    });
+  }
 });

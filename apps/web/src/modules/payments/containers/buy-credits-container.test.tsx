@@ -112,7 +112,9 @@ describe.each(["en", "hi"] as const)("the checkout in %s", (locale) => {
     await app.renderApp("/credits", { locale });
 
     expect(await screen.findByText(t.credits.none)).toBeTruthy();
-    expect(await screen.findByText("No credit packs are available.")).toBeTruthy();
+    const empty =
+      locale === "en" ? "No credit packs are available." : "कोई क्रेडिट पैक उपलब्ध नहीं है।";
+    expect(await screen.findByText(empty)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: t.payments.buy.title })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.payments.buy.buy })).toBeNull();
   });

@@ -1,4 +1,3 @@
-import { payments as english } from "../en/payments";
 import type { Messages } from "..";
 import { plural } from "../plural";
 import { review } from "../review";
@@ -55,7 +54,7 @@ export const payments: Messages["payments"] = {
   buy: {
     title: "रिपोर्ट क्रेडिट खरीदें",
     loadError: "हम क्रेडिट पैक लोड नहीं कर सके।",
-    empty: english.buy.empty,
+    empty: review("कोई क्रेडिट पैक उपलब्ध नहीं है।"),
     checkoutError: review("पेमेंट विंडो नहीं खुली। फिर से कोशिश करें।"),
     buy: "खरीदें",
     buyPack: (label: string) => `${label} खरीदें`,
@@ -70,8 +69,6 @@ export const payments: Messages["payments"] = {
           other: `पेमेंट मिल गया। हमने आपके खाते में ${formatCount("hi", n)} रिपोर्ट क्रेडिट जोड़ दिए।`,
         }),
       ),
-    late: review(
-      "आपके बैंक ने अभी पेमेंट पक्का नहीं किया है। पक्का होने पर आपके क्रेडिट यहाँ दिखेंगे।",
-    ),
+    late: review("आपके बैंक ने अभी पेमेंट पक्का नहीं किया है। पक्का होने पर आपके क्रेडिट यहाँ दिखेंगे।"),
   },
 };

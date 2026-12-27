@@ -451,9 +451,7 @@ test.each(["response", "exception"])(
       await userEvent.click(within(display).getByRole("combobox"));
       await userEvent.click(await screen.findByRole("option", { name: localeNames.hi }));
 
-      expect(
-        await screen.findByText("We could not save your language choice to your account."),
-      ).toBeTruthy();
+      expect(await screen.findByText(messages.hi.common.localeSaveError)).toBeTruthy();
       expect(await screen.findByRole("heading", { name: messages.hi.settings.title })).toBeTruthy();
       expect(localStorage.getItem("locale")).toBe("hi");
     } finally {

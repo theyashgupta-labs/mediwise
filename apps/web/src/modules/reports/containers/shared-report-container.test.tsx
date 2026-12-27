@@ -72,16 +72,18 @@ const shared = {
   },
 };
 
-test("a share opened offline loads once when the reader reconnects and retries", async () => {
+test.each(["en", "hi"] as const)("an offline share in %s opens once on retry", async (locale) => {
   const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   try {
     const requests = fakeNetwork({ "GET /share/sample": () => shared });
-    await renderApp("/share/sample", { signedIn: false });
-    expect(
-      await screen.findByText("Connect to the internet to see this shared report."),
-    ).toBeTruthy();
-    expect(screen.queryByText(messages.en.common.loading)).toBeNull();
-    const retry = screen.getByRole("button", { name: messages.en.common.retry });
+    await renderApp("/share/sample", { signedIn: false, locale });
+    const message =
+      locale === "en"
+        ? "Connect to the internet to see this shared report."
+        : "यह साझा रिपोर्ट देखने के लिए इंटरनेट से जुड़ें।";
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText(messages[locale].common.loading)).toBeNull();
+    const retry = screen.getByRole("button", { name: messages[locale].common.retry });
     await userEvent.click(retry);
     expect(requests.filter(({ path }) => path === "/share/sample")).toHaveLength(0);
     connection.mockReturnValue(true);
@@ -116,7 +118,7 @@ test("a layout failure allows retry without another share open", async () => {
   expect(requests.filter(({ path }) => path === "/share/sample")).toHaveLength(1);
 });
 
-test("a failed print module download offers a fresh page load", async () => {
+test("print retry keeps the report offline and reloads only after reconnect", async () => {
   fakeNetwork({ "GET /share/sample": () => shared });
   vi.doMock("../config/paginate", () => {
     throw new Error("Module unavailable");
@@ -126,8 +128,19 @@ test("a failed print module download offers a fresh page load", async () => {
     expect(await screen.findByText(messages.en.reports.export.loadError)).toBeTruthy();
     const reload = vi.fn();
     vi.stubGlobal("location", { ...location, reload });
-    await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
-    expect(reload).toHaveBeenCalledTimes(1);
+    const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const retry = screen.getByRole("button", { name: messages.en.common.retry });
+      await userEvent.click(retry);
+      expect(reload).not.toHaveBeenCalled();
+      expect(screen.getByTestId("report-export")).toBeTruthy();
+      expect(screen.getByText(messages.en.reports.export.loadError)).toBeTruthy();
+      connection.mockReturnValue(true);
+      await userEvent.click(retry);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      connection.mockRestore();
+    }
   } finally {
     vi.doUnmock("../config/paginate");
   }

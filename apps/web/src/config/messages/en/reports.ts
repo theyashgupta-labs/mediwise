@@ -74,7 +74,7 @@ export const reports = {
     notOpened: "Not opened yet.",
     opened: (count: number, date: string) =>
       `Opened ${plural("en", count, { one: `${formatCount("en", count)} time`, other: `${formatCount("en", count)} times` })}. Last opened on ${date}.`,
-    offline: () => "Connect to the internet to see this shared report.",
+    offline: "Connect to the internet to see this shared report.",
     endedTitle: "This link has ended",
     endedBody: "Request a new link from the person who sent you this one.",
   },

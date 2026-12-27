@@ -26,8 +26,8 @@ vi.mock("@/lib/supabase", () => ({
   },
 }));
 
-const sessionWith = (metadata: Record<string, unknown>) =>
-  ({ user: { user_metadata: metadata } }) as unknown as Session;
+const sessionWith = (metadata: Record<string, unknown>, id = "user-a") =>
+  ({ user: { id, user_metadata: metadata } }) as unknown as Session;
 
 /**
  * Loads a fresh copy of the locale store over the given stored value, as a page load does.
@@ -37,6 +37,7 @@ async function load(stored?: string) {
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
   });
   vi.stubGlobal("document", { documentElement: { lang: "en" } });
   vi.resetModules();
@@ -277,9 +278,68 @@ test.each(["session", "update"] as const)(
     const error = await store.setLocale("hi");
     expect(storage.get("locale")).toBe("hi");
     expect(store.getLocale()).toBe("hi");
-    expect(error).toBe("We could not save your language choice to your account.");
+    expect(error).toBe("हम आपके खाते में आपकी चुनी हुई भाषा सेव नहीं कर सके।");
     auth.failure = undefined;
     expect(await store.setLocale("hi")).toBeUndefined();
     expect(auth.updates).toEqual([{ data: { locale: "hi" } }]);
   },
 );
+
+test("a failed save survives reload and retries until the account accepts it", async () => {
+  const session = sessionWith({ locale: "en" });
+  auth.session = session;
+  const { store } = await load();
+  auth.failure = "update";
+  await store.setLocale("hi");
+
+  vi.resetModules();
+  const reloaded = await import("./use-locale");
+  await reloaded.initializeLocale();
+  await reloaded.syncLocale(session);
+  expect(reloaded.getLocale()).toBe("hi");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  function Warning() {
+    return reloaded.useLocaleSaveError() ?? null;
+  }
+  expect(renderToStaticMarkup(createElement(Warning))).toBe(reloaded.getT().common.localeSaveError);
+
+  auth.failure = undefined;
+  await reloaded.syncLocale(session);
+  expect(auth.updates).toEqual([{ data: { locale: "hi" } }]);
+  expect(renderToStaticMarkup(createElement(Warning))).toBe("");
+  await reloaded.syncLocale(sessionWith({ locale: "en" }));
+  expect(reloaded.getLocale()).toBe("en");
+  expect(auth.updates).toHaveLength(1);
+});
+
+test("another account cannot inherit or erase a pending language choice", async () => {
+  const first = sessionWith({ locale: "en" });
+  auth.session = first;
+  const { store } = await load();
+  auth.failure = "update";
+  await store.setLocale("hi");
+  auth.failure = undefined;
+  auth.session = sessionWith({}, "user-b");
+  await store.syncLocale(auth.session);
+  expect(store.getLocale()).toBe("en");
+  expect(auth.updates).toEqual([]);
+  auth.session = first;
+  await store.syncLocale(first);
+  expect(store.getLocale()).toBe("hi");
+  expect(auth.updates).toEqual([{ data: { locale: "hi" } }]);
+});
+
+test("a failed switch to English retries on the next sign-in for the same user", async () => {
+  const session = sessionWith({ locale: "hi" });
+  auth.session = session;
+  const { store } = await load("hi");
+  await store.syncLocale(session);
+  auth.failure = "session";
+  const message = await store.setLocale("en");
+  expect(message).toBe("We could not save your language choice to your account.");
+  auth.failure = undefined;
+  await store.syncLocale(session);
+  expect(store.getLocale()).toBe("en");
+  expect(auth.updates).toEqual([{ data: { locale: "en" } }]);
+});

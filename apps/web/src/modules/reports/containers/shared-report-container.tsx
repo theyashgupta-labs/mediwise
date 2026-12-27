@@ -32,7 +32,7 @@ function Content() {
     return (
       <ErrorState
         level={1}
-        message={t.reports.share.offline()}
+        message={t.reports.share.offline}
         onRetry={() => {
           if (navigator.onLine !== false) void shared.refetch();
         }}

@@ -554,8 +554,8 @@ export function ReportExport({
         <ErrorState
           message={text.loadError}
           onRetry={() => {
-            if (failure === "import") location.reload();
-            else setFailure(undefined);
+            if (failure === "layout") setFailure(undefined);
+            else if (navigator.onLine !== false) location.reload();
           }}
         />
       )}

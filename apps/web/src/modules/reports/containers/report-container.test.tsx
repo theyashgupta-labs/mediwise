@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { messages } from "@/config/messages";
+import { queryClient } from "@/config/query-client";
 import {
   fakeNetwork,
   familyNetwork,
@@ -616,4 +617,33 @@ test("a paused report keeps its explanation beyond the active wait limit", async
   });
   expect(screen.getByText(messages.en.report.paused)).toBeTruthy();
   expect(screen.queryByText(messages.en.report.loadError)).toBeNull();
+});
+
+test("a second waiting report gets its own full wait on the same page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const first = { ...report, status: "processing" };
+  const second = {
+    ...first,
+    id: "00000000-0000-4000-8000-0000000000c2",
+    header: { ...report.header, title: "Second sample panel" },
+  };
+  familyNetwork({
+    [`GET /reports/${first.id}`]: () => first,
+    [`GET /reports/${second.id}`]: () => second,
+  });
+  const { navigate } = await renderApp(`/reports/${first.id}`);
+  await screen.findByText(messages.en.report.reading);
+  const advance = (minutes: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(minutes * 60_000);
+    });
+  await advance(10);
+  queryClient.setQueryData(["reports", second.id], second);
+  await navigate(`/reports/${second.id}`);
+  await screen.findByRole("heading", { level: 1, name: second.header.title });
+  await advance(10);
+  expect(screen.getByText(messages.en.report.reading)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.loadError)).toBeNull();
+  await advance(5);
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
 });

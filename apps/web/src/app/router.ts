@@ -15,15 +15,25 @@ if (adoptLangParam(landingUrl)) history.replaceState(history.state, "", landingU
 export const router = createRouter({
   routeTree,
   scrollRestoration: true,
-  defaultPendingComponent: () => createElement(LoadingState, { variant: "page" }),
-  defaultPendingMs: 0,
-  defaultPendingMinMs: 0,
   defaultErrorComponent: RouteError,
   defaultNotFoundComponent: RouteNotFound,
 });
 
+export function showStartupLoading(app: typeof router) {
+  app.options.defaultPendingComponent = () => createElement(LoadingState, { variant: "page" });
+  app.options.defaultPendingMs = 0;
+  app.options.defaultPendingMinMs = 0;
+  const unsubscribe = app.subscribe("onResolved", () => {
+    delete app.options.defaultPendingMs;
+    delete app.options.defaultPendingMinMs;
+    unsubscribe();
+  });
+}
+
 supabase.auth.onAuthStateChange((event, session) => {
-  if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) void syncLocale(session);
+  if (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "SIGNED_OUT") {
+    void syncLocale(session);
+  }
   if (event !== "SIGNED_OUT") {
     void clearExpiredShare();
     return;
