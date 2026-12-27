@@ -82,7 +82,7 @@ export const shareViewLimit = hourlyLimit({
   method: "GET",
   key: clientIp,
   detail: {
-    en: "This link was opened too many times in one hour. Try again later.",
+    en: "We received too many requests to open this link in one hour. Try again later.",
     hi: "यह लिंक एक घंटे में बहुत बार खोला गया। बाद में फिर से कोशिश करें।",
   },
 });

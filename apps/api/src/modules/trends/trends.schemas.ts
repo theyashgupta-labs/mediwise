@@ -10,7 +10,7 @@ export const trendParamsSchema = z.object({
 export const compareQuerySchema = z
   .object({ a: uuidSchema.optional(), b: uuidSchema.optional(), profileId: uuidSchema.optional() })
   .refine(({ b, profileId }) => b !== undefined || profileId !== undefined, {
-    message: "Give b or profileId",
+    message: "Enter the report ID (b) or the profile ID (profileId)",
   });
 
 export const earlierQuerySchema = z.object({ reportId: uuidSchema });

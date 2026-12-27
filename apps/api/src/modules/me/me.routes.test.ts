@@ -271,7 +271,7 @@ test("POST /me/question-packs with no free credit answers 402 with the no-free-c
   store.state.freeCredits = 0;
   const res = await call("POST", "/me/question-packs");
   expect(res.status).toBe(402);
-  expect(await res.json()).toMatchObject({ title: "You have no free credits." });
+  expect(await res.json()).toMatchObject({ title: "You have no credits available." });
   expect(store.state.packs).toBe(0);
 });
 
@@ -279,7 +279,7 @@ test("POST /me/question-packs with no free credit answers 402 with the buy copy 
   store.state.freeCredits = 0;
   env.PAYMENTS_ENABLED = true;
   expect(await (await call("POST", "/me/question-packs")).json()).toMatchObject({
-    title: "You have no free credits. Buy credits to get more questions.",
+    title: "You have no credits available. Buy credits to get more questions.",
   });
 });
 

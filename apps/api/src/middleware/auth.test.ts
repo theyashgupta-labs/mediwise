@@ -144,7 +144,7 @@ test("A failed sign-in deletion still rejects the token and logs only safe diagn
   const response = await call(token);
   expect(response.status).toBe(401);
   expect(await response.json()).toMatchObject({
-    detail: "Your session is not valid. Sign in again.",
+    detail: "Your session is not valid. Complete sign-in again.",
   });
   expect(edge.deleteUser).toHaveBeenCalledWith("user-1");
   const output = logs();

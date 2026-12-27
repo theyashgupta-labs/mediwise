@@ -48,7 +48,7 @@ async function sharedFirstName(ownerUserId: string, profile: { name: string; isS
 /** Limit identity to first name and age and replace filenames that could identify patients. */
 export async function getSharedExport(token: string, locale: TextLocale = "en") {
   const share = await repo.findOpenShare(hashToken(token));
-  if (!share) throw new AppError(404, "This link has ended");
+  if (!share) throw new AppError(404, "This link is no longer active");
   const report = await getReportDetail(share.ownerUserId, share.reportId, locale);
   const [profile, earlier] = await Promise.all([
     getOwnedProfile(share.ownerUserId, report.profileId),
