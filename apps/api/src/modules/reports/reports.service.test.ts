@@ -910,6 +910,29 @@ test("parallel confirmations and a user retry share one PDF download at a time",
 
 const readUnavailable = "MediWise cannot read reports at the moment. Try again later.";
 
+test("the hard stop overrides the 30-day limit for new reports and retries", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  edge.monthCents = 401;
+  edge.findReportById.mockResolvedValueOnce({ status: "failed" });
+
+  const result = createReport("owner", {
+    profileId: "profile",
+    files: [{ name: "report.pdf", mime: "application/pdf", size: 1024 }],
+  });
+  await expectReportLimit(
+    result,
+    503,
+    "We do not accept new reports at the moment. Try again later.",
+  );
+  await expectReportLimit(retryReport("owner", "id", "en", "user"), 503, readUnavailable);
+  expect(repo.insertDraftReport).not.toHaveBeenCalled();
+  expect(repo.requeueFailedReport).not.toHaveBeenCalled();
+});
+
 test.each(["download", "count"])("a failed PDF %s allows the next confirmation", async (step) => {
   const bytes = Buffer.alloc(1, 1);
   const logged = vi.spyOn(log, "error").mockImplementation(() => {});

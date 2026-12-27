@@ -19,6 +19,7 @@ function token(theme: Theme, name: string): OklchColor {
 }
 
 const themes: Theme[] = ["light", "dark"];
+const failedBadgeTint = { light: "destructive/8", dark: "destructive/10" };
 const surfaces = [
   "background",
   "card",
@@ -93,6 +94,63 @@ test.each(themes)(
   },
 );
 
+test.each(themes)(
+  "input edges and status text keep AA contrast after 8-bit sRGB rounding in %s",
+  (theme) => {
+    const roundTo8Bit = (rgb: Rgb) => rgb.map((v) => Math.round(v * 255) / 255) as Rgb;
+    const input = roundTo8Bit(toSrgb(token(theme, "input")));
+    for (const tint of ["glass-tint-surface", "glass-tint-bar"]) {
+      const glass = composite(token(theme, tint), worstBackdrop[theme]);
+      expect(contrast(input, roundTo8Bit(glass)), tint).toBeGreaterThanOrEqual(3);
+    }
+
+    function roundedTextContrast(name: string, surface: Rgb, tint: string) {
+      const text = token(theme, name);
+      const background = composite(resolveColor(theme, tint), surface);
+      return contrast(roundTo8Bit(toSrgb(text)), roundTo8Bit(background));
+    }
+
+    const accent = toSrgb(token(theme, "accent"));
+    const badge = roundedTextContrast("destructive", accent, failedBadgeTint[theme]);
+    expect(badge, "failed badge").toBeGreaterThanOrEqual(4.5);
+    if (theme === "light") {
+      const bar = composite(token(theme, "glass-tint-bar"), worstBackdrop[theme]);
+      const tab = roundedTextContrast("primary", bar, "primary/10");
+      expect(tab, "current tab").toBeGreaterThanOrEqual(4.5);
+    }
+  },
+);
+
+function displayedOklab(color: OklchColor) {
+  const [r, g, b] = toSrgb(color).map((v) =>
+    v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+  ) as Rgb;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ] as const;
+}
+
+function distanceFromDarkRisk(candidate: OklchColor) {
+  const [l, a, b] = displayedOklab(candidate);
+  const [riskL, riskA, riskB] = displayedOklab(token("dark", "risk"));
+  return Math.hypot(l - riskL, a - riskA, b - riskB);
+}
+
+test("dark destructive stays distinct from risk after sRGB clipping", () => {
+  expect(distanceFromDarkRisk(token("dark", "destructive"))).toBeGreaterThanOrEqual(0.0756);
+});
+
+test("dark destructive at lightness 0.803 is too close to risk after sRGB clipping", () => {
+  const destructive = token("dark", "destructive");
+  const [, c, h] = destructive.components;
+  expect(distanceFromDarkRisk({ ...destructive, components: [0.803, c, h] })).toBeLessThan(0.0756);
+});
+
 test.each(themes)("result and status colours are opaque in %s", (theme) => {
   const statuses = ["optimal", "watch", "risk", "unknown"].flatMap((s) => [s, `${s}-soft`]);
   const translucent = statuses.filter((name) => token(theme, name).alpha !== undefined);
@@ -107,10 +165,6 @@ type ContrastPair = {
 
 const knownFailures: Record<Theme, string[]> = {
   light: [
-    "destructive on accent>destructive/10",
-    "primary on glass-tint-bar>primary/10",
-    "input on glass-tint-surface",
-    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
     "watch/40 on card",
@@ -123,11 +177,8 @@ const knownFailures: Record<Theme, string[]> = {
   ],
   dark: [
     "destructive on popover>destructive/20",
-    "destructive on accent>destructive/20",
     "destructive on glass-tint-surface",
     "destructive on glass-tint-overlay",
-    "input on glass-tint-surface",
-    "input on glass-tint-bar",
     "optimal/12 on card",
     "optimal/15 on card",
     "watch/40 on card",
@@ -183,7 +234,7 @@ function webPairs(theme: Theme) {
     opacities.flatMap((alpha) => over(`destructive/${alpha}`)),
   );
   const destructiveTint = theme === "light" ? "destructive/10" : "destructive/20";
-  add("text", ["destructive"], [["accent", destructiveTint]]);
+  add("text", ["destructive"], [["accent", failedBadgeTint[theme]]]);
   for (const status of statuses) {
     add("text", [status], [`${status}-soft`, ...bases]);
   }

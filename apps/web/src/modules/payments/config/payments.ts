@@ -6,6 +6,7 @@ export const paymentsEnabled =
 export const cashfreeMode: "sandbox" | "production" =
   import.meta.env.VITE_CASHFREE_MODE === "production" ? "production" : "sandbox";
 
+export const orderCheckTimeoutMs = 10_000;
 export const orderPollMs = 2000;
 export const orderPollLimitMs = 120_000;
 

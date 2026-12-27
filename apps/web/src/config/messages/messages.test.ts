@@ -174,7 +174,7 @@ const pinned = {
   "modules/payments/api.ts: `HTTP ${res.status}`": {
     count: 2,
     reason:
-      "Purchase status reads order data and never renders query errors. The packs view shows payments.buy.loadError.",
+      "Failed order checks show payments.status.checkError unless the order is paid or refunded. The packs view shows payments.buy.loadError.",
   },
   'modules/payments/api.ts: "Cashfree checkout did not load"': {
     count: 2,

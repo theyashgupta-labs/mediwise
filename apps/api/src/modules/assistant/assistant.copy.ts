@@ -1,8 +1,5 @@
 import type { AssistantRefusalKind } from "@mediwise/shared";
 
-const emergencyHelp =
-  "If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.";
-
 export const refusalCopy: Record<AssistantRefusalKind, string> = {
   diagnosis:
     "MediWise cannot say if you have a condition. Only a doctor can make a diagnosis. You can ask about a value in your reports.",
@@ -13,15 +10,14 @@ export const refusalCopy: Record<AssistantRefusalKind, string> = {
   not_in_data: "Your reports do not show this. MediWise answers only from the reports you added.",
   other_person: "Ask about one person at a time. Open their profile. Then ask again.",
   off_topic: "MediWise answers questions about your reports only.",
-  emergency: `MediWise cannot help with symptoms. ${emergencyHelp}`,
+  emergency:
+    "MediWise cannot help with symptoms. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
   fallback:
     "MediWise could not write a safe answer. MediWise did not charge you for this question. Open the report to see the values.",
 };
 
-export const unavailableCopy = "The assistant is not available now. Try again later.";
-
-export const userLimitCopy =
-  `The assistant is not available now. ${emergencyHelp} Try again later.` as const;
+export const unavailableCopy =
+  "The assistant is not available now. Try again later. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.";
 
 export const questionsPerMinute = 6;
 export const questionsPerDay = 30;

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
+import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import type { Snapshot } from "./assistant.context.js";
@@ -327,6 +328,44 @@ describe("assistant routes", () => {
   test("a dose question returns the treatment copy and makes no Claude call", async () => {
     const response = await ask({ question: "What dose of vitamin D should I take?" });
     expect(await response.json()).toMatchObject({ copy: refusalCopy.treatment });
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("the hard stop blocks questions that need Claude but keeps the emergency copy available", async () => {
+    const previous = env.CLAUDE_HARD_STOP;
+    onTestFinished(() => {
+      env.CLAUDE_HARD_STOP = previous;
+    });
+    env.CLAUDE_HARD_STOP = true;
+    store.create.mockResolvedValue(toolUse(good));
+
+    const response = await ask({ question: "What was my HbA1c?" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ title: unavailableCopy });
+    expect(store.rows).toHaveLength(0);
+
+    const emergency = await ask({ question: "I have chest pain" });
+    expect(emergency.status).toBe(201);
+    expect(await emergency.json()).toMatchObject({
+      refusalKind: "emergency",
+      copy: refusalCopy.emergency,
+    });
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("the hard stop gives emergency numbers when the word check misses a symptom", async () => {
+    const previous = env.CLAUDE_HARD_STOP;
+    onTestFinished(() => {
+      env.CLAUDE_HARD_STOP = previous;
+    });
+    env.CLAUDE_HARD_STOP = true;
+
+    const response = await ask({ question: "My chest hurts" });
+
+    expect(response.status).toBe(503);
+    const { title } = (await response.json()) as { title: string };
+    expect(title).toContain("112");
+    expect(title).toContain("14416");
     expect(store.create).not.toHaveBeenCalled();
   });
 

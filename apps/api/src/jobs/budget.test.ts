@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../config/env.js";
 import { parkIfOverBudget, resumeIfUnderBudget } from "./budget.js";
 
@@ -15,6 +15,8 @@ const edge = vi.hoisted(() => ({
 }));
 
 vi.mock("../modules/spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: edge.listQuestionsThisMonth,
   listJobsThisMonth: edge.listJobsThisMonth,
   hasParkedJobs: async () => [...edge.jobs.values()].includes("paused_budget"),
@@ -64,6 +66,29 @@ beforeEach(() => {
         return "updated";
       },
     );
+});
+
+test("the hard stop parks a read below the cap until the owner disables the stop", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  const previousCap = env.CLAUDE_MONTHLY_CAP_CENTS;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+    env.CLAUDE_MONTHLY_CAP_CENTS = previousCap;
+  });
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
+  env.CLAUDE_HARD_STOP = true;
+  const warnings = edge.warnings.length;
+
+  expect(await parkIfOverBudget(job)).toBe(true);
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
+  expect(edge.report).toBe("paused");
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("paused_budget");
+  expect(edge.warnings).toHaveLength(warnings);
+
+  env.CLAUDE_HARD_STOP = false;
+  await resumeIfUnderBudget();
+  expect(edge.jobs.get(job.id)).toBe("queued");
 });
 
 test("over the cap the job is parked, its report shows paused, and one warning is logged per hour", async () => {

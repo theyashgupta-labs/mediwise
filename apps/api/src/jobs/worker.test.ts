@@ -143,3 +143,62 @@ test("a wake keeps the request context out of the worker", async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(stores).toEqual([undefined]);
 });
+
+test("the hard stop lets a fourth attempt fail and refund the report without parking it", async ({
+  onTestFinished,
+}) => {
+  vi.resetModules();
+  vi.doUnmock("./budget.js");
+  vi.doUnmock("./process-report.job.js");
+  vi.doUnmock("../modules/reports/index.js");
+  vi.doUnmock("../modules/extraction/index.js");
+  const parkJob = vi.fn(async () => true);
+  const updateReportStatus = vi.fn().mockResolvedValue("updated");
+  const create = vi.fn();
+  vi.doMock("../modules/spend/spend.repo.js", () => ({
+    listUserJobsLast30Days: async () => [],
+    listUserQuestionsLast30Days: async () => [],
+    hasParkedJobs: async () => false,
+    parkJob,
+  }));
+  vi.doMock("../modules/reports/reports.repo.js", () => ({
+    findReportStatus: async () => "processing",
+    updateReportStatus,
+  }));
+  vi.doMock("../lib/anthropic.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../lib/anthropic.js")>()),
+    anthropic: { messages: { create } },
+  }));
+  const { env } = await import("../config/env.js");
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+    vi.doUnmock("../lib/anthropic.js");
+    vi.doUnmock("../modules/reports/reports.repo.js");
+    vi.doUnmock("../modules/spend/spend.repo.js");
+    vi.resetModules();
+  });
+  env.CLAUDE_HARD_STOP = true;
+  const reportId = "0b8f7a52-2a4e-4f3c-9d5e-6f1a2b3c4d5e";
+  const job = { id: "job", attempts: 4, kind: "process_report", payload: { reportId } };
+  claimJob.mockResolvedValueOnce(job);
+  updateJob.mockResolvedValueOnce(true);
+
+  worker = (await import("./worker.js")).startWorker();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(parkJob).not.toHaveBeenCalled();
+  expect(updateJob).toHaveBeenCalledWith(job, expect.objectContaining({ status: "failed" }), false);
+  expect(updateReportStatus).toHaveBeenCalledWith(
+    reportId,
+    "failed",
+    expect.any(String),
+    expect.any(Function),
+    [reportId],
+    undefined,
+    job,
+    undefined,
+    expect.any(Object),
+  );
+  expect(create).not.toHaveBeenCalled();
+});

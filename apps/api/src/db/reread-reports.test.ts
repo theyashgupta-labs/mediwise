@@ -151,6 +151,24 @@ test("a budget stop preserves each earlier outcome in the summary", async () => 
   expect(process.exitCode).toBe(1);
 });
 
+test("the script logs the hard stop before the first read", async ({ onTestFinished }) => {
+  const { env } = await import("../config/env.js");
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  const { isOverBudget } = await import("../modules/spend/spend.service.js");
+  edge.isOverBudget.mockImplementationOnce(isOverBudget);
+
+  await import("./reread-reports.js");
+
+  expect(edge.processReport).not.toHaveBeenCalled();
+  expect(edge.warn).toHaveBeenCalledExactlyOnceWith(
+    "reread stopped at hard-stop cap report=a, 3 reports not read, run again with --from=a",
+  );
+});
+
 test("the monthly cap stops the run before the first read", async () => {
   edge.isOverBudget.mockResolvedValue(true);
   await import("./reread-reports.js");

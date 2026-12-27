@@ -1,0 +1,24 @@
+{
+  "profile": {
+    "ageYears": 38,
+    "sex": "male",
+    "ancestry": "south_asian"
+  },
+  "values": [
+    {
+      "rawName": "Fasting glucose",
+      "value": 90,
+      "unit": "mg/dL"
+    },
+    {
+      "rawName": "Fasting insulin",
+      "value": 6,
+      "unit": "µIU/mL"
+    },
+    {
+      "rawName": "Systolic blood pressure",
+      "value": 150,
+      "unit": "mmHg"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { api, request } from "@/lib/api";
-import { cashfreeMode } from "./config/payments";
+import { cashfreeMode, orderCheckTimeoutMs } from "./config/payments";
 import type { CashfreeCheckout } from "./types";
 
 export async function createOrder(packId: string) {
@@ -7,7 +7,10 @@ export async function createOrder(packId: string) {
 }
 
 export async function getOrder(id: string) {
-  const res = await api.payments.orders[":id"].$get({ param: { id } });
+  const res = await api.payments.orders[":id"].$get(
+    { param: { id } },
+    { init: { signal: AbortSignal.timeout(orderCheckTimeoutMs) } },
+  );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
