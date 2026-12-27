@@ -200,15 +200,16 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
     studies: snapshot.studies
       .filter(({ reportId }) => reportId === report.id)
       .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
-      .map(({ id, kind, bodyRegion, performedAt, labName, impression, result, measurements }) => ({
-        id,
-        kind,
-        bodyRegion,
-        performedAt,
-        labName,
-        impression,
-        result,
-        measurements: measurements.map(({ key, value, unit, status }) => ({
+      .map((study) => ({
+        id: study.id,
+        kind: study.kind,
+        bodyRegion: study.bodyRegion,
+        performedAt: study.performedAt,
+        labName: study.labName,
+        impression: study.impression,
+        findings: study.findingsText,
+        result: study.result,
+        measurements: study.measurements.map(({ key, value, unit, status }) => ({
           key,
           value,
           unit,
