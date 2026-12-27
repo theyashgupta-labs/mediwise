@@ -27,6 +27,13 @@ const samples: Sample[] = [
   ...privateSamples.map((sample) => ({ ...sample, file: join(samplesDir, sample.file) })),
 ];
 
+function stopIfOverCap(spent: number) {
+  if (spent <= capCents) return false;
+  log.error(`stopped: ${spent.toFixed(2)} cents spent, over the ${capCents} cent cap`);
+  process.exitCode = 1;
+  return true;
+}
+
 /**
  * Every run calls Claude, so keep it out of CI. It stops when the spend passes $1.
  *
@@ -44,6 +51,7 @@ async function evalNarrative() {
   const reasons = new Map<NarrativeRule, number>();
   for (const sample of samples) {
     if (only && basename(sample.file) !== only) continue;
+    if (stopIfOverCap(spent)) return;
     const readUsage = reportUsage();
     const read = await readReport(
       "eval",
@@ -63,11 +71,7 @@ async function evalNarrative() {
     );
 
     for (let run = 1; run <= runs; run++) {
-      if (spent > capCents) {
-        log.error(`stopped: ${spent.toFixed(2)} cents spent, over the ${capCents} cent cap`);
-        process.exitCode = 1;
-        return;
-      }
+      if (stopIfOverCap(spent)) return;
       const usage = reportUsage();
       const narrative =
         run === 1 ? read.narrative : await writeNarrative(read.output, profile, usage.narrative);
