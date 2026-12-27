@@ -3,7 +3,7 @@ import type { ProblemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
-import { isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
+import { atClaudeFailureLimit, isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
@@ -106,7 +106,7 @@ export async function assertQuestionLeft(userId: string) {
 }
 
 async function questionPacksPaused(userId: string) {
-  return (await isOverBudget()) || isAtMonthlyCostLimit(userId);
+  return atClaudeFailureLimit(userId) || (await isOverBudget()) || isAtMonthlyCostLimit(userId);
 }
 
 export async function takeQuestionPack(userId: string, requestId: string) {

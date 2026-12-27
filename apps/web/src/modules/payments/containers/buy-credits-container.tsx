@@ -63,7 +63,15 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
         </p>
       )}
       {order.isLoading && <LoadingState variant="card" />}
-      {showCheckError && <ErrorState message={t.status.checkError} onRetry={order.retry} />}
+      {showCheckError && (
+        <ErrorState
+          message={t.status.checkError}
+          onRetry={() => {
+            setHiddenRefundId(undefined);
+            return order.retry();
+          }}
+        />
+      )}
       {order.data && !showCheckError && !buy.isPending && !hideRefund && (
         <PurchaseStatus
           status={finalStatus ?? (order.late ? "late" : "waiting")}
