@@ -14,6 +14,8 @@ export type StepUsage = {
   unrecordedCalls?: number;
   unrecordedInputTokens?: number;
   unrecordedOutputTokens?: number;
+  unrecordedCacheWriteTokens?: number;
+  longUnrecordedCacheWriteTokens?: number;
 };
 export type ReportUsage = {
   classify: StepUsage;
@@ -67,7 +69,7 @@ export function addUsage(step: StepUsage, usage: Anthropic.Usage) {
 
 const charsPerToken = 3.5;
 const tokensPerImage = 4_800;
-export const maxUnrecordedInputTokens = 100_000;
+const unknownBlockTokens = 100_000;
 const maxUnrecordedOutputTokens = 16_000;
 
 export function addUnrecordedCall(
@@ -76,6 +78,7 @@ export function addUnrecordedCall(
 ) {
   let chars = body.tools ? JSON.stringify(body.tools).length : 0;
   let extraTokens = 0;
+  let cacheWrite = 0;
   const inputs = [body.system ?? [], ...body.messages.map((message) => message.content)];
   for (const content of inputs) {
     if (typeof content === "string") {
@@ -85,16 +88,24 @@ export function addUnrecordedCall(
     for (const block of content) {
       if (block.type === "text") chars += block.text.length;
       else if (block.type === "image") extraTokens += tokensPerImage;
-      else extraTokens = maxUnrecordedInputTokens;
+      else extraTokens += unknownBlockTokens;
+      if ("cache_control" in block && block.cache_control) {
+        cacheWrite = Math.ceil(chars / charsPerToken) + extraTokens;
+      }
     }
   }
-  const estimate = Math.ceil(chars / charsPerToken) + extraTokens;
-  const input = Math.min(estimate, maxUnrecordedInputTokens);
+  const input = Math.ceil(chars / charsPerToken) + extraTokens;
   const output = Math.min(body.max_tokens, maxUnrecordedOutputTokens);
   step.unrecordedCalls = (step.unrecordedCalls ?? 0) + 1;
   step.unrecordedInputTokens = (step.unrecordedInputTokens ?? 0) + input;
   step.unrecordedOutputTokens = (step.unrecordedOutputTokens ?? 0) + output;
-  if (estimate > longPromptThreshold) {
+  if (cacheWrite) {
+    step.unrecordedCacheWriteTokens = (step.unrecordedCacheWriteTokens ?? 0) + cacheWrite;
+  }
+  if (input > longPromptThreshold) {
+    if (cacheWrite) {
+      step.longUnrecordedCacheWriteTokens = (step.longUnrecordedCacheWriteTokens ?? 0) + cacheWrite;
+    }
     step.longInputTokens = (step.longInputTokens ?? 0) + input;
     step.longOutputTokens = (step.longOutputTokens ?? 0) + output;
   }
@@ -108,6 +119,8 @@ const optionalUsageFields = [
   "unrecordedCalls",
   "unrecordedInputTokens",
   "unrecordedOutputTokens",
+  "unrecordedCacheWriteTokens",
+  "longUnrecordedCacheWriteTokens",
 ] as const;
 
 export function usageDifference(usage: ReportUsage, before: ReportUsage | null) {

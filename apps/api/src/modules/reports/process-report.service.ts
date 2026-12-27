@@ -60,6 +60,7 @@ import { loadLaterVisits, proposeLinks, removeDetectedLinks } from "../links/ind
 import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause } from "../spend/index.js";
 import {
+  assertStudyPageLength,
   readStudies,
   type StudyDraft,
   type StudyMeasurement,
@@ -809,6 +810,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
   const studies: (StudyDraft & { reportFileId: string })[] = [];
   const labs = new Map<string, string | undefined>();
   let ageYears: number | undefined;
+  for (const file of files) assertStudyPageLength(file.pages);
   const warm = new Set<StepUsage>();
   const pending = files.filter(({ fileId }) => !completed.has(fileId));
   const reads = pending.map((file) => {

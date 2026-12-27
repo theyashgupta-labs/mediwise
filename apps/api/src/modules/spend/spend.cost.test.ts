@@ -165,7 +165,45 @@ test.each([
   });
 });
 
-test("the uncapped estimate sets the Haiku price for each capped allowance", () => {
+test("a timeout covers a cache write for the system prompt", () => {
+  const step = stepUsage("claude-sonnet-5-5");
+  addUnrecordedCall(step, {
+    model: step.model,
+    max_tokens: 1000,
+    system: [{ type: "text", text: "x".repeat(35_000), cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: "Read it" }],
+  });
+
+  const written = { ...stepUsage(step.model), cacheWriteTokens: 10_000, outputTokens: 1000 };
+  expect(stepCostCents(step)).toBeGreaterThanOrEqual(stepCostCents(written));
+});
+
+test("a long timeout prices the cached prefix once and preserves it across a retry", () => {
+  const usage = reportUsage();
+  const step = stepUsage(haiku);
+  usage.extract = step;
+  const before = structuredClone(usage);
+  addUnrecordedCall(step, {
+    model: haiku,
+    max_tokens: 1000,
+    system: [{ type: "text", text: "x".repeat(35_000), cache_control: { type: "ephemeral" } }],
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "y".repeat(35_000), cache_control: { type: "ephemeral" } },
+          { type: "text", text: "z".repeat(315_000) },
+        ],
+      },
+    ],
+  });
+
+  const delta = usageDifference(usage, before);
+  expect(stepCostCents(delta.extract)).toBeCloseTo(6, 8);
+  expect(usageTotals(delta)).toEqual({ inputTokens: 0, outputTokens: 0 });
+});
+
+test("the full input estimate sets the Haiku price for each timeout", () => {
   const step = stepUsage(haiku);
   function reserve(chars: number) {
     addUnrecordedCall(step, {
@@ -178,11 +216,11 @@ test("the uncapped estimate sets the Haiku price for each capped allowance", () 
   reserve(350_000);
   expect(stepCostCents(step)).toBe(1.8);
   reserve(350_001);
-  expect(stepCostCents(step)).toBeCloseTo(10.8, 8);
+  expect(stepCostCents(step)).toBeCloseTo(10.80005, 8);
   expect(step).toMatchObject({
-    unrecordedInputTokens: 200_000,
+    unrecordedInputTokens: 200_001,
     unrecordedOutputTokens: 32_000,
-    longInputTokens: 100_000,
+    longInputTokens: 100_001,
     longOutputTokens: 16_000,
   });
 });

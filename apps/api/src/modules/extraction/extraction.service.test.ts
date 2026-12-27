@@ -2,10 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { readFile } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { ReadStoppedError } from "../../common/errors.js";
 import * as poppler from "../../lib/poppler.js";
 import {
   callTool,
   extractReport,
+  jobCostLimit,
   printedAge,
   printedRange,
   printedValue,
@@ -16,7 +18,11 @@ import { reportUsage, stepUsage } from "./extraction.usage.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn(), listUserJobsLastDay: vi.fn() }));
 
-vi.mock("../spend/spend.repo.js", () => ({ listUserJobsLastDay: edge.listUserJobsLastDay }));
+vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLastDay: edge.listUserJobsLastDay,
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+}));
 
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
@@ -36,6 +42,54 @@ function connectionError(code: string, syscall: string) {
 const recordTool: Anthropic.Tool = { name: "record", input_schema: { type: "object" } };
 const panel: Anthropic.TextBlockParam = { type: "text", text: "Test panel!" };
 const textTokens = 22;
+const cacheWriteTokens = 18;
+
+test("a job includes images and the output allowance in its daily limit", async () => {
+  edge.listUserJobsLastDay.mockResolvedValue([
+    { usage: null, inputTokens: 0, outputTokens: 183_000 },
+  ]);
+  edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 10, output_tokens: 0 } });
+  const usage = reportUsage();
+  usage.extract = stepUsage("claude-sonnet-5-5");
+  const image: Anthropic.ImageBlockParam = {
+    type: "image",
+    source: { type: "base64", media_type: "image/jpeg", data: "AAAA" },
+  };
+  const read = () => callTool(recordTool, "Use record.", [image, image], usage.extract);
+
+  await expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("a corrected extraction must fit the remaining daily allowance", async () => {
+  edge.listUserJobsLastDay.mockResolvedValue([
+    { usage: null, inputTokens: 0, outputTokens: 180_000 },
+  ]);
+  edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 100, output_tokens: 5000 } });
+  const usage = reportUsage();
+  usage.extract = stepUsage("claude-sonnet-5-5");
+  const read = () => extractReport([{ text: "Test panel" }], usage.extract);
+
+  await expect(withJobRead("owner", usage, read)).rejects.toStrictEqual(
+    new ReadStoppedError("daily_limit"),
+  );
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("a job accepts a 100,000-token allowance that fits both limits", async () => {
+  edge.listUserJobsLastDay.mockResolvedValue([]);
+  const planned = {
+    ...stepUsage("claude-sonnet-5-5"),
+    unrecordedCalls: 1,
+    unrecordedInputTokens: 100_000,
+    unrecordedOutputTokens: 16_000,
+  };
+  const read = () => jobCostLimit(() => [planned]);
+
+  await expect(withJobRead("owner", reportUsage(), read)).resolves.toBeUndefined();
+});
 
 test("callTool skips Anthropic when the daily cost read fails", async () => {
   vi.useFakeTimers();
@@ -76,6 +130,7 @@ test.each([
       if (billed) {
         expected.unrecordedCalls = count;
         expected.unrecordedInputTokens = textTokens * count;
+        expected.unrecordedCacheWriteTokens = cacheWriteTokens * count;
         expected.unrecordedOutputTokens = 16_000 * count;
       }
       expect(usage).toStrictEqual(expected);
@@ -119,12 +174,12 @@ test.each([
   {
     kind: "oversized text",
     block: { type: "text" as const, text: "x".repeat(400_000) },
-    input: 100_000,
+    input: 114_307,
   },
   {
     kind: "a tool result",
     block: { type: "tool_result" as const, tool_use_id: "tool_1", content: "ok" },
-    input: 100_000,
+    input: 100_000 + textTokens,
   },
 ])("callTool adds a separate allowance for each timeout with $kind", async ({ block, input }) => {
   const usage = { ...stepUsage("claude-haiku-5-5"), inputTokens: 50, outputTokens: 10 };
@@ -140,10 +195,15 @@ test.each([
       ...before,
       unrecordedCalls: count,
       unrecordedInputTokens: input * count,
+      unrecordedCacheWriteTokens: cacheWriteTokens * count,
       unrecordedOutputTokens: 16_000 * count,
       ...(block.type === "image"
         ? {}
-        : { longInputTokens: 100_000 * count, longOutputTokens: 16_000 * count }),
+        : {
+            longInputTokens: input * count,
+            longUnrecordedCacheWriteTokens: cacheWriteTokens * count,
+            longOutputTokens: 16_000 * count,
+          }),
     });
   }
 });

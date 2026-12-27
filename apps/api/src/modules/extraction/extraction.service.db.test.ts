@@ -89,8 +89,27 @@ test("a job checks for new spending by the same user before each call", async ()
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
+test.each([0, 300])("a retry stops with half a cent left (%i earlier)", async (prior) => {
+  const { userId, usage, jobId } = await storedRead(prior ? 99.5 : userDailyCostCapCents - 0.5);
+  if (prior) {
+    const earlier = await storedRead(prior, userId);
+    await db
+      .update(jobs)
+      .set({ updatedAt: sql`now() - interval '2 days'`, status: "done" })
+      .where(eq(jobs.id, earlier.jobId));
+  }
+  respondWithRecord(600);
+  await expectStopped(
+    withJobRead(userId, usage, () => read(usage.extract), { jobId }),
+    prior
+      ? "You reached your limit for reading reports in the last 30 days. Try again later."
+      : limitMessage,
+  );
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
 test("a retry counts stored usage once and stops the next step over the limit", async () => {
-  const { userId, usage, jobId } = await storedRead(userDailyCostCapCents - 0.5);
+  const { userId, usage, jobId } = await storedRead(userDailyCostCapCents - 16.5);
   respondWithRecord(600);
 
   await withJobRead(
@@ -145,7 +164,7 @@ test.each([
 });
 
 test("a retry counts its usage once and stops the next call at the 30-day limit", async () => {
-  const { userId, usage, jobId } = await storedRead(99.5);
+  const { userId, usage, jobId } = await storedRead(83.5);
   const earlier = await storedRead(300, userId);
   await db
     .update(jobs)

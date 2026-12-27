@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { derived, type EngineValue, markers, studyMarkers } from "@mediwise/engine";
 import { type PageClass, type StudyKind, studyKinds } from "@mediwise/shared";
 import { z } from "zod";
+import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
 import { callTool, type ReportPage, type StepUsage } from "../extraction/index.js";
 
@@ -121,7 +122,18 @@ const classNames: Partial<Record<PageClass, string>> = {
   pathology_report: "a pathology report",
 };
 
+const maxStudyPageChars = 30_000;
+
+export function assertStudyPageLength(pages: StudyPage[]) {
+  for (const { page } of pages) {
+    if ("text" in page && page.text.length > maxStudyPageChars) {
+      throw new AppError(413, "One page has more than 30,000 characters. Upload a smaller PDF.");
+    }
+  }
+}
+
 function pageBlocks(pages: StudyPage[]) {
+  assertStudyPageLength(pages);
   return pages.flatMap(({ page, pageClass }, index): Anthropic.ContentBlockParam[] => {
     const label = `Page ${index + 1} is ${classNames[pageClass] ?? "a health check page"}`;
     if ("text" in page)

@@ -38,6 +38,26 @@ test("a first attempt keeps the allowance on the optional translation step", () 
   expect(usageDifference(usage, null)).toStrictEqual(usage);
 });
 
+test("a timed-out scan counts every image and the text at the long prompt rate", () => {
+  const step = stepUsage("claude-haiku-5-5");
+  const image = {
+    type: "image",
+    source: { type: "base64", media_type: "image/jpeg", data: "AAAA" },
+  } as const;
+  const images = Array.from({ length: 25 }, () => image);
+  addUnrecordedCall(step, {
+    model: step.model,
+    max_tokens: 16_000,
+    messages: [{ role: "user", content: [...images, { type: "text", text: "Scan 25" }] }],
+  });
+
+  expect(step).toMatchObject({
+    unrecordedInputTokens: 120_002,
+    longInputTokens: 120_002,
+    longOutputTokens: 16_000,
+  });
+});
+
 test("the output allowance respects each request limit up to 16,000 tokens", () => {
   const step = stepUsage("claude-haiku-5-5");
   for (const limit of [500, 20_000]) {

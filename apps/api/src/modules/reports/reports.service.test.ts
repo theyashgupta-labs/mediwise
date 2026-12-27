@@ -949,6 +949,61 @@ test("parallel confirmations and a user retry share one PDF download at a time",
   for (const bytes of buffers) expect(bytes.byteLength).toBe(0);
 });
 
+async function confirmThreePdfs() {
+  const paths = ["alice/a", "alice/b", "bob/c"];
+  for (const path of paths) {
+    edge.findReportById.mockResolvedValueOnce({ status: "draft" });
+    edge.listReportFiles.mockResolvedValueOnce([
+      { storagePath: `${path}/0.pdf`, size: 1, mime: "application/pdf" },
+    ]);
+  }
+  edge.findReportById.mockResolvedValue({ status: "queued" });
+  return Promise.allSettled([
+    markReportUploaded("alice", "a"),
+    markReportUploaded("alice", "b"),
+    markReportUploaded("bob", "c"),
+  ]);
+}
+
+test("a second slow PDF waits for the other account's upload", async () => {
+  edge.pdfPageCount.mockImplementation(async () => {
+    await setImmediate();
+    return 1;
+  });
+  const results = await confirmThreePdfs();
+
+  expect(results).toEqual(
+    Array.from({ length: 3 }, () => ({
+      status: "fulfilled",
+      value: expect.objectContaining({ status: "queued" }),
+    })),
+  );
+  expect(edge.download.mock.calls.map(([path]) => path)).toEqual([
+    "alice/a/0.pdf",
+    "bob/c/0.pdf",
+    "alice/b/0.pdf",
+  ]);
+});
+
+test("another account gets the next PDF turn after a failed count", async () => {
+  edge.pdfPageCount.mockImplementationOnce(async () => {
+    await setImmediate();
+    throw new Error("Count failed");
+  });
+
+  const results = await confirmThreePdfs();
+  expect(results).toMatchObject([
+    { status: "rejected", reason: { status: 503 } },
+    { status: "fulfilled", value: { status: "queued" } },
+    { status: "fulfilled", value: { status: "queued" } },
+  ]);
+  expect(edge.download.mock.calls.map(([path]) => path)).toEqual([
+    "alice/a/0.pdf",
+    "bob/c/0.pdf",
+    "alice/b/0.pdf",
+  ]);
+});
+
 const readUnavailable = "MediWise cannot read reports at the moment. Try again later.";
 
 test("the hard stop overrides the 30-day limit for new reports and retries", async () => {

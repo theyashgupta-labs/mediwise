@@ -106,7 +106,7 @@ export async function retryAfterPause<T>(
   }
 }
 
-function costWithJob(other: number, usage: ReportUsage, planned: StepUsage[]) {
+function costWithJob(other: number, usage: ReportUsage, planned: Iterable<StepUsage>) {
   return [...Object.values(usage), ...planned].reduce(
     (sum, step) => sum + stepCostCents(step),
     other,
@@ -117,7 +117,7 @@ export async function isAtDailyCostLimit(
   userId: string,
   usage: ReportUsage,
   jobId?: string,
-  planned: StepUsage[] = [],
+  planned: Iterable<StepUsage> = [],
 ) {
   const other = await retryAfterPause(() => userCostCentsLastDay(userId, jobId));
   return costWithJob(other, usage, planned) >= userDailyCostCapCents;
@@ -127,7 +127,7 @@ export async function isAtMonthlyCostLimit(
   userId: string,
   usage?: ReportUsage,
   jobId?: string,
-  planned: StepUsage[] = [],
+  planned: Iterable<StepUsage> = [],
 ) {
   const other = await retryAfterPause(() => userCostCentsLast30Days(userId, jobId));
   const cost = usage ? costWithJob(other, usage, planned) : other;
