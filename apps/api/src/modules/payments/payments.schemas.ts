@@ -7,7 +7,6 @@ export const createOrderSchema = z.object({ packId: z.enum(packIds) });
 
 const cashfreeId = z.union([z.string(), z.number()]).transform(String);
 
-/** JSON.parse can turn 1e400 into Infinity. Let the paise check handle numeric overflow. */
 const cashfreeAmount = z.custom<number>((value) => typeof value === "number");
 
 export const webhookEventSchema = z.object({
