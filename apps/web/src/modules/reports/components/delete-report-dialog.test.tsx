@@ -11,8 +11,8 @@ afterEach(async () => {
 });
 
 const notice = {
-  en: "Saved assistant answers stay until you clear the chat.",
-  hi: "जब तक आप चैट साफ़ नहीं करते, सहायक के सहेजे गए उत्तर बने रहते हैं।",
+  en: "Saved assistant questions and answers stay until you clear the chat.",
+  hi: "जब तक आप चैट साफ़ नहीं करते, सहायक के सहेजे गए सवाल और उत्तर बने रहते हैं।",
 };
 
 for (const locale of ["en", "hi"] as const) {
