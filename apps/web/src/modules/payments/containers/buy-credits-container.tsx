@@ -57,10 +57,11 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
       )}
       {order.isLoading && <LoadingState variant="card" />}
       {showCheckError && <ErrorState message={t.status.checkError} onRetry={order.retry} />}
-      {order.data && !showCheckError && (
+      {order.data && !showCheckError && !buy.isPending && (
         <PurchaseStatus
           status={finalStatus ?? (order.late ? "late" : "waiting")}
           credits={order.data.credits}
+          partialRefund={order.data.partialRefund}
         />
       )}
     </section>

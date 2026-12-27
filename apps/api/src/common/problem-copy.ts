@@ -137,6 +137,8 @@ const hindi = {
   "You have no credits available. Buy credits to get more questions.": review(
     "आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा। और सवाल पूछने के लिए क्रेडिट खरीदें।",
   ),
+  "You cannot get more questions at the moment. We did not use your credit. Try again later.":
+    review("अभी आप और सवाल नहीं ले सकते। हमने आपका क्रेडिट नहीं काटा। बाद में फिर कोशिश करें।"),
   "You have no questions left. Use 1 credit to get 20 more questions.": review(
     "आपके पास कोई सवाल बाकी नहीं है। 20 और सवालों के लिए 1 क्रेडिट इस्तेमाल करें।",
   ),
