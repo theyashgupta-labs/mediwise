@@ -26,6 +26,8 @@ vi.mock("../spend/spend.repo.js", () => ({
     jobs.filter((job) => job.userId === owner && job.draft).length,
   listJobsThisMonth: async () => structuredClone(jobs),
   listUserJobsLastDay: async (owner: string) => jobs.filter((job) => job.userId === owner),
+  listUserJobsLast30Days: async (owner: string) => jobs.filter((job) => job.userId === owner),
+  listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: async () => [],
   insertLostUsage: async (userId: string, tokens: { outputTokens: number }) => {
     jobs.push(structuredClone({ userId, ...tokens }));

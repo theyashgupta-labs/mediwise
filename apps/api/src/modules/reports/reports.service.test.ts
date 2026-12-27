@@ -1,5 +1,6 @@
 import { policyVersion, reportStatuses } from "@mediwise/shared";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { AppError } from "../../common/errors.js";
 import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { jobQueued } from "../../lib/job-wake.js";
@@ -27,6 +28,9 @@ const edge = vi.hoisted(() => {
   };
   return {
     queued,
+    monthCents: 0,
+    download: vi.fn(async (_path: string) => Buffer.alloc(1, 1)),
+    list: vi.fn(async () => [{ name: "0.pdf", metadata: { size: 1 } }]),
     listRemovablePaths: vi.fn(async (after?: string, prefix = "") =>
       after ? [] : [...queued].filter((path) => path.startsWith(prefix)),
     ),
@@ -123,7 +127,7 @@ vi.mock("./reports.repo.js", () => ({
   requeueFailedReport: vi.fn(),
   deleteReport: edge.drop,
   deleteDraftsCreatedBefore: edge.drop,
-  insertDraftReport: async () => {},
+  insertDraftReport: vi.fn(),
 }));
 
 vi.mock("../profiles/profiles.repo.js", () => ({
@@ -135,6 +139,10 @@ vi.mock("../consents/consents.repo.js", () => ({
 }));
 
 vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async (userId: string) => [
+    { usage: null, inputTokens: 0, outputTokens: userId === "owner" ? edge.monthCents * 1000 : 0 },
+  ],
+  listUserQuestionsLast30Days: async () => [],
   insertLostUsage: edge.insertLostUsage,
   listJobsThisMonth: async () => [...edge.jobs],
   listQuestionsThisMonth: async () => [],
@@ -145,14 +153,23 @@ vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
   finishDeletions: async () => {},
 }));
 
+vi.mock("../../lib/poppler.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/poppler.js")>()),
+  pdfPageTexts: async (bytes: Buffer) => (bytes[0] ? Array<null>(bytes[0]).fill(null) : undefined),
+}));
+
 vi.mock("../../lib/storage.js", () => ({
   readFileHeader: vi.fn(async () => Buffer.from("%PDF-")),
   remove: edge.remove,
-  list: async () => [{ name: "0.pdf", metadata: { size: 1 } }],
+  list: edge.list,
+  download: edge.download,
   createSignedUploadUrl: async () => ({ signedUrl: "https://storage/upload" }),
 }));
 
 beforeEach(() => {
+  edge.monthCents = 0;
+  edge.download.mockReset();
+  vi.mocked(repo.insertDraftReport).mockClear();
   edge.queued.clear();
   edge.remove.mockReset();
   edge.listRemovablePaths.mockClear();
@@ -744,4 +761,106 @@ test("an incomplete upload does not wake the worker", async () => {
   });
   expect(storage.readFileHeader).not.toHaveBeenCalled();
   expect(wake).not.toHaveBeenCalled();
+});
+
+const pageMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
+const monthMessage =
+  "You reached your limit for reading reports in the last 30 days. Try again later.";
+
+async function expectReportLimit(result: Promise<unknown>, status: number, message: string) {
+  await expect(result).rejects.toBeInstanceOf(AppError);
+  await expect(result).rejects.toMatchObject({ status, message });
+}
+
+test.each([100, 101])("confirmation counts %i pages across PDFs and a photo", async (total) => {
+  const names = ["a.pdf", "bad.pdf", "b.pdf", "photo.jpg", "skip.pdf"];
+  const files = names.map((name) => ({
+    storagePath: `owner/id/${name}`,
+    size: 1,
+    mime: name.endsWith(".jpg") ? "image/jpeg" : "application/pdf",
+    skipReason: name === "skip.pdf" ? "identity" : null,
+  }));
+  edge.listReportFiles.mockResolvedValueOnce(files);
+  edge.list.mockResolvedValueOnce(names.map((name) => ({ name, metadata: { size: 1 } })));
+  const header = vi.mocked(storage.readFileHeader);
+  header.mockImplementation(async (path) =>
+    path.endsWith(".jpg") ? Buffer.from([0xff, 0xd8, 0xff]) : Buffer.from("%PDF-"),
+  );
+  onTestFinished(() => {
+    header.mockReset();
+  });
+  const pageCounts = new Map([
+    ["owner/id/a.pdf", 60],
+    ["owner/id/b.pdf", total - 61],
+    ["owner/id/bad.pdf", 0],
+  ]);
+  const downloads = new Map<string, Buffer>();
+  edge.download.mockImplementation(async (path) => {
+    for (const bytes of downloads.values()) expect(bytes.byteLength).toBe(0);
+    const bytes = Buffer.alloc(1, pageCounts.get(path) ?? 101);
+    downloads.set(path, bytes);
+    return bytes;
+  });
+  edge.findReportById
+    .mockResolvedValueOnce({ status: "draft" })
+    .mockResolvedValueOnce({ status: "queued" });
+
+  const result = markReportUploaded("owner", "id");
+  if (total === 100) {
+    await expect(result).resolves.toMatchObject({ status: "queued" });
+    expect(repo.queueDraftReport).toHaveBeenCalledOnce();
+    expect([...downloads.keys()].sort()).toEqual([...pageCounts.keys()].sort());
+    expect(edge.download).toHaveBeenCalledTimes(3);
+  } else {
+    await expectReportLimit(result, 422, pageMessage);
+    expect(repo.queueDraftReport).not.toHaveBeenCalled();
+  }
+  for (const bytes of downloads.values()) expect(bytes.byteLength).toBe(0);
+});
+
+test.each([
+  { limit: "pages", pages: 101, cents: 0, status: 422, message: pageMessage },
+  { limit: "30 days", pages: 1, cents: 400, status: 429, message: monthMessage },
+])(
+  "only an operator can retry a report over the limit for $limit",
+  async ({ pages, cents, status, message }) => {
+    edge.monthCents = cents;
+    edge.download.mockImplementation(async () => Buffer.alloc(1, pages));
+    edge.findReportById.mockResolvedValue({ status: "failed" });
+    await expectReportLimit(retryReport("owner", "id", "en", "user"), status, message);
+    expect(repo.requeueFailedReport).not.toHaveBeenCalled();
+
+    edge.findReportById
+      .mockResolvedValueOnce({ status: "failed" })
+      .mockResolvedValueOnce({ status: "queued" });
+    await expect(retryReport("owner", "id", "en", "operator")).resolves.toMatchObject({
+      status: "queued",
+    });
+    expect(repo.requeueFailedReport).toHaveBeenCalledOnce();
+  },
+);
+
+test("the 30-day limit blocks a report before a draft is saved", async () => {
+  edge.monthCents = 400;
+  const result = createReport("owner", {
+    profileId: "profile",
+    files: [{ name: "report.pdf", mime: "application/pdf", size: 1024 }],
+  });
+  await expectReportLimit(result, 429, monthMessage);
+  expect(repo.insertDraftReport).not.toHaveBeenCalled();
+});
+
+test("the 30-day limit blocks a paid Hindi translation", async () => {
+  edge.monthCents = 401;
+  edge.create.mockClear();
+  mockHindiDraft();
+  onTestFinished(() => {
+    edge.create.mockReset();
+  });
+  await expectReportLimit(
+    translateReport("owner", "old"),
+    503,
+    "We cannot write the Hindi text at the moment. Try again later.",
+  );
+  expect(edge.create).not.toHaveBeenCalled();
 });

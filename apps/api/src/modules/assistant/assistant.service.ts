@@ -15,6 +15,7 @@ import { getOwnedProfile } from "../profiles/index.js";
 import { ageOn } from "../reports/index.js";
 import {
   atClaudeFailureLimit,
+  isAtMonthlyCostLimit,
   isOverBudget,
   pendingRequest,
   purgePendingSaves,
@@ -388,9 +389,10 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
 async function assertCanAsk(userId: string, mayHaveAnswer: boolean, prepaid: boolean) {
   if (recentAsks(userId).length >= questionsPerMinute) throw new AppError(429, minuteLimitCopy);
   const at = recordAsk(userId);
-  const [daily, budget, quota] = await Promise.allSettled([
+  const [daily, budget, monthly, quota] = await Promise.allSettled([
     repo.countQuestionsToday(userId),
     isOverBudget(),
+    isAtMonthlyCostLimit(userId),
     prepaid ? undefined : assertQuestionLeft(userId),
   ]);
   const check = (kind: "initial" | "kept" | "paid") => {
@@ -400,7 +402,9 @@ async function assertCanAsk(userId: string, mayHaveAnswer: boolean, prepaid: boo
         if (kind === "kept") return;
         throw new AppError(429, dailyCapCopy);
       }
-      if (unwrap(budget) || atClaudeFailureLimit(userId)) throw new AppError(503, unavailableCopy);
+      if (unwrap(budget) || unwrap(monthly) || atClaudeFailureLimit(userId)) {
+        throw new AppError(503, unavailableCopy);
+      }
       unwrap(quota);
       if (kind === "paid" && stored + recentLostCalls(userId).length >= questionsPerDay) {
         throw new AppError(429, dailyCapCopy);

@@ -204,6 +204,7 @@ const files = vi.hoisted(() => ({
   missing: false,
   downloads: 0,
   spentCents: 0,
+  earlierCents: 0,
   saveResult: vi.fn(),
   profileId: "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10",
   person: {} as { dateOfBirth?: string; sex?: string; ancestry?: string },
@@ -319,6 +320,10 @@ vi.mock("./reports.repo.js", () => ({
 }));
 
 vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async () => [
+    { usage: null, inputTokens: 0, outputTokens: (files.spentCents + files.earlierCents) * 1000 },
+  ],
+  listUserQuestionsLast30Days: async () => [],
   listUserJobsLastDay: async () => [
     { usage: null, inputTokens: 0, outputTokens: files.spentCents * 1000 },
   ],
@@ -376,6 +381,7 @@ beforeEach(() => {
   files.missing = false;
   files.downloads = 0;
   files.spentCents = 0;
+  files.earlierCents = 0;
   files.person = {};
   files.saveResult.mockReset().mockResolvedValue(true);
   files.transfers.length = 0;
@@ -3178,3 +3184,13 @@ test.each([
     expect(files.saveResult).not.toHaveBeenCalled();
   },
 );
+
+test("a batch that would reach the 30-day limit runs one study at a time", async () => {
+  await photos([1, 2, 3, 4, 5]);
+  files.earlierCents = 390;
+  const usage = reportUsage();
+  usage.studyScans.model = "claude-sonnet-5-5";
+  const overlaps = stubStudies();
+  await expect(studyJob("monthly", usage)).resolves.toBe(true);
+  expect(overlaps.scan).toEqual([1, 1, 1, 1, 1]);
+});

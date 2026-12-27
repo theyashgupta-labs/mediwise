@@ -1,5 +1,5 @@
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { ProblemText } from "./problem-copy.js";
+import { monthLimitMessage, type ProblemText } from "./problem-copy.js";
 
 export class ClaimLostError extends Error {
   constructor(readonly reportStatus?: "done" | "missing") {
@@ -16,11 +16,13 @@ export class ToolRefusalError extends Error {
 }
 
 export class ReadStoppedError extends Error {
-  constructor(reason: "daily_limit" | "refusal" | "max_tokens") {
+  constructor(reason: "daily_limit" | "month_limit" | "refusal" | "max_tokens") {
     const message: ProblemText =
       reason === "daily_limit"
         ? "You reached your limit for reading reports today. Try again tomorrow."
-        : "We could not read this report. Upload clearer photos or a smaller PDF.";
+        : reason === "month_limit"
+          ? monthLimitMessage
+          : "We could not read this report. Upload clearer photos or a smaller PDF.";
     super(message);
     this.name = "ReadStoppedError";
   }

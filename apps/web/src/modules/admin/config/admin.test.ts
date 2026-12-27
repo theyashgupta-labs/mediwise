@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { errorClassLabels, formatCreditChange, formatCredits } from "./admin";
 
 test.each([
+  ["month_limit", "30-day read limit reached"],
   ["claude_on_hold", "Claude put the organization on hold"],
   ["claude_key", "Claude refused the API key or its access"],
   ["claude_billing", "Claude billing or usage limit problem"],

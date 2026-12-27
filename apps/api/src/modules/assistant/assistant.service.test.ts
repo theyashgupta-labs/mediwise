@@ -102,6 +102,9 @@ vi.mock("../episodes/episodes.repo.js", () => ({
   saveSummary: store.saveSummary,
 }));
 vi.mock("../spend/spend.repo.js", () => ({
+  listUserJobsLast30Days: async (userId: string) =>
+    userId === "month-limit" ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }] : [],
+  listUserQuestionsLast30Days: async () => [],
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
   countDraftsLastDay: async () => 0,
@@ -1590,4 +1593,13 @@ test("the model context includes a current episode summary without regenerating 
   expect(store.create.mock.calls[0]![0].messages[0]!.content[0]!.text).toContain(text);
   expect(store.create).toHaveBeenCalledOnce();
   expect(store.saveSummary).not.toHaveBeenCalled();
+});
+
+test("at the 30-day limit gate answers still work and paid questions get a 503", async () => {
+  const { ask, charges } = paidQuestions("month-limit");
+  expect((await ask("urgent", "I have chest pain")).refusalKind).toBe("emergency");
+  expect((await ask("dose", "How many mg?")).refusalKind).toBe("treatment");
+  await expect(ask("paid")).rejects.toMatchObject({ status: 503, message: unavailableCopy });
+  expect(store.create).not.toHaveBeenCalled();
+  expect(charges).not.toContain(true);
 });

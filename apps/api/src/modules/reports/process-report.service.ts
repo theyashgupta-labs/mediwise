@@ -38,7 +38,7 @@ import {
   checkedLabName,
   extractReport,
   isClaudeConnectionError,
-  isJobAtDailyCostLimit,
+  jobCostLimit,
   mapMarkers,
   type ReportFileData,
   type ReportPage,
@@ -830,7 +830,7 @@ async function readStudyFiles(files: StudyFile[], usage: ReportUsage, completed:
         addUnrecordedCall(allowance, toolRequest(...studyRequest(pages, step)));
         return [allowance, allowance];
       });
-    if (batch.length > 1 && (await isJobAtDailyCostLimit(planned))) {
+    if (batch.length > 1 && (await jobCostLimit(planned))) {
       for (const file of batch) await readFile(file);
       continue;
     }

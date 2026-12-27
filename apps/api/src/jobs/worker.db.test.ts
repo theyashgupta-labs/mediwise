@@ -2193,3 +2193,18 @@ test.each([9, 10])(
     expect(later).toMatchObject({ status: "failed", attempts: attempt });
   },
 );
+
+test("the 30-day limit stops the first attempt before Claude and refunds one credit", async () => {
+  const film = await unclassifiedFilm(400);
+  await db
+    .update(jobs)
+    .set({ updatedAt: sql`now() - interval '2 days'` })
+    .where(and(eq(jobs.userId, film.userId), eq(jobs.kind, "lost_usage")));
+  await startWorker().stop();
+
+  expect(create).not.toHaveBeenCalled();
+  await expectStoppedRead(
+    film,
+    "You reached your limit for reading reports in the last 30 days. Try again later.",
+  );
+});

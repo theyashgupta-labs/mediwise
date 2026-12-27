@@ -11,6 +11,7 @@ import { claudeCostCents, stepCostCents } from "./spend.cost.js";
 import * as repo from "./spend.repo.js";
 
 export const userDailyCostCapCents = 200;
+export const userMonthlyCostCapCents = 400;
 
 const draftsPerDay = 20;
 const maxQueueWaitMs = 10_000;
@@ -83,6 +84,15 @@ export async function userCostCentsLastDay(userId: string, excludeJobId?: string
   return jobs.reduce((sum, job) => sum + claudeCostCents(job), 0);
 }
 
+export async function userCostCentsLast30Days(userId: string, excludeJobId?: string) {
+  const [jobs, questions] = await Promise.all([
+    repo.listUserJobsLast30Days(userId, excludeJobId),
+    repo.listUserQuestionsLast30Days(userId),
+  ]);
+  const jobCost = jobs.reduce((sum, job) => sum + claudeCostCents(job), 0);
+  return questions.reduce((sum, { usage }) => sum + (usage ? stepCostCents(usage) : 0), jobCost);
+}
+
 export async function retryAfterPause<T>(
   step: () => Promise<T>,
   onError?: (error: unknown) => void,
@@ -96,6 +106,13 @@ export async function retryAfterPause<T>(
   }
 }
 
+function costWithJob(other: number, usage: ReportUsage, planned: StepUsage[]) {
+  return [...Object.values(usage), ...planned].reduce(
+    (sum, step) => sum + stepCostCents(step),
+    other,
+  );
+}
+
 export async function isAtDailyCostLimit(
   userId: string,
   usage: ReportUsage,
@@ -103,11 +120,18 @@ export async function isAtDailyCostLimit(
   planned: StepUsage[] = [],
 ) {
   const other = await retryAfterPause(() => userCostCentsLastDay(userId, jobId));
-  const cost = [...Object.values(usage), ...planned].reduce(
-    (sum, step) => sum + stepCostCents(step),
-    other,
-  );
-  return cost >= userDailyCostCapCents;
+  return costWithJob(other, usage, planned) >= userDailyCostCapCents;
+}
+
+export async function isAtMonthlyCostLimit(
+  userId: string,
+  usage?: ReportUsage,
+  jobId?: string,
+  planned: StepUsage[] = [],
+) {
+  const other = await retryAfterPause(() => userCostCentsLast30Days(userId, jobId));
+  const cost = usage ? costWithJob(other, usage, planned) : other;
+  return cost >= userMonthlyCostCapCents;
 }
 
 const warnEveryMs = hourMs;
@@ -118,7 +142,8 @@ export async function isDraftLimited(userId: string) {
   return (
     atClaudeFailureLimit(userId) ||
     (await repo.countDraftsLastDay(userId)) >= draftsPerDay ||
-    (await isOverBudget())
+    (await isOverBudget()) ||
+    (await isAtMonthlyCostLimit(userId))
   );
 }
 
