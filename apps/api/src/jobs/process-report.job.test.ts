@@ -138,6 +138,9 @@ vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
     edge.reserved.delete(path);
     edge.queued.push(path);
   },
+  releaseReservation: async (path: string) => {
+    if (edge.reserved.delete(path)) edge.queued.push(path);
+  },
   listRemovablePaths: async (after?: string) => (after ? [] : edge.queued.slice(0, 1000)),
   finishDeletions: async () => {},
 }));
@@ -217,6 +220,15 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     Object.assign(row, file);
     edge.reserved.delete(row.storagePath);
     edge.queued.push(oldPath);
+    return true;
+  },
+  dropReportFile: async (id: string, path: string) => {
+    const row = edge.files.find((file) => file.id === id && file.storagePath === path);
+    if (!row || row.skipReason) return false;
+    const update = { skipReason: "identity", pageClasses: null };
+    edge.fileUpdates.push([id, update]);
+    Object.assign(row, update);
+    edge.queued.push(path);
     return true;
   },
   updateReportFile: async (id: string, file: { skipReason?: string }) => {
@@ -1112,7 +1124,7 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   ]);
 });
 
-test("a queued read trims identity pages but a reread refuses a new identity answer", async () => {
+test("a queued read trims identity pages and a reread removes the flagged file", async () => {
   edge.files.length = 0;
   const pdf = textPdf([labPage, idPage, idPage]);
   const file = addFile(0, pdf);
@@ -1125,7 +1137,9 @@ test("a queued read trims identity pages but a reread refuses a new identity ans
 
   const trimmed = file.storagePath;
   expect(trimmed).not.toBe(original);
+  expect(edge.removed).toEqual([original]);
   expect(edge.objects.has(original)).toBe(false);
+  expect(file.pageClasses).toEqual(["lab_panel", "lab_panel", "identity_document"]);
   expect(await pdfPageTexts(edge.objects.get(trimmed)!)).toHaveLength(2);
   edge.status = "done";
   edge.create.mockReset().mockResolvedValueOnce(classified("lab_panel", "identity_document"));
@@ -1133,11 +1147,14 @@ test("a queued read trims identity pages but a reread refuses a new identity ans
   expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.saved).toHaveLength(1);
   expect(edge.uploads).toHaveLength(1);
-  expect(edge.removed).toEqual([original]);
+  expect(new Set(edge.removed)).toEqual(new Set([original, trimmed]));
+  expect(edge.objects.has(trimmed)).toBe(false);
   expect(file.storagePath).toBe(trimmed);
   expect(file.sha256).toBe(sha256(pdf));
-  expect(file.pageClasses).toEqual(["lab_panel", "lab_panel", "identity_document"]);
-  expect(await pdfPageTexts(edge.objects.get(trimmed)!)).toHaveLength(2);
+  expect(edge.fileUpdates.at(-1)).toEqual([
+    "file-0",
+    { skipReason: "identity", pageClasses: null },
+  ]);
 });
 
 test("an identity photo is deleted from storage and the lab file is still read", async () => {

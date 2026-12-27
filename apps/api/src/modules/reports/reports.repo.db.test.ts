@@ -20,8 +20,9 @@ import { cipherFor } from "../../db/user-keys.js";
 import { stepUsage } from "../extraction/index.js";
 import { listFindings } from "../findings/index.js";
 import { removeDetectedLinks } from "../links/index.js";
-import { queueStorageDeletion } from "../storage-deletions/index.js";
+import { queueStorageDeletion, releaseReservation } from "../storage-deletions/index.js";
 import {
+  dropReportFile,
   findDetailById,
   findReportById,
   findReportInsights,
@@ -163,6 +164,8 @@ test("a trim swaps the file and its deletion entry together and rejects stale or
     pageClasses: ["identity_document", "lab_panel"],
   };
   expect(await swapReportFile(userId, file!.id, oldPath, update, queueStorageDeletion)).toBe(true);
+  expect(await dropReportFile(file!.id, oldPath)).toBe(false);
+  await releaseReservation(storagePath);
   const queued = await db
     .select()
     .from(storageDeletions)

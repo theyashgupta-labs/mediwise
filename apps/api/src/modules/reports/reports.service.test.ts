@@ -225,7 +225,7 @@ test("a refused retry keeps the instruction to upload the PDF without the ID pag
   expect(repo.requeueFailedReport).not.toHaveBeenCalled();
 });
 
-test("a deleted original does not count as a removed identity page", async () => {
+test("a dropped file keeps the identity removal notice without page classes", async () => {
   edge.findReportById.mockResolvedValueOnce({ status: "failed" });
   const file = {
     storagePath: "owner/id/0.pdf",
@@ -236,7 +236,7 @@ test("a deleted original does not count as a removed identity page", async () =>
   };
   edge.listReportFiles.mockResolvedValueOnce([file]);
   const detail = await getReportDetail("owner", "id");
-  expect(detail.files.identityRemoved).toBe(false);
+  expect(detail.files.identityRemoved).toBe(true);
 });
 
 test("an identity-only file with saved classes still permits a retry", async () => {

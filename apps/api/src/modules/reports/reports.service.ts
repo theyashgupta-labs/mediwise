@@ -322,7 +322,10 @@ function describeFiles(
     duplicates: files.flatMap(({ name, skipReason, hasStoredCopy }) =>
       name && skipReason === "duplicate" && hasStoredCopy ? [name] : [],
     ),
-    identityRemoved: files.some(({ pageClasses }) => pageClasses?.includes("identity_document")),
+    identityRemoved: files.some(
+      ({ skipReason, pageClasses }) =>
+        skipReason === "identity" || pageClasses?.includes("identity_document"),
+    ),
   };
 }
 

@@ -738,7 +738,7 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. A re-read never removes a file or page. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. The command checks the monthly cap and each owner's daily cap before each report. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
@@ -750,9 +750,11 @@ The command retries reports in `processing` with saved results. It skips a repor
 
 The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for one Haiku call per file and one extraction and narrative call per report.
 
-A re-read fails if Claude identifies a page as an identity document. One such flag blocks every later re-read of that report, even without `--reclassify`. A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In each case, the command keeps the previous results and page classes.
+If Claude identifies a page as an identity document, the re-read fails. The command removes the entire flagged file from storage. It keeps the other files and all saved results. The flag blocks all later re-reads of that report, even without `--reclassify`.
 
-Check each `step=identity_check` warning manually. Use the report ID, file ID and page numbers to check the stored file. Page numbers start at 1. If Claude flagged the file by mistake, you cannot re-read that file yet.
+Before you run the command, check old `step=identity_check` warnings because it also removes each file an earlier re-read flagged. Each `step=identity_check` warning gives the report ID and file ID. For a new flag, the warning also gives the page numbers. Page numbers start at 1. If Claude flagged a file by mistake, the owner must upload the report again.
+
+A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
 
 A large run counts toward the monthly Claude cap and can pause user reads. Each re-read also uses the owner's daily allowance. The owner's next upload can fail for up to 24 hours. The command checks both caps between reports. One report can exceed a cap by the cost of that read.
 
