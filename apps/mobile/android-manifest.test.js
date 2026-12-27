@@ -53,3 +53,16 @@ test("Android debug installs separately with a test name", () => {
     expect(names).toContain(`<string name="${key}">MediWise Test</string>`);
   }
 });
+
+test("the instrumented test expects the debug app package", () => {
+  const test = readFileSync(
+    new URL(
+      "./android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  expect(test).toContain(
+    'assertEquals("me.theyashgupta.mediwise.test", appContext.getPackageName())',
+  );
+});
