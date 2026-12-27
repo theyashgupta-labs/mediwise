@@ -1,14 +1,16 @@
-import { CircleCheck, Clock } from "lucide-react";
+import { CircleCheck, Clock, Undo2 } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
 import { paymentsMessages } from "@/config/messages/payments";
+import { cn } from "@/lib/utils";
 
 type PurchaseStatusProps = {
-  status: "waiting" | "paid" | "late";
+  status: "waiting" | "paid" | "refunded" | "late";
   credits: number;
 };
 
 export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
   const t = paymentsMessages(useT());
+  const Icon = status === "paid" ? CircleCheck : status === "refunded" ? Undo2 : Clock;
   return (
     <p
       role="status"
@@ -16,13 +18,16 @@ export function PurchaseStatus({ status, credits }: PurchaseStatusProps) {
       className="flex items-start gap-2"
       data-testid={`purchase-status-${status}`}
     >
-      {status === "paid" ? (
-        <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-      ) : (
-        <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
-      )}
+      <Icon
+        className={cn(
+          "mt-0.5 size-5 shrink-0",
+          status === "paid" ? "text-primary" : "text-muted-foreground",
+        )}
+        aria-hidden
+      />
       {status === "waiting" && t.status.waiting}
       {status === "paid" && t.status.paid(credits)}
+      {status === "refunded" && t.status.refunded}
       {status === "late" && t.status.late}
     </p>
   );
