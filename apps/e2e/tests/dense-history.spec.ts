@@ -6,6 +6,20 @@ const dayMs = 86_400_000;
 
 withDenseHistory();
 
+function apiRead(page: Page, path: string) {
+  return page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" && url.port === String(apiPort) && url.pathname === path
+    );
+  });
+}
+
+async function linkPaths(rows: Locator) {
+  const paths = await rows.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  return paths.toSorted();
+}
+
 /** Fails when two of the text boxes in a chart overlap: value labels, date ticks and value ticks. */
 async function expectNoOverlap(texts: Locator) {
   const boxes = (await texts.evaluateAll((nodes) =>
@@ -61,11 +75,15 @@ test("Home lists what needs attention across every report, and the risk chip kee
   await expect(rows.filter({ hasText: "Vitamin B12" })).toHaveCount(1);
   await expect(rows.filter({ hasText: /^HbA1c/ })).toHaveCount(0);
   const all = await rows.count();
+  const badge = page.getByText("Risk", { exact: true });
+  const expected = await linkPaths(rows.filter({ has: badge }));
   const risk = page.getByTestId("attention-filter-risk");
   await risk.click();
   await expect(risk).toHaveAttribute("aria-pressed", "true");
   await expect(rows.filter({ hasText: "Vitamin B12" })).toHaveCount(1);
   expect(await rows.count()).toBeLessThan(all);
+  expect(await linkPaths(rows)).toEqual(expected);
+  await expect(rows.filter({ hasNot: badge })).toHaveCount(0);
   await page.getByTestId("attention-filter-all").click();
   await expect(rows).toHaveCount(all);
 });
@@ -73,7 +91,17 @@ test("Home lists what needs attention across every report, and the risk chip kee
 test("Home leads with what needs attention, puts the advice in one Next steps card and ends each panel with one disclaimer line", async ({
   page,
 }) => {
+  const loaded = apiRead(page, "/dashboard");
   await page.goto("/");
+  const {
+    suggestions,
+    patterns: trends,
+    retests,
+  } = (await (await loaded).json()) as {
+    suggestions: { kind: string; markers: unknown[]; dueOn?: string }[];
+    patterns: unknown[];
+    retests: { measuredOn: string }[];
+  };
   await expect(page.getByTestId("attention-row").first()).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Next steps" }).getByRole("tab").first(),
@@ -91,6 +119,23 @@ test("Home leads with what needs attention, puts the advice in one Next steps ca
   expect(order).toEqual(order.toSorted((a, b) => a - b));
 
   const steps = page.getByRole("region", { name: "Next steps" });
+  const kinds = suggestions.map(({ kind }) => kind);
+  const today = new Date();
+  const cutoff = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - 30 * dayMs;
+  const due =
+    suggestions.some(({ kind, markers, dueOn }) => kind === "retest" && markers.length && dueOn) ||
+    retests.some(({ measuredOn }) => Date.parse(measuredOn) < cutoff);
+  const labels = [
+    (kinds.includes("doctor_now") || kinds.includes("doctor_soon")) && "See a doctor",
+    trends.length > 0 && "Patterns across reports",
+    kinds.includes("habit") && "Habits",
+    kinds.includes("supplement_ask") && "Questions for your doctor",
+    due && "Due for retest",
+  ].filter(Boolean);
+  await expect(steps.getByRole("tab")).toHaveCount(labels.length);
+  for (const label of labels) {
+    await expect(steps.getByRole("tab", { name: new RegExp(`^${label}\\s*\\d+$`) })).toBeVisible();
+  }
   await steps.getByRole("tab", { name: /^Patterns across reports/ }).click();
   const patterns = steps.getByRole("tabpanel");
   await expect(
@@ -182,26 +227,24 @@ for (const width of [1280, 390]) {
   });
 }
 
+async function loadTrends(page: Page) {
+  const listed = apiRead(page, "/trends");
+  await page.goto("/trends");
+  const { markers } = (await (await listed).json()) as {
+    markers: { markerKey: string; direction: string; latestStatus: string }[];
+  };
+  expect(markers.length).toBeGreaterThan(10);
+  return markers;
+}
+
 test("at 390 px every Trends filter combination shows its rows or the empty state, never neither", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const rows = page.getByTestId("trend-row");
   const empty = page.getByTestId("trend-clear-filters");
-  const listed = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return (
-      response.request().method() === "GET" &&
-      url.port === String(apiPort) &&
-      url.pathname === "/trends"
-    );
-  });
-  await page.goto("/trends");
+  const markers = await loadTrends(page);
   await expect(rows.first()).toBeVisible();
-  const { markers } = (await (await listed).json()) as {
-    markers: { markerKey: string; direction: string; latestStatus: string }[];
-  };
-  expect(markers.length).toBeGreaterThan(10);
   for (const direction of ["worsening", "improving", "stable"]) {
     for (const status of ["risk", "watch", "optimal"]) {
       await page.goto(`/trends?direction=${direction}&status=${status}`);
@@ -215,10 +258,7 @@ test("at 390 px every Trends filter combination shows its rows or the empty stat
         await expect(rows.first()).toBeVisible();
         if (expected.length > 10) await showAll(page, "All markers");
         await expect(rows).toHaveCount(expected.length);
-        const links = await rows.evaluateAll((items) =>
-          items.map((item) => item.getAttribute("href")),
-        );
-        expect(links.toSorted()).toEqual(expected.toSorted());
+        expect(await linkPaths(rows)).toEqual(expected.toSorted());
       }
       const shown = { rows: await rows.count(), empty: await empty.count() };
       expect(shown.rows > 0 !== shown.empty > 0, `${direction} and ${status}`).toBe(true);
@@ -234,7 +274,18 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reportId = await fullPanelId(page);
+  const loaded = apiRead(page, `/reports/${reportId}`);
   await page.goto(`/reports/${reportId}`);
+  const { header } = (await (await loaded).json()) as {
+    header: { collectedAt: string; markerCount: number };
+  };
+  const date = new Date(header.collectedAt).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const generated = `${date.replace("Sept", "Sep")} · blood panel (${header.markerCount} markers)`;
   const heading = page.getByRole("heading", { level: 1 });
   const longTitle = "Fasting lipid thyroid vitamin and urine albumin panel";
   const titleInput = page.getByLabel("Report title");
@@ -257,11 +308,17 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
   await page.getByRole("button", { name: "Save title" }).click();
   await expect(heading).toHaveText(longTitle);
 
-  for (const markerKey of ["urine_specific_gravity", "urine_epithelial_cells", "vitamin_b12"]) {
+  for (const [markerKey, name] of [
+    ["urine_specific_gravity", "Urine specific gravity"],
+    ["urine_epithelial_cells", "Urine epithelial cells"],
+    ["vitamin_b12", "B12"],
+  ] as const) {
     await page.goto(`/reports/${reportId}/markers/${markerKey}`);
     const crumbs = page.getByRole("navigation", { name: "Breadcrumb" }).filter({ visible: true });
     const current = crumbs.locator('li[aria-current="page"]');
     await expect(crumbs.getByRole("link", { name: /^Fasting lipid/ })).toBeVisible();
+    await expect(current).toBeVisible();
+    await expect(current).toHaveText(name);
     const cut = await current.evaluate((node) => node.scrollWidth > node.clientWidth);
     expect(cut, `${markerKey} crumb is cut`).toBe(false);
   }
@@ -272,6 +329,9 @@ test("the marker crumb at 390 px keeps the whole marker name and truncates the r
   await page.getByRole("button", { name: "Use the title MediWise made" }).click();
   await expect(titleInput).toHaveCount(0);
   await expect(heading).not.toHaveText(longTitle);
+  await expect(heading).toHaveText(generated);
+  await page.reload();
+  await expect(heading).toHaveText(generated);
 });
 
 /**
@@ -302,7 +362,10 @@ test("Trends keeps an eye on B12, filters by direction and status through the UR
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/trends");
+  const markers = await loadTrends(page);
+  const expected = markers
+    .filter((item) => item.direction === "worsening" && item.latestStatus === "watch")
+    .map((item) => `/trends/${item.markerKey}`);
   await showAll(page, "Needs attention");
   const b12 = page.getByTestId("watch-row").filter({ hasText: "Vitamin B12" });
   await expect(b12).toHaveCount(1);
@@ -332,7 +395,14 @@ test("Trends keeps an eye on B12, filters by direction and status through the UR
     );
     await expect(page.getByTestId("trend-status-watch")).toHaveAttribute("aria-pressed", "true");
   });
-  await expect(rows.first().or(page.getByTestId("trend-clear-filters"))).toBeVisible();
+  if (expected.length === 0) {
+    await expect(page.getByTestId("trend-clear-filters")).toBeVisible();
+  } else {
+    await expect(rows.first()).toBeVisible();
+    if (expected.length > 10) await showAll(page, "All markers");
+  }
+  await expect(rows).toHaveCount(expected.length);
+  expect(await linkPaths(rows)).toEqual(expected.toSorted());
   expect(await rows.count()).toBeLessThan(all);
 
   await page.goto("/trends?category=none&direction=stable");
@@ -377,15 +447,21 @@ test("a report opened low on Home starts at the top, and back restores the Home 
   const offset = await page.evaluate(() => window.scrollY);
   expect(offset).toBeGreaterThan(500);
 
+  type Frame = { y: number; home: boolean; report: boolean };
   await page.evaluate(() => {
-    const frames: { y: number; home: boolean }[] = [];
+    const frames: Frame[] = [];
     Object.assign(window, { reportFrames: frames });
+    let sawReport = false;
     const sample = () => {
+      const report = document.querySelector('[data-testid="report-done"]');
+      const visible = Boolean(report?.getClientRects().length);
+      sawReport ||= visible;
       frames.push({
+        report: visible,
         y: window.scrollY,
         home: document.querySelector('[data-testid="recent-report-link"]') !== null,
       });
-      if (frames.length < 90) requestAnimationFrame(sample);
+      if (frames.length < 90 || !sawReport) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
   });
@@ -393,9 +469,10 @@ test("a report opened low on Home starts at the top, and back restores the Home 
   await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId("report-done")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  const frames = await page.evaluate(
-    () => (window as unknown as { reportFrames: { y: number; home: boolean }[] }).reportFrames,
-  );
+  const sampled = () =>
+    page.evaluate(() => (window as unknown as { reportFrames: Frame[] }).reportFrames);
+  await expect.poll(async () => (await sampled()).some((f) => f.report && !f.home)).toBe(true);
+  const frames = await sampled();
   expect(frames.filter(({ home }) => !home).map(({ y }) => y)).toEqual(
     frames.filter(({ home }) => !home).map(() => 0),
   );
@@ -415,6 +492,10 @@ for (const width of [390, 1440]) {
     await expect(page.locator('[data-testid^="trend-point-"]')).toHaveCount(12);
     const chart = page.getByTestId("value-chart");
     await expect(chart.locator(".recharts-line-dots circle").first()).toBeVisible();
+    const dots = chart.locator(".recharts-line-dots circle.stroke-card:visible");
+    await expect(dots).toHaveCount(11);
+    const xs = await dots.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("cx")));
+    expect(new Set(xs).size).toBe(11);
     const texts = chart.locator("text");
     await expect.poll(() => texts.count()).toBeGreaterThan(8);
     await expectNoOverlap(texts);
@@ -439,6 +520,10 @@ for (const width of [360, 390]) {
 
     const tabs = bar.getByRole("link");
     await expect(tabs).toHaveCount(5);
+    const middle = bar.locator("ul > li").nth(2).getByRole("link");
+    await expect(middle).toHaveAttribute("href", "/reports/upload");
+    await expect(middle).toHaveAccessibleName("Upload a report");
+    await expect(middle).toBeVisible();
     const { left, right } = await bar.locator("ul").evaluate((list) => {
       const [first, , upload, , last] = [...list.children].map((item) =>
         item.getBoundingClientRect(),
@@ -521,6 +606,7 @@ for (const width of [390, 1280]) {
 
       const launcherTop = (await page.getByTestId("ask-launcher").boundingBox())?.y ?? 0;
       const links = page.getByTestId("site-footer").getByRole("link");
+      await expect(links).toHaveCount(5);
       for (const link of await links.all()) {
         const box = await link.boundingBox();
         expect
@@ -537,27 +623,62 @@ test("at 390 px the last footer link of every page sits clear of the tab bar and
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const report = await page.getByTestId("latest-report-link").getAttribute("href");
+  if (!report) throw new Error("Missing latest report link");
   const paths = [
-    "/",
-    "/reports",
-    report ?? "",
-    "/trends",
-    "/trends/glucose_fasting",
-    "/profiles",
-    "/settings",
-    "/credits",
-  ];
-  for (const path of paths) {
+    ["/", page.getByTestId("latest-report-link")],
+    ["/reports", page.locator('[aria-labelledby="reports-done"] a').first()],
+    [report, page.getByTestId("report-done")],
+    ["/trends", page.getByTestId("trend-row").first()],
+    ["/trends/glucose_fasting", page.getByTestId("value-chart")],
+    ["/profiles", page.getByTestId("profile-card").filter({ hasText: profileName })],
+    ["/settings", page.getByTestId("profile-csv")],
+    ["/credits", page.getByTestId("credits-balance")],
+  ] as const;
+  for (const [path, ready] of paths) {
     await page.goto(path);
+    await expect(ready).toBeVisible();
+    await expect(page.locator("header").getByTestId("profile-switcher-inline")).toContainText(
+      profileName,
+    );
     await expect(page.getByTestId("site-footer")).toBeVisible();
     await page.waitForLoadState("networkidle");
-    await page.evaluate(() =>
-      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }),
-    );
-    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe(path);
+    const bar = page.getByTestId("mobile-tab-bar");
+    await expect(bar).toBeVisible();
+    const minStep = 8;
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await expect
+      .poll(() =>
+        bar.evaluate(async (node, step) => {
+          const limit = document.documentElement.scrollHeight - innerHeight;
+          if (!node.hasAttribute("data-hidden") && limit >= step) {
+            const middle = limit >= 2 * step ? Math.floor(limit / 2) : 0;
+            if (scrollY !== middle) {
+              const moved = new Promise<void>((resolve) =>
+                window.addEventListener("scroll", () => resolve(), { once: true }),
+              );
+              window.scrollTo({ top: middle, behavior: "instant" });
+              await moved;
+            }
+          }
+          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+          const bottom = document.documentElement.scrollHeight - innerHeight;
+          const hidden = node.hasAttribute("data-hidden");
+          return (
+            Math.abs(scrollY - bottom) <= 1 &&
+            hidden === bottom >= step &&
+            (hidden
+              ? node.getBoundingClientRect().top >= innerHeight
+              : getComputedStyle(node).translate === "none")
+          );
+        }, minStep),
+      )
+      .toBe(true);
     await page.mouse.wheel(0, -20);
-    await expect(page.getByTestId("mobile-tab-bar")).not.toHaveAttribute("data-hidden");
-    await expect(page.getByTestId("mobile-tab-bar")).toHaveCSS("translate", "none");
+    await expect(bar).not.toHaveAttribute("data-hidden");
+    await expect(bar).toHaveCSS("translate", "none");
     const last = page.getByTestId("site-footer").getByRole("link").last();
     const hit = await last.evaluate((link) => {
       const { x, y, width, height } = link.getBoundingClientRect();
@@ -581,7 +702,11 @@ test("a pressed button and a pressed tab move with motion and stay still with re
     const box = (await target.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.waitForTimeout(300);
+    await expect
+      .poll(() =>
+        target.evaluate((node) => node.matches(":active") && node.getAnimations().length === 0),
+      )
+      .toBe(true);
     const style = await target.evaluate((node) => {
       const { translate, scale, transform } = getComputedStyle(node);
       return { translate, scale, transform };
@@ -634,6 +759,8 @@ test("on a phone the avatar menu opens Settings in two taps", async ({ page }) =
   await page.getByTestId("user-menu").click();
   await page.getByTestId("menu-settings").click();
   await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByTestId("language-select")).toBeVisible();
+  await expect(page.getByTestId("export-download")).toBeVisible();
 });
 
 test("compare takes the first and the last report, and one report never sits on both sides", async ({
