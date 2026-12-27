@@ -28,7 +28,7 @@ export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProp
   const hideRefund = status === "refunded" && order.data?.id === hiddenRefundId;
 
   function onBuy(packId: string) {
-    if (status === "refunded" || status === undefined) setHiddenRefundId(orderId);
+    if (status === "refunded" || order.isPending) setHiddenRefundId(orderId);
     buy.mutate(packId, {
       onSuccess: (id) => {
         if (id) setCheckoutOrderId(id);
