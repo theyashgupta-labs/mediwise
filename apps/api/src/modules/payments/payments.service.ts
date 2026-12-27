@@ -6,6 +6,7 @@ import { cashfreeProvider } from "./payments.cashfree.js";
 import { paymentCurrency, paymentPacks } from "./payments.config.js";
 import type { PaymentProvider } from "./payments.provider.js";
 import * as repo from "./payments.repo.js";
+import { webhookEventSchema } from "./payments.schemas.js";
 
 const provider: PaymentProvider = env.CASHFREE_STUB
   ? {
@@ -55,6 +56,13 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
   }
   const event = provider.parseEvent(rawBody);
   if (event.kind === "ignored") return;
+  const parsed = webhookEventSchema.safeParse(event);
+  if (!parsed.success) {
+    return log.error(
+      "Could not parse signed webhook",
+      parsed.error.issues.map(({ path, code }) => ({ path: path.join("."), code })),
+    );
+  }
   const order = await repo.findOrderById(event.orderId);
   if (!order || (event.kind === "paid" && event.amount !== order.amount)) {
     return log.error(
