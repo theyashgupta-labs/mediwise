@@ -1614,6 +1614,7 @@ test("examination form vitals become markers with a BMI and leave the lab score 
   expect(row("systolic_bp")).toMatchObject({ value: 107, status: "optimal" });
   expect(row("pulse")).toMatchObject({ value: 83, status: "optimal" });
   expect(row("bmi")).toMatchObject({ value: 26.5, derived: true, status: "watch" });
+  expect(edge.saved[0]?.[6]).not.toContainEqual(expect.objectContaining({ citedKeys: ["bmi"] }));
   expect(stored).toEqual([
     {
       study: expect.objectContaining({
@@ -2181,3 +2182,34 @@ test.fails("the second claim case meets the run-twice target", async () => {
   if (!result || result.calls > 2 || result.callsBeforeSecondRead === undefined) return;
   expect(result.calls).toBe(1);
 });
+
+test.each([
+  { value: 164, severity: "risk" },
+  { value: 132, severity: "watch" },
+])(
+  "the verdict keeps a finding for a $severity repeat after an optimal pressure",
+  async ({ value, severity }) => {
+    const pressure = { rawName: "Systolic blood pressure", unit: "mmHg", pageIndex: 0 };
+    const markers = [
+      { rawName: "Hemoglobin", value: 14, unit: "g/dL", pageIndex: 0 },
+      { ...pressure, value: 115 },
+      { ...pressure, value },
+    ];
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel"))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact({ markers })));
+
+    await read();
+
+    expect(edge.saved[0]?.[1]).toMatchObject({
+      verdict: expect.stringMatching(/^1 of 1 markers .*Ask your doctor/),
+    });
+    expect(edge.saved[0]?.[6]).toContainEqual(
+      expect.objectContaining({
+        citedKeys: ["systolic_bp"],
+        severity,
+        title: expect.stringContaining(`${value} mmHg`),
+      }),
+    );
+  },
+);

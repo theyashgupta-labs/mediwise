@@ -11,6 +11,7 @@ import verdictReadings from "../fixtures/verdict-readings.json";
 import {
   ancestrySchema,
   assessMeasurements,
+  assessReport,
   derived,
   findMarker,
   localizeVerdict,
@@ -379,7 +380,11 @@ describe("vitals and study measurements", () => {
 
   test("vitals get a status and a BMI and preserve a verdict with a move-first marker", () => {
     const labOnly = runEngine(full);
-    const withVitals = runEngine({ ...full, values: [...full.values, ...vitals] });
+    const { output: withVitals, readings } = assessReport({
+      ...full,
+      values: [...full.values, ...vitals],
+    });
+    expect(readings.some(({ markerKey }) => markerKey === "bmi")).toBe(false);
 
     expect(withVitals.score).toEqual(labOnly.score);
     expect(withVitals.verdict).toBe(labOnly.verdict);
@@ -431,4 +436,27 @@ describe("vitals and study measurements", () => {
     expect(pr).toMatchObject({ value: 130, status: "unknown" });
     expect(unknownKey).toBeUndefined();
   });
+});
+
+test.each([
+  { rawName: "QTc", markerKey: "qtc_interval", unit: "ms", normal: 410, high: 520 },
+  { rawName: "Ventricular rate", markerKey: "heart_rate", unit: "bpm", normal: 75, high: 125 },
+])("the verdict keeps the worse $rawName status across both pages", (item) => {
+  const { rawName, markerKey, unit, normal, high } = item;
+  const profile = { ageYears: 34, sex: "male", ancestry: "unknown" } as const;
+  const read = (lab: number, ecg: number) =>
+    runEngine({
+      profile,
+      values: [{ rawName, value: lab, unit }],
+      measurements: [{ rawName, markerKey, value: ecg, unit }],
+    });
+  const same = read(high, high);
+  expect(same.markers).toMatchObject([{ markerKey, status: "risk" }]);
+  expect(same.moveFirst).toEqual([]);
+  expect(same.verdict).toBe(
+    "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report.",
+  );
+  for (const result of [read(normal, high), read(high, normal)]) {
+    expect.soft(result.verdict).toBe(same.verdict);
+  }
 });

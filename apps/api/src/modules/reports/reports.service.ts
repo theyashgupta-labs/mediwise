@@ -9,6 +9,7 @@ import {
   derived,
   deviation,
   hedgeStoredQuestion,
+  isLabEcg,
   localizeAlertText,
   localizeFollowUp,
   localizeSharedText,
@@ -17,11 +18,16 @@ import {
   markers,
   markerText,
   matchRange,
+  mergeEcg,
+  noMarkersChecked,
   normaliseUnit,
   patternText,
   rankMoveFirst,
   rankReportFindings,
+  reportVerdict,
   restoreReportFindings,
+  restoreStoredRepeats,
+  reviewStoredAlert,
   scoreFormula,
   studyMarkers,
   type TextLocale,
@@ -221,11 +227,11 @@ function reportFinding(finding: ReturnType<typeof engineFindings>[number]) {
   };
 }
 
-async function singleReportFindings(id: string) {
-  const current = await findVisit(id);
+async function singleReportFindings(id: string, userId: string) {
+  const [current, stored] = await Promise.all([findVisit(id), listFindings(id, userId)]);
   if (!current) throw new AppError(404, "We could not find this report");
   const { visit, patterns } = current;
-  const built = buildFindings(visit, [], patterns);
+  const built = restoreStoredRepeats(visit, stored, buildFindings(visit, [], patterns));
   const findings = engineFindings(built.findings).map(reportFinding);
   const restored = restoreReportFindings(visit, findings, [], [], null);
   return rankReportFindings(restored.findings, [
@@ -259,7 +265,7 @@ export async function getReportDetail(
       done ? repo.listReportMarkers(id) : [],
       done ? repo.listFollowUps(id) : [],
       env.ADMIN_USER_ID && userId === env.ADMIN_USER_ID ? reportCostCents(id) : undefined,
-      done && alone ? singleReportFindings(id) : undefined,
+      done && alone ? singleReportFindings(id, userId) : undefined,
     ]);
   const sequence = related && {
     current: {
@@ -280,9 +286,10 @@ export async function getReportDetail(
     typicalGap: related.typicalGap,
   };
   const files = describeFiles(storedFiles, storedStudies, done);
+  const merged = mergeEcg(rows, storedStudies, row.date);
   const read = buildReportDetail(
     report,
-    rows,
+    merged.markers,
     followUps,
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
@@ -303,9 +310,11 @@ export async function getReportDetail(
         doctorQuestions: single?.doctorQuestions ?? read.doctorQuestions,
         narrative: read.narrative,
       };
+  const unchecked = noMarkersChecked(report.verdict);
   const detail = {
     ...read,
-    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions),
+    verdict: report.verdict && reportVerdict(report.verdict, settled.findings, locale, unchecked),
+    ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions, unchecked),
     studies: storedStudies.map((study) => toStudy(study, locale)),
     labs: [
       ...new Set([
@@ -338,13 +347,15 @@ function withClaudeText<T extends ClaudeText>(
   translations: StoredTranslations | undefined,
   alone: boolean,
   reopenedQuestions: string[],
+  unchecked: boolean,
 ): T {
-  if (locale === "en") return text;
-  const stored = alone ? undefined : translations?.[locale];
-  if (!alone && stored?.status !== "done") return text;
-  const put = (english: string) => stored?.text[english] ?? localizeSharedText(english);
+  const stored = locale === "en" || alone ? undefined : translations?.[locale];
+  const translate = locale !== "en" && (alone || stored?.status === "done");
+  const put = (english: string) =>
+    translate ? (stored?.text[english] ?? localizeSharedText(english)) : english;
   const translateSentence = (english: string) => {
-    const verdict = localizeVerdict(english.trim(), locale);
+    if (!translate) return reportVerdict(english, text.findings, "en", unchecked);
+    const verdict = reportVerdict(english.trim(), text.findings, locale, unchecked);
     return verdict === english.trim() ? put(english) : verdict;
   };
   return {
@@ -356,7 +367,7 @@ function withClaudeText<T extends ClaudeText>(
     })),
     settled: text.settled.map((item) => ({ ...item, title: put(item.title) })),
     doctorQuestions: text.doctorQuestions.map((question) =>
-      reopenedQuestions.includes(question)
+      translate && reopenedQuestions.includes(question)
         ? (stored?.text[question] ?? localizeAlertText(question, locale))
         : put(question),
     ),
@@ -605,7 +616,6 @@ function buildReportDetail(
       capped: report.status === "done" && coverageCap(measuredCore, core) < 100,
       formula: scoreFormula,
     },
-    verdict: report.verdict && localizeVerdict(report.verdict, locale),
     note: report.note,
     moveFirst,
     categories: categories.flatMap(({ key }) => {
@@ -651,12 +661,15 @@ export async function getMarkerDetail(
   const report = await getReport(userId, id);
   const notFound = new AppError(404, "This marker is not in this report");
   if (report.status !== "done") throw notFound;
-  const [rows, storedFollowUps, profile] = await Promise.all([
+  const [rows, storedFollowUps, profile, studies] = await Promise.all([
     repo.listReportMarkers(id),
     repo.listFollowUps(id),
     repo.findReportProfile(userId, id),
+    isLabEcg(markerKey) ? repo.listStudies(id, userId) : [],
   ]);
-  const detail = buildReportDetail(report, rows, storedFollowUps, undefined, locale);
+  const date = report.collectedAt ?? report.createdAt.toISOString().slice(0, 10);
+  const merged = mergeEcg(rows, studies, date);
+  const detail = buildReportDetail(report, merged.markers, storedFollowUps, undefined, locale);
   const ordered = [...detail.categories.flatMap((category) => category.markers), ...detail.derived];
   const index = ordered.findIndex((row) => row.markerKey === markerKey);
   const marker = ordered[index];
@@ -863,6 +876,22 @@ export async function translateReport(userId: string, id: string) {
     ]);
     if (!fresh) throw new AppError(404, "We could not find this report");
     if (fresh.translations?.hi) return { status: fresh.translations.hi.status };
+    const visit = storedFindings.some((finding) => reviewStoredAlert(finding))
+      ? (await findVisit(id))?.visit
+      : undefined;
+    const retired = new Set<string>();
+    const questions: string[] = [];
+    const texts = storedFindings.flatMap((finding) => {
+      const alert = reviewStoredAlert(finding, visit);
+      if (!alert) return [finding.title, finding.body];
+      if (alert.state === "omit") {
+        retired.add(alert.askDoctor);
+        return [];
+      }
+      if (alert.state === "replace") retired.add(alert.replacedQuestion);
+      questions.push(alert.askDoctor);
+      return [alert.title, alert.body];
+    });
     const english = [
       ...new Set([
         ...(fresh.narrative?.sections ?? [])
@@ -872,8 +901,11 @@ export async function translateReport(userId: string, id: string) {
               !text.startsWith(alertHeadlineStart) &&
               localizeVerdict(text.trim(), "hi") === text.trim(),
           ),
-        ...storedFindings.flatMap((finding) => [finding.title, finding.body]),
-        ...(fresh.doctorQuestions ?? []).map(hedgeStoredQuestion),
+        ...texts,
+        ...(fresh.doctorQuestions ?? [])
+          .filter((question) => !retired.has(question))
+          .map(hedgeStoredQuestion),
+        ...questions,
       ]),
     ];
     const printedNames = [
