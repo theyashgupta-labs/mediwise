@@ -13,7 +13,7 @@ type MarkerNavProps = {
 };
 
 const linkClass =
-  "flex min-h-14 min-w-0 items-center gap-2 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset";
+  "flex min-h-14 min-w-0 items-center gap-2 px-4 py-3 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset";
 
 export function MarkerNav({ reportId, previous, next }: MarkerNavProps) {
   const t = markersMessages(useT());

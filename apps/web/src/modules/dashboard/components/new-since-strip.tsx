@@ -33,7 +33,7 @@ export function NewSinceStrip({ since, reports }: NewSinceStripProps) {
             <Link
               to="/reports/$reportId"
               params={{ reportId: report.id }}
-              className="flex items-center gap-x-3 px-3 py-2.5 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset sm:gap-4"
+              className="flex items-center gap-x-3 px-3 py-2.5 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:gap-4"
             >
               <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
                 <span className="shrink-0 text-sm text-muted-foreground sm:w-14">

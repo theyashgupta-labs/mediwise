@@ -799,6 +799,18 @@ test("route IDs and option bindings include pathless layouts", () => {
    }
  `);
 });
+test("focus rings and outlines use the ring colour at full opacity", () => {
+  const modifier = /\b(?:ring|outline)-ring\//;
+  expect("focus-visible:ring-ring/50").toMatch(modifier);
+  expect("outline-ring/50").toMatch(modifier);
+  expect("ring-ring").not.toMatch(modifier);
+
+  const violations = files
+    .filter((file) => !isTest(file) && !file.startsWith("components/ui/"))
+    .filter((file) => modifier.test(read(file)));
+  expect(violations).toEqual([]);
+});
+
 test("use the shadcn CLI and then update the UI file hashes", () => {
   expect(uiHashes(files, read), "Use the shadcn CLI and then update the hash")
     .toMatchInlineSnapshot(`

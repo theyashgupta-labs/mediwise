@@ -17,7 +17,7 @@ export function ThemeChoice({ theme, onThemeChange, describedBy }: ThemeChoicePr
       {options.map((option) => (
         <label
           key={option}
-          className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-3 py-1 text-center text-sm text-muted-foreground transition-colors has-checked:bg-card has-checked:font-medium has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50 md:min-h-8"
+          className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-3 py-1 text-center text-sm text-muted-foreground transition-colors has-checked:bg-card has-checked:font-medium has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-[3px] has-focus-visible:ring-ring md:min-h-8"
         >
           <input
             type="radio"

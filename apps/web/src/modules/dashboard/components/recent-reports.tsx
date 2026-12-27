@@ -24,7 +24,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
       action={
         <Link
           to="/reports"
-          className="rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
         >
           {text.all}
         </Link>
@@ -39,7 +39,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
                 to="/reports/$reportId"
                 params={{ reportId: report.id }}
                 data-testid="recent-report-link"
-                className="flex items-center gap-3 py-3 pr-3 pl-4 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                className="flex items-center gap-3 py-3 pr-3 pl-4 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
