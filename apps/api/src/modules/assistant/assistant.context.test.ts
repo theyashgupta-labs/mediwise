@@ -287,6 +287,12 @@ describe("buildContext", () => {
     expect(settled).toHaveLength(1);
   });
 
+  test("a limitation in the later findings keeps the linked alert open", () => {
+    const data = snapshot();
+    data.studies[1]!.findingsText = "Right adnexa not visualised.";
+    expect(buildContext(data).settled).toEqual([]);
+  });
+
   test("an alert stays open when another matching study on the same page repeats it", () => {
     const data = snapshot();
     const later = data.studies[1]!;

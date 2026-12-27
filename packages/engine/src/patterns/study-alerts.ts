@@ -1,6 +1,7 @@
 import type { Source } from "../catalog/index.js";
 import { sources } from "../catalog/sources.js";
 import { negation } from "./negation.js";
+import { side, sites } from "./study-sites.js";
 
 const {
   andreotti2020,
@@ -50,13 +51,59 @@ export const studyAlertRules: AlertRule[] = [
   },
 ];
 
+const region =
+  "(?:(?:whole )?abdomen(?: and pelvis)?|pelvis|brain|breasts?|chest|neck|head|limbs?|knees?|hips?|shoulders?|ankles?|wrists?|elbows?|hands?|feet|foot|kub|whole body)";
+const area = `(?:${side} )?${region}(?: scan)?`;
+const studySubject = `(?:study|ecg|ekg|mammogram|${area}|(?:usg|ultrasound|ct|mri|x-ray)(?: scan)?(?: (?:of (?:the )?)?${area})?)`;
+export const normalStudy = new RegExp(
+  `^(?:(?:normal|unremarkable)(?: ${studySubject})?|${studySubject} is (?:normal|unremarkable|within normal limits)|within normal limits|no (?:significant )?abnormality(?: (?:is )?(?:detected|seen))?)\\.?$`,
+);
+const organ =
+  "(?:adnexa|ovaries|ovary|uterus|kidneys?|liver|gall ?bladder|lungs?|thyroid|pancreas|urinary bladder|spleen|prostate|adrenals?|ureters?|heart|pleura|pericardium|mediastinum)";
+const anatomy = `(?:${region}|${organ}|adnexal|ovarian|uterine|renal|ureteric|hepatic|splenic|pancreatic|pulmonary|pleural|pericardial|mediastinal|cardiac|pelvic|abdominal)`;
+const namedOrgan = `(?:${side} )?(?:breasts?|brain|${organ})`;
+export const normalOrgans = new RegExp(
+  `^(?:the )?${namedOrgan}(?:, ${namedOrgan})*(?: and ${namedOrgan})? (?:is|are) (?:clear|normal(?: in size(?: and echotexture)?)?)\\.?$`,
+);
+const place = ` in (?:the )?(?:${side} )?${anatomy}`;
+const noun =
+  "(?:mass(?:es)?|lesions?|nodules?|cysts?|calcul(?:us|i)|(?:gall)?stones?|hydronephrosis|effusions?|consolidation|cardiomegaly|st[- ](?:segment[- ])?(?:elevation|depression)|(?:atrial )?(?:fibrillation|flutter)|complete heart block|(?:second|third|2nd|3rd)[- ]degree heart block|atypia|malignancy|carcinoma|neoplasms?)";
+const size = /(\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*)\s*(?:(mm|cm)\b)?/gi;
+const descriptor =
+  /\b(?:(?:hetero|homo)gene?ous|solid|cystic|round|oval|to|simple|complex|(?:well|ill)[ -]defined|(?:hypo|hyper|iso)[ -]?echoic|anechoic|echogenic|small|large|focal|mobile|thin[ -]walled|measuring|approximately)\b(?: *[,-])?/gi;
+const knownPart = new RegExp(
+  `\\b(?:${noun}|${side}|a|an|the|multiple|in size|in diameter|in|of|is|seen|noted|at \\d{1,2} o['’]clock)\\b`,
+  "gi",
+);
+
+export function knownAlert(sentence: string) {
+  return !sentence
+    .replace(size, (text, _, unit) => (unit ? " " : text))
+    .replace(sites, " ")
+    .replace(descriptor, " ")
+    .replace(knownPart, "")
+    .replace(/\.$/, "")
+    .trim();
+}
+
+const findingNoun = `(?:(?:focal|${side}|${anatomy}) )*${noun}`;
+const findings = `${findingNoun}(?:(?:, ?| )(?:and |or )?${findingNoun})*`;
+const observed = " (?:is |was )?(?:seen|noted|detected|identified)";
+export const absent = new RegExp(
+  `^no (?:evidence of )?${findings}(?:${place}(?:${observed})?|${observed}(?:${place})?)?\\.?$`,
+);
+export const resolved = new RegExp(
+  `^ *(?:impression: *)?(?:the )?(?:previously (?:seen|noted) )?${findingNoun}(?:${place})? (?:(?:has|have) (?:completely )?(?:resolved|disappeared)|(?:is|are) no longer (?:seen|present|visible))\\.?$`,
+  "i",
+);
+
 const clauseBreak = /\b(?:but|however|although|though)\b|[;:]/i;
-const size = /(\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*)\s*(mm|cm)\b/gi;
 
 /** The largest printed size in a sentence, in millimetres, or 0 when it prints none. */
 function largestMm(sentence: string) {
   let largest = 0;
   for (const [, numbers = "", unit = ""] of sentence.matchAll(size)) {
+    if (!unit) continue;
     const factor = unit.toLowerCase() === "cm" ? 10 : 1;
     for (const number of numbers.split(/[x×*]/)) {
       largest = Math.max(largest, Number(number) * factor);
@@ -73,13 +120,13 @@ function largestMm(sentence: string) {
  * Intraepithelial Lesion" never count. A phrase that holds its own negation, such as "could not be seen separate", still counts.
  */
 function saysPositive(rule: AlertRule, sentence: string) {
-  for (const match of sentence.matchAll(new RegExp(rule.says.source, "gi"))) {
-    const clause = sentence.slice(0, match.index).split(clauseBreak).at(-1) ?? "";
-    if (negation.test(clause)) continue;
-    if (rule.minSizeMm && largestMm(sentence) < rule.minSizeMm) continue;
-    return true;
-  }
-  return false;
+  if (!rule.says.test(sentence)) return false;
+  if (resolved.test(sentence.replace(/\s+/g, " "))) return false;
+  if (rule.minSizeMm && largestMm(sentence) < rule.minSizeMm) return false;
+  return sentence.split(clauseBreak).some((clause) => {
+    const match = rule.says.exec(clause);
+    return match && !negation.test(clause.slice(0, match.index));
+  });
 }
 
 /**
@@ -99,7 +146,11 @@ export function alertLine(texts: (string | null | undefined)[]) {
 /** Splits printed texts into trimmed lines and sentences. */
 export function sentencesOf(texts: (string | null | undefined)[]) {
   return texts
-    .flatMap((text) => (text ?? "").split(/\n|(?<=\.)\s+/))
+    .flatMap((text) =>
+      (text ?? "")
+        .replace(/\b(resolved|disappeared|no longer (?:seen|present|visible))[ \t]*\r?\n/gi, "$1 ")
+        .split(/\n|(?<=\.)\s+/),
+    )
     .map((sentence) => sentence.trim())
     .filter(Boolean);
 }

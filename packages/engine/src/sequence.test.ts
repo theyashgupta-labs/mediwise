@@ -255,17 +255,42 @@ test("no pair of fixture studies settles an alert that the original report rule 
 
 describe("linked scans", () => {
   test.each(clear)(
-    "the alert is $expected after $answer ($detail)",
-    ({ region = "Pelvis", alert: impression = "Right mass.", answer, detail, expected }) => {
+    "the alert is $expected after $answer ($detail, $findings)",
+    ({
+      region = "Pelvis",
+      scan: name,
+      alert: impression = "Right mass.",
+      answer,
+      detail,
+      findings,
+      prior,
+      olderScan,
+      expected,
+    }) => {
       const scan =
         region === "ECG"
           ? { kind: "ecg", bodyRegion: null }
           : { kind: "ultrasound", bodyRegion: region };
       const studies = [{ ...earlierStudy!, ...scan, impression }];
-      const match = { ...laterStudy!, ...scan, impression: answer, result: detail ?? null };
+      const match = {
+        ...laterStudy!,
+        ...scan,
+        bodyRegion: name ?? scan.bodyRegion,
+        impression: answer,
+        result: detail ?? null,
+        findings: findings ?? null,
+        performedAt: olderScan ? "2025-03-01" : null,
+      };
       const visit = laterWith({ studies: [match] });
-      const result = settleFinding(alert, { ...earlier, studies }, [visit]);
+      const normal = laterWith({
+        date: "2025-03-10",
+        reportId: "prior",
+        studies: [{ ...laterStudy!, ...scan, impression: "Normal study." }],
+      });
+      const visits = prior ? [normal, visit] : [visit];
+      const result = settleFinding(alert, { ...earlier, studies }, visits);
       expect(result?.state ?? "open").toBe(expected);
+      if (expected === "settled") expect(alertLine([answer, detail])).toBeUndefined();
     },
   );
 

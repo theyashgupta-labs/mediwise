@@ -246,7 +246,11 @@ export async function getReportDetail(
       ),
       studies: storedStudies
         .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
-        .map((study) => ({ ...study, impression: study.impressionText })),
+        .map((study) => ({
+          ...study,
+          impression: study.impressionText,
+          findings: study.findingsText,
+        })),
     },
     later: related.later,
     typicalGap: related.typicalGap,
