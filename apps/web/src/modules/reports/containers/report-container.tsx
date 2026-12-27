@@ -94,7 +94,6 @@ export function ReportContainer() {
       },
     });
   }
-
   const title = header.title ?? t.title;
   return (
     <>
@@ -190,6 +189,7 @@ export function ReportContainer() {
       </AfterFirstPaint>
       <DeleteReportDialog
         open={confirmingDelete}
+        assistantOn={assistantOn}
         deleting={remove.isPending}
         error={remove.error?.message}
         onConfirm={confirmDelete}

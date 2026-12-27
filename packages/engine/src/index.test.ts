@@ -324,7 +324,7 @@ describe("vitals and study measurements", () => {
     { rawName: "B.P.", markerKey: "diastolic_bp", value: 67, unit: "mmHg" },
   ];
 
-  test("vitals get a status and a BMI, and never change the score, verdict, move first or follow-ups", () => {
+  test("vitals get a status and a BMI and preserve a verdict with a move-first marker", () => {
     const labOnly = runEngine(full);
     const withVitals = runEngine({ ...full, values: [...full.values, ...vitals] });
 

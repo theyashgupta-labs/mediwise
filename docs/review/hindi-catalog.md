@@ -7514,6 +7514,26 @@ The engine builds these sentences from a template. The counts, the marker name a
 
 - EN:
   - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
   - Markers that we could not check: 1.
 - HI:
   - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
