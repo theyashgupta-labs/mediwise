@@ -11,6 +11,7 @@ import { ConsentGateContainer, useMe, useRefreshConsents } from "@/modules/me";
 import { ProfileSwitcherContainer, useActiveProfile } from "@/modules/profiles";
 import { DropZone } from "../components/drop-zone";
 import { FilePreviewList } from "../components/file-preview-list";
+import { SharedFilesPrompt } from "../components/shared-files-prompt";
 import { UploadActions } from "../components/upload-actions";
 import { sharedFilesLine } from "../config/shared-files-line";
 import { usePhotoFlags } from "../hooks/use-photo-flags";
@@ -79,6 +80,15 @@ export function UploadReportContainer() {
           }}
         >
           <div className="grid max-w-2xl gap-4 lg:max-w-none lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-x-10 lg:[&>*]:col-start-1">
+            <SharedFilesPrompt
+              files={shared.pending}
+              uploading={uploading}
+              onAdd={() => {
+                upload.reset();
+                shared.confirm();
+              }}
+              onRemove={shared.discard}
+            />
             <DropZone
               disabled={uploading}
               onFiles={(files) => {
@@ -127,7 +137,11 @@ export function UploadReportContainer() {
               credits={me.data?.credits}
               uploading={uploading}
               disabled={
-                !profile || selected.files.length === 0 || selected.errors.length > 0 || uploading
+                !profile ||
+                shared.pending.length > 0 ||
+                selected.files.length === 0 ||
+                selected.errors.length > 0 ||
+                uploading
               }
               onSubmit={submit}
             />
