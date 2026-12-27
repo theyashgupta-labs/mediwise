@@ -3,7 +3,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { queryClient } from "@/config/query-client";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { fakeNetwork, problem, renderInApp, resetApp } from "@/test/render-app";
 import { SharedLinksContainer } from "./shared-links-container";
 

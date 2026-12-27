@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { groupVisits, ReportStatusBadge } from "@/modules/reports";
 import type { RecentReport } from "../types";
@@ -13,7 +15,7 @@ type RecentReportsProps = {
 
 export function RecentReports({ reports, className }: RecentReportsProps) {
   const t = useT();
-  const text = t.dashboard.recent;
+  const text = dashboardMessages(t).recent;
   return (
     <Section
       id="recent-reports"
@@ -52,7 +54,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
                   <span className="shrink-0 text-right">
                     <span className="block font-mono font-medium">{report.score}</span>
                     <span className="block text-xs text-muted-foreground capitalize">
-                      {report.tier && t.report.summary.tiers[report.tier]}
+                      {report.tier && reportMessages(t).summary.tiers[report.tier]}
                     </span>
                   </span>
                 ) : (

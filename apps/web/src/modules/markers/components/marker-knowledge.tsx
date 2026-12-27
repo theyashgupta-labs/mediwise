@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import type { MarkerDetail } from "../types";
 
 type MarkerKnowledgeProps = {
@@ -7,11 +8,11 @@ type MarkerKnowledgeProps = {
 };
 
 export function MarkerKnowledge({ knowledge }: MarkerKnowledgeProps) {
-  const t = useT();
+  const t = markersMessages(useT());
   const blocks = [
-    { title: t.markers.knowledge.whatItIs, body: knowledge.whatItIs },
-    { title: t.markers.knowledge.whyItMatters, body: knowledge.whyItMatters },
-    { title: t.markers.knowledge.whatMovesIt, body: knowledge.whatMovesIt },
+    { title: t.knowledge.whatItIs, body: knowledge.whatItIs },
+    { title: t.knowledge.whyItMatters, body: knowledge.whyItMatters },
+    { title: t.knowledge.whatMovesIt, body: knowledge.whatMovesIt },
   ];
   return (
     <>

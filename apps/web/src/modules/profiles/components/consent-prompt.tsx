@@ -3,6 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { FormError } from "@/common/components/form-error";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { CheckboxLine } from "@/common/components/checkbox-line";
 import { Button } from "@/common/components/controls/button";
 
@@ -21,8 +22,8 @@ export function ConsentPrompt({
   error,
   onConfirm,
 }: ConsentPromptProps) {
-  const t = useT();
-  const text = t.profiles.consent;
+  const t = profilesMessages(useT());
+  const text = t.consent;
   const names = new Intl.ListFormat(getIntlTag(), { type: "conjunction" });
   const [permission, setPermission] = useState(false);
   const [guardian, setGuardian] = useState(false);
@@ -65,7 +66,7 @@ export function ConsentPrompt({
         disabled={!ready || confirming}
         onClick={onConfirm}
       >
-        {confirming ? t.profiles.saving : text.confirm}
+        {confirming ? t.saving : text.confirm}
       </Button>
     </section>
   );

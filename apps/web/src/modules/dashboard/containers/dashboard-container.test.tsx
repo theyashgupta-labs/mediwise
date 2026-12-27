@@ -6,7 +6,7 @@ import { compile } from "tailwindcss";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
 import { queryClient } from "@/config/query-client";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   memberProfile,

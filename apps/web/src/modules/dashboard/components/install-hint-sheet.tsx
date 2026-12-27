@@ -1,5 +1,6 @@
 import { SheetContent } from "@/common/components/controls/overlay-content";
 import { useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { Button } from "@/common/components/controls/button";
 import {
   Sheet,
@@ -13,7 +14,7 @@ import {
 type InstallHintSheetProps = { open: boolean; onClose: () => void };
 
 export function InstallHintSheet({ open, onClose }: InstallHintSheetProps) {
-  const t = useT().dashboard.install.ios;
+  const t = dashboardMessages(useT()).install.ios;
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent

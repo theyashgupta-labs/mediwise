@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Camera, CircleAlert } from "lucide-react";
 import { useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { ErrorState } from "@/common/components/error-state";
 import { PageHeader } from "@/common/components/page-header";
 import { ProblemError } from "@/common/utils/problem-error";
@@ -11,14 +12,14 @@ import { ProfileSwitcherContainer, useActiveProfile } from "@/modules/profiles";
 import { DropZone } from "../components/drop-zone";
 import { FilePreviewList } from "../components/file-preview-list";
 import { UploadActions } from "../components/upload-actions";
-import { sharedFilesLine } from "../config/shared-files";
+import { sharedFilesLine } from "../config/shared-files-line";
 import { usePhotoFlags } from "../hooks/use-photo-flags";
 import { useSelectedFiles } from "../hooks/use-selected-files";
 import { useSharedFiles } from "../hooks/use-shared-files";
 import { useUploadReport } from "../hooks/use-upload-report";
 
 export function UploadReportContainer() {
-  const t = useT();
+  const t = reportsMessages(useT());
   const navigate = useNavigate();
   const { profile, profileError } = useActiveProfile();
   const me = useMe();
@@ -50,9 +51,7 @@ export function UploadReportContainer() {
     );
   }
 
-  const header = (
-    <PageHeader title={t.reports.upload.title} description={t.reports.upload.description} />
-  );
+  const header = <PageHeader title={t.upload.title} description={t.upload.description} />;
   if (profileError) {
     return (
       <>
@@ -87,7 +86,7 @@ export function UploadReportContainer() {
             />
             <p className="flex items-start gap-2 text-sm text-muted-foreground lg:col-start-2! lg:row-span-6 lg:row-start-1 lg:max-w-[32ch] lg:pt-2">
               <Camera className="mt-0.5 size-4 shrink-0" aria-hidden />
-              {t.reports.upload.tips.join(" ")}
+              {t.upload.tips.join(" ")}
             </p>
             {sharedCount > 0 && selected.files.length > 0 && selected.errors.length === 0 && (
               <p role="status" className="text-sm">

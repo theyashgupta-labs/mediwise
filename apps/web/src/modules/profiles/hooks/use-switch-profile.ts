@@ -1,5 +1,6 @@
 import { type RegisteredRouter, type RouteIds, useRouter } from "@tanstack/react-router";
-import { setActiveProfileId, useActiveProfile } from "./use-active-profile";
+import { setActiveProfileId } from "./use-profile-selection";
+import { useActiveProfile } from "./use-active-profile";
 
 const profilePages = new Set<RouteIds<RegisteredRouter["routeTree"]>>([
   "/_app/reports/$reportId",

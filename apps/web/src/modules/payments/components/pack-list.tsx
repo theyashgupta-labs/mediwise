@@ -1,4 +1,5 @@
 import { useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { Button } from "@/common/components/controls/button";
 import { formatRupees } from "../config/payments";
 import type { PaymentPack } from "../types";
@@ -10,7 +11,7 @@ type PackListProps = {
 };
 
 export function PackList({ packs, buyingPackId, onBuy }: PackListProps) {
-  const t = useT();
+  const t = paymentsMessages(useT());
   return (
     <ul className="max-w-measure divide-y rounded-xl border bg-card">
       {packs.map((pack) => (
@@ -20,12 +21,12 @@ export function PackList({ packs, buyingPackId, onBuy }: PackListProps) {
           <Button
             variant="outline"
             className="h-11 min-w-20 md:h-10"
-            aria-label={buyingPackId === pack.id ? undefined : t.payments.buy.buyPack(pack.label)}
+            aria-label={buyingPackId === pack.id ? undefined : t.buy.buyPack(pack.label)}
             disabled={buyingPackId !== undefined}
             onClick={() => onBuy(pack.id)}
             data-testid={`pack-buy-${pack.id}`}
           >
-            {buyingPackId === pack.id ? t.payments.buy.opening : t.payments.buy.buy}
+            {buyingPackId === pack.id ? t.buy.opening : t.buy.buy}
           </Button>
         </li>
       ))}

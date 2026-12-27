@@ -3,6 +3,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { FormError } from "@/common/components/form-error";
 import { LoadingState } from "@/common/components/loading-state";
 import { useLocale, useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import type { MascotState } from "@/modules/mascot";
 import { useMe } from "@/modules/me";
 import { useActiveProfile } from "@/modules/profiles";
@@ -35,7 +36,7 @@ type AskThreadContainerProps = {
 
 export function AskThreadContainer(props: AskThreadContainerProps) {
   const { variant, reportId, prefill, onProfileSwitch } = props;
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const me = useMe();
   const enabled = me.data?.assistant.enabled ?? false;
   const { profile, profileError } = useActiveProfile();

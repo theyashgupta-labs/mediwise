@@ -4,6 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { getT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, resetApp, selfProfile } from "@/test/render-app";
 import { useUploadReport } from "./use-upload-report";
@@ -54,7 +55,7 @@ test("a failed file upload deletes the draft without confirming it", async () =>
   const { result } = renderUpload();
   await act(async () => {
     await expect(result.current.mutateAsync(input)).rejects.toThrow(
-      getT().reports.upload.errors.notUploaded(file.name),
+      reportsMessages(getT()).upload.errors.notUploaded(file.name),
     );
   });
   expect(requests()).toEqual(["POST /reports", remove]);
@@ -76,7 +77,7 @@ test("a 409 from confirmation deletes the draft and preserves the error", async 
 });
 
 test("a 422 from confirmation deletes the draft and preserves the error", async () => {
-  const title = getT().reports.upload.errors.wrongType;
+  const title = reportsMessages(getT()).upload.errors.wrongType;
   const requests = network(200, {
     [confirm]: () => new Response(JSON.stringify({ title }), { status: 422 }),
   });
@@ -99,7 +100,7 @@ test("the next upload retries a failed offline deletion even after a remount", a
   const upload = renderUpload();
   await act(async () => {
     await expect(upload.result.current.mutateAsync(input)).rejects.toThrow(
-      getT().reports.upload.errors.offline(file.name),
+      reportsMessages(getT()).upload.errors.offline(file.name),
     );
   });
   upload.unmount();
@@ -129,7 +130,7 @@ test("a stalled deletion releases the upload error within ten seconds and retrie
     await vi.waitFor(() => expect(first()).toEqual(["POST /reports", remove]));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await Promise.race([outcome, "still pending"])).toEqual(
-      new Error(getT().reports.upload.errors.notUploaded(file.name)),
+      new Error(reportsMessages(getT()).upload.errors.notUploaded(file.name)),
     );
   });
   vi.runOnlyPendingTimers();
@@ -230,7 +231,9 @@ async function failedPhotoUpload() {
     const attempt = result.current.upload.mutateAsync({ ...input, files });
     await vi.waitFor(() => expect(uploads).toHaveLength(2));
     uploads[0]?.fail();
-    await expect(attempt).rejects.toThrow(getT().reports.upload.errors.offline("first.jpg"));
+    await expect(attempt).rejects.toThrow(
+      reportsMessages(getT()).upload.errors.offline("first.jpg"),
+    );
   });
   const second = uploads[1];
   if (!second) throw new Error("Missing second upload");

@@ -1,4 +1,5 @@
 import { getT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { messages } from "@/config/messages";
 import type { Finding, Study } from "../types";
 
@@ -10,10 +11,10 @@ import type { Finding, Study } from "../types";
  * The lab prints in English, so the check uses the English kind name in every locale.
  */
 export function studyTitle({ kind, bodyRegion }: Pick<Study, "kind" | "bodyRegion">) {
-  const label = getT().report.studies.kinds[kind];
+  const label = reportMessages(getT()).studies.kinds[kind];
   if (!bodyRegion) return label;
   const squash = (text: string) => text.toLowerCase().replace(/[^a-z]/g, "");
-  return squash(bodyRegion).includes(squash(messages.en.report.studies.kinds[kind]))
+  return squash(bodyRegion).includes(squash(reportMessages(messages.en).studies.kinds[kind]))
     ? bodyRegion
     : `${label}, ${bodyRegion}`;
 }

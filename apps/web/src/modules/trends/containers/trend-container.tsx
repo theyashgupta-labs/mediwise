@@ -7,6 +7,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { ValueChart } from "@/common/components/value-chart";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
@@ -21,12 +22,12 @@ import { useTrend } from "../hooks/use-trends";
 const route = getRouteApi("/_app/trends/$markerKey");
 
 function BackLink() {
-  const t = useT();
+  const t = trendsMessages(useT());
   return (
     <Button asChild variant="outline">
       <Link to="/trends">
         <ArrowLeft aria-hidden />
-        {t.trends.detail.back}
+        {t.detail.back}
       </Link>
     </Button>
   );
@@ -37,7 +38,7 @@ export function TrendContainer() {
   const { profile, profileError } = useActiveProfile();
   const trend = useTrend(profile?.id, markerKey);
   useCrumbLabel(`/trends/${markerKey}`, trend.data?.name);
-  const t = useT();
+  const t = trendsMessages(useT());
   const navigate = useNavigate();
   const [shownFor, setShownFor] = useState(profile?.id);
   const [switched, setSwitched] = useState(false);
@@ -55,17 +56,15 @@ export function TrendContainer() {
   if (profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
   if (trend.isError) {
-    return (
-      <ErrorState level={1} message={t.trends.detail.loadError} onRetry={() => trend.refetch()} />
-    );
+    return <ErrorState level={1} message={t.detail.loadError} onRetry={() => trend.refetch()} />;
   }
   if (!trend.data) {
     return (
       <EmptyState
         level={1}
         icon={TrendingUp}
-        title={t.trends.detail.emptyTitle}
-        body={t.trends.detail.emptyBody}
+        title={t.detail.emptyTitle}
+        body={t.detail.emptyBody}
         action={<BackLink />}
       />
     );
@@ -78,21 +77,18 @@ export function TrendContainer() {
   }));
   return (
     <>
-      <PageHeader
-        title={data.name}
-        description={t.trends.detail.values(points.length, profile.name)}
-      />
+      <PageHeader title={data.name} description={t.detail.values(points.length, profile.name)} />
       <div className="space-y-8">
         {data.change && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-muted-foreground">{t.trends.direction[data.direction]}</span>
+            <span className="text-muted-foreground">{t.direction[data.direction]}</span>
             <ChangeLabel
               change={data.change}
               precision={data.precision}
               unit={data.unit}
               className={cn("text-base", directionStyles[data.direction].text)}
             />
-            <span className="text-muted-foreground">{t.trends.detail.sinceBefore}</span>
+            <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>
         )}
         {data.suggestion && (
@@ -102,7 +98,7 @@ export function TrendContainer() {
           >
             <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
             <span>
-              <span className="sr-only">{t.trends.suggestion}: </span>
+              <span className="sr-only">{t.suggestion}: </span>
               {data.suggestion}
             </span>
           </p>
@@ -110,7 +106,7 @@ export function TrendContainer() {
         <div className="space-y-3 rounded-xl border bg-card p-5">
           <ValueChart
             key={data.markerKey}
-            currentLabel={t.trends.columns.latest}
+            currentLabel={t.columns.latest}
             points={points.map((point, index) => ({
               key: point.reportId,
               current: index === points.length - 1,
@@ -129,7 +125,7 @@ export function TrendContainer() {
               sameDay: point.sameDay,
             }))}
             band={data.calibratedRange}
-            bandLabel={t.trends.detail.band}
+            bandLabel={t.detail.band}
             unit={displayUnit(data.unit)}
             precision={data.precision}
             today={new Date()}
