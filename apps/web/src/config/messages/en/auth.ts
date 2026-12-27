@@ -5,8 +5,8 @@ export const auth = {
     user_already_exists: "An account with this email exists. Sign in.",
     weak_password: "This password is too weak. Use a longer password.",
     same_password: "Use a password that is different from your current password.",
-    over_email_send_rate_limit: "We sent too many emails. Wait one hour, then try again.",
-    over_request_rate_limit: "You tried too many times. Wait a few minutes, then try again.",
+    over_email_send_rate_limit: "We sent too many emails. Wait one hour. Then try again.",
+    over_request_rate_limit: "You tried too many times. Wait a few minutes. Then try again.",
     provider_disabled: "Google sign-in is not available yet. Use your email and password.",
     access_denied: "You stopped the Google sign-in. You can try again or use your email.",
     oauth_failed: "We could not sign you in with Google. Try again.",
@@ -23,7 +23,7 @@ export const auth = {
     password: "Password",
     forgotPassword: "Forgot your password?",
     newPassword: "New password",
-    confirmPassword: "Type the new password again",
+    confirmPassword: "Enter the new password again",
   },
   buttons: {
     signIn: "Sign in",
@@ -49,7 +49,7 @@ export const auth = {
   },
   signup: {
     title: "Create an account",
-    description: "Upload your reports and see every marker explained.",
+    description: "Upload your reports. We explain every marker.",
     haveAccount: "Have an account?",
     signIn: "Sign in",
     confirmTitle: "Confirm your email",
@@ -65,7 +65,7 @@ export const auth = {
   },
   reset: {
     invalidTitle: "This link does not work",
-    invalidDescription: "The link is not valid or it expired. Ask for a new link.",
+    invalidDescription: "The link is not valid or it expired. Request a new link.",
     sendNewLink: "Send a new link",
     title: "Set a new password",
     forEmail: (email: string) => `For ${email}.`,

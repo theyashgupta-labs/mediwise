@@ -24,7 +24,7 @@ export const common = {
   score: { label: (score: number, tier: string) => `Score ${score} out of 100, ${tier}` },
   chart: {
     value: "Value",
-    labChanged: "Lab changed at this result",
+    labChanged: "Lab changed for this value",
     labChangedShort: "lab changed",
     linked: "Repeat or linked report",
     episode: "Episode",
@@ -32,7 +32,7 @@ export const common = {
     lab: "Lab",
     notPrinted: "Not printed",
     none: "None",
-    labChangedSentence: "The lab changed at this result.",
+    labChangedSentence: "The lab changed for this value.",
     sameDay: "Other values on this day",
     range: "Time range",
     ranges: { recent: "Last 90 days", all: "All reports" },

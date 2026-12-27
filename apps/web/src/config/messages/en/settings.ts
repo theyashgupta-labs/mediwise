@@ -41,7 +41,7 @@ export const settings = {
     title: "Delete your account?",
     description:
       "This deletes every profile, report and uploaded file. You cannot undo this. Download your data first if you want a copy.",
-    confirm: (word: string) => `Type ${word} to confirm`,
+    confirm: (word: string) => `Enter ${word} to confirm`,
     cancel: "Cancel",
     deleting: "Deleting",
   },
