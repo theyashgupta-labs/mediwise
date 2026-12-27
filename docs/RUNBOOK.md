@@ -291,10 +291,12 @@ A check also adds the purchase when each refund names a payment and a successful
 2. Send the order ID privately to Yash for a missing order, deleted account, prior compensation or conflicting records.
 3. For another check, get approval from Yash for one order. Bind its UUID to `$1` in [the single-order query](runbooks/reconcile-payment.sql).
 4. For a blocked purchase, Yash must confirm that the buyer qualifies for the pack after all refunds.
+   Yash must also confirm in Cashfree that the specific payment ID you will use has no refund.
    Use the API environment for the order. Verify `DATABASE_URL` and `CASHFREE_ENV` in `apps/api/.env`.
    Use the matching `CASHFREE_APP_ID` and `CASHFREE_SECRET_KEY`. Set `CASHFREE_STUB=false`.
    Copy the exact payment ID as text from Cashfree. In `apps/api`, run `pnpm payments:record-purchase <orderId> <paymentId>`.
-   The command verifies the payment again and skips the refund check. It only adds a purchase.
+   The command verifies the payment again and skips the refund check.
+   It can add a purchase or restore credits on an existing purchase.
 5. Check for `source=operator` and verify the ledger. If the command fails, investigate the original reference. Never substitute another ID.
 
 After a pause, complete the private payment review with Yash.

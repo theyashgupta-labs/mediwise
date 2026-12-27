@@ -49,11 +49,13 @@ export function paymentRule(
     }
   }
   for (const [id, paise] of byPayment) {
-    covered.set(id, Math.max(covered.get(id) ?? 0, Math.min(order.amount, paise)));
+    const stored = covered.get(id) ?? 0;
+    covered.set(id, stored >= order.amount ? Math.max(stored, paise) : stored + paise);
   }
   const extra = [...covered.values()].reduce((sum, value) => sum + value, 0);
   const owed = creditsOwed(Math.max(0, total - extra));
-  const status = !hasRefund || (extra > 0 && total <= extra) ? "paid" : "refunded";
+  const status: "paid" | "refunded" =
+    !hasRefund || (extra > 0 && total <= extra) ? "paid" : "refunded";
   const debit = missing ? Math.max(0, owed - debited) : owed - debited;
   const adjustments = debit < 0 ? [{ reason: "refund" as const, note: "0", delta: -debit }] : [];
   return {
@@ -62,6 +64,7 @@ export function paymentRule(
     adjustments,
     debit,
     status,
+    statusWrites: missing ? [] : [status],
     partialRefund: status === "refunded" && !missing && total < order.amount + extra,
   } as const;
 }

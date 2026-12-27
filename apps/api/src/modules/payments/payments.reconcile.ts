@@ -55,7 +55,7 @@ function matches(payment: Payment, order: Order) {
 }
 
 function exactId(value: unknown) {
-  if (typeof value === "string" && value.length) return value;
+  if (typeof value === "string" && value.trim().length) return value;
   if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
   return undefined;
 }
@@ -80,17 +80,11 @@ function inspect(attempts: Payment[], order: Order, final: boolean) {
   return [...ids].sort();
 }
 
-async function purchaseForCheck(order: Order, ids: string[]) {
-  const existing = await repo.findPurchase(order.id);
-  if (existing) return { purchase: existing, inserted: false };
-
-  const refunds = await readProvider(() => cashfreeProvider.fetchRefunds(order.id));
-  const refunded = new Set(
-    refunds.map((refund) => exactId(paymentSchema.safeParse(refund).data?.cf_payment_id)),
-  );
+async function purchaseForCheck(order: Order, ids: string[], refunded: Set<string | undefined>) {
   await assertJobClaim("write");
   const inserted = await repo.recordPurchase(order, ids[0]!, (rows) => {
     for (const row of rows) {
+      if (row.reason === "purchase") return undefined;
       if (row.reason === "refund") refunded.add(refundPaymentId(row.note));
     }
     if (refunded.has(undefined)) return undefined;
@@ -123,17 +117,45 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
     return;
   }
 
-  const { purchase, inserted } = await purchaseForCheck(order, ids);
+  const existing = await repo.findPurchase(orderId);
+  const needsRefunds = !existing || ids.some((id) => id !== existing.paymentRef);
+  const refunds = needsRefunds
+    ? await readProvider(() => cashfreeProvider.fetchRefunds(orderId))
+    : [];
+  const providerRefunds = refunds.map((raw) => {
+    const refund = paymentSchema.safeParse(raw).data;
+    return {
+      paymentId: exactId(refund?.cf_payment_id),
+      refundId: exactId(refund?.cf_refund_id),
+      cancelled: refund?.refund_status === "CANCELLED",
+    };
+  });
+  const { purchase, inserted } = existing
+    ? { purchase: existing, inserted: false }
+    : await purchaseForCheck(order, ids, new Set(providerRefunds.map((row) => row.paymentId)));
   if (ids.length > 1 || (purchase && purchase.paymentRef !== ids[0])) {
     alert(orderId, "multiple_payments");
   }
   if (!purchase) return;
   if (!purchase.userId && (inserted || final)) alert(orderId, "deleted_account");
+  let needsReview = providerRefunds.some((row) => !row.cancelled && !row.paymentId);
   for (const paymentId of ids) {
     if (paymentId === purchase.paymentRef) continue;
+    const relevant = providerRefunds.filter(
+      (row) => !row.cancelled && (!row.paymentId || row.paymentId === paymentId),
+    );
     await assertJobClaim("write");
-    await repo.recordPurchase(order, paymentId);
+    const credited = await repo.recordPurchase(order, paymentId, (rows) => {
+      const recorded = relevant.every(
+        ({ refundId }) =>
+          refundId && rows.some((row) => row.reason === "refund" && row.paymentRef === refundId),
+      );
+      return recorded ? paymentId : undefined;
+    });
+    if (credited === undefined) needsReview = true;
+    if (credited) log.info(`payment credited order=${orderId} source=reconcile_payment`);
   }
+  if (needsReview) alert(orderId, "refund");
 }
 
 /** Check SDK rounding with exact integers so the dashboard text stays the ledger key. */

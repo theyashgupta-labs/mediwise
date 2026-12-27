@@ -86,9 +86,10 @@ vi.mock("./payments.repo.js", () => {
         insertLedger(order, delta, reason, `adjustment-${store.ledger.length}`);
         store.ledger.at(-1)!.note = note;
       }
-      order.status = result.status;
-      if (inserted) order.providerPaymentId = paymentId;
-      return inserted;
+      for (const status of result.statusWrites) order.status = status;
+      if (!inserted) return Boolean(result.adjustments.length);
+      order.providerPaymentId = paymentId;
+      return true;
     },
     recordRefund: async (
       order: Order,

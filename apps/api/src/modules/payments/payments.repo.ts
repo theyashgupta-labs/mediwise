@@ -149,7 +149,7 @@ export async function recordPurchase(
       })
       .onConflictDoNothing()
       .returning(ledgerFields);
-    const { purchase, purchaseNotes, adjustments, status } = paymentRule(
+    const { purchase, purchaseNotes, adjustments, statusWrites } = paymentRule(
       order,
       [...rows, ...inserted],
       providerPaymentId,
@@ -170,8 +170,10 @@ export async function recordPurchase(
         ...adjustment,
       });
     }
-    await tx.update(paymentOrders).set({ status }).where(eq(paymentOrders.id, order.id));
-    if (!inserted.length) return false;
+    for (const status of statusWrites) {
+      await tx.update(paymentOrders).set({ status }).where(eq(paymentOrders.id, order.id));
+    }
+    if (!inserted.length) return Boolean(adjustments.length);
     await tx
       .update(paymentOrders)
       .set({ providerPaymentId: null })

@@ -14,6 +14,24 @@ const purchase = { reason: "purchase", paymentRef: "P1", note: null, delta: 5 };
 const refund = { reason: "refund", paymentRef: "R1", note: "19900", delta: 0 };
 
 test.each([
+  { stored: null, note: "29900:P2" },
+  { stored: '{"P2":19900}', note: "29900:P2" },
+  { stored: '{"P2":9950}', note: "9950:P2" },
+])("a purchase with $stored covers the named refund $note", ({ stored, note }) => {
+  const rows = [
+    { ...purchase, note: stored },
+    { ...refund, note },
+  ];
+  expect(paymentRule(order, rows)).toMatchObject({ status: "paid", debit: 0 });
+  const half = { ...refund, paymentRef: "R2", note: "9950:P1" };
+  expect(paymentRule(order, [...rows, half])).toMatchObject(
+    stored === '{"P2":9950}'
+      ? { status: "paid", debit: 0 }
+      : { status: "refunded", debit: 3, partialRefund: true },
+  );
+});
+
+test.each([
   {
     name: "an amount-only refund applies to the purchase",
     refunds: [refund],
@@ -75,6 +93,7 @@ test.each([
   expect(paymentRule(order, [purchase, ...refunds], successId)).toEqual({
     purchase,
     status,
+    statusWrites: refunds.some((row) => row.note === null) ? [] : [status],
     partialRefund: false,
     debit,
     purchaseNotes,
