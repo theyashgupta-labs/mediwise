@@ -79,6 +79,12 @@ export function isPrintedSpelling(entry: Marker, unit?: string | null): boolean 
   return printedUnits.get(entry.key)?.test(normaliseUnit(unit ?? "")) ?? false;
 }
 
+export function sameScale(entry: Marker | undefined, a: string | null, b: string | null) {
+  const scale = (unit: string | null) =>
+    entry && isPrintedSpelling(entry, unit) ? entry.unit : unit;
+  return scale(a) === scale(b);
+}
+
 function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
   const key = normaliseUnit(unit);
