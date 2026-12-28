@@ -13,19 +13,43 @@ const baseUrl = new URL(url.endsWith("/") ? url : url + "/");
 const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
 
+const refreshRefusalCodes = new Set([
+  "refresh_token_not_found",
+  "refresh_token_already_used",
+  "session_not_found",
+  "session_expired",
+  "user_banned",
+  "user_not_found",
+]);
+
 async function isRefreshOutage(input: string, method: string | undefined, response: Response) {
-  if (method !== "POST" || (response.status !== 429 && response.status !== 403)) return false;
+  if (method !== "POST") return false;
   const url = new URL(input);
   if (!url.pathname.endsWith("/token") || url.searchParams.get("grant_type") !== "refresh_token") {
     return false;
   }
-  if (response.status === 429) return true;
+  const { status } = response;
+  if ((status >= 500 && status <= 504) || (status >= 520 && status <= 530)) return false;
+  if (!response.ok && status !== 400 && status !== 401 && status !== 403) return true;
+  let body: Record<string, unknown> | null;
   try {
-    await response.clone().json();
-    return false;
-  } catch {
-    return true;
+    body = await response.clone().json();
+  } catch (error) {
+    if (!response.ok) return true;
+    return (
+      typeof error === "object" && error !== null && "name" in error && error.name === "SyntaxError"
+    );
   }
+  if (status === 403) return false;
+  if (!body || typeof body !== "object") return true;
+  if (response.ok) return !body.access_token || !body.refresh_token || !body.expires_in;
+  if (body.error === "invalid_grant") return false;
+  for (const code of [body.code, body.error_code]) {
+    if (typeof code === "string" && refreshRefusalCodes.has(code)) return false;
+  }
+  return ![body.message, body.msg, body.error_description].some(
+    (text) => typeof text === "string" && /refresh token/i.test(text),
+  );
 }
 
 class BrowserAuthClient extends AuthClient {
