@@ -2,7 +2,7 @@ import { roundedTrendChange } from "@mediwise/shared";
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
-import { formatValue } from "@/modules/markers";
+import { formatValue, roundedDelta } from "@/modules/markers";
 import { formatReportDate } from "@/modules/reports";
 import type {
   Change,
@@ -41,7 +41,7 @@ export function roundedChange(change: Change, precision: number) {
 
 /** Rounds the change at the marker precision to determine whether it is zero. */
 export function roundsToNoChange(delta: number, precision: number) {
-  return Number(delta.toFixed(precision)) === 0;
+  return roundedDelta(delta, 0, precision) === 0;
 }
 
 export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {

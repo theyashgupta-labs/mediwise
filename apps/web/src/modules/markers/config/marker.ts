@@ -45,8 +45,9 @@ export function statusSentence(
   }
 }
 
-function roundedDelta(current: number, previous: number, precision: number) {
-  return Number((current - previous).toFixed(precision));
+export function roundedDelta(current: number, previous: number, precision: number) {
+  const delta = Number((current - previous).toFixed(4));
+  return Number(delta.toFixed(precision));
 }
 
 export function formatDelta(current: number, previous: number, precision: number) {

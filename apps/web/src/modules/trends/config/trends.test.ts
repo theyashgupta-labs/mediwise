@@ -7,6 +7,7 @@ import {
   formatShortChange,
   matchesTrend,
   reportLabels,
+  roundsToNoChange,
   sortTrends,
   sparklinePoints,
   summaryLine,
@@ -100,6 +101,10 @@ test("a trend row shows only when it passes every active filter", () => {
 test("a short change hides the percent when the absolute change rounds to zero", () => {
   const change = { absolute: 2.344 - 2.341, percent: 0.1 };
   expect(formatShortChange(change, 2, "µIU/mL")).toBe("No change");
+});
+
+test("a half-step change stays visible at the marker precision", () => {
+  expect(roundsToNoChange(5.46 - 5.41, 1)).toBe(false);
 });
 
 test("the direction and filter use the marker precision for a decimal change", () => {

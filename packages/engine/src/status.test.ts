@@ -186,12 +186,12 @@ describe("trendDirection", () => {
     expect(trendDirection("high_is_bad", 99.4, 99.6, 0, range)).toBe("stable");
     expect(trendDirection("high_is_bad", 99.4, 100.4, 0, range)).toBe("worsening");
     expect(trendDirection("high_is_bad", 99.6, 100.4, 0, range)).toBe("stable");
+    expect(trendDirection("both", 5.41, 5.45, 1, { low: 0.45, high: 4.12 })).toBe("stable");
   });
 
   test("two values that look the same at the marker precision are stable", () => {
     const tsh = { low: 0.45, high: 4.12 };
     expect(trendDirection("both", 5.41, 5.44, 1, tsh)).toBe("stable");
-    expect(trendDirection("both", 5.41, 5.46, 1, tsh)).toBe("stable");
-    expect(trendDirection("both", 5.41, 5.47, 1, tsh)).toBe("worsening");
+    expect(trendDirection("both", 5.41, 5.46, 1, tsh)).toBe("worsening");
   });
 });
