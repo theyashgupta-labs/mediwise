@@ -33,6 +33,12 @@ export type AttentionMarker = {
 export type AttentionItem =
   AttentionMarker | { kind: "alert"; group: "risk"; reportId: string; date: string; title: string };
 
+/**
+ * Identifies an optimal numeric reading flagged by the lab.
+ *
+ * @remarks
+ * No column stores the flag. Only these readings retain calibrated bounds with a null status.
+ */
 export function isFlaggedOptimal(
   row: Pick<VisitMarker, "value" | "status" | "calibratedLow" | "calibratedHigh">,
 ) {

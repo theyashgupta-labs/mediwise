@@ -970,6 +970,7 @@ test.each([
   ["low", ["Positive (L)", "Positive LL", "Positive [low]"]],
   ["abnormal", ["Negative Abnormal", "Positive (critical)"]],
   [undefined, ["Reactive A", "A", "Low", "High sensitivity", "5 Normal", "5 -"]],
+  [undefined, ["Nothing abnormal", "Not high", "No abnormal", "Not critical", "non critical"]],
 ] as const)("an inline mark gives flag %s without changing %j", async (flag, values) => {
   const rows = values.map((value) => ["Test", value, null, null, 1, null]);
   const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({

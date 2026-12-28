@@ -426,10 +426,12 @@ const edgeSymbol = new RegExp(`^[([]?\\s*(${flagSymbol})|(${flagSymbol})\\s*[)\\
 const flagWord = /[([]?\s*(High|Low|HH?|LL?|Abnormal|Critical)\s*[)\]]?/.source;
 const leadingFlag = new RegExp(`^${flagWord}\\s*${rangeNumber}$`, "i");
 const trailingFlag = new RegExp(`(?:^${rangeNumber}|\\S(?=\\s|[([]))\\s*${flagWord}$`, "i");
+const negatedFlag = new RegExp(`\\b(?:nothing|not|no|non)\\b\\s*${flagWord}$`, "i");
 
 function inlineFlag(value: string) {
   const symbol = edgeSymbol.exec(value);
   if (symbol) return symbol[1] ?? symbol[2];
+  if (negatedFlag.test(value)) return undefined;
   return leadingFlag.exec(value)?.[1] ?? trailingFlag.exec(value)?.[2];
 }
 

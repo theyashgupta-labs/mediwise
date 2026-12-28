@@ -32,6 +32,22 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  test("a retained risk precedes watch patterns without changing their order", () => {
+    const visits = [
+      visit("a", "2026-01-01", [homocysteine(18), b12(300)]),
+      visit("b", "2026-02-01", [
+        row("homocysteine", 8, null, [5, 10], "µmol/L"),
+        row("homa_ir", 4, "risk", [0, 2], "index"),
+        row("glucose_fasting", 110, "watch", [70, 99], "mg/dL"),
+      ]),
+    ];
+    expect(buildPatternTrends(visits).map(({ key }) => key)).toEqual([
+      "b12_deficiency",
+      "insulin_resistance",
+      "prediabetes",
+    ]);
+  });
+
   test.each([
     [30, null, true],
     [null, 150, true],

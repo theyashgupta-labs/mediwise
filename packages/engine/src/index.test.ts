@@ -627,6 +627,22 @@ describe("white cell percentages and counts", () => {
     },
   );
 
+  test("a flagged differential still stores a qualified repeat as unchecked", () => {
+    const { whiteCells } = assessReport({
+      profile,
+      values: [
+        { rawName: "Lymphocytes", value: 30, unit: "%", flag: "high" },
+        { rawName: "Lymphocytes (Reactive)", value: 3, unit: "%" },
+      ],
+    });
+    expect(whiteCells.get(1)).toMatchObject({
+      markerKey: "lymphocytes_pct",
+      value: 3,
+      status: "unknown",
+      calibrated: null,
+    });
+  });
+
   test("both risk counts keep their own status in either order", () => {
     for (const values of [
       [low, high],

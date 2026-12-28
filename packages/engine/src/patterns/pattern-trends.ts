@@ -1,4 +1,4 @@
-import { type AttentionVisit, seriesOf } from "../attention.js";
+import { type AttentionVisit, isFlaggedOptimal, seriesOf } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
 import { storedDeviation, trendDirection } from "../status.js";
 import type { MarkerResult, PatternMatch, TrendDirection, VisitMarker } from "../types.js";
@@ -65,6 +65,24 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest) {
   return "stable";
 }
 
+/**
+ * Prefers matches from the full history and keeps the source of each match.
+ *
+ * @remarks
+ * A flag must neither clear an earlier pattern nor hide one that depends on the printed value.
+ */
+function matchesOf(histories: ReturnType<typeof seriesOf>[], before?: string) {
+  const matches = new Map<string, { match: PatternMatch; latest: Latest; fallback: boolean }>();
+  for (const history of histories) {
+    const latest = latestOf(history, before);
+    const fallback = history !== histories[0];
+    for (const match of evaluate(latest)) {
+      if (!matches.has(match.key)) matches.set(match.key, { match, latest, fallback });
+    }
+  }
+  return matches;
+}
+
 function withReports(match: PatternMatch, latest: Latest) {
   return {
     ...match,
@@ -84,21 +102,32 @@ function withReports(match: PatternMatch, latest: Latest) {
  * `change` is null. A pattern that matched before and not now comes last as `cleared`.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
-  const series = seriesOf(visits);
+  const histories = [seriesOf(visits)];
+  if (visits.some(({ markers }) => markers.some(isFlaggedOptimal))) {
+    const restored = visits.map((visit) => ({
+      ...visit,
+      markers: visit.markers.map((row) =>
+        isFlaggedOptimal(row) ? { ...row, status: "optimal" as const } : row,
+      ),
+    }));
+    histories.unshift(seriesOf(restored));
+  }
   const newest = visits.at(-1)?.date ?? "";
   const hasPrevious = visits.some(({ date }) => date < newest);
-  const latest = latestOf(series);
-  const previous = latestOf(series, newest);
-  const before = new Map(evaluate(previous).map((match) => [match.key, match]));
-  const now = evaluate(latest);
-  const nowKeys = new Set(now.map(({ key }) => key));
-  const current = now.map((match): PatternTrend => {
-    const earlier = before.get(match.key);
+  const before = matchesOf(histories, newest);
+  const now = matchesOf(histories);
+  const current = [...now.values()].map(({ match, latest, fallback }): PatternTrend => {
+    const prior = before.get(match.key);
+    const earlier = fallback || !prior?.fallback ? prior?.match : undefined;
     const change = !hasPrevious ? null : earlier ? changeOf(match, earlier, latest) : "new";
     return { ...withReports(match, latest), change };
   });
+  current.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
   const cleared = [...before.values()]
-    .filter(({ key }) => !nowKeys.has(key))
-    .map((match): PatternTrend => ({ ...withReports(match, previous), change: "cleared" }));
+    .filter(({ match }) => !now.has(match.key))
+    .map(({ match, latest }): PatternTrend => ({
+      ...withReports(match, latest),
+      change: "cleared",
+    }));
   return [...current, ...cleared];
 }

@@ -80,6 +80,12 @@ function uncheck(result: MarkerResult) {
   result.deviation = 0;
 }
 
+/**
+ * Withholds an optimal status when the lab flagged the marker.
+ *
+ * @remarks
+ * Changing only the status preserves the stored bounds and the direction of the trend.
+ */
 function applyLabFlag(result: MarkerResult, flaggedKeys: Set<string>) {
   if (result.status === "optimal" && flaggedKeys.has(result.markerKey)) result.status = "unknown";
 }
@@ -128,11 +134,8 @@ function assessLabs(input: EngineInput) {
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
   for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
-    if (flaggedKeys.has(result.markerKey)) {
-      whiteCells.set(whiteCell.index, result);
-      continue;
-    }
-    if (result.status === "optimal" && firstUnmoved.get(result.markerKey) === "unknown") {
+    const guardOptimal = result.status === "optimal" && !flaggedKeys.has(result.markerKey);
+    if (guardOptimal && firstUnmoved.get(result.markerKey) === "unknown") {
       uncheck(result);
     }
     if (qualifiedRepeat) {
@@ -143,7 +146,7 @@ function assessLabs(input: EngineInput) {
     }
     if (
       whiteCell.moved &&
-      result.status === "optimal" &&
+      guardOptimal &&
       (flagged || !result.labRange || result.calibrated?.source === "lab")
     ) {
       uncheck(result);
