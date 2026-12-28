@@ -341,6 +341,53 @@ describe("vitals and study measurements", () => {
     exam: "Markers in your calibrated ranges: 3 of 3. Ask your doctor to read the full report.",
   };
 
+  const profile = { ageYears: 38, sex: "male", ancestry: "south_asian" } as const;
+
+  test.each([
+    { rawName: "HOMA-IR", value: 1.5, repeat: 4 },
+    { rawName: "TC/HDL ratio", value: 3, repeat: 6 },
+    { rawName: "TSH", value: 2, repeat: 8, unit: "µIU/mL" },
+  ])("a $rawName repeat outside its range changes only the verdict", ({ repeat, ...first }) => {
+    const base = assessReport({ profile, values: [first] });
+    expect(base.output.verdict).toBe(verdicts.clear);
+    const second = { ...first, value: repeat };
+    const expected = { ...base, output: { ...base.output, verdict: verdicts.outside } };
+    expect(assessReport({ profile, values: [first, second] })).toEqual(expected);
+    expect(assessReport({ profile, values: [first], measurements: [second] })).toEqual(expected);
+  });
+
+  test.each([1.8, "unknown"])("a repeated HOMA-IR of %s keeps the all-clear", (value) => {
+    const first = { rawName: "HOMA-IR", value: 1.5 };
+    expect(runEngine({ profile, values: [first, { ...first, value }] }).verdict).toBe(
+      verdicts.clear,
+    );
+  });
+
+  test("a risky HOMA-IR in measurements alone blocks the all-clear for an optimal lab", () => {
+    const output = runEngine({
+      profile,
+      values: [{ rawName: "TSH", value: 2, unit: "µIU/mL" }],
+      measurements: [{ rawName: "HOMA-IR", value: 4 }],
+    });
+    expect(output.verdict).toBe(verdicts.outside);
+  });
+
+  test("a computed HOMA-IR in the risk band blocks the all-clear with optimal inputs", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Fasting glucose", value: 99, unit: "mg/dL" },
+        { rawName: "Fasting insulin", value: 12, unit: "µIU/mL" },
+      ],
+    });
+    expect(output.derived).toContainEqual(
+      expect.objectContaining({ markerKey: "homa_ir", status: "risk" }),
+    );
+    expect(output.verdict).toBe(
+      "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    );
+  });
+
   test.each(verdictReadings)("$name", (fixture) => {
     const profile: EngineInput["profile"] = {
       ageYears: fixture.ageYears ?? 34,

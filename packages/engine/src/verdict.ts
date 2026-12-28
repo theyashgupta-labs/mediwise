@@ -59,6 +59,7 @@ export function writeVerdict(
   top: Assessed | undefined,
   unmappedCount: number,
   readings: MarkerResult[],
+  extra: MarkerResult[],
   uncheckedBmi: boolean,
   uncheckedStudyPages = 0,
 ): string {
@@ -88,6 +89,7 @@ export function writeVerdict(
     }
   }
   const outside =
+    extra.some(outsideRange) ||
     readings.some(outsideRange) ||
     assessed.some(({ result }) => outsideRange(result)) ||
     derived.some(outsideRange);

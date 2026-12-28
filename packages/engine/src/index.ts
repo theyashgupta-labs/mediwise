@@ -101,6 +101,7 @@ export function assessReport(input: EngineInput) {
       moveFirst[0],
       unmapped.length,
       additional,
+      extra.map((item) => assess(item, input.profile).result),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
