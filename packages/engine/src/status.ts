@@ -11,7 +11,12 @@ import type {
   VisitMarker,
 } from "./types.js";
 
-export type Assessed = { entry: Marker; result: MarkerResult; unreadableLabRange?: boolean };
+export type Assessed = {
+  entry: Marker;
+  result: MarkerResult;
+  flagged?: boolean;
+  unreadableLabRange?: boolean;
+};
 
 function specificity(range: Range): number {
   const aged = range.ageMin !== undefined || range.ageMax !== undefined;

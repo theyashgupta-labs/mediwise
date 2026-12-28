@@ -75,6 +75,13 @@ function withReports(match: PatternMatch, latest: Latest) {
   };
 }
 
+/** Restore flagged optimal readings for patterns before seriesOf skips null statuses. */
+function patternMarker(row: VisitMarker): VisitMarker {
+  return row.status === null && (row.calibratedLow !== null || row.calibratedHigh !== null)
+    ? { ...row, status: "optimal" }
+    : row;
+}
+
 /**
  * Checks the catalog patterns on the latest value of each marker across every visit, against the evaluation before the
  * newest visit date.
@@ -84,7 +91,9 @@ function withReports(match: PatternMatch, latest: Latest) {
  * `change` is null. A pattern that matched before and not now comes last as `cleared`.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
-  const series = seriesOf(visits);
+  const series = seriesOf(
+    visits.map((visit) => ({ ...visit, markers: visit.markers.map(patternMarker) })),
+  );
   const newest = visits.at(-1)?.date ?? "";
   const hasPrevious = visits.some(({ date }) => date < newest);
   const latest = latestOf(series);

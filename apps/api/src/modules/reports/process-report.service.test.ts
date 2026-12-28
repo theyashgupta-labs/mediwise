@@ -4473,3 +4473,34 @@ test("a batch that would reach the 30-day limit runs one study at a time", async
   await expect(studyJob("monthly", usage)).resolves.toBe(true);
   expect(overlaps.scan).toEqual([1, 1, 1, 1, 1]);
 });
+
+test("a high ANC flag without a range stores null and warns in the verdict", async () => {
+  const read = await readLabRows([
+    ["Ferritin", 65, "ng/mL", null, 1],
+    ["Absolute neutrophil count", 6.8, "10^3/uL", null, 1, "H"],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    { status: "optimal" },
+    { markerKey: "neutrophils_abs", value: 6.8, status: null, calibratedHigh: 7 },
+  ]);
+  expect(read.output.verdict).toBe(
+    "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+  );
+});
+
+test.each([
+  ["QTc", "qtc_interval", 410, "ms"],
+  ["Ventricular rate", "heart_rate", 75, "bpm"],
+] as const)("an ECG merge cannot restore optimal %s", async (name, key, value, unit) => {
+  const input = studyResult(1);
+  input.studies[0]!.kind = "ecg";
+  input.studies[0]!.measurements = [[key, value, unit, null]];
+  await labWithoutBirthDate(true, 42, input, [[name, value, unit, null, 1, "H"]]);
+  await processReport("r", reportUsage());
+  const [, , markers, , , studies] = files.saveResult.mock.calls[0]!;
+  const [{ study, measurements }] = studies;
+  expect(measurements).toMatchObject([{ key, status: null }]);
+  const merged = engine.mergeEcg(markers, [{ ...study, measurements }], "2025-03-14");
+  expect(merged.duplicates).toHaveLength(1);
+  expect(merged.markers).toMatchObject([{ markerKey: key, status: null }]);
+});

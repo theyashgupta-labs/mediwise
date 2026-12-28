@@ -877,6 +877,9 @@ test.each([
   ["<5", "<5"],
   ["H", "H"],
   ["Reactive A", "Reactive A"],
+  ["5 N", "5 N"],
+  ["5 Normal", "5 Normal"],
+  ["5 -", "5 -"],
 ])("the printed value %j gives %j", (value, parsed) => {
   expect(printedValue(value)).toBe(parsed);
 });
@@ -906,6 +909,7 @@ test("dates the report cannot order are marked ambiguous, and the prompt asks fo
 
   const request = edge.create.mock.calls[0]?.[0] as { system: { text: string }[] };
   const system = request.system[0]?.text ?? "";
+  expect(system).toContain("exactly 6 items: [name, value, unit, range, page, flag]");
   expect(system).toContain("Never convert a unit.");
   expect(system).toContain("Antériorités");
   expect(system).toContain("DD.MM.YYYY");
@@ -915,4 +919,60 @@ test("dates the report cannot order are marked ambiguous, and the prompt asks fo
     dateAmbiguous: true,
     markers: [{ rawName: "GLUCOSE", value: 115, unit: "mg/dL" }],
   });
+});
+
+test.each([
+  ["high", ["H", "HH", "High", "↑", "↑↑", "⬆"]],
+  ["low", ["L", "LL", "Low", "↓", "↓↓", "⬇"]],
+  ["abnormal", ["*", "A", "C", "!", "Abnormal", "Critical", "?"]],
+  ["abnormal", [true, 0, 1]],
+  [undefined, ["", " ", "-", "\u2013", "\u2014", "N", "(n)", "Normal", "NORMAL.", null, false]],
+  [undefined, ["WNL", "null", "None", "N/A", "na", "in range", "Within Range"]],
+] as const)("the sixth item gives flag %s for %j", async (flag, marks) => {
+  const rows = marks.map((mark) => ["Test", 115, null, null, 1, mark]);
+  const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers.map((marker) => marker.flag)).toEqual(marks.map(() => flag));
+});
+
+test("old rows and conflicting flags keep the number and warning", async () => {
+  const rows = [
+    ["Test", 90, null, null, 1],
+    ["Test", "88 L", null, null, 1],
+    ["Test", "115 H", null, null, 1, null],
+    ["Test", "5.2 *", null, null, 1, null],
+    ["Test", "7,2 HH", null, null, 1, "Normal"],
+    ["Test", "88 L", null, null, 1, "H"],
+  ];
+  const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers.map(({ value, flag }) => [value, flag])).toEqual([
+    [90, undefined],
+    [88, "low"],
+    [115, "high"],
+    [5.2, "abnormal"],
+    [7.2, "high"],
+    [88, "high"],
+  ]);
+});
+
+test.each([
+  ["high", ["90 High", "6.8 h", "6.8 (H)", "H 6.8", "High 5", "[hh] 6.8"]],
+  ["high", ["↑ Negative", "Negative (⬆)"]],
+  ["low", ["90 Low", "6.8 l", "6.8 [LL]", "(Low) 6,8", "Negative ↓", "[⇓] Negative"]],
+  [
+    "abnormal",
+    ["Negative *", "(!) Negative", "Negative [!]", "*Negative", "5 Critical", "Abnormal 5"],
+  ],
+  [undefined, ["Reactive A", "A", "Negative H", "High sensitivity", "5 Normal", "5 -"]],
+] as const)("an inline mark gives flag %s without changing %j", async (flag, values) => {
+  const rows = values.map((value) => ["Test", value, null, null, 1, null]);
+  const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers.map(({ value, flag }) => [value, flag])).toEqual(
+    values.map((value) => [value, flag]),
+  );
 });

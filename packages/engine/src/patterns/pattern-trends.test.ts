@@ -32,6 +32,17 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  test.each([
+    [30, null, true],
+    [null, 150, true],
+    [null, null, false],
+  ] as const)("null ferritin status uses bounds %s and %s", (low, high, matches) => {
+    const stored = row("ferritin", 80, null, [low, high], "ng/mL");
+    const report = visit("a", "2026-01-05", [stored, lowHemoglobin, highCrp]);
+    expect(Boolean(trend([report], "anaemia_of_inflammation"))).toBe(matches);
+    expect(stored.status).toBeNull();
+  });
+
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
     const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
     const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);

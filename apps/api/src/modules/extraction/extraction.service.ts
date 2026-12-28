@@ -87,9 +87,10 @@ const compactReportSchema = z.object({
             z.string().nullable(),
             z.string().nullable(),
             z.number().int(),
+            z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
           ]),
         )
-        .describe("[name, value, unit, range, page]"),
+        .describe("[name, value, unit, range, page, flag]"),
     }),
   ),
 });
@@ -106,12 +107,12 @@ const extractionSystem = `You read laboratory reports and record what is printed
 - The report comes as numbered pages. A text page is the printed text with its column layout. An empty column means the field is not printed. Other pages are images.
 - panels lists the test groups in printed order. name is the main heading of the group, for example "Complete Blood Count" or "Complete Urine Examination", or null when no heading is printed. Do not use a sub-heading such as "Microscopic Examination".
 - Panel headings come in many languages and short forms, for example CBC, FBC, Blutbild, NFS, Hemograma, Emocromo, U&E, BMP, CMP, LFT, Hepatic function panel and Lipid panel. Such a heading is a panel name, never a test name.
-- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 5 items: [name, value, unit, range, page].
+- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 6 items: [name, value, unit, range, page, flag].
 - name is the test name exactly as printed. A name or a value printed over two lines is one name or one value.
 - value is a number only when the printed result is a plain number. Otherwise copy the printed text, for example "Negative" or "<5".
 - A decimal comma is a decimal point. "4,5" is the number 4.5.
 - "1.234" or "1,234" can be a thousands separator or a decimal mark. Pick the reading that fits the usual range of that test.
-- A flag printed beside the value is not part of the value. For "115 H", "5.2 *", "88 L", "140 A" or a value with an arrow, value is the number only.
+- A flag printed beside the value is not part of the value. For "115 H", "5.2 *", "88 L", "140 A" or a value with an arrow, value is the number only. Copy the flag exactly as printed into item 6, or use null when no flag is printed.
 - value is always the current result. Some reports print earlier results in another column, for example the French "Antériorités" or a history column. Never copy an earlier result.
 - A test printed in two units, for example HbA1c in % and in mmol/mol, gives one row per printed value, each with its own unit.
 - unit is the printed unit, or null. Never convert a unit. When the unit is printed only inside the range, for example "<5.7 % of total Hgb", copy it into unit too.
@@ -403,13 +404,47 @@ export function doubtfulRange(value: number | string | null, referenceText?: str
   );
 }
 
-const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(?:HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/u;
+const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/u;
+
+type PrintedMark = string | number | boolean | null;
+
+const normalFlag =
+  /^(?:-|\u2013|\u2014|N|\(N\)|Normal\.?|WNL|null|none|n\/?a|in range|within range)$/i;
+
+function printedFlag(mark?: PrintedMark): ExtractedMarker["flag"] {
+  if (mark == null || mark === false) return undefined;
+  if (typeof mark !== "string") return "abnormal";
+  const flag = mark.trim();
+  if (!flag || normalFlag.test(flag)) return undefined;
+  if (/^(?:HH?|High|[↑⇧⬆⇑]+)$/i.test(flag)) return "high";
+  if (/^(?:LL?|Low|[↓⇩⬇⇓]+)$/i.test(flag)) return "low";
+  return "abnormal";
+}
+
+const flagSymbol = /[*!↑↓⇧⇩⬆⬇⇑⇓]+/u.source;
+const edgeSymbol = new RegExp(`^[([]?\\s*(${flagSymbol})|(${flagSymbol})\\s*[)\\]]?$`, "u");
+const flagWord = /[([]?\s*(High|Low|HH?|LL?|Abnormal|Critical)\s*[)\]]?/.source;
+const leadingFlag = new RegExp(`^${flagWord}\\s*${rangeNumber}$`, "i");
+const trailingFlag = new RegExp(`^${rangeNumber}\\s*${flagWord}$`, "i");
+
+function inlineFlag(value: string) {
+  const symbol = edgeSymbol.exec(value);
+  if (symbol) return symbol[1] ?? symbol[2];
+  return leadingFlag.exec(value)?.[1] ?? trailingFlag.exec(value)?.[2];
+}
+
+function printedReading(value: number | string, flag?: PrintedMark) {
+  const text = typeof value === "string" ? plainNumbers(value.trim()) : "";
+  const match = flaggedNumber.exec(text);
+  return {
+    value: match ? Number(match[1]) : value,
+    flag: printedFlag(flag) ?? printedFlag(match?.[2] ?? inlineFlag(text)),
+  };
+}
 
 /** Haiku 5.5 can return numeric strings with flags such as "115 H" despite the prompt. */
 export function printedValue(value: number | string) {
-  if (typeof value !== "string") return value;
-  const number = flaggedNumber.exec(plainNumbers(value.trim()))?.[1];
-  return number === undefined ? value : Number(number);
+  return printedReading(value).value;
 }
 
 /** Bare numbers mean years and a sex suffix /M without a number cannot supply months. */
@@ -444,10 +479,10 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
     reportedAt: report.reportedAt,
     dateAmbiguous: report.dateAmbiguous,
     markers: report.panels.flatMap(({ name, rows }) =>
-      rows.map(([rawName, value, unit, range, page]) => ({
+      rows.map(([rawName, value, unit, range, page, flag]) => ({
         rawName,
         panel: name?.trim() || undefined,
-        value: printedValue(value),
+        ...printedReading(value, flag),
         unit: unit && /[\p{L}\d%]/u.test(unit) ? unit.trim() : undefined,
         referenceText: range?.trim() || undefined,
         ...printedRange(range),

@@ -80,15 +80,24 @@ function uncheck(result: MarkerResult) {
   result.deviation = 0;
 }
 
+function applyLabFlag(result: MarkerResult, flaggedKeys: Set<string>) {
+  if (result.status === "optimal" && flaggedKeys.has(result.markerKey)) result.status = "unknown";
+}
+
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
+  const flaggedKeys = new Set<string>();
   const abnormal = (result: MarkerResult) => result.status === "watch" || result.status === "risk";
   const evaluate = (
     item: Normalised,
     primary?: { whiteCell: Normalised["whiteCell"]; result: MarkerResult },
   ) => {
     const row = assess(item, input.profile);
+    if (item.flagged) {
+      flaggedKeys.add(item.entry.key);
+      row.flagged = true;
+    }
     const qualifiedRepeat = item.whiteCell?.qualified && primary?.whiteCell?.qualified === false;
     const canPromote =
       item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
@@ -170,10 +179,13 @@ function assessLabs(input: EngineInput) {
       break;
     }
   }
+  for (const { result } of all) applyLabFlag(result, flaggedKeys);
+  for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
   return {
     assessed,
     repeated,
     whiteCells,
+    flaggedKeys,
     normalised,
     repeats,
     unmapped,
@@ -187,6 +199,7 @@ export function assessReport(input: EngineInput) {
     assessed,
     repeated,
     whiteCells,
+    flaggedKeys,
     normalised,
     repeats,
     unmapped,
@@ -201,6 +214,7 @@ export function assessReport(input: EngineInput) {
   const measurements = [...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...repeats, ...measurements], input.profile);
   const extra = [...repeated, ...measurements.map((item) => assess(item, input.profile))];
+  for (const { result } of extra) applyLabFlag(result, flaggedKeys);
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map(({ result }) => result);
@@ -217,7 +231,8 @@ export function assessReport(input: EngineInput) {
       unmapped.length,
       additional,
       extra.filter(
-        ({ entry, unreadableLabRange }) =>
+        ({ entry, unreadableLabRange, flagged }) =>
+          flagged ||
           unreadableLabRange ||
           countsInScore(entry) ||
           "formula" in entry ||
@@ -245,6 +260,7 @@ export function assessReport(input: EngineInput) {
   return {
     output,
     whiteCells,
+    flaggedKeys,
     readings: additional.filter(
       (result) =>
         result.markerKey !== "bmi" ||
