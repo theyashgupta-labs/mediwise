@@ -47,6 +47,8 @@ export function lifestyleText(markerKey: string, locale: TextLocale): LifestyleT
 
 export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests" | "whatToDo">;
 
+export const bloodSugarKeys: readonly string[] = ["hba1c", "glucose_fasting"];
+
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
 export function patternText(
   pattern: PatternText & { key: string; bloodSugarRisk?: boolean },
@@ -58,7 +60,7 @@ export function patternText(
     (pattern.bloodSugarRisk ||
       rows.some(
         ({ markerKey, status }) =>
-          status === "risk" && (markerKey === "hba1c" || markerKey === "glucose_fasting"),
+          status === "risk" && markerKey !== null && bloodSugarKeys.includes(markerKey),
       ))
   ) {
     const description =
@@ -68,7 +70,10 @@ export function patternText(
     return {
       name: locale === "hi" ? "ब्लड शुगर" : "Blood sugar",
       description,
-      whatItSuggests: description,
+      whatItSuggests:
+        locale === "hi"
+          ? "यह नतीजा उस रेंज से बाहर है जिसके बारे में यह पैटर्न बताता है।"
+          : "This result is outside the range that this pattern describes.",
       whatToDo:
         locale === "hi" ? "इस नतीजे के बारे में अपने डॉक्टर से पूछें।" : "Ask your doctor about this result.",
     };

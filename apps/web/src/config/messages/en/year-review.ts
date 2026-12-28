@@ -12,7 +12,7 @@ export const yearReview = {
       }),
     stillAtRisk: (n: number) => `${formatCount("en", n)} still at risk`,
   },
-  direction: { improved: "Better status", worsened: "Worse status" },
+  direction: { improved: "Better status", worsened: "Worse" },
   to: "to",
   noScore: "No score",
   stats: { score: "Score", reports: "Reports", labs: "Labs", moved: "Markers moved" },

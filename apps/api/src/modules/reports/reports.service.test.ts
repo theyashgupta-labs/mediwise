@@ -130,7 +130,15 @@ vi.mock("./reports.repo.js", () => ({
     insights: () => ({
       patterns:
         id === "glucose"
-          ? [{ key: "prediabetes", name: "Prediabetes range", description: "In range." }]
+          ? [
+              {
+                key: "prediabetes",
+                name: "Prediabetes range",
+                description: "In range.",
+                severity: "watch",
+                matched: [{ markerKey: "hba1c", name: "HbA1c", value: 6, unit: "%" }],
+              },
+            ]
           : [],
       narrative:
         id === "ecg"
@@ -1249,5 +1257,12 @@ test("a PDF count failure prevents a user retry from queueing", async () => {
 test("a report with risk glucose uses blood sugar wording for its stored pattern", async () => {
   edge.findReportById.mockResolvedValueOnce({ status: "done" });
   const detail = await getReportDetail("owner", "glucose");
-  expect(detail.patterns).toMatchObject([{ key: "prediabetes", name: "Blood sugar" }]);
+  expect(detail.patterns).toMatchObject([
+    {
+      key: "prediabetes",
+      name: "Blood sugar",
+      severity: "risk",
+      matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 50 }],
+    },
+  ]);
 });

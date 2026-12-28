@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { hedgeStoredFinding, patterns } from "@mediwise/engine";
+import { bloodSugarKeys, hedgeStoredFinding, patterns, patternText } from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
 import type { AssistantReviewVerdict } from "../../db/schema.js";
 import { AppError } from "../../common/errors.js";
@@ -80,7 +80,7 @@ function toItem({ answer, refusalKind, flaggedAt, ...row }: StoredQuestion) {
   };
 }
 
-const patternNames = new Map(patterns.map(({ key, name }) => [key, name]));
+const patternsByKey = new Map(patterns.map((pattern) => [pattern.key, pattern]));
 
 function byId<Row extends { id: string }>(rows: Row[]) {
   return new Map(rows.map((row) => [row.id, row]));
@@ -105,6 +105,21 @@ async function withChips(userId: string, items: ReturnType<typeof toItem>[]) {
     episodes: targets("episode"),
   });
   const reports = byId(rows.reports);
+  const sugarReports = new Set(
+    cites.flatMap(({ kind, target, reportId }) =>
+      kind === "pattern" && target === "prediabetes" && reportId && reports.has(reportId)
+        ? [reportId]
+        : [],
+    ),
+  );
+  const sugarRows = sugarReports.size
+    ? await repo.findMarkerFacts(
+        userId,
+        [...sugarReports].flatMap((reportId) =>
+          bloodSugarKeys.map((markerKey) => ({ reportId, markerKey })),
+        ),
+      )
+    : [];
   const studies = byId(rows.studies);
   const findings = byId(rows.findings.map(hedgeStoredFinding));
   const followUps = byId(rows.followUps);
@@ -142,13 +157,17 @@ async function withChips(userId: string, items: ReturnType<typeof toItem>[]) {
         return { ...cite, ...shown, label: inReport(findings.get(target))?.title ?? shown.label };
       case "follow_up":
         return { ...cite, ...shown, label: inReport(followUps.get(target))?.title ?? shown.label };
-      case "pattern":
+      case "pattern": {
+        const stored = report?.patterns?.find(({ key }) => key === target);
+        const pattern = stored?.name ? stored : patternsByKey.get(target);
+        const markers = sugarRows.filter((row) => row.reportId === cite.reportId);
         return {
           ...cite,
           ...shown,
-          target: report?.patterns?.some(({ key }) => key === target) ? target : null,
-          label: patternNames.get(target) ?? shown.label,
+          target: stored ? target : null,
+          label: pattern ? patternText(pattern, "en", markers).name : shown.label,
         };
+      }
       case "episode": {
         const episode = episodes.get(target);
         if (!episode) return { ...cite, ...deleted };

@@ -10,8 +10,8 @@ const fields = ["description", "whatItIs", "whyItMatters", "whatMovesIt"] as con
 
 test.each([
   [6, 7, "worsening"],
-  [6, 6.01, "stable"],
-  [7, 7, "stable"],
+  [6, 6.01, null],
+  [7, 7, null],
 ] as const)("risk HbA1c from %s to %s uses blood sugar copy for %s", (from, to, change) => {
   const glucose = {
     markerKey: "glucose_fasting",
@@ -41,13 +41,13 @@ test.each([
   expect(patternText(trend!, "en")).toMatchObject({
     name: "Blood sugar",
     description: "HbA1c or fasting glucose is at risk status.",
-    whatItSuggests: "HbA1c or fasting glucose is at risk status.",
+    whatItSuggests: "This result is outside the range that this pattern describes.",
     whatToDo: "Ask your doctor about this result.",
   });
   expect(patternText(trend!, "hi")).toMatchObject({
     name: "ब्लड शुगर",
     description: "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।",
-    whatItSuggests: "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।",
+    whatItSuggests: "यह नतीजा उस रेंज से बाहर है जिसके बारे में यह पैटर्न बताता है।",
     whatToDo: "इस नतीजे के बारे में अपने डॉक्टर से पूछें।",
   });
 });

@@ -379,6 +379,34 @@ test("a stored verdict is counted in the review tally", async () => {
   expect(await countReviews()).toEqual([{ verdict: "pass", total: 1 }]);
 });
 
+test("a blood sugar source chip uses only the cited report's risk readings", async () => {
+  const rows = await store.repo.findCiteRows("alice");
+  store.repo.findCiteRows.mockResolvedValueOnce({
+    ...rows,
+    reports: [ids.report, ids.otherReport].map((id) => ({
+      ...rows.reports[0]!,
+      id,
+      patterns: [{ key: "prediabetes" }],
+    })),
+  });
+  store.day = [
+    question("q1", "alice", [
+      { kind: "pattern", reportId: ids.report, target: "prediabetes" },
+      { kind: "pattern", reportId: ids.otherReport, target: "prediabetes" },
+    ]),
+  ];
+  store.facts = [
+    { reportId: ids.report, markerKey: "glucose_fasting", status: "risk", value: 50 },
+    { reportId: ids.otherReport, markerKey: "hba1c", status: "watch", value: 6 },
+  ];
+  const [item] = await loadReviewDay("2026-10-13", () => true);
+  expect(item!.sentences[0]!.cites).toMatchObject([
+    { target: "prediabetes", label: "Blood sugar" },
+    { target: "prediabetes", label: "Prediabetes range" },
+  ]);
+  expect(item!.facts).toEqual([]);
+});
+
 test("a pattern chip keeps its target only when its report holds that pattern, so it never links to a missing fold", async () => {
   store.day = [
     question("q1", "alice", [

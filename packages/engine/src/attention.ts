@@ -98,7 +98,7 @@ export function seriesOf(visits: AttentionVisit[]) {
   return series;
 }
 
-function toItem(markerKey: string, all: Point[]) {
+export function attentionForMarker(markerKey: string, all: Point[]) {
   const last = all.at(-1)!;
   const previous = all.filter(({ row }) => row.unit === last.row.unit).at(-2);
   const entry = catalogWithStudiesByKey.get(markerKey);
@@ -174,7 +174,7 @@ export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
 ): AttentionItem[] {
-  const items = [...seriesOf(visits)].flatMap(([key, points]) => toItem(key, points));
+  const items = [...seriesOf(visits)].flatMap(([key, points]) => attentionForMarker(key, points));
   const ranked = groupOrder.flatMap((group) =>
     items
       .filter(({ item }) => item.group === group)

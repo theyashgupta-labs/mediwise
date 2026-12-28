@@ -16,7 +16,7 @@ const profile = { ageYears: 40, sex: "male" as const, ancestry: "south_asian" as
 test("a rebuilt worsening finding keeps the marker name in Hindi", () => {
   expect(
     localizeSharedText("Calcium got worse. Ask your doctor what could explain this change."),
-  ).toBe("Calcium का नतीजा पहले से खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।");
+  ).toBe("Calcium का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।");
 });
 
 test("a rebuilt finding keeps the lab method warning in Hindi", () => {

@@ -327,7 +327,7 @@ export function localizeSharedText(text: string): string {
   const body = hasNote ? text.slice(0, -methodNote.length - 1) : text;
   const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
   if (worse) {
-    const message = `${worse[1]} का नतीजा पहले से खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
+    const message = `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
     return hasNote
       ? `${message} अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।`
       : message;

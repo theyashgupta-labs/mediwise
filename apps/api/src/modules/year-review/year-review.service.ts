@@ -132,7 +132,7 @@ function engineIntro(review: YearReview) {
     );
   }
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
-  if (worse > 0) sentences.push(`${plural(worse, "marker")} moved to a worse status.`);
+  if (worse > 0) sentences.push(`${plural(worse, "marker")} got worse.`);
   if (!review.unchecked && moved.length === 0) {
     sentences.push("No marker moved to a different status.");
   }

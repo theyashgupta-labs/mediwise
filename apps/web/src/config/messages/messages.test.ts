@@ -28,6 +28,11 @@ test("the English and Hindi message files have the same keys", () => {
   expect(shape(messages.hi)).toEqual(shape(messages.en));
 });
 
+test("year review describes worsening without claiming the status got worse", () => {
+  expect(messages.en.yearReview.direction.worsened).toBe("Worse");
+  expect(messages.hi.yearReview.direction.worsened).toBe("ज़्यादा खराब");
+});
+
 test("an empty list says MediWise suggests no more markers in both languages", () => {
   expect(messages.en.report.unmeasured.empty).toBe(
     "MediWise suggests no more markers for this report.",
