@@ -184,6 +184,7 @@ describe("deviation", () => {
 test.each([
   ["calcium", 9.5, 14, "risk", "mg/dL", null, "worsening"],
   ["calcium", 9.5, 5.5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 14, 5.5, "risk", "mg/dL", null, "worsening"],
   ["calcium", 5.5, 5, "risk", "mg/dL", null, "worsening"],
   ["calcium", 5.5, 5.46, "risk", "mg/dL", null, "stable"],
   ["calcium", 5, 5.5, "risk", "mg/dL", null, "stable"],

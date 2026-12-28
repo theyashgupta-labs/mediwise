@@ -247,7 +247,7 @@ export function trendDirection(
 }
 
 /**
- * Checks for a visible move further beyond an urgent limit when a risk row has no range.
+ * Checks for a visible move further past an urgent limit or across both limits on a risk row.
  *
  * @remarks
  * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
@@ -270,8 +270,8 @@ export function rowTrendDirection(
     if (limit && !roundsToNoChange(previous, latest, entry.precision)) {
       const low = limit.below?.value ?? -Infinity;
       const high = limit.above?.value ?? Infinity;
-      const outside = (value: number) => Math.max(0, low - value, value - high);
-      if (outside(latest) > outside(previous)) return "worsening";
+      if ((latest < low && latest < previous) || (latest > high && latest > previous))
+        return "worsening";
     }
   }
   return trendDirection(entry.direction, previous, latest, entry.precision, optimal);

@@ -73,6 +73,14 @@ function directionOf(condition: MatchedCondition, previous: Latest, latest: Late
     : trendDirection(entry.direction, from, to, entry.precision, { low: null, high: null });
 }
 
+function exitDirection(condition: MatchedCondition, previous: Latest, latest: Latest) {
+  const move = directionOf(condition, previous, latest);
+  if (move !== "improving" || condition.unit === "ratio") return move;
+  const from = previous.get(condition.markerKey)!.row.status;
+  const to = latest.get(condition.markerKey)!.row.status;
+  return from !== to && (from === "optimal" || to === "risk") ? "worsening" : move;
+}
+
 function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previous: Latest) {
   const moves = new Set<TrendDirection>();
   const left = new Map(before.matched.map((condition) => [condition.name, condition]));
@@ -94,11 +102,12 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   const added = entered.filter(counts).length;
   let removed = 0;
   for (const condition of left.values()) {
-    const move = directionOf(condition, previous, latest);
+    const move = exitDirection(condition, previous, latest);
     if (move === "worsening") return "worsening";
     if (move === "improving") removed++;
   }
-  if (added !== removed) return added > removed ? "worsening" : "improving";
+  if (added > removed) return "worsening";
+  if (removed > added) return moves.has("worsening") ? "stable" : "improving";
   if (moves.has("worsening") && !moves.has("improving")) return "worsening";
   if (moves.has("improving") && !moves.has("worsening")) return "improving";
   return "stable";
@@ -119,8 +128,8 @@ function withReports(match: PatternMatch, latest: Latest) {
  *
  * @remarks
  * Visits must be oldest first, and a single visit date gives a null change.
- * A pattern that stopped matching comes last as `cleared` unless a condition left on the worse side.
- * In that case the pattern reads `worsening`.
+ * A pattern that stops matching normally comes last as `cleared`.
+ * It reads `worsening` if a marker leaves the pattern and worsens on the same non-optimal side.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const series = seriesOf(visits);
@@ -144,7 +153,16 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   for (const match of before.values()) {
     const held = new Set(partial.get(match.key)?.map(({ name }) => name));
     const matched = match.matched
-      .filter((item) => !held.has(item.name) && directionOf(item, previous, latest) === "worsening")
+      .filter((item) => {
+        if (held.has(item.name)) return false;
+        const from = previous.get(item.markerKey)!.row;
+        const to = latest.get(item.markerKey)!.row;
+        if (from.status === "optimal" || to.status === "optimal") return false;
+        return (
+          storedDeviation(from, from.value) < 0 === storedDeviation(to, to.value) < 0 &&
+          exitDirection(item, previous, latest) === "worsening"
+        );
+      })
       .map((item) => ({ ...item, value: latest.get(item.markerKey)!.row.value }));
     if (matched.length) {
       current.push({ ...withReports({ ...match, matched }, latest), change: "worsening" });

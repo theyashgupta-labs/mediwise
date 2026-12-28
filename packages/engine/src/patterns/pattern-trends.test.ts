@@ -38,6 +38,60 @@ describe("buildPatternTrends", () => {
   const riskA1c = row("hba1c", 7, "risk", [null, 5.6], "%");
   const watchGlucose = row("glucose_fasting", 110, "watch", [70, 99], "mg/dL");
 
+  test("iron deficiency clears when ferritin crosses high and haemoglobin and MCV recover", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("ferritin", 8, "risk", [45, 200], "ng/mL"),
+        row("hemoglobin", 9.5, "risk", [12, 16], "g/dL"),
+        row("mcv", 72, "risk", [83, 101], "fL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("ferritin", 420, "risk", [45, 200], "ng/mL"),
+        row("hemoglobin", 12.8, "optimal", [12, 16], "g/dL"),
+        row("mcv", 85, "optimal", [83, 101], "fL"),
+      ]),
+    ];
+    expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("cleared");
+  });
+
+  test("reversing TSH and free T4 clears hyperthyroidism and adds overt hypothyroidism", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("tsh", 0.02, "risk", [0.45, 4.12], "µIU/mL"),
+        row("free_t4", 2.4, "risk", [0.9, 1.7], "ng/dL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("tsh", 18, "risk", [0.45, 4.12], "µIU/mL"),
+        row("free_t4", 0.6, "risk", [0.9, 1.7], "ng/dL"),
+      ]),
+    ];
+    expect(trend(visits, "hyperthyroidism")?.change).toBe("cleared");
+    expect(trend(visits, "overt_hypothyroidism")?.change).toBe("new");
+  });
+
+  test("a glucose exit from watch to risk worsens prediabetes even closer to range", () => {
+    const steady = { ...watchA1c, value: 6 };
+    const visits = [
+      visit("a", "2026-01-05", [steady, { ...watchGlucose, value: 125 }]),
+      visit("b", "2026-03-05", [steady, { ...watchGlucose, value: 50, status: "risk" }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+  });
+
+  test("prediabetes stays stable when glucose recovers but HbA1c worsens within watch", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        { ...watchA1c, value: 5.9 },
+        { ...watchGlucose, value: 105 },
+      ]),
+      visit("b", "2026-03-05", [
+        { ...watchA1c, value: 6.3 },
+        { ...watchGlucose, value: 95, status: "optimal" },
+      ]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
   test("HbA1c leaving the watch band upward worsens prediabetes while glucose stays high", () => {
     const visits = [
       visit("a", "2026-01-05", [watchA1c, watchGlucose]),
