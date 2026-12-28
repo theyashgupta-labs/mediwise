@@ -350,10 +350,11 @@ describe("printed blood counts", () => {
         }
       });
 
-      test(`${rawName} in ${unit} matches ${twin} only on a new blood report`, () => {
+      test(`${rawName} in ${unit} matches ${twin} for optimal and out-of-range warnings`, () => {
         expect(toCanonical(findMarker(rawName)!, 1, unit)).toBeUndefined();
+        const labLow = /eosinophil|basophil/i.test(rawName) ? 0 : row.value / 2;
         for (const value of [0, row.value, clean.labHigh]) {
-          const reading = { ...clean, value };
+          const reading = { ...clean, value, labLow, labHigh: row.value * 2 };
           expect(report(reading).markers).toEqual(report({ ...reading, unit: twin }).markers);
         }
         expect(report(clean).markers[0]?.status).toBe("optimal");
@@ -428,6 +429,82 @@ describe("printed blood counts", () => {
   });
 
   const platelet = { rawName: "Platelets", unit: "lakhs/cu.mm", value: 2.5 };
+  test.each([
+    ["/cu.mm", 250, 150, 450],
+    ["/cu.mm", 430000, 150000, 450000],
+    ["/cu.mm", 430000, undefined, 430000],
+    ["/cu.mm", 100000, 100000, undefined],
+    ["lakhs/cu.mm", 4.3, 1.5, 4.5],
+    ["x10^3/µL", 430, 150, 450],
+  ] as const)(
+    "platelets in %s stay raw when the lab includes %s but conversion would warn",
+    (unit, value, labLow, labHigh) => {
+      const row = { ...platelet, unit, value, labLow, labHigh };
+      const output = report(row);
+      expect(output.markers).toMatchObject([
+        {
+          markerKey: "platelet_count",
+          value,
+          unit,
+          status: "unknown",
+          calibrated: null,
+          labRange: { low: labLow ?? null, high: labHigh ?? null },
+        },
+      ]);
+      expect(output.verdict).toBe(report({ ...row, unit: "unlisted" }).verdict);
+    },
+  );
+
+  test.each([
+    [250000, 150000, 450000, "optimal"],
+    [100000, 150000, 450000, "watch"],
+    [99000, 150000, 450000, "risk"],
+    [100000, undefined, undefined, "watch"],
+    [100000, 450000, 150000, "watch"],
+  ] as const)(
+    "platelets at %s /cu.mm convert with bounds %s to %s",
+    (value, labLow, labHigh, status) => {
+      const row = { ...platelet, unit: "/cu.mm", value, labLow, labHigh };
+      expect(report(row).markers).toMatchObject([{ value: value / 1000, unit: "10^3/µL", status }]);
+    },
+  );
+
+  test("100000 platelets outside the lab range remain risk when no catalog range applies", () => {
+    const row = { ...platelet, unit: "/cu.mm", value: 100000, labLow: 150000, labHigh: 450000 };
+    const output = runEngine({ profile: { ...profile, ageYears: 8 }, values: [row] });
+    expect(output.markers).toMatchObject([{ value: 100, unit: "10^3/µL", status: "risk" }]);
+  });
+
+  test("an in-range neutrophil warning keeps the name's key even after alias matching", () => {
+    const held = { ...count, markerKey: "neutrophils_abs", value: 7500, labHigh: 8000 };
+    const raw = { ...held, markerKey: undefined, unit: "unlisted" };
+    const cases: EngineValue[][] = [[held], [held, percent], [percent, held]];
+    for (const values of cases) {
+      const { whiteCells, output } = assessReport({ profile, values });
+      const baseline = assessReport({ profile, values: values.map((v) => (v === held ? raw : v)) });
+      expect(whiteCells.get(values.indexOf(held))).toMatchObject({
+        markerKey: "neutrophils_pct",
+        value: 7500,
+        unit: "/cu.mm",
+        status: "unknown",
+      });
+      expect(output.verdict).toBe(baseline.output.verdict);
+      expect(output.markers.map((m) => m.markerKey)).toEqual(["neutrophils_pct"]);
+      if (values.includes(percent)) {
+        const index = values.indexOf(percent);
+        expect(whiteCells.get(index)).toEqual(baseline.whiteCells.get(index));
+        expect(output.markers).toEqual(baseline.output.markers);
+      }
+    }
+  });
+
+  test("an in-range alarm keeps the supplied count key when the name has no alias", () => {
+    const row = { ...count, rawName: "Lab item 17", markerKey: "wbc_count", value: 2500 };
+    expect(report(row).markers).toMatchObject([
+      { markerKey: "wbc_count", value: 2500, unit: "/cu.mm", status: "unknown" },
+    ]);
+  });
+
   const ranged = { ...platelet, labLow: 1.5, labHigh: 4.1 };
   const first = { ...ranged, value: 0.5, unit: "lakhs/cumm" };
   const last = { ...ranged, value: 1.2, unit: "lakhs/cumm" };

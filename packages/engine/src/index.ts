@@ -94,6 +94,10 @@ function abnormal(result: MarkerResult) {
   return result.status === "watch" || result.status === "risk";
 }
 
+function normaliseForProfile(values: EngineValue[], profile: EngineProfile) {
+  return normaliseValues(values, (item) => abnormal(assess(item, profile).result));
+}
+
 function sameReading(a: MarkerResult, b: MarkerResult) {
   return typeof a.value === "number" && a.value === b.value && a.unit === b.unit;
 }
@@ -138,7 +142,10 @@ function mergeCalculations(
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
-  const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
+  const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseForProfile(
+    input.values,
+    input.profile,
+  );
   const flaggedKeys = new Set<string>();
   const evaluate = (
     item: Normalised,
@@ -290,7 +297,7 @@ export function assessReport(input: EngineInput) {
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
-  const studies = normaliseValues(input.measurements ?? []);
+  const studies = normaliseForProfile(input.measurements ?? [], input.profile);
   const measurements = [...studies.normalised, ...studies.repeats];
   const rows = [...normalised, ...repeats, ...measurements];
   const bodyMass = bmiReadings(rows, input.profile);
@@ -371,7 +378,7 @@ export function assessReport(input: EngineInput) {
  */
 export function assessMeasurements(values: EngineValue[], profile: EngineProfile) {
   return values.map((value) => {
-    const { normalised } = normaliseValues([value]);
+    const { normalised } = normaliseForProfile([value], profile);
     const [item] = normalised;
     return item && value.markerKey === item.entry.key ? assess(item, profile).result : undefined;
   });
@@ -382,7 +389,6 @@ export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export {
-  countTwin,
   fitsSeries,
   fitUnit,
   isCountMarker,
