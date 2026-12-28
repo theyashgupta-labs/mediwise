@@ -160,7 +160,7 @@ function assessLabs(input: EngineInput) {
     return {
       ...row,
       whiteCell: item.whiteCell,
-      hiddenFlag: item.whiteCell?.qualified || hiddenFlag,
+      hiddenFlag: item.printed ? item.doubtfulRange : item.whiteCell?.qualified || hiddenFlag,
       qualifiedRepeat,
     };
   };
@@ -169,6 +169,14 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
+  for (const { printed, result } of repeated) {
+    if (printed) uncheck(result);
+  }
+  for (const { entry, result } of repeated) {
+    if (result.status === "optimal") continue;
+    const primary = assessed[positions.get(entry.key)!]!;
+    if (primary.printed && primary.result.status === "optimal") uncheck(primary.result);
+  }
   const firstUnmoved = new Map<string, Assessed>();
   for (const row of all) {
     const { whiteCell, result } = row;

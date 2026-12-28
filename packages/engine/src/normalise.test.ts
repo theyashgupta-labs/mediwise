@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { findMarker, markers } from "./catalog/index.js";
+import {
+  buildSuggestions,
+  type EngineValue,
+  localizeSharedText,
+  localizeVerdict,
+  runEngine,
+} from "./index.js";
 import { labRangeUnitChanged, normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
 
 const glucose = findMarker("glucose fasting")!;
@@ -40,6 +47,173 @@ describe("toCanonical", () => {
   test("a missing unit is canonical only for a unitless marker", () => {
     expect(toCanonical(glucose, 92)).toBeUndefined();
     expect(toCanonical(ratio, 2.4)).toBe(2.4);
+  });
+});
+
+describe("printed hemoglobin and ESR units", () => {
+  const profile = { ageYears: 35, sex: "male", ancestry: "unknown" } as const;
+  const results = (...values: EngineValue[]) => runEngine({ profile, values }).markers;
+
+  test.each([
+    ["Hemoglobin", "g%", "g/dL", 8, 14, 20],
+    ["Hemoglobin", "gm%", "g/dL", 8, 14, 20],
+    ["Hemoglobin", "gms%", "g/dL", 8, 14, 20],
+    ["ESR", "mm/h", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/1st hr", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/1st hour", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/hour", "mm/hr", 1, 12, 60],
+  ] as const)(
+    "%s in %s matches %s with a clean range",
+    (rawName, unit, twin, low, normal, high) => {
+      const row = { rawName, unit, value: normal };
+      expect(toCanonical(findMarker(rawName)!, normal, unit)).toBeUndefined();
+      const clean = { ...row, labLow: normal - 1, labHigh: normal + 1 };
+      for (const value of [low, normal, high]) {
+        const reading = { ...row, value, labLow: value - 1, labHigh: value + 1 };
+        const [canonical] = results({ ...reading, unit: twin });
+        expect(results(reading)).toEqual([{ ...canonical, unit }]);
+      }
+      for (const range of [
+        {},
+        { labHigh: normal - 1 },
+        { labLow: high, labHigh: low },
+        { ...clean, doubtfulRange: true },
+      ]) {
+        expect(results({ ...row, ...range })).toMatchObject([
+          { unit, status: "unknown", calibrated: null, deviation: 0 },
+        ]);
+      }
+      expect(results({ ...clean, panel: "Pleural Fluid" })).toMatchObject([
+        { unit, status: "unknown" },
+      ]);
+      expect(results(clean, { ...clean, value: high })).toMatchObject([
+        { value: normal, status: "unknown" },
+      ]);
+    },
+  );
+
+  test("flagged hemoglobin and ESR stay unchecked with or without a printed range", () => {
+    for (const withRange of [true, false]) {
+      const { markers, verdict } = runEngine({
+        profile,
+        values: [
+          {
+            rawName: "Hb",
+            value: 14,
+            unit: "gm%",
+            flag: "high",
+            ...(withRange && { labLow: 13, labHigh: 17 }),
+          },
+          {
+            rawName: "ESR",
+            value: 5,
+            unit: "mm/1st hr",
+            flag: "abnormal",
+            ...(withRange && { labLow: 0, labHigh: 20 }),
+          },
+        ],
+      });
+      expect(markers).toMatchObject([
+        { markerKey: "hemoglobin", status: "unknown" },
+        { markerKey: "esr", status: "unknown" },
+      ]);
+      expect(verdict).toContain("could not check");
+    }
+  });
+
+  test("hemoglobin at 5 gm% and 5 g/dL gives the same urgent suggestion", () => {
+    const suggestions = (unit: string) => {
+      const result = results({ rawName: "Hemoglobin", value: 5, unit })[0]!;
+      expect(result).toMatchObject({ unit, status: "risk" });
+      const marker = {
+        markerKey: result.markerKey,
+        value: Number(result.value),
+        valueText: null,
+        unit: result.unit,
+        status: result.status === "unknown" ? null : result.status,
+        calibratedLow: result.calibrated?.optimalLow ?? null,
+        calibratedHigh: result.calibrated?.optimalHigh ?? null,
+      };
+      return buildSuggestions([{ reportId: "one", date: "2026-01-01", markers: [marker] }]);
+    };
+    const printed = suggestions("gm%");
+    expect(printed).toMatchObject([{ kind: "doctor_now" }]);
+    expect(printed).toEqual(suggestions("g/dL"));
+  });
+
+  test("a gm% result keeps the eGFR warning in both languages", () => {
+    const { verdict } = runEngine({
+      profile: { ...profile, ageYears: 60 },
+      values: [
+        { rawName: "Creatinine", value: 1, unit: "mg/dL", labLow: 0.7, labHigh: 0.9 },
+        { rawName: "Hemoglobin", value: 12.5, unit: "gm%", labLow: 13, labHigh: 17 },
+      ],
+    });
+    expect(verdict).toContain(
+      "Hemoglobin is the one to move first. Ask your doctor about each other value",
+    );
+    expect(localizeVerdict(verdict, "hi")).toContain("सबसे पहले Hemoglobin पर काम करें। बाकी वैल्यू");
+  });
+
+  test("Hindi readings keep printed units with spaces", () => {
+    expect(localizeSharedText("Erythrocyte sedimentation rate is 22 mm/1st hr.")).toBe(
+      "Erythrocyte sedimentation rate का नतीजा 22 mm/1st hr है।",
+    );
+  });
+
+  test("the spellings apply only to their own marker", () => {
+    expect(
+      results(
+        { rawName: "Albumin", value: 4, unit: "gm%" },
+        { rawName: "Total protein", value: 7, unit: "gm%" },
+        { rawName: "Hemoglobin", value: 14, unit: "mm/h" },
+      ),
+    ).toMatchObject([
+      { unit: "gm%", status: "unknown" },
+      { unit: "gm%", status: "unknown" },
+      { unit: "mm/h", status: "unknown" },
+    ]);
+  });
+
+  test.each([
+    ["Hemoglobin", 14, "g/dL", 8, "gm%"],
+    ["ESR", 8, "mm/hr", 90, "mm/1st hr"],
+  ] as const)(
+    "%s counts the printed repeat as unchecked in either order",
+    (rawName, value, unit, other, spelling) => {
+      const primary = { rawName, value, unit };
+      const printed = { rawName, value: other, unit: spelling };
+      for (const values of [
+        [primary, printed],
+        [printed, primary],
+      ]) {
+        const { markers, verdict } = runEngine({ profile, values });
+        expect(markers).toMatchObject([{ value, unit, status: "optimal" }]);
+        expect(verdict).toContain("Markers that we could not check: 1.");
+      }
+    },
+  );
+
+  test("a low g/dL reading stays primary in either order", () => {
+    const printed = { rawName: "Hemoglobin", value: 14, unit: "gm%", labLow: 13, labHigh: 17 };
+    const low = { ...printed, value: 8, unit: "g/dL" };
+    for (const rows of [
+      [printed, low],
+      [low, printed],
+    ]) {
+      expect(results(...rows)).toMatchObject([{ value: 8, status: "risk" }]);
+    }
+  });
+
+  test("flagged hemoglobin keeps a moved white cell count unchecked", () => {
+    const rows = results(
+      { rawName: "Hemoglobin", value: 8, unit: "gm%", labLow: 13, labHigh: 17 },
+      { rawName: "Neutrophils", value: 4500, unit: "/cumm", labLow: 2000, labHigh: 7000 },
+    );
+    expect(rows).toMatchObject([
+      { markerKey: "hemoglobin", status: "risk" },
+      { markerKey: "neutrophils_abs", status: "unknown" },
+    ]);
   });
 });
 
