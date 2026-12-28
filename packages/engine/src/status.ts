@@ -1,6 +1,8 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
+  assessed,
+  isCountMarker,
   isPrintedSpelling,
   isReversedRange,
   isWhiteCell,
@@ -291,6 +293,7 @@ export function rowTrendDirection(
   latest: number,
   row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
+  history?: { baseline: typeof row; skipped: (typeof row)[] },
 ): TrendDirection {
   if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
     const limit = urgentLimits[entry.key];
@@ -301,18 +304,37 @@ export function rowTrendDirection(
         return "worsening";
     }
   }
-  const move = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
-  if (move === "improving" && latest < previous && sameScale(entry, row.unit, entry.unit)) {
+  const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  if (direction !== "improving") return direction;
+  if (latest < previous && sameScale(entry, row.unit, entry.unit)) {
     const lows = entry.ranges.flatMap(({ watch }) => watch[0] ?? []);
     const hasLow = optimal.low !== null && optimal.low > 0;
-    if (!hasLow) {
-      const sexes = new Set(entry.ranges.map(({ sex }) => sex));
-      if (!sexes.has(undefined) && !(sexes.has("male") && sexes.has("female"))) return move;
-    }
-    const floor = hasLow ? urgentLimits[entry.key]?.below?.value : Math.min(...lows);
+    const sexes = new Set(entry.ranges.map(({ sex }) => sex));
+    const shared = sexes.has(undefined) || (sexes.has("male") && sexes.has("female"));
+    const floor = hasLow
+      ? urgentLimits[entry.key]?.below?.value
+      : shared
+        ? Math.min(...lows)
+        : undefined;
     if (lows.length && floor !== undefined && latest < floor) return "worsening";
   }
-  return move;
+  if (isPrintedSpelling(entry, row.unit) && !assessed(row)) return "stable";
+  if (!history) return direction;
+  const { baseline, skipped } = history;
+  if (isPrintedSpelling(entry, baseline.unit) && !assessed(baseline) && assessed(row)) {
+    return "stable";
+  }
+  if (
+    skipped.some(
+      (point) =>
+        !assessed(point) &&
+        sameScale(entry, point.unit, row.unit) &&
+        (isPrintedSpelling(entry, point.unit) || isPrintedSpelling(entry, row.unit)),
+    )
+  ) {
+    return "stable";
+  }
+  return direction;
 }
 
 /** Finds the first catalog text rule that matches a printed text result. */
@@ -358,10 +380,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     if (item.printed && status === "optimal") {
-      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+      const count = isCountMarker(entry.key);
+      if (
+        !labRange ||
+        (count && calibrated.source === "lab") ||
+        (item.doubtfulRange && !item.flagged)
+      ) {
         status = "unknown";
-        calibrated = null;
-      } else if (item.flagged) {
+        if (calibrated.source === "lab" || !count) calibrated = null;
+      } else if (item.flagged || calibrated.source === "lab") {
         status = "unknown";
       }
     }

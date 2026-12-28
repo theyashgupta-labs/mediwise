@@ -9,6 +9,7 @@ import {
   studyMarkers,
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
+import { assessed, isPrintedSpelling } from "./normalise.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
@@ -146,7 +147,8 @@ function changeFinding(
   if (!moved && !(direction === "worsening" && outside)) return undefined;
   const severity =
     is ?? (direction === "worsening" ? (was === "risk" ? "risk" : "watch") : "optimal");
-  const [a, b] = [withUnit(before.value, entry.unit), withUnit(now.value, entry.unit)];
+  const a = withUnit(before.value, readingUnit(before));
+  const b = withUnit(now.value, readingUnit(now));
   const [from, to] = changeDates(previous.date, current.date);
   return {
     kind: "change",
@@ -167,11 +169,16 @@ function changeFinding(
   };
 }
 
-function toResult({ entry, row, value }: Picked): MarkerResult {
+function readingUnit({ entry, row }: Picked) {
+  return row.unit && isPrintedSpelling(entry, row.unit) ? row.unit : entry.unit;
+}
+
+function toResult(item: Picked): MarkerResult {
+  const { entry, row, value } = item;
   return {
     markerKey: entry.key,
     value: value ?? row.value ?? row.valueText ?? "",
-    unit: value === undefined ? printedUnit(row.unit) : entry.unit,
+    unit: value === undefined ? printedUnit(row.unit) : readingUnit(item),
     status: row.status ?? "unknown",
     calibrated: null,
     deviation: value === undefined || !row.status ? 0 : storedDeviation(row, value),
@@ -856,10 +863,16 @@ function goodNews(optimal: Picked[]): Draft[] {
  * Reports come at any cadence and a narrow report measures few markers, so each marker looks back to its own last value.
  */
 function lastValues(earlier: Visit[]) {
-  const found = new Map<string, { item: Picked; visit: Visit }>();
+  const found = new Map<string, { item: Picked; visit: Visit; skippedUnchecked: boolean }>();
+  const unchecked = new Set<string>();
   for (const visit of earlier) {
     for (const [key, item] of pickMarkers(visit)) {
-      if (!found.has(key) && item.value !== undefined) found.set(key, { item, visit });
+      if (found.has(key)) continue;
+      if (item.value !== undefined) {
+        found.set(key, { item, visit, skippedUnchecked: unchecked.has(key) });
+      } else if (isPrintedSpelling(item.entry, item.row.unit) && !assessed(item.row)) {
+        unchecked.add(key);
+      }
     }
   }
   return found;
@@ -894,6 +907,7 @@ export function buildFindings(
   const changes = [...now.values()].flatMap((item) => {
     const last = before.get(item.entry.key);
     const found = last && changeFinding(last.item, item, last.visit, current);
+    if (last?.skippedUnchecked && found?.direction === "improving") return [];
     return found ? [found] : [];
   });
   const cited = new Set([...links, ...changes].flatMap(({ citedKeys }) => citedKeys));

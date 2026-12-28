@@ -94,21 +94,31 @@ function textRank(row: StoredRow) {
 }
 
 /** The engine converts only toward catalog units, so return null for incompatible comparisons. */
-function valueInUnit(entry: Marker, row: StoredRow, unit: string | null) {
+function valueInUnit(
+  entry: Marker,
+  row: StoredRow,
+  unit: string | null,
+  target: StoredRow | undefined,
+) {
   if (row.value === null) return row.valueText;
-  if (sameScale(entry, row.unit, unit)) return row.value;
+  if (row.unit === unit || (target && fitsSeries(entry, row, target))) return row.value;
   return unit === entry.unit
     ? (toCanonical(entry, row.value, row.unit ?? undefined) ?? null)
     : null;
 }
 
-function readingDirection(entry: Marker, from: number, to: number, row: StoredRow) {
-  const calibrated = rowTrendDirection(entry, from, to, row, {
-    low: row.calibratedLow ?? null,
-    high: row.calibratedHigh ?? null,
-  });
+function readingDirection(
+  entry: Marker,
+  from: number,
+  to: number,
+  row: StoredRow,
+  history?: { baseline: StoredRow; skipped: StoredRow[] },
+) {
+  const move = (low: number | null, high: number | null) =>
+    rowTrendDirection(entry, from, to, row, { low, high }, history);
+  const calibrated = move(row.calibratedLow ?? null, row.calibratedHigh ?? null);
   if (!isWhiteCell(entry.key) || row.status !== null) return calibrated;
-  const unbounded = rowTrendDirection(entry, from, to, row, { low: null, high: null });
+  const unbounded = move(null, null);
   return calibrated === "worsening" || unbounded === "worsening" ? "worsening" : "stable";
 }
 
@@ -165,10 +175,12 @@ function toSeries(
   }
   const groups = [...byDate.values()];
   const latest = groups.at(-1)?.at(-1)?.row;
-  const days = groups.flatMap((found) => {
+  const days = groups.flatMap((found, index) => {
     const inUnit = found.filter(({ row }) => latest && fitsSeries(entry, row, latest));
     const kept = inUnit.at(-1);
-    return kept ? [{ ...kept, sameDay: inUnit.slice(0, -1) }] : [];
+    if (!kept) return [];
+    const laterUploads = found.slice(found.indexOf(kept) + 1);
+    return [{ ...kept, index, laterUploads, sameDay: inUnit.slice(0, -1) }];
   });
   const last = days.at(-1);
   const previous = days.at(-2);
@@ -183,6 +195,16 @@ function toSeries(
     );
   });
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
+  const direction = () => {
+    if (!last || !previous) return "stable" as const;
+    return readingDirection(entry, previous.value, last.value, last.row, {
+      baseline: previous.row,
+      skipped: [
+        ...previous.laterUploads,
+        ...groups.slice(previous.index + 1, last.index).flat(),
+      ].map(({ row }) => row),
+    });
+  };
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -222,10 +244,7 @@ function toSeries(
     labCount: new Set(days.map(({ row }) => labKey(row.labName)).filter(Boolean)).size,
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
-    direction:
-      last && previous
-        ? readingDirection(entry, previous.value, last.value, last.row)
-        : ("stable" as const),
+    direction: direction(),
     calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
@@ -331,7 +350,7 @@ export async function listEarlierValues(userId: string, reportId: string) {
     const entry = catalog.get(markerKey)!.entry;
     for (const report of earlier) {
       const found = picked.get(report.id)?.get(markerKey);
-      const value = found ? valueInUnit(entry, found, row.unit) : null;
+      const value = found ? valueInUnit(entry, found, row.unit, row) : null;
       if (found && value !== null) {
         const { id, collectedAt, createdAt } = report;
         return [{ markerKey, value, reportId: id, labName: found.labName, collectedAt, createdAt }];
@@ -389,7 +408,9 @@ export async function compareReports(
     const statusA = rowA ? statusOf(rowA) : null;
     const statusB = rowB ? statusOf(rowB) : null;
     const unit = rowB?.unit ?? rowA?.unit ?? null;
-    const valueA = rowA ? valueInUnit(entry, rowA, unit) : null;
+    const valueA = rowA ? valueInUnit(entry, rowA, unit, rowB) : null;
+    const warningBaseline =
+      valueA ?? (rowA && sameScale(entry, rowA.unit, unit) ? rowA.value : null);
     return [
       {
         markerKey: key,
@@ -406,9 +427,9 @@ export async function compareReports(
             ? computeChange(valueA, rowB.value)
             : null,
         verdictChange:
-          typeof valueA === "number" &&
+          typeof warningBaseline === "number" &&
           typeof rowB?.value === "number" &&
-          readingDirection(entry, valueA, rowB.value, rowB) === "worsening"
+          readingDirection(entry, warningBaseline, rowB.value, rowB) === "worsening"
             ? ("worsened" as const)
             : verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
       },

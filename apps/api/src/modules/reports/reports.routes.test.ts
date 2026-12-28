@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
+import { type EngineValue, runEngine } from "@mediwise/engine";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -1942,6 +1943,129 @@ test.each([
       labRange: null,
       unreadLabRange: { printed: expected },
     },
+  });
+});
+
+async function printedMarkerDetail(sex: "other" | "male", input: EngineValue) {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const result = runEngine({
+    profile: { ageYears: 35, sex, ancestry: "unknown" },
+    values: [input],
+  }).markers[0]!;
+  store.markerRows.push(
+    stored({
+      markerKey: result.markerKey,
+      rawName: input.rawName,
+      value: result.value,
+      unit: result.unit,
+      printedValue: input.value,
+      printedUnit: input.unit,
+      labRangeLow: result.labRange?.low ?? null,
+      labRangeHigh: result.labRange?.high ?? null,
+      status: result.status === "unknown" ? null : result.status,
+      calibratedLow: result.calibrated?.optimalLow ?? null,
+      calibratedHigh: result.calibrated?.optimalHigh ?? null,
+    }),
+  );
+  const res = await call("GET", `/reports/${body.id}/markers/${result.markerKey}`);
+  return res.json();
+}
+
+test.each([
+  { rawName: "Hb", value: 14, unit: "gm%", labLow: 13, labHigh: 17 },
+  { rawName: "ESR", value: 10, unit: "mm/h", labLow: 0, labHigh: 15 },
+])("unflagged $rawName in $unit shows could not check when sex is unset", async (row) => {
+  const detail = await printedMarkerDetail("other", row);
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, unit: row.unit, value: row.value },
+    scoredUnknown: false,
+  });
+  expect(detail).not.toHaveProperty("marker.withheld");
+});
+
+test("flagged Hb in gm% keeps the lab flag explanation when the ranges match", async () => {
+  const detail = await printedMarkerDetail("male", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 16.5,
+    flag: "abnormal",
+  });
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, withheld: true, unit: "gm%", value: 14 },
+    scoredUnknown: false,
+  });
+});
+
+test("report detail does not attribute lab-only printed Hb bounds to a flag", async () => {
+  await printedMarkerDetail("other", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 17,
+  });
+  const detail = (await (await call("GET", `/reports/${store.reports[0]!.id}`)).json()) as Detail;
+  const marker = detail.categories[0]?.markers[0];
+  expect(marker).toMatchObject({
+    markerKey: "hemoglobin",
+    status: "unknown",
+    calibratedRange: null,
+  });
+  expect(marker).not.toHaveProperty("withheld");
+});
+
+test.each([
+  ["/cu.mm", 6000, false],
+  ["x10^3/µL", 6, false],
+  ["/cumm", 6000, true],
+] as const)(
+  "the WBC flag explanation depends on the printed unit %s when the lab range is missing",
+  async (printedUnit, printedValue, withheld) => {
+    const { body } = await create([pdf]);
+    store.reports.find((report) => report.id === body.id)!.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "wbc_count",
+        value: 6,
+        unit: "10^3/µL",
+        printedUnit,
+        printedValue,
+        calibratedLow: 4,
+        calibratedHigh: 10,
+      }),
+    );
+    const res = await call("GET", `/reports/${body.id}/markers/wbc_count`);
+    const detail = await res.json();
+    expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+    if (withheld) expect(detail).toHaveProperty("marker.withheld", true);
+    else expect(detail).not.toHaveProperty("marker.withheld");
+  },
+);
+
+test("a held neutrophil row suppresses the flag explanation only for its own family", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const count = { unit: "10^3/µL", printedUnit: "/cumm", calibratedLow: 2, calibratedHigh: 7 };
+  store.markerRows.push(
+    stored({ ...count, markerKey: "neutrophils_abs", value: 4.2, printedValue: 4200 }),
+    stored({
+      markerKey: "neutrophils_pct",
+      value: 7500,
+      unit: "/cu.mm",
+      printedUnit: "/cu.mm",
+      printedValue: 7500,
+    }),
+    stored({ ...count, markerKey: "lymphocytes_abs", value: 2.5, printedValue: 2500 }),
+  );
+  const path = `/reports/${body.id}/markers`;
+  const detail = await (await call("GET", `${path}/neutrophils_abs`)).json();
+  expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+  expect(detail).not.toHaveProperty("marker.withheld");
+  expect(await (await call("GET", `${path}/lymphocytes_abs`)).json()).toMatchObject({
+    marker: { status: "unknown", withheld: true },
   });
 });
 

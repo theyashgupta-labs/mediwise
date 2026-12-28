@@ -1,5 +1,5 @@
 import { catalogWithStudiesByKey, type Marker } from "./catalog/index.js";
-import { toCanonical } from "./normalise.js";
+import { assessed, isPrintedSpelling, toCanonical } from "./normalise.js";
 import { withUnit } from "./rank.js";
 import { whiteCellRank } from "./status.js";
 import type { FindingDraft, VisitMarker } from "./types.js";
@@ -21,8 +21,8 @@ export function pickMarkers<M extends Lab>({ markers }: { markers: M[] }) {
   for (const row of markers) {
     const entry = catalogWithStudiesByKey.get(row.markerKey ?? "");
     if (!entry) continue;
-    const value =
-      row.value === null ? undefined : toCanonical(entry, row.value, row.unit ?? undefined);
+    const unit = isPrintedSpelling(entry, row.unit) && assessed(row) ? entry.unit : row.unit;
+    const value = row.value === null ? undefined : toCanonical(entry, row.value, unit ?? undefined);
     const item = { entry, row, value };
     const kept = picked.get(entry.key);
     if (!kept || preference(item) < preference(kept)) picked.set(entry.key, item);
