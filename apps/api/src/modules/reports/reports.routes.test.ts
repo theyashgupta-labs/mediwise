@@ -2007,8 +2007,8 @@ test("report detail does not attribute lab-only printed Hb bounds to a flag", as
     labLow: 13,
     labHigh: 17,
   });
-  const detail = await (await call("GET", `/reports/${store.reports[0]!.id}`)).json();
-  const marker = detail.categories[0].markers[0];
+  const detail = (await (await call("GET", `/reports/${store.reports[0]!.id}`)).json()) as Detail;
+  const marker = detail.categories[0]?.markers[0];
   expect(marker).toMatchObject({
     markerKey: "hemoglobin",
     status: "unknown",
