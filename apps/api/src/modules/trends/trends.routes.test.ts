@@ -744,7 +744,7 @@ test.each([true, false])("only an older flag affects verdict change (older=%s)",
   const trend = await json(`/trends/glucose_fasting?profileId=${ids.profile}`);
   const band = { low: 70, high: 99 };
   expect(trend.body).toMatchObject({
-    direction: older ? "worsening" : "improving",
+    direction: older ? "worsening" : "stable",
     calibratedRange: older ? band : null,
     points: [{ calibratedRange: older ? null : band }, { calibratedRange: older ? band : null }],
   });
@@ -819,6 +819,48 @@ test("compare counts a risk to watch swing across the range as worsened", async 
   );
   const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
   expect(body.summary).toMatchObject({ improved: 0, worsened: 1 });
+});
+
+test("a withheld calculated ratio remains a baseline for Trends and Compare", async () => {
+  const base = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 1.5, status: null },
+    { ...base, reportId: ids.second, value: 3, status: "risk" },
+  );
+  const trend = await json(`/trends/tg_hdl_ratio?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({
+    direction: "worsening",
+    points: [{ status: "unknown", calibratedRange: null }, { status: "risk" }],
+  });
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([
+    { rows: [{ statusA: "unknown", verdictChange: "worsened" }] },
+  ]);
+});
+
+test("a withheld latest ratio cannot improve the trend or comparison", async () => {
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...ratio, reportId: ids.first, value: 3, status: "risk" },
+    { ...ratio, reportId: ids.second, value: 1.5, status: null },
+  );
+  const trend = await json(`/trends/tg_hdl_ratio?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "unknown" });
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([{ rows: [{ statusB: "unknown", verdictChange: "same" }] }]);
+});
+
+test("a withheld baseline cannot imply improvement when the BMI range narrows", async () => {
+  const bmi = { markerKey: "bmi", unit: "kg/m²", calibratedLow: 18.5 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...bmi, reportId: ids.first, value: 24.5, status: null, calibratedHigh: 24.9 },
+    { ...bmi, reportId: ids.second, value: 23.5, status: "watch", calibratedHigh: 22.9 },
+  );
+  const trend = await json(`/trends/bmi?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "watch" });
 });
 
 test.each([

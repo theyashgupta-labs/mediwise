@@ -1,7 +1,9 @@
 import {
+  buildFindings,
   rankReportFindings,
   reopenedAlert,
   restoreReportFindings,
+  restoreStoredRepeats,
   settleFinding,
   storedFindingQuestion,
   type Visit,
@@ -171,6 +173,78 @@ test("an optimal repeat keeps the risk in settled without a question", () => {
   expect(result.findings).toEqual([]);
   expect(result.settled).toMatchObject([{ title: "TSH", state: "settled" }]);
   expect(result.doctorQuestions).toEqual([]);
+});
+
+function watchSequence() {
+  const row = {
+    markerKey: "hba1c",
+    value: 5.64,
+    valueText: null,
+    unit: "%",
+    status: "watch" as const,
+    calibratedLow: null,
+    calibratedHigh: 5.6,
+  };
+  const current = { date: "2026-03-01", labName: null, markers: [row], studies: [] };
+  const later = {
+    ...current,
+    date: "2026-03-10",
+    reportId: laterId,
+    linked: false,
+    markers: [{ ...row, value: 5.5, status: "optimal" as const }],
+  };
+  return { current, later: [later], typicalGap: null };
+}
+
+const lipidQuestion = "How often should I retest my lipids and HbA1c?";
+
+test.each([false, true])("an ordinary watch closes its question (backdated=%s)", (backdated) => {
+  const sequence = watchSequence();
+  const title = "HbA1c 5.64 % has watch status";
+  const finding = {
+    kind: "risk" as const,
+    severity: "watch" as const,
+    title,
+    body: title,
+    citedKeys: ["hba1c"],
+    citedStudyIds: [],
+  };
+  const { current, later } = sequence;
+  const findings = backdated
+    ? restoreStoredRepeats(current, [finding], buildFindings(current, [], [], later)).findings
+    : [finding];
+  const result = settleReport(earlierId, sequence, {
+    findings: findings.map((draft) => ({ ...draft, body: title })),
+    doctorQuestions: [lipidQuestion],
+    narrative: null,
+  });
+  expect(result.settled).toMatchObject([{ title, state: "settled" }]);
+  expect(result.doctorQuestions).toEqual([]);
+});
+
+test("a stored extra watch settles without removing the lipid question", () => {
+  const sequence = watchSequence();
+  const { current } = sequence;
+  const earlier = {
+    ...current,
+    date: "2026-01-01",
+    markers: [{ ...current.markers[0]!, value: 5.6, status: null }],
+  };
+  const { findings } = buildFindings(current, [earlier], []);
+  const result = settleReport(earlierId, sequence, {
+    findings: findings.map(({ kind, severity, title, citedKeys, citedStudyIds }) => ({
+      kind,
+      severity,
+      title,
+      citedKeys,
+      citedStudyIds,
+      body: "Ask your doctor about this result.",
+    })),
+    doctorQuestions: [lipidQuestion],
+    narrative: null,
+  });
+  expect(result.settled).toMatchObject([{ state: "settled" }]);
+  expect(result.doctorQuestions).toEqual([lipidQuestion]);
 });
 
 const storedAlert = {

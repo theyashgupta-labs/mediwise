@@ -656,6 +656,9 @@ function buildReportDetail(
   withheldFreeT4 = false,
   repeats: ReturnType<typeof repeatReadings> = [],
 ) {
+  const withheldFerritin = rows.some(
+    (marker) => marker.markerKey === "ferritin" && isFlaggedOptimal(marker),
+  );
   const readings = [...rows, ...repeats];
   const printedCountFamilies = new Set<string>();
   for (const { markerKey, printedUnit } of rows) {
@@ -763,7 +766,7 @@ function buildReportDetail(
         : [];
     }),
     patterns: (insights?.patterns ?? []).map((match) => {
-      const pattern = reportPattern(match, readings, locale, withheldFreeT4);
+      const pattern = reportPattern(match, readings, locale, withheldFreeT4, withheldFerritin);
       if (match.key !== "prediabetes") return pattern;
       const matched = new Map(match.matched.map((item) => [item.markerKey, item]));
       for (const row of readings) {

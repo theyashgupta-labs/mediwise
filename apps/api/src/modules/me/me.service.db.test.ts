@@ -497,3 +497,22 @@ test("the download and report page give the same warning for a withheld free T4"
     "MediWise could not check free T4.",
   );
 });
+
+test("the download and report page give the same warning for withheld ferritin", async () => {
+  const { ownerUserId, reportId } = await savedReport();
+  const pattern = patterns.find(({ key }) => key === "anaemia_of_inflammation")!;
+  await db
+    .update(reportMarkers)
+    .set({ status: null, calibratedLow: 30, calibratedHigh: 150 })
+    .where(eq(reportMarkers.reportId, reportId));
+  await db
+    .update(reports)
+    .set({ patterns: [{ ...pattern, matched: [] }] })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  const download = await exportMe(ownerUserId);
+  expect(download.reports[0]?.patterns).toEqual(detail.patterns);
+  expect(download.reports[0]?.patterns?.[0]?.description).toContain(
+    "MediWise could not check ferritin.",
+  );
+});

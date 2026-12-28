@@ -12,6 +12,7 @@ export type Normalised = {
   heldFrom?: string;
   labRange?: LabRange;
   flagged?: boolean;
+  flag?: EngineValue["flag"];
   doubtfulRange?: boolean;
   outsidePrintedRange?: boolean;
   whiteCell?: { index: number; moved: boolean; qualified: boolean };
@@ -303,7 +304,10 @@ function normaliseValue(
         };
   if (printed) item.printed = true;
   if (keepUnit) item.printedIndex = index;
-  if (input.flag) item.flagged = true;
+  if (input.flag) {
+    item.flagged = true;
+    item.flag = input.flag;
+  }
   item.doubtfulRange = doubtfulRange;
   if (input.outsidePrintedRange) item.outsidePrintedRange = true;
   if (whiteCell) item.whiteCell = whiteCell;

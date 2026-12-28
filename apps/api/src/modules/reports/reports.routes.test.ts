@@ -2088,6 +2088,28 @@ test("a withheld ferritin reading shows its history without a range", async () =
   });
 });
 
+test("stored inflammation copy reflects withheld ferritin in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "ferritin", value: 80, calibratedLow: 45 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "anaemia_of_inflammation",
+        whatItSuggests: "Ferritin is not low.",
+        matched: [],
+      },
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check ferritin.") }],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise Ferritin की जाँच नहीं कर सका।") }],
+  });
+});
+
 test("stored thyroid copy reflects a withheld free T4 in both languages", async () => {
   const { body } = await create([pdf]);
   store.reports.find((report) => report.id === body.id)!.status = "done";
@@ -2167,4 +2189,23 @@ test("the report shows both dimensions of an older scan in the stored unit", asy
     studies: [{ measurements: [{ ...row, valueText: "13 x 5" }] }],
   });
   expect(row.valueText).toBe("130 x 50");
+});
+
+test("a withheld calculation shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", value: 1.5, status: null };
+  store.markerRows.push(stored({ ...ratio, derived: true, calibratedHigh: 2 }));
+  store.historyRows.push({
+    ...ratio,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/tg_hdl_ratio`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 1.5, status: "unknown" }],
+    watchRange: null,
+  });
 });

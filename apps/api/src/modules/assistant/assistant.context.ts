@@ -61,6 +61,7 @@ export type SnapshotMarker = {
   labRangeLow: number | null;
   labRangeHigh: number | null;
   status: Status | null;
+  derived?: boolean;
   calibratedLow: number | null;
   calibratedHigh: number | null;
 };
@@ -465,9 +466,7 @@ function render(
       .filter(({ kind, markerKey }) => kind === "measure" && markerKey)
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
-    const withheld = engineMarkers.some(
-      (row) => row.markerKey === "free_t4" && isFlaggedOptimal(row),
-    );
+    const withheld = new Set(engineMarkers.filter(isFlaggedOptimal).map((row) => row.markerKey));
     const readings = [
       ...engineMarkers,
       ...repeatReadings(
@@ -476,7 +475,13 @@ function render(
       ),
     ];
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = reportPattern(pattern, readings, "en", withheld);
+      const { name, whatItSuggests, whatToDo } = reportPattern(
+        pattern,
+        readings,
+        "en",
+        withheld.has("free_t4"),
+        withheld.has("ferritin"),
+      );
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);
@@ -747,16 +752,20 @@ export function buildContext(snapshot: Snapshot): AssistantContext {
     const date = dateOf.get(reportId)!;
     if (markerKey && date > (newestOf.get(markerKey) ?? "")) newestOf.set(markerKey, date);
   }
-  const kept = current.markers.filter(
-    ({ reportId, markerKey, status }) =>
-      !(
-        status === "optimal" &&
-        markerKey &&
-        daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
-        newestOf.get(markerKey)! > dateOf.get(reportId)!
-      ),
-  );
-  cuts = [`Older optimal values: ${current.markers.length - kept.length}.`];
+  const superseded = ({ reportId, markerKey }: SnapshotMarker) =>
+    markerKey !== null &&
+    daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
+    newestOf.get(markerKey)! > dateOf.get(reportId)!;
+  let withheld = 0;
+  const kept = current.markers.filter((row) => {
+    if (!superseded(row)) return true;
+    if (row.status === "optimal") return false;
+    if (!row.derived || !isFlaggedOptimal(row)) return true;
+    withheld++;
+    return false;
+  });
+  cuts = [`Older optimal values: ${current.markers.length - kept.length - withheld}.`];
+  if (withheld) cuts.push(`Older unchecked calculations: ${withheld}.`);
   current = { ...current, markers: kept };
   context = render(current, cuts, settlements);
   if (estimateTokens(context.text) <= maxContextTokens) return context;

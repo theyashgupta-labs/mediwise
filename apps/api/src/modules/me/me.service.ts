@@ -11,6 +11,7 @@ import {
   reportVerdict,
   restoreReportFindings,
   reviewStoredAlert,
+  withFerritinWarning,
   withFreeT4Warning,
 } from "@mediwise/engine";
 import type { UpdateMeInput } from "@mediwise/shared";
@@ -141,11 +142,14 @@ async function updateReportText(data: ExportData) {
     byProfile.set(report.profileId, reports);
   }
   const markers = data.markers ?? [];
-  const withheldFreeT4 = new Set(
-    markers
-      .filter((row) => row.markerKey === "free_t4" && isFlaggedOptimal(row))
-      .map((row) => row.reportId),
-  );
+  const withheldReports = (key: string) =>
+    new Set(
+      markers
+        .filter((row) => row.markerKey === key && isFlaggedOptimal(row))
+        .map((row) => row.reportId),
+    );
+  const withheldFreeT4 = withheldReports("free_t4");
+  const withheldFerritin = withheldReports("ferritin");
   const markerFiles = new Set(markers.map((row) => row.reportFileId));
   const studyFiles = new Set(data.studies?.map((row) => row.reportFileId));
   const noted = new Set(markers.filter((row) => row.note !== null).map((row) => row.reportId));
@@ -185,6 +189,9 @@ async function updateReportText(data: ExportData) {
         doctorQuestions: (report.doctorQuestions ?? []).map(hedgeStoredQuestion),
         narrative,
       });
+      if (withheldFerritin.has(reportId)) {
+        report.patterns = report.patterns?.map(withFerritinWarning) ?? null;
+      }
       if (withheldFreeT4.has(reportId)) {
         report.patterns = report.patterns?.map(withFreeT4Warning) ?? null;
         settled.doctorQuestions = settled.doctorQuestions.map(freeT4Question);

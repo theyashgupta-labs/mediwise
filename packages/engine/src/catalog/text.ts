@@ -49,6 +49,27 @@ export function lifestyleText(markerKey: string, locale: TextLocale): LifestyleT
 
 export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests" | "whatToDo">;
 
+const ferritinWarning = {
+  en: "MediWise could not check ferritin.",
+  hi: "MediWise Ferritin की जाँच नहीं कर सका।",
+};
+
+const uncheckedFerritin = {
+  en: {
+    description: `Haemoglobin is low and CRP is high. ${ferritinWarning.en}`,
+    whatItSuggests: `Inflammation may stop your body from using its iron stores. ${ferritinWarning.en}`,
+  },
+  hi: {
+    description: `हीमोग्लोबिन कम है और CRP ज़्यादा है। ${ferritinWarning.hi}`,
+    whatItSuggests: `सूजन आपके शरीर को आयरन का भंडार इस्तेमाल करने से रोक सकती है। ${ferritinWarning.hi}`,
+  },
+};
+
+export function withFerritinWarning<T extends PatternMatch>(match: T): T {
+  if (match.key !== "anaemia_of_inflammation") return match;
+  return { ...match, ...patternText(match, "en", [], false, true) };
+}
+
 const freeT4Warning = {
   en: "MediWise could not check free T4.",
   hi: "MediWise free T4 की जाँच नहीं कर सका।",
@@ -172,9 +193,10 @@ export function reportPattern(
   rows: StatusRows,
   locale: TextLocale = "en",
   withheld = false,
+  withheldFerritin = false,
 ): PatternMatch {
   const source = hasBloodSugarRisk(pattern) ? { ...pattern, bloodSugarRisk: true } : pattern;
-  return { ...pattern, ...patternText(source, locale, rows, withheld) };
+  return { ...pattern, ...patternText(source, locale, rows, withheld, withheldFerritin) };
 }
 
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
@@ -188,31 +210,43 @@ export function patternText(
   locale: TextLocale,
   rows: StatusRows = [],
   withheld = false,
+  withheldFerritin = false,
 ): PatternText & { askDoctor?: string[]; severity?: "risk" } {
   if (pattern.key === "prediabetes" && (pattern.bloodSugarRisk || riskKeys(rows).length)) {
     return { ...bloodSugarText(locale), severity: "risk" };
   }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
-  const unchecked =
+  const uncheckedFreeT4 =
     pattern.key === "subclinical_hypothyroidism" &&
     (withheld ||
       pattern.description?.includes(freeT4Warning.en) ||
       pattern.description?.includes(freeT4Warning.hi));
+  const ferritin =
+    pattern.key === "anaemia_of_inflammation" &&
+    (withheldFerritin ||
+      pattern.description?.includes(ferritinWarning.en) ||
+      pattern.description?.includes(ferritinWarning.hi));
   const { name, description, whatItSuggests, whatToDo } = hindi ?? pattern;
   if (pattern.crossedRange) {
+    const warning = uncheckedFreeT4
+      ? freeT4Warning[locale]
+      : ferritin
+        ? ferritinWarning[locale]
+        : "";
     const crossing =
       locale === "hi"
         ? "इस पैटर्न में एक वैल्यू रेंज की दूसरी ओर चली गई।"
         : "A value in this pattern moved to the other side of the range.";
     return {
       name,
-      description: unchecked ? `${crossing} ${freeT4Warning[locale]}` : crossing,
-      whatItSuggests: unchecked ? freeT4Warning[locale] : "",
+      description: warning ? `${crossing} ${warning}` : crossing,
+      whatItSuggests: warning,
       whatToDo: doctorAdvice[locale],
       askDoctor: [resultQuestion[locale]],
     };
   }
-  if (unchecked) {
+  if (ferritin) return { name, whatToDo, ...uncheckedFerritin[locale] };
+  if (uncheckedFreeT4) {
     return {
       name,
       whatToDo,

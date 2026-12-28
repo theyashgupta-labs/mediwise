@@ -255,3 +255,9 @@ test("the Hindi partial warning stays between the advice and all three counts", 
     "1 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले Hemoglobin पर काम करें। बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें। हम इस रिपोर्ट का हर मान नहीं जाँच सके। हम 2 मार्कर नहीं जाँच सके। हम लैब की 1 रेंज नहीं पढ़ सके। हम रिपोर्ट का 1 पेज नहीं जाँच सके।",
   );
 });
+
+test("the extra watch title keeps the value and unit in Hindi", () => {
+  expect(localizeSharedText("Body mass index 24 kg/m² needs attention")).toBe(
+    "Body mass index 24 kg/m² पर ध्यान दें",
+  );
+});
