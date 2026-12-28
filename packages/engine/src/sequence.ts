@@ -561,6 +561,44 @@ function sizedSummary(text: string, cystAlert: boolean) {
   return organs.size > 0 && large(sentences.map((s) => withoutOtherOrganSize(s, organs)).join(" "));
 }
 
+const measuredFinding = /\b(?:collections?|sols?|structures?|mass(?:es)?|lesions?)\b/;
+const unsizedFinding = new RegExp(`${cystFinding.source}|${measuredFinding.source}`);
+const organSubject = new RegExp(`^(?:the )?(?:${side} )?${sites.source}`);
+const separateOrganSize = new RegExp(
+  String.raw`(?:^|[,;] |\b(?:and|while) )(?:the )?(?:${side} )?${organMeasurement.source}` +
+    String.raw`(?=\.?$|[;)]|,? (?:and|with|shows?|in size|in length)\b)`,
+  "g",
+);
+const findingSize = /^(?:it measures|they measure|size|measuring)\b/;
+const printedSize = /\d ?[mc]m\b/;
+const absentFinding = /\b(?:absent|resolved|no longer|not (?:seen|present|identified|detected))\b/;
+
+/** A finding can have several sentences of description before its dimensions. */
+function hasLargeReportedFinding(text: string) {
+  let pending = false;
+  for (const sentence of sentencesOf([text])) {
+    const digits = writtenSizesToDigits(sentence);
+    const sized = printedSize.test(digits);
+    if (pending && findingSize.test(digits) && largestMm(digits) >= cystLimit) return true;
+    if (sized || organSubject.test(digits) || otherClear.test(digits)) pending = false;
+
+    const parts = digits.split(/[,;]|\b(?:but|however|although|though)\b/);
+    const positive = parts.some((part) => {
+      const noun = (sized ? measuredFinding : unsizedFinding).exec(part);
+      if (!noun) return false;
+      const before = part.slice(0, noun.index);
+      if (negation.test(before) || linkOnlyNegation.test(before)) return false;
+      const after = part.slice(noun.index + noun[0].length);
+      if (absentFinding.test(after)) return false;
+      return !/^ (?:is|are|appears?) (?:normal|clear|unremarkable|free)\b/.test(after);
+    });
+    if (!positive) continue;
+    if (!sized) pending = true;
+    else if (largestMm(digits.replace(separateOrganSize, " ")) >= cystLimit) return true;
+  }
+  return false;
+}
+
 function firstFindingEnd(sentence: string, pattern: RegExp) {
   let start = 0;
   for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
@@ -1155,6 +1193,9 @@ function settleAlert(
     if (summaries.some((text) => text.length > maxFindingsLength)) return true;
     const scan = scanSites(match);
     const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
+    if (cystAlert && relevant && match.findings && hasLargeReportedFinding(match.findings)) {
+      return true;
+    }
     function blocks(text: string, sizedOnly: boolean) {
       let analysis = cache.get(text);
       if (!analysis) {

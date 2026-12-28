@@ -5,6 +5,7 @@ import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
+import scanFalseAlarms from "../fixtures/scan-false-alarms.json";
 import scanReports from "../fixtures/scan-reports.json";
 import { buildEpisode } from "./episode.js";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
@@ -858,7 +859,35 @@ describe("linked scans", () => {
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
   const scarring = "A small area of scarring is seen in the right kidney. ";
+
+  test("only the expected reports keep the cyst alert open across 150 organ measurements", () => {
+    const { small, organLines, expectedOpen } = scanFalseAlarms;
+    const reports = small.flatMap((line) => organLines.map((organ) => line + " " + organ));
+    expect(reports).toHaveLength(150);
+    const open = reports.filter((line) => kidneySettlement(line, cystAlert)?.state !== "settled");
+    expect(open).toEqual(expectedOpen);
+  });
+
   test.each([
+    "A 45 mm hypoechoic collection is seen.",
+    "There are collections up to forty five mm.",
+    "A 4.5 cm SOL is seen in the upper pole of right kidney.",
+    "A space occupying lesion measuring 45 x 30 mm is seen.",
+    "A space-occupying lesion of 30 mm is seen.",
+    "A 45 mm exophytic structure is noted.",
+    "A 45 mm mass is seen.",
+    "Right kidney: 45 mm, an anechoic collection.",
+    "Right kidney: 45 mm collection.",
+    "Right kidney measures 102 x 44 mm with a 45 mm collection.",
+    "Anechoic focus. It is well defined. It measures 45 mm.",
+    "A collection is seen. It has thin walls. Size: three cm.",
+    foci + "Margins are smooth. No internal flow is seen. It measures 4.5 cm.",
+    foci + "They are well defined. The largest is smooth. Measuring 45 x 30 mm.",
+    foci + "They measure 98 x 42 mm.",
+    foci + "It is well defined. It measures 9.8 x 4.2 cm.",
+    scarring + "Size: 102 x 44 mm.",
+    scarring + "It measures 102 x 44 mm.",
+    scarring + "It measures 102 mm x 44 mm.",
     scarring + "Size: 45 x 30 mm.",
     scarring + "It measures 98 x 80 mm.",
     scarring + "Size: 45 mm.",
@@ -910,9 +939,16 @@ describe("linked scans", () => {
   });
 
   test.each([
-    scarring + "Size: 102 x 44 mm.",
-    scarring + "It measures 102 x 44 mm.",
-    scarring + "It measures 102 mm x 44 mm.",
+    "No collection or SOL is seen. It measures 45 mm.",
+    "A 29 mm collection is seen.",
+    "Right kidney measures 103 x 46 mm and the vascular structures are normal.",
+    "Right kidney measures 103 x 46 mm with a 12 mm collection.",
+    "Right kidney measures 103 x 46 mm. The collecting system is not dilated.",
+    foci + "It is well defined. It measures 12 mm.",
+    foci + "Size: 12 mm. It measures 102 x 44 mm.",
+    smallFocus + ". It is well defined. It measures 102 x 44 mm.",
+    scarring + "The liver is normal. It measures 145 mm.",
+    "No 45 mm collection is seen.",
     "Right kidney: 98 mm x 42 mm, small echogenic focus in the lower pole.",
     "Right kidney: 98 x 42 mm, small focus. Left kidney: 101 x 45 mm.",
     "Right kidney: 80 x 30 mm, tiny focus. The right kidney measures 80 x 30 mm and the left kidney measures 140 x 65 mm.",
