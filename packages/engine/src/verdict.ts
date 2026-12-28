@@ -59,7 +59,7 @@ export function writeVerdict(
   top: Assessed | undefined,
   unmappedCount: number,
   readings: MarkerResult[],
-  ratios: MarkerResult[],
+  labAndRatioReadings: MarkerResult[],
   uncheckedBmi: boolean,
   uncheckedStudyPages = 0,
 ): string {
@@ -88,13 +88,13 @@ export function writeVerdict(
       checked.set(result.markerKey, result);
     }
   }
-  for (const ratio of ratios) {
-    if (ratio.status === "unknown" && /\d/.test(String(ratio.value))) {
-      uncheckedKeys.add(ratio.markerKey);
+  for (const result of labAndRatioReadings) {
+    if (result.status === "unknown" && /\d/.test(String(result.value))) {
+      uncheckedKeys.add(result.markerKey);
     }
   }
   const outside =
-    ratios.some(outsideRange) ||
+    labAndRatioReadings.some(outsideRange) ||
     readings.some(outsideRange) ||
     assessed.some(({ result }) => outsideRange(result)) ||
     derived.some(outsideRange);

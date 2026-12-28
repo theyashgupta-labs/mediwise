@@ -378,6 +378,28 @@ test("the extraction allowance matches the request with a header, text and a sca
   expect(planned).toEqual(expected);
 });
 
+test("mapping rejects suggested keys that conflict with the printed timing", async () => {
+  const mappings = [
+    { index: 0, markerKey: "insulin_fasting" },
+    { index: 1, markerKey: "cortisol" },
+  ];
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const result = await mapMarkers(
+    [
+      { rawName: "Insulin (PP)", value: 45, unit: "µIU/mL", pageIndex: 0 },
+      { rawName: "Cortisol (PM)", value: 8, unit: "µg/dL", pageIndex: 0 },
+    ],
+    reportUsage().map,
+  );
+  expect(result).toEqual([
+    { markerKey: null, suggested: false },
+    { markerKey: null, suggested: false },
+  ]);
+});
+
 test("the mapping allowance includes the catalog and tool without the test list", async () => {
   const usage = reportUsage().map;
   edge.create.mockResolvedValueOnce({

@@ -97,6 +97,18 @@ export function fitsPanel(markerKey: string, panel?: string): boolean {
   return !isUrinePanel(panel) || markerKey.startsWith("urine_");
 }
 
+/** A suffix can name a sample time outside the scope of the catalog range. */
+export function fitsName(markerKey: string, rawName: string): boolean {
+  if (markerKey !== "insulin_fasting" && markerKey !== "cortisol") return true;
+  const name = normalizeName(rawName.replace(/[()]/g, " "));
+  if (markerKey === "insulin_fasting") {
+    return !/\b\d*(?:h|hrs?|hours?|mins?)?(?:p ?p|post ?prandial)\d*(?:h|hrs?|hours?|mins?)?\b/.test(
+      name,
+    );
+  }
+  return !/\b\d*p ?m\b/.test(name) || /\b(\d*a ?m|morning)\b/.test(name);
+}
+
 /**
  * Finds the catalog entry for a printed test name, inside its panel when the panel is known.
  *
@@ -115,6 +127,7 @@ export function findMarker(
       .find((entry) => entry !== undefined);
   }
   const entry = findAnyMarker(rawName) ?? findLabEcg(rawName);
+  if (entry && !fitsName(entry.key, rawName)) return undefined;
   if (typeof value !== "string" || !/smear/i.test(panel ?? "") || entry?.unit === "text") {
     return entry;
   }
