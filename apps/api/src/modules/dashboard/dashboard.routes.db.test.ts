@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { randomUUID } from "node:crypto";
@@ -78,7 +79,7 @@ async function doneReport(
   return { reportId: report!.id, studyId: stored!.id };
 }
 
-async function savedReport(verdict: string) {
+async function savedReport(verdict: string | null) {
   const profileId = randomUUID();
   const reportId = randomUUID();
   await db.insert(schema.profiles).values({
@@ -135,7 +136,7 @@ describe.each([
     },
   );
 
-  test("a fully read X-ray without a checkable marker has no unread page", async () => {
+  test("a fully read X-ray without a checkable marker keeps the warning", async () => {
     const { profileId, reportId, file } = await savedReport(
       "We could not check any marker on this report against a calibrated range.",
     );
@@ -153,8 +154,36 @@ describe.each([
       bodyRegion: "Chest",
       impressionText: "The lungs are clear.",
     });
-    expect.soft(await read(profileId)).toMatchObject({ [flag]: false });
+    expect.soft(await read(profileId)).toMatchObject({ [flag]: true });
+    await db.insert(schema.reportFiles).values({
+      ...file,
+      storagePath: `${reportId}/film.pdf`,
+      pageIndex: 1,
+      pageClasses: ["raw_image"],
+    });
+    expect(await read(profileId)).toMatchObject({ [flag]: true });
+  });
+
+  test.each(["raw_image", "imaging_report"] as const)(
+    "a report without a verdict warns when it has a stored %s page",
+    async (pageClass) => {
+      const { profileId, file } = await savedReport(null);
+      await db.insert(schema.reportFiles).values({ ...file, pageClasses: null });
+      expect(await read(profileId)).toMatchObject({ [flag]: false });
+      await db
+        .update(schema.reportFiles)
+        .set({ pageClasses: [pageClass] })
+        .where(eq(schema.reportFiles.reportId, file.reportId));
+      expect(await read(profileId)).toMatchObject({ [flag]: true });
+    },
+  );
+
+  test("a dropped file warns while confirmed ID files and duplicates do not", async () => {
+    const { profileId, reportId, file } = await savedReport(
+      "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+    );
     await db.insert(schema.reportFiles).values([
+      { ...file, pageClasses: ["lab_panel"] },
       {
         ...file,
         storagePath: `${reportId}/copy.pdf`,
@@ -173,9 +202,10 @@ describe.each([
     expect.soft(await read(profileId)).toMatchObject({ [flag]: false });
     await db.insert(schema.reportFiles).values({
       ...file,
-      storagePath: `${reportId}/film.pdf`,
+      storagePath: `${reportId}/dropped.pdf`,
       pageIndex: 3,
-      pageClasses: ["raw_image"],
+      pageClasses: null,
+      skipReason: "identity",
     });
     expect(await read(profileId)).toMatchObject({ [flag]: true });
   });

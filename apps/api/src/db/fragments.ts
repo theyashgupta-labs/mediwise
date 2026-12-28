@@ -35,6 +35,14 @@ export async function clearReportText(
   }
 }
 
+export type SavedPageFile = Pick<typeof reportFiles.$inferSelect, "pageClasses" | "skipReason">;
+
+export const reportPageFiles = sql<SavedPageFile[] | null>`(
+  select jsonb_agg(jsonb_build_object('pageClasses', f.page_classes, 'skipReason', f.skip_reason))
+  from ${reportFiles} f
+  where f.report_id = ${reports}.${sql.identifier("id")}
+)`;
+
 export const reportColumns = {
   id: reports.id,
   profileId: reports.profileId,

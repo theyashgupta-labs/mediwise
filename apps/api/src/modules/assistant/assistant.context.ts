@@ -25,6 +25,7 @@ import type { AssistantCite } from "@mediwise/shared";
 import { charsPerToken } from "../../config/constants.js";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
 import { orderedLaterVisits } from "../links/index.js";
+import { savedReportPages } from "../reports/index.js";
 import { computeChange } from "../trends/index.js";
 
 type Status = "optimal" | "watch" | "risk";
@@ -38,6 +39,7 @@ export type SnapshotReport = {
   tier: string | null;
   coverage: number | null;
   verdict: string | null;
+  pageFiles?: Parameters<typeof savedReportPages>[0]["pageFiles"];
   patterns: PatternMatch[] | null;
   episodeId: string | null;
 };
@@ -328,6 +330,7 @@ function render(
     (a, b) => a.startedOn.localeCompare(b.startedOn) || a.id.localeCompare(b.id),
   );
   const episodeNumber = new Map(episodes.map((episode, index) => [episode.id, `E${index + 1}`]));
+  const engine = engineReport(ordered);
   lines.push("", `Reports, oldest first (${ordered.length} in total):`);
   for (const report of ordered) {
     const ref = number.get(report.id)!;
@@ -336,7 +339,11 @@ function render(
         ? "No score."
         : `Score ${report.score}${report.tier ? ` (${report.tier})` : ""}, coverage ${report.coverage ?? 100}%.`;
     const episode = report.episodeId ? ` Part of ${episodeNumber.get(report.episodeId)}.` : "";
-    const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}`;
+    const warning =
+      report !== engine && savedReportPages(report).unchecked
+        ? " We could not check every page of this report."
+        : "";
+    const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}${warning}`;
     lines.push(fact);
     add(ref, {
       cite: { kind: "report", reportId: report.id, target: null },
@@ -381,15 +388,15 @@ function render(
     studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
   }
 
-  const engine = engineReport(ordered);
   if (engine) {
     const ref = number.get(engine.id)!;
     lines.push("", `MediWise summary of ${ref} (${day(engine.date)}):`);
-    if (engine.verdict) {
+    const { verdict } = savedReportPages(engine);
+    if (verdict) {
       const open = snapshot.findings.filter(
         (row) => row.reportId === engine.id && settlements.get(row)?.state !== "settled",
       );
-      lines.push(`Verdict: ${reportVerdict(engine.verdict, open, "en")}`);
+      lines.push(`Verdict: ${reportVerdict(verdict, open, "en")}`);
     }
     const engineMarkers = snapshot.markers.filter(
       ({ reportId, markerKey }) => reportId === engine.id && markerKey,

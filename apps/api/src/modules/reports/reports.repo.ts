@@ -45,6 +45,7 @@ import {
   refundHeldCredits,
   reportColumns,
   reportFileNames,
+  reportPageFiles,
   retireJobs,
   unfinishedJobsOf,
   untrimmedOriginal,
@@ -81,7 +82,12 @@ const ownedBy = (ownerUserId: string) =>
 
 export async function findReportById(ownerUserId: string, id: string) {
   const [row] = await db
-    .select({ ...reportColumns, expiredDraft, canRetry: canRetryReport(db) })
+    .select({
+      ...reportColumns,
+      pageFiles: reportPageFiles,
+      expiredDraft,
+      canRetry: canRetryReport(db),
+    })
     .from(reports)
     .where(and(eq(reports.id, id), ownedBy(ownerUserId)));
   return row && openReport(await cipherFor(ownerUserId))(row);
@@ -888,6 +894,7 @@ export async function listReportsByProfile(
   const query = db
     .select({
       ...reportColumns,
+      pageFiles: reportPageFiles,
       fileNames: reportFileNames,
       cursor: sql<string>`to_char(${reports.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
     })

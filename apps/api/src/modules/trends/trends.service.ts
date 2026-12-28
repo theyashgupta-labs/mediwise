@@ -353,6 +353,7 @@ export async function compareReports(
 
   return {
     profileId,
+    ...(a && b && hasUncheckedReports([a, b]) && { unchecked: true }),
     reports: ordered.map(toHeader),
     a: a ? toHeader(a) : null,
     b: b ? toHeader(b) : null,

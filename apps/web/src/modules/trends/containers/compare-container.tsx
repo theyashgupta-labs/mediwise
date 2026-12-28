@@ -102,9 +102,11 @@ function Content() {
               {changedOnly ? t.common.showAll(total) : trendsText.compare.changedOnly}
             </Button>
           </div>
-          {groups.length === 0 ? (
+          {data.unchecked && <p>{trendsText.watch.unchecked}</p>}
+          {groups.length === 0 && !data.unchecked && (
             <p className="text-muted-foreground">{trendsText.compare.noChange}</p>
-          ) : (
+          )}
+          {groups.length > 0 && (
             <CompareGroups
               groups={groups}
               labelA={formatReportDate(data.a.collectedAt, data.a.createdAt)}

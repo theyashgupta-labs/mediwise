@@ -9,6 +9,7 @@ import { hasConsent } from "../consents/index.js";
 import { getCreditSummary } from "../credits/index.js";
 import { currentEpisodeSummaryHash } from "../episodes/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
+import { savedReportPages } from "../reports/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import { currentYearReviewIntroHash } from "../year-review/index.js";
@@ -80,6 +81,21 @@ async function signFiles(
 
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
+  const filesByReport = new Map<string, typeof data.reportFiles>();
+  for (const file of data.reportFiles ?? []) {
+    const files = filesByReport.get(file.reportId) ?? [];
+    files.push(file);
+    filesByReport.set(file.reportId, files);
+  }
+  for (const report of data.reports ?? []) {
+    if (report.status !== "done") continue;
+    const { verdict, narrative } = savedReportPages({
+      ...report,
+      pageFiles: filesByReport.get(report.id),
+    });
+    report.verdict = verdict;
+    report.narrative = narrative;
+  }
   for (const episode of data.episodes) {
     const { id, summary } = episode;
     if (!summary?.sentences || summary.hash !== (await currentEpisodeSummaryHash(userId, id))) {
