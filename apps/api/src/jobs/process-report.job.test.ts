@@ -2,11 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Visit } from "@mediwise/engine";
 import type { ExtractedReport } from "@mediwise/shared";
 import { createHash, createHmac } from "node:crypto";
+import { setTimeout as schedule } from "node:timers";
 import sharp from "sharp";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { trimFailureMessage } from "../common/problem-copy.js";
 import { env } from "../config/env.js";
-import { pdfPageTexts } from "../lib/poppler.js";
+import { pdfPageCount, pdfPageTexts, renderPdfHeader } from "../lib/poppler.js";
 import { reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
 import { userDailyCostCapCents } from "../modules/spend/index.js";
@@ -59,6 +60,7 @@ const idPage = [
   "This card is proof of identity of the card holder named above, not of citizenship.",
 ];
 const labPdf = textPdf([labPage]);
+await Promise.all([pdfPageCount(labPdf), pdfPageTexts(labPdf), renderPdfHeader(labPdf)]);
 
 const extraction: ExtractedReport = {
   lab: { name: "Sunrise Diagnostics", location: "Pune" },
@@ -131,6 +133,53 @@ const edge = vi.hoisted(() => ({
   links: [] as { earlierReportId: string; laterReportId: string; kind: string }[],
 }));
 
+const pdfCache = vi.hoisted(() => {
+  function cache<T>(copy: (value: Awaited<T>) => T) {
+    const results = new Map<string, Promise<T>>();
+    return function wrap<Args extends unknown[]>(
+      read: (data: Buffer, ...args: Args) => Promise<T>,
+    ) {
+      return async (data: Buffer, ...args: Args) => {
+        const key = data.toString("base64") + ":" + JSON.stringify(args);
+        const cached = results.get(key);
+        if (cached) return copy(await cached);
+        const pending = read(data, ...args);
+        results.set(key, pending);
+        try {
+          const value = await pending;
+          if (value === undefined || value === 0) results.delete(key);
+          return copy(value);
+        } catch (error) {
+          results.delete(key);
+          throw error;
+        }
+      };
+    };
+  }
+  return {
+    count: cache<number>((count) => count),
+    texts: cache<(string | null)[] | undefined>((texts) => texts?.slice()),
+    page: cache<Buffer>((page) => Buffer.from(page)),
+    header: cache<Buffer>((header) => Buffer.from(header)),
+    trim: cache<Buffer>((pdf) => Buffer.from(pdf)),
+  };
+});
+
+vi.mock("../lib/poppler.js", async (importOriginal) => {
+  const pdf = await importOriginal<typeof import("../lib/poppler.js")>();
+  const header = pdfCache.header(pdf.renderPdfHeader);
+  return {
+    ...pdf,
+    pdfPageCount: pdfCache.count(pdf.pdfPageCount),
+    pdfPageTexts: pdfCache.texts(pdf.pdfPageTexts),
+    renderPdfPage: pdfCache.page(pdf.renderPdfPage),
+    renderPdfHeader: (data: Buffer, page = 0) => header(data, page),
+  };
+});
+vi.mock("../lib/pdf-pages.js", async (importOriginal) => {
+  const pdf = await importOriginal<typeof import("../lib/pdf-pages.js")>();
+  return { ...pdf, keepPdfPages: pdfCache.trim(pdf.keepPdfPages) };
+});
 vi.mock("../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/anthropic.js")>()),
   anthropic: { messages: { create: edge.create } },
@@ -452,7 +501,13 @@ const draft = {
   ),
 };
 
+/** Fire retry pauses immediately so real PDF and image work can use the test time. */
+function scheduleJobTimer(callback: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) {
+  return schedule(callback, ms === 1000 || ms === 2000 ? 0 : ms, ...args);
+}
+
 beforeEach(() => {
+  vi.stubGlobal("setTimeout", scheduleJobTimer);
   edge.create.mockReset();
   edge.logs.length = 0;
   edge.saved.length = 0;
@@ -482,6 +537,10 @@ beforeEach(() => {
   edge.near.length = 0;
   edge.links.length = 0;
   addFile(0, labPdf);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 test("parking a refunded job again keeps the report failed with its original error", async () => {

@@ -93,6 +93,10 @@ queryClient.setDefaultOptions({
 });
 configure({ asyncUtilTimeout: 3000 });
 
+export async function preloadAppRoutes(...ids: (keyof typeof router.routesById)[]) {
+  await Promise.all(ids.map((id) => router.routesById[id].options.component?.preload?.()));
+}
+
 export function renderWithRouter(ui: ReactNode) {
   const memoryRouter = createRouter({
     routeTree: createRootRoute(),
