@@ -1,5 +1,5 @@
 import { Cashfree } from "cashfree-pg";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,8 @@ import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { log } from "../../middleware/logger.js";
+import { getCreditHistory } from "../admin/admin.service.js";
 import { getCreditSummary } from "../credits/index.js";
 import { meRoutes } from "../me/index.js";
 import { findOrderById, findOrderLedger, insertOrder, recordPurchase } from "./payments.repo.js";
@@ -456,13 +458,121 @@ async function newOrder(...payments: string[]) {
   return { id, userId, deliver, deltas, expectState };
 }
 
-async function refundWithId(orderId: string, paymentId: string) {
+test.each([
+  { amount: 0, credits: 5 },
+  { amount: 9950, credits: 2 },
+  { amount: 19900, credits: 0 },
+])("the webhook logs $credits credits after $amount paise in refunds", async (scenario) => {
+  const { id, deliver } = await newOrder();
+  if (scenario.amount) await deliver(refund("P1", scenario.amount));
+  const info = vi.spyOn(log, "info");
+  onTestFinished(() => {
+    info.mockRestore();
+  });
+  await deliver("P1");
+  await deliver("P1");
+  expect(info).toHaveBeenCalledExactlyOnceWith(
+    `payment credited order=${id} credits=${scenario.credits}`,
+  );
+});
+
+test("a later payment webhook logs only the three restored credits", async () => {
+  const { id, deliver } = await newOrder("P1");
+  await deliver(refund("P1", 9950));
+  const info = vi.spyOn(log, "info");
+  onTestFinished(() => {
+    info.mockRestore();
+  });
+  await deliver("P2");
+  expect(info).toHaveBeenCalledExactlyOnceWith(`payment credited order=${id} credits=3`);
+});
+
+test("an order with a cleared refund amount and three debited credits reports doubt", async () => {
+  const { id, userId, deliver } = await newOrder("P1");
+  const half = refund("P1", 9950);
+  await deliver(half);
+  await db
+    .update(creditsLedger)
+    .set({ note: null })
+    .where(eq(creditsLedger.paymentRef, half.refundId));
+  expect(await getOrder(userId, id)).toEqual({
+    id,
+    status: "refunded",
+    credits: 5,
+    partialRefund: false,
+    refundUnclear: true,
+  });
+});
+
+async function refundWithId(orderId: string, paymentId: string, amount = 19900) {
   const body = JSON.parse(refundBody);
   body.data.refund.order_id = orderId;
   body.data.refund.cf_payment_id = paymentId;
+  body.data.refund.refund_amount = amount / 100;
   body.data.refund.cf_refund_id = randomUUID();
   await sendWebhook(JSON.stringify(body));
 }
+
+test.each([
+  { amount: 19900, debit: 5, net: 0 },
+  { amount: 9950, debit: 3, net: 2 },
+])("a $amount paise refund before deletion leaves $net credits after payment", async (scenario) => {
+  const { buy, removeAccount } = availableCheckout();
+  const { id } = await buy();
+  const paymentId = randomUUID();
+  await refundWithId(id, paymentId, scenario.amount);
+  await removeAccount();
+  expect(await findOrderById(id)).toMatchObject({ userId: null });
+  const ledger = () =>
+    db
+      .select({
+        userId: creditsLedger.userId,
+        reason: creditsLedger.reason,
+        note: creditsLedger.note,
+        delta: creditsLedger.delta,
+      })
+      .from(creditsLedger)
+      .where(eq(creditsLedger.paymentOrderId, id))
+      .orderBy(creditsLedger.delta);
+  const stored = { userId: null, reason: "refund", note: String(scenario.amount), delta: 0 };
+  expect(await ledger()).toEqual([stored]);
+
+  async function paymentCredits() {
+    const { reportCredits } = await getCreditHistory({});
+    return reportCredits.totals
+      .filter(({ kind }) => kind === "purchase" || kind === "purchase_refund")
+      .reduce((sum, row) => sum + row.credits, 0);
+  }
+  const before = await paymentCredits();
+  const body = JSON.parse(paymentBody);
+  body.data.order.order_id = id;
+  body.data.payment.cf_payment_id = paymentId;
+  await sendWebhook(JSON.stringify(body));
+  expect(await ledger()).toEqual([
+    { userId: null, reason: "refund", note: "0", delta: -scenario.debit },
+    stored,
+    { userId: null, reason: "purchase", note: null, delta: 5 },
+  ]);
+  expect((await paymentCredits()) - before).toBe(scenario.net);
+});
+
+test("deletion clears grant and report refund notes", async () => {
+  const { userId, removeAccount } = checkout();
+  const ids = [randomUUID(), randomUUID()] as const;
+  await db.insert(creditsLedger).values([
+    { id: ids[0], userId, reason: "grant", delta: 5, note: "test grant" },
+    { id: ids[1], userId, reason: "refund", delta: 1, reportId: randomUUID(), note: "test refund" },
+  ]);
+  await removeAccount();
+  const rows = await db
+    .select({ userId: creditsLedger.userId, note: creditsLedger.note })
+    .from(creditsLedger)
+    .where(inArray(creditsLedger.id, [...ids]));
+  expect(rows).toEqual([
+    { userId: null, note: null },
+    { userId: null, note: null },
+  ]);
+});
 
 test.each(["paid", "refunded"])(
   "a %s order ends refunded when the second refund follows account deletion",

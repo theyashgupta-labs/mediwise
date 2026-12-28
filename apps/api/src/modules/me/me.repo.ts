@@ -1,5 +1,6 @@
 import type { AssistantAnswer, Narrative } from "@mediwise/shared";
-import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../../db/client.js";
 import { lockUserCredits, type Tx } from "../../db/deleted-accounts.js";
 import { isSelfOf, retireJobs } from "../../db/fragments.js";
@@ -96,6 +97,27 @@ export async function deleteAllByOwner(ownerUserId: string, log: { userIdHash: s
       .update(paymentOrders)
       .set({ userId: null })
       .where(eq(paymentOrders.userId, ownerUserId));
+    const purchase = alias(creditsLedger, "purchase");
+    const orderPurchase = tx
+      .select({ id: purchase.id })
+      .from(purchase)
+      .where(
+        and(
+          eq(purchase.paymentOrderId, creditsLedger.paymentOrderId),
+          eq(purchase.reason, "purchase"),
+        ),
+      );
+    await tx
+      .update(creditsLedger)
+      .set({ userId: null, note: sql`split_part(${creditsLedger.note}, ':', 1)` })
+      .where(
+        and(
+          eq(creditsLedger.userId, ownerUserId),
+          eq(creditsLedger.reason, "refund"),
+          isNotNull(creditsLedger.paymentOrderId),
+          notExists(orderPurchase),
+        ),
+      );
     await tx
       .update(creditsLedger)
       .set({ userId: null, note: null })

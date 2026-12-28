@@ -123,7 +123,7 @@ test("a committed purchase is logged even if the next ledger read fails", async 
   await expect(check()).rejects.toThrow("read failed");
   expect(await ledger()).toMatchObject([{ reason: "purchase", delta: 5 }]);
   expect(info).toHaveBeenCalledExactlyOnceWith(
-    `payment credited order=${id} source=reconcile_payment`,
+    `payment credited order=${id} source=reconcile_payment credits=5`,
   );
 });
 
@@ -290,9 +290,27 @@ test("a cancelled refund allows a second payment to restore the pack", async () 
   >);
   const info = vi.spyOn(log, "info");
   await check();
-  expect(info).toHaveBeenCalledWith(`payment credited order=${id} source=reconcile_payment`);
+  expect(info).toHaveBeenCalledWith(
+    `payment credited order=${id} source=reconcile_payment credits=5`,
+  );
   expect((await getCreditSummary(userId, false)).credits).toBe(5);
 });
+
+test.each(["operator", "reconcile_payment"])(
+  "%s logs only the credits restored by a second payment",
+  async (source) => {
+    const { id, deliver, review, check } = await setup();
+    const original = randomUUID();
+    await deliver(original);
+    await recordRefund((await findOrderById(id))!, randomUUID(), 9950, () => 3, original);
+    const info = vi.spyOn(log, "info");
+    if (source === "operator") await review();
+    else await check();
+    expect(info).toHaveBeenCalledExactlyOnceWith(
+      `payment credited order=${id} source=${source} credits=3`,
+    );
+  },
+);
 
 test("operator review restores five credits once for a second payment", async () => {
   const { id, userId, deliver, review, ledger } = await setup();
@@ -301,7 +319,7 @@ test("operator review restores five credits once for a second payment", async ()
   await recordRefund((await findOrderById(id))!, randomUUID(), 19900, () => 5, original);
   const info = vi.spyOn(log, "info");
   await review();
-  expect(info).toHaveBeenCalledWith(`payment credited order=${id} source=operator`);
+  expect(info).toHaveBeenCalledWith(`payment credited order=${id} source=operator credits=5`);
   expect((await getCreditSummary(userId, false)).credits).toBe(5);
   expect(await ledger()).toContainEqual(
     expect.objectContaining({ reason: "refund", delta: 5, note: "0" }),
@@ -429,7 +447,9 @@ test("review fetches the exact dashboard ID and records one purchase across repl
   const info = vi.spyOn(log, "info");
   await recordReviewedPurchase(id, ref);
   expect(single).toHaveBeenCalledWith(id, ref, undefined, undefined, expect.anything());
-  expect(info).toHaveBeenCalledExactlyOnceWith(`payment credited order=${id} source=operator`);
+  expect(info).toHaveBeenCalledExactlyOnceWith(
+    `payment credited order=${id} source=operator credits=5`,
+  );
   await expect(recordReviewedPurchase(id, ref)).rejects.toMatchObject({ category: "ledger" });
   expect(single).toHaveBeenCalledTimes(2);
   expect(refunds).not.toHaveBeenCalled();

@@ -50,7 +50,7 @@ export function paymentRule(
   }
   let hasUnconfirmedRefund = false;
   for (const [id, paise] of byPayment) {
-    if (!covered.has(id) && paise < order.amount) hasUnconfirmedRefund = true;
+    if (!covered.has(id) && paise !== order.amount) hasUnconfirmedRefund = true;
     if (!purchase) continue;
     const stored = covered.get(id) ?? 0;
     covered.set(id, stored >= order.amount ? Math.max(stored, paise) : stored + paise);
@@ -60,8 +60,12 @@ export function paymentRule(
   const status: "paid" | "refunded" =
     !hasRefund || (!missing && extra > 0 && total <= extra) ? "paid" : "refunded";
   const partialRefund = status === "refunded" && !missing && total < order.amount + extra;
-  const refundUnclear =
-    status === "refunded" && hasUnconfirmedRefund && (!purchase || !partialRefund);
+  const doubt =
+    hasUnconfirmedRefund ||
+    total > order.amount + extra ||
+    Object.values(extras).some((paise) => paise < order.amount) ||
+    (missing && debited < order.credits);
+  const refundUnclear = status === "refunded" && doubt && (!purchase || !partialRefund);
   const debit = !purchase ? 0 : missing ? Math.max(0, owed - debited) : owed - debited;
   const adjustments =
     successId && debit !== 0 ? [{ reason: "refund" as const, note: "0", delta: -debit }] : [];

@@ -65,7 +65,8 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 ### Billing records after account deletion
 
 - We keep paid orders for tax records and credits for accurate accounts. Unpaid orders also stay.
-- Account deletion clears `payment_orders.user_id` before `credits_ledger.user_id` and `credits_ledger.note` in the same transaction. Operator notes can identify people.
+- Account deletion clears `payment_orders.user_id` and then `credits_ledger.user_id` in the same transaction.
+- If a payment order has a refund but no purchase, the refund note keeps only the amount in paise. The row has no account ID and the note has no payment ID. Deletion clears all other ledger notes, including operator notes.
 - Payment and refund webhooks read the account ID under the order lock. A late webhook preserves the empty account ID.
 - A refund row's `note` stores the amount in paise and the ID of the refunded payment. A refund webhook can write it after account deletion.
 - The purchase row's `note` can store Cashfree IDs and amounts in paise for extra payments on the same order. A webhook, a payment check or the operator command can write the note after account deletion. These IDs reveal no more about the buyer than `payment_ref` does.

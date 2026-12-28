@@ -14,6 +14,9 @@ const purchase = { reason: "purchase", paymentRef: "P1", note: null, delta: 5 };
 const refund = { reason: "refund", paymentRef: "R1", note: "19900", delta: 0 };
 
 test.each([
+  { notes: ["29900:Pw"], partialRefund: false, refundUnclear: true },
+  { notes: ["29900"], partialRefund: false, refundUnclear: true },
+  { notes: ["19900", "9950"], partialRefund: false, refundUnclear: true },
   { notes: ["9950"], partialRefund: true, refundUnclear: false },
   { notes: ["9950:P1"], partialRefund: true, refundUnclear: true },
   { notes: ["19900:P1"], partialRefund: false, refundUnclear: false },
@@ -42,6 +45,42 @@ test.each([
     refundUnclear: false,
     debit,
     adjustments: [{ reason: "refund", note: "0", delta: -debit }],
+  });
+});
+
+test.each([
+  { stored: null, notes: ["29900:Pw", "19900:P1"], unclear: true },
+  { stored: '{"P2":9950}', notes: ["19900:P1"], partial: true, unclear: false },
+  { stored: '{"P2":9950}', notes: ["19900:P1", "9950"], unclear: true },
+  { stored: '{"P0":0}', notes: ["19900"], unclear: true },
+  { stored: '{"P2":19900}', notes: ["19900:P1", "19900:P2"], unclear: false },
+  { stored: null, notes: ["19900:P1"], unclear: false },
+])("a purchase with $stored and refunds of $notes reports doubt=$unclear", (scenario) => {
+  const rows = [
+    { ...purchase, note: scenario.stored },
+    ...scenario.notes.map((note, i) => ({ ...refund, note, paymentRef: `R${i}` })),
+  ];
+  const partialRefund = scenario.partial ?? false;
+  expect(paymentRule(order, rows)).toMatchObject({
+    status: "refunded",
+    partialRefund,
+    refundUnclear: scenario.unclear,
+    debit: partialRefund ? 3 : 5,
+    adjustments: [],
+  });
+});
+
+test.each([
+  { purchases: [purchase], delta: -5, unclear: false },
+  { purchases: [], delta: -3, unclear: true },
+])("a cleared refund of $delta credits reports doubt=$unclear", ({ purchases, delta, unclear }) => {
+  expect(paymentRule(order, [...purchases, { ...refund, note: null, delta }])).toMatchObject({
+    status: "refunded",
+    statusWrites: [],
+    partialRefund: false,
+    refundUnclear: unclear,
+    debit: 0,
+    adjustments: [],
   });
 });
 
@@ -112,6 +151,7 @@ test.each([
   },
   {
     name: "a missing amount preserves the earlier debit",
+    refundUnclear: true,
     refunds: [{ ...refund, note: null, delta: -3 }],
     successId: undefined,
     status: "refunded",
@@ -121,6 +161,7 @@ test.each([
   },
   {
     name: "a named refund after a cleared amount reports a refund without a purchase status write",
+    refundUnclear: true,
     refunds: [
       { ...refund, note: null },
       { ...refund, paymentRef: "R2", note: "19900:P2" },

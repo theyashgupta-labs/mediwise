@@ -322,7 +322,9 @@ Search for `POST /payments/webhook`.
 Check for `webhook event=`. `orderPaise=none` shows an unknown order.
 Another `orderPaise` value shows a wrong payment amount.
 If this message appears, give the order ID to the owner privately.
-Check for `payment credited` or `refund debited`.
+Check for `payment credited`, `refund debited` or `refund restored`.
+For `payment credited`, `credits` shows the net change. A full refund before purchase gives `credits=0`.
+Before payments go live, run [count-unbacked-debits.sql](runbooks/count-unbacked-debits.sql) to count orders with a net debit and no purchase.
 
 Do not grant credits manually for a Cashfree order.
 Checks run after 15 minutes, 60 minutes and 24 hours, or when the API next wakes.

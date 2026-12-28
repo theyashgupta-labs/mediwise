@@ -173,7 +173,8 @@ export async function recordPurchase(
     for (const status of statusWrites) {
       await tx.update(paymentOrders).set({ status }).where(eq(paymentOrders.id, order.id));
     }
-    if (!inserted.length) return Boolean(adjustments.length);
+    const credits = [...inserted, ...adjustments].reduce((sum, row) => sum + row.delta, 0);
+    if (!inserted.length) return adjustments.length > 0 ? { credits } : false;
     await tx
       .update(paymentOrders)
       .set({ providerPaymentId: null })
@@ -189,7 +190,7 @@ export async function recordPurchase(
       .update(paymentOrders)
       .set({ providerPaymentId, paidAt: sql`now()` })
       .where(eq(paymentOrders.id, order.id));
-    return true;
+    return { credits };
   });
 }
 
