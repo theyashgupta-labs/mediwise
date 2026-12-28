@@ -1,3 +1,4 @@
+import { isCountMarker, isWhiteCell, markers } from "@mediwise/engine";
 import type { ReportLinkKind } from "@mediwise/shared";
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
@@ -49,10 +50,14 @@ export async function listNearReports(
     );
 }
 
+const countKeys = markers
+  .map(({ key }) => key)
+  .filter((key) => isCountMarker(key) || isWhiteCell(key));
 const uncheckedNumber = sql<boolean>`exists (
   select 1 from ${reportMarkers} m
   where m.report_id = ${reports}.${sql.identifier("id")}
-    and m.marker_key is not null and m.value is not null and m.status is null
+    and ${inArray(sql`m.marker_key`, countKeys)}
+    and m.value is not null and m.status is null
 )`;
 
 export async function listReportsAfter(

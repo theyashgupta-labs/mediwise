@@ -548,3 +548,11 @@ test("a later unchecked result leaves the urgent warning on the original report"
     "इस रिपोर्ट में आपका Hemoglobin सामान्य रेंज से बहुत बाहर है।",
   );
 });
+
+test("a held-only report keeps suggestions from unrelated markers", () => {
+  const first = visit("2026-01-01", [row("homocysteine", 18, "risk", [5, 10], "µmol/L")]);
+  const held = visit("2026-01-02", [row("wbc_count", 8000, null, [null, null], "/cu.mm")]);
+  const before = buildSuggestions([first]);
+  expect(before.length).toBeGreaterThan(0);
+  expect(buildSuggestions([first, held])).toEqual(before);
+});

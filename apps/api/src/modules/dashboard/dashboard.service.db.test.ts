@@ -191,3 +191,62 @@ test.each(["neutrophils_abs", "neutrophils_pct"])(
     expect(home.patterns.find(({ key }) => key === "b12_deficiency")?.change).toBe("worsening");
   },
 );
+
+test("Home keeps stable glucose and new B12 patterns after a held-only report", async () => {
+  const userId = randomUUID();
+  const base = {
+    ...dense[0]!.markers[0]!,
+    derived: false,
+    valueText: null,
+    labRangeLow: null,
+    labRangeHigh: null,
+    calibratedLow: null,
+    calibratedHigh: null,
+  };
+  const glucose = {
+    ...base,
+    markerKey: "glucose_fasting",
+    value: 99.4,
+    unit: "mg/dL",
+    status: "watch" as const,
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  const homocysteine = {
+    ...base,
+    markerKey: "homocysteine",
+    value: 8,
+    unit: "µmol/L",
+    status: "optimal" as const,
+    calibratedLow: 5,
+    calibratedHigh: 10,
+  };
+  const b12 = {
+    ...base,
+    markerKey: "vitamin_b12",
+    value: 300,
+    unit: "pg/mL",
+    status: "watch" as const,
+    calibratedLow: 400,
+    calibratedHigh: 900,
+  };
+  const held = { ...base, markerKey: "wbc_count", value: 8000, unit: "/cu.mm", status: null };
+  const { profileId, reportIds } = await insertDenseHistory(userId, [
+    { ...dense[0]!, collectedAt: "2026-01-01", markers: [glucose, homocysteine, b12] },
+    {
+      ...dense[1]!,
+      collectedAt: "2026-01-02",
+      markers: [
+        { ...glucose, value: 99, status: "optimal" },
+        { ...homocysteine, value: 18, status: "risk" },
+      ],
+    },
+    { ...dense[2]!, collectedAt: "2026-01-03", markers: [held] },
+  ]);
+  const { patterns } = await getDashboard(userId, profileId);
+  expect(patterns.find(({ key }) => key === "prediabetes")).toMatchObject({
+    change: "stable",
+    matched: [{ markerKey: "glucose_fasting", value: 99.4, reportId: reportIds[0] }],
+  });
+  expect(patterns.find(({ key }) => key === "b12_deficiency")?.change).toBe("new");
+});

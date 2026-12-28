@@ -344,10 +344,9 @@ function comparePatterns(visits: AttentionVisit[], priorTrends: PatternTrend[] =
     if (sugar.bloodSugarRisk) current.set(sugar.key, sugar);
   }
   for (const trend of priorTrends) {
-    if (trend.change !== "worsening") continue;
-    const existing = current.get(trend.key);
-    if (existing) existing.change = "worsening";
-    else current.set(trend.key, trend);
+    if (trend.change === "improving" || trend.change === "cleared") continue;
+    if (trend.change !== "worsening" && current.get(trend.key)?.change === "worsening") continue;
+    current.set(trend.key, trend);
   }
   const active = [...current.values()];
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
