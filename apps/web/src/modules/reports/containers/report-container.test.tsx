@@ -125,7 +125,8 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict:
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
@@ -738,12 +739,32 @@ describe("loading reports for the link picker", () => {
   });
 });
 
-test("a failed report request has a page heading", async () => {
+test("a missing report shows the not-found page without a retry button", async () => {
+  familyNetwork({ [`GET /reports/${report.id}`]: () => problem(404) });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
+});
+
+test("a 404 on refetch replaces the cached report with the not-found page", async () => {
+  let deleted = false;
+  familyNetwork({ [`GET /reports/${report.id}`]: () => (deleted ? problem(404) : report) });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByTestId("report-done");
+  deleted = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
+  await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.queryByTestId("report-done")).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
+});
+
+test("a 500 shows a page heading and a retry button", async () => {
   familyNetwork({ [`GET /reports/${report.id}`]: () => problem(500) });
   await renderApp(`/reports/${report.id}`);
   expect(
-    await screen.findByRole("heading", { level: 1, name: "We could not load this report." }),
+    await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError }),
   ).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
 test.each(["queued", "processing"])("a %s report gets a fresh wait on retry", async (status) => {
