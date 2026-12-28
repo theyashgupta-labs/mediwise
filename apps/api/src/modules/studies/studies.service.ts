@@ -222,11 +222,11 @@ function parseRange(text: string) {
 function plausibleBound(key: string, unit: string, largest: number) {
   if (unit === "ms") return largest >= 10 && largest <= 5000;
   if (key === "sokolow_lyon") return largest <= 10;
-  if (key === "liver_length" || key === "spleen_length") return largest >= 4 && largest <= 40;
+  if (key === "liver_length" || key === "spleen_length") return largest >= 2 && largest <= 40;
   if (key === "right_kidney_length" || key === "left_kidney_length")
-    return largest >= 40 && largest <= 400;
+    return largest >= 20 && largest <= 400;
   if (key === "portal_vein_diameter" || key === "cbd_diameter")
-    return largest >= 1.5 && largest <= 30;
+    return largest >= 1 && largest <= 30;
   return true;
 }
 
@@ -249,6 +249,7 @@ export function rangeInUnit(
   range: string | null,
   printedUnit: string | null,
   unit: string | null,
+  value?: number | null,
 ) {
   if (!range) return range;
   const entry = catalogWithStudiesByKey.get(key);
@@ -257,7 +258,7 @@ export function rangeInUnit(
   if (!entry) return printed === stored ? range : null;
 
   const scales = new Map<string, Scale>([[normaliseUnit(entry.unit), { factor: 1 }]]);
-  if (entry.unit === "ms") scales.set("s", { factor: 1000 });
+  if (stored && entry.unit === "ms") scales.set("s", { factor: 1000 });
   for (const conversion of entry.conversions)
     scales.set(normaliseUnit(conversion.from), conversion);
   const scaleOf = (word: string) => {
@@ -265,23 +266,23 @@ export function rangeInUnit(
     return scales.get(name) ?? scales.get(name.replace(/s$/, ""));
   };
   const target = scaleOf(stored);
-  const match = parseRange(range);
-  const ignoreSeconds =
-    entry.unit === "ms" && !match && /\d\s*(?:ms|msec|millisecond)s?\b/i.test(range);
-  const pair = /^([^()]+)\(([^()]+)\)\.?$/.exec(range.trim());
+  const note = /(?<=\S)\s*\([^()\d]*\)\.?\s*$/.exec(range)?.[0] ?? "";
+  const text = range.slice(0, range.length - note.length);
+  const match = parseRange(text);
+  const pair = /^([^()]+)\(([^()]+)\)\.?$/.exec(text.trim());
   if (pair && stored) {
     const [outer, inner] = pair.slice(1).map((part) => {
       const match = parseRange(part);
       if (!match) return undefined;
       const word = match.first ?? match.second;
-      if (!word || (ignoreSeconds && studyUnit(word) === "s")) return undefined;
+      if (!word) return undefined;
       const scale = scaleOf(word);
       if (match.second && studyUnit(word) !== studyUnit(match.second)) {
         const other = scaleOf(match.second);
         if (!scale || !other || !sameScale(scale, other)) return undefined;
       }
       return {
-        text: part.trim(),
+        text: part.trim() + note,
         name: studyUnit(word),
         scale,
         bounded: Boolean(match.prefix || match.separator),
@@ -290,35 +291,41 @@ export function rangeInUnit(
     if (!target && outer && inner && outer.name !== inner.name) {
       if (outer.name === stored && outer.bounded) return outer.text;
       if (inner.name === stored && inner.bounded) return inner.text;
-      return null;
     }
     if (target && outer?.scale && inner?.scale && !sameScale(outer.scale, inner.scale)) {
-      if (sameScale(outer.scale, target) && outer.bounded) return outer.text;
-      if (sameScale(inner.scale, target) && inner.bounded) return inner.text;
+      if (sameScale(outer.scale, target)) return outer.text;
+      if (sameScale(inner.scale, target)) return inner.text;
       return null;
     }
   }
 
-  const first = match?.first && scaleOf(match.first);
-  const second = match?.second && scaleOf(match.second);
+  const first = match?.first ? scaleOf(match.first) : undefined;
+  const second = match?.second ? scaleOf(match.second) : undefined;
+  const namedScale = first ?? second;
+  if (entry.unit === "ms" && match && namedScale) {
+    const largest = Math.max(
+      match.low * namedScale.factor,
+      match.high * (second ?? namedScale).factor,
+    );
+    if (!plausibleBound(key, entry.unit, largest)) return printed === stored ? range : null;
+  }
   if (first && second && !sameScale(first, second)) {
     if (!target || !unit || !match?.separator || match.prefix) return null;
     const low = convertBound(match.low, first, target);
     const high = convertBound(match.high, second, target);
     if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
+    if (low === high) return printed === stored ? range : null;
     const separator = /[~\u301c\uff5e]/.test(match.separator) ? "-" : match.separator;
-    return [low, separator, high, unit.replace(/\.$/, "")].join(" ");
+    return [low, separator, high, unit.replace(/\.$/, "")].join(" ") + note;
   }
 
   let named: Scale | undefined;
-  for (const token of range.matchAll(/beats\s+per\s+minute|[a-z\u00b0/]+/gi)) {
-    const word = token[0];
+  for (const word of text.match(/beats\s+per\s+minute|[a-z\u00b0/]+/gi) ?? []) {
     for (const part of scaleOf(word) ? [word] : word.split("/")) {
+      if (studyUnit(part) === "s" && (!match || !target)) continue;
+      if (!target && /^(?:milliseconds?|beats\/minute)$/i.test(part)) continue;
       const scale = scaleOf(part);
       if (!scale) continue;
-      if (studyUnit(part) === "s") {
-        if (ignoreSeconds || !/\d\s*$/.test(range.slice(0, token.index))) continue;
-      }
       if (named && !sameScale(named, scale)) return null;
       named = scale;
     }
@@ -330,20 +337,24 @@ export function rangeInUnit(
   if (!source || !target || !unit) return null;
   if (match && (match.prefix || match.separator) && !match.first && !match.second) {
     const largest = Math.max(match.low, match.high) * source.factor + (source.offset ?? 0);
-    if (!plausibleBound(key, entry.unit, largest)) return null;
+    const plausibleValue =
+      value === undefined ||
+      value === null ||
+      plausibleBound(key, entry.unit, value * source.factor + (source.offset ?? 0));
+    if (plausibleValue && !plausibleBound(key, entry.unit, largest)) return null;
   }
   if (sameScale(source, target)) return range;
 
   if (!match || (match.first && !first) || (match.second && !second)) return null;
   let valid = true;
-  const converted = range.replace(/\d+(?:\.\d+)?|[a-z\u00b0/]+/gi, (part) => {
+  const converted = text.replace(/\d+(?:\.\d+)?|[a-z\u00b0/]+/gi, (part) => {
     if (scaleOf(part)) return unit.replace(/\.$/, "");
     if (!/^\d/.test(part)) return part;
     const result = convertBound(Number(part), source, target);
     if (!Number.isFinite(result)) valid = false;
     return String(result);
   });
-  return valid ? converted : null;
+  return valid ? converted.replace(/[~\u301c\uff5e]/, "-") + note : null;
 }
 
 function convertBound(value: number, source: Scale, target: Scale) {
@@ -366,10 +377,12 @@ export function shownRange(range: string | null) {
   let factor = 1;
   const bounds = rangeBody(range)
     .replace(/[\u2212\u2014]/g, "-")
-    .replace(/(\d)\s*[~\u301c\uff5e]\s*(?=-?\d)/, "$1 - ")
+    .replace(/([\da-z.])\s*[~\u301c\uff5e]\s*/i, (part, before: string) =>
+      /[<>\u2264\u2265]/.test(range) ? part : before + " - ",
+    )
     .replace(/^\u2013\s*(?=\d)/, "-")
     .replace(
-      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:[-~\u2013\u301c\uff5e]|\bto)\s*(-?\d+(?:[.,]\d+)*)\s*([a-z\u00b0/]+)?/i,
+      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:-|\u2013|\bto)\s*(-?\d+(?:[.,]\d+)*)\s*([a-z\u00b0/]+)?/i,
       (_, digit: string, first: string, high: string, second?: string) => {
         if (second) factor = boundFactor(first, second);
         return `${digit} - ${high}`;
