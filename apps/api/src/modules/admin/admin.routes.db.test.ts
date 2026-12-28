@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, onTestFinished, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
@@ -18,6 +18,9 @@ import {
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { giveConsents } from "../consents/index.js";
+import { log } from "../../middleware/logger.js";
+import { findQueue } from "./admin.repo.js";
+import { logAlerts } from "./admin.service.js";
 import { adminRoutes } from "./admin.routes.js";
 import type { getCreditHistory, listFailedReads } from "./admin.service.js";
 
@@ -157,6 +160,37 @@ beforeAll(async () => {
 
 afterAll(emptyTables);
 
+test("queue alerts count a waiting report and ignore payment checks", async () => {
+  const now = Date.now();
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+  const userId = randomUUID();
+  onTestFinished(async () => {
+    warn.mockRestore();
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+  });
+  const check = {
+    userId,
+    kind: "reconcile_payment",
+    payload: { orderId: randomUUID() },
+    createdAt: new Date(now - 3_600_000),
+  };
+  await db.insert(jobs).values([
+    { ...check, runAfter: new Date(now - 60_000) },
+    { ...check, runAfter: new Date(now + 60_000) },
+    { ...check, status: "running" },
+    { ...check, status: "paused_budget" },
+  ]);
+  expect(await findQueue()).toEqual({ depth: 0, oldestAt: null });
+  await logAlerts(new Date(now));
+  expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("kind=queue"));
+  const next = now + 16 * 60_000;
+  const createdAt = new Date(next - 31 * 60_000);
+  await db.insert(jobs).values({ userId, kind: "process_report", payload: {}, createdAt });
+  expect(await findQueue()).toEqual({ depth: 1, oldestAt: createdAt });
+  await logAlerts(new Date(next));
+  expect(warn).toHaveBeenCalledWith("alert kind=queue depth=1 oldest_minutes=31");
+});
+
 test("the credit history totals each kind, prices purchases in paise, and counts the profiles of each user", async () => {
   const { reportCredits, questionPacks } = await history();
 
@@ -199,7 +233,13 @@ test("the failed reads show an error class and no title, profile name or raw err
   const res = await app.request("/admin/failed-reports", admin);
   const failed = (await res.json()) as Awaited<ReturnType<typeof listFailedReads>>;
   expect(failed.map((report) => report.errorClass)).toEqual(["upstream", "duplicate"]);
-  expect(Object.keys(failed[0]!).toSorted()).toEqual(["createdAt", "errorClass", "id"]);
+  expect(Object.keys(failed[0]!).toSorted()).toEqual([
+    "canRetry",
+    "createdAt",
+    "errorClass",
+    "failedSteps",
+    "id",
+  ]);
   const text = JSON.stringify(failed);
   expect(text).not.toContain(reportTitle);
   expect(text).not.toContain("529 Overloaded");
@@ -255,6 +295,30 @@ async function abandonedRead() {
   };
   return { reportId, job, release, state };
 }
+
+test("the hard stop refuses an admin retry without queuing or charging the owner", async () => {
+  const { reportId, release, state } = await abandonedRead();
+  expect((await release()).status).toBe(204);
+  await giveConsents(userB, ["health_data"]);
+  const previous = env.CLAUDE_HARD_STOP;
+  env.CLAUDE_HARD_STOP = true;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+
+  const res = await app.request(`/admin/reports/${reportId}/retry`, { method: "POST", ...admin });
+
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title: "MediWise cannot read reports at the moment. Try again later.",
+  });
+  expect(await state()).toEqual({ status: "failed", deltas: [-1, 1] });
+  const reads = await db
+    .select()
+    .from(jobs)
+    .where(sql`${jobs.payload}->>'reportId' = ${reportId}`);
+  expect(reads).toMatchObject([{ status: "failed" }]);
+});
 
 test("only the admin can release a held credit and a second release returns 404", async () => {
   const { release, state } = await abandonedRead();

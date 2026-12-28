@@ -1,27 +1,11 @@
 import { z } from "zod";
 
 export type { NativeBridge } from "./native-bridge.js";
-export type {
-  CalibratedRange,
-  Coverage,
-  DerivedResult,
-  EngineInput,
-  EngineOutput,
-  EngineProfile,
-  EngineValue,
-  FollowUp,
-  FollowUpKind,
-  LabRange,
-  MarkerResult,
-  MarkerStatus,
-  MoveFirst,
-  Score,
-  Suggestion,
-  SuggestionKind,
-  Tier,
-  UnmappedValue,
-  Unmeasured,
-} from "@mediwise/engine";
+
+export function roundedTrendChange(absolute: number, precision: number) {
+  const digits = Math.max(precision, 2);
+  return { digits, absolute: Number(absolute.toFixed(digits)) };
+}
 
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
@@ -41,11 +25,9 @@ export const ancestries = [
   "mixed",
   "unknown",
 ] as const;
-export type Relation = (typeof relations)[number];
-export type Sex = (typeof sexes)[number];
-export type Ancestry = (typeof ancestries)[number];
 
 export const maxProfilesPerUser = 8;
+export const maxProfileNameLength = 80;
 
 /**
  * Date of birth as an ISO date between 1900 and today.
@@ -55,14 +37,18 @@ export const maxProfilesPerUser = 8;
  */
 const dateOfBirthSchema = z.iso
   .date("Enter a date of birth")
-  .refine((value) => value >= "1900-01-01", "Enter a date after 1900")
+  .refine((value) => value >= "1900-01-01", "Enter a date on or after 1 January 1900")
   .refine(
     (value) => Date.parse(value) <= Date.now() + 86_400_000,
     "Date of birth is in the future",
   );
 
 const profileFieldsSchema = z.object({
-  name: z.string().trim().min(1, "Enter a name").max(80, "Enter a name of 80 characters or fewer"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter a name")
+    .max(maxProfileNameLength, `Enter a name of ${maxProfileNameLength} characters or fewer`),
   relation: z.enum(relations, "Choose a relation"),
   dateOfBirth: dateOfBirthSchema,
   sex: z.enum(sexes, "Choose a sex"),
@@ -71,7 +57,7 @@ const profileFieldsSchema = z.object({
   guardianConfirmed: z.boolean().optional(),
 });
 
-export const adultAge = 18;
+const adultAge = 18;
 
 /**
  * Tells whether a person born on this ISO date is younger than 18 on `today`.
@@ -112,17 +98,13 @@ export type ProfileInput = z.infer<typeof profileInputSchema>;
 export const profileUpdateSchema = profileFieldsSchema.partial();
 export type ProfileUpdate = z.infer<typeof profileUpdateSchema>;
 
-export const reportMimes = [
-  "application/pdf",
-  "image/jpeg",
-  "image/png",
-  "image/heic",
-  "image/webp",
-] as const;
+export const wrongReportType = "Upload a PDF or photos in JPEG, PNG or WebP";
+export const reportMimes = ["application/pdf", "image/jpeg", "image/png", "image/webp"] as const;
 export type ReportMime = (typeof reportMimes)[number];
 export const maxFileBytes = 25 * 1024 * 1024;
 export const maxTotalBytes = 100 * 1024 * 1024;
 export const maxFiles = 20;
+export const maxReportPages = 100;
 
 export const pageClasses = [
   "lab_panel",
@@ -204,7 +186,7 @@ export type ReportStatus = (typeof reportStatuses)[number];
 
 const reportFileSchema = z.object({
   name: z.string().min(1).max(255),
-  mime: z.enum(reportMimes, "Upload a PDF or photos in JPEG, PNG, HEIC or WebP"),
+  mime: z.enum(reportMimes, wrongReportType),
   size: z.number().int().positive(),
 });
 
@@ -227,7 +209,6 @@ export const reportFilesSchema = z
       issue("These files are larger than 100 MB together");
     }
   });
-export type ReportFile = z.infer<typeof reportFileSchema>;
 
 /** Body of `POST /reports`. */
 export const createReportSchema = z.object({ profileId: z.uuid(), files: reportFilesSchema });
@@ -301,9 +282,11 @@ export type RequiredConsentKind = (typeof requiredConsentKinds)[number];
  * The client names the kinds only. The API stamps the policy version, so no consent is stored with a version it did not set.
  */
 export const giveConsentsSchema = z.object({
-  kinds: z.array(z.enum(consentKinds)).min(1, "Choose at least one consent"),
+  kinds: z
+    .array(z.enum(consentKinds))
+    .min(1, "Choose at least one consent")
+    .max(consentKinds.length),
 });
-export type GiveConsentsInput = z.infer<typeof giveConsentsSchema>;
 
 /** Removes zero-width characters and outer whitespace, so a question of only invisible characters reads as empty. */
 export function cleanQuestion(text: string) {

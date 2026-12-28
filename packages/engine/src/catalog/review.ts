@@ -1,15 +1,16 @@
 import { patterns } from "../patterns/catalog.js";
 import {
   categoryLabel,
-  localizeAlertHeadline,
+  localizeAlertText,
   localizeFollowUp,
+  localizeSharedText,
   localizeVerdict,
 } from "../localize.js";
 import { alertHeadlineStart } from "../findings.js";
 import { followUpTemplates } from "../follow-ups.js";
 import { categorySchema } from "./schema.js";
 import { hindiGroups, hindiPatternText } from "./hi/index.js";
-import { derived, markers, studyMarkers } from "./index.js";
+import { catalogWithStudiesByKey } from "./index.js";
 import { hindiSentences, markerText } from "./text.js";
 
 const fieldNames = {
@@ -32,9 +33,6 @@ function pair(label: string, english: string, hindi: string) {
  * The list is generated from the code, and a test fails when the committed copy differs, so it never drifts from the shipped text.
  */
 export function hindiReviewMarkdown(): string {
-  const entries = new Map(
-    [...markers, ...derived, ...studyMarkers].map((entry) => [entry.key, entry]),
-  );
   const out = [
     "# Hindi catalog review",
     "",
@@ -51,7 +49,7 @@ export function hindiReviewMarkdown(): string {
   for (const [group, texts] of Object.entries(hindiGroups)) {
     out.push(`## Group: ${group}`, "");
     for (const [key, hindi] of Object.entries(texts)) {
-      const entry = entries.get(key);
+      const entry = catalogWithStudiesByKey.get(key);
       if (!entry) continue;
       const english = markerText(entry, "en");
       out.push(
@@ -100,25 +98,46 @@ export function hindiReviewMarkdown(): string {
     "We could not check any marker on this report against a calibrated range.",
     "All 12 markers sit in your calibrated ranges. Nothing needs to move first.",
     "67 of 81 markers sit in your calibrated ranges. LDL cholesterol is the one to move first.",
+    "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range. Markers that we could not check: 1.",
+    "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    "Lab ranges that we could not read: 1.",
+    "1 of 3 markers sit in your calibrated ranges. LDL cholesterol is the one to move first. Markers that we could not check: 2.",
+    "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
+    "Markers in your calibrated ranges: 0 of 2. Ask your doctor to read the full report. Markers that we could not check: 3.",
   ]) {
     out.push(...pair("Verdict", verdict, localizeVerdict(verdict, "hi")));
   }
+  const reason = "Hemoglobin is 6 g/dL.";
+  out.push("### Move first", "", "- [ ] Move-first reason", "");
+  out.push(...pair("Reason", reason, localizeSharedText(reason)));
   out.push("### Follow-ups", "", "- [ ] Follow-up templates", "");
   for (const [kind, key] of [
     ["supplement", "vitamin_d"],
     ["retest", "ldl_cholesterol"],
     ["measure", "insulin_fasting"],
   ] as const) {
-    const entry = entries.get(key)!;
+    const entry = catalogWithStudiesByKey.get(key)!;
     const english = { kind, markerKey: key, ...followUpTemplates[kind](entry) };
     const hindi = localizeFollowUp(english, "hi");
     for (const part of ["title", "why", "next"] as const) {
       out.push(...pair(`${kind}, ${part}`, english[part], hindi[part]));
     }
   }
-  const headline = `${alertHeadlineStart}X-ray and ultrasound reports.`;
-  out.push("### Alert headline", "", "- [ ] Alert headline template", "");
-  out.push(...pair("Alert headline", headline, localizeAlertHeadline(headline, "hi")));
+  for (const [label, english] of [
+    ["Alert headline", `${alertHeadlineStart}X-ray and ultrasound reports.`],
+    [
+      "Alert body",
+      "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+    ],
+    [
+      "Alert question",
+      'My ultrasound report says: "A 6 mm nodule." What does this line mean for me?',
+    ],
+  ] as const) {
+    out.push(`### ${label}`, "", `- [ ] ${label} template`, "");
+    out.push(...pair(label, english, localizeAlertText(english, "hi")));
+  }
   out.push("### Category labels", "", "- [ ] Category labels", "");
   for (const key of categorySchema.options) {
     out.push(`- ${categoryLabel(key, "en")}: ${categoryLabel(key, "hi")}`);

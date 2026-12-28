@@ -1,5 +1,5 @@
 import { derived } from "./derived.js";
-import { createMarkerFinder } from "./find-marker.js";
+import { createMarkerFinder, normalizeName } from "./find-marker.js";
 import { bloodCountMarkers } from "./markers/blood-count.js";
 import { boneMarkers } from "./markers/bone.js";
 import { cardiacMarkers } from "./markers/cardiac.js";
@@ -18,6 +18,7 @@ import { urineMarkers } from "./markers/urine.js";
 import { vitalMarkers } from "./markers/vitals.js";
 import { vitaminMarkers } from "./markers/vitamins.js";
 import type { Category, Marker } from "./schema.js";
+import { studyMarkers } from "./studies.js";
 
 export const markers: Marker[] = [
   ...metabolicMarkers,
@@ -39,12 +40,20 @@ export const markers: Marker[] = [
   ...otherMarkers,
 ];
 
+export const catalogByKey: ReadonlyMap<string, Marker> = new Map(
+  [...markers, ...derived].map((entry) => [entry.key, entry]),
+);
+
+export const catalogWithStudiesByKey: ReadonlyMap<string, Marker> = new Map(
+  [...markers, ...derived, ...studyMarkers].map((entry) => [entry.key, entry]),
+);
+
 export const coreMarkerKeys = markers.filter((marker) => marker.core).map((marker) => marker.key);
 
 const statusOnly = new Set<Category>(["vitals", "studies"]);
 
 /**
- * Tells whether a catalog entry adds to the score, the verdict, move first and follow-ups.
+ * Tells whether a catalog entry adds to the score, the lab verdict, move first and follow-ups.
  *
  * @remarks
  * Vitals and study measurements get a status only in v1, so an examination form or a scan never moves a lab score.
@@ -54,6 +63,21 @@ export function countsInScore(entry: Pick<Marker, "category">): boolean {
 }
 
 const findAnyMarker = createMarkerFinder([...markers, ...derived]);
+export function isLabEcg(key: string) {
+  return key === "qtc_interval" || key === "heart_rate";
+}
+
+const findEcg = createMarkerFinder(studyMarkers.filter(({ key }) => isLabEcg(key)));
+
+function findLabEcg(rawName: string) {
+  const name = normalizeName(rawName)
+    .replace(/\bekg\b/g, "ecg")
+    .replace(/ bpm$/, "");
+  const entry = findEcg(rawName) ?? findEcg(name);
+  if (/\becg\b/.test(name)) return entry ?? findEcg(name.replace(/\becg\b/g, " "));
+  if (entry?.key === "qtc_interval" || /^(ventricular|vent) rate$/.test(name)) return entry;
+}
+
 const findUrineMarker = createMarkerFinder(
   [...markers, ...derived].filter((entry) => entry.key.startsWith("urine_")),
 );
@@ -73,6 +97,18 @@ export function fitsPanel(markerKey: string, panel?: string): boolean {
   return !isUrinePanel(panel) || markerKey.startsWith("urine_");
 }
 
+/** A suffix can name a sample time outside the scope of the catalog range. */
+export function fitsName(markerKey: string, rawName: string): boolean {
+  if (markerKey !== "insulin_fasting" && markerKey !== "cortisol") return true;
+  const name = normalizeName(rawName.replace(/[()]/g, " "));
+  if (markerKey === "insulin_fasting") {
+    return !/\b\d*(?:h|hrs?|hours?|mins?)?(?:p ?p|post ?prandial)\d*(?:h|hrs?|hours?|mins?)?\b/.test(
+      name,
+    );
+  }
+  return !/\b\d*p ?m\b/.test(name) || /\b(\d*a ?m|morning)\b/.test(name);
+}
+
 /**
  * Finds the catalog entry for a printed test name, inside its panel when the panel is known.
  *
@@ -90,7 +126,8 @@ export function findMarker(
       .map(findUrineMarker)
       .find((entry) => entry !== undefined);
   }
-  const entry = findAnyMarker(rawName);
+  const entry = findAnyMarker(rawName) ?? findLabEcg(rawName);
+  if (entry && !fitsName(entry.key, rawName)) return undefined;
   if (typeof value !== "string" || !/smear/i.test(panel ?? "") || entry?.unit === "text") {
     return entry;
   }
@@ -107,8 +144,12 @@ export * from "./schema.js";
 export { sources } from "./sources.js";
 export { studyMarkers } from "./studies.js";
 export {
+  bloodSugarCopy,
+  bloodSugarKeys,
+  bloodSugarText,
   devanagariWordCount,
   type FollowUpText,
+  freeT4Question,
   hindiCopyProblems,
   hindiSentences,
   lifestyleText,
@@ -117,6 +158,9 @@ export {
   type MarkerText,
   patternText,
   type PatternText,
+  reportPattern,
   textLocales,
   type TextLocale,
+  withFerritinWarning,
+  withFreeT4Warning,
 } from "./text.js";

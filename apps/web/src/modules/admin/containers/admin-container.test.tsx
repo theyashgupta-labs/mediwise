@@ -51,10 +51,10 @@ const history = {
   eventLimit: 200,
 };
 const failed = [
-  { id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream" },
-  { id: "r2", createdAt: "2026-10-14T04:00:00.000Z", errorClass: "daily_limit" },
-  { id: "r3", createdAt: "2026-10-14T03:00:00.000Z", errorClass: "read_stopped" },
-];
+  { id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream", canRetry: true },
+  { id: "r2", createdAt: "2026-10-14T04:00:00.000Z", errorClass: "daily_limit", canRetry: true },
+  { id: "r3", createdAt: "2026-10-14T03:00:00.000Z", errorClass: "read_stopped", canRetry: true },
+].map((report) => ({ ...report, failedSteps: [] }));
 
 const shell = { "GET /me": () => me, "GET /profiles": () => [selfProfile] };
 const admin = {
@@ -72,7 +72,9 @@ test("a user who is not the admin gets not found on /admin", async () => {
   });
   await renderApp("/admin");
 
-  expect(await screen.findByRole("heading", { name: "We could not find this page" })).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
+  ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByText("Operator")).toBeNull();
 });
@@ -213,4 +215,18 @@ test("a 404 on a refetch after the admin right goes away shows not found with a 
   expect(await screen.findByRole("heading", { name: "We could not find this page" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByRole("heading", { name: "Operator" })).toBeNull();
+});
+
+test("a failed admin request has a page heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/credits": () => problem(500) });
+  await renderApp("/admin");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "The credit history did not load." }),
+  ).toBeTruthy();
+});
+
+test("the failed reads error stays inline under the admin heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/failed-reports": () => problem(500) });
+  await renderApp("/admin");
+  expect((await screen.findByText("The failed reads did not load.")).tagName).toBe("P");
 });

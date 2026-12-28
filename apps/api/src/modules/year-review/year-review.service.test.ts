@@ -1,0 +1,263 @@
+import { runEngine } from "@mediwise/engine";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { AppError } from "../../common/errors.js";
+import { env } from "../../config/env.js";
+import { listSeries } from "../trends/index.js";
+import {
+  currentYearReviewIntroHash,
+  getYearReview,
+  writeYearReviewIntro,
+} from "./year-review.service.js";
+
+const listMarkerRows = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.hoisted(() => ({
+  findProfileById: vi.fn().mockResolvedValue({ id: "p" }),
+  listDoneReports: vi.fn(),
+  findIntro: vi.fn(),
+  saveIntro: vi.fn(),
+  create: vi.fn(),
+}));
+
+vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
+vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
+vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows }));
+vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
+vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+  countDraftsLastDay: async () => 0,
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create } },
+}));
+
+const first = { id: "a", collectedAt: "2025-01-01", labNames: [], score: 80 };
+
+test("a profile deleted after the export snapshot has no intro hash", async () => {
+  findProfileById.mockResolvedValueOnce(undefined);
+  await expect(currentYearReviewIntroHash("owner", "p")).resolves.toBeNull();
+});
+
+test("the intro hash propagates other profile lookup errors", async () => {
+  const error = new AppError(503, "We could not find this profile");
+  findProfileById.mockRejectedValueOnce(error);
+  await expect(currentYearReviewIntroHash("owner", "p")).rejects.toBe(error);
+});
+
+test("one visit has no intro hash", async () => {
+  listDoneReports.mockResolvedValue([first]);
+  expect(await currentYearReviewIntroHash("owner", "p")).toBeNull();
+});
+
+test("the intro hash follows review facts independently of stored text", async () => {
+  const last = { ...first, id: "b", collectedAt: "2025-05-01" };
+  listDoneReports.mockResolvedValue([first, last]);
+  const hash = await currentYearReviewIntroHash("owner", "p");
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  const sentences = ["Two visits."];
+  findIntro.mockResolvedValue({ hash, sentences });
+  expect((await getYearReview("owner", "p")).intro).toEqual(sentences);
+  expect(await currentYearReviewIntroHash("owner", "p")).toBe(hash);
+  findIntro.mockResolvedValue({ hash, sentences: ["Two reports."] });
+  expect(await currentYearReviewIntroHash("owner", "p")).toBe(hash);
+  listDoneReports.mockResolvedValue([first, { ...last, score: 90 }]);
+  expect((await getYearReview("owner", "p")).intro).toBeNull();
+  const changed = await currentYearReviewIntroHash("owner", "p");
+  expect(changed).toMatch(/^[a-f0-9]{64}$/);
+  expect(changed).not.toBe(hash);
+});
+
+test("the hard stop returns the engine intro without calling Claude or saving the intro", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  findIntro.mockResolvedValue(null);
+  listDoneReports.mockResolvedValue([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+
+  const review = await writeYearReviewIntro("owner", "p");
+
+  expect(review.intro).toEqual([
+    "This review covers 2 reports.",
+    "Your score stayed at 80.",
+    "No marker moved to a different status.",
+  ]);
+  expect(create).not.toHaveBeenCalled();
+  expect(saveIntro).not.toHaveBeenCalled();
+});
+
+test("year review shows worsening from a flagged glucose with unknown status", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...glucose, reportId: "a", value: 90, status: null },
+    { ...glucose, reportId: "b", value: 130, status: "risk" },
+  ]);
+  const review = await getYearReview("owner", "p");
+  expect(review.moved).toMatchObject([
+    { direction: "worsened", from: { status: "unknown" }, to: { status: "risk" } },
+  ]);
+});
+
+test("the review shows a reactive result after a withheld non-reactive result", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const base = { markerKey: "hcv_antibody", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Non-reactive", status: null },
+    { ...base, reportId: "b", valueText: "Reactive", status: "risk" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    {
+      direction: "worsened",
+      from: { value: "Non-reactive", status: "unknown" },
+      to: { value: "Reactive", status: "risk" },
+    },
+  ]);
+});
+
+test("a later withheld negative cannot replace a positive on the same date", async () => {
+  const last = { ...first, id: "b", collectedAt: "2025-05-01" };
+  listDoneReports.mockResolvedValueOnce([first, last, { ...last, id: "c" }]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", valueText: "Positive", status: "risk" },
+    { ...base, reportId: "c", valueText: "Negative", status: null },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    { direction: "worsened", to: { value: "Positive", status: "risk" } },
+  ]);
+});
+
+test("a same-day negative keeps the withheld baseline for a later positive", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", valueText: "Negative", status: "optimal" },
+    { ...base, reportId: "c", valueText: "Positive", status: "risk" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    { direction: "worsened", from: { status: "unknown" }, to: { status: "risk" } },
+  ]);
+});
+
+test("a worsening text result appears only once even with a numeric reading", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b", collectedAt: "2025-03-01" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", value: 2, status: null },
+    { ...base, reportId: "c", valueText: "Positive", status: "risk" },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [{ markerKey: "hbsag", direction: "worsened" }],
+    measuredOnce: [],
+    stillAtRisk: [],
+  });
+});
+
+test("year review compares the first and last values across the range", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b", collectedAt: "2025-04-01" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const calcium = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+  };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...calcium, reportId: "a", value: 14, status: "risk" },
+    { ...calcium, reportId: "b", value: 6, status: "risk" },
+    { ...calcium, reportId: "c", value: 8.5, status: "watch" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([{ direction: "worsened" }]);
+});
+
+test("a withheld latest ratio gives no improvement in the year review", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...ratio, reportId: "a", value: 3, status: "risk" },
+    { ...ratio, reportId: "b", value: 1.5, status: null },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toEqual([]);
+});
+
+test("year review keeps current risk visible after an unchecked printed reading", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const hb = { markerKey: "hemoglobin", unit: "gm%", calibratedLow: null, calibratedHigh: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...hb, reportId: "a", value: 1, status: null },
+    { ...hb, reportId: "b", value: 5, status: "risk" },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [],
+    stillAtRisk: [{ markerKey: "hemoglobin", to: { value: 5, status: "risk" } }],
+    measuredOnce: [],
+  });
+});
+
+test("two lab-only ESR readings stay stable and count twice when sex is unset", async () => {
+  const reports = [first, { ...first, id: "b", collectedAt: "2025-05-01" }];
+  const rows = reports.map(({ id }, index) => {
+    const result = runEngine({
+      profile: { ageYears: 35, sex: "other", ancestry: "unknown" },
+      values: [
+        {
+          rawName: "ESR",
+          unit: "mm/h",
+          value: index === 0 ? 10 : 5,
+          labLow: 0,
+          labHigh: 15,
+          flag: index === 0 ? undefined : "low",
+        },
+      ],
+    }).markers[0]!;
+    expect(result).toMatchObject({
+      status: "unknown",
+      calibrated: { optimalLow: 0, optimalHigh: 15, source: "lab" },
+    });
+    return {
+      reportId: id,
+      markerKey: result.markerKey,
+      unit: result.unit,
+      value: result.value,
+      status: null,
+      calibratedLow: result.calibrated?.optimalLow,
+      calibratedHigh: result.calibrated?.optimalHigh,
+    };
+  });
+  listDoneReports.mockResolvedValueOnce(reports).mockResolvedValueOnce(reports);
+  listMarkerRows.mockResolvedValueOnce(rows).mockResolvedValueOnce(rows);
+  expect((await listSeries("owner", "p")).series).toMatchObject([
+    { direction: "stable", points: [{ value: 10 }, { value: 5 }] },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [],
+    stillAtRisk: [],
+    measuredOnce: [],
+  });
+});

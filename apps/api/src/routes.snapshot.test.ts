@@ -23,6 +23,15 @@ test("the app registers routes and middleware in the expected order", () => {
     ALL /reports
     ALL /me
     ALL /me/export
+    ALL /me/question-packs
+    ALL /profiles/:id/export.csv
+    ALL /profiles/:id/year-review/intro
+    ALL /episodes/:id
+    ALL /reports/:id/uploaded
+    ALL /reports/:id/retry
+    ALL /reports/:id/translation
+    ALL /reports/:id/share
+    ALL /admin/reports/:id/retry
     GET /dashboard
     GET /dashboard
     GET /dashboard/status
@@ -33,6 +42,7 @@ test("the app registers routes and middleware in the expected order", () => {
     PATCH /me
     DELETE /me
     DELETE /me
+    POST /me/question-packs
     POST /me/question-packs
     POST /me/question-packs
     GET /me/consents
@@ -86,8 +96,11 @@ test("the app registers routes and middleware in the expected order", () => {
     DELETE /episodes/:id
     GET /reports
     GET /reports
+    GET /reports/siblings
+    GET /reports/siblings
     POST /reports
     POST /reports
+    POST /reports/:id/uploaded
     POST /reports/:id/uploaded
     POST /reports/:id/uploaded
     POST /reports/:id/retry
@@ -104,6 +117,9 @@ test("the app registers routes and middleware in the expected order", () => {
     PUT /reports/:id/title
     GET /reports/:id/markers/:markerKey
     GET /reports/:id/markers/:markerKey
+    DELETE /reports/:id/draft
+    DELETE /reports/:id/draft
+    DELETE /reports/:id/draft
     DELETE /reports/:id
     DELETE /reports/:id
     GET /reports/:id/share

@@ -3,10 +3,11 @@ export {
   formatReportDate,
   markerLink,
   studiesLink,
-  validateReportSearch,
+  uniqueLabels,
 } from "./config/report";
+export { validateReportSearch } from "./config/search";
 export { MarkerChip } from "./components/marker-chip";
-export { validateUploadSearch } from "./config/shared-files";
+export { clearExpiredShare, clearSharedFiles, validateUploadSearch } from "./config/shared-files";
 export { groupVisits } from "./config/visits";
 export { ReportContainer } from "./containers/report-container";
 export { ReportExportContainer } from "./containers/report-export-container";
@@ -17,3 +18,4 @@ export { ReportFailed } from "./components/report-failed";
 export { ReportStatusBadge } from "./components/report-status-badge";
 export { useRetryReport } from "./hooks/use-retry-report";
 export { MarkerValue } from "./components/marker-value";
+export { loadReport } from "./hooks/use-reports";

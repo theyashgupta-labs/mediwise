@@ -62,6 +62,8 @@ test("a visit batch keeps each report's markers, studies and measurements togeth
       reportFileId: fileId,
       kind: "ecg" as const,
       pageIndex: 0,
+      adequacy: "Inadequate",
+      findingsText: "Limited study.",
     })),
   );
   await db
@@ -75,8 +77,16 @@ test("a visit batch keeps each report's markers, studies and measurements togeth
     const { visit } = visits.get(reportId)!;
     const keys = dense[index]!.markers.map(({ markerKey }) => markerKey);
     expect(visit.markers.map(({ markerKey }) => markerKey).sort()).toEqual(keys.sort());
+    for (const { markerKey, derived } of dense[index]!.markers) {
+      expect(visit.markers).toContainEqual(expect.objectContaining({ markerKey, derived }));
+    }
     expect(visit.studies).toMatchObject([
-      { id: studyId, measurements: [{ key: "heart_rate", value, unit: "bpm" }] },
+      {
+        id: studyId,
+        adequacy: "Inadequate",
+        findings: "Limited study.",
+        measurements: [{ key: "heart_rate", value, unit: "bpm" }],
+      },
     ]);
   }
 });

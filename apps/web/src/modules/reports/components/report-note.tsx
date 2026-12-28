@@ -1,7 +1,8 @@
 import { maxReportNoteLength } from "@mediwise/shared";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Textarea } from "@/common/components/controls/textarea";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { cn } from "@/lib/utils";
 import { changedNote, noteStatus } from "../config/note";
 
@@ -14,30 +15,61 @@ type ReportNoteProps = {
 };
 
 export function ReportNote({ note, saving, saved, failed, onSave }: ReportNoteProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   const [draft, setDraft] = useState(note ?? "");
-  const changed = changedNote(draft, note) !== undefined;
+  const edited = useRef(false);
+  const pendingBlur = useRef(false);
+  const lastSent = useRef<string | undefined>(undefined);
+  const next = changedNote(draft, note);
+  const changed = next !== undefined;
   const status = noteStatus({ saving, failed, saved, changed });
+
+  useEffect(() => {
+    if (saving || !pendingBlur.current) return;
+    pendingBlur.current = false;
+    if (next === undefined || (failed && next === lastSent.current)) return;
+    lastSent.current = next;
+    onSave(next);
+  }, [saving, next, failed, onSave]);
+
+  const flushPendingBlur = useEffectEvent(() => {
+    if (!pendingBlur.current) return;
+    pendingBlur.current = false;
+    const pending = changedNote(draft, lastSent.current ?? note);
+    if (pending !== undefined) onSave(pending);
+  });
+
+  useEffect(() => () => flushPendingBlur(), []);
 
   return (
     <section className="max-w-measure space-y-2">
       <label htmlFor="report-note" className="sr-only">
-        {t.report.note.label}
+        {t.note.label}
       </label>
       <p id="report-note-help" className="text-sm text-muted-foreground">
-        {t.report.note.help}
+        {t.note.help}
       </p>
       <Textarea
         id="report-note"
         value={draft}
         maxLength={maxReportNoteLength}
         rows={3}
-        placeholder={t.report.note.placeholder}
+        placeholder={t.note.placeholder}
         aria-describedby="report-note-help report-note-status"
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          edited.current = true;
+          setDraft(event.target.value);
+        }}
+        onFocus={() => {
+          pendingBlur.current = false;
+        }}
         onBlur={() => {
-          const next = changedNote(draft, note);
-          if (next !== undefined && !saving) onSave(next);
+          if (saving) {
+            pendingBlur.current = edited.current;
+          } else if (next !== undefined) {
+            lastSent.current = next;
+            onSave(next);
+          }
         }}
         className="min-h-20"
       />
@@ -50,7 +82,7 @@ export function ReportNote({ note, saving, saved, failed, onSave }: ReportNotePr
           {status}
         </p>
         <p className="ml-auto shrink-0 text-muted-foreground tabular-nums">
-          {t.report.note.characters(
+          {t.note.characters(
             draft.length.toLocaleString(getIntlTag()),
             maxReportNoteLength.toLocaleString(getIntlTag()),
           )}

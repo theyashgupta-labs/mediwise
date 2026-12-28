@@ -318,6 +318,295 @@ test.each([503, "throws"])(
   },
 );
 
+function blocked(status: number) {
+  return new Response("<html>Access denied</html>", {
+    status,
+    headers: { "Content-Type": "text/html" },
+  });
+}
+
+const limited = { message: "Too many requests" };
+
+test.each([
+  { reply: "JSON 429", respond: () => Response.json(limited, { status: 429 }) },
+  { reply: "empty 429", respond: () => new Response(null, { status: 429 }) },
+  { reply: "HTML 429", respond: () => blocked(429) },
+  { reply: "HTML 403", respond: () => blocked(403) },
+  { reply: "empty 403", respond: () => new Response(null, { status: 403 }) },
+  {
+    reply: "invalid JSON 403",
+    respond: () =>
+      new Response("{", { status: 403, headers: { "Content-Type": "application/json" } }),
+  },
+])("a $reply on refresh keeps the session after one request", async ({ respond }) => {
+  const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return respond();
+  });
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error).toMatchObject({ name: "AuthRetryableFetchError", status: 429 });
+  expect(outage).toHaveBeenCalledOnce();
+  expect(stored()).toStrictEqual(expired);
+  expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+  expect(requests.map(({ method, url }) => [method, url])).toEqual([
+    ["POST", host + "/auth/v1/token?grant_type=refresh_token"],
+  ]);
+});
+
+test.each([
+  ...[404, 408, 409, 422, 505, 540, 599].map((status) => ({
+    reply: `JSON ${status}`,
+    respond: () => Response.json({ message: "Unavailable" }, { status }),
+  })),
+  { reply: "HTML 400", respond: () => blocked(400) },
+  { reply: "HTML 401", respond: () => blocked(401) },
+  { reply: "400 with an empty object", respond: () => Response.json({}, { status: 400 }) },
+  { reply: "400 with null", respond: () => Response.json(null, { status: 400 }) },
+  { reply: "401 with a string", respond: () => Response.json("Unauthorized", { status: 401 }) },
+  {
+    reply: "401 with an invalid API key",
+    respond: () => Response.json({ message: "Invalid API key" }, { status: 401 }),
+  },
+  { reply: "text 540", respond: () => new Response("Project paused", { status: 540 }) },
+  { reply: "200 with an empty object", respond: () => Response.json({}) },
+  { reply: "200 with null", respond: () => Response.json(null) },
+  { reply: "HTML 200", respond: () => blocked(200) },
+  ...["access_token", "refresh_token", "expires_in"].map((field) => ({
+    reply: `200 without ${field}`,
+    respond: () => Response.json({ ...session, [field]: undefined }),
+  })),
+])("a $reply on refresh preserves the expired session in storage", async ({ respond }) => {
+  const auth = await loadClient();
+  await auth.initialize();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return respond();
+  });
+
+  const { data } = await auth.getSession();
+  expect(requests[0]?.url).toBe(host + "/auth/v1/token?grant_type=refresh_token");
+  expect(stored()).toStrictEqual(expired);
+  expect(data.session).toBeNull();
+  expect(outage).toHaveBeenCalledOnce();
+});
+
+test.each([
+  { status: 403, body: { message: "Forbidden" } },
+  { status: 400, body: { message: "Invalid refresh token" } },
+  { status: 401, body: { message: "Invalid refresh token" } },
+  { status: 400, body: { msg: "Refresh Token Not Found" } },
+  { status: 401, body: { error_description: "Invalid REFRESH TOKEN" } },
+  { status: 400, body: { error: "invalid_grant" } },
+  ...[
+    "refresh_token_not_found",
+    "refresh_token_already_used",
+    "session_not_found",
+    "session_expired",
+    "user_banned",
+    "user_not_found",
+  ].flatMap((code) => [
+    { status: 400, body: { code } },
+    { status: 401, body: { error_code: code } },
+  ]),
+])("a JSON $status refusal with $body removes the session", async ({ status, body }) => {
+  const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
+  vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  const { error } = await pending;
+  expect(error).not.toBeNull();
+  if ("message" in body) expect(error).toMatchObject({ status, message: body.message });
+  expect(outage).not.toHaveBeenCalled();
+  expect(stored()).toBeNull();
+  expect(listener).toHaveBeenCalledExactlyOnceWith("SIGNED_OUT", null);
+});
+
+test("a refresh retries a broken 200 response stream and saves the new session", async () => {
+  const { auth } = await prepareSignOut();
+  const expired = { ...session, refresh_token: "old-refresh", expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  const broken = new ReadableStream({
+    start(controller) {
+      controller.error(new TypeError("Connection closed"));
+    },
+  });
+  const refresh = vi
+    .fn(async () => Response.json(session))
+    .mockImplementationOnce(async () => new Response(broken));
+  vi.stubGlobal("fetch", refresh);
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).data.session).toStrictEqual(session);
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(stored()).toStrictEqual(session);
+});
+
+test("a 429 immediately returns the session when its token has 20 seconds left", async () => {
+  const { auth, listener } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + 20 };
+  localStorage.setItem(key, JSON.stringify(current));
+  const refresh = vi.fn(async () => Response.json(limited, { status: 429 }));
+  vi.stubGlobal("fetch", refresh);
+
+  const finished = vi.fn();
+  const pending = auth.getSession().then(finished);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(finished).toHaveBeenCalledExactlyOnceWith({ data: { session: current }, error: null });
+  await pending;
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(stored()).toStrictEqual(current);
+  expect(outage).not.toHaveBeenCalled();
+  expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+});
+
+test("a limited refresh sends one POST without the static Response.json method", async () => {
+  const { auth } = await prepareSignOut();
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  class BrowserResponse extends Response {}
+  Object.defineProperty(BrowserResponse, "json", { value: undefined });
+  vi.stubGlobal("Response", BrowserResponse);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return new Response(null, { status: 429 });
+  });
+
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error).toMatchObject({ name: "AuthRetryableFetchError", status: 429 });
+  expect(stored()).toStrictEqual(expired);
+  expect(requests.map(({ method, url }) => [method, url])).toEqual([
+    ["POST", host + "/auth/v1/token?grant_type=refresh_token"],
+  ]);
+});
+
+test.each([
+  { reply: 429, expired: true, notified: true },
+  { reply: 429, expired: false, notified: false },
+  { reply: 403, expired: true, notified: true },
+  { reply: 403, expired: false, notified: false },
+  { reply: 540, expired: false, notified: false },
+  { reply: 503, expired: true, notified: false },
+  { reply: 503, expired: false, notified: false },
+  { reply: "network", expired: true, notified: false },
+  { reply: "network", expired: false, notified: false },
+] as const)(
+  "a refresh with $reply and expired=$expired gives notified=$notified",
+  async ({ reply, expired, notified }) => {
+    const { auth, listener } = await prepareSignOut();
+    const outage = vi.fn();
+    auth.onRefreshOutage(outage);
+    const seconds = expired ? -1 : 60;
+    const current = { ...session, expires_at: Math.floor(Date.now() / 1000) + seconds };
+    localStorage.setItem(key, JSON.stringify(current));
+    const refresh = vi.fn(async () => {
+      if (reply === "network") throw new TypeError("Failed to fetch");
+      return blocked(reply);
+    });
+    vi.stubGlobal("fetch", refresh);
+
+    const pending = auth.getSession();
+    await vi.advanceTimersByTimeAsync(26_000);
+    const result = await pending;
+    if (expired) expect(result.error?.name).toBe("AuthRetryableFetchError");
+    else expect(result.data.session).toStrictEqual(current);
+    if (reply === 503 || reply === "network") expect(refresh.mock.calls.length).toBeGreaterThan(1);
+    else expect(refresh).toHaveBeenCalledOnce();
+    expect(outage).toHaveBeenCalledTimes(notified ? 1 : 0);
+    expect(stored()).toStrictEqual(current);
+    expect(listener).not.toHaveBeenCalledWith("SIGNED_OUT", null);
+  },
+);
+
+test("limited refreshes notify at most once per expired refresh token", async () => {
+  const { auth } = await prepareSignOut();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const refresh = vi.fn(async () => blocked(429));
+  vi.stubGlobal("fetch", refresh);
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+
+  await auth.getSession();
+  expect(outage).toHaveBeenCalledOnce();
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(outage).toHaveBeenCalledOnce();
+
+  localStorage.setItem(key, JSON.stringify({ ...expired, refresh_token: "next-refresh" }));
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(outage).toHaveBeenCalledTimes(2);
+
+  localStorage.setItem(key, JSON.stringify(expired));
+  auth.forgetRefreshFailure();
+  await auth.getSession();
+  expect(refresh).toHaveBeenCalledTimes(4);
+  expect(outage).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  {
+    reply: "JSON 429",
+    respond: () => Response.json(limited, { status: 429 }),
+    error: { status: 429, message: limited.message },
+  },
+  {
+    reply: "HTML 403",
+    respond: () => blocked(403),
+    error: { name: "AuthUnknownError" },
+  },
+])("password sign-in preserves a $reply response", async ({ respond, error }) => {
+  const auth = await loadClient();
+  vi.stubGlobal("fetch", async () => respond());
+  expect((await auth.signInWithPassword(credentials)).error).toMatchObject(error);
+});
+
+test("forgetting a cached refresh failure lets a recovered service renew the session", async () => {
+  const { auth } = await prepareSignOut();
+  const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  const refresh = vi.fn(async () => Response.json({ message: "Unavailable" }, { status: 503 }));
+  vi.stubGlobal("fetch", refresh);
+  const pending = auth.getSession();
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect((await pending).error?.name).toBe("AuthRetryableFetchError");
+  expect(refresh).toHaveBeenCalled();
+
+  refresh.mockClear().mockImplementation(async () => Response.json(session));
+  expect((await auth.getSession()).error?.name).toBe("AuthRetryableFetchError");
+  expect(refresh).not.toHaveBeenCalled();
+  auth.forgetRefreshFailure();
+  expect((await auth.getSession()).data.session).toStrictEqual(session);
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+test("local sign-out without a stored session still emits SIGNED_OUT", async () => {
+  const { auth, listener } = await prepareSignOut();
+  await auth.signOut({ scope: "local" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith("SIGNED_OUT", null);
+});
+
 test("plain local sign-out emits SIGNED_OUT once on a rejected refresh", async () => {
   const { auth, listener } = await prepareSignOut();
   const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
@@ -550,3 +839,85 @@ test.each([401, 403, 503])(
     expect(requests[2]?.headers.get("Authorization")).toBe("Bearer fresh-access");
   },
 );
+
+test("a password update cannot use a different session read by the SDK after lookup", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.setItem(key, JSON.stringify(otherSession));
+    return result;
+  });
+  await expect(auth.updateUser({ password: "sample-password" })).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});
+
+test.each(["refresh", "switch"])(
+  "a pending locale update lets a password update use its own token after a %s",
+  async (change) => {
+    const { auth, finishUpdate } = await startUpdate();
+    const next = change === "switch" ? otherSession : freshSession;
+    if (change === "switch") {
+      const { startNewAccount } = await import("@/common/utils/account-generation");
+      startNewAccount(next.user.id);
+    }
+    localStorage.setItem(key, JSON.stringify(next));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json(next.user);
+    });
+    try {
+      const result = await auth.updateUser({ password: "another-password" });
+      expect(result.error).toBeNull();
+      const puts = requests.filter((request) => request.method === "PUT");
+      expect(puts.map((request) => request.headers.get("Authorization"))).toEqual([
+        "Bearer sample-access",
+        `Bearer ${next.access_token}`,
+      ]);
+    } finally {
+      if (change === "switch") {
+        await expect(finishUpdate()).rejects.toMatchObject({ name: "AccountChangedError" });
+      } else {
+        expect((await finishUpdate()).error).toBeNull();
+      }
+    }
+  },
+);
+
+test("a password update keeps the SDK's missing session error before the PUT", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.removeItem(key);
+    return result;
+  });
+  const { error } = await auth.updateUser({ password: "sample-password" });
+  expect(error?.name).toBe("AuthSessionMissingError");
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});
+
+test("a locale update keeps the refresh error when the SDK fails before the PUT", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
+    return result;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return Response.json({ message: "Invalid refresh token" }, { status: 400 });
+  });
+  const { error } = await auth.updateUser({ data: { locale: "en" } });
+  expect(error).toMatchObject({ status: 400, message: "Invalid refresh token" });
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});

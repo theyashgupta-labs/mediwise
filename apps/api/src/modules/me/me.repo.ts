@@ -1,8 +1,9 @@
 import type { AssistantAnswer, Narrative } from "@mediwise/shared";
-import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../../db/client.js";
 import { lockUserCredits, type Tx } from "../../db/deleted-accounts.js";
-import { isSelfOf } from "../../db/fragments.js";
+import { isSelfOf, retireJobs } from "../../db/fragments.js";
 import {
   assistantQuestions,
   assistantReviews,
@@ -30,10 +31,10 @@ import {
 } from "../../db/schema.js";
 import { type Cipher, cipherFor, forgetUserKey } from "../../db/user-keys.js";
 
-const ownedProfileIds = (tx: Tx, ownerUserId: string) =>
+const ownedProfileIds = (tx: Pick<Tx, "select">, ownerUserId: string) =>
   tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.ownerUserId, ownerUserId));
 
-const ownedReportIds = (tx: Tx, ownerUserId: string) =>
+const ownedReportIds = (tx: Pick<Tx, "select">, ownerUserId: string) =>
   tx
     .select({ id: reports.id })
     .from(reports)
@@ -57,10 +58,11 @@ export async function updateSelfName(ownerUserId: string, name: string) {
   return row && cipher.decrypt(row.name);
 }
 
-async function listFilesByOwner(tx: Tx, ownerUserId: string, cipher: Cipher, withFiles: boolean) {
-  if (!withFiles) return [];
-  const rows = await tx
+function listFilesByOwner(tx: Pick<Tx, "select">, ownerUserId: string) {
+  return tx
     .select({
+      id: reportFiles.id,
+      skipReason: reportFiles.skipReason,
       reportId: reportFiles.reportId,
       path: reportFiles.storagePath,
       name: reportFiles.name,
@@ -68,6 +70,16 @@ async function listFilesByOwner(tx: Tx, ownerUserId: string, cipher: Cipher, wit
     .from(reportFiles)
     .where(inArray(reportFiles.reportId, ownedReportIds(tx, ownerUserId)))
     .orderBy(asc(reportFiles.reportId), asc(reportFiles.pageIndex));
+}
+
+export async function listFilePathsByOwner(ownerUserId: string) {
+  const rows = await listFilesByOwner(db, ownerUserId);
+  return rows.map(({ id, path, skipReason }) => ({ id, path, skipReason }));
+}
+
+async function exportFiles(tx: Tx, ownerUserId: string, cipher: Cipher, withFiles: boolean) {
+  if (!withFiles) return [];
+  const rows = await listFilesByOwner(tx, ownerUserId);
   return rows.map((row) => ({ ...row, name: cipher.decrypt(row.name) }));
 }
 
@@ -85,6 +97,27 @@ export async function deleteAllByOwner(ownerUserId: string, log: { userIdHash: s
       .update(paymentOrders)
       .set({ userId: null })
       .where(eq(paymentOrders.userId, ownerUserId));
+    const purchase = alias(creditsLedger, "purchase");
+    const orderPurchase = tx
+      .select({ id: purchase.id })
+      .from(purchase)
+      .where(
+        and(
+          eq(purchase.paymentOrderId, creditsLedger.paymentOrderId),
+          eq(purchase.reason, "purchase"),
+        ),
+      );
+    await tx
+      .update(creditsLedger)
+      .set({ userId: null, note: sql`split_part(${creditsLedger.note}, ':', 1)` })
+      .where(
+        and(
+          eq(creditsLedger.userId, ownerUserId),
+          eq(creditsLedger.reason, "refund"),
+          isNotNull(creditsLedger.paymentOrderId),
+          notExists(orderPurchase),
+        ),
+      );
     await tx
       .update(creditsLedger)
       .set({ userId: null, note: null })
@@ -108,14 +141,12 @@ export async function deleteAllByOwner(ownerUserId: string, log: { userIdHash: s
       .select({ total: count() })
       .from(consentRecords)
       .where(eq(consentRecords.userId, ownerUserId));
-    await tx
-      .delete(jobs)
-      .where(
-        or(
-          eq(jobs.userId, ownerUserId),
-          ids.length > 0 ? inArray(sql`${jobs.payload}->>'reportId'`, ids) : undefined,
-        ),
-      );
+    const ownedJobs = or(
+      eq(jobs.userId, ownerUserId),
+      eq(sql`${jobs.payload}->>'userId'`, ownerUserId),
+      inArray(sql`${jobs.payload}->>'reportId'`, ids),
+    );
+    await retireJobs(tx, ownedJobs, null);
     const files = await tx
       .delete(reportFiles)
       .where(inArray(reportFiles.reportId, ownedReportIds(tx, ownerUserId)));
@@ -331,7 +362,7 @@ export async function exportByOwner(ownerUserId: string, withFiles = false) {
       const activity = await exportQuestionsAndConsents(tx, ownerUserId, cipher);
       const sharing = await exportShares(tx, ownerUserId);
       const billing = await exportBilling(tx, ownerUserId);
-      const files = await listFilesByOwner(tx, ownerUserId, cipher, withFiles);
+      const files = await exportFiles(tx, ownerUserId, cipher, withFiles);
       return { data: { ...records, ...details, ...activity, ...sharing, ...billing }, files };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

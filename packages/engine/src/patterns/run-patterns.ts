@@ -1,4 +1,8 @@
-import { derived, markers, type Marker } from "../catalog/index.js";
+import {
+  bloodSugarCopy,
+  catalogWithStudiesByKey as entries,
+  reportPattern,
+} from "../catalog/index.js";
 import { round } from "../normalise.js";
 import { bySeverity, withUnit } from "../rank.js";
 import type {
@@ -15,7 +19,6 @@ import { links, patterns } from "./catalog.js";
 import { linkOnlyNegation, negation, sentenceNegation, unassertedFinding } from "./negation.js";
 
 const maxDoctorQuestions = 8;
-const entries = new Map<string, Marker>([...markers, ...derived].map((e) => [e.key, e]));
 
 type Results = Map<string, MarkerResult>;
 
@@ -145,7 +148,8 @@ function matchPatterns(
   list: Pattern[],
   output: Pick<EngineOutput, "markers" | "derived">,
   studies: PatternStudy[],
-): PatternMatch[] {
+) {
+  const partial = new Map<string, MatchedCondition[]>();
   const results: Results = new Map(
     [...output.markers, ...output.derived].map((result) => [result.markerKey, result]),
   );
@@ -158,15 +162,23 @@ function matchPatterns(
     }));
     const matched = checked.flatMap((item) => (item.matched ? [item.matched] : []));
     const requiredHold = checked.every((item) => !item.condition.required || item.matched);
-    if (!requiredHold || matched.length < minMatches) return [];
+    if (!requiredHold || matched.length < minMatches) {
+      partial.set(pattern.key, matched);
+      return [];
+    }
     return [
       study ? { ...pattern, matched, studyIds: seen.map(({ id }) => id) } : { ...pattern, matched },
     ];
   });
-  return [
+  const matches: PatternMatch[] = [
     ...found.filter((match) => match.severity === "risk"),
     ...found.filter((match) => match.severity === "watch"),
   ];
+  return { matches, partial };
+}
+
+export function evaluatePatterns(output: Pick<EngineOutput, "markers" | "derived">) {
+  return matchPatterns(patterns, output, []);
 }
 
 /**
@@ -175,8 +187,14 @@ function matchPatterns(
  * @remarks
  * A pattern matches when all its required conditions hold and at least `minMatches` conditions hold in total.
  */
-export function runPatterns(output: Pick<EngineOutput, "markers" | "derived">): PatternMatch[] {
-  return matchPatterns(patterns, output, []);
+export function runPatterns(
+  output: Pick<EngineOutput, "markers" | "derived">,
+  readings = output.markers,
+): PatternMatch[] {
+  return evaluatePatterns(output).matches.map((match) => {
+    if (match.key !== "prediabetes") return match;
+    return { ...match, askDoctor: reportPattern(match, readings).askDoctor };
+  });
 }
 
 /** Checks the link patterns, which join a printed study result with the markers of the same visit. */
@@ -184,7 +202,7 @@ export function runLinks(
   output: Pick<EngineOutput, "markers" | "derived">,
   studies: PatternStudy[],
 ): PatternMatch[] {
-  return matchPatterns(links, output, studies);
+  return matchPatterns(links, output, studies).matches;
 }
 
 /** Asks the doctor about one marker with risk status. */
@@ -204,6 +222,10 @@ export function buildDoctorQuestions(
     .filter((result) => result.status === "risk")
     .sort((a, b) => bySeverity({ result: a }, { result: b }))
     .map(riskQuestion);
-  const questions = new Set([...matches.flatMap((match) => match.askDoctor), ...markerQuestions]);
+  const copy = bloodSugarCopy(results);
+  const questions = new Set([
+    ...matches.flatMap((match) => match.askDoctor.map(copy.replace)),
+    ...markerQuestions,
+  ]);
   return [...questions].slice(0, maxDoctorQuestions);
 }

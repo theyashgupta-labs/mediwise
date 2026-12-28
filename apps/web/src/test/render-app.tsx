@@ -1,5 +1,11 @@
 import { onlineManager } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, cleanup, configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InferResponseType } from "hono/client";
@@ -9,6 +15,7 @@ import { vi } from "vitest";
 import { Providers } from "@/app/providers";
 import { router } from "@/app/router";
 import { setLocale } from "@/common/hooks/use-locale";
+import { startNewAccount } from "@/common/utils/account-generation";
 import type { Locale } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import type { api } from "@/lib/api";
@@ -55,17 +62,17 @@ export const me: InferResponseType<typeof api.me.$get, 200> = {
 };
 
 /**
- * jsdom lacks the layout and pointer APIs that Radix Select and sonner call.
+ * Adds the layout and pointer APIs that Radix Select and sonner call, where jsdom lacks them.
  *
  * @remarks
- * These are browser stand-ins, not fakes of app code. Each one does nothing, as a headless browser would.
+ * Each one is a do-nothing browser stand-in. `matchMedia` replaces the jsdom one, so each test starts with the phone layout.
  */
 function polyfillBrowser() {
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.releasePointerCapture ??= () => undefined;
   Element.prototype.scrollIntoView ??= () => undefined;
   window.scrollTo = () => undefined;
-  window.matchMedia ??= (query: string) =>
+  window.matchMedia = (query: string) =>
     ({
       matches: false,
       media: query,
@@ -86,6 +93,18 @@ queryClient.setDefaultOptions({
   queries: { ...defaults.queries, retry: false },
 });
 configure({ asyncUtilTimeout: 3000 });
+
+export async function preloadAppRoutes(...ids: (keyof typeof router.routesById)[]) {
+  await Promise.all(ids.map((id) => router.routesById[id].options.component?.preload?.()));
+}
+
+export function renderWithRouter(ui: ReactNode) {
+  const memoryRouter = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  });
+  return render(<RouterContextProvider router={memoryRouter}>{ui}</RouterContextProvider>);
+}
 
 export function problem(status: number, title = "Request failed") {
   return Response.json(
@@ -125,6 +144,7 @@ export function familyNetwork(handlers: Record<string, Handler> = {}) {
     "GET /me": () => me,
     "GET /profiles": () => [selfProfile, memberProfile],
     "GET /reports": () => ({ items: [], nextCursor: null }),
+    "GET /reports/siblings": () => ({ items: [] }),
     ...handlers,
   });
 }
@@ -143,11 +163,15 @@ export async function switchProfile(name: RegExp) {
 /**
  * Stores a Supabase session the way the client does after sign-in, so no auth call is needed.
  */
-function storeSession(locale: Locale, metadata: Record<string, unknown> = {}) {
+function storeSession(
+  locale: Locale,
+  metadata: Record<string, unknown> = {},
+  accessToken = "test-access-token",
+) {
   localStorage.setItem(
     "sb-localhost-auth-token",
     JSON.stringify({
-      access_token: "test-access-token",
+      access_token: accessToken,
       refresh_token: "test-refresh-token",
       token_type: "bearer",
       expires_in: 3600,
@@ -164,6 +188,11 @@ function storeSession(locale: Locale, metadata: Record<string, unknown> = {}) {
       },
     }),
   );
+}
+
+export function refuseAfterTokenChange() {
+  storeSession("en", {}, crypto.randomUUID());
+  return problem(401);
 }
 
 /**
@@ -188,8 +217,9 @@ export async function renderApp(
       <RouterProvider router={router} />
     </Providers>,
   );
-  await act(() => router.navigate({ href: path, replace: true }));
-  return { ...view, onlineManager };
+  const navigate = (href: string) => act(() => router.navigate({ href, replace: true }));
+  await navigate(path);
+  return { ...view, onlineManager, navigate };
 }
 
 /** Renders one container inside the app providers, for a page that has no route. */
@@ -202,12 +232,20 @@ export async function renderInApp(ui: ReactNode, { locale = "en" }: { locale?: L
  * Unmounts the page and forgets the session, the cache, storage, toasts and the fake network.
  *
  * @remarks
- * Sonner keeps toasts in a module store, so a toast would otherwise show again in the next test.
+ * Sonner keeps toasts and jsdom keeps its frame timer across tests, and a dropped fake timer stops all later frames.
  */
 export function resetApp() {
   toast.getToasts().forEach(({ id }) => toast.dismiss(id));
   cleanup();
+  startNewAccount();
   queryClient.clear();
+  if (vi.isFakeTimers()) {
+    try {
+      vi.runOnlyPendingTimers();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
   localStorage.clear();
   vi.unstubAllGlobals();
 }

@@ -1,3 +1,4 @@
+import { maxReportPages } from "@mediwise/shared";
 import { plural } from "../plural";
 import { formatCount } from "../locales";
 
@@ -21,7 +22,7 @@ export const reports = {
     submit: "Read my report",
     drop: "Drop your report here, or choose files",
     limits: (files: number, each: number, total: number) =>
-      `Up to ${files} PDFs or photos, ${each} MB each and ${total} MB in total`,
+      `Up to ${files} PDFs or photos, ${each} MB each and ${total} MB in total. Upload up to ${maxReportPages} pages per report.`,
     tips: [
       "Use daylight or a bright room.",
       "Fit one full page in each photo.",
@@ -33,19 +34,32 @@ export const reports = {
     fileSize: (size: string) => `${size} MB`,
     uploadingFile: (name: string) => `Uploading ${name}`,
     uploaded: "Uploaded",
+    earlierUploadKept:
+      "Your earlier upload stays in your reports. It uses 1 credit only if we can read it.",
+    earlierUploadNotStopped: "We could not stop your earlier upload. It can use 1 credit.",
+    earlierUploadStopped:
+      "Your earlier upload stays in your reports. To read it, open it within 1 hour and select Read it again.",
     remove: (name: string) => `Remove ${name}`,
+    sharedPrompt: (count: number) =>
+      plural("en", count, {
+        one: "Another app shared 1 file. Add it only if you shared it.",
+        other: `Another app shared ${formatCount("en", count)} files. Add them only if you shared them.`,
+      }),
+    addShared: "Add",
+    removeShared: "Remove",
     shared: (count: number) =>
       `We added ${plural("en", count, { one: `${formatCount("en", count)} file`, other: `${formatCount("en", count)} files` })} from another app. Check the profile. Then select Read my report.`,
     photo: {
       small: "This photo is small. Take it again closer to the page.",
       dark: "This photo is dark. Take it again in good light.",
-      blurred: "This photo is blurred. Hold the phone still and take it again.",
+      blurred: "This photo is blurred. Hold the phone still. Take it again.",
     },
     errors: {
       tooMany: (max: number) => `Upload up to ${max} files`,
       tooLarge: (name: string, max: number) => `${name} is larger than ${max} MB`,
       tooLargeTogether: (max: number) => `These files are larger than ${max} MB together`,
-      wrongType: "Upload a PDF or photos in JPEG, PNG, HEIC or WebP",
+      wrongType: "Upload a PDF or photos in JPEG, PNG or WebP",
+      unreadable: "MediWise could not read some files. Select those files again.",
       longName: "Rename the file to 255 characters or fewer",
       failed: "The upload failed. Try again.",
       notUploaded: (name: string) => `${name} did not upload`,
@@ -60,7 +74,7 @@ export const reports = {
     linkLabel: "Link to this report",
     copy: "Copy",
     copied: "Copied",
-    copyError: "We could not copy the link. Select the link and copy it.",
+    copyError: "We could not copy the link. Select the link. Then copy it.",
     endsOn: (date: string) => `This link ends on ${date}.`,
     end: "End link",
     ending: "Ending the link",
@@ -74,10 +88,14 @@ export const reports = {
     notOpened: "Not opened yet.",
     opened: (count: number, date: string) =>
       `Opened ${plural("en", count, { one: `${formatCount("en", count)} time`, other: `${formatCount("en", count)} times` })}. Last opened on ${date}.`,
+    offline: "Connect to the internet to see this shared report.",
     endedTitle: "This link has ended",
-    endedBody: "Ask the person who sent you this link for a new link.",
+    endedBody: "Request a new link from the person who sent you this one.",
   },
   export: {
+    unreadValues: "We could not check every value on this report.",
+    unreadRanges: "We could not read every lab range in this report.",
+    unchecked: "We could not check every page of this report.",
     title: "Report summary",
     downloadPdf: "Download PDF",
     pdfHint: "In the print window, select Save as PDF. On a phone, select Share.",

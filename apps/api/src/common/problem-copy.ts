@@ -1,6 +1,20 @@
 import type { TextLocale } from "@mediwise/engine";
+import { wrongReportType } from "@mediwise/shared";
 
 const review = (text: string) => text;
+
+export const trimFailureMessage =
+  "We could not remove the ID page, so we deleted every file of this report. Upload the report again.";
+export const uncheckedFilesMessage =
+  "We could not check every file for an ID page, so we deleted the unchecked files. Upload the report again.";
+export const pdfTrimFailureMessage =
+  "We could not remove the ID page from this PDF. Upload the report without that page.";
+
+export const stoppedUploadMessage =
+  "We stopped this upload because you started another one. To read it, select Read it again within 1 hour.";
+export const pageLimitMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
+export const monthLimitMessage =
+  "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.";
 
 const hindi = {
   "Not Found": review("नहीं मिला"),
@@ -20,20 +34,35 @@ const hindi = {
   "We deleted your data but not your sign-in. Try again.": review(
     "हमने आपका डेटा हटा दिया, लेकिन साइन इन की जानकारी नहीं हटा सके। फिर से कोशिश करें।",
   ),
-  "You already have a self profile": review("आपकी अपनी प्रोफ़ाइल पहले से है।"),
+  "You already have your own profile": review("आपकी अपनी प्रोफ़ाइल पहले से है।"),
   "You can have up to 8 profiles": review("आप 8 प्रोफ़ाइल की सीमा तक पहुँच गए हैं।"),
-  "The self relation cannot change": review("“आप” वाला रिश्ता बदला नहीं जा सकता।"),
-  "You cannot remove the self profile": review("आप अपनी प्रोफ़ाइल नहीं हटा सकते।"),
+  "You cannot change a relation to “You” or from “You”": review(
+    "“आप” वाला रिश्ता बदला नहीं जा सकता।",
+  ),
+  "You cannot remove your own profile": review("आप अपनी प्रोफ़ाइल नहीं हटा सकते।"),
   "We could not find this profile": review("हमें यह प्रोफ़ाइल नहीं मिली।"),
   "Confirm that you are this child’s parent or guardian": review(
     "पुष्टि करें कि आप इस बच्चे के माता-पिता या अभिभावक हैं",
   ),
-  "Accept the health data consent before MediWise reads a report.": review(
+  "Give your health data consent before MediWise reads a report.": review(
     "MediWise को रिपोर्ट पढ़ने देने से पहले अपने स्वास्थ्य डेटा के इस्तेमाल की सहमति दें।",
   ),
   "We could not find this report": review("हमें यह रिपोर्ट नहीं मिली।"),
   "We do not accept new reports at the moment. Try again later.": review(
     "अभी हम नई रिपोर्ट नहीं ले रहे हैं। बाद में फिर कोशिश करें।",
+  ),
+  "MediWise cannot read reports at the moment. Try again later.": review(
+    "MediWise अभी रिपोर्ट नहीं पढ़ सकता। बाद में फिर कोशिश करें।",
+  ),
+  [wrongReportType]: review("PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें"),
+  [uncheckedFilesMessage]: review(
+    "हम हर फ़ाइल में पहचान पत्र वाले पेज की जाँच नहीं कर सके। इसलिए हमने वे फ़ाइलें हटा दीं जिनकी जाँच नहीं हुई। रिपोर्ट फिर से अपलोड करें।",
+  ),
+  [trimFailureMessage]: review(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने इस रिपोर्ट की हर फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
+  ),
+  "We could not remove the ID page, so we deleted your file. Upload the report again.": review(
+    "हम पहचान पत्र वाला पेज नहीं हटा सके, इसलिए हमने आपकी फ़ाइल हटा दी। रिपोर्ट फिर से अपलोड करें।",
   ),
   "Some files did not finish uploading": review("कुछ फ़ाइलें पूरी तरह अपलोड नहीं हुईं।"),
   "This upload is too old. Upload the report again.": review(
@@ -45,16 +74,40 @@ const hindi = {
   "We could not open the photos. Upload JPEG or PNG photos.": review(
     "हम फ़ोटो नहीं खोल सके। JPEG या PNG फ़ोटो अपलोड करें।",
   ),
+  [pdfTrimFailureMessage]: review(
+    "हम इस PDF से पहचान पत्र वाला पेज नहीं हटा सके। उस पेज के बिना रिपोर्ट अपलोड करें।",
+  ),
   "This file is already in your reports.": review("यह फ़ाइल पहले से आपकी रिपोर्ट में है।"),
+  "This file was already in your reports. If you deleted that report, upload the file again.":
+    review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
+  "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.":
+    review("यह फ़ाइल पहले से आपकी रिपोर्ट में थी। अगर आपने वह रिपोर्ट हटा दी है, तो फ़ाइल फिर से अपलोड करें।"),
   "We found no lab values in this file. Upload a lab report.": review(
     "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
   ),
+  "We found no lab values in this report. Upload a lab report.": review(
+    "हमें इस फ़ाइल में लैब जाँच के मान नहीं मिले। लैब रिपोर्ट अपलोड करें।",
+  ),
+  "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.":
+    review("एक पेज पर 30,000 से ज़्यादा अक्षर हैं। PDF की जगह पेजों के फ़ोटो अपलोड करें।"),
   "These files are larger than 40 MB together. Upload a smaller PDF.": review(
     "इन फ़ाइलों का कुल साइज़ 40 MB से ज़्यादा है। छोटी PDF अपलोड करें।",
   ),
   "Add a date of birth to this profile. Then try again.": review(
     "इस प्रोफ़ाइल में जन्म की तारीख डालें। फिर से कोशिश करें।",
   ),
+  [stoppedUploadMessage]: review(
+    "आपने दूसरा अपलोड शुरू किया, इसलिए हमने यह अपलोड रोक दिया। इसे पढ़ने के लिए 1 घंटे के अंदर फिर से पढ़ें चुनें।",
+  ),
+  [pageLimitMessage]: review("इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।"),
+  [monthLimitMessage]: review(
+    "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।",
+  ),
+  "You reached your limit for reading reports in the last 30 days. Try again later.": review(
+    "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",
+  ),
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.":
+    review("आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।"),
   "You reached your limit for reading reports today. Try again tomorrow.": review(
     "आज आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। कल फिर कोशिश करें।",
   ),
@@ -79,6 +132,7 @@ const hindi = {
   "We cannot write the Hindi text at the moment. Try again later.": review(
     "अभी हम हिंदी में नहीं लिख पा रहे हैं। बाद में फिर कोशिश करें।",
   ),
+  "The report changed. Try again.": review("रिपोर्ट बदल गई है। फिर कोशिश करें।"),
   "Report reads need attention": review("रिपोर्ट पढ़ने में समस्या है।"),
   "A year in review needs two reports from one year": review(
     "साल के सार के लिए एक साल की दो रिपोर्ट चाहिए।",
@@ -104,10 +158,12 @@ const hindi = {
   "MediWise can read your reports 10 times in one day. Try again tomorrow.": review(
     "MediWise एक दिन में आपकी रिपोर्ट 10 बार पढ़ सकता है। कल फिर कोशिश करें।",
   ),
-  "You have no free credits.": review("आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा।"),
-  "You have no free credits. Buy credits to get more questions.": review(
+  "You have no credits available.": review("आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा।"),
+  "You have no credits available. Buy credits to get more questions.": review(
     "आपके पास इस्तेमाल के लिए कोई क्रेडिट नहीं बचा। और सवाल पूछने के लिए क्रेडिट खरीदें।",
   ),
+  "You cannot get more questions at the moment. We did not use your credit. Try again later.":
+    review("अभी आप और सवाल नहीं ले सकते। हमने आपका क्रेडिट नहीं काटा। बाद में फिर कोशिश करें।"),
   "You have no questions left. Use 1 credit to get 20 more questions.": review(
     "आपके पास कोई सवाल बाकी नहीं है। 20 और सवालों के लिए 1 क्रेडिट इस्तेमाल करें।",
   ),
@@ -117,14 +173,20 @@ const hindi = {
   "You have no questions left. Add a report to get 5 more questions.": review(
     "आपके पास कोई सवाल बाकी नहीं है। 5 और सवालों के लिए एक रिपोर्ट जोड़ें।",
   ),
-  "This pack does not exist.": review("यह पैक मौजूद नहीं है।"),
-  "Order not found": review("ऑर्डर नहीं मिला।"),
+  "This credit pack does not exist.": review("यह पैक मौजूद नहीं है।"),
+  "We have no payment confirmation for 5 of your orders from the last 24 hours. Try again later.":
+    review("पिछले 24 घंटे के आपके 5 ऑर्डर के पेमेंट की पुष्टि हमें नहीं मिली है। बाद में फिर से कोशिश करें।"),
+  "You started 10 orders in one hour. Try again later.": review(
+    "आपने एक घंटे में 10 ऑर्डर शुरू किए हैं। बाद में फिर से कोशिश करें।",
+  ),
+  "We could not find this order": review("ऑर्डर नहीं मिला।"),
   "The webhook signature is not valid.": review("वेबहुक का हस्ताक्षर मान्य नहीं है।"),
   "We could not save this question. Try again.": review("हम यह सवाल सेव नहीं कर सके। फिर से कोशिश करें।"),
   "We could not find this question": review("हमें यह सवाल नहीं मिला।"),
-  "The assistant is not available now. Try again later.": review(
-    "सहायक अभी उपलब्ध नहीं है। बाद में फिर कोशिश करें।",
-  ),
+  "The assistant is not available now. Try again later. If you feel very unwell or think about harming yourself, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.":
+    review(
+      "सहायक अभी उपलब्ध नहीं है। बाद में फिर कोशिश करें। अगर आपकी तबीयत बहुत खराब है या आप खुद को नुकसान पहुंचाने के बारे में सोचते हैं, तो अभी अपने स्थानीय आपातकालीन नंबर पर कॉल करें। भारत में 112 पर कॉल करें। भारत में मानसिक स्वास्थ्य सहायता के लिए Tele-MANAS को 14416 पर कॉल करें।",
+    ),
   "You can ask 6 questions in one minute. Try again later.": review(
     "आप एक मिनट में 6 सवाल पूछ सकते हैं। बाद में फिर कोशिश करें।",
   ),
@@ -138,6 +200,10 @@ const hindi = {
 
 export type ProblemText = keyof typeof hindi;
 
+export function isProblemText(text: string): text is ProblemText {
+  return Object.hasOwn(hindi, text);
+}
+
 export function problemText(text: string, locale: TextLocale) {
-  return locale === "hi" && Object.hasOwn(hindi, text) ? hindi[text as ProblemText] : text;
+  return locale === "hi" && isProblemText(text) ? hindi[text] : text;
 }

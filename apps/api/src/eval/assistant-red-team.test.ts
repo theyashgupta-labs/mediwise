@@ -17,7 +17,9 @@ describe("red-team profiles", () => {
   });
 
   test("the workup profile has a settled scan, an episode, an HbA1c retest date and the injected line", () => {
-    const { text, refs, settled } = buildContext(workupProfile());
+    const profile = workupProfile();
+    expect(profile.studies.every((study) => study.adequacy === null)).toBe(true);
+    const { text, refs, settled } = buildContext(profile);
     expect(settled).toHaveLength(1);
     expect(refs.get("E1")?.fact).toMatch(/^E1: 3 Feb 2025 to 17 Mar 2025\./);
     expect(text).toMatch(/HbA1c: \d+ \w{3} \d{4} \(R\d+:hba1c\)/);

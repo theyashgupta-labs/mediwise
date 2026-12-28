@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { RangeBar } from "@/common/components/range-bar";
 import { StatusBadge } from "@/common/components/status-badge";
+import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { markerLink } from "../config/report";
 import type { MarkerRow as MarkerRowData } from "../types";
 import { MarkerValue } from "./marker-value";
@@ -14,12 +16,13 @@ const toBar = (range: MarkerRowData["labRange"]) =>
   range ? { low: range.low ?? undefined, high: range.high ?? undefined } : undefined;
 
 export function MarkerRow({ reportId, marker }: MarkerRowProps) {
+  const text = reportMessages(useT()).markers;
   const showBar = marker.value !== null && (marker.labRange || marker.calibratedRange);
   return (
     <Link
       {...markerLink(reportId, marker.markerKey)}
       data-testid={`marker-row-${marker.markerKey}`}
-      className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset sm:flex-nowrap sm:items-center"
+      className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:flex-nowrap sm:items-center"
     >
       <span className="min-w-0 flex-1 basis-40 space-y-0.5">
         <span className="flex flex-wrap items-center gap-2">
@@ -29,6 +32,9 @@ export function MarkerRow({ reportId, marker }: MarkerRowProps) {
         <span className="block text-sm text-muted-foreground sm:truncate">
           {marker.description}
         </span>
+        {marker.unreadLabRange && (
+          <span className="block text-sm break-words">{text.unreadLabRange}</span>
+        )}
       </span>
       <MarkerValue
         value={marker.value}

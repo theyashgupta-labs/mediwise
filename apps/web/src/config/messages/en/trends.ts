@@ -3,6 +3,7 @@ import { formatCount } from "../locales";
 
 export const trends = {
   direction: { improving: "Improving", worsening: "Worsening", stable: "Stable" },
+  changedBy: (change: string) => `Changed by ${change}`,
   verdict: {
     improved: "Improved",
     worsened: "Worsened",
@@ -45,9 +46,12 @@ export const trends = {
     clearFilters: "Clear filters",
   },
   watch: {
-    title: "Keep an eye on",
+    title: "Needs attention",
     description: "Markers at risk or watch on the latest value, or worse than the value before.",
     none: "No marker is at risk, at watch or worse than before.",
+    unreadValues: "We could not check every value on your reports.",
+    unreadRanges: "We could not read every lab range in your reports.",
+    unchecked: "We could not check every page of your reports.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
     worsening: (change: string) => `Worsening, ${change}`,
   },
@@ -83,7 +87,7 @@ export const trends = {
     sinceBefore: "since the report before",
     band: "Optimal range for your profile",
     labNote: (n: number) =>
-      `This chart has results from ${formatCount("en", n)} labs. Ranges can differ by lab.`,
+      `This chart shows values from ${formatCount("en", n)} labs. Ranges can differ by lab.`,
   },
   compare: {
     title: "Compare reports",

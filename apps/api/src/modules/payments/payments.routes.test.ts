@@ -6,6 +6,10 @@ import { Hono } from "hono";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { log } from "../../middleware/logger.js";
+import { paymentPacks } from "./payments.config.js";
+import { findOrderById, insertOrder } from "./payments.repo.js";
+import { paymentRule } from "./payments.refunds.js";
 import { paymentsRoutes, paymentsWebhookRoutes } from "./payments.routes.js";
 
 type Order = {
@@ -19,46 +23,89 @@ type Order = {
 };
 
 const store = vi.hoisted(() => ({
+  listJobsThisMonth: vi.fn(async () => [{ outputTokens: 1000 }]),
   orders: [] as Order[],
   ledger: [] as {
     userId: string;
     delta: number;
     reason: string;
     paymentRef: string;
+    note: string | null;
     orderId: string;
+    amount: number;
   }[],
+}));
+
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: store.listJobsThisMonth,
+  listQuestionsThisMonth: async () => [],
 }));
 
 vi.mock("./payments.repo.js", () => {
   /** Inserts a ledger row unless it breaks a unique index: one `paymentRef`, one purchase per order. */
-  const insertLedger = (order: Order, delta: number, reason: string, paymentRef: string) => {
+  const insertLedger = (
+    order: Order,
+    delta: number,
+    reason: string,
+    paymentRef: string,
+    amount = 0,
+  ) => {
     const taken = store.ledger.some(
       (row) =>
         row.paymentRef === paymentRef ||
         (reason === "purchase" && row.reason === "purchase" && row.orderId === order.id),
     );
     if (taken) return false;
-    store.ledger.push({ userId: order.userId, delta, reason, paymentRef, orderId: order.id });
+    store.ledger.push({
+      userId: order.userId,
+      delta,
+      reason,
+      paymentRef,
+      note: null,
+      orderId: order.id,
+      amount,
+    });
     return true;
   };
+  const rowsFor = (order: Order) => store.ledger.filter((row) => row.orderId === order.id);
   return {
-    insertOrder: async (order: Order) => {
+    insertOrder: vi.fn(async (order: Order) => {
       store.orders.push({ ...order, providerPaymentId: null, status: "created" });
-    },
-    findUserOrder: async (userId: string, id: string) => {
-      const order = store.orders.find((row) => row.id === id && row.userId === userId);
-      return order && { id: order.id, status: order.status, credits: order.credits };
-    },
-    findOrderById: async (id: string) => store.orders.find((order) => order.id === id),
+    }),
+    findUserOrder: async (userId: string, id: string) =>
+      store.orders.find((row) => row.id === id && row.userId === userId),
+    findOrderLedger: async (userId: string, id: string) =>
+      store.ledger.filter((row) => row.orderId === id && row.userId === userId),
+    findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
     recordPurchase: async (order: Order, paymentId: string) => {
-      if (!insertLedger(order, order.credits, "purchase", paymentId)) return false;
-      Object.assign(order, { status: "paid", providerPaymentId: paymentId });
-      return true;
+      const start = store.ledger.length;
+      const inserted = insertLedger(order, order.credits, "purchase", paymentId);
+      const result = paymentRule(order, rowsFor(order), paymentId);
+      if (!result.purchase) return false;
+      for (const note of result.purchaseNotes) result.purchase.note = note;
+      for (const { delta, reason, note } of result.adjustments) {
+        insertLedger(order, delta, reason, `adjustment-${store.ledger.length}`);
+        store.ledger.at(-1)!.note = note;
+      }
+      for (const status of result.statusWrites) order.status = status;
+      if (inserted) order.providerPaymentId = paymentId;
+      if (store.ledger.length === start) return false;
+      return { credits: store.ledger.slice(start).reduce((sum, row) => sum + row.delta, 0) };
     },
-    recordRefund: async (order: Order, refundId: string, credits: number) => {
-      if (!insertLedger(order, -credits, "refund", refundId)) return false;
-      order.status = "refunded";
-      return true;
+    recordRefund: async (
+      order: Order,
+      refundId: string,
+      amount: number,
+      creditsOwed: (totalPaise: number) => number,
+      paymentId?: string,
+    ) => {
+      if (!insertLedger(order, 0, "refund", refundId, amount)) return undefined;
+      const row = store.ledger.at(-1)!;
+      row.note = paymentId ? `${amount}:${paymentId}` : String(amount);
+      const result = paymentRule(order, rowsFor(order), undefined, creditsOwed);
+      row.delta = -result.debit;
+      order.status = result.status;
+      return result.debit;
     },
   };
 });
@@ -121,6 +168,7 @@ async function buyPack(packId: string, extra: Record<string, unknown> = {}) {
 const balance = () => store.ledger.reduce((sum, row) => sum + row.delta, 0);
 
 beforeEach(() => {
+  vi.mocked(findOrderById).mockClear();
   store.orders.length = 0;
   store.ledger.length = 0;
   cashfreeOrders.length = 0;
@@ -137,6 +185,37 @@ test("with the flag off every payments route answers 404 and no Cashfree order i
   expect((await app.request(`/payments/orders/${fixtureOrderId}`)).status).toBe(404);
   expect(cashfreeOrders).toEqual([]);
 });
+
+test("a failed budget check logs the error and keeps packs available", async () => {
+  env.CLAUDE_HARD_STOP = false;
+  const error = new Error("budget unavailable");
+  store.listJobsThisMonth.mockRejectedValueOnce(error);
+  const errors = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  try {
+    const res = await app.request("/payments/packs");
+    expect(res.status).toBe(200);
+    const expected = paymentPacks.map((pack) => ({ ...pack, readsPaused: false }));
+    expect(await res.json()).toEqual(expected);
+    expect(errors).toHaveBeenCalledWith(expect.any(String), error);
+    expect((await buyPack("pack_5")).res.status).toBe(201);
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test.each(["active", "hard stop", "monthly cap"])(
+  "each pack reports the read state and checkout stays available (%s)",
+  async (state) => {
+    env.CLAUDE_HARD_STOP = state === "hard stop";
+    env.CLAUDE_MONTHLY_CAP_CENTS = state === "monthly cap" ? 1 : 2000;
+    const res = await app.request("/payments/packs");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(
+      paymentPacks.map((pack) => ({ ...pack, readsPaused: state !== "active" })),
+    );
+    expect((await buyPack("pack_5")).res.status).toBe(201);
+  },
+);
 
 test("an order takes its amount and credits from the pack config, never from the client", async () => {
   const { res, body } = await buyPack("pack_5", { amount: 100, credits: 500 });
@@ -165,6 +244,14 @@ test("an unknown pack id answers 400 and creates no order", async () => {
   expect(cashfreeOrders).toEqual([]);
 });
 
+test("a failed order insert returns an error without starting checkout", async () => {
+  vi.mocked(insertOrder).mockRejectedValueOnce(new Error("insert failed"));
+  const { res, body } = await buyPack("pack_5");
+  expect(res.status).toBe(500);
+  expect(body).not.toHaveProperty("sessionId");
+  expect(cashfreeOrders).toEqual([]);
+});
+
 test("a webhook with a wrong or missing signature answers 400 and credits nothing", async () => {
   const { forOrder } = await buyPack("pack_5");
   const body = forOrder(paymentSuccess);
@@ -172,6 +259,83 @@ test("a webhook with a wrong or missing signature answers 400 and credits nothin
   expect((await sendWebhook(body, sign("1", body))).status).toBe(400);
   expect((await app.request("/payments/webhook", { method: "POST", body })).status).toBe(400);
   expect(balance()).toBe(0);
+});
+
+test("a signed webhook with invalid JSON returns a 400 problem", async () => {
+  const res = await sendWebhook("{");
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+  expect(findOrderById).not.toHaveBeenCalled();
+  expect(store.ledger).toEqual([]);
+});
+
+test.each([
+  ["missing event type", "{}"],
+  ["missing payment data", '{"type":"PAYMENT_SUCCESS_WEBHOOK"}'],
+  ["missing refund ID", refundSuccess.replace("cf_refund_id", "missing")],
+  [
+    "a string payment amount",
+    paymentSuccess.replace('"payment_amount": 199.0', '"payment_amount": "199"'),
+  ],
+  ["a numeric refund order ID", refundSuccess.replace(`"${fixtureOrderId}"`, "123")],
+])("a signed webhook with %s returns a 500 problem", async (_, body) => {
+  const res = await sendWebhook(body);
+  expect(res.status).toBe(500);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 500 });
+  expect(findOrderById).not.toHaveBeenCalled();
+  expect(store.ledger).toEqual([]);
+});
+
+async function expectInvalidWebhook(body: string, path: string, code: string) {
+  const errors = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  try {
+    const res = await sendWebhook(body);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    expect(findOrderById).not.toHaveBeenCalled();
+    expect(store.ledger).toEqual([]);
+    expect(errors.mock.calls).toStrictEqual([["Could not parse signed webhook", [{ path, code }]]]);
+  } finally {
+    errors.mockRestore();
+  }
+}
+
+for (const [kind, fixtureBody] of [
+  ["payment", paymentSuccess],
+  ["refund", refundSuccess],
+] as const) {
+  test(`a signed ${kind} with a non-UUID order ID is acknowledged and logged`, async () => {
+    const body = fixtureBody.replace(fixtureOrderId, "private-order");
+    await expectInvalidWebhook(body, "orderId", "invalid_format");
+  });
+
+  test.each([
+    ["0", "too_small"],
+    ["-199", "too_small"],
+    ["90071992547409.92", "too_big"],
+    ["1e400", "invalid_type"],
+  ])(
+    `a signed ${kind} for %s rupees is acknowledged without an order lookup`,
+    async (amount, code) => {
+      const { forOrder } = await buyPack("pack_5");
+      const field = `"${kind}_amount": `;
+      const body = forOrder(fixtureBody).replace(field + "199.0", field + amount);
+      await expectInvalidWebhook(body, "amount", code);
+    },
+  );
+}
+
+test("a pending refund ignores the order ID and amount", async () => {
+  const body = refundSuccess
+    .replace("SUCCESS", "PENDING")
+    .replace(fixtureOrderId, "pending")
+    .replace('"refund_amount": 199.0', '"refund_amount": -1');
+  const res = await sendWebhook(body);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ received: true });
+  expect(store.ledger).toEqual([]);
 });
 
 test("a payment success credits the pack once, even when Cashfree delivers it twice", async () => {
@@ -184,7 +348,13 @@ test("a payment success credits the pack once, even when Cashfree delivers it tw
     { userId: "dev-user", delta: 5, reason: "purchase", paymentRef: "5114910439041" },
   ]);
   const order = await app.request(`/payments/orders/${body.id}`);
-  expect(await order.json()).toEqual({ id: body.id, status: "paid", credits: 5 });
+  expect(await order.json()).toEqual({
+    id: body.id,
+    status: "paid",
+    credits: 5,
+    partialRefund: false,
+    refundUnclear: false,
+  });
 });
 
 test("one payment sent in two webhook versions, with a string id and a large numeric id, credits once with the exact id", async () => {
@@ -215,8 +385,19 @@ test("a refund debits the pack once, even when Cashfree delivers it twice", asyn
   expect(store.orders[0]?.status).toBe("refunded");
 });
 
-test("a partial refund debits only the refunded share of the pack", async () => {
+test("a refund without a payment ID still debits a single purchase", async () => {
   const { forOrder } = await buyPack("pack_5");
+  await sendWebhook(forOrder(paymentSuccess));
+  const body = JSON.parse(forOrder(refundSuccess));
+  delete body.data.refund.cf_payment_id;
+
+  expect((await sendWebhook(JSON.stringify(body))).status).toBe(200);
+  expect(balance()).toBe(0);
+  expect(store.orders[0]?.status).toBe("refunded");
+});
+
+test("a partial refund debits only the refunded share of the pack", async () => {
+  const { body, forOrder } = await buyPack("pack_5");
   await sendWebhook(forOrder(paymentSuccess));
   const partial = forOrder(refundSuccess).replace(
     '"refund_amount": 199.0',
@@ -225,6 +406,26 @@ test("a partial refund debits only the refunded share of the pack", async () => 
 
   await sendWebhook(partial);
 
+  expect(balance()).toBe(2);
+  const order = await app.request(`/payments/orders/${body.id}`);
+  expect(await order.json()).toEqual({
+    id: body.id,
+    status: "refunded",
+    credits: 5,
+    partialRefund: true,
+    refundUnclear: false,
+  });
+});
+
+test("a signed partial refund accepts floating-point noise in the rupee amount", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  await sendWebhook(forOrder(paymentSuccess));
+  const partial = forOrder(refundSuccess).replace(
+    '"refund_amount": 199.0',
+    '"refund_amount": 119.40000000000001',
+  );
+
+  expect((await sendWebhook(partial)).status).toBe(200);
   expect(balance()).toBe(2);
 });
 
@@ -239,4 +440,50 @@ test("a user cannot read another user's order", async () => {
   const { body } = await buyPack("pack_5");
   Object.assign(store.orders[0] ?? {}, { userId: "someone-else" });
   expect((await app.request(`/payments/orders/${body.id}`)).status).toBe(404);
+});
+
+test("both webhook types stay disabled during a payment pause", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  env.PAYMENTS_ENABLED = false;
+  expect((await sendWebhook(forOrder(paymentSuccess))).status).toBe(404);
+  expect((await sendWebhook(forOrder(refundSuccess))).status).toBe(404);
+  expect(store.ledger).toEqual([]);
+});
+
+test("a signed payment success credits the matching order", async () => {
+  const { forOrder } = await buyPack("pack_5");
+  const body = JSON.parse(forOrder(paymentSuccess));
+  delete body.data.payment.payment_status;
+  delete body.data.payment.payment_currency;
+  expect((await sendWebhook(JSON.stringify(body))).status).toBe(200);
+  expect(balance()).toBe(5);
+});
+
+test.each(["RUNBOOK", "DEPLOY"])("%s requires order review instead of a grant", (guide) => {
+  const text = readFileSync(new URL(`../../../../../docs/${guide}.md`, import.meta.url), "utf8");
+  const title = guide === "RUNBOOK" ? "## A payment webhook fails" : "## Payments (Cashfree)";
+  const section = text.split(title)[1]!;
+  const instructions = section.split("\n## ")[0]!;
+  expect(instructions).toContain("Do not grant credits manually");
+  expect(instructions).toContain("payments:record-purchase");
+  expect(instructions).not.toContain("credits:grant");
+});
+
+test("a lost commit reply prevents checkout even when the order was saved", async () => {
+  vi.mocked(insertOrder).mockImplementationOnce(async (order, delays) => {
+    expect(delays).toEqual([15, 60, 1440]);
+    store.orders.push({
+      id: order.id,
+      userId: order.userId,
+      amount: order.amount,
+      credits: order.credits,
+      packId: order.packId,
+      providerPaymentId: null,
+      status: "created",
+    });
+    throw new Error("commit reply lost");
+  });
+  expect((await buyPack("pack_5")).res.status).toBe(500);
+  expect(store.orders).toHaveLength(1);
+  expect(cashfreeOrders).toEqual([]);
 });

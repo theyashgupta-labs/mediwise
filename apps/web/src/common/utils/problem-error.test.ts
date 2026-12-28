@@ -1,13 +1,41 @@
 /** @vitest-environment jsdom */
 import { setLocale } from "@/common/hooks/use-locale";
 import { expect, test } from "vitest";
-import { problemError } from "./problem-error";
+import { isSignInOutage, problemError, signInUnavailableDetail } from "./problem-error";
 
 const response = (status: number, body: unknown) => ({ status, json: async () => body });
+
+test("only the retryable fetch error name identifies a sign-in outage", () => {
+  expect(isSignInOutage({ name: "AuthRetryableFetchError" })).toBe(true);
+  expect(isSignInOutage(new Error("AuthRetryableFetchError"))).toBe(false);
+  expect(isSignInOutage({ name: "AuthApiError", status: 503 })).toBe(false);
+  expect(isSignInOutage(null)).toBe(false);
+  expect(isSignInOutage(undefined)).toBe(false);
+});
 
 test("a problem body becomes its title and detail", async () => {
   const error = await problemError(response(409, { title: "Conflict", detail: "Try again." }));
   expect(error.message).toBe("Conflict. Try again.");
+});
+
+test.each([
+  { reason: "a null body", body: null },
+  { reason: "an array", body: [] },
+  { reason: "an array with a title", body: Object.assign([], { title: "Conflict" }) },
+  { reason: "a missing title", body: { detail: "Try again." } },
+  { reason: "a blank title", body: { title: " " } },
+  { reason: "a numeric title", body: { title: 409 } },
+  { reason: "a null detail", body: { title: "Conflict", detail: null } },
+  { reason: "a numeric detail", body: { title: "Conflict", detail: 42 } },
+])("the HTTP fallback handles $reason", async ({ body }) => {
+  const error = await problemError(response(409, body));
+  expect(error.status).toBe(409);
+  expect(error.message).toBe("We could not complete this request. Try again in a few minutes.");
+});
+
+test("a problem accepts extra keys and an undefined detail", async () => {
+  const body = { title: "Conflict", detail: undefined, status: 409, errors: [] };
+  expect((await problemError(response(409, body))).message).toBe("Conflict");
 });
 
 test("a Hindi title and detail have only a space after the danda", async () => {
@@ -31,14 +59,35 @@ test("a 503 problem keeps the message the API wrote, and the error carries the s
 });
 
 test("fallback errors use the language active at the time of failure", async () => {
-  expect((await problemError(response(404, {}))).message).toBe("Something went wrong (HTTP 404)");
+  expect((await problemError(response(404, {}))).message).toBe(
+    "We could not complete this request. Try again in a few minutes.",
+  );
   try {
     await setLocale("hi");
     expect((await problemError(response(502, {}))).message).toBe(
       "हम आपका अनुरोध पूरा नहीं कर सके। कुछ मिनट बाद फिर से कोशिश करें।",
     );
-    expect((await problemError(response(404, {}))).message).toBe("कुछ गड़बड़ हुई (HTTP 404)");
+    expect((await problemError(response(404, {}))).message).toBe(
+      "हम आपका अनुरोध पूरा नहीं कर सके। कुछ मिनट बाद फिर से कोशिश करें।",
+    );
   } finally {
     await setLocale("en");
   }
+});
+
+const outage = { title: "Service Unavailable", code: "sign_in_unavailable", detail: "Try later." };
+
+test("a sign-in problem returns only its localized detail", async () => {
+  const detail = "हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।";
+  expect(await signInUnavailableDetail(response(503, { ...outage, detail }))).toBe(detail);
+});
+
+test.each([
+  { ...outage, code: "uploads_paused" },
+  { ...outage, title: " " },
+  { ...outage, detail: undefined },
+  { ...outage, detail: " " },
+  { ...outage, detail: 42 },
+])("an unusable sign-in problem has no outage message (%j)", async (body) => {
+  expect(await signInUnavailableDetail(response(503, body))).toBeUndefined();
 });

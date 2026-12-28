@@ -2,10 +2,10 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import * as catalogs from "@/config/messages";
+import { messages } from "@/config/messages";
 import { fakeNetwork, familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
-const { messages } = catalogs;
+vi.hoisted(() => vi.resetModules());
 
 afterEach(() => {
   delete window.mediwiseNative;
@@ -80,11 +80,11 @@ test.each([
 );
 
 test.each([
-  { outcome: "loads", locale: "hi" },
-  { outcome: "fails", locale: "en" },
+  { outcome: "fails", locale: "en", skip: "Skip to content" },
+  { outcome: "loads", locale: "hi", skip: "सीधे सामग्री पर जाएँ" },
 ] as const)(
   "the first signed-in shell uses $locale when the Hindi catalog $outcome",
-  async ({ outcome, locale }) => {
+  async ({ outcome, locale, skip }) => {
     const requests = familyNetwork({
       "POST /auth/v1/token": () => ({
         access_token: "test-access-token",
@@ -101,32 +101,57 @@ test.each([
     const pending = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const load = vi.spyOn(catalogs, "loadHindi").mockImplementation(async () => {
+    vi.doMock("@/config/messages/hi", async (importOriginal) => {
       await pending;
       if (outcome === "fails") throw new Error("offline");
+      return importOriginal();
     });
     const renders: string[] = [];
     const observer = new MutationObserver(() => {
-      const skip = document.querySelector('a[href="#content"]');
-      if (skip) renders.push(skip.textContent ?? "");
+      const link = document.querySelector('a[href="#content"]');
+      if (link) renders.push(link.textContent ?? "");
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     try {
       await userEvent.click(screen.getByTestId("auth-submit"));
-      await vi.waitFor(() => expect(load).toHaveBeenCalled());
+      await vi.waitFor(() =>
+        expect(requests.some(({ path }) => path.startsWith("/auth/v1/token"))).toBe(true),
+      );
       await new Promise((resolve) => setTimeout(resolve, 300));
       const signIn = requests.findIndex(({ path }) => path.startsWith("/auth/v1/token"));
       expect(signIn).toBeGreaterThanOrEqual(0);
       expect(requests.slice(signIn).some(({ path }) => path === "/me")).toBe(false);
+      expect(renders).toEqual([]);
       release();
       await screen.findByTestId("app-top-bar");
-      expect(renders[0]).toBe(messages[locale].shell.skipToContent);
-      expect(new Set(renders)).toEqual(new Set([messages[locale].shell.skipToContent]));
+      expect(document.documentElement.lang).toBe(locale);
+      expect(renders[0]).toBe(skip);
+      expect(new Set(renders)).toEqual(new Set([skip]));
     } finally {
       release();
-      load.mockRestore();
+      vi.doUnmock("@/config/messages/hi");
       observer.disconnect();
     }
   },
   15_000,
 );
+
+test("an unreadable Google settings response shows the sign-in error", async () => {
+  fakeNetwork({ "GET /auth/v1/settings": () => new Response(null, { status: 204 }) });
+  await renderApp("/login", { signedIn: false });
+  await userEvent.click(
+    await screen.findByRole("button", { name: messages.en.auth.google.continue }),
+  );
+  expect(await screen.findByText(messages.en.auth.errorFallback)).toBeTruthy();
+});
+
+test("the login address and history forget the Ask question but keep its report", async () => {
+  const report = "00000000-0000-4000-8000-0000000000c1";
+  fakeNetwork({ "GET /health": () => ({}) });
+  await renderApp(`/ask?q=SampleText+PrivateWord&report=${report}`, { signedIn: false });
+  await screen.findByTestId("auth-password");
+  expect(location.pathname).toBe("/login");
+  expect(location.href).not.toMatch(/SampleText|PrivateWord/);
+  expect(JSON.stringify(history.state)).not.toMatch(/SampleText|PrivateWord/);
+  expect(new URLSearchParams(location.search).get("next")).toBe(`/ask?report=${report}`);
+}, 15_000);

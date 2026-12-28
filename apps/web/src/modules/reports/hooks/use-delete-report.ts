@@ -1,5 +1,18 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { deleteReport } from "../api";
+import {
+  type InfiniteData,
+  type QueryFilters,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { requestFailed } from "@/common/utils/problem-error";
+import { discardQueries } from "@/config/query-client";
+import { deleteReport, type getReports } from "../api";
+
+const reportLists: QueryFilters = {
+  queryKey: ["reports", "list"],
+  predicate: (query) => query.queryKey.length === 3,
+};
 
 /**
  * Deletes a report and refreshes the credit balance and remaining report queries.
@@ -10,9 +23,30 @@ import { deleteReport } from "../api";
 export function useDeleteReport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: deleteReport,
-    onSuccess: (_data, id) => {
+    mutationFn: (id: string) => {
+      if (navigator.onLine === false) requestFailed();
+      return deleteReport(id);
+    },
+    networkMode: "always",
+    onSuccess: async (_data, id) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
+      discardQueries(queryClient, { queryKey: ["trends"] });
+      discardQueries(queryClient, { queryKey: ["markers"] });
+      clearCrumbLabels();
+      await queryClient.cancelQueries(reportLists);
+      queryClient.setQueriesData<InfiniteData<Awaited<ReturnType<typeof getReports>>>>(
+        reportLists,
+        (list) => {
+          if (!list?.pages.some((page) => page.items.some((item) => item.id === id))) return;
+          return {
+            ...list,
+            pages: list.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((item) => item.id !== id),
+            })),
+          };
+        },
+      );
       return Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["reports"],

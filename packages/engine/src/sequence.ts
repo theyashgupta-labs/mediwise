@@ -1,6 +1,27 @@
-import { markers } from "./catalog/index.js";
-import { alertKeys, alertLine, sentencesOf, studyAlertRules } from "./patterns/study-alerts.js";
+import { catalogWithStudiesByKey, isLabEcg, markers, studyMarkers } from "./catalog/index.js";
+import { mergeEcg } from "./ecg.js";
+import { heldCountKey } from "./normalise.js";
+import { linkOnlyNegation, negation } from "./patterns/negation.js";
+import {
+  absent,
+  alertKeys,
+  alertLine,
+  alertsAsPrinted,
+  goneCyst,
+  knownAlert,
+  largestMm,
+  normalOrgans,
+  normalStudy,
+  resolved,
+  sentencesOf,
+  studyAlertRules,
+  withoutSizes,
+  writtenSizesToDigits,
+} from "./patterns/study-alerts.js";
+import { covers, side, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
+import { pickMarkers, repeatReading } from "./readings.js";
+import { whiteCellRank } from "./status.js";
 import type {
   FindingDraft,
   FindingSeverity,
@@ -16,7 +37,10 @@ export const repeatStudyDays = 90;
 export const repeatMarkerDays = 30;
 const cadenceDates = 5;
 
-const names = new Map(markers.map((entry) => [entry.key, entry.name]));
+const names = new Map([...markers, ...studyMarkers].map((entry) => [entry.key, entry.name]));
+const catalogNames = [...catalogWithStudiesByKey.values()]
+  .map(({ name }) => name)
+  .sort((a, b) => b.length - a.length);
 
 export function daysBetween(from: string, to: string) {
   return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -59,7 +83,7 @@ export function repeatsMarker(
   );
 }
 
-const modalityWords: [string, RegExp][] = [
+export const modalityWords: [string, RegExp][] = [
   ["mammogram", /mammo/],
   ["ultrasound", /\b(usg|ultra ?sound|sonography|tvs|tas|doppler|echo)/],
   ["ct", /\b(ct|cect|ncct|hrct)\b|computed tomography/],
@@ -98,7 +122,7 @@ function printed(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Names the modality of a study from its printed name, else from its kind, or null for a kind that is not imaging. */
-function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
+export function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
   const name = printed(study);
   return (
     modalityWords.find(([, words]) => words.test(name))?.[0] ?? kindModality[study.kind] ?? null
@@ -118,7 +142,10 @@ function regions(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Tells whether two studies have the same modality and cover at least one same body region. */
-export function sameStudy(a: VisitStudy, b: VisitStudy) {
+export function sameStudy(
+  a: Pick<VisitStudy, "kind" | "bodyRegion">,
+  b: Pick<VisitStudy, "kind" | "bodyRegion">,
+) {
   const kind = modality(a);
   if (!kind || kind !== modality(b)) return false;
   const other = regions(b);
@@ -168,51 +195,1276 @@ function answerLine(study: VisitStudy, keys: Set<string>) {
   );
 }
 
-function settleAlert(
+/**
+ * Lists the regions a later study must cover to settle the alert.
+ *
+ * @remarks
+ * A sentence may omit the affected region or name only a region that looks normal.
+ */
+function wantedRegions(study: VisitStudy, alerts: string[]) {
+  const covered = regions(study);
+  const wanted = new Set<string>();
+  for (const sentence of alerts) {
+    if (mixed.test(sentence)) return [...covered];
+    const named = [...regions({ bodyRegion: sentence })].filter((key) => covered.has(key));
+    if (!named.length) return [...covered];
+    for (const key of named) wanted.add(key);
+  }
+  return [...wanted];
+}
+
+function studyName(study: VisitStudy) {
+  const name = printed(study).replace(/\br\b/g, "right").replace(/\bl\b/g, "left");
+  if (!regions(study).has("chest")) return name;
+  return name.replace(/\b(left|right|lt|rt) (lateral|decubitus)\b/g, "");
+}
+
+function scanSites(study: VisitStudy) {
+  const name = studyName(study);
+  return sitesOf(name, sides(name));
+}
+
+const pluralFinding =
+  /\b(?:two|multiple|both|bilateral|masses|lesions|nodules|cysts|calculi|stones|gallstones|effusions)\b/i;
+const mixed = /\b(normal|unremarkable)\b/i;
+
+const joinsSites =
+  /&|\b(and|compressing|abutting|involving|extending|displacing|invading|encasing|infiltrating)\b/i;
+
+const separateFromFinding = /\bseparate(?:ly)? from (?:it|(?:the|this) (mass|lesion))\.?$/;
+const otherClear =
+  /^no (?:free fluid(?: in (?:the )?(?:pod|pelvis|abdomen))?|lymphadenopathy)(?: is seen)?\.?$/;
+const limitation =
+  /\b(?:not (?:(?!not )\w+ )*(?:visuali[sz]ed|assessed|evaluated|examined|seen|visible|identified|imaged|included|scanned|studied)|non[ -]?visuali[sz](?:ed|ation)|could not|cannot|can not|couldn't|unable to|obscured|limited|limitations?|sub[ -]?optimal|(?:poorly|suboptimally|partially) (?:seen|visuali[sz]ed)|non[ -]?diagnostic|degraded|poor view|incomplete|inadequate)\b/i;
+
+function statement(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/^impression: */, "");
+}
+
+const adequate =
+  /^(?:(?:smear|specimen|sample) is )?(?:(?:satisfactory|adequate)(?: for evaluation)?|satisfactory for evaluation; endocervical\/transformation zone component present)\.?$/i;
+
+function adequateSample(study: VisitStudy) {
+  const text = study.adequacy?.trim().replace(/\s+/g, " ");
+  return !text || adequate.test(text);
+}
+
+const maxFindingsLength = 20_000;
+const sizedKeys = new Set(
+  studyAlertRules.filter(({ minSizeMm }) => minSizeMm !== undefined).map(({ key }) => key),
+);
+const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
+const measurementStart = /^[-–•*(~\s]*(?:\d|approx|largest|(?:it )?(?:measur|size|dimension))/i;
+const cystLimit = studyAlertRules.find(({ key }) => key === "cyst")!.minSizeMm!;
+const wordSize =
+  /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half)[\s-]+(?:mm|cms?|(?:milli|centi)met(?:re|er)s?)\b/i;
+const organSize = new RegExp(
+  `^(?:the )?(?:${side} )?(uterus|liver|spleen|prostate|kidney) measures ` +
+    "\\d+(?:\\.\\d+)?(?: x \\d+(?:\\.\\d+)?)* (?:mm|cm)\\.$",
+  "i",
+);
+
+/** Wrapped lines share a sentence's anatomy, including sites printed after the cyst. */
+function mentionSites(units: string[], says: RegExp) {
+  const mentions = new Map<number, Sites>();
+  let end = 0;
+  for (const [i, unit] of units.entries()) {
+    if (!unit.endsWith(".") && i + 1 < units.length) continue;
+    const start = end;
+    end = i + 1;
+    const sentence = units.slice(start, end);
+    const first = sentence.findIndex((part) => says.test(part));
+    if (first < 0) continue;
+    const text = sentence.join(" ");
+    mentions.set(start + first, sitesOf(text, sides(text)));
+  }
+  return mentions;
+}
+
+function withoutOtherOrganSize(unit: string, organs: Set<string>) {
+  const organ = organSize.exec(unit)?.[1]?.toLowerCase();
+  return organ && !organs.has(organ) ? "" : unit;
+}
+
+function clearUnit(unit: string, previous?: string) {
+  if (!unit.endsWith(".") || (previous && !previous.endsWith("."))) return false;
+  const value = statement(unit);
+  return [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value));
+}
+
+function uterusAfterOvarianCyst(unit: string, previous?: string) {
+  return (
+    /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
+    measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
+  );
+}
+
+function runCandidates(run: string[], key: string) {
+  const found = new Set([key]);
+  const bilateral = run.some((unit) => sides(unit.split(sites).at(-1)!, []).length > 0);
+  const candidates = [{ sentence: run.join(" "), found }];
+  for (const [index, sentence] of run.entries()) {
+    candidates.push({ sentence, found });
+    if (index) {
+      const pair = run[index - 1] + " " + sentence;
+      candidates.push({ sentence: pair, found });
+      if (bilateral) candidates.push({ sentence: "bilateral " + pair, found });
+    }
+    if (bilateral) candidates.push({ sentence: "bilateral " + sentence, found });
+  }
+  return candidates;
+}
+
+/** A leading measurement without a side may apply to either side of the named organ. */
+function wideCandidates(
+  run: string[],
+  first: number,
+  organs: Set<string>,
+  key: string,
+  limit: number,
+  prior?: string[],
+) {
+  if (prior && prior.length === run.length && run.every((unit, i) => unit === prior[i])) return [];
+  const measured = run.map((unit) => withoutOtherOrganSize(unit, organs).replace(/X/g, "x"));
+  const text = measured.join(" ");
+  if (
+    largestMm(text) < limit &&
+    !wordSize.test(text) &&
+    !/\d/.test(withoutSizes(measured.slice(first).join(" ")))
+  ) {
+    return [];
+  }
+  const candidates = runCandidates(run, key);
+  const prefix = measured.slice(0, first).join(" ");
+  if (!sides(prefix, []).length && (largestMm(prefix) >= limit || wordSize.test(prefix))) {
+    for (const sentence of organs) candidates.push({ sentence, found: new Set([key]) });
+  }
+  return candidates;
+}
+
+const cystReference =
+  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|few|several|a number|many|multiple|numerous|some|couple|dozen) more|one (?:is )?also|(?:smaller|larger|identical),? (?:\(?\d+(?:\.\d+)?(?:(?:[ -]?(?:mm|cm))? ?(?:[x×*]|by) ?\d+(?:\.\d+)?)*[ -]?(?:mm|cm)\)? )?one)\b/i;
+
+const measuredCystReference =
+  /(?:\b(?:larger|smaller|identical) ones|(?<![a-z])(?:mm|cm|(?:milli|centi)met(?:re|er))s?\)?(?:,? (?!an?\b)[a-z-]{1,24}){0,8},? ones?)\b/i;
+
+const dimension = String.raw`\d{1,6}(?:\.\d{1,6})?`;
+const dimensions = String.raw`${dimension}(?:(?: ?[mc]m)? ?[x×*] ?${dimension}){0,2}`;
+const cystMeasurement = String.raw`${dimensions} ?[mc]m`;
+const sharedUnit = new RegExp(
+  String.raw`(\d)(?=(?:(?:, ?|,? and | to )${dimensions}){1,2} ?([mc]m)\b)`,
+  "g",
+);
+const listedSize = String.raw`${dimensions}(?: ?[mc]m)?`;
+const adjectives = String.raw`(?:,? (?!(?:and|with|shows?|no|an?)\b)[a-z-]{1,24}){0,8}`;
+const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
+const cystLocation =
+  "(?: is (?:seen|noted|identified|visuali[sz]ed) in(?: the)?(?: [a-z-]{1,24}){1,4})?";
+const measurement = cystLocation + ",? measur(?:ing|es|ed)";
+const directionalOne = String.raw`(\b(?:left|right|lt|rt|other) )?\bone`;
+const measuredOne = new RegExp(String.raw`${directionalOne}(?=${measurement}\b)`, "gi");
+const originalOne = new RegExp(measuredOne.source + "(?! is visuali[sz]ed)", "gi");
+const priorMeasurement =
+  "(?: (?:is|are) (?:seen|noted|identified|visuali[sz]ed) in(?: [a-z-]{1,24}){1,8})?,? measur(?:ing|es|ed)";
+const priorMeasuredOne = new RegExp(
+  String.raw`${directionalOne}(?=(?:${priorMeasurement}| up to)\b)`,
+  "gi",
+);
+const wrappedSize = new RegExp(String.raw`\((${cystMeasurement})\)`, "gi");
+const priorAdjectives =
+  String.raw`(?:,? (?!(?:and|with|shows?|no|an?|one)\b)[a-z-]{1,24}){0,8}` +
+  String.raw`(?: and (?!one\b)[a-z-]{1,24})?,?`;
+const priorSizedOne = new RegExp(
+  String.raw`(?:sized|[mc]ms?)${priorAdjectives} one\b(?!${measurement}\b)`,
+  "gi",
+);
+const pairedOrgan =
+  /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
+const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
+const pairedOrganSize = new RegExp(
+  String.raw`^(?:the )?(?:${side} )?${pairedOrgan.source} measures ${qualifier}\d`,
+  "i",
+);
+const findingNoun = "(?:focus|foci|lesions?|areas?)";
+const focusOrArea = /\b(?:focus|foci|areas?)\b/i;
+const largestFinding = new RegExp(
+  String.raw`\b(?:the )?largest(?: (?:one|1))? measur(?:es|ing) ${qualifier}${cystMeasurement}\b`,
+  "gi",
+);
+const secondFinding = new RegExp(
+  `^ *(?:one|1) is ${qualifier}${cystMeasurement},? (?:and )?the other (?:one|1) ` +
+    String.raw`measur(?:es|ing) ${qualifier}${cystMeasurement}\b`,
+  "i",
+);
+const anechoicLabel = new RegExp(
+  String.raw`${sites.source}: ${qualifier}${cystMeasurement}, anechoic ${findingNoun}\b`,
+  "gi",
+);
+const countedMore =
+  /(?<!\b(?:no|without) )\b[1-9]\d* more (?:are|is) (?:seen|noted|identified|visuali[sz]ed)\b/i;
+const relatedFocus = `(?:similar|identical|smaller|larger) ${findingNoun}`;
+const findingInPair =
+  String.raw`\b${findingNoun}(?= (?:(?:is|are) (?:also )?(?:seen|noted|present|identified|visuali[sz]ed) )?` +
+  `(?:in|within) (?:both|each|bilateral) (?:the )?${pairedOrgan.source})|`;
+const pairedDescription = String.raw`(?:(?!(?:no|normal)\b)[a-z-]{1,24} ){0,4}?${findingNoun}\b`;
+const pairedFinding = new RegExp(
+  findingInPair +
+    String.raw`\b(?:both|each) ${pairedOrgan.source} (?:shows?|has|have) (?:an? )?` +
+    pairedDescription,
+  "i",
+);
+const widePairedFinding = new RegExp(
+  findingInPair +
+    String.raw`\b(?:both|each) (?:the )?${pairedOrgan.source} (?:are normal in size and )?` +
+    String.raw`(?:shows?|has|have) (?:(?:an?|\d+) )?` +
+    pairedDescription,
+  "i",
+);
+const locatedFinding = new RegExp(
+  String.raw`^(?:,? measur(?:ing|es|ed) ${qualifier}(?:${dimension} to )?${cystMeasurement})?,? ` +
+    "(?:(?:is|was) )?(?:seen|noted|identified|visuali[sz]ed) (?:in|within|at|on|near)\\b" +
+    String.raw`(?! (?:(?:the|its|their) )?(?:${side} )?(?:normal position|renal (?:fossae?|bed))\b)`,
+);
+const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
+const describedCystWords = /\bones?\b|sized|measur|focus|foci|lesion|area/i;
+
+function describedPattern(extra = "", listedNoun = "ones") {
+  return new RegExp(
+    String.raw`(?=(\b(?<!\b(?:no|without|grade|seg(?:ment)?|no (?:larger|smaller|identical|similar)) )` +
+      String.raw`(?:(?:ones|${relatedFocus})${measurement} ${qualifier}(?:${dimension} to )?${cystMeasurement}|` +
+      String.raw`${sizeStart}(?:${listedSize}, )?${listedSize},? and ${dimensions} ?([mc]m)${adjectives} ${listedNoun}|` +
+      String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized${adjectives} ones|` +
+      String.raw`${adjectives},? ${relatedFocus})${extra})\b))`,
+    "g",
+  );
+}
+
+const describedCystReference = describedPattern();
+const sizedNoun = "(?:ones?|focus|foci|areas?)";
+const priorCystReference = describedPattern(
+  String.raw`|${sizedNoun}(?:${priorMeasurement}| up to) ${qualifier}(?:${dimension} to )?${cystMeasurement}|` +
+    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized)?${priorAdjectives} ${sizedNoun}`,
+  "(?:ones|foci|areas)",
+);
+const organBeforeSize = new RegExp(`${sites.source} (?:is|are|measures?|span) ${qualifier}$`, "i");
+const organLabel = new RegExp(`${sites.source}: ${qualifier}$`, "i");
+const cystFinding = new RegExp(String.raw`\b(?:cysts?|${findingNoun})\b`);
+const findingAfterSize = String.raw`(?:(?!with |shows? |and (?:an?|small|tiny|shows?) )[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
+const axis = "(?:length|width|height|depth)";
+const organMeasurement = new RegExp(
+  String.raw`(?<!\b(?:in|on) (?:the )?(?:${side} )?)` +
+    String.raw`(?:${sites.source}(?: (?:span|length|size))?|\b(?:left|right|lt|rt|other)(?: 1\b)?|^it\b)` +
+    String.raw`(?: (?:is|are|appears?) normal in size(?:,? (?:and )?(?:shape|echotexture)){0,2},?(?: and)?)?` +
+    String.raw`(?: (?:measur(?:es?|ed|ing)|is|are|of):? | ?[:(]? ?(?!${qualifier}${cystMeasurement},? ?${findingAfterSize}))` +
+    String.raw`${qualifier}${cystMeasurement}\b(?: in ${axis} and ${cystMeasurement} in ${axis}\b)?`,
+  "gi",
+);
+const nextSize = new RegExp(
+  String.raw`^(?:[-•] ?)?(?:(?:it )?measures|size|measuring):? ?${qualifier}(${cystMeasurement})\b`,
+);
+const kidneyPair = new RegExp(
+  String.raw`^(${dimension})(?: ?([mc]m))? ?[x×*] ?(${dimension}) ?([mc]m)$`,
+);
+const normalStatements = new Set([
+  "normal study",
+  "right kidney is normal",
+  "left kidney is normal",
+  "both kidneys are normal in outline",
+  "corticomedullary differentiation is preserved",
+  "the renal pelvis is normal",
+  "right renal cortex is preserved",
+  "no focal abnormality is seen",
+  "urinary bladder is well distended",
+]);
+const negativeScan =
+  /^no (?:hydronephrosis|calculus|cyst|mass|focal lesion|free fluid|collecting system dilatation)(?: is seen)?$/;
+const kidneyLabel = "(?:(?:right|left) )?kidney";
+const kidneyReading = `${kidneyLabel}(?: measures| is|:) (${cystMeasurement})`;
+const smallFocus = "(?:small|tiny) (?:echogenic )?";
+const kidneySentences = [
+  new RegExp(`^(?:the )?${kidneyReading}(?: and the ${kidneyReading})?$`),
+  new RegExp(
+    `^${kidneyLabel}: (${cystMeasurement}), ${smallFocus}(?:focus|foci)(?: in the (?:upper|lower|mid) pole)?$`,
+  ),
+  new RegExp(
+    `^${kidneyLabel} is normal in size, shape, position and echotexture, measures (${cystMeasurement}) ` +
+      `(?:and shows|with) a ${smallFocus}focus(?: in the (?:upper|lower) pole)?$`,
+  ),
+  new RegExp(
+    `^(?:right|left) kidney measures (${cystMeasurement}) and shows a small focus in the lower pole ` +
+      `while left kidney measures (${cystMeasurement})$`,
+  ),
+];
+const measuredFocus = new RegExp(
+  `^(?:a )?${smallFocus}focus of (${dimension}) mm in (?:the )?(?:right|left) kidney` +
+    `(?:, ivc (${dimension}) mm)?$`,
+);
+const standaloneSize = new RegExp(String.raw`^${cystMeasurement}(?:,|$| in (?:span|length)\b)`);
+const sizeAtLineEnd = new RegExp(
+  String.raw`(: ${qualifier}${cystMeasurement}s?)\n(?![x×*]|by\b)`,
+  "gi",
+);
+
+const equipment =
+  /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\b(?:tumou?r|soft) )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
+
+function isKidneySize(size: string) {
+  const pair = kidneyPair.exec(size);
+  if (!pair) return false;
+  const [, first, firstUnit, second, unit] = pair;
+  const a = Number(first) * ((firstUnit ?? unit) === "cm" ? 10 : 1);
+  const b = Number(second) * (unit === "cm" ? 10 : 1);
+  const long = Math.max(a, b);
+  const short = Math.min(a, b);
+  return long >= 80 && long <= 140 && short >= 30 && short <= 65;
+}
+
+function harmlessReport(study: VisitStudy) {
+  if (/\d/.test(study.bodyRegion ?? "")) return false;
+  return [study.findings, study.impression, study.result].every((field) => {
+    const lines = sentencesOf([field]).map((line) => line.toLowerCase().replace(/\.$/, ""));
+    return lines.every((line) => {
+      if (normalStatements.has(line) || negativeScan.test(line)) return true;
+      const focus = measuredFocus.exec(line);
+      if (focus) return Number(focus[1]) < 10 && (!focus[2] || Number(focus[2]) <= 35);
+      return kidneySentences.some((pattern) => {
+        const match = pattern.exec(line);
+        return match && isKidneySize(match[1]!) && (!match[2] || isKidneySize(match[2]));
+      });
+    });
+  });
+}
+
+function sizedSummary(text: string, cystAlert: boolean) {
+  if (wordSize.test(text)) return true;
+  if (!/\d/.test(text)) return false;
+  function large(measured: string) {
+    const digits = writtenSizesToDigits(measured);
+    return largestMm(digits.replace(sharedUnit, "$1$2")) >= cystLimit;
+  }
+  if (cystReference.test(text) || measuredCystReference.test(text)) return large(text);
+  const sentences = sentencesOf([text]);
+  const filtered = sentences.filter((sentence) => !organSize.test(sentence));
+  if (large(filtered.join(" "))) return true;
+  if (!cystAlert || filtered.length === sentences.length) return false;
+  const organs = new Set<string>();
+  for (const sentence of filtered) {
+    if (resolved.test(sentence.replace(/\s+/g, " "))) continue;
+    for (const clause of sentence.split(/\b(?:but|however|although|though)\b|[;:]/i)) {
+      const cyst = /\bcyst/i.exec(clause);
+      if (!cyst || negation.test(clause.slice(0, cyst.index))) continue;
+      for (const { site } of sitesOf(clause)) organs.add(site);
+    }
+  }
+  return organs.size > 0 && large(sentences.map((s) => withoutOtherOrganSize(s, organs)).join(" "));
+}
+
+const measuredFinding = /\b(?:collections?|sols?|structures?|(?<!body )mass(?:es)?|lesions?)\b/g;
+const unsizedFinding = new RegExp(`${cystFinding.source}|${measuredFinding.source}`, "g");
+const anatomicalStructure =
+  /\b(?:vascular|hilar|pelvicalyceal|bony|adjacent|surrounding|midline|sinus) $/;
+const findingBreak =
+  /;|\b(?:but|however|although|though)\b|,(?= ?(?:(?:an?|there is|shows)\b|\d|[^,;]*\d ?[mc]m\b))|\band (?=an?\b)|$/g;
+const organSubject = new RegExp(
+  `^(?:the )?(?:visuali[sz]ed )?(?:normal )?(?:${side} )?${sites.source}` +
+    String.raw`(?! (?:outline|margin|contour|wall|capsule)s?\b)`,
+);
+const sizeEnd = new RegExp(String.raw`\bwhile\b|${sites.source}`);
+const followingKidneySize = new RegExp(
+  String.raw`(?:[,;] |\b(?:and|while) )(?:the )?(?:${side} )?kidney measures (${cystMeasurement})\b`,
+  "g",
+);
+const separateOrganSize = new RegExp(
+  String.raw`(?:^|[,;] |\b(?:and|while) )(?:the )?(?:${side} )?${organMeasurement.source}` +
+    String.raw`(?=, ?\d|[;)]|,? (?:and|with|shows?|in size|in length)\b)`,
+  "g",
+);
+const findingSize = new RegExp(
+  String.raw`^(?:[-•] ?)?(?:it measures|they measure|measures|(?:it is )?measuring|` +
+    String.raw`its size is|size(?: is)?|the largest(?: 1)? measures):? ?` +
+    String.raw`(?:appx |${qualifier})(?:[-~] ?)?(?=\d)`,
+);
+const printedSize = /\d ?[mc]m\b/;
+const persistentFinding =
+  /\b(?:no (?:significant |interval )?change|(?:not|partially) resolved)\b/g;
+const absentFinding =
+  /^(?:(?:: ?| (?:(?:is|are) )?)(?:nil|absent|not (?:seen|present|identified|detected))| (?:is|are|appears?) (?:normal|clear|unremarkable|free|preserved|within normal limits))\b/;
+const resolvedFinding =
+  /^ (?:(?:in|at|of|within) (?:(?!(?:not|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
+
+/** A finding can have several sentences of description before its dimensions. */
+function hasLargeReportedFinding(text: string) {
+  let pending = false;
+  let allowLargest = false;
+  const normalized = text.replace(/\b(approx|appx|rt|lt|meas|max|dia|diam)\./gi, "$1");
+  const joined = normalized.replace(/(?:\r?\n[ \t]*)+/g, (run, offset: number) =>
+    /[a-z\d]/.test(normalized[offset + run.length] ?? "") ? " " : run,
+  );
+  if (joined !== normalized && hasLargeReportedFinding(joined)) return true;
+  for (const sentence of sentencesOf([normalized])) {
+    const digits = writtenSizesToDigits(sentence).replace(sharedUnit, "$1$2");
+    const sized = printedSize.test(digits);
+    if (pending) {
+      const size = findingSize.exec(digits);
+      if (size && (allowLargest || !size[0].includes("the largest"))) {
+        if (largestMm(digits.split(sizeEnd, 1)[0]!) >= cystLimit) return true;
+      }
+      const detail = /\b(?:walls?|septum|septa)\b/.test(digits);
+      pending = !organSubject.test(digits) && !otherClear.test(digits) && (!sized || detail);
+    }
+
+    let start = 0;
+    let finding = -1;
+    for (const separator of digits.matchAll(findingBreak)) {
+      const part = digits.slice(start, separator.index);
+      for (const noun of part.matchAll(sized ? measuredFinding : unsizedFinding)) {
+        const before = part.slice(0, noun.index);
+        if (noun[0] === "structures" && anatomicalStructure.test(before)) continue;
+        if (
+          noun[0] === "structure" &&
+          /\bnormal (?:in )?(?:(?:size|shape|position|echotexture|echogenicity|contour|outline)(?:, (?:and )?| and ))*$/.test(
+            before,
+          )
+        ) {
+          continue;
+        }
+        const prefix = before.replace(persistentFinding, "");
+        if (negation.test(prefix) || linkOnlyNegation.test(prefix)) continue;
+        const after = part.slice(noun.index + noun[0].length);
+        if (absentFinding.test(after) || resolvedFinding.test(after)) continue;
+        if (!sized) allowLargest = !!noun[0].match(measuredFinding);
+        finding = start + noun.index;
+        break;
+      }
+      if (finding !== -1) break;
+      start = separator.index + separator[0].length;
+    }
+    if (finding === -1) continue;
+    if (!sized) pending = true;
+    else {
+      const before = digits.slice(0, finding).replace(separateOrganSize, " ");
+      const after = digits
+        .slice(finding)
+        .replace(followingKidneySize, (match, size) => (isKidneySize(size) ? " " : match));
+      if (largestMm(before + after) >= cystLimit) return true;
+    }
+  }
+  return false;
+}
+
+function firstFindingEnd(sentence: string, pattern: RegExp) {
+  let start = 0;
+  for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
+    const part = sentence.slice(start, separator.index);
+    const finding = pattern.exec(part);
+    let status =
+      pattern === widePairedFinding ? part.replace(/are normal in size and /i, "") : part;
+    if (pattern === focusOrArea) status = part.replace(/\b(?:is|are) normal in size and /gi, "");
+    if (finding && !/\b(?:unremarkable|normal|(?:is|are|appears?) clear)\b/i.test(status)) {
+      const end = finding.index + finding[0].length;
+      const prefix = part.slice(0, end);
+      if (!negation.test(prefix) && !linkOnlyNegation.test(prefix)) return start + end;
+    }
+    start = separator.index + separator[0].length;
+  }
+  return Infinity;
+}
+
+/** Each pattern needs its own walk because an earlier match can move the size boundary. */
+function referencedCystCandidates(
+  text: string,
+  says: RegExp,
+  limit: number,
+  pattern: RegExp,
+  cystAlert: boolean,
+) {
+  function hasLargeSize(value: string) {
+    return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
+  }
+
+  function hasLargeReference(words: string, reference = pattern) {
+    const digits = writtenSizesToDigits(words);
+    for (const match of digits.matchAll(reference)) {
+      const [, phrase = "", unit] = match;
+      const sizes = unit
+        ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
+        : phrase.replace(/(\d) to /, "$1x");
+      if (largestMm(sizes) < limit) continue;
+      if (reference === priorCystReference && /^\d/.test(phrase)) {
+        const prefix = digits.slice(Math.max(0, match.index - 80), match.index);
+        if (organBeforeSize.test(prefix)) continue;
+        if (organLabel.test(prefix) && standaloneSize.test(phrase)) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  const normalized = text.replace(/\b(seg|max|dia|diam)\./gi, "$1");
+  const organs = new Set<string>();
+  const candidateSites = new Set<string>();
+  const countedSites = new Set<string>();
+  const found = new Set(["cyst"]);
+  const candidates = [];
+  let namedCyst = false;
+  let previous: string[] = [];
+  let needsNext = false;
+  let hasEquipment = false;
+  let hasPairedOrgan = false;
+  let nounEnd = Infinity;
+  let measuredPair = false;
+  let findingEnd = Infinity;
+  let wideFindingEnd = Infinity;
+  for (const raw of normalized.split(/(?<=\.)\s+|;\s*/)) {
+    const sentence = raw.replace(/\s+/g, " ");
+    const previousEquipment = hasEquipment;
+    const previousPairedOrgan = hasPairedOrgan;
+    const previousFinding = nounEnd !== Infinity;
+    const digits =
+      cystAlert && pattern === describedCystReference ? writtenSizesToDigits(sentence) : "";
+    if (pattern === describedCystReference) {
+      nounEnd = focusOrArea.test(digits) ? firstFindingEnd(digits, focusOrArea) : Infinity;
+      hasEquipment = equipment.test(sentence);
+      hasPairedOrgan = pairedOrgan.test(sentence) && !says.test(sentence);
+      if (pairedOrganSize.test(sentence)) {
+        measuredPair = true;
+        findingEnd = Infinity;
+        wideFindingEnd = Infinity;
+      } else {
+        if (cystAlert && !namedCyst && measuredPair) {
+          for (const clause of sentence.split(/\b(?:but|however|although|though)\b|[;:]/i)) {
+            const finding = /\b(?:focus|foci|areas?)\b/i.exec(clause);
+            if (finding && !negation.test(clause.slice(0, finding.index))) {
+              measuredPair = false;
+              break;
+            }
+          }
+        }
+        findingEnd = findingEnd === Infinity ? firstFindingEnd(sentence, pairedFinding) : 0;
+        wideFindingEnd =
+          wideFindingEnd === Infinity ? firstFindingEnd(sentence, widePairedFinding) : 0;
+      }
+    }
+    if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
+    let start = 0;
+    if (!namedCyst) {
+      const cyst = says.exec(sentence);
+      if (cyst) {
+        start = cyst.index + cyst[0].length;
+        namedCyst = true;
+      } else if (!(cystAlert && pattern === describedCystReference)) {
+        continue;
+      }
+    }
+    const named = sitesOf(
+      sentence
+        .replace(/\b(?:(?:right|left|caudate) lobe|seg(?:ment)? (?:[ivx]+|\d)[ab]?)\b/gi, "liver")
+        .replace(/\bmyometrium\b/gi, "uterus")
+        .replace(/\blower pole\b/gi, "kidney"),
+    );
+    if (named.length && (needsNext || (organs.size && /^ ?(?:it|they|these)\b/i.test(sentence)))) {
+      for (const { site } of named) organs.add(site);
+      needsNext = false;
+    }
+    const rest = sentence.slice(start);
+    const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
+    if (pattern === describedCystReference) {
+      previous = context;
+      if (
+        !named.length &&
+        (hasEquipment || (previousEquipment && !/\b(?:seen|noted|visuali[sz]ed)\b/i.test(sentence)))
+      ) {
+        continue;
+      }
+      const paired =
+        hasPairedOrgan ||
+        (previousPairedOrgan && !says.test(sentence)) ||
+        (!namedCyst && measuredPair);
+      const rewrite =
+        (boundary: number, source = rest) =>
+        (match: string, direction: string | undefined, index: number) => {
+          if (paired && direction && start + index < boundary) {
+            const end = index + match.length;
+            const following = writtenSizesToDigits(source.slice(end, end + 160));
+            if (!locatedFinding.test(following)) return match;
+          }
+          return match + "s";
+        };
+      let large = false;
+      if (namedCyst) {
+        const original = rest
+          .replace(originalOne, (match, direction) => (paired && direction ? match : match + "s"))
+          .replace(sizedOne, "$&s");
+        const words = rest.replace(measuredOne, rewrite(findingEnd)).replace(sizedOne, "$&s");
+        large = hasLargeReference(original) || (words !== original && hasLargeReference(words));
+        if (!large && wideFindingEnd !== findingEnd) {
+          const wide = rest.replace(measuredOne, rewrite(wideFindingEnd)).replace(sizedOne, "$&s");
+          large = wide !== original && wide !== words && hasLargeReference(wide);
+        }
+      }
+      if (!large && cystAlert) {
+        const priorText =
+          raw.includes(":") && raw.includes("\n")
+            ? raw
+                .replace(/\s+/g, (space) => (space.includes("\n") ? "\n" : " "))
+                .slice(start)
+                .replace(sizeAtLineEnd, "$1, ")
+                .replace(/\n/g, " ")
+            : rest;
+        const rewritePrior = rewrite(wideFindingEnd, priorText);
+        let measuredOneWithoutSide = false;
+        const prior = priorText
+          .replace(priorMeasuredOne, (match, direction: string | undefined, index: number) => {
+            if (!direction) measuredOneWithoutSide = true;
+            if (measuredOneWithoutSide && direction?.toLowerCase() === "other ") return match + "s";
+            return rewritePrior(match, direction, index);
+          })
+          .replace(wrappedSize, "$1")
+          .replace(/\b(\d{1,6}) \(\1\)(?= ?[mc]m\b)/gi, "$1")
+          .replace(priorSizedOne, "$&s");
+        large = hasLargeReference(prior, priorCystReference);
+        if (!large && previousFinding) {
+          const pair = secondFinding.exec(digits);
+          if (pair) large = largestMm(pair[0]) >= limit;
+        }
+        if (!large && nounEnd !== Infinity) {
+          for (const match of digits.matchAll(largestFinding)) {
+            if (match.index >= nounEnd && largestMm(match[0]) >= limit) large = true;
+          }
+        }
+        if (!large && digits.includes(":")) {
+          for (const match of digits.matchAll(anechoicLabel)) {
+            if (largestMm(match[0]) >= limit) large = true;
+          }
+        }
+        if (countedMore.test(digits)) {
+          for (const site of context) countedSites.add(site);
+        }
+        if (!large && countedSites.size && context.some((site) => countedSites.has(site))) {
+          large = largestMm(digits) >= limit;
+        }
+      }
+      if (large) {
+        candidates.push({ sentence, found });
+        for (const site of context) candidateSites.add(site);
+      }
+      continue;
+    }
+    const reference = pattern.exec(rest);
+    let sizeText = context.some((site) => organs.has(site)) ? sentence : "";
+    let extended = "";
+    if (reference) {
+      for (const site of context) organs.add(site);
+      needsNext = !named.length;
+      if (!sizeText) {
+        const prefix = rest.slice(0, reference.index);
+        let part = 0;
+        let afterOrgan = 0;
+        for (const separator of prefix.matchAll(/,| and /gi)) {
+          const next = separator.index + separator[0].length;
+          const segment = prefix.slice(part, separator.index);
+          if (sitesOf(segment).length && !/^\s*(?:an?|in|within)\b/i.test(segment)) {
+            afterOrgan = next;
+          }
+          part = next;
+        }
+        sizeText = rest.slice(part);
+        if (afterOrgan < part) extended = rest.slice(afterOrgan);
+      }
+    }
+    const widest = extended || sizeText;
+    if (
+      hasLargeSize(sizeText) ||
+      hasLargeSize(extended) ||
+      (/,| and /i.test(widest) && widest.split(/,| and /i).some(hasLargeSize))
+    ) {
+      candidates.push({ sentence, found });
+      for (const site of context) candidateSites.add(site);
+    }
+    previous = context;
+  }
+  for (const sentence of candidateSites) candidates.push({ sentence, found });
+  return candidates;
+}
+
+/** Start at each line so a negation cannot hide a measurement on subsequent lines. */
+function findingCandidates(text: string, cystAlert: boolean) {
+  const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
+  const variants = normalized === text ? [text] : [normalized, text];
+  const candidates = sentencesOf(variants).map((sentence) => ({
+    sentence,
+    found: alertKeys([sentence]),
+  }));
+  for (const variant of variants) {
+    const lines = variant
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (let start = 0; start < lines.length; start++) {
+      let joined = lines[start]!;
+      for (let next = start + 1; next < lines.length && next <= start + 3; next++) {
+        const line = lines[next]!;
+        if (measuredOvarianCyst.test(lines[next - 1]!) && /^Uterus measures \d/.test(line)) break;
+        if (measurementStart.test(line)) joined = joined.replace(/\.$/, "");
+        joined += " " + line;
+        for (const sentence of sentencesOf([joined])) {
+          const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
+          if (found.size) candidates.push({ sentence, found });
+        }
+      }
+    }
+
+    const units = variant
+      .split(/\n|(?<=\.)\s+/)
+      .map((unit) => unit.trim())
+      .filter(Boolean);
+    for (const { key, says, minSizeMm } of studyAlertRules) {
+      if (minSizeMm === undefined) continue;
+      const emitted = new Map<number, string[]>();
+      const run: string[] = [];
+      let first: number | undefined;
+      for (let i = 0; i <= units.length; i++) {
+        const unit = units[i];
+        const previous = units[i - 1];
+        if (!unit || clearUnit(unit, previous)) {
+          if (first !== undefined) {
+            const text = run.slice(first).join(" ");
+            if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
+              candidates.push(...runCandidates(run, key));
+              emitted.set(i, run.slice());
+            }
+          }
+          run.length = 0;
+          first = undefined;
+          continue;
+        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
+        if (first === undefined) {
+          if (previous?.endsWith(".")) run.length = 0;
+          if (says.test(unit)) first = run.length;
+        }
+        run.push(unit);
+      }
+
+      const mentions = mentionSites(units, says);
+      const wide: string[] = [];
+      const named = new Map<string, Sites[number]>();
+      let unknown = false;
+      let firstWide: number | undefined;
+      for (let i = 0; i <= units.length; i++) {
+        const unit = units[i];
+        const previous = units[i - 1];
+        if (
+          !unit ||
+          (clearUnit(unit, previous) &&
+            (firstWide === undefined ||
+              (!unknown && covers([...named.values()], sitesOf(unit, sides(unit))))))
+        ) {
+          if (firstWide !== undefined) {
+            const wideOrgans = new Set([...named.values()].map(({ site }) => site));
+            candidates.push(
+              ...wideCandidates(wide, firstWide, wideOrgans, key, minSizeMm, emitted.get(i)),
+            );
+          }
+          wide.length = 0;
+          firstWide = undefined;
+          named.clear();
+          unknown = false;
+          continue;
+        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
+        if (firstWide === undefined && previous?.endsWith(".")) wide.length = 0;
+        const mention = mentions.get(i);
+        if (mention) {
+          firstWide ??= wide.length;
+          if (!mention.length) unknown = true;
+          for (const site of mention) named.set(site.site + ":" + site.sides.join(","), site);
+        }
+        wide.push(unit);
+      }
+    }
+  }
+  const byPattern = new Map<RegExp, ReturnType<typeof referencedCystCandidates>>();
+  let collapsed: string | undefined;
+  function referenced(pattern: RegExp) {
+    const cached = byPattern.get(pattern);
+    if (cached) return cached;
+    collapsed ??= normalized.replace(/\s+/g, " ");
+    const gate = pattern === describedCystReference ? describedCystWords : pattern;
+    if (
+      !gate.test(collapsed) &&
+      !(cystAlert && pattern === describedCystReference && /\bmore\b/i.test(collapsed))
+    ) {
+      byPattern.set(pattern, []);
+      return [];
+    }
+    const matches = [];
+    for (const { key, says, minSizeMm } of studyAlertRules) {
+      if (key === "cyst" && minSizeMm !== undefined) {
+        matches.push(...referencedCystCandidates(normalized, says, minSizeMm, pattern, cystAlert));
+      }
+    }
+    byPattern.set(pattern, matches);
+    return matches;
+  }
+  return { candidates, referenced };
+}
+
+function clearStatement(text: string, type: string | null) {
+  return (
+    resolved.test(text) ||
+    absent.test(text) ||
+    normalStudy.test(text) ||
+    normalOrgans.test(text) ||
+    otherClear.test(text) ||
+    (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
+    (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
+  );
+}
+
+/** Another sentence can qualify the resolution or describe a second cyst anywhere in the report. */
+export function cystGone(study: VisitStudy) {
+  if (!adequateSample(study)) return false;
+  const type = modality(study);
+  let gone = false;
+  for (const sentence of sentencesOf([study.impression, study.result, study.findings])) {
+    const text = statement(sentence);
+    if (/\bcysts?\b/.test(text) && goneCyst.test(writtenSizesToDigits(text))) gone = true;
+    else if (!clearStatement(text, type)) return false;
+  }
+  return gone;
+}
+
+export function clearStudy(study: VisitStudy) {
+  if (!adequateSample(study)) return false;
+  const sentences = sentencesOf([study.impression, study.result]);
+  if (!sentences.length) return false;
+  const type = modality(study);
+  return [...sentences, ...sentencesOf([study.findings])].every((sentence) =>
+    clearStatement(statement(sentence), type),
+  );
+}
+
+const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
+
+type Scan = { visit: LaterVisit; match: VisitStudy };
+type ScanDay = {
+  confirmed?: Scan & { earlier: string; later: string };
+  blocksSettlement?: boolean;
+  normal?: Scan;
+};
+
+/**
+ * Checks whether the original report-order rule also settles the alert.
+ *
+ * @remarks
+ * Scan dates can reverse the report order, so a normal scan could otherwise erase a confirmation.
+ */
+function reportOrderSettles(
   study: VisitStudy,
-  current: Visit,
+  keys: Set<string>,
   later: LaterVisit[],
-): Settlement | undefined {
-  const line = alertLine([study.result, study.impression]);
-  if (!line) return undefined;
-  const keys = alertKeys([study.result, study.impression]);
-  let settlement: Settlement | undefined;
-  for (const visit of later.filter(({ linked }) => linked)) {
+  saysClear: (match: VisitStudy, sentences: string[]) => boolean,
+  conflicts: (match: VisitStudy) => boolean,
+) {
+  for (const visit of later.toReversed()) {
+    if (!visit.linked) continue;
     const kind = visit.studies.filter((other) => other.kind === study.kind);
     const match =
       visit.studies.find((other) => sameStudy(study, other)) ??
       (kind.length === 1 ? kind[0] : undefined);
     if (!match) continue;
-    const found = alertKeys([match.result, match.impression]);
-    const repeats = [...keys].some((key) => found.has(key));
-    if (!repeats && found.size > 0) continue;
+    if (conflicts(match)) return false;
+    const sentences = sentencesOf([match.impression, match.result]);
+    if (!sentences.length) continue;
+    const found = alertKeys(sentences);
+    if (!found.size && saysClear(match, sentences)) return true;
+    if ([...found].some((key) => keys.has(key))) return false;
+  }
+  return false;
+}
+
+function settleAlert(
+  study: VisitStudy,
+  current: Visit,
+  later: LaterVisit[],
+  cache: Map<string, ReturnType<typeof findingCandidates>>,
+  references: readonly RegExp[],
+): Settlement | undefined {
+  const texts = [study.result, study.impression];
+  const sentences = sentencesOf(texts);
+  const alerts = sentences.filter((sentence) => alertLine([sentence]));
+  const printed = alerts.filter((sentence) => sentencesOf([sentence]).some(alertsAsPrinted));
+  const quotable =
+    printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
+  const [line] = quotable;
+  if (!line) return undefined;
+  const keys = alertKeys(texts);
+  const cystAlert = keys.has("cyst");
+  const checkLargeFindings =
+    cystAlert &&
+    references.includes(measuredCystReference) &&
+    !later.every((visit) => visit.studies.every(harmlessReport));
+  const rules = [...keys];
+  const wanted = wantedRegions(study, alerts);
+  const fallback = sides(studyName(study));
+  const sentenceSides = alerts.map((text) => (mixed.test(text) ? fallback : sides(text, fallback)));
+  const alertSides = [...new Set(sentenceSides.flat())];
+  const type = modality(study);
+  const original = scanSites(study);
+  let needsOriginalSites = false;
+  const earlierRules = alerts.flatMap((text) => {
+    const positive = alertKeys([text]);
+    const joined = joinsSites.test(text);
+    const sentence = statement(text);
+    const named = sitesOf(sentence, fallback);
+    if (!named.length && positive.has("consolidation")) {
+      named.push(...sitesOf("lung", sides(sentence, fallback)));
+    }
+    const parsed = knownAlert(sentence);
+    if (!parsed) needsOriginalSites = true;
+    const organ = parsed && !joined && named.length > 0;
+    const unknown =
+      !parsed && (named.length ? joined : /\b(?:in|at|within|of the) \w+/i.test(text));
+    let required = named;
+    if (unknown) required = [];
+    else if (mixed.test(text)) required = [...original, ...named];
+    else if (!named.length) {
+      required = original.map((site) => ({ ...site, sides: sides(text, site.sides) }));
+    }
+    return studyAlertRules
+      .filter(({ key }) => positive.has(key))
+      .map(({ key, says }) => {
+        const terms = text.match(new RegExp(says.source, "gi")) ?? [];
+        return {
+          key,
+          says,
+          organ,
+          plural: pluralFinding.test(text) || terms.length > 1,
+          required,
+          terms: exactTerms.has(key) ? terms : [],
+        };
+      });
+  });
+  const required = earlierRules.flatMap((rule) => rule.required);
+  const organClear = (named: Sites) =>
+    !keys.has("not_separate") &&
+    earlierRules.every((rule) => rule.organ && covers(rule.required, named));
+
+  function sameScan(match: VisitStudy) {
+    return (
+      original.length > 0 &&
+      study.bodyRegion?.trim().toLowerCase() === match.bodyRegion?.trim().toLowerCase() &&
+      alertSides.every((side) => fallback.includes(side))
+    );
+  }
+
+  function overlapsAlert(sites: Sites) {
+    return required.some(({ site, areas, sides }) =>
+      sites.some(
+        (other) =>
+          (site === other.site || areas.includes(other.site) || other.areas.includes(site)) &&
+          sides.some((side) => other.sides.includes(side)),
+      ),
+    );
+  }
+
+  /**
+   * Checks for a finding at or above the cyst limit.
+   *
+   * @remarks
+   * A small finding can share a sentence with the organ's own measurements.
+   */
+  function hasLargeFinding(text: string, relevant: boolean) {
+    let context: Sites = [];
+    let previousOrganSize = false;
+    let finding = false;
+    let unsized = false;
+    const normalized = text
+      .replace(/\b(rt|lt|approx)\./gi, "$1")
+      .replace(/\b(measur(?:es?|ed|ing):?)[ \t]*\r?\n(?=[ \t]*\d)/gi, "$1 ");
+    for (const sentence of sentencesOf([normalized])) {
+      const named = sitesOf(sentence);
+      const direction = sides(sentence, []);
+      if (named.length) {
+        const distinct = new Map(named.map((site) => [site.site + site.sides.join(), site]));
+        context = [...distinct.values()];
+      } else if (direction.length) {
+        context = context.map((site) => ({ ...site, sides: direction }));
+      }
+      const digits = writtenSizesToDigits(sentence).replace(/(\d)(?=, *anechoic\b)/g, "$1 mm");
+      let start = 0;
+      const sizes = digits.replace(organMeasurement, (size, ...args: unknown[]) => {
+        const index = args.at(-2) as number;
+        const prefix = digits
+          .slice(start, index)
+          .split(/[,;]|\b(?:and|but|however|although|though)\b/)
+          .at(-1)!;
+        start = index + size.length;
+        if (!previousOrganSize && /^other\b/i.test(size)) return size;
+        const noun = cystFinding.exec(prefix);
+        if (noun && /\b(?:in|on|at|of|within)\b/.test(prefix.slice(noun.index))) return size;
+        return " ";
+      });
+      previousOrganSize = sizes !== digits;
+      const followsUnsized = unsized;
+      unsized = false;
+      if (context.length ? !overlapsAlert(context) : !relevant) continue;
+      if (followsUnsized) {
+        const size = nextSize.exec(digits)?.[1];
+        if (size && largestMm(size) >= cystLimit) {
+          const kidney = context.length > 0 && context.every(({ site }) => site === "kidney");
+          if (!kidney || !isKidneySize(size)) return true;
+        }
+      }
+      if (normalOrgans.test(digits) && !digits.includes("in size")) finding = false;
+      const clauses = digits.split(/[,;]|\b(?:but|however|although|though)\b/);
+      const positive = clauses.some((part) => {
+        const noun = cystFinding.exec(part);
+        if (!noun) return false;
+        const before = part.slice(0, noun.index);
+        if (negation.test(before) || linkOnlyNegation.test(before)) return false;
+        const after = part.slice(noun.index);
+        if (/\b(?:not(?! show\b)|no longer|absent|resolved)\b/.test(after)) return false;
+        return !/\b(?:is|are|appears?) (?:normal|clear|unremarkable|free)\b/.test(after);
+      });
+      if (positive) finding = true;
+      else if (!finding || !/\b(?:largest|larger|ones?|other|more)\b/i.test(sentence)) continue;
+      else if (equipment.test(digits) || cystFinding.test(digits)) continue;
+      if (largestMm(sizes) >= cystLimit) return true;
+      unsized = positive && largestMm(sizes) === 0;
+    }
+    return false;
+  }
+
+  function conflicts(match: VisitStudy) {
+    const summaries = [match.impression, match.result].filter(
+      (text): text is string => !!text && sizedSummary(text, cystAlert),
+    );
+    if (!match.findings && !summaries.length) return false;
+    if (match.findings && match.findings.length > maxFindingsLength) return true;
+    if (summaries.some((text) => text.length > maxFindingsLength)) return true;
+    const scan = scanSites(match);
+    const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
+    if (cystAlert && relevant && match.findings && hasLargeReportedFinding(match.findings)) {
+      return true;
+    }
+    function blocks(text: string, sizedOnly: boolean) {
+      let analysis = cache.get(text);
+      if (!analysis) {
+        analysis = findingCandidates(text, cystAlert);
+        cache.set(text, analysis);
+      }
+      const { candidates, referenced } = analysis;
+      function blocksAlert({ sentence, found }: (typeof candidates)[number]) {
+        if (!found.size) return false;
+        if (sizedOnly && ![...found].some((key) => sizedKeys.has(key))) return false;
+        return (
+          relevant ||
+          rules.some((key) => (!sizedOnly || sizedKeys.has(key)) && found.has(key)) ||
+          overlapsAlert(sitesOf(sentence))
+        );
+      }
+      return (
+        candidates.some(blocksAlert) ||
+        references.some((pattern) => referenced(pattern).some(blocksAlert))
+      );
+    }
+    if (match.findings && blocks(match.findings, false)) return true;
+    if (
+      checkLargeFindings &&
+      ((match.findings && hasLargeFinding(match.findings, relevant)) ||
+        summaries.some((text) => hasLargeFinding(text, relevant)))
+    ) {
+      return true;
+    }
+    return summaries.some((text) => blocks(text, true));
+  }
+
+  /**
+   * Checks whether the later study answers the earlier alert.
+   *
+   * @remarks
+   * An unrecognised sentence may limit what the scan could show, so the alert stays open.
+   */
+  function saysClear(match: VisitStudy, sentences: string[]) {
+    if (!adequateSample(match)) return false;
+    if (modality(match) !== type || (type === null && match.kind !== study.kind)) return false;
+    if (type !== "ecg") {
+      if (earlierRules.some((rule) => !rule.required.length)) return false;
+      const scan = scanSites(match);
+      if (needsOriginalSites && !covers(original, scan)) return false;
+      if (!covers(required, scan, "scan") && !sameScan(match)) return false;
+    }
+    if (match.findings && limitation.test(statement(match.findings))) return false;
+    for (const text of sentencesOf([match.findings])) {
+      const sentence = statement(text);
+      if (absent.test(sentence) || resolved.test(sentence)) continue;
+      if (earlierRules.some(({ says }) => says.test(sentence))) return false;
+    }
+    const gone = new Set<string>();
+    const statements = sentences.map(statement);
+    const organs = statements.filter((sentence) => normalOrgans.test(sentence));
+    const allCovered = organs.every((sentence) => organClear(sitesOf(sentence)));
+    let normal = organs.some(
+      (sentence) => !sentence.includes(" in size") && organClear(sitesOf(sentence)),
+    );
+    for (const sentence of statements) {
+      if (otherClear.test(sentence) || normalOrgans.test(sentence)) continue;
+      if (type === "ecg" && /^normal sinus rhythm\.?$/.test(sentence)) continue;
+      const verdict =
+        normalStudy.test(sentence) ||
+        (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(sentence));
+      if (!verdict && !absent.test(sentence) && !resolved.test(sentence)) return false;
+
+      const named = sitesOf(sentence, sides(sentence));
+      const name = sentence.replace("x-ray", "x ray");
+      const kind = modalityWords.find(([, words]) => words.test(name))?.[0];
+      const bare = !named.length && !kind && !/\b(study|scan)\b/.test(sentence);
+      if (bare && !allCovered) return false;
+      if (verdict) {
+        if (kind && kind !== type) return false;
+        if (named.length && !covers(required, named, "scan")) return false;
+        normal = true;
+        continue;
+      }
+      const parts = sentence.split(/, | (?:or|and) (?!pelvis\b)/);
+      const resolution = resolved.test(sentence);
+      for (const { key, says, required, organ, plural, terms } of earlierRules) {
+        if (!says.test(sentence)) continue;
+        if (resolution && (alerts.length > 1 || (plural && /\b(has|is)\b/.test(sentence)))) {
+          return false;
+        }
+        const matching = parts.filter((part) => says.test(part)).join(" ");
+        const specific = sitesOf(matching, sides(sentence));
+        const sites = specific.length ? specific : named;
+        if (sites.length) {
+          const scope = absent.test(sentence) ? "absent" : "scan";
+          if (!organ) return false;
+          if (!covers(required, sites, scope)) return false;
+        } else {
+          const covered = sides(matching, sides(sentence));
+          if (!alertSides.every((side) => covered.includes(side))) return false;
+        }
+        if (!terms.every((term) => sentence.includes(term.toLowerCase()))) return false;
+        gone.add(key);
+      }
+    }
+    if (keys.has("not_separate") && (gone.has("mass") || gone.has("lesion"))) {
+      const references = alerts.filter((alert) => alertKeys([alert]).has("not_separate"));
+      const covered = references.every((alert) => {
+        const match = separateFromFinding.exec(alert.toLowerCase());
+        return match && (!match[1] || gone.has(match[1]));
+      });
+      if (covered) gone.add("not_separate");
+    }
+    return normal || gone.size === keys.size;
+  }
+
+  const earlierDate = studyDate(current, study);
+  const days = new Map<string, ScanDay>();
+  for (const visit of later) {
+    if (!visit.linked) continue;
+    for (const match of visit.studies) {
+      const date = studyDate(visit, match);
+      if (date < earlierDate || modality(match) !== type) continue;
+      if (type === null && match.kind !== study.kind) continue;
+      const sentences = sentencesOf([match.impression, match.result]);
+      const conflict = conflicts(match);
+      if (!sentences.length && !conflict) continue;
+      const covered = regions(match);
+      const scanSides = sides(studyName(match));
+      const overlaps =
+        type === "ecg" ||
+        (wanted.some((key) => covered.has(key)) &&
+          alertSides.some((side) => scanSides.includes(side)));
+      const stated = alertKeys(sentences);
+      const repeats = rules.some((key) => stated.has(key));
+      if (stated.size && !conflict && !overlaps && !repeats) continue;
+      const found = cystGone(match) ? new Set<string>() : stated;
+      const day: ScanDay = days.get(date) ?? {};
+      const earlier =
+        overlaps &&
+        repeats &&
+        quotable.find(
+          (sentence) =>
+            !mixed.test(sentence) &&
+            (type === "ecg" ||
+              sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
+            [...alertKeys([sentence])].some((key) => found.has(key)),
+        );
+      if (earlier) {
+        const earlierKeys = alertKeys([earlier]);
+        const quote = sentences.find((sentence) =>
+          [...alertKeys([sentence])].some((key) => earlierKeys.has(key)),
+        )!;
+        day.confirmed = { visit, match, earlier, later: quote };
+      } else if (stated.size || conflict) {
+        day.blocksSettlement = true;
+      } else if (saysClear(match, sentences)) {
+        day.normal = { visit, match };
+      }
+      days.set(date, day);
+    }
+  }
+
+  let settlement: Settlement | undefined;
+  for (const date of [...days.keys()].sort()) {
+    const day = days.get(date)!;
+    if (!day.confirmed && day.blocksSettlement) {
+      if (settlement?.state === "settled") settlement = undefined;
+      continue;
+    }
+    const scan = day.confirmed ?? day.normal;
+    if (!scan) continue;
+    const { visit, match } = scan;
     settlement = {
-      state: repeats ? "confirmed" : "settled",
+      state: day.confirmed ? "confirmed" : "settled",
       reportId: visit.reportId,
-      date: studyDate(visit, match),
-      earlierDate: studyDate(current, study),
+      date,
+      earlierDate,
       earlierLabName: studyLab(current, study),
       labName: studyLab(visit, match),
-      earlier: line,
-      later: answerLine(match, keys),
+      earlier: day.confirmed?.earlier ?? line,
+      later: day.confirmed?.later ?? answerLine(match, keys),
       subject: line,
-      alertKeys: [...keys],
+      alertKeys: rules,
     };
+  }
+  if (
+    settlement?.state === "settled" &&
+    !reportOrderSettles(study, keys, later, saysClear, conflicts)
+  ) {
+    return undefined;
   }
   return settlement;
 }
 
 function scored(visit: Visit, key: string) {
-  return visit.markers.find(
-    (row): row is VisitMarker & { value: number; status: FindingSeverity } =>
-      row.markerKey === key && row.status !== null && row.value !== null,
-  );
+  const rows = isLabEcg(key)
+    ? mergeEcg(visit.markers, visit.studies, visit.date).markers
+    : visit.markers;
+  return rows
+    .filter(
+      (row): row is VisitMarker & { value: number; status: FindingSeverity } =>
+        row.markerKey === key && row.status !== null && row.value !== null,
+    )
+    .sort((a, b) => whiteCellRank(key, b) - whiteCellRank(key, a))[0];
 }
 
 function valueText(row: VisitMarker & { value: number; status: FindingSeverity }) {
   return `${withUnit(row.value, row.unit ?? "")} with ${row.status} status`;
 }
 
+/**
+ * Checks the latest scored repeat of a marker.
+ *
+ * @remarks
+ * Stored rows do not say why a number was unchecked, so a newer unchecked number prevents settlement.
+ */
 function settleMarker(
   key: string,
   current: Visit,
@@ -221,8 +1473,10 @@ function settleMarker(
 ): Settlement | undefined {
   const before = scored(current, key);
   if (!before) return undefined;
-  const repeat = later
-    .filter(({ date }) => repeatsMarker(daysBetween(current.date, date), before.status, typicalGap))
+  const inWindow = later.filter(({ date }) =>
+    repeatsMarker(daysBetween(current.date, date), before.status, typicalGap),
+  );
+  const repeat = inWindow
     .flatMap((visit) => {
       const row = scored(visit, key);
       return row ? [{ visit, row }] : [];
@@ -230,6 +1484,25 @@ function settleMarker(
     .at(-1);
   if (!repeat) return undefined;
   const { visit, row } = repeat;
+  const lowersRisk = before.status === "risk" && row.status === "watch";
+  if (
+    (row.status === "optimal" || lowersRisk) &&
+    later
+      .slice(later.indexOf(visit) + 1)
+      .some(({ markers }) => markers.some((m) => heldCountKey(m) === key))
+  ) {
+    return undefined;
+  }
+  if (
+    row.status === "optimal" &&
+    inWindow
+      .slice(inWindow.indexOf(visit) + 1)
+      .some(({ markers }) =>
+        markers.some((m) => m.markerKey === key && m.value !== null && m.status === null),
+      )
+  ) {
+    return undefined;
+  }
   return {
     state: row.status === "optimal" ? "settled" : "confirmed",
     reportId: visit.reportId,
@@ -250,22 +1523,40 @@ function settleMarker(
  * Tells whether a later report settles or confirms one finding of this visit, or undefined when none speaks to it.
  *
  * @remarks
- * A study alert needs a linked later study of the same modality and region: no alert line there settles it, the same alert rule confirms it,
- * and a different alert leaves it open. A risk or change finding of one marker takes the status of the latest repeat of
- * that marker by `repeatsMarker`, linked or not. `later` must be in date order.
+ * Linked studies count in scan date order, but the original report-order rule must also allow settlement.
+ * A matching repeat takes priority over conflicting results, which cancel only settlements.
+ * Marker repeats require `later` in report date order, linked or not.
  */
 export function settleFinding(
-  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds">,
+  finding: Pick<FindingDraft, "kind" | "citedKeys" | "citedStudyIds"> & { title?: string },
   current: Visit,
   later: LaterVisit[],
   typicalGap: number | null = null,
 ): Settlement | undefined {
   if (finding.kind === "study_alert") {
     const study = current.studies.find(({ id }) => id === finding.citedStudyIds[0]);
-    return study && settleAlert(study, current, later);
+    if (!study) return undefined;
+    const cache = new Map<string, ReturnType<typeof findingCandidates>>();
+    const original = settleAlert(study, current, later, cache, [cystReference]);
+    if (original?.state !== "settled") return original;
+    const reviewed = settleAlert(study, current, later, cache, [
+      cystReference,
+      measuredCystReference,
+    ]);
+    if (reviewed?.state !== "settled") return undefined;
+    if (![...cache.values()].some(({ referenced }) => referenced(describedCystReference).length)) {
+      return original;
+    }
+    const described = settleAlert(study, current, later, cache, [
+      cystReference,
+      measuredCystReference,
+      describedCystReference,
+    ]);
+    return described?.state === "settled" ? original : undefined;
   }
   const [key] = finding.citedKeys;
   if ((finding.kind === "risk" || finding.kind === "change") && key) {
+    if (finding.title && later.length && repeatReading(finding, pickMarkers(current))) return;
     return settleMarker(key, current, later, typicalGap);
   }
   return undefined;
@@ -275,8 +1566,24 @@ export function settleFinding(
  * Lists the questions for the doctor that do not name a settled finding.
  *
  * @remarks
- * Each engine question quotes the alert line or names the marker, so the subject alone finds it.
+ * Put partial matches last so they cannot displace other questions at the display limit.
  */
 export function openQuestions(questions: string[], settled: Pick<Settlement, "subject">[]) {
-  return questions.filter((question) => !settled.some(({ subject }) => question.includes(subject)));
+  const matchesSubject = settled.map(({ subject }) => {
+    const escaped = subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`(?<![\\p{L}\\p{Nd}-])${escaped}(?![\\p{L}\\p{Nd}])`, "u");
+    const longer = catalogNames.filter((name) => name !== subject && name.includes(subject));
+    return (question: string) => {
+      let rest = question;
+      for (const name of longer) rest = rest.replaceAll(name, " ");
+      return pattern.test(rest);
+    };
+  });
+  const open: string[] = [];
+  const partial: string[] = [];
+  for (const question of questions) {
+    if (!settled.some(({ subject }) => question.includes(subject))) open.push(question);
+    else if (!matchesSubject.some((matches) => matches(question))) partial.push(question);
+  }
+  return [...open, ...partial];
 }

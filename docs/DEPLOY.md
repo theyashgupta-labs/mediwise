@@ -8,7 +8,7 @@ Production costs zero until users arrive. It runs in these places:
 | API and job worker (`apps/api`) | Render free web service `mediwise-api` (`srv-db6atpg473hc73dqkuo0`), `https://mediwise-api-ij2v.onrender.com`, Docker, region Singapore | `apps/api/Dockerfile`, `render.yaml` |
 | Postgres, Auth, Storage | Supabase project `mediwise-prod` (ref `adnvhcharmqykmlyrepq`, `ap-south-1` Mumbai) | `apps/api/src/db/migrations` |
 
-On draft pull requests, `.github/workflows/check.yml` runs `pnpm check` and `pnpm size`.
+On draft pull requests, except for the `edited` event, `.github/workflows/check.yml` runs `pnpm check` and `pnpm size`.
 Ready pull requests and main pushes run `pnpm check:static`, bundle size, coverage and e2e.
 The `check` gate on ready pull requests also requires the [applicable perf and Android jobs](testing.md#in-ci).
 On every main push, `deploy-web.yml` calls `check.yml` once. Only [web changes](#deploy-the-web)
@@ -47,9 +47,9 @@ In Supabase, add `me.theyashgupta.mediwise.test://auth/callback**` to the redire
 
 ## Build
 
-- `pnpm build` from the root builds `packages/engine` and `packages/shared` to `dist` first, then `apps/api` and `apps/web`. Turbo orders the builds through `dependsOn: ["^build"]`.
-- The Dockerfile runs the same build and starts the API with `node dist/index.js`. `tsx` is a dev dependency only.
-- Each package `exports` map sends `types` and the `development` condition to `src`, and every other import to `dist`. Plain `node` and `vite build` use `dist`. Vitest, Vite dev and the `tsx` scripts (which pass `--conditions=development`) use `src`, so they need no build first.
+- `pnpm build` from the root builds `packages/engine` and `packages/shared` to `dist`. It also builds `packages/design-tokens/build/tokens.css`. Each app builds after its dependencies. Turbo orders the builds through `dependsOn: ["^build"]`.
+- The Dockerfile builds the API and its dependencies and starts the API with `node dist/index.js`. `tsx` is a dev dependency only.
+- The main exports of `packages/engine` and `packages/shared` send `types` and the `development` condition to `src`, and every other import to `dist`. Plain `node` and `vite build` use `dist`. Vitest, Vite dev and the `tsx` scripts (which pass `--conditions=development`) use `src`, so they need no build first.
 - Check a build locally without Docker:
 
   ```sh
@@ -65,7 +65,7 @@ In Supabase, add `me.theyashgupta.mediwise.test://auth/callback**` to the redire
 - The next request wakes it. That first request can take up to a minute. The web waits for the answer. Render can refuse the wake (see below).
 - The job worker sleeps with the API. A report upload wakes the API, and the web asks for the report status while it waits, so the API stays awake until the report is done.
 - A job cut off by a stop is claimed again after 10 minutes.
-- The rate limits count in memory, so a stop resets them (see Production limits in the API).
+- The hourly middleware limits count in memory, so a stop resets them (see Production limits in the API).
 
 ### Render refuses to wake the API
 
@@ -138,7 +138,7 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `SUPABASE_URL` | yes | `https://adnvhcharmqykmlyrepq.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Service role key of `mediwise-prod`. Server only. |
 | `ANTHROPIC_API_KEY` | yes | Anthropic key for production. Without it, every report fails. |
-| `ANTHROPIC_USER_SALT` | yes | Random string of 32 or more characters, for example `openssl rand -hex 32`. Server only. Each Claude call sends an HMAC-SHA256 of the user id with this key as `metadata.user_id`. When it is empty, the calls send no user id. Do not change it, because a new value gives each user a new id at Anthropic. |
+| `ANTHROPIC_USER_SALT` | yes | Random string of 32 or more characters, for example `openssl rand -hex 32`. Server only. A Claude call with a user ID sends an HMAC-SHA256 of the user id with this key as `metadata.user_id`. When it is empty, the calls send no user id. Do not change it, because a new value gives each user a new id at Anthropic. |
 | `DATA_KEY_V1` | yes, until a rotation ends | Master key of the field encryption: 32 random bytes as base64, from `openssl rand -base64 32`. Server only. The API does not start without it. Keep a copy in the password manager: without this key, the encrypted columns cannot be read again. Never change it in place. To rotate, see "Field encryption (MEDI-166)". |
 | `DATA_KEY_V2` | no | Newer master key during a rotation, same format. When it is set, new user keys are wrapped with it. |
 | `CORS_ORIGINS` | yes | `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`, set by `render.yaml`. Origins that CORS allows, separated by commas. The first one is the main app origin, and Cashfree sends the buyer back there. |
@@ -149,11 +149,11 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `ANTHROPIC_EXTRACT_MODEL` | no | Default `claude-haiku-5-5`. Reads the values off the report. |
 | `ANTHROPIC_NARRATIVE_MODEL` | no | Default `claude-haiku-5-5`. Writes the report narrative. |
 | `ANTHROPIC_FINDINGS_MODEL` | no | Default `claude-haiku-5-5`. Writes the text of each finding. |
-| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). Over the cap, the worker pauses every read and logs one warning per hour. Raise it and restart the service to resume the paused reads. |
-| `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to refuse every new upload with a 503. Reads already in the queue still run. |
+| `CLAUDE_MONTHLY_CAP_CENTS` | no | Default `2000` (20 USD). At the cap, the worker pauses reads and logs one warning per hour. The credits page says that report reads are paused. Users can still buy credits. At the global cap or the user's 30-day limit, new question packs return 503 without using a credit. The API returns 503 for new Hindi translations. Cached Hindi stays available. Raise the cap and restart the service to resume paused reads. If Claude may bill a call without returning usage, we count the full input estimate and the output limit. We use the model’s rates, including cache writes, and allow up to 16,000 output tokens. For SDK retries, we count only the final result and apply the allowance at most once. A separate retry by the worker counts as another call. Episode summaries and year review intros share a limit of 20 paid drafts per account in any 24 hours. Episode summaries, year review intros, Hindi translations and assistant answers share one failure count per user. If the API cannot save a result for any of these four features, it counts one failure. This includes a failure to save an assistant answer. For Hindi translations, the API counts a failure only if both save attempts fail. After 5 failures in one hour, the API stops paid calls for these features for that user. This pause also applies to an assistant answer kept after a failed save. It does not apply to that answer if the user has reached the daily question limit. Calls can resume when the oldest of those failures is one hour old. A service restart resets the count. The service keeps unsaved results in memory for up to 1 hour or until it restarts. |
+| `CLAUDE_HARD_STOP` | no | Default `false`. Set `true` to return 503 for new uploads, manual retries of failed reports by owners or operators, and new Hindi translations. For a new question pack, `POST /me/question-packs` returns 503 without using a credit. The same rule applies at the global monthly cap and the user’s 30-day limit. The credits page says that report reads are paused. Users can still buy credits. If the user retries a paid request, the API still returns 201. If the user has questions left, the API also returns 201. The assistant gives fixed emergency and treatment replies only when the question matches the fixed word check. Other new questions that pass the access and rate limit checks return 503, even if the profile has no finished report. The message includes emergency numbers. The engine supplies episode summaries and year review intros without calling Claude. The worker pauses queued reads and automatic retries. Stored text stays available. |
 | `ADMIN_USER_ID` | no | Supabase user id that can open `/admin`, call `GET /admin/spend`, `GET /admin/credits`, `GET /admin/failed-reports`, `POST /admin/reports/:id/retry` and `POST /admin/reports/:id/release`, and that gets `costCents` in `GET /reports/:id`. Empty means the route answers 404 for everyone and no report shows a cost. |
 | `ASSISTANT_ENABLED` | no | Default `false`. When `false`, every assistant route answers 404 and the web hides the Ask page entry points. |
-| `ASSISTANT_REVIEW` | no | Default `false`. With `ASSISTANT_ENABLED=true`, only accounts that agree to the review on the Ask page can ask. The web reads it from `GET /me`, so no web variable exists. |
+| `ASSISTANT_REVIEW` | no | Default `false`. With `ASSISTANT_ENABLED=true` and `ASSISTANT_REVIEW=true`, only accounts that agree to the review on the Ask page can ask. The web reads it from `GET /me`, so no web variable exists. |
 | `PAYMENTS_ENABLED` | no | Default `false`. When `false`, every `/payments` route answers 404. Set `true` only when the maintainer says enable. |
 | `CASHFREE_APP_ID` | when payments are on | Cashfree app id. The API does not start with `PAYMENTS_ENABLED=true` and no app id. |
 | `CASHFREE_SECRET_KEY` | when payments are on | Cashfree secret key. It also verifies the webhook signature. Server only. |
@@ -161,7 +161,52 @@ This table covers `mediwise-api`. For `mediwise-api-dev`, see [Test builds use d
 | `PAYMENTS_WEBHOOK_URL` | no | `<API URL>/payments/webhook`. Sent with each order as `notify_url`, so payment webhooks arrive even before the dashboard webhook is set. Refund webhooks still need the dashboard webhook. |
 | `PORT` | no | Render sets it. Do not set it. |
 | `NODE_ENV`, `NO_COLOR` | no | The Dockerfile sets `production` and `1`. |
-| `DEV_USER_ID` | no | Used only when `NODE_ENV=test`. Do not set it. |
+| `MALLOC_ARENA_MAX`, `VIPS_CONCURRENCY` | no | The Dockerfile sets `2` and `1`. The first limits glibc memory arenas. The second keeps one thread per image because sharp no longer sets that limit when the first is set. |
+| `DEV_USER_ID` | no | Test authentication and `db:claim-dev-data` use this ID. Do not set it. |
+
+The API accepts up to 100 pages per upload. Each photo counts as one page.
+The worker checks the same limit before it starts a user read.
+It skips the count if the job has a read result or records show paid Claude work.
+
+For user report reads, the worker checks each call and retry using estimated input and maximum output.
+The limits are 200 cents in 24 hours and 400 cents in 30 days per user.
+Unless the estimate is too low, the worker blocks any call that would reach either limit.
+The check includes concurrent calls in the same job but cannot see calls in progress outside that job.
+The worker can refuse a read after Claude charges for earlier calls.
+
+1. Before the first classification, the worker checks for saved page classes or prior job usage.
+   If neither exists, it estimates classification for the first file and adds a lab estimate.
+   It estimates extraction without lab pages and mapping without a test list.
+   It includes only the maximum output for the narrative and findings.
+2. After classification, the worker checks again if any study, lab extraction or lab mapping remains incomplete.
+   It includes only the most expensive remaining study call.
+   If the report has lab pages, the worker also estimates the remaining lab work.
+   It uses the actual lab pages for any missing extraction.
+   It includes missing mapping if extraction is incomplete or the extracted tests need mapping.
+   It includes the maximum output for any missing narrative and always includes the maximum output for findings.
+
+If a classification or study batch would reach a limit, the worker tries one file at a time.
+
+Assistant answers, Hindi translations, episode summaries and year review intros check only costs already counted toward the 400-cent limit.
+These calls can exceed that limit.
+
+The Claude SDK does not resend requests after HTTP 408, 500, 502, 503, 504 or 524.
+It also skips retries if the connection fails after it sends the request.
+It can resend requests after HTTP 429 and 529.
+
+After HTTP 500, 502 or 503, report jobs retry only narrative and findings calls.
+For these errors, all calls outside report jobs qualify, including assistant answers, translations, summaries, intros and script re-reads.
+Each eligible call gets one retry after 1 second. Both attempts count toward the applicable spending limits.
+
+The API removes the saved estimate when the call finishes.
+If a crash interrupts the call, the estimate counts from 9 minutes after the call started.
+If the API cannot delete the estimate, it counts from 9 minutes in addition to the recorded cost.
+
+For study pages over 30,000 characters, the worker reduces runs of three or more spaces to two.
+If any page still exceeds 30,000 characters, the worker stops before Claude reads any studies.
+Operator retries and script re-reads have no page limit and do not count toward either user spending limit.
+The hard stop and the global monthly cap still apply.
+If the owner requests a Hindi translation after a re-read, its cost counts toward both of the owner's spending limits.
 
 ### Web (GitHub, Settings, Secrets and variables, Actions)
 
@@ -192,7 +237,7 @@ Do the steps in this order. The API URL must exist before the web build, and the
 ### 1. GitHub
 
 1. Push `main` to `github.com/theyashgupta/mediwise` (through `/ship`).
-2. Open the Actions tab. Make sure the `check` workflow is green.
+2. Open the Actions tab. Make sure the `check` job in `deploy-web` is green.
 
 ### 2. Render (API)
 
@@ -210,7 +255,7 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 
 1. Set the GitHub secrets and variables from the table above.
 2. Create the project with one manual deploy (see "Manual fallback" in Deploy the web). Log in first with `npx wrangler login`. Wrangler asks for the production branch. Enter `main`. The workflow cannot answer this question, so it needs a project that exists.
-3. After that, each push to `main` deploys the web.
+3. After that, pushes to `main` with [web changes](#deploy-the-web) deploy after checks pass.
 4. `apps/web/public/_redirects` sends every path to `index.html`, so a deep link such as `/reports/upload` loads the app.
 
 ### 4. Connect the parts
@@ -225,12 +270,12 @@ GitHub Actions builds the web and deploys it with `wrangler pages deploy`. Cloud
 ### 5. Verify
 
 1. Create a smoke test user in Supabase, Authentication, Users, Add user. Select Auto Confirm User.
-2. Run the smoke test (next section). Every line must say `PASS`.
-3. Open the web URL. Sign in. Upload a report. Make sure the report goes to `done` and shows a score.
+2. Run the smoke test (next section). Check each result through `GET /me`.
+3. Open the web URL. Sign in. [Give the account a credit](#report-credits). Upload a report with lab results. Make sure the report goes to `done` and shows a score.
 
 ## Google sign-in
 
-The sign-in and sign-up pages always show "Continue with Google". When the Google provider is off in a Supabase project, the button shows "Google sign-in is not available yet" and the email form still works.
+The web and Android sign-in and sign-up pages show "Continue with Google". When the Google provider is off in a Supabase project, the button shows "Google sign-in is not available yet" and the email form still works.
 
 Flow: the web calls `signInWithOAuth` with `redirectTo` = `<web origin>/auth/callback?next=<page>`. Google returns to Supabase, Supabase returns to `/auth/callback` with a PKCE code, and the Supabase client swaps the code for a session. The callback route then opens `<page>`, or `/`. A cancel or an error opens `/login` with a message.
 
@@ -247,7 +292,7 @@ Flow: the web calls `signInWithOAuth` with `redirectTo` = `<web origin>/auth/cal
 9. Authorised redirect URIs: add these two URIs.
    - `https://wjdbyuzwefmsmnbvgrdt.supabase.co/auth/v1/callback` (dev, `mediwise-dev`)
    - `https://adnvhcharmqykmlyrepq.supabase.co/auth/v1/callback` (prod, `mediwise-prod`)
-10. Click Create. Put the client ID in `GOOGLE_CLIENT_ID` and the client secret in `GOOGLE_CLIENT_SECRET`. Use the env vault. Do not paste them in chat.
+10. Click Create. Open the Dispatch vault (Settings, Vault). Enter the client ID in `GOOGLE_CLIENT_ID`. Enter the client secret in `GOOGLE_CLIENT_SECRET`. Do not paste them in chat.
 
 ### 2. Turn on the provider in Supabase (orchestrator)
 
@@ -265,15 +310,15 @@ skip_nonce_check = false
 
 `config push` changes only the properties that the file declares. All other auth settings stay as they are.
 
-1. Preview dev: `~/.claude/scripts/with-env.sh supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.external.google` shows as `update` or `local_only`.
-2. Push dev: `~/.claude/scripts/with-env.sh supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
+1. Preview dev: `~/.dispatch/vault-run --keys GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET -- supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.external.google` shows as `update` or `local_only`.
+2. Push dev: `~/.dispatch/vault-run --keys GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET -- supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
 3. Do steps 1 and 2 again with `--project-ref adnvhcharmqykmlyrepq` for prod.
 4. Make sure each project has the web URL in Authentication, URL Configuration, Redirect URLs: `http://localhost:5173/**` on dev, `https://app.mediwise.theyashgupta.me/**` and `https://mediwise.pages.dev/**` on prod.
 
 ### 3. Verify
 
 1. Open `/login`. Click Continue with Google. Select an account. The dashboard opens.
-2. Open Settings. The name is the name on the Google account. Security says "Your account is linked to Google."
+2. Open Settings. The name is the name on the Google account. Under Security, the Google row shows "Linked".
 3. Sign out. Click Continue with Google, then close the Google page with Cancel or Back. The sign-in page shows "You stopped the Google sign-in." The browser console shows no error.
 
 ## Auth email
@@ -284,7 +329,7 @@ Limits: Resend free sends 100 emails a day and 3,000 a month. Dev and prod use t
 
 When you run the app locally against dev, never sign up or ask for a reset link with a made-up address on a real domain, such as `theyashgupta.me`: the email bounces, and Supabase sends the maintainer a bounce warning. Use Resend's test inbox, `delivered+<purpose>@resend.dev`, which accepts every email and never bounces.
 
-### Env-vault names
+### SMTP values in the Dispatch vault
 
 | Name | Value |
 |---|---|
@@ -298,8 +343,8 @@ When you run the app locally against dev, never sign up or ask for a reset link 
 1. Open resend.com. Make an account. Open Domains and click Add Domain.
 2. Enter `mediwise.theyashgupta.me`. Select the region Tokyo (`ap-northeast-1`), the nearest region to the Supabase projects in Mumbai.
 3. Open the domain settings. Make sure that Click tracking and Open tracking are off.
-4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. Put it in `SMTP_PASS` in the env vault. Do not paste it in chat.
-5. Put the other three values from the table above in the env vault.
+4. Open API Keys. Make a key named `mediwise-supabase`, with permission Sending access and the domain `mediwise.theyashgupta.me`. In the Dispatch vault (Settings, Vault), enter the key in `SMTP_PASS`. Do not paste it in chat.
+5. Enter the other three values from the table above in the vault.
 
 ### 2. DNS at GoDaddy (orchestrator)
 
@@ -363,10 +408,10 @@ subject = "You are invited to MediWise"
 content_path = "./supabase/templates/invite.html"
 ```
 
-The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The push fails with a parse error when an `SMTP_*` value is missing from the environment.
+The emails say "The link expires after 1 hour", so `otp_expiry` stays `3600`. Both projects had `3600` on 2026-10-13. The runner stops when an `SMTP_*` name is not in the vault. Make sure that no value is empty.
 
-1. Preview dev: `~/.claude/scripts/with-env.sh supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.email.smtp.*`, `auth.email.template.*.subject` and `auth.rate_limit.email_sent` show as `update` or `local_only`. Lines that show as `remote_only` do not change.
-2. Push dev: `~/.claude/scripts/with-env.sh supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
+1. Preview dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config diff --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Make sure that only `auth.email.smtp.*`, `auth.email.template.*.subject` and `auth.rate_limit.email_sent` show as `update` or `local_only`. Lines that show as `remote_only` do not change.
+2. Push dev: `~/.dispatch/vault-run --keys SMTP_HOST,SMTP_PORT,SMTP_USER,SMTP_PASS -- supabase config push --workdir <scratch> --project-ref wjdbyuzwefmsmnbvgrdt`. Answer yes only for the auth change.
 3. Do steps 1 and 2 again with `--project-ref adnvhcharmqykmlyrepq` for prod.
 
 ### 4. Verify
@@ -386,8 +431,11 @@ After the API returns 200 with `status` set to `ok`, the script continues.
 1. If you set `WEB_URL`, it checks CORS with another `GET /health` request. It also checks the SPA rewrite and the `noindex` header on `/share/*`.
 2. It checks that `GET /share/:token` returns 404 for an unknown token without sign-in.
 3. It signs in through Supabase and checks `GET /me`.
-4. It creates a profile, lists its reports and downloads its CSV file. It checks that `GET /profiles/:id/export.csv` starts with the BOM and the first column name.
-5. It deletes the profile.
+4. It sends `POST /profiles` with `permissionConfirmed` set to `true` to create a test profile.
+5. It reads the profile ID from the response.
+6. It checks that `GET /reports?profileId=<id>` returns an empty `items` list for this profile.
+7. It checks that the response to `GET /profiles/:id/export.csv` starts with the UTF-8 BOM and `Type,`.
+8. It deletes the test profile with `DELETE /profiles/:id`.
 
 ```sh
 API_URL=https://mediwise-api-ij2v.onrender.com \
@@ -411,17 +459,27 @@ Do this test on an Android phone after each deploy that changes `sw.js` or the m
 2. Open the Chrome menu. Select "Add to Home screen", then "Install".
 3. If MediWise was installed before the deploy, remove it and install it again. Chrome can keep the old manifest for up to one day.
 4. Open WhatsApp. Open a chat that has a lab PDF. Touch and hold the PDF. Select the share icon, then MediWise.
-5. Make sure that MediWise opens "Upload a report" with the PDF in the list.
-6. Make sure that this line shows above the list: "We added 1 file from another app. Check the profile. Then select Read my report."
+5. Make sure that MediWise opens "Upload a report". The prompt shows the PDF name and asks you to add it only if you shared it. The upload list is empty.
+6. Select "Add". Make sure that the prompt closes and the PDF appears in the list. Make sure that this line shows above the list: "We added 1 file from another app. Check the profile. Then select Read my report."
 7. Make sure that no upload starts. Select the profile, then select "Read my report". The upload uses one credit.
 8. Do steps 4 to 7 again with a JPG photo.
-9. Sign out. Do step 4 again. Sign in. Make sure that the PDF is in the list after sign-in.
+9. Sign out. Do step 4 again. Sign in less than 10 minutes after you share the PDF. Make sure that the prompt shows the PDF name and the upload list is empty.
+10. Select "Remove". Make sure that the prompt closes and the list stays empty. No "We added" message appears.
+11. Sign out. Do step 4 again. Wait 11 minutes. Sign in. Make sure that no prompt appears and the list stays empty.
 
 To see Cache Storage, connect the phone with USB and open `chrome://inspect` on the Mac. Select the MediWise page, then Application, Cache Storage. After step 5, `mediwise-share` has no entries.
 
+The Android debug app can keep file copies from an earlier build for up to 24 hours.
+
+1. Clear the app data for MediWise Test or reinstall MediWise Test.
+2. Sign in to MediWise Test.
+3. Share a PDF from WhatsApp with MediWise Test.
+4. When the upload page opens, run `adb shell run-as me.theyashgupta.mediwise.test ls cache/shared_files`.
+5. Make sure that the command lists no files.
+
 ## Install and offline on a phone
 
-`sw.js` keeps the app shell of one build in the cache `mediwise-shell-<version>`: `/` and the content-hashed files in `/assets`. It never keeps an API response. The build writes the version and the file list at the top of `sw.js`, so each deploy that changes a file gives a new worker and a new cache. The new worker waits until the user selects "Update". Then it deletes the caches of earlier builds, except the cache of the build before it.
+`sw.js` keeps the app shell of one build in the cache `mediwise-shell-<version>`: `/` and the content-hashed files in `/assets`. It never keeps an API response. The build writes the version and the file list at the top of `sw.js`, so a change to the bundle file list or `index.html` gives a new cache. The new worker waits until the user selects "Update". Then it deletes the caches of earlier builds, except the cache of the build before it.
 
 Do this test on an Android phone after each deploy that changes `sw.js`, the manifest or `index.html`:
 
@@ -434,7 +492,7 @@ Do this test on an Android phone after each deploy that changes `sw.js`, the man
 7. In Cache Storage (see the section above), make sure that `mediwise-shell-<version>` holds only `/`, `/assets/...`, `site.webmanifest`, `robots.txt` and `sitemap.xml`.
 8. After the next deploy, open the installed app. Make sure that "Update available" shows. Select "Update". The app loads the new build.
 
-On an iPhone, open the app in Safari on two different days. On the second visit, Home shows the hint sheet with the Share and Add to Home Screen steps one time only.
+On an iPhone, open the app in Safari in a new tab for each of two visits. On the second visit, Home shows the hint sheet with the Share and Add to Home Screen steps one time only.
 
 ## Deploy a change
 
@@ -534,8 +592,8 @@ The orchestrator did steps 1 to 4 on 2026-10-13. Do them again only for a new do
    - `mediwise-prod`: Site URL `https://app.mediwise.theyashgupta.me`. Redirect URLs `https://app.mediwise.theyashgupta.me/**` and `https://mediwise.pages.dev/**`.
    - `mediwise-dev`: keep Site URL `http://localhost:5173` and Redirect URL `http://localhost:5173/**`.
 4. Google Cloud, Credentials, `mediwise-web`, Authorised JavaScript origins: add `https://app.mediwise.theyashgupta.me`. Keep `https://mediwise.pages.dev` and `http://localhost:5173`. The redirect URIs do not change, because Google returns to Supabase.
-5. Render, `mediwise-api`, Environment: set `CORS_ORIGINS` to `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`. Do this after the merge of MEDI-50. Until then the API reads `WEB_ORIGIN`.
-6. Run the smoke test with `WEB_URL=https://app.mediwise.theyashgupta.me`. Every line must say `PASS`.
+5. Render, `mediwise-api`, Environment: set `CORS_ORIGINS` to `https://app.mediwise.theyashgupta.me,https://mediwise.pages.dev,https://localhost,capacitor://localhost`.
+6. Run the smoke test with `WEB_URL=https://app.mediwise.theyashgupta.me`. Complete the manual checks in [Smoke test](#smoke-test).
 
 ### Values for each deploy
 
@@ -586,9 +644,9 @@ Do these steps in this order on `mediwise-prod`:
    (set -a; . ./.env.prod; set +a; pnpm db:backfill-titles)
    ```
 
-4. Make sure that the log line gives the number of done reports.
+4. Make sure that the log line gives the number of `done` reports without a user-edited title.
 
-A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. To get the lab of each file and study, read the report again with `pnpm db:reread-reports --keep-classes`. That costs one read for each report.
+A report read before MEDI-80 has no lab for each file. Its markers show the lab of the report, and its studies show no lab. Run `pnpm db:reread-reports` to get the lab for each file and study. The command uses stored page classes by default. It costs one read per report.
 
 ### Consent records (MEDI-165)
 
@@ -637,7 +695,7 @@ To rotate the master key:
 
 ### Storage deletions
 
-Apply migration `0033` before deploying the API so file deletions enter the retry queue. The first hourly sweep also deletes drafts older than 1 hour. It deletes failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period.
+Apply migration `0033` before deploying the API so file deletions enter the retry queue. The first hourly sweep also deletes drafts older than 1 hour. The sweep also deletes a stopped upload if no files remain, unless you read it again. It deletes other failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period.
 
 ### Unlinked billing records (0035)
 
@@ -661,7 +719,10 @@ where c.user_id is not null
   and not exists (select 1 from auth.users u where u.id::text = c.user_id);
 ```
 
-A count above 0 can indicate accounts deleted before the deletion log existed or accounts whose log entries expired. Repeating step 3 cannot clear those account IDs. The maintainer decides whether to clear them by hand. In `credits_ledger`, set `user_id` and `note` to null in the same statement.
+A count above 0 can indicate accounts deleted before the deletion log existed or accounts whose log entries expired. Repeating step 3 cannot clear those account IDs. The maintainer decides whether to clear them by hand.
+For manual cleanup in `credits_ledger`, set `user_id` to null and update `note` in the same statement.
+For a refund on a payment order with no purchase row, set `note` to `split_part(note, ':', 1)`.
+Set `note` to null for all other rows you clear.
 
 ### Read usage (0036)
 
@@ -672,6 +733,7 @@ Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage
 - Web: Cloudflare Pages, the project, Deployments. Open the last good production deploy, click the menu, Rollback to this deployment. This does not rebuild.
 - API: Render, `mediwise-api`, Events. Open the last good deploy, click Rollback.
 - Database: Drizzle has no down migrations. Write a new migration that reverses the change, then apply it. Before a risky migration, take a manual backup (see Backups).
+- After you roll the API forward, review failed `reconcile_payment` jobs. Queue the checks again, one approved order at a time, using the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
 - A rollback of the API does not undo a migration. Keep migrations additive, so the previous API version still runs on the new schema.
 - Do not roll the API back to a version before MEDI-166 after its deploy (step 3 of "Field encryption"). From that deploy on, every write is ciphertext, and the old version cannot read it.
 
@@ -691,14 +753,14 @@ No plan backs up the files in the `reports` storage bucket. A database restore g
 
 Take a dump before each risky migration and on the first day of each month.
 
-1. Add `MEDIWISE_PROD_DB_URL` to the env-vault once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
+1. In the Dispatch vault (Settings, Vault), set the value of `MEDIWISE_PROD_DB_URL` once. The value is the Session pooler URI (port 5432) of the `postgres` role: Supabase, `mediwise-prod`, Connect, Session pooler.
 2. Make sure that Docker runs. The Supabase CLI runs `pg_dump` in a container.
 3. Run the three dumps from an empty folder outside the repository:
 
    ```sh
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f roles.sql --role-only'
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f schema.sql'
-   ~/.claude/scripts/with-env.sh sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f data.sql --use-copy --data-only'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f roles.sql --role-only'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f schema.sql'
+   ~/.dispatch/vault-run --keys MEDIWISE_PROD_DB_URL -- sh -c 'supabase db dump --db-url "$MEDIWISE_PROD_DB_URL" -f data.sql --use-copy --data-only'
    ```
 
 4. Make sure that each file is not empty: `wc -l roles.sql schema.sql data.sql`.
@@ -736,13 +798,33 @@ Run these from `apps/api` with the target environment loaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). The command reads `done` reports again with Claude. The command does not read a report again if one of its `process_report` jobs is unfinished. It also does not read a report again if its latest job failed. It logs the error and counts the report as failed for this run. It classifies the pages of every file again (one Haiku call per file) and stores the new classes. Add `--keep-classes` to use the stored classes. One Claude extraction and one narrative call per report. A report that fails stays `done` with its old results. |
+| `pnpm db:reread-reports` | See [Before a re-read](#before-a-re-read). Claude reads `done` reports again. The command also retries stopped re-reads. It uses stored page classes by default. Add `--reclassify` to classify all stored pages again. If Claude flags an identity document, the command removes the flagged file from storage and keeps the saved results. Before each report, the command checks the hard stop and the global monthly cap. If it stops, use `--from=<reportId>` from the warning to resume. |
 | `pnpm db:backfill-titles` | Sets the title of every `done` report from the title rule: the dates, then the blood panel and the study types. It does not change a title that the user wrote. It makes no Claude call. |
 | `pnpm db:claim-dev-data <user-id>` | Moves every profile of `DEV_USER_ID` to a Supabase user, and encrypts the moved text again with the key of that user. Dev only. |
 | `pnpm db:encrypt-backfill` | Encrypts each plaintext value of the encrypted columns, 500 rows at a time. It skips values that are already ciphertext. Add `count` to only count the plaintext values left. It exits 1 while a value is left. It reads no `.env` file. |
 | `pnpm db:rewrap-keys` | Wraps each user key again with `DATA_KEY_V2`. It changes no encrypted row. It refuses to run without `DATA_KEY_V2`. It reads no `.env` file. |
 
 ### Before a re-read
+
+The command retries reports in `processing` with saved results. It does not read a report if any `process_report` job is unfinished or the latest job failed. It logs these errors and counts these reports as `failed`, not as `skipped`. After a failure, the command restores `done` only if the report has no unfinished job.
+
+The command classifies files without stored classes. With `--reclassify`, it classifies each file again. Allow for classification retries, study reads and lab processing. Only reports with extracted lab results need a narrative.
+
+If Claude identifies a page as an identity document, the re-read fails. The command removes the entire flagged file from storage. It keeps the other files and all saved results. The flag blocks all later re-reads of that report, even without `--reclassify`.
+
+Before you run the command, check old `step=identity_check` warnings because it also removes each file an earlier re-read flagged. Each `step=identity_check` warning gives the report ID and file ID. If the warning lists pages, the numbers start at 1. If Claude flagged a file by mistake, the owner must upload the report again.
+
+A re-read also fails if the new results lose all markers, all studies, the score or the narrative. In this case, the command keeps the previous results and page classes.
+
+A large run counts toward the monthly Claude cap and can pause user reads. The script records usage without an owner. A Hindi translation that the owner requests later counts toward the owner's daily and 30-day limits. One report can exceed the global cap by the cost of that read.
+
+Before each report, the command checks the hard stop and the global monthly cap.
+The entire run stops if any check blocks the read.
+The warning gives the reason (`hard-stop` or `monthly`).
+It lists the first unread report ID and the number of unread reports.
+
+Resume when the hard stop is off and the budget permits.
+Run `pnpm db:reread-reports --from=<reportId>` with the ID from the warning. The command starts with that report in ID order. Include `--reclassify` again if you used it before.
 
 First, update or stop each local API that runs an old build with `RUN_WORKER=true` on this database.
 
@@ -762,10 +844,19 @@ Workers on the current build can stay on. A late attempt that fails cannot retur
 
 - Security headers on every response (`hono/secure-headers`), with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and HSTS for one year. See Security headers.
 - Request body limit of 100 KB. Files go to Supabase Storage through signed URLs, so the API receives JSON only.
-- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`.
-- `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing or blank header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
+- `POST /reports`: 10 per hour per user. The 11th answers 429 with `Retry-After`. A separate limit allows 5 new reports per account in 24 hours. Current drafts, and queued or paused reports that have not used a credit yet, also count.
+- `GET /share/:token` allows 60 views per hour per IPv4 address or IPv6 /64 prefix. A `HEAD` request counts as a view. The API reads the IP from `CF-Connecting-IP`. Requests with a missing, blank or invalid header share one `unknown` count. If the header is absent in production, all share views share a single limit of 60 per hour. The 256-bit token keeps a link secret.
 - `DELETE /me` and `GET /me/export` each allow 5 requests per hour per user. A `HEAD /me/export` request also counts toward the export limit.
-- Each rate limit counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
+- `POST /me/question-packs` allows 60 requests per hour per user when the assistant is on.
+- `GET /profiles/:id/export.csv` and `POST /profiles/:id/year-review/intro` each allow 120 requests per hour per user. A `HEAD` request for the CSV also counts toward the export limit.
+- `GET /episodes/:id` allows 1,200 requests per hour per user. A `HEAD` request also counts.
+- `POST /reports/:id/uploaded`, `POST /reports/:id/retry` and `POST /reports/:id/share` each allow 120 requests per hour per user.
+- `POST /reports/:id/translation` allows 300 requests per hour per user.
+- `POST /admin/reports/:id/retry` allows 300 requests per hour per admin across all report owners.
+- Each hourly limit above counts in the memory of one API process. Each limit keeps at most 10,000 keys and drops the longest idle key first. A restart resets the counts. With more than one instance, each instance counts on its own, so the real limit is the number of instances times the limit. Move the counts to Postgres before you add a second instance.
+- Each API process keeps a paid call queue for each account in memory. With multiple instances, one account can run paid calls in parallel and exceed the monthly cap by more. Add a database lock before you add a second instance.
+- Each API process keeps the marks of Clear chat and the answers of cleared questions in memory. With multiple instances, a clear does not reach a question that waits on another instance. That question stays in the chat. A deletion on one instance also does not drop the cleared answer that another instance keeps. Move the marks to the database before you add a second instance.
+- Only the API process that keeps an unsaved result can retry the save without another Claude call.
 - CORS allows the origins in `CORS_ORIGINS` only.
 
 ## Security headers
@@ -812,6 +903,8 @@ Then enter the app URL at securityheaders.com. The grade must be A or better.
 
 ## Report credits
 
+For a Cashfree order, follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails). Do not grant credits manually.
+
 Each read uses one credit. A new account has 0 credits. To give credits, run this from a checkout with the production `apps/api/.env`:
 
 1. `pnpm --filter @mediwise/api credits:grant <email> <n> <reason>`. Example: `credits:grant asha@example.com 5 beta tester`.
@@ -836,7 +929,8 @@ Content:
 - Use "From" and "To" to filter by UTC day. Both days are included. Click a user id to show only that user.
 - Every amount is in rupees. The page shows no Claude spend and no cost per read.
 - Failed reads show the date, the start of the report id and an error class. They show no title, lab, profile name or error text.
-- "Re-read" calls `POST /admin/reports/:id/retry`. The report goes to the queue again and uses one credit of its owner, the same as the owner's own retry.
+- "Re-read" calls `POST /admin/reports/:id/retry`. Like an owner's retry, it queues the report again and uses one of the owner's credits. With `CLAUDE_HARD_STOP=true`, the API returns 503 and leaves the report failed without queuing a job or charging a credit.
+- After a failed trim, the page hides the "Re-read" button, because the files are deleted. The owner must upload the report again. `POST /admin/reports/:id/retry` returns 409 for this report. It does not queue a job or charge a credit.
 
 The worker checks every 15 minutes. It logs `alert kind=spend` at 80% of the monthly cap or more. It logs `alert kind=queue` when a job waits more than 30 minutes. Only the worker log shows these warnings. The worker sends no email.
 
@@ -880,6 +974,12 @@ Apply migrations `0013_payment_orders` and `0014_one_purchase_per_order` to `med
 
 ### Payments go-live checklist
 
+Keep new orders off until all worker instances support `reconcile_payment`. Deploy the worker before enabling the API that queues checks.
+Set `RUN_WORKER=true` and keep `CASHFREE_STUB` off. Use one Cashfree environment per database.
+Verify payment and refund reads, webhook delivery and the three scheduled checks in the sandbox.
+Confirm capacity for three checks per order and review the private worker alerts daily.
+Run [count-unbacked-debits.sql](runbooks/count-unbacked-debits.sql) in the Supabase SQL editor. If `orders` is above 0, tell Yash before you enable payments.
+
 Do the steps in this order. Do not set a flag to `true` before step 6 is complete.
 
 1. Policy pages. Open `/terms`, `/privacy`, `/refunds` and `/contact` on `https://app.mediwise.theyashgupta.me`. Make sure that the contact page shows the legal name of the proprietor, the email and the phone in the +91 form. Make sure that no square brackets show. No page shows a postal address. If Cashfree asks for one, add it to the contact page in the CMS and publish it.
@@ -900,8 +1000,12 @@ Do the steps in this order. Do not set a flag to `true` before step 6 is complet
 6. Database. Make sure that `0013` and `0014` are on `mediwise-prod` (see Before you merge MEDI-33).
 7. API flag. On `mediwise-api` in Render, set `PAYMENTS_ENABLED=true`. Restart the service.
 8. Web flag. In GitHub, Settings, Secrets and variables, Actions, Variables, set `VITE_PAYMENTS_ENABLED` to `true` and `VITE_CASHFREE_MODE` to `production`. Run the deploy again: Actions, `deploy-web`, Run workflow.
-9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Call `GET /admin/spend` and make sure that `purchases` is 1.
+9. Check. Sign in on `https://app.mediwise.theyashgupta.me/credits`. Check `purchases` in `GET /admin/spend` with the admin account. Buy the 1-credit pack with a real payment. Make sure that the browser console shows no Content Security Policy error. Make sure that the balance increases by 1. Refund the payment in the Cashfree dashboard. Make sure that the balance decreases by 1. Check `purchases` again. It includes the refunded order and any other orders paid this month.
 
-To turn off payments, set both flags to `false`. A payment that arrives while the API flag is `false` gets a 404. Cashfree retries it 3 times in about 45 minutes and then stops. Give those credits with `credits:grant`.
+To pause payments, set both flags to `false`. Both webhook types return 404 during the pause.
+Leave the worker and Cashfree keys active for scheduled checks. After a pause, complete the private payment review with Yash.
 
-A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded.
+Do not grant credits manually for a Cashfree order. Follow the [payment runbook](RUNBOOK.md#a-payment-webhook-fails).
+Only Yash can approve another check for an older order or use `payments:record-purchase` after review.
+
+A refund: refund the payment in the Cashfree dashboard. The refund webhook removes the refunded credits from the balance. A partial refund removes its share of the pack, rounded. A buyer can pay one order twice. Then the full refund of one of the two payments removes no credits, and the full refund of the other payment removes the pack. Before you refund such an order, check all of its refunds in the Cashfree dashboard. A refund can arrive before the payment confirmation. If it refunds the credited payment or names no payment, MediWise removes its credits when it adds the purchase.

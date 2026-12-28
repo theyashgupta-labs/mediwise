@@ -3,10 +3,17 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
-import { queryClient } from "@/config/query-client";
-import { fakeNetwork, memberProfile, problem, resetApp, selfProfile } from "@/test/render-app";
+import { ensureLoaderQuery, queryClient } from "@/config/query-client";
+import {
+  fakeNetwork,
+  memberProfile,
+  problem,
+  refuseAfterTokenChange,
+  resetApp,
+  selfProfile,
+} from "@/test/render-app";
 import type { YearReview } from "../types";
-import { useWriteYearReviewIntro, useYearReview } from "./use-year-review";
+import { useWriteYearReviewIntro, useYearReview, yearReviewQuery } from "./use-year-review";
 
 afterEach(resetApp);
 
@@ -28,6 +35,7 @@ test("writing an intro updates only the requested profile without reloading eith
     [`GET /profiles/${memberProfile.id}/year-review`]: () => review,
     [`POST /profiles/${memberProfile.id}/year-review/intro`]: () => ({ ...review, intro }),
   });
+  const pending = ensureLoaderQuery(yearReviewQuery(selfProfile.id));
   const { result } = renderHook(
     () => ({
       self: useYearReview(selfProfile.id),
@@ -40,6 +48,7 @@ test("writing an intro updates only the requested profile without reloading eith
         createElement(QueryClientProvider, { client: queryClient }, children),
     },
   );
+  await pending;
   await waitFor(() => {
     expect(result.current.self.data).toBeNull();
     expect(result.current.member.data?.intro).toBeNull();
@@ -51,4 +60,14 @@ test("writing an intro updates only the requested profile without reloading eith
   expect(result.current.self.data).toBeNull();
   expect(result.current.missing.fetchStatus).toBe("idle");
   expect(requests).toHaveLength(3);
+});
+
+test("a 401 clears cached year-review data", async () => {
+  const key = ["year-review", selfProfile.id];
+  queryClient.setQueryData(key, { reportCount: 3 });
+  fakeNetwork({ [`GET /profiles/${selfProfile.id}/year-review`]: refuseAfterTokenChange });
+  const refresh = queryClient.fetchQuery({ ...yearReviewQuery(selfProfile.id), staleTime: 0 });
+  await expect(refresh).rejects.toMatchObject({ status: 401 });
+  expect(queryClient.getQueryState(key)?.status).toBe("error");
+  expect(queryClient.getQueryData(key)).toBeUndefined();
 });

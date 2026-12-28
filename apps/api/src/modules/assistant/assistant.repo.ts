@@ -2,11 +2,15 @@ import type { AssistantAnswer } from "@mediwise/shared";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount } from "../../db/deleted-accounts.js";
-import { findQuestionCounts, type QuestionCounts, visitDate } from "../../db/fragments.js";
+import {
+  findQuestionCounts,
+  type QuestionCounts,
+  reportPageFiles,
+  visitDate,
+} from "../../db/fragments.js";
 import {
   type AssistantReviewVerdict,
   assistantQuestions,
-  type CachedSentences,
   assistantReviews,
   clearedQuestion,
   consentRecords,
@@ -24,7 +28,8 @@ import {
 import { type Cipher, cipherFor, cipherForProfile } from "../../db/user-keys.js";
 import type { Snapshot } from "./assistant.context.js";
 
-export type StoredSnapshot = Omit<Snapshot, "person"> & {
+export type StoredSnapshot = Omit<Snapshot, "person" | "episodes"> & {
+  episodes: (Omit<Snapshot["episodes"][number], "summary"> & { hasSummary: boolean })[];
   person: Omit<Snapshot["person"], "ageYears"> & { dateOfBirth: string | null };
 };
 
@@ -55,6 +60,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
         tier: reports.tier,
         coverage: reports.coverage,
         verdict: reports.verdict,
+        pageFiles: reportPageFiles,
         patterns: reports.patterns,
         episodeId: reports.episodeId,
       })
@@ -90,6 +96,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           labRangeLow: reportMarkers.labRangeLow,
           labRangeHigh: reportMarkers.labRangeHigh,
           status: reportMarkers.status,
+          derived: reportMarkers.derived,
           calibratedLow: reportMarkers.calibratedLow,
           calibratedHigh: reportMarkers.calibratedHigh,
         })
@@ -105,6 +112,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           bodyRegion: studies.bodyRegion,
           performedAt: studies.performedAt,
           labName: reportFiles.labName,
+          adequacy: studies.adequacy,
           impression: studies.impressionText,
           findingsText: studies.findingsText,
           result: studies.resultText,
@@ -155,7 +163,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           id: episodes.id,
           startedOn: episodes.startedOn,
           endedOn: episodes.endedOn,
-          summary: episodes.summary,
+          hasSummary: sql<boolean>`${episodes.summary} is not null`,
         })
         .from(episodes)
         .where(eq(episodes.profileId, profileId)),
@@ -202,10 +210,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
     })),
     followUps: followUpRows,
     links: linkRows,
-    episodes: episodeRows.map((episode) => ({
-      ...episode,
-      summary: cipher.decryptJson<CachedSentences>(episode.summary)?.sentences ?? null,
-    })),
+    episodes: episodeRows,
   };
 }
 
@@ -222,9 +227,9 @@ const questionColumns = {
 type QuestionRow = Omit<
   typeof assistantQuestions.$inferInsert,
   "charged" | "question" | "answer"
-> & { question: string; answer: AssistantAnswer };
+> & { id: string; question: string; answer: AssistantAnswer };
 
-/** Readers exclude cleared rows, the only ones with null text. */
+/** Only cleared rows have null text. */
 const openQuestion =
   (cipher: Cipher) =>
   <T extends { question: string | null; answer: string | null }>(row: T) => ({
@@ -243,10 +248,36 @@ export async function isProfileReport(profileId: string, reportId: string) {
   return row !== undefined;
 }
 
+export async function findQuestionId(id: string) {
+  const [row] = await db
+    .select({ id: assistantQuestions.id })
+    .from(assistantQuestions)
+    .where(eq(assistantQuestions.id, id));
+  return row;
+}
+
+export async function findQuestion(
+  userId: string,
+  id: string,
+  executor: Pick<typeof db, "select"> = db,
+) {
+  const [row] = await executor
+    .select({
+      ...questionColumns,
+      profileId: assistantQuestions.profileId,
+      clearedAt: assistantQuestions.clearedAt,
+    })
+    .from(assistantQuestions)
+    .where(and(eq(assistantQuestions.userId, userId), eq(assistantQuestions.id, id)));
+  if (!row) return undefined;
+  return openQuestion(await cipherFor(userId))(row);
+}
+
 /** Recount under the account credit lock so concurrent answers cannot spend the last question twice. */
 export async function insertQuestion(
   row: QuestionRow,
   canCharge?: (counts: QuestionCounts) => boolean,
+  isCleared = () => false,
 ) {
   const cipher = await cipherFor(row.userId);
   const sealed = {
@@ -254,21 +285,29 @@ export async function insertQuestion(
     question: cipher.encrypt(row.question),
     answer: cipher.encryptJson(row.answer),
   };
-  const inserted = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockActiveAccount(tx, row.userId);
     const charged = canCharge ? canCharge(await findQuestionCounts(row.userId, tx)) : false;
     const [stored] = await tx
       .insert(assistantQuestions)
-      .values({ ...sealed, charged })
-      .returning(questionColumns);
-    return stored!;
+      .values({ ...sealed, charged, ...(isCleared() ? clearedQuestion : {}) })
+      .onConflictDoNothing({ target: assistantQuestions.id })
+      .returning({
+        id: assistantQuestions.id,
+        createdAt: assistantQuestions.createdAt,
+        flaggedAt: assistantQuestions.flaggedAt,
+      });
+    if (!stored) return { conflict: await findQuestion(row.userId, row.id, tx) };
+    return stored;
   });
-  return openQuestion(cipher)(inserted);
 }
 
 /** A lost profile still incurs Claude spend, without storing text or charging the user. */
 export async function insertClearedQuestion(row: QuestionRow) {
-  await db.insert(assistantQuestions).values({ ...row, ...clearedQuestion, profileId: null });
+  await db
+    .insert(assistantQuestions)
+    .values({ ...row, ...clearedQuestion, profileId: null })
+    .onConflictDoNothing({ target: assistantQuestions.id });
 }
 
 export async function countQuestionsToday(ownerUserId: string) {
@@ -301,18 +340,21 @@ export async function listQuestions(ownerUserId: string, profileId: string, limi
   return rows.map(openQuestion(cipher));
 }
 
-/** Wipes the text of a profile's questions and keeps the rows, so the quota and the spend still count them. */
+/** The account lock lets us wipe text from inserts still committing and keep rows for quota and spend. */
 export async function clearQuestions(ownerUserId: string, profileId: string) {
-  await db
-    .update(assistantQuestions)
-    .set(clearedQuestion)
-    .where(
-      and(
-        eq(assistantQuestions.userId, ownerUserId),
-        eq(assistantQuestions.profileId, profileId),
-        isNull(assistantQuestions.clearedAt),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    await lockActiveAccount(tx, ownerUserId);
+    await tx
+      .update(assistantQuestions)
+      .set(clearedQuestion)
+      .where(
+        and(
+          eq(assistantQuestions.userId, ownerUserId),
+          eq(assistantQuestions.profileId, profileId),
+          isNull(assistantQuestions.clearedAt),
+        ),
+      );
+  });
 }
 
 export async function flagQuestion(ownerUserId: string, id: string) {
@@ -484,13 +526,13 @@ export async function findMarkerFacts(
 }
 
 export async function upsertReview(questionId: string, verdict: AssistantReviewVerdict) {
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [question] = await tx
       .select({ id: assistantQuestions.id })
       .from(assistantQuestions)
       .where(and(eq(assistantQuestions.id, questionId), isNull(assistantQuestions.clearedAt)))
       .for("update");
-    if (!question) return;
+    if (!question) return false;
     await tx
       .insert(assistantReviews)
       .values({ questionId, verdict })
@@ -498,6 +540,7 @@ export async function upsertReview(questionId: string, verdict: AssistantReviewV
         target: assistantReviews.questionId,
         set: { verdict, reviewedAt: sql`now()` },
       });
+    return true;
   });
 }
 

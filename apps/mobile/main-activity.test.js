@@ -29,3 +29,26 @@ test("launch and subsequent shares expose only external content streams to Capac
   expect(source).toContain("removeExtra(Intent.EXTRA_STREAM)");
   expect(source).toContain("putParcelableArrayListExtra(Intent.EXTRA_STREAM,");
 });
+
+test("Android registers the shared file plugin before Capacitor starts", () => {
+  expect(beforeCreate).toContain("registerPlugin(SharedFilePlugin.class)");
+  const plugin = readFileSync(
+    new URL(
+      "./android/app/src/main/java/me/theyashgupta/mediwise/SharedFilePlugin.java",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const bridge = readFileSync(new URL("./src/bridge.ts", import.meta.url), "utf8");
+  const name = plugin.match(/@CapacitorPlugin\(name = "([^"]+)"\)/)?.[1];
+  expect(name).toBe("SharedFile");
+  expect(bridge).toContain(`registerPlugin<SharedFilePlugin>("${name}")`);
+  expect(plugin).toMatch(/@PluginMethod\s+public void delete\(PluginCall call\)\s*\{/);
+  expect(plugin).toContain('String path = call.getString("path");');
+  expect(plugin).toContain('new File(getContext().getCacheDir(), "shared_files")');
+  expect(plugin.replace(/\s+/g, " ")).toContain(
+    "if (folder.equals(file.getParentFile()) && " +
+      "folder.getCanonicalFile().equals(file.getCanonicalFile().getParentFile()) && " +
+      "file.isFile()) { file.delete();",
+  );
+});

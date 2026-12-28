@@ -4,8 +4,9 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { router } from "@/app/router";
+import { setLocale } from "@/common/hooks/use-locale";
 import { queryClient } from "@/config/query-client";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { formatCount } from "@/config/messages/locales";
 import {
   familyNetwork,
@@ -18,6 +19,20 @@ import {
   selfProfile,
 } from "@/test/render-app";
 
+const checkSession = vi.hoisted(() => vi.fn<() => Promise<void>>());
+const forget = vi.hoisted(() => vi.fn<() => void>());
+
+vi.mock("@/lib/supabase", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/supabase")>();
+  const { auth } = original.supabase;
+  checkSession.mockImplementation(async () => {
+    await auth.getSession();
+  });
+  forget.mockImplementation(auth.forgetRefreshFailure.bind(auth));
+  auth.forgetRefreshFailure = forget;
+  return original;
+});
+
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -26,15 +41,127 @@ afterEach(() => {
   resetApp();
 });
 
+test("the tab title follows navigation from Home to Reports", async () => {
+  familyNetwork();
+  const { navigate } = await renderApp("/");
+  await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+  await navigate("/reports");
+  await waitFor(() => expect(document.title).toBe("Reports · MediWise"));
+});
+
+test("switching to Hindi translates the tab title without navigation", async () => {
+  familyNetwork({
+    "PUT /auth/v1/user": (request) => ({ id: me.userId, user_metadata: request.body }),
+  });
+  await renderApp("/");
+  await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+  await act(async () => {
+    await setLocale("hi");
+  });
+  expect(location.pathname).toBe("/");
+  expect(document.title).toBe("होम · MediWise");
+});
+
+test("report and marker tab titles omit private names and route parameters", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c1";
+  const path = `/reports/${id}`;
+  const title = "Winter panel";
+  const name = "Sample hormone";
+  familyNetwork({
+    [`GET ${path}`]: () => ({
+      id,
+      profileId: selfProfile.id,
+      status: "failed",
+      header: { title },
+      labs: [],
+      links: [],
+      files: { otherDocuments: [], images: [], duplicates: [], identityRemoved: false },
+    }),
+    [`GET ${path}/markers/tsh`]: () => ({
+      report: { id, title },
+      profile: selfProfile,
+      marker: { markerKey: "tsh", name, value: null, status: "unknown" },
+      watchRange: null,
+      calibratedSource: null,
+      history: [],
+      knowledge: { whatItIs: "Sample.", whyItMatters: "Sample.", whatMovesIt: "Sample." },
+      sources: [],
+      followUps: [],
+      previous: null,
+      next: null,
+    }),
+  });
+  const { navigate } = await renderApp(path);
+  await screen.findAllByTitle(title);
+  expect(document.title).toBe("Report · MediWise");
+  await navigate(`${path}/markers/tsh`);
+  await screen.findAllByTitle(name);
+  expect(document.title).toBe("Marker · MediWise");
+});
+
+test.each(["/unknown-page", "/admin", "/settings/foo"])(
+  "a 404 at %s restores the plain tab title",
+  async (path) => {
+    familyNetwork({ "GET /admin/failed-reports": () => problem(404, "Not Found") });
+    const { navigate } = await renderApp("/");
+    await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+    await navigate(path);
+    await screen.findByRole("heading", { name: "We could not find this page" });
+    expect(document.title).toBe("MediWise");
+  },
+);
+
+test("signing out restores the plain tab title on login", async () => {
+  familyNetwork({ "POST /auth/v1/logout": () => new Response(null, { status: 204 }) });
+  await renderApp("/settings");
+  await waitFor(() => expect(document.title).toBe("Settings · MediWise"));
+  await userEvent.click(await screen.findByTestId("profile-menu"));
+  await userEvent.click(await screen.findByTestId("sign-out"));
+  await screen.findByTestId("auth-password");
+  expect(document.title).toBe("MediWise");
+});
+
 describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
   const t = messages[locale];
+
+  test("a sign-in outage keeps Settings visible and retry reloads the page data", async () => {
+    const detail =
+      locale === "hi"
+        ? "हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।"
+        : "We cannot check your session. Try again later.";
+    const body = { title: "Service Unavailable", code: "sign_in_unavailable", detail };
+    const outage = () => new Response(JSON.stringify(body), { status: 503 });
+    fakeNetwork({ "GET /me": outage, "GET /profiles": outage });
+    await renderApp("/settings", { locale });
+
+    const message = await screen.findByText(detail);
+    expect(await screen.findByRole("heading", { level: 1, name: t.settings.title })).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const alert = screen.getAllByRole("alert").find((node) => node.contains(message));
+    if (!alert) throw new Error("Missing sign-in alert");
+    const requests = familyNetwork();
+    forget.mockClear();
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    const invalidateRouter = vi.spyOn(router, "invalidate");
+    await userEvent.click(within(alert).getByRole("button", { name: t.common.retry }));
+    expect(forget).toHaveBeenCalledOnce();
+    expect(forget).toHaveBeenCalledBefore(invalidateQueries);
+    expect(forget).toHaveBeenCalledBefore(invalidateRouter);
+    expect(invalidateQueries).toHaveBeenCalled();
+    expect(invalidateRouter).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText(detail)).toBeNull());
+    await waitFor(() => expect(requests.map((request) => request.path)).toContain("/me"));
+    expect(location.pathname).toBe("/settings");
+  });
 
   test("offline, the shell shows the offline state and no page content", async () => {
     const onLine = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);
     fakeNetwork({ "GET /me": () => me, "GET /profiles": () => [selfProfile] });
     await renderApp("/settings", { locale });
 
-    expect(await screen.findByRole("heading", { name: t.shell.offline.title })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: t.shell.offline.title }),
+    ).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1, name: t.settings.title })).toBeNull();
 
     onLine.mockReturnValue(true);
@@ -129,6 +256,68 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
     act(() => report([{ isIntersecting: true }]));
     expect(bar.hasAttribute("data-at-top")).toBe(true);
   });
+});
+
+test.each([
+  { status: 429, respond: () => problem(429) },
+  { status: 540, respond: () => problem(540, "Project paused") },
+])(
+  "a $status on refresh after expiry closes the profile sheet and keeps the session for retry",
+  async ({ status, respond }) => {
+    familyNetwork({
+      [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [] }),
+    });
+    await renderApp("/profiles");
+    const edit = await screen.findByRole("button", { name: `Edit ${memberProfile.name}` });
+    await userEvent.click(edit);
+    const sheet = await screen.findByRole("dialog", { name: "Edit profile" });
+    expect(within(sheet).getByDisplayValue(memberProfile.name)).toBeTruthy();
+    const birth = memberProfile.dateOfBirth ?? "";
+    expect(within(sheet).getByDisplayValue(birth)).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    const key = "sb-localhost-auth-token";
+    const session = JSON.parse(localStorage.getItem(key) ?? "null");
+    const expired = JSON.stringify({
+      ...session,
+      refresh_token: `refresh-${status}`,
+      expires_at: 1,
+    });
+    localStorage.setItem(key, expired);
+    fakeNetwork({
+      "POST /auth/v1/token": respond,
+      "GET /me": () => problem(401),
+      "GET /profiles": () => problem(401),
+    });
+    await act(async () => {
+      await checkSession();
+    });
+
+    const message = await screen.findByText(messages.en.common.signInUnavailable);
+    const alert = message.closest<HTMLElement>('[role="alert"]');
+    if (!alert) throw new Error("The outage message has no alert.");
+    expect(within(alert).getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+    expect(screen.queryByDisplayValue(memberProfile.name)).toBeNull();
+    expect(screen.queryByDisplayValue(birth)).toBeNull();
+    expect(location.pathname).toBe("/profiles");
+    expect(localStorage.getItem(key)).toBe(expired);
+  },
+);
+
+test("reconnecting forgets the cached refresh failure before rerunning the guards", async () => {
+  familyNetwork();
+  await renderApp("/settings");
+  await screen.findByTestId("app-top-bar");
+  forget.mockClear();
+  const invalidate = vi.spyOn(router, "invalidate");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await invalidate.mock.results[0]?.value;
+  });
+  expect(forget).toHaveBeenCalledOnce();
+  expect(invalidate).toHaveBeenCalled();
+  expect(forget).toHaveBeenCalledBefore(invalidate);
 });
 
 test("the shell opens the profile tooltip on hover", async () => {

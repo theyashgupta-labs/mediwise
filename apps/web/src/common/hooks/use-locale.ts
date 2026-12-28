@@ -1,5 +1,7 @@
 import type { Session } from "@supabase/auth-js";
 import { useSyncExternalStore } from "react";
+import { AccountChangedError, watchAccount } from "@/common/utils/account-generation";
+import { createListeners } from "@/common/utils/listeners";
 import {
   defaultLocale,
   intlTag,
@@ -13,9 +15,11 @@ import { supabase } from "@/lib/supabase";
 import { tryStorage } from "@/common/utils/try-storage";
 
 const storageKey = "locale";
-const listeners = new Set<() => void>();
+const { subscribe, notify } = createListeners();
 let current: Locale = defaultLocale;
 let preference: Locale | undefined;
+let saveFailed = false;
+let saveVersion = 0;
 let accountSave = Promise.resolve();
 let accountLocaleReady = Promise.resolve();
 
@@ -26,12 +30,8 @@ let accountLocaleReady = Promise.resolve();
  * Storage can throw in private windows, so a failure means the default.
  */
 function readLocale(): Locale {
-  try {
-    const stored = localStorage.getItem(storageKey);
-    return isLocale(stored) ? stored : defaultLocale;
-  } catch {
-    return defaultLocale;
-  }
+  const stored = tryStorage(() => localStorage.getItem(storageKey), null);
+  return isLocale(stored) ? stored : defaultLocale;
 }
 
 /** The router may already have removed a landing language from the URL before React starts. */
@@ -52,7 +52,7 @@ function rememberLocale(locale: Locale) {
  * Keep the visible language unchanged until its catalog is ready.
  *
  * @remarks
- * The API writes report text in the active locale, so a change refetches every query.
+ * Invalidation keeps some requests running, so cancel all first or old-language text can stay fresh.
  * `index.html` sets `lang` from the same storage key before first paint.
  */
 async function applyLocale(requested: Locale) {
@@ -68,9 +68,12 @@ async function applyLocale(requested: Locale) {
   if (requested !== preference) return;
   const changed = current !== locale;
   current = locale;
-  if (changed) void queryClient.invalidateQueries();
+  if (changed) {
+    void queryClient.cancelQueries();
+    void queryClient.invalidateQueries();
+  }
   document.documentElement.lang = locale;
-  listeners.forEach((listener) => listener());
+  notify();
 }
 
 /**
@@ -81,16 +84,48 @@ async function applyLocale(requested: Locale) {
  */
 export async function setLocale(locale: Locale) {
   rememberLocale(locale);
-  const save = accountSave.then(() => saveAccountLocale(locale));
-  accountSave = save.catch(() => undefined);
-  await Promise.all([applyLocale(locale), save]);
+  clearLocaleSaveError();
+  const version = saveVersion;
+  const { signal } = watchAccount();
+  accountSave = accountSave.then(() => saveAccountLocale(locale, version, signal));
+  await Promise.all([applyLocale(locale), accountSave]);
+  return getLocaleSaveError();
 }
 
-async function saveAccountLocale(locale: Locale) {
-  const { data } = await supabase.auth.getSession();
-  if (preference === locale && data.session && data.session.user.user_metadata.locale !== locale) {
-    await supabase.auth.updateUser({ data: { locale } });
+async function saveAccountLocale(locale: Locale, version: number, signal: AbortSignal) {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    if (
+      !signal.aborted &&
+      preference === locale &&
+      data.session &&
+      data.session.user.user_metadata.locale !== locale
+    ) {
+      const result = await supabase.auth.updateUser({ data: { locale } });
+      if (result.error) throw result.error;
+    }
+  } catch (error) {
+    if (error instanceof AccountChangedError) return;
+    if (version !== saveVersion || preference !== locale) return;
+    saveFailed = true;
+    notify();
   }
+}
+
+export function clearLocaleSaveError() {
+  saveVersion++;
+  if (!saveFailed) return;
+  saveFailed = false;
+  notify();
+}
+
+function getLocaleSaveError() {
+  return saveFailed ? getT().common.localeSaveError : undefined;
+}
+
+export function useLocaleSaveError() {
+  return useSyncExternalStore(subscribe, getLocaleSaveError, getLocaleSaveError);
 }
 
 /**
@@ -117,6 +152,7 @@ export function adoptLangParam(url: URL) {
 export async function syncLocale(session: Session) {
   const saved: unknown = session.user.user_metadata.locale;
   if (isLocale(saved)) {
+    clearLocaleSaveError();
     if (saved !== preference || saved !== current) {
       rememberLocale(saved);
       accountLocaleReady = applyLocale(saved);
@@ -125,7 +161,13 @@ export async function syncLocale(session: Session) {
     return;
   }
   const locale = preference ?? readLocale();
-  if (locale !== defaultLocale) await supabase.auth.updateUser({ data: { locale } });
+  if (locale !== defaultLocale) {
+    try {
+      await supabase.auth.updateUser({ data: { locale } });
+    } catch (error) {
+      if (!(error instanceof AccountChangedError)) throw error;
+    }
+  }
 }
 
 export function waitForAccountLocale() {
@@ -133,14 +175,7 @@ export function waitForAccountLocale() {
 }
 
 export function useLocale() {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    getLocale,
-    getLocale,
-  );
+  return useSyncExternalStore(subscribe, getLocale, getLocale);
 }
 
 export function useT() {
@@ -159,4 +194,13 @@ export function getT() {
 
 export function getIntlTag() {
   return intlTag(getLocale());
+}
+
+export function uncheckedMessage(
+  text: { unchecked: string; unreadRanges: string; unreadValues: string },
+  cause?: "range" | "both" | "value",
+) {
+  if (cause === "value") return text.unreadValues;
+  if (cause === "both") return `${text.unreadRanges} ${text.unchecked}`;
+  return cause === "range" ? text.unreadRanges : text.unchecked;
 }

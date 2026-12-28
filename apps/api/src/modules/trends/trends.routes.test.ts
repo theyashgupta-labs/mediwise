@@ -1,3 +1,4 @@
+import { runEngine } from "@mediwise/engine";
 import { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
@@ -20,6 +21,7 @@ const store = vi.hoisted(() => {
     profileId: string;
     collectedAt: string;
     labName?: string | null;
+    verdict?: string;
     episodeName?: string | null;
     fileName?: string | null;
   };
@@ -217,6 +219,34 @@ test("trends list the markers to keep an eye on, worsening before watch, and a s
   }
 });
 
+test("a stored reversed range is absent from the trend and its latest point", async () => {
+  store.rows.push({
+    reportId: ids.first,
+    markerKey: "ferritin",
+    value: 70,
+    unit: "ng/mL",
+    status: "optimal",
+  });
+  const latest = store.rows.find(
+    (row) => row.markerKey === "ferritin" && row.reportId === ids.second,
+  )!;
+  Object.assign(latest, {
+    value: 5,
+    status: "risk",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    calibratedLow: 30,
+    calibratedHigh: 13,
+  });
+  const { body } = await json(`/trends/ferritin?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    latestStatus: "risk",
+    calibratedRange: null,
+    points: [expect.anything(), { value: 5, labRange: null, calibratedRange: null }],
+    suggestion: expect.stringMatching(/^Retest Ferritin /),
+  });
+});
+
 test("a marker trend in Hindi carries the Hindi suggestion", async () => {
   const res = await app.request(`/trends/hdl_cholesterol?profileId=${ids.profile}`, {
     headers: { "x-user": "alice", "accept-language": "hi" },
@@ -405,6 +435,18 @@ test("a marker without results, or not in the catalog, returns 404", async () =>
 
 test("another user's profile returns 404 for trends", async () => {
   expect((await json(`/trends?profileId=${ids.profile}`, "bob")).status).toBe(404);
+});
+
+test("compare returns both reports for upper-case report ids", async () => {
+  const { status, body } = await json(
+    `/compare?a=${ids.first.toUpperCase()}&b=${ids.second.toUpperCase()}`,
+  );
+  expect(status).toBe(200);
+  expect(body).toMatchObject({
+    a: { id: ids.first },
+    b: { id: ids.second },
+    summary: { improved: 1, worsened: 1 },
+  });
 });
 
 test("compare gives a verdict per marker and counts them", async () => {
@@ -600,6 +642,14 @@ test("an earlier value skips a report of the same date, keeps a text result and 
   expect(values).toEqual({ ldl_cholesterol: 160, urine_protein: "Negative", glucose_fasting: 90 });
 });
 
+test("an upper-case report id returns earlier marker values", async () => {
+  const { status, body } = await json(`/compare/earlier?reportId=${ids.second.toUpperCase()}`);
+  expect(status).toBe(200);
+  expect(body).toContainEqual(
+    expect.objectContaining({ markerKey: "ldl_cholesterol", value: 160, reportId: ids.first }),
+  );
+});
+
 test("earlier values return 404 for a report of another owner", async () => {
   expect((await json(`/compare/earlier?reportId=${ids.second}`, "bob")).status).toBe(404);
 });
@@ -664,3 +714,340 @@ test("in the weekly 12-report fixture only rechecks of a watch or risk glucose v
   row.status = "risk";
   expect((await linked()).slice(-3)).toEqual(["optimal:false", "risk:true", "optimal:true"]);
 });
+
+test.each([true, false])("only an older flag affects verdict change (older=%s)", async (older) => {
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  const flagged = { ...glucose, value: 90, status: null };
+  const risk = { ...glucose, value: 130, status: "risk" as const };
+  store.rows.length = 0;
+  store.rows.push(
+    { reportId: ids.first, ...(older ? flagged : risk) },
+    { reportId: ids.second, ...(older ? risk : flagged) },
+  );
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([
+    {
+      rows: [
+        {
+          statusA: older ? "unknown" : "risk",
+          statusB: older ? "risk" : "unknown",
+          verdictChange: older ? "worsened" : "same",
+        },
+      ],
+    },
+  ]);
+  const trend = await json(`/trends/glucose_fasting?profileId=${ids.profile}`);
+  const band = { low: 70, high: 99 };
+  expect(trend.body).toMatchObject({
+    direction: older ? "worsening" : "stable",
+    calibratedRange: older ? band : null,
+    points: [{ calibratedRange: older ? null : band }, { calibratedRange: older ? band : null }],
+  });
+});
+
+test("a withheld white cell count keeps the warning for a rising unbounded trend", async () => {
+  const base = { markerKey: "eosinophils_abs", unit: "10^3/µL", calibratedHigh: 0.5 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 0.2, status: "optimal" },
+    { ...base, reportId: ids.second, value: 0.3, status: null },
+  );
+  const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "worsening", latestStatus: "unknown" });
+  const compared = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(compared.body.summary).toMatchObject({ worsened: 1 });
+});
+
+test("Trends and Compare combine page and range warnings across reports", async () => {
+  store.reports[0]!.verdict = "Lab ranges that we could not read: 1.";
+  const trends = `/trends?profileId=${ids.profile}`;
+  const compare = `/compare?a=${ids.first}&b=${ids.second}`;
+  for (const path of [trends, compare]) {
+    expect((await json(path)).body).toMatchObject({ unchecked: true, uncheckedCause: "range" });
+  }
+  store.reports[1]!.verdict = "We could not check 1 page.";
+  for (const path of [trends, compare]) {
+    expect((await json(path)).body).toMatchObject({ unchecked: true, uncheckedCause: "both" });
+  }
+});
+
+test.each([
+  ["Negative", null, "Positive", "risk", "worsened"],
+  ["Inconclusive", null, "Positive", "risk", "same"],
+  ["Positive", "risk", "Negative", null, "same"],
+] as const)(
+  "Compare reads %s with status %s followed by %s with status %s as %s",
+  async (valueA, statusA, valueB, statusB, verdictChange) => {
+    const base = { markerKey: "hbsag", value: null, unit: null };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...base, reportId: ids.first, valueText: valueA, status: statusA },
+      { ...base, reportId: ids.second, valueText: valueB, status: statusB },
+    );
+    const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+    expect(body.groups).toMatchObject([{ rows: [{ valueA, valueB, verdictChange }] }]);
+  },
+);
+
+test("an old unchecked eosinophil count without bounds cannot report improvement", async () => {
+  const base = { markerKey: "eosinophils_abs", unit: "10^3/µL" };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 0.4, status: "optimal", calibratedHigh: 0.5 },
+    { ...base, reportId: ids.second, value: 0.3, status: null },
+  );
+  const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "unknown" });
+});
+
+test("compare counts a risk to watch swing across the range as worsened", async () => {
+  const calcium = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+  };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...calcium, reportId: ids.first, status: "risk", value: 14 },
+    { ...calcium, reportId: ids.second, status: "watch", value: 8.5 },
+  );
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.summary).toMatchObject({ improved: 0, worsened: 1 });
+});
+
+test("a withheld calculated ratio remains a baseline for Trends and Compare", async () => {
+  const base = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 1.5, status: null },
+    { ...base, reportId: ids.second, value: 3, status: "risk" },
+  );
+  const trend = await json(`/trends/tg_hdl_ratio?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({
+    direction: "worsening",
+    points: [{ status: "unknown", calibratedRange: null }, { status: "risk" }],
+  });
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([
+    { rows: [{ statusA: "unknown", verdictChange: "worsened" }] },
+  ]);
+});
+
+test("a withheld latest ratio cannot improve the trend or comparison", async () => {
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...ratio, reportId: ids.first, value: 3, status: "risk" },
+    { ...ratio, reportId: ids.second, value: 1.5, status: null },
+  );
+  const trend = await json(`/trends/tg_hdl_ratio?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "unknown" });
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([{ rows: [{ statusB: "unknown", verdictChange: "same" }] }]);
+});
+
+test("a withheld baseline cannot imply improvement when the BMI range narrows", async () => {
+  const bmi = { markerKey: "bmi", unit: "kg/m²", calibratedLow: 18.5 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...bmi, reportId: ids.first, value: 24.5, status: null, calibratedHigh: 24.9 },
+    { ...bmi, reportId: ids.second, value: 23.5, status: "watch", calibratedHigh: 22.9 },
+  );
+  const trend = await json(`/trends/bmi?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "watch" });
+});
+
+test.each([
+  ["calcium", "mg/dL", "mg/dL", 14, 5.5, 8.6, 10.2],
+  ["hemoglobin", "g/dL", "gm%", 9, 7, 12, 16],
+] as const)(
+  "compare preserves worsening %s at equal status",
+  async (markerKey, unit, next, from, to, calibratedLow, calibratedHigh) => {
+    const row = { markerKey, calibratedLow, calibratedHigh, status: "risk" as const };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...row, reportId: ids.first, value: from, unit },
+      { ...row, reportId: ids.second, value: to, unit: next },
+    );
+    const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+    expect(body.summary).toMatchObject({ same: 0, worsened: 1 });
+  },
+);
+
+test.each([
+  ["hemoglobin", "g/dL", "gm%"],
+  ["hemoglobin", "gms%", "g/dL"],
+  ["esr", "mm/1st hour", "mm/hr"],
+])("compare and export use assessed %s values across %s and %s", async (markerKey, a, b) => {
+  const earlier = {
+    reportId: ids.first,
+    markerKey,
+    unit: a,
+    value: 14,
+    status: "optimal" as const,
+  };
+  store.rows.length = 0;
+  store.rows.push(earlier, {
+    reportId: ids.second,
+    markerKey,
+    unit: b,
+    value: 12,
+    status: "watch",
+  });
+  const compare = async () => (await json(`/compare?a=${ids.first}&b=${ids.second}`)).body.groups;
+  const previous = async () => (await json(`/compare/earlier?reportId=${ids.second}`)).body;
+  expect(await compare()).toMatchObject([
+    { rows: [{ unit: b, valueA: 14, valueB: 12, change: { absolute: -2 } }] },
+  ]);
+  expect(await previous()).toMatchObject([{ markerKey, value: 14 }]);
+  store.rows[0] = { ...earlier, value: 1, status: null };
+  expect(await compare()).toMatchObject([{ rows: [{ valueA: null, change: null }] }]);
+  expect(await previous()).toEqual([]);
+  expect((await json(`/trends/${markerKey}?profileId=${ids.profile}`)).body).toMatchObject({
+    change: null,
+    points: [{ value: 12 }],
+  });
+});
+
+test("an unchecked gm% baseline keeps the warning without a numeric comparison", async () => {
+  const markerKey = "hemoglobin";
+  store.rows.length = 0;
+  store.rows.push(
+    { markerKey, reportId: ids.first, unit: "gm%", value: 14, status: null },
+    {
+      markerKey,
+      reportId: ids.second,
+      unit: "g/dL",
+      value: 7,
+      status: "risk",
+      calibratedLow: 12,
+      calibratedHigh: 16,
+    },
+  );
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([
+    { rows: [{ valueA: null, change: null, statusA: "unknown", verdictChange: "worsened" }] },
+  ]);
+  expect((await json(`/compare/earlier?reportId=${ids.second}`)).body).toEqual([]);
+});
+
+test("a gm% trend keeps the change but cannot claim improvement from possible fluid", async () => {
+  const hb = { markerKey: "hemoglobin", unit: "gm%" };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...hb, reportId: ids.first, value: 21, status: null },
+    {
+      ...hb,
+      reportId: ids.second,
+      value: 18,
+      status: "watch",
+      calibratedLow: 13,
+      calibratedHigh: 16.5,
+    },
+  );
+  const trend = async () => (await json(`/trends/hemoglobin?profileId=${ids.profile}`)).body;
+  expect(await trend()).toMatchObject({
+    direction: "stable",
+    change: { absolute: -3 },
+    points: [{ value: 21 }, { value: 18 }],
+  });
+  const previous = await json(`/compare/earlier?reportId=${ids.second}`);
+  expect(previous.body).toMatchObject([{ markerKey: "hemoglobin", value: 21 }]);
+  store.rows[0]!.value = 14;
+  expect(await trend()).toMatchObject({ direction: "worsening" });
+});
+
+test.each([
+  ["mm/hr", "mm/h"],
+  ["mm/h", "mm/hr"],
+])("ESR cannot improve across an unchecked %s omitted from a %s trend", async (unit, latest) => {
+  store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-10-10" });
+  const reading = (reportId: string, value: number, spelling: string, ranged: boolean) => {
+    const result = runEngine({
+      profile: { ageYears: 35, sex: "other", ancestry: "unknown" },
+      values: [
+        {
+          rawName: "ESR",
+          value,
+          unit: spelling,
+          ...(ranged && { labLow: 0, labHigh: 15, flag: "low" as const }),
+        },
+      ],
+    }).markers[0]!;
+    return {
+      reportId,
+      markerKey: result.markerKey,
+      value,
+      unit: result.unit,
+      status: result.status === "unknown" ? null : result.status,
+      calibratedLow: result.calibrated?.optimalLow ?? null,
+      calibratedHigh: result.calibrated?.optimalHigh ?? null,
+    };
+  };
+  store.rows.length = 0;
+  store.rows.push(
+    reading(ids.first, 25, unit, true),
+    reading(ids.second, 10, unit, false),
+    reading(ids.third, 5, latest, true),
+  );
+  const trend = async () => (await json(`/trends/esr?profileId=${ids.profile}`)).body;
+  expect(await trend()).toMatchObject({
+    direction: "stable",
+    points: [{ value: 25 }, { value: 5 }],
+    change: { absolute: -20 },
+  });
+  store.rows[2] = reading(ids.third, 5, unit, true);
+  expect(await trend()).toMatchObject({
+    direction: "stable",
+    points: [{ value: 25 }, { value: 10 }, { value: 5 }],
+  });
+  store.rows[2] = reading(ids.third, 35, latest, true);
+  expect(await trend()).toMatchObject({ direction: "worsening" });
+  store.rows.splice(1, 1);
+  store.rows[1] = reading(ids.third, 20, latest, true);
+  expect(await trend()).toMatchObject({ direction: "improving" });
+});
+
+test("an unchecked upload after the same-day ESR baseline blocks an improving trend", async () => {
+  const date = "2025-01-10";
+  const extra = { id: ids.third, profileId: ids.profile, collectedAt: date };
+  store.reports.push(extra);
+  const esr = { markerKey: "esr", unit: "mm/hr", calibratedLow: 0, calibratedHigh: 15 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...esr, reportId: ids.first, value: 25, status: "risk" },
+    { markerKey: "esr", reportId: ids.third, value: 10, unit: "mm/h", status: null },
+    { ...esr, reportId: ids.second, value: 5, status: "optimal" },
+  );
+  const trend = async () => (await json(`/trends/esr?profileId=${ids.profile}`)).body;
+  expect(await trend()).toMatchObject({
+    direction: "stable",
+    points: [{ value: 25 }, { value: 5 }],
+    change: { absolute: -20 },
+  });
+  store.reports.pop();
+  store.reports.unshift(extra);
+  expect(await trend()).toMatchObject({ direction: "improving" });
+});
+
+test.each(["wbc_count", "neutrophils_abs"])(
+  "a held %s cannot improve on the trend page or in the list",
+  async (markerKey) => {
+    const base = { markerKey, unit: "10^3/µL", calibratedLow: 4, calibratedHigh: 11 };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...base, reportId: ids.first, value: 20, status: "risk" },
+      { ...base, reportId: ids.second, value: 8, status: null },
+    );
+    const expected = { markerKey, direction: "stable", latestStatus: "unknown" };
+    const detail = await json(`/trends/${markerKey}?profileId=${ids.profile}`);
+    expect(detail.body).toMatchObject(expected);
+    expect((await json(`/trends?profileId=${ids.profile}`)).body.markers).toMatchObject([expected]);
+  },
+);

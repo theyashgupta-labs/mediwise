@@ -1,10 +1,11 @@
 import { reportLinkKinds } from "@mediwise/shared";
 import { z } from "zod";
+import { uuidSchema } from "../../common/validate.js";
 
-export const linkParamsSchema = z.object({ id: z.uuid(), linkId: z.uuid() });
+export const linkParamsSchema = z.object({ id: uuidSchema, linkId: uuidSchema });
 
 export const createLinkSchema = z.object({
-  reportId: z.uuid("Select a report"),
+  reportId: z.uuid("Select a report").toLowerCase(),
   kind: z.enum(reportLinkKinds),
 });
 

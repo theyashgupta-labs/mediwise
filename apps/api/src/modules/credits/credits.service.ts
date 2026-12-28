@@ -3,21 +3,18 @@ import type { ProblemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
+import { atClaudeFailureLimit, isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
-const noFreeCreditMessage = "You have no free credits.";
+const noFreeCreditMessage = "You have no credits available.";
 const readsPerDay = 5;
 const dailyReadLimitForRetry = 10;
 const questionsPerRead = 5;
 const questionsPerPack = 20;
 
-export async function getCreditBalance(userId: string) {
-  return repo.findBalance(userId);
-}
-
 /** Reserve credit while a report waits for its job to debit. */
-function hasFreeCredit(usage: CreditUsage) {
+function hasFreeCredit(usage: Pick<CreditUsage, "balance" | "waiting">) {
   return usage.balance - usage.waiting >= 1;
 }
 
@@ -85,6 +82,13 @@ export function questionsLeftOf(counts: QuestionCounts) {
   );
 }
 
+export async function getCreditSummary(userId: string, enabled: boolean) {
+  const summary = await repo.findCreditSummary(userId);
+  const questionsLeft = questionsLeftOf(summary);
+  const nextStep = enabled && questionsLeft < 1 ? nextStepOf(hasFreeCredit(summary)) : null;
+  return { credits: summary.balance, questionsLeft, nextStep };
+}
+
 export async function getQuestionsLeft(userId: string) {
   return questionsLeftOf(await repo.findQuestionCounts(userId));
 }
@@ -101,11 +105,27 @@ export async function assertQuestionLeft(userId: string) {
   if (nextStep) throw new AppError(402, noQuestionsMessage[nextStep]);
 }
 
-export async function takeQuestionPack(userId: string) {
+async function questionPacksPaused(userId: string) {
+  return atClaudeFailureLimit(userId) || (await isOverBudget()) || isAtMonthlyCostLimit(userId);
+}
+
+export async function takeQuestionPack(userId: string, requestId: string) {
+  const [paused] = await Promise.allSettled([questionPacksPaused(userId)]);
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
-    hasFreeCredit,
+    (usage) => {
+      if (paused.status === "rejected") throw paused.reason;
+      if (paused.value) {
+        throw new AppError(
+          503,
+          "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+        );
+      }
+      return hasFreeCredit(usage);
+    },
+    requestId,
+    (counts) => questionsLeftOf(counts) > 0,
   );
   if (credits === undefined) {
     throw new AppError(

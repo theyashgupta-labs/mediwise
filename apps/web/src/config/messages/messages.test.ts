@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
-import { messages } from ".";
+import { messages } from "@/test/messages";
 
 /**
  * Lists every leaf of a message tree as `path:kind`, where kind is the type and, for a function, its arity.
@@ -26,6 +26,20 @@ const printedNames = new Set<string>([]);
 
 test("the English and Hindi message files have the same keys", () => {
   expect(shape(messages.hi)).toEqual(shape(messages.en));
+});
+
+test("year review describes worsening without claiming the status got worse", () => {
+  expect(messages.en.yearReview.direction.worsened).toBe("Worse");
+  expect(messages.hi.yearReview.direction.worsened).toBe("ज़्यादा खराब");
+});
+
+test("an empty list says MediWise suggests no more markers in both languages", () => {
+  expect(messages.en.report.unmeasured.empty).toBe(
+    "MediWise suggests no more markers for this report.",
+  );
+  expect(messages.hi.report.unmeasured.empty).toBe(
+    "MediWise इस रिपोर्ट के लिए कोई और मार्कर नहीं सुझाता है।",
+  );
 });
 
 test("every Hindi string except a printed name contains Devanagari", () => {
@@ -165,7 +179,7 @@ const pinned = {
   "modules/payments/api.ts: `HTTP ${res.status}`": {
     count: 2,
     reason:
-      "Purchase status reads order data and never renders query errors. The packs view shows payments.buy.loadError.",
+      "Failed order checks show payments.status.checkError unless the order is paid or refunded. The packs view shows payments.buy.loadError.",
   },
   'modules/payments/api.ts: "Cashfree checkout did not load"': {
     count: 2,

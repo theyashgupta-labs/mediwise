@@ -2,7 +2,7 @@ import { FileText, House, Settings, TrendingUp, Users } from "lucide-react";
 import type { Messages } from "@/config/messages";
 import type { FileRoutesById } from "@/routeTree.gen";
 
-export const focusRing = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+export const focusRing = "outline-none focus-visible:ring-[3px] focus-visible:ring-ring";
 
 export const navItems = [
   { to: "/", name: "home", icon: House, key: "h" },

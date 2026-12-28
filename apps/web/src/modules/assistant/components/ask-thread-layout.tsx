@@ -3,8 +3,9 @@ import { Link } from "@tanstack/react-router";
 import { Maximize2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { PageHeader } from "@/common/components/page-header";
-import { GlassButton, GlassSurface } from "@/common/components/surface/glass";
+import { GlassButton } from "@/common/components/surface/glass";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import {
   Sheet,
   SheetClose,
@@ -13,6 +14,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Mascot, type MascotState } from "@/modules/mascot";
+import { askDraft } from "../config/ask-draft";
 import { ChatMenu } from "./chat-menu";
 
 type AskThreadLayoutProps = {
@@ -22,6 +24,7 @@ type AskThreadLayoutProps = {
   left: number;
   mascot: MascotState;
   reportId?: string;
+  profileId?: string;
   draft: string;
   canClear: boolean;
   onClear: () => void;
@@ -39,6 +42,7 @@ export function AskThreadLayout({
   left,
   mascot,
   reportId,
+  profileId,
   draft,
   canClear,
   onClear,
@@ -48,7 +52,7 @@ export function AskThreadLayout({
   factCard,
   onCloseFact,
 }: AskThreadLayoutProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const leftNote = left >= 1 && left <= 5 && (
     <span data-testid="assistant-left" className="text-sm text-muted-foreground">
       {t.left(left)}
@@ -87,7 +91,15 @@ export function AskThreadLayout({
             className="ml-auto size-11 px-0 sm:ml-0"
             aria-label={t.widget.fullPage}
           >
-            <Link to="/ask" search={{ report: reportId, q: draft || undefined }}>
+            <Link
+              to="/ask"
+              search={{ report: reportId }}
+              onClick={({ button, metaKey, ctrlKey, shiftKey, altKey }) => {
+                if (button === 0 && !metaKey && !ctrlKey && !shiftKey && !altKey) {
+                  askDraft.set(draft, profileId);
+                }
+              }}
+            >
               <Maximize2 aria-hidden />
             </Link>
           </GlassButton>
@@ -131,17 +143,20 @@ export function AskThreadLayout({
       <div className="xl:grid xl:grid-cols-[minmax(0,var(--container-measure))_minmax(0,1fr)] xl:gap-10">
         <section className="max-w-measure min-w-0">
           {thread}
-          <GlassSurface
-            asChild
-            layer="bar"
-            className="sticky bottom-[calc(--spacing(22)+env(safe-area-inset-bottom))] z-20 mt-8 -mx-4 border-t px-4 py-3 md:bottom-0 md:mx-0 md:rounded-xl md:border"
+          <div
+            data-card
+            className="sticky bottom-[calc(--spacing(22)+env(safe-area-inset-bottom))] z-20 mt-8 -mx-4 border-t bg-card px-4 py-3 md:bottom-0 md:mx-0 md:rounded-xl md:border"
           >
-            <div>{composer}</div>
-          </GlassSurface>
+            {composer}
+          </div>
         </section>
         {wide && (
           <aside aria-label={t.fact.title}>
-            <div className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6">
+            <div
+              data-testid="ask-fact-card"
+              data-card
+              className="sticky top-[calc(--spacing(24)+var(--safe-top))] rounded-xl border bg-card p-6"
+            >
               {factCard ? factCard : <p className="text-muted-foreground">{t.fact.hint}</p>}
             </div>
           </aside>

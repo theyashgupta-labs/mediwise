@@ -7510,6 +7510,84 @@ The engine builds these sentences from a template. The counts, the marker name a
   - 81 में से 67 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
   - सबसे पहले LDL cholesterol पर काम करें।
 
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - Lab ranges that we could not read: 1.
+- HI:
+  - हम लैब की 1 रेंज नहीं पढ़ सके।
+
+**Verdict**
+
+- EN:
+  - 1 of 3 markers sit in your calibrated ranges.
+  - LDL cholesterol is the one to move first.
+  - Markers that we could not check: 2.
+- HI:
+  - 3 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - सबसे पहले LDL cholesterol पर काम करें।
+  - हम 2 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 1 of 2.
+  - Ask your doctor to read the full report.
+- HI:
+  - 2 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 0 of 2.
+  - Ask your doctor to read the full report.
+  - Markers that we could not check: 3.
+- HI:
+  - 2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+  - हम 3 मार्कर नहीं जाँच सके।
+
+### Move first
+
+- [ ] Move-first reason
+
+**Reason**
+
+- EN:
+  - Hemoglobin is 6 g/dL.
+- HI:
+  - Hemoglobin का नतीजा 6 g/dL है।
+
 ### Follow-ups
 
 - [ ] Follow-up templates
@@ -7606,6 +7684,30 @@ The engine builds these sentences from a template. The counts, the marker name a
   - Ask your doctor about a line in your X-ray and ultrasound reports.
 - HI:
   - अपनी X-ray और अल्ट्रासाउंड रिपोर्ट की एक लाइन के बारे में डॉक्टर से पूछें।
+
+### Alert body
+
+- [ ] Alert body template
+
+**Alert body**
+
+- EN:
+  - Your ultrasound report prints this line.
+  - Ask your doctor about this line of the report.
+- HI:
+  - आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है।
+  - इस लाइन के बारे में अपने डॉक्टर से पूछें।
+
+### Alert question
+
+- [ ] Alert question template
+
+**Alert question**
+
+- EN:
+  - My ultrasound report says: "A 6 mm nodule." What does this line mean for me?
+- HI:
+  - मेरी अल्ट्रासाउंड रिपोर्ट में लिखा है: "A 6 mm nodule." मेरे लिए इस लाइन का क्या मतलब है?
 
 ### Category labels
 

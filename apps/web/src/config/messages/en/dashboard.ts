@@ -26,7 +26,7 @@ export const dashboard = {
     body: "We calculated it from the age on a report. Some ranges change with age, so enter the exact date.",
     action: "Enter the date",
   },
-  loadError: "We could not load your dashboard.",
+  loadError: "We could not load Home.",
   install: {
     title: "Install MediWise",
     body: "Add MediWise to your home screen. Then it opens like an app.",
@@ -66,11 +66,15 @@ export const dashboard = {
   attention: {
     title: "Needs attention",
     none: "All scored markers are in their optimal range.",
+    unreadValues: "We could not check every value on your reports.",
+    unreadRanges: "We could not read every lab range in your reports.",
+    unchecked: "We could not check every page of your reports.",
     filter: "Filter the list",
     filters: { all: "All", worsening: "Worsening", risk: "Risk", watch: "Watch" },
     noneInFilter: "No item in this group.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
     worsening: (change: string) => `Worsening, ${change}`,
+    stable: (change: string) => `Stable, ${change}`,
     study: "Study report",
     source: "From the latest value of each marker in all your reports.",
   },
@@ -79,7 +83,7 @@ export const dashboard = {
   more: "More",
   doctor: {
     title: "See a doctor",
-    source: "From results well outside your calibrated range and from lines in your study reports.",
+    source: "From values well outside your calibrated range and from lines in your study reports.",
     now: "Today",
     soon: "Soon",
   },

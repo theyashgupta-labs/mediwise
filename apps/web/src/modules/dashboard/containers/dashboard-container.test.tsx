@@ -1,16 +1,20 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { compile } from "tailwindcss";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
 import { queryClient } from "@/config/query-client";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
+  familyNetwork,
   memberProfile,
   me,
   never,
   problem,
+  refuseAfterTokenChange,
   renderApp,
   resetApp,
   selfProfile,
@@ -114,6 +118,11 @@ function network(assistantMe: object, home: object = dashboard) {
   });
 }
 
+beforeEach(() => {
+  vi.stubGlobal("requestIdleCallback", () => 1);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+});
+
 afterEach(() => {
   resetApp();
   vi.useRealTimers();
@@ -157,12 +166,21 @@ function dashboardCount(requests: SentRequest[]) {
   return requests.filter(({ path }) => path.split("?")[0] === "/dashboard").length;
 }
 
+async function returnToHomeTab() {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30_001);
+  await showTab();
+}
+
 async function focusHome() {
+  await showTab();
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ["dashboard"] })).toBe(0));
+}
+
+async function showTab() {
   await act(async () => {
     window.dispatchEvent(new Event("visibilitychange"));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  await waitFor(() => expect(queryClient.isFetching({ queryKey: ["dashboard"] })).toBe(0));
 }
 
 test("Home refetches on focus only after 30 seconds", async () => {
@@ -215,15 +233,30 @@ async function advance(ms: number) {
 describe("Home during a read", () => {
   const processing = messages.en.dashboard.processing;
 
-  async function startReading(processingCount: number) {
+  async function startReading(processingCount: number, allowRetry = false) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const home = { ...dashboard, processingCount };
+    const failed = {
+      id: reportId,
+      status: "failed",
+      date: "2026-08-04",
+      title: "Sample panel",
+      fileNames: [],
+      canRetry: true,
+    };
     const requests = fakeNetwork({
       "GET /me": () => me,
       "GET /profiles": () => [selfProfile],
-      "GET /dashboard": () => home,
+      "GET /dashboard": () =>
+        allowRetry && home.processingCount === 0
+          ? { ...home, latest: null, recent: [failed] }
+          : home,
       "GET /dashboard/family": () => [],
       "GET /dashboard/status": () => ({ processingCount: home.processingCount }),
+      [`POST /reports/${reportId}/retry`]: () => {
+        home.processingCount = 1;
+        return { id: reportId };
+      },
     });
     await renderApp("/");
     const title =
@@ -231,6 +264,7 @@ describe("Home during a read", () => {
     await screen.findByText(title);
     return {
       home,
+      requests,
       dashboards: () => dashboardCount(requests),
       polls: () =>
         requests.filter(({ path }) => path === `/dashboard/status?profileId=${selfProfile.id}`)
@@ -268,7 +302,7 @@ describe("Home during a read", () => {
   });
 
   test("a second read ignores the previous read's cached zero count", async () => {
-    const { home, dashboards, polls } = await startReading(1);
+    const { home, requests, dashboards, polls } = await startReading(1, true);
     await advance(100);
     home.processingCount = 0;
     await advance(5_100);
@@ -276,9 +310,13 @@ describe("Home during a read", () => {
     const stoppedAt = polls();
     const beforeRestart = dashboards();
 
-    home.processingCount = 1;
-    await act(() => queryClient.invalidateQueries({ queryKey: ["dashboard"] }));
-    await screen.findByText(processing.titleOne);
+    await userEvent.click(screen.getByRole("button", { name: messages.en.report.readAgain }));
+    expect(requests.filter(({ method }) => method === "POST")).toMatchObject([
+      { path: `/reports/${reportId}/retry` },
+    ]);
+    await advance(100);
+    expect(dashboards() - beforeRestart).toBe(1);
+    expect(screen.queryByText(processing.titleOne)).toBeTruthy();
     await advance(5_100);
     expect(dashboards() - beforeRestart).toBe(1);
     expect(polls()).toBeGreaterThan(stoppedAt);
@@ -295,6 +333,7 @@ describe("returning Home within 30 seconds", () => {
     initialStatus: "failed" | "processing",
     destination: "list" | "detail",
     retry?: Promise<void>,
+    canRetry = true,
   ) {
     queryClient.setDefaultOptions({
       ...defaults,
@@ -305,6 +344,7 @@ describe("returning Home within 30 seconds", () => {
       id: reportId,
       profileId: selfProfile.id,
       status: initialStatus,
+      canRetry,
       title: "Sample panel",
       date: "2026-08-04",
       fileNames: [],
@@ -345,6 +385,12 @@ describe("returning Home within 30 seconds", () => {
     expect(dashboardCount(requests)).toBe(1);
     return { report, requests };
   }
+
+  test("Home keeps the failure message without a retry button for a dropped original", async () => {
+    await renderHome("failed", "detail", undefined, false);
+    await screen.findByText(failure);
+    expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
+  });
 
   test("retrying a failed report on Home reloads the dashboard exactly once", async () => {
     const { requests } = await renderHome("failed", "detail");
@@ -467,8 +513,8 @@ describe.each(["en", "hi"] as const)("the ask item on Home in %s", (locale) => {
 });
 
 test("a suggestion opens the chat widget on Home with the question in the input and sends nothing", async () => {
-  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-  const requests = network(meOn);
+  const account = { ...meOn };
+  const requests = network(account);
   await renderApp("/");
   const t = messages.en;
 
@@ -486,7 +532,19 @@ test("a suggestion opens the chat widget on Home with the question in the input 
     { name: t.assistant.inputLabel },
     { timeout: 10_000 },
   );
-  expect((input as HTMLTextAreaElement).value).toBe(t.dashboard.ask.changed("LDL cholesterol"));
+  const question = t.dashboard.ask.changed("LDL cholesterol");
+  expect((input as HTMLTextAreaElement).value).toBe(question);
+  await userEvent.type(input, " Since August?", { initialSelectionStart: question.length });
+  expect(within(panel).queryByTestId("assistant-left")).toBeNull();
+  const balanceReads = () =>
+    requests.filter(({ path, method }) => path === "/me" && method === "GET");
+  const before = balanceReads().length;
+  account.questionsLeft = 4;
+  await returnToHomeTab();
+  await waitFor(() => expect(balanceReads()).toHaveLength(before + 1));
+  await waitFor(() => expect(within(panel).queryByText(t.assistant.left(4))).toBeTruthy());
+  expect(within(panel).getByRole("textbox", { name: t.assistant.inputLabel })).toBe(input);
+  expect((input as HTMLTextAreaElement).value).toBe(`${question} Since August?`);
   expect(window.location.pathname).toBe("/");
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
 });
@@ -498,6 +556,59 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
     within(list)
       .getAllByTestId("attention-row")
       .map((row) => row.textContent);
+
+  test.each([undefined, "range", "both"])(
+    "the warning for %s stays visible when a filter hides all rows",
+    async (uncheckedCause) => {
+      network(me, {
+        ...dashboard,
+        attention: [1, 2, 3, 4].map(watchMarker),
+        latestUnchecked: true,
+        uncheckedCause,
+      });
+      await renderApp("/", { locale });
+      const list = await screen.findByRole("region", { name: new RegExp(text.title) });
+      const range = text.unreadRanges;
+      const warning =
+        uncheckedCause === "both"
+          ? `${range} ${text.unchecked}`
+          : uncheckedCause === "range"
+            ? range
+            : text.unchecked;
+      expect(within(list).getByText(warning)).toBeTruthy();
+      await userEvent.click(within(list).getByRole("button", { name: text.filters.risk }));
+      expect(within(list).queryAllByTestId("attention-row")).toHaveLength(0);
+      expect(within(list).getByText(warning)).toBeTruthy();
+    },
+  );
+
+  test("an empty list with unread ranges gives no all-clear", async () => {
+    network(me, { ...dashboard, attention: [], latestUnchecked: true, uncheckedCause: "range" });
+    await renderApp("/", { locale });
+    expect(await screen.findByText(text.unreadRanges)).toBeTruthy();
+    expect(screen.queryByText(text.none)).toBeNull();
+  });
+
+  test("an empty list warns about unchecked pages instead of giving the all-clear", async () => {
+    network(me, { ...dashboard, attention: [], latestUnchecked: true });
+    await renderApp("/", { locale });
+    const list = await screen.findByRole("region", { name: new RegExp(text.title) });
+    expect(within(list).queryByText(text.none)).toBeNull();
+    const warning =
+      locale === "en"
+        ? "We could not check every page of your reports."
+        : "हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।";
+    expect(within(list).getByText(warning)).toBeTruthy();
+  });
+
+  test.each([{}, { latestUnchecked: false }])(
+    "an empty list keeps the all-clear for %j",
+    async (flags) => {
+      network(me, { ...dashboard, attention: [], ...flags });
+      await renderApp("/", { locale });
+      expect(await screen.findByText(text.none)).toBeTruthy();
+    },
+  );
 
   test("rows from every report show their date and change, worsening is text, and the chips filter them", async () => {
     network(me, { ...dashboard, attention: [...dashboard.attention, watchMarker(1)] });
@@ -588,6 +699,7 @@ const overview = {
     {
       id: reportId,
       status: "done",
+      canRetry: true,
       error: null,
       labName: "Made-up Labs B",
       title: "Blood panel",
@@ -642,12 +754,13 @@ const yearReview = {
 function overviewNetwork(
   home: object,
   episodes: () => object = () => ({ episodes: [], proposal: null }),
+  family: () => object[] = () => [],
 ) {
   return fakeNetwork({
     "GET /me": () => me,
     "GET /profiles": () => [selfProfile],
     "GET /dashboard": () => home,
-    "GET /dashboard/family": () => [],
+    "GET /dashboard/family": family,
     [`GET /profiles/${selfProfile.id}/episodes`]: episodes,
     [`GET /profiles/${selfProfile.id}/year-review`]: () => yearReview,
     [`GET /profiles/${selfProfile.id}/questions`]: () => [],
@@ -708,15 +821,28 @@ function heldEpisodes() {
 
 test("Your family stays on Home during a refetch after episodes failed", async () => {
   const held = heldEpisodes();
+  const members = [selfProfile, memberProfile].map((profile) => ({ ...profile, latest: null }));
   let refetching = false;
-  overviewNetwork(overview, () => (refetching ? held.respond() : problem(500)));
+  const requests = overviewNetwork(
+    overview,
+    () => (refetching ? held.respond() : problem(500)),
+    () => (refetching ? members : []),
+  );
   await renderApp("/");
   const family = { name: messages.en.dashboard.family.title };
   const row = await screen.findByRole("region", family);
+  expect(within(row).getByText(messages.en.dashboard.family.empty)).toBeTruthy();
 
+  const reads = () =>
+    requests.filter(
+      ({ method, path }) => method === "GET" && path === `/profiles/${selfProfile.id}/episodes`,
+    );
+  const before = reads().length;
+  expect(before).toBeGreaterThan(0);
   refetching = true;
-  const refetch = queryClient.refetchQueries({ queryKey: ["episodes"] });
   try {
+    await returnToHomeTab();
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
     await act(async () => {
       await held.started;
       await new Promise<number>((resolve) => {
@@ -724,9 +850,12 @@ test("Your family stays on Home during a refetch after episodes failed", async (
       });
     });
     expect(screen.queryByRole("region", family)).toBe(row);
+    await waitFor(() => expect(within(row).queryByText(memberProfile.name)).toBeTruthy());
   } finally {
-    held.release();
-    await act(() => refetch);
+    await act(async () => {
+      held.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   }
 });
 
@@ -757,6 +886,19 @@ const olderReport = {
   date: "2026-03-12",
   collectedAt: "2026-03-12",
 };
+
+async function badgeColours(badge: HTMLElement) {
+  const tokens = readFileSync("../../packages/design-tokens/build/tokens.css", "utf8");
+  const globals = readFileSync("src/styles/globals.css", "utf8");
+  const theme = globals.match(/@theme inline\s*\{[^}]+\}/)?.[0];
+  const compiler = await compile(`${tokens}\n${theme}\n@tailwind utilities;`);
+  const css = compiler.build([...badge.classList]);
+  const variable = css.match(/\scolor:\s*var\((--[\w-]+)\)/)?.[1];
+  const value = css.split(`${variable}:`)[1]?.split(";")[0]?.trim();
+  const colours = value?.match(/^light-dark\((.+),\s*(.+)\)$/);
+  expect(colours).toBeTruthy();
+  return { variable, light: colours?.[1], dark: colours?.[2] };
+}
 
 describe.each(["en", "hi"] as const)("the health overview on Home in %s", (locale) => {
   const t = messages[locale];
@@ -883,14 +1025,22 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     const panel = await screen.findByRole("tabpanel");
     expect(within(panel).getByText(t.dashboard.doctor.source)).toBeTruthy();
     const now = within(panel).getByTestId("suggestion-doctor_now");
-    expect(within(now).getByText(t.dashboard.doctor.now).className).toContain("text-risk");
+    const todayBadge = within(now).getByText(t.dashboard.doctor.now);
+    expect(todayBadge.className).toContain("text-risk");
+    const today = await badgeColours(todayBadge);
     expect(
       within(now)
         .getByRole("link", { name: t.dashboard.suggestion.openStudy })
         .getAttribute("href"),
     ).toBe(`/reports/${reportId}#studies`);
     const soon = within(panel).getByTestId("suggestion-doctor_soon");
-    expect(within(soon).getByText(t.dashboard.doctor.soon).className).toContain("text-watch");
+    const laterBadge = within(soon).getByText(t.dashboard.doctor.soon);
+    expect(laterBadge.className).toContain("text-watch");
+    const later = await badgeColours(laterBadge);
+    expect(today.variable).toBe("--risk");
+    expect(later.variable).toBe("--watch");
+    expect(today.light).not.toBe(later.light);
+    expect(today.dark).not.toBe(later.dark);
     expect(
       within(soon)
         .getByRole("link", { name: /Vitamin B12/ })
@@ -947,6 +1097,28 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
   });
 });
 
+test("only the active family member is current and the risk count has text", async () => {
+  fakeNetwork({
+    "GET /me": () => me,
+    "GET /profiles": () => [selfProfile, memberProfile],
+    "GET /dashboard": () => dashboard,
+    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [], proposal: null }),
+    "GET /dashboard/family": () => [
+      { ...selfProfile, latest: { ...dashboard.latest, riskCount: 2 }, typicalGapDays: null },
+      { ...memberProfile, latest: null, typicalGapDays: null },
+    ],
+  });
+  await renderApp("/");
+  const family = within(
+    await screen.findByRole("region", { name: messages.en.dashboard.family.title }),
+  );
+  const self = family.getByRole("button", { name: /Asha Rao/ });
+  const member = family.getByRole("button", { name: /Ravi Rao/ });
+  expect(within(self).getByText(messages.en.dashboard.family.atRisk(2))).toBeTruthy();
+  expect(self.getAttribute("aria-current")).toBe("true");
+  expect(member.hasAttribute("aria-current")).toBe(false);
+});
+
 /** Serves two profiles, picked by the `profileId` query, and reads the self dashboard on each request. */
 function twoProfileNetwork(self: () => object, member: object) {
   return fakeNetwork({
@@ -959,6 +1131,42 @@ function twoProfileNetwork(self: () => object, member: object) {
   });
 }
 
+test.each(["failed", "pending"])(
+  "Home keeps a %s retry on the original report after a profile switch",
+  async (state) => {
+    const first = { ...overview.recent[0], status: "failed" };
+    const second = {
+      ...first,
+      id: "00000000-0000-4000-8000-0000000000c2",
+      error: "The sample report could not be read.",
+    };
+    familyNetwork({
+      "GET /dashboard": ({ path }) => ({
+        ...dashboard,
+        latest: null,
+        recent: [path.includes(memberProfile.id) ? second : first],
+      }),
+      "GET /dashboard/family": () => [],
+      [`POST /reports/${reportId}/retry`]: state === "pending" ? never : () => problem(500),
+    });
+    await renderApp("/");
+    const retry = { name: messages.en.report.readAgain };
+    await userEvent.click(await screen.findByRole("button", retry));
+    if (state === "pending") {
+      await waitFor(() =>
+        expect(screen.getByRole("button", retry)).toHaveProperty("disabled", true),
+      );
+    } else {
+      await screen.findByText(messages.en.common.requestFailed);
+    }
+
+    await switchProfile(/Ravi Rao/);
+    await screen.findByText(second.error);
+    expect(screen.queryByText(messages.en.common.requestFailed)).toBeNull();
+    expect(screen.getByRole("button", retry)).toHaveProperty("disabled", false);
+  },
+);
+
 describe("state that outlives the data on Home", () => {
   const t = messages.en.dashboard;
   const attention = [...dashboard.attention, watchMarker(1)];
@@ -969,13 +1177,15 @@ describe("state that outlives the data on Home", () => {
 
   test("a tab that a refetch no longer shows falls back to the first shown tab", async () => {
     let home: object = overview;
-    twoProfileNetwork(() => home, overview);
+    const requests = twoProfileNetwork(() => home, overview);
     await renderApp("/");
     await screen.findByRole("region", { name: t.nextSteps });
 
     await userEvent.click(screen.getByRole("tab", { name: new RegExp(`^${t.patterns.title}`) }));
+    expect(screen.getByRole("tab", { selected: true }).textContent).toContain(t.patterns.title);
     home = { ...overview, patterns: [] };
-    await act(() => queryClient.invalidateQueries({ queryKey: ["dashboard"] }));
+    await returnToHomeTab();
+    await waitFor(() => expect(dashboardCount(requests)).toBe(2));
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(4));
 
     const panel = screen.getByRole("tabpanel");
@@ -994,6 +1204,10 @@ describe("state that outlives the data on Home", () => {
 
     await userEvent.click(screen.getByTestId("attention-filter-worsening"));
     expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("attention-filter-worsening").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("attention-filter-all").getAttribute("aria-pressed")).toBe("false");
     await switchProfile(/Ravi Rao/);
 
     await waitFor(() =>
@@ -1001,4 +1215,32 @@ describe("state that outlives the data on Home", () => {
     );
     expect(rows()).toHaveLength(3);
   });
+});
+
+test("a failed profile request offers a retry on /", async () => {
+  fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.dashboard.title);
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test.each([
+  { path: "/dashboard/family", key: ["dashboard", "family"] },
+  { path: `/profiles/${selfProfile.id}/episodes`, key: ["episodes", "profile", selfProfile.id] },
+  { path: `/profiles/${selfProfile.id}/year-review`, key: ["year-review", selfProfile.id] },
+])("Home offers retry after a 401 on $path", async ({ path, key }) => {
+  overviewNetwork(overview);
+  await renderApp("/");
+  await screen.findByTestId("latest-report-link");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  fakeNetwork({ [`GET ${path}`]: refuseAfterTokenChange });
+  await act(() => queryClient.refetchQueries({ queryKey: key, exact: true }));
+  await screen.findByText(messages.en.dashboard.loadError);
+  expect(screen.queryByText(messages.en.dashboard.empty.title)).toBeNull();
+  overviewNetwork(overview);
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(screen.queryByText(messages.en.dashboard.loadError)).toBeNull());
+  await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe("success"));
 });

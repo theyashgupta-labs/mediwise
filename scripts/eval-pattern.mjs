@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { runHistory } from "./eval-history.mjs";
 import { webBases, webChecks, webTasks } from "./eval-web.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -209,8 +210,13 @@ export function keySource(stdout) {
 
 export function removeEvalFiles(cwd) {
   for (const path of [
+    "scripts/eval-pattern.test.mjs",
+    "scripts/eval-history.test.mjs",
+    "scripts/eval-static.test.mjs",
     "scripts/eval-pattern.mjs",
     "scripts/eval-web.mjs",
+    "scripts/eval-history.mjs",
+    "apps/api/eval-history.test.js",
     "scripts/eval-static.mjs",
     "scripts/eval-static-paths.mjs",
     ".github/workflows/eval-static.yml",
@@ -223,13 +229,20 @@ export function removeEvalFiles(cwd) {
     rmSync(join(cwd, path), { force: true, recursive: true });
 }
 
+export function commandPassed({ status, error, signal }) {
+  if (error) throw error;
+  if (status === null) throw new Error(`Command interrupted by ${signal}.`);
+  if (status === 126 || status === 127) throw new Error(`Cannot run command (exit ${status}).`);
+  return status === 0;
+}
+
 /** `EVAL_LAB` is a script that runs a command on another machine, in a copy of the current folder. */
 function runner(cwd) {
   const lab = process.env.EVAL_LAB;
   const spawn = (command, args) => {
-    const { status, error } = spawnSync(command, args, { cwd, stdio: "inherit" });
-    if (error || (lab && status === 255)) throw error ?? new Error("Cannot reach the lab.");
-    return status === 0;
+    const child = spawnSync(command, args, { cwd, stdio: "inherit" });
+    if (lab && child.status === 255) throw new Error("Cannot reach the lab.");
+    return commandPassed(child);
   };
   /** A failed copy must stop the eval, because a failed command scores as the model's failure. */
   const sync = () => {
@@ -316,8 +329,9 @@ function attempt(commit, id, n, allowance, replay, out) {
       passes,
       fetch,
       unchanged: (...paths) =>
-        spawnSync("git", ["diff", "--cached", "--quiet", tree, "--", ...paths], { cwd }).status ===
-        0,
+        commandPassed(
+          spawnSync("git", ["diff", "--cached", "--quiet", tree, "--", ...paths], { cwd }),
+        ),
       read: (path) => readFileSync(join(cwd, path), "utf8"),
       put(path, text) {
         const file = join(cwd, "apps/web/src", path);
@@ -344,14 +358,17 @@ function attempt(commit, id, n, allowance, replay, out) {
 }
 
 function sessionPassed(ok, scores) {
-  return ok && Object.values(scores).every(Boolean);
+  const values = Object.values(scores);
+  return ok && values.includes(true) && values.every(Boolean);
 }
 
-export function evaluate(next, log, { ids = Object.keys(tasks), spent = 0, count = runs } = {}) {
+export function evaluate(next, log, options = {}) {
+  const { ids = Object.keys(tasks), replay = false, count = runs } = options;
+  let spent = options.spent ?? 0;
   const results = Object.fromEntries(ids.map((id) => [id, []]));
   try {
     for (const id of ids) {
-      for (let n = 1; n <= count; n++) {
+      for (let n = 1; n <= (replay ? 1 : count); n++) {
         const allowance = budget(spent);
         if (allowance < budget(0)) break;
         const { cost, ok, scores } = next(id, allowance, n);
@@ -370,21 +387,30 @@ export function evaluate(next, log, { ids = Object.keys(tasks), spent = 0, count
     }
   }
   return (
-    spent <= cap && Object.entries(results).every(([id, scores]) => verdict(id, scores) === "PASS")
+    ids.length > 0 &&
+    spent <= cap &&
+    Object.entries(results).every(([id, scores]) =>
+      replay ? scores.length === 1 && scores[0] : verdict(id, scores) === "PASS",
+    )
   );
 }
 
 function run() {
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const { values } = parseArgs({
     options: {
       run: { type: "boolean" },
       web: { type: "boolean" },
+      history: { type: "boolean" },
+      nocard: { type: "boolean" },
+      change: { type: "string" },
+      runs: { type: "string" },
       only: { type: "string" },
       spent: { type: "string", default: "0" },
       replay: { type: "string" },
     },
   });
+  if (values.history) return runHistory(values);
+  const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const all = Object.keys(values.web ? webTasks : tasks);
   const ids = values.only ? all.filter((id) => id === values.only) : all;
   const spent = Number(values.spent);
@@ -401,8 +427,8 @@ function run() {
   mkdirSync(out, { recursive: true });
   for (const id of ids) clearMetadata(out, id);
   const next = (id, allowance, n) => attempt(commit, id, n, allowance, values.replay, out);
-  const options = { ids, spent, count: values.replay ? 1 : runs };
-  if (!evaluate(next, console.log, options) && !values.replay) process.exitCode = 1;
+  const options = { ids, spent, replay: Boolean(values.replay) };
+  if (!evaluate(next, console.log, options)) process.exitCode = 1;
 }
 
 if (import.meta.main && !process.env.VITEST) run();

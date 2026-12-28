@@ -1,13 +1,13 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
+/** @vitest-environment jsdom */
+import { screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import { renderWithRouter, resetApp } from "@/test/render-app";
 import { ConsentPrompt } from "./consent-prompt";
 
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: string }) => <a href="/profiles">{children}</a>,
-}));
+afterEach(resetApp);
 
 function render(permissionNames: string[], guardianNames: string[]) {
-  return renderToStaticMarkup(
+  renderWithRouter(
     <ConsentPrompt
       permissionNames={permissionNames}
       guardianNames={guardianNames}
@@ -18,12 +18,17 @@ function render(permissionNames: string[], guardianNames: string[]) {
 }
 
 test("the prompt names every profile that waits for a tick and starts with Confirm disabled", () => {
-  const html = render(["Asha", "Ravi"], ["Meera"]);
-  expect(html).toContain("I have the permission of Asha and Ravi to add their reports.");
-  expect(html).toContain("I am the parent or guardian of Meera.");
-  expect(html).toMatch(/<button[^>]*disabled/);
+  render(["Asha", "Ravi"], ["Meera"]);
+  expect(document.body.textContent).toContain(
+    "I have the permission of Asha and Ravi to add their reports.",
+  );
+  expect(document.body.textContent).toContain("I am the parent or guardian of Meera.");
+  expect(screen.getByRole("button", { name: "Confirm" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("link", { name: "Profiles" }).getAttribute("href")).toBe("/profiles");
 });
 
 test("the prompt shows no guardian line when no child profile waits for one", () => {
-  expect(render(["Asha"], [])).not.toContain("guardian");
+  render(["Asha"], []);
+  expect(document.body.textContent).not.toContain("guardian");
+  expect(screen.getByRole("link", { name: "Profiles" }).getAttribute("href")).toBe("/profiles");
 });

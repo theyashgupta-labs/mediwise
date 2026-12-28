@@ -1,5 +1,6 @@
 import { getT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { assistantMessages } from "@/config/messages/assistant";
+import { formatShortPlainDate } from "@/common/utils/date";
 import type { Cite, FactTarget } from "../types";
 
 type ChipTarget =
@@ -34,10 +35,9 @@ export function chipTarget(cite: Cite): ChipTarget {
 }
 
 export function chipText(cite: Cite) {
-  const t = getT().assistant.chip;
+  const t = assistantMessages(getT()).chip;
   if (cite.deleted) return cite.kind === "episode" ? t.episodeDeleted : t.deleted;
   const label = cite.label ?? (cite.kind === "link" ? t.repeatStudy : t.report);
-  const date =
-    cite.date && formatPlainDate(cite.date, { day: "numeric", month: "short", year: "numeric" });
+  const date = cite.date && formatShortPlainDate(cite.date);
   return [label, cite.labName, date].filter(Boolean).join(" · ");
 }

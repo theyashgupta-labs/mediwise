@@ -6,6 +6,7 @@ const plugins = vi.hoisted(() => ({
   platform: vi.fn(() => "android"),
   close: vi.fn().mockResolvedValue(undefined),
   shareListener: vi.fn().mockResolvedValue({}),
+  deleteFile: vi.fn().mockResolvedValue(undefined),
   open: vi.fn().mockResolvedValue(undefined),
   appListener: vi.fn().mockResolvedValue({}),
   keyboardListener: vi.fn().mockResolvedValue({}),
@@ -29,6 +30,7 @@ vi.mock("@capacitor/status-bar", () => ({
   StatusBar: { setBackgroundColor: plugins.background },
 }));
 vi.mock("@capacitor/core", () => ({
+  registerPlugin: () => ({ delete: plugins.deleteFile }),
   Capacitor: { getPlatform: plugins.platform, convertFileSrc: (uri: string) => "local/" + uri },
   SystemBars: { setStyle: plugins.style },
   SystemBarsStyle: { Dark: "DARK", Light: "LIGHT" },
@@ -55,6 +57,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "window",
     Object.assign(new EventTarget(), {
+      alert: vi.fn(),
       matchMedia: (query: string) => {
         expect(query).toBe(dark.media);
         return scheme;
@@ -96,7 +99,10 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 async function start() {
   await import("./bridge");
@@ -201,6 +207,10 @@ test("unsupported plugins do not interrupt startup on a loaded page", async () =
 
 async function openLink(url: string) {
   await import("./bridge");
+  await deliverLink(url);
+}
+
+async function deliverLink(url: string) {
   const listener = plugins.appListener.mock.calls.find(([name]) => name === "appUrlOpen");
   expect(listener).toBeDefined();
   await listener?.[1]({ url });
@@ -233,12 +243,56 @@ test("unknown links do nothing and report links add a history entry", async () =
 
 async function share(files: { uri: string; name: string; mimeType: string }[]) {
   await import("./bridge");
+  await deliverShare(files);
+}
+
+async function deliverShare(files: (typeof pdf)[]) {
   const listener = plugins.shareListener.mock.calls.find(([name]) => name === "shareReceived");
   expect(listener).toBeDefined();
   await listener?.[1]({ files, texts: ["text"] });
 }
 
 const pdf = { uri: "one", name: "sample.pdf", mimeType: "application/pdf" };
+
+test("Android deletes each copy once after its body finishes loading", async () => {
+  await import("./bridge");
+  vi.useFakeTimers();
+  vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+  const blob = () => new Promise<Blob>((resolve) => setTimeout(() => resolve(new Blob()), 100));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, blob }));
+  const receiving = deliverShare([pdf, { ...pdf, uri: "two" }]);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(plugins.deleteFile).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+  await vi.advanceTimersByTimeAsync(1);
+  await receiving;
+  expect(plugins.deleteFile).toHaveBeenCalledTimes(2);
+  expect(plugins.deleteFile).toHaveBeenLastCalledWith({ path: "two" });
+});
+
+test("iOS shares open the upload page without deleting the file", async () => {
+  plugins.platform.mockReturnValueOnce("ios");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+  vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+  await share([pdf]);
+  expect(plugins.deleteFile).not.toHaveBeenCalled();
+  expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
+});
+
+test.each(["rejects", "stalls"])(
+  "the upload page opens without an alert when deletion %s",
+  async (result) => {
+    if (result === "rejects") plugins.deleteFile.mockRejectedValueOnce(new Error("unsupported"));
+    else plugins.deleteFile.mockReturnValueOnce(new Promise(() => {}));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put: vi.fn() }) });
+    await share([pdf]);
+    expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
+  },
+);
 
 test("the upload page receives failed and readable files in order through the worker cache format", async () => {
   const worker = readFileSync(new URL("../../web/public/sw.js", import.meta.url), "utf8");
@@ -253,11 +307,19 @@ test("the upload page receives failed and readable files in order through the wo
       .mockImplementation(async (url: string) => new Response(url)),
   );
   const photo = { uri: "two", name: "photo.png", mimeType: "image/png" };
+  const started = Date.now();
   await share([pdf, photo, pdf, ...Array(21).fill(photo)]);
+  expect(window.alert).toHaveBeenCalledExactlyOnceWith(
+    "MediWise could not read some files. Select those files again.",
+  );
   expect(caches.open).toHaveBeenCalledWith(worker.match(/const shareCache = "([^"]+)"/)?.[1]);
   const [key, response] = put.mock.calls[0]!;
   expect(key).toBe(worker.match(/const shareKey = "([^"]+)"/)?.[1]);
   const form: FormData = await response.formData();
+  const sharedAt = form.get("sharedAt");
+  expect(sharedAt).toBeTypeOf("string");
+  expect(Number(sharedAt)).toBeGreaterThanOrEqual(started);
+  expect(Number(sharedAt)).toBeLessThanOrEqual(Date.now());
   const files = form.getAll("files") as File[];
   expect(files).toHaveLength(24);
   expect(files[0]).toMatchObject({ name: pdf.name, type: "application/octet-stream", size: 0 });
@@ -275,6 +337,7 @@ test("generic binary shares leave the file type empty for upload detection", asy
   const append = vi.spyOn(FormData.prototype, "append");
   try {
     await share([{ ...pdf, mimeType: "application/octet-stream" }]);
+    expect(window.alert).not.toHaveBeenCalled();
     expect(append.mock.calls[0]?.[1]).toMatchObject({ name: pdf.name, type: "" });
   } finally {
     append.mockRestore();
@@ -284,10 +347,15 @@ test("generic binary shares leave the file type empty for upload detection", asy
 test("the upload page opens with a named type error when every file fails to read", async () => {
   const put = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put }) });
+  Object.assign(document, { documentElement: { lang: "hi" } });
   const response = new Response("already consumed");
   await response.text();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
   await share([pdf]);
+  expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+  expect(window.alert).toHaveBeenCalledExactlyOnceWith(
+    "MediWise कुछ फ़ाइलें पढ़ नहीं सका। उन फ़ाइलों को फिर से चुनें।",
+  );
   expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
   const form: FormData = await put.mock.calls[0]![1].formData();
   expect(form.get("files")).toMatchObject({
@@ -316,3 +384,159 @@ test("iOS updates the bar style without setting an Android background", async ()
   expect(plugins.style).toHaveBeenCalledWith({ style: "LIGHT" });
   expect(plugins.background).not.toHaveBeenCalled();
 });
+
+test.each(["app id", "browser"])(
+  "a stalled %s request rejects so the page can offer a retry",
+  async (request) => {
+    await import("./bridge");
+    vi.useFakeTimers();
+    const pending = new Promise<never>(() => {});
+    const bridge = window.mediwiseNative;
+    if (request === "app id") plugins.getInfo.mockReturnValueOnce(pending);
+    else plugins.open.mockReturnValueOnce(pending);
+    const result =
+      request === "app id" ? bridge.getAppId() : bridge.openBrowser("https://example.com");
+    const failure = expect(result).rejects.toThrow("Timed out");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failure;
+  },
+);
+
+test("a stalled browser close cannot block the sign-in callback", async () => {
+  await import("./bridge");
+  vi.useFakeTimers();
+  plugins.close.mockReturnValueOnce(new Promise(() => {}));
+  const callback = deliverLink("me.theyashgupta.mediwise://auth/callback?code=sample");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(location.replace).toHaveBeenCalledWith("/auth/callback?code=sample");
+  await callback;
+});
+
+test.each(["fetch", "body"])(
+  "a stalled share %s keeps the file name and allows the next file",
+  async (stage) => {
+    await import("./bridge");
+    vi.useFakeTimers();
+    const put = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue({ put }) });
+    const pending = new Promise(() => {});
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(stage === "fetch" ? pending : { ok: true, blob: () => pending })
+      .mockResolvedValueOnce(new Response("sample"));
+    vi.stubGlobal("fetch", read);
+    const receiving = deliverShare([pdf, { ...pdf, uri: "two", name: "second.pdf" }]);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(plugins.deleteFile).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read.mock.calls[0]![1].signal.aborted).toBe(true);
+    await receiving;
+    expect(plugins.deleteFile).toHaveBeenNthCalledWith(1, { path: pdf.uri });
+    expect(plugins.deleteFile).toHaveBeenCalledTimes(2);
+    const form: FormData = await put.mock.calls[0]![1].formData();
+    expect(form.getAll("files")).toMatchObject([
+      { name: pdf.name, size: 0, type: "application/octet-stream" },
+      { name: "second.pdf", size: 6 },
+    ]);
+    expect(location.assign).toHaveBeenCalledWith("/reports/upload?shared=1");
+  },
+);
+
+test.each(["open", "put", "missing"])(
+  "a cache failure (%s) explains how to share again without opening an old share",
+  async (stage) => {
+    const failure = new Error("private details");
+    const open = vi.fn();
+    if (stage === "open") open.mockRejectedValue(failure);
+    else open.mockResolvedValue({ put: vi.fn().mockRejectedValue(failure) });
+    vi.stubGlobal("caches", stage === "missing" ? undefined : { open });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+    await share([pdf]);
+    expect(plugins.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: pdf.uri });
+    expect(window.alert).toHaveBeenCalledWith(
+      "MediWise could not save the files. Share the files again.",
+    );
+    expect(location.assign).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ["en", "absent", "MediWise is loading.", "MediWise could not load.", "Try again"],
+  ["hi", "absent", "MediWise खुल रहा है।", "MediWise नहीं खुल सका।", "फिर से कोशिश करें"],
+  ["en", "initial", "MediWise is loading.", "MediWise could not load.", "Try again"],
+  ["en", "delayed", "MediWise is loading.", "MediWise could not load.", "Try again"],
+])(
+  "launch keeps the %s retry until the route renders with the toaster %s",
+  async (lang, timing, loading, error, retry) => {
+    vi.useFakeTimers();
+    const toaster = { matches: (selector: string): boolean => selector === "section[aria-live]" };
+    const root = {
+      children: timing === "initial" ? [toaster] : [],
+      get childElementCount() {
+        return this.children.length;
+      },
+      after: vi.fn(),
+    };
+    const message = { style: {}, setAttribute: vi.fn(), remove: vi.fn(), append: vi.fn() };
+    const button = { style: {}, onclick: vi.fn() };
+    Object.assign(document, {
+      documentElement: { lang },
+      querySelector: (selector: string) => (selector === "#root" ? root : null),
+      createElement: (tag: string) => (tag === "button" ? button : message),
+    });
+    Object.assign(location, { reload: vi.fn() });
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        constructor(callback: () => void) {
+          changed = callback;
+        }
+      },
+    );
+    await import("./bridge");
+    Object.assign(document, { readyState: "interactive" });
+    document.dispatchEvent(new Event("readystatechange"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(root.after).toHaveBeenCalledWith(message);
+    expect(message.setAttribute).toHaveBeenCalledWith("role", "status");
+    expect(message).toMatchObject({ textContent: loading });
+    if (timing === "delayed") {
+      root.children.push(toaster);
+      changed();
+    }
+    expect(message.remove).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(message.remove).not.toHaveBeenCalled();
+    expect(message).toMatchObject({ textContent: error });
+    expect(message.append).toHaveBeenCalledWith(button);
+    expect(button).toMatchObject({
+      textContent: retry,
+      style: { minHeight: "48px", minWidth: "48px" },
+    });
+    button.onclick();
+    expect(location.reload).toHaveBeenCalledOnce();
+    root.children.push({ matches: () => false });
+    changed();
+    expect(message.remove).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["open", "put"])(
+  "a stalled cache %s gives retry instructions in Hindi",
+  async (stage) => {
+    await import("./bridge");
+    vi.useFakeTimers();
+    const pending = new Promise(() => {});
+    const cache = { put: () => pending };
+    vi.stubGlobal("caches", { open: async () => (stage === "open" ? pending : cache) });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("sample")));
+    Object.assign(document, { documentElement: { lang: "hi" } });
+    const receiving = deliverShare([pdf]);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(window.alert).toHaveBeenCalledWith("MediWise फ़ाइलें सहेज नहीं सका। फ़ाइलें फिर से साझा करें।");
+    await receiving;
+    expect(location.assign).not.toHaveBeenCalled();
+  },
+);

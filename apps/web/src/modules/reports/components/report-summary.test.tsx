@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { ReportDetail } from "../types";
 import { ReportSummary } from "./report-summary";
 
@@ -27,6 +27,13 @@ test("a verdict with a marker count explains which markers it counts", () => {
     "67 of 81 markers sit in your calibrated ranges. Urine albumin is the one to move first.",
   );
   expect(html).toContain(hint);
+});
+
+test("an unreadable page count alone needs no marker count hint", () => {
+  const html = render(
+    "We could not check any marker on this report against a calibrated range. We could not check 2 study pages.",
+  );
+  expect(html).not.toContain(hint);
 });
 
 test("a verdict without a number and a report without a verdict show no hint", () => {

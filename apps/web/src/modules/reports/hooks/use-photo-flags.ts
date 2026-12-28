@@ -1,6 +1,6 @@
-import { useQueries } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { fileKind } from "../config/files";
-import { checkSize, photoFlags } from "../config/photo-check";
+import { checkSize, photoFlags, type PhotoFlags } from "../config/photo-check";
 
 /**
  * Draws a photo on a canvas at check size and flags it.
@@ -28,6 +28,12 @@ async function readPhotoFlags(file: File) {
   return photoFlags(width, height, grey);
 }
 
+function photoKey(file: File) {
+  const kind = fileKind(file.name, file.type);
+  if (kind === "pdf" || kind === "heic") return;
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
 /**
  * Checks each selected JPG, PNG or WebP photo in the browser and returns its flags, in file order.
  *
@@ -35,17 +41,24 @@ async function readPhotoFlags(file: File) {
  * PDF and HEIC files get no flags, because Chrome cannot draw HEIC. A photo the browser cannot decode gets none.
  */
 export function usePhotoFlags(files: File[]) {
-  return useQueries({
-    queries: files.map((file) => {
-      const kind = fileKind(file.name, file.type);
-      return {
-        queryKey: ["photo-flags", file.name, file.size, file.lastModified],
-        queryFn: () => readPhotoFlags(file),
-        enabled: kind !== "pdf" && kind !== "heic",
-        staleTime: Infinity,
-        retry: false,
-      };
-    }),
-    combine: (results) => results.map((result) => result.data),
+  const [flags, setFlags] = useState<Record<string, PhotoFlags>>({});
+  const started = useRef(new Set<string>());
+
+  useEffect(() => {
+    const keys = started.current;
+    for (const file of files) {
+      const key = photoKey(file);
+      if (!key || keys.has(key)) continue;
+      keys.add(key);
+      void readPhotoFlags(file).then(
+        (value) => setFlags((previous) => ({ ...previous, [key]: value })),
+        () => keys.delete(key),
+      );
+    }
+  }, [files]);
+
+  return files.map((file) => {
+    const key = photoKey(file);
+    return key ? flags[key] : undefined;
   });
 }

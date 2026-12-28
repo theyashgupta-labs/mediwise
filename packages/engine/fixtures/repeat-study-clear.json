@@ -1,0 +1,2396 @@
+[
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst abutting the Rt.\nKidney is normal.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst abutting the Rt.\nKidney is normal.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 X 40 mm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 mm.\nWall 2 X 3 mm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 cms.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nSize (mm): 45 x 40.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n45 by 12 mm",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n3.\n2 cm",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n45.\nmm.",
+    "withoutSize": "Right ovarian cyst.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno mass\neffect. Diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno mass\neffect. Diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno free fluid\naround it. Diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno free fluid\naround it. Diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with\nno calculus.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst with\nno calculus.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "5 mm cyst in right ovary.\nUterus measures 72 mm and the right adnexal one 45 mm.",
+    "withoutSize": "5 mm cyst in right ovary.\nUterus measures 72 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMeas. 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nMeas. 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nAppx. 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nAppx. 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMaximum diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nMaximum diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nIt\nmeasures 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nIt\nmeasures 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nThe wall is smooth. The contents are uniform. The outline is round.\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nThe wall is smooth. The contents are uniform. The outline is round.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nUnremarkable\nDiameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nUnremarkable\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\n45\nx\n12\nx\n10\nmm.",
+    "withoutSize": "Right ovarian cyst measuring\n12\nx\n12\nx\n10\nmm.",
+    "expected": "open"
+  },
+  {
+    "alert": "Right calculus.",
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nDiameter 30 mm.",
+    "withoutSize": "Right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "No change in right ovarian cyst.\nDiameter 45 mm.",
+    "withoutSize": "No change in right ovarian cyst.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Tiny 5 mm cyst in right ovary.\nUterus measures 72 mm.\nDiameter 45 mm.",
+    "withoutSize": "Tiny 5 mm cyst in right ovary.\nUterus measures 72 mm.\nDiameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm. No hydronephrosis. Uterus measures 72 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm.\nLeft ovary is normal.\nUterus measures 72 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nMaximum diameter 29 mm.",
+    "expected": "settled"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Cyst in right ovary.\n45 x 40 mm.",
+    "withoutSize": "Cyst in right ovary.\n12 x 10 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\n- 45 mm.",
+    "withoutSize": "Right ovarian cyst.\n- 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nApprox. size 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nApprox. size 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst.\nLargest diameter 45 mm.",
+    "withoutSize": "Right ovarian cyst.\nLargest diameter 12 mm.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is 45 mm.",
+    "withoutSize": "Endometrium 8 mm. Right ovarian cyst measuring\nRight ovary is",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst with a 3 mm septum\nRight ovary measures 45 x 40 mm.",
+    "withoutSize": "Right ovarian cyst with a 3 mm septum\nRight ovary measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "No hydronephrosis on Rt. Left ovarian cyst measuring\n45 mm.",
+    "withoutSize": "No hydronephrosis on Rt. Left ovarian cyst measuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\nmeasuring\n4.5 x 3\ncm",
+    "withoutSize": "Right ovarian cyst\nmeasuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Cyst in right ovary.\nIt measures 45 x 40 mm.",
+    "withoutSize": "Cyst in right ovary.\nIt measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\nRight ovary is 45 mm.",
+    "withoutSize": "Right ovarian cyst measuring\nRight ovary is",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Cyst 12 mm in left ovary and another in\nRight ovary measures 45 mm.",
+    "withoutSize": "Cyst 12 mm in left ovary and another in\nRight ovary measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm\nanother measuring 45 mm.",
+    "withoutSize": "Right ovarian cyst 12 mm\nanother measuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm\nright ovary measures 45 mm.",
+    "withoutSize": "Right ovarian cyst 12 mm\nright ovary measures",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst 12 mm\nLeft kidney measures\n95 mm.",
+    "withoutSize": "Right ovarian cyst 12 mm\nLeft kidney measures",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Right mass.",
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst, the right\novary measures 45 mm",
+    "withoutSize": "Right ovarian cyst, the right\novary measures",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Right mass.",
+    "answer": "Normal study.",
+    "findings": "A simple cyst in\nright ovary measures 45 mm.",
+    "withoutSize": "A simple cyst in\nright ovary measures.",
+    "expected": "open"
+  },
+  {
+    "alert": "Right adnexal mass.",
+    "answer": "Normal study.",
+    "findings": "45 mm\ncyst in the right ovary.",
+    "withoutSize": "cyst in the right ovary.",
+    "expected": "open"
+  },
+  {
+    "alert": "Right adnexal mass.",
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\n- 45 mm",
+    "withoutSize": "Right ovarian cyst",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "There is a 45 x 40 mm\ncyst in the right ovary.",
+    "withoutSize": "There is a\ncyst in the right ovary.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring approx. 4.5 x 3\ncm",
+    "withoutSize": "Right ovarian cyst measuring approx.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Cyst in Rt.\novary measuring 45 mm",
+    "withoutSize": "Cyst in Rt.\novary measuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring approx. 45 mm.",
+    "withoutSize": "Right ovarian cyst measuring approx.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "SIMPLE CYST ARISING FROM\nRIGHT OVARY MEASURING 45 MM",
+    "withoutSize": "SIMPLE CYST ARISING FROM\nRIGHT OVARY MEASURING",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "RIGHT OVARIAN CYST WITH\nDIMENSIONS 45 X 30 MM",
+    "withoutSize": "RIGHT OVARIAN CYST WITH\nDIMENSIONS",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\n- 45 mm",
+    "withoutSize": "Right ovarian cyst",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Lt. ovarian cyst meas. appx. 45 mm",
+    "withoutSize": "Lt. ovarian cyst meas. appx.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "A cyst is seen in the right\novary measuring 45 mm.",
+    "withoutSize": "A cyst is seen in the right\novary.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\n(45 mm).",
+    "withoutSize": "Right ovarian cyst",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\nsize 45 mm.",
+    "withoutSize": "Right ovarian cyst",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\nabout 45 mm.",
+    "withoutSize": "Right ovarian cyst",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\nRight side 45 mm.",
+    "withoutSize": "Right ovarian cyst measuring",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "cyst of size\nRt 4.5 cm.",
+    "withoutSize": "cyst of size",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst approx.\nRt 45 mm.",
+    "withoutSize": "Right ovarian cyst approx.",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\n45 mm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring 45\nmm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst\nmeasuring\n4.5 x 3 cm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst,\n4.5 cm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\r\n45 mm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\n\n45 mm",
+    "expected": "open"
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "No hydronephrosis\nRight ovarian cyst measuring\n45 mm",
+    "expected": "open",
+    "prior": true
+  },
+  {
+    "answer": "Normal study.",
+    "findings": "Right ovarian cyst measuring\n12 mm",
+    "expected": "settled"
+  },
+  { "answer": "-", "expected": "open" },
+  { "answer": "See findings.", "expected": "open" },
+  { "answer": "Ovaries not visualised", "expected": "open" },
+  { "answer": "No mass.", "expected": "settled" },
+  { "answer": "No evidence of mass.", "expected": "settled" },
+  { "answer": "No focal solid mass was noted.", "expected": "open" },
+  {
+    "answer": "No right adnexal mass is detected.",
+    "expected": "settled",
+    "alert": "A mass in the right adnexa."
+  },
+  {
+    "answer": "No mass identified in the right adnexa.",
+    "expected": "settled",
+    "alert": "A mass in the right adnexa."
+  },
+  {
+    "answer": "No mass in the right adnexa is seen.",
+    "expected": "settled",
+    "alert": "A mass in the right adnexa."
+  },
+  {
+    "answer": "No adnexal mass or lesion is seen.",
+    "expected": "settled",
+    "alert": "A mass in the right adnexa."
+  },
+  { "answer": "No cystic mass, lesion or nodule.", "expected": "open" },
+  { "answer": "No change in the mass", "expected": "open" },
+  { "answer": "No new mass", "expected": "open" },
+  { "answer": "No other mass", "expected": "open" },
+  { "answer": "No mass effect", "expected": "open" },
+  { "answer": "No significant change", "expected": "open" },
+  { "answer": "No definite mass", "expected": "open" },
+  { "answer": "Mass not seen", "expected": "confirmed" },
+  { "answer": "The mass has partially resolved", "expected": "confirmed" },
+  { "answer": "The mass has not resolved", "expected": "confirmed" },
+  { "answer": "The mass has resolved.", "expected": "settled" },
+  {
+    "alert": "4 cm cyst.",
+    "answer": "The previously seen cyst has resolved.",
+    "expected": "settled"
+  },
+  { "alert": "4 cm cyst.", "answer": "Cyst has disappeared.", "expected": "settled" },
+  {
+    "alert": "4 cm cyst.",
+    "answer": "The previously noted cyst in the pelvis is no longer seen.",
+    "expected": "open"
+  },
+  { "alert": "4 cm cyst.", "answer": "Cyst is no longer present.", "expected": "settled" },
+  { "alert": "4 cm cyst.", "answer": "Cyst is no longer visible.", "expected": "settled" },
+  { "alert": "4 cm cyst.", "answer": "Cyst has partially resolved.", "expected": "open" },
+  { "alert": "4 cm cyst.", "answer": "Cyst has not resolved.", "expected": "open" },
+  { "alert": "4 cm cyst.", "answer": "No cystic mass.", "expected": "open" },
+  { "answer": "Normal.", "expected": "settled" },
+  { "answer": "Normal study.", "expected": "settled" },
+  { "region": "ECG", "alert": "ST elevation.", "answer": "Normal ECG.", "expected": "settled" },
+  { "region": "Abdomen", "answer": "Normal abdomen.", "expected": "settled" },
+  { "region": "Both breasts", "answer": "Normal right breast.", "expected": "settled" },
+  { "answer": "Normal ultrasound of the pelvis.", "expected": "settled" },
+  { "region": "Abdomen", "answer": "USG abdomen is normal.", "expected": "settled" },
+  { "answer": "Unremarkable study.", "expected": "settled" },
+  { "answer": "Within normal limits.", "expected": "settled" },
+  { "answer": "No abnormality.", "expected": "settled" },
+  { "answer": "No significant abnormality detected.", "expected": "settled" },
+  { "answer": "No abnormality seen.", "expected": "settled" },
+  { "answer": "Uterus is normal.", "expected": "open" },
+  { "answer": "Both ovaries are normal.", "expected": "open" },
+  {
+    "region": "ECG",
+    "alert": "ST elevation.",
+    "answer": "Normal sinus rhythm.",
+    "expected": "open"
+  },
+  { "answer": "No significant interval change.", "expected": "open" },
+  { "answer": "Normal study apart from free fluid.", "expected": "open" },
+  { "answer": "No mass in the liver", "expected": "open" },
+  { "answer": "Normal abdomen", "expected": "open" },
+  { "answer": "No left adnexal mass.", "expected": "open" },
+  { "region": "Both breasts", "answer": "Normal left breast.", "expected": "open" },
+  { "alert": "Mass and lesion.", "answer": "No mass.", "expected": "open" },
+  { "alert": "Mass and lesion.", "answer": "No mass. No lesion.", "expected": "settled" },
+  { "alert": "Mass and lesion.", "answer": "No mass and lesion.", "expected": "settled" },
+  { "answer": "Normal study.", "detail": "No new mass.", "expected": "open" },
+  { "answer": "No mass.", "detail": "Ovaries not visualized.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Not assessed.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Not evaluated.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Not examined.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Could not assess.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Cannot assess.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Obscured.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Limited.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Suboptimal.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Poor view.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Poorly seen.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Bowel gas.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Fluid?", "expected": "open" },
+  { "answer": "Normal.", "detail": "Fluid suspected.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Possible fluid.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Fluid persists.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Residual fluid.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Unchanged.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Fluid not ruled out.", "expected": "open" },
+  { "answer": "Normal.", "detail": "Fluid not excluded.", "expected": "open" },
+  { "answer": "No focal mass lesion seen.", "expected": "settled" },
+  { "answer": "No mass, lesion, or nodule.", "expected": "settled" },
+  { "answer": "No mass in the right adnexa with free fluid.", "expected": "open" },
+  { "answer": "Normal ECG.", "expected": "open" },
+  { "region": "ECG", "alert": "ST elevation.", "answer": "Normal abdomen.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Ovaries not seen.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "No mass in the liver.", "expected": "open" },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Liver lesion. Adnexal mass.",
+    "answer": "Normal pelvis.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left mass. Right mass.",
+    "answer": "No right breast mass.",
+    "expected": "open"
+  },
+  {
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Both ovaries are normal in size. No cyst is seen.",
+    "expected": "settled"
+  },
+  { "answer": "No mass.", "detail": "Not well visualised.", "expected": "open" },
+  {
+    "region": "Abdomen",
+    "alert": "Multiple calculi in the gall bladder.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "No gallstones.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "A mass in the right adnexa.",
+    "answer": "No mass in the uterus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A mass in the right kidney.",
+    "answer": "No mass in the liver.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pericardial effusion.",
+    "answer": "No pleural effusion.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A 6 mm calculus.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "A mass in the liver. A mass in the right adnexa.",
+    "answer": "No adnexal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A mass in the liver. A mass in the right kidney.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A 6 mm calculus.",
+    "answer": "No calculus is seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "No renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Multiple calculi in the gall bladder.",
+    "answer": "No gallstones.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "A right ovarian mass.",
+    "answer": "No adnexal mass.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A mass in the pancreas.",
+    "answer": "No liver mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusion.",
+    "answer": "No pleural effusion.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A hepatic mass. A renal calculus.",
+    "answer": "No liver mass. No renal stone.",
+    "expected": "settled"
+  },
+  { "answer": "Normal study.", "detail": "Non-visualised.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Non visualised.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Non-visualisation.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Not imaged.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Not included.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Not scanned.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Not studied.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Not possible.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Incomplete.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Inadequate.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Can not assess.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Couldn't assess.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Partial view.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Partially seen.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Persistent fluid.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Persisting fluid.", "expected": "open" },
+  { "answer": "Normal study.", "detail": "Still present.", "expected": "open" },
+  {
+    "region": "Chest X-ray",
+    "alert": "Pleural effusion.",
+    "answer": "Normal chest X-ray.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest X-ray",
+    "alert": "Pleural effusion.",
+    "answer": "Normal chest radiograph.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "A mass in the right adnexa.",
+    "answer": "Normal pelvis scan.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A renal calculus.",
+    "answer": "Normal ultrasound of the whole abdomen.",
+    "expected": "settled"
+  },
+  { "answer": "No significant abnormality is seen.", "expected": "settled" },
+  {
+    "region": "Pelvis",
+    "alert": "A mass in the right adnexa.",
+    "answer": "Normal ultrasound of the whole abdomen.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusion.",
+    "answer": "Normal chest X-ray.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separate from the uterus.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovary could not be seen separate from it.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass lesion in the left adnexa. Left ovary could not be seen separate from it.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass lesion in the left adnexa. Left ovary could not be seen separate from it.",
+    "answer": "Uterus and both ovaries are normal.\nNo adnexal mass or lesion is seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separate from it. Left ovary could not be seen separate from the uterus.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separate from its surroundings.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separately from it.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separate from the mass.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the left adnexa. Left ovary could not be seen separate from this mass.",
+    "answer": "No adnexal mass is seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A lesion in the left adnexa. Left ovary could not be seen separate from the lesion.",
+    "answer": "No adnexal lesion.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A lesion in the left adnexa. Left ovary could not be seen separate from this lesion.",
+    "answer": "No adnexal lesion.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Gall bladder is well distended. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the right kidney.",
+    "answer": "Liver is normal in size. No focal lesion seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Urinary bladder is well distended. No abnormality seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus\nNormal\nRight adnexa\nBulky",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not clearly visualised.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not properly seen.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not identified.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Right ovary not visible.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Nonvisualised right ovary.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Sub-optimal study.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Excessive bowel gases.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Difficult to assess.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Unable to assess.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. Technical limitations.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. No change in the right adnexal lesion.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No adnexal mass. No free fluid, 4 cm lesion in the right ovary.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the urinary bladder. A calculus in the right kidney.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the spleen. A lesion in the liver.",
+    "answer": "No liver lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right adrenal mass abutting the right kidney.",
+    "answer": "No right renal mass.",
+    "expected": "open"
+  },
+  { "region": "ECG", "alert": "ST elevation.", "answer": "No ST depression.", "expected": "open" },
+  {
+    "region": "ECG",
+    "alert": "Atrial fibrillation.",
+    "answer": "No atrial flutter.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "Mobitz type II block.",
+    "answer": "No complete heart block.",
+    "expected": "open"
+  },
+  {
+    "alert": "A complex cystic mass in the right adnexa.",
+    "answer": "No solid mass is seen.",
+    "expected": "open"
+  },
+  { "alert": "Right adnexal mass.", "answer": "No cystic mass.", "expected": "open" },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion. A renal lesion.",
+    "answer": "No renal lesion.",
+    "expected": "open"
+  },
+  {
+    "alert": "A lesion in the prostate. A lesion in the urinary bladder.",
+    "answer": "No prostate lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation. ST depression.",
+    "answer": "No ST elevation.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation.",
+    "answer": "No st ELEVATION.",
+    "expected": "settled"
+  },
+  {
+    "region": "ECG",
+    "alert": "Atrial fibrillation.",
+    "answer": "No atrial fibrillation.",
+    "expected": "settled"
+  },
+  { "answer": "Normal X-ray.", "expected": "open" },
+  { "region": "Chest X-ray", "answer": "Normal X-ray.", "expected": "settled" },
+  { "answer": "No abnormality is detected.", "expected": "settled" },
+  { "answer": "Study is within normal limits.", "expected": "settled" },
+  { "answer": "Uterus is normal. Normal.", "expected": "open" },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus is normal. No mass.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Uterus is normal. Normal study.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "No mass. Uterus is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion in the right kidney.",
+    "answer": "Liver, spleen and both kidneys are normal in size and echotexture. No focal lesion seen.",
+    "expected": "settled"
+  },
+  {
+    "alert": "A mass in the right adnexa.",
+    "answer": "Impression: No adnexal mass. No free fluid in the POD is seen. No lymphadenopathy.",
+    "expected": "settled"
+  },
+  { "answer": "No free fluid. No lymphadenopathy is seen.", "expected": "open" },
+  {
+    "alert": "A mass in the urinary bladder.",
+    "answer": "No urinary bladder mass.",
+    "expected": "settled"
+  },
+  { "answer": "Normal study.", "detail": "See findings.", "expected": "open" },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Left kidney is normal in size. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "A 4 cm cyst in the right ovary.",
+    "answer": "Left ovary is normal. No cyst is seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Both kidneys are normal in size. Gall bladder is normal. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal and ureteric calculi.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Mediastinal mass compressing the left lung.",
+    "answer": "No lung mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal & pelvic calculi.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass involving adjacent tissue.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right renal calculus at the VUJ.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A right renal calculus at the PUJ.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal calculus with ureteric calculus.",
+    "answer": "No renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "A lung mass with mediastinal mass.",
+    "answer": "No lung mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Both kidneys are normal. No right renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "ECG",
+    "alert": "ST elevation.",
+    "answer": "Normal sinus rhythm. Normal ECG.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "An adnexal mass.",
+    "answer": "Normal sinus rhythm. Normal study.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Gall bladder is normal. Right kidney is normal. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A calculus in the right kidney.",
+    "answer": "Right kidney is normal. Left kidney is normal. No calculus seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A liver lesion. A renal lesion.",
+    "answer": "Liver is normal. Both kidneys are normal. No lesion seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A liver lesion. A renal lesion.",
+    "answer": "Liver and both kidneys are normal. No lesion seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mass in the liver and spleen. Right renal mass.",
+    "answer": "Both kidneys are normal. No mass seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mass in the liver and spleen. Right renal mass.",
+    "answer": "Both kidneys are normal. No abnormality seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Gall bladder stone.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A lesion.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray left hip",
+    "alert": "A lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray left knee",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray leg",
+    "alert": "Left hip lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray left knee",
+    "expected": "open"
+  },
+  {
+    "region": "Unknown",
+    "alert": "A lesion.",
+    "answer": "Normal study.",
+    "scan": "Unknown",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Liver lesion. Renal mass.",
+    "answer": "Normal study.",
+    "scan": "Kidneys",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal calculus.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Ureteric stone.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Urinary bladder stone.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Not visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Not assessed.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Not evaluated.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Not examined.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Could not assess.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Obscured by gas.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Limited view.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Suboptimal scan.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Poorly seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Not seen due to gas.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Small cyst.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "No change in cyst.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "Liver is normal in size.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "No ovarian cyst seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Normal study.",
+    "findings": "The cyst has resolved.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass.",
+    "answer": "",
+    "findings": "No mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass.",
+    "answer": "Normal study.",
+    "findings": "Mass persists.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "Right ovary and left kidney are normal. No cyst seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "No right ovarian cyst or left renal calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "Left ovary and left kidney are normal. No cyst seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "No left ovarian cyst or left renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal.",
+    "scan": "Right ovary and left kidney",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The previously noted left ovarian mass has disappeared.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The mass in the left ovary is no longer visible.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Right ovarian mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The uterine mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The mass has resolved, new nodule.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "CT chest",
+    "alert": "Lung nodule.",
+    "answer": "Normal CT scan.",
+    "expected": "settled"
+  },
+  {
+    "region": "MRI chest",
+    "alert": "Lung nodule.",
+    "answer": "Normal MRI scan.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG chest",
+    "alert": "Lung nodule.",
+    "answer": "Normal USG scan.",
+    "expected": "settled"
+  },
+  {
+    "region": "X-ray chest",
+    "alert": "Lung nodule.",
+    "answer": "Normal X-ray scan.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Lung consolidation.",
+    "answer": "Lungs are clear.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusion.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Cardiomegaly.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Nodule.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Lung mass involving adjacent tissue.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "Both ovaries are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Adnexal mass.",
+    "answer": "Both ovaries are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Uterine mass.",
+    "answer": "Both ovaries are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast lesion.",
+    "answer": "Both breasts are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast lesion.",
+    "answer": "Right breast is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Lung consolidation.",
+    "answer": "Lungs are clear. See findings.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusion.",
+    "scan": "Pleura",
+    "answer": "The pleural effusion has resolved.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Ureteric calculus.",
+    "scan": "Ureters",
+    "answer": "No ureteric calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "No right ovarian cyst or left ovarian mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Left renal mass.",
+    "answer": "No right renal mass or left renal stone.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Ovary and right kidney are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Left lung nodule.",
+    "answer": "The previously seen left lung nodule is no longer present.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A mass in the mesentery.",
+    "answer": "Normal study.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm ovarian cyst.",
+    "answer": "Both ovaries are normal in size.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Lung nodule.",
+    "answer": "Normal MRI scan.",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray left hip",
+    "alert": "A lesion.",
+    "scan": "X-ray left hip",
+    "answer": "Normal X-ray.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "A mass.",
+    "answer": "Normal study.",
+    "findings": "No mass seen. Right kidney not visualized.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusion.",
+    "answer": "Normal CT scan.",
+    "expected": "open"
+  },
+  {
+    "region": "Mammogram both breasts",
+    "alert": "Left axillary mass.",
+    "answer": "Both breasts are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Thyroid",
+    "alert": "Parathyroid nodule.",
+    "answer": "Thyroid is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Liver",
+    "alert": "Hepatic flexure mass.",
+    "answer": "Liver is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Brain",
+    "alert": "Pituitary mass.",
+    "answer": "Brain is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Lungs",
+    "alert": "Pulmonary artery mass.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "CT lungs",
+    "alert": "Bilateral effusions.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "USG kidneys",
+    "alert": "Retroperitoneal mass.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mesenteric mass adjacent to the left kidney.",
+    "answer": "Left kidney is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mesenteric mass abutting the left kidney.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Rib lesion adjacent to the left lung.",
+    "answer": "Lungs are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass posterior to the uterus.",
+    "answer": "Uterus is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "CBD stone with dilated gall bladder.",
+    "answer": "Gall bladder is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "2.5 cm cyst in the left adnexa. Left ovary could not be seen separate from it.",
+    "answer": "Both ovaries are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Left pleural effusion.",
+    "answer": "Right lung and pleura are clear.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Left ureteric calculus.",
+    "answer": "Right kidney and ureter are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Left ureteric calculus.",
+    "answer": "No right renal calculus or ureteric calculus.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Right mass.",
+    "answer": "No left cyst or mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Right breast mass.",
+    "answer": "No left nodule or mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Right renal cyst 4 cm.",
+    "answer": "No left ovarian mass, cyst or renal stone.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Liver mass. Right renal mass.",
+    "answer": "The mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left mass. Right mass.",
+    "answer": "The mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Two gallstones.",
+    "answer": "The gallstone is no longer seen.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "Mobitz type II block.",
+    "answer": "No Mobitz type I block.",
+    "expected": "open"
+  },
+  {
+    "region": "ECG",
+    "alert": "Mobitz type I block.",
+    "answer": "No Mobitz type II block.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast mass.",
+    "answer": "No mass. Right breast is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast mass.",
+    "answer": "Right breast is normal. No mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mesenteric mass abutting the left kidney.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "open"
+  },
+  {
+    "region": "Mammogram both breasts",
+    "alert": "Left breast lesion.",
+    "answer": "Normal study.",
+    "scan": "Mammogram right breast",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray hips",
+    "alert": "Left hip lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray right knee and hip",
+    "expected": "open"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "Left ureteric stone.",
+    "answer": "Normal study.",
+    "scan": "USG KUB right kidney",
+    "expected": "open"
+  },
+  {
+    "region": "USG pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "scan": "USG pelvis right ovary",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray left knee",
+    "alert": "Left knee lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray R knee",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray right knee",
+    "alert": "Right knee lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray L knee",
+    "expected": "open"
+  },
+  {
+    "region": "USG abdomen and pelvis",
+    "alert": "Liver lesion.",
+    "answer": "Normal study.",
+    "scan": "USG pelvis (trans-abdominal)",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Gall  bladder stone.",
+    "answer": "Normal study.",
+    "scan": "KUB",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Hepatic mass.",
+    "answer": "Normal study.",
+    "scan": "Lower abdomen",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary not\nvisualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary not adequately visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary not fully assessed.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary has not been visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary poorly visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary suboptimally visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary partially visualised.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary non-diagnostic.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary degraded.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary not seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovarian mass is no longer seen\ndue to bowel gas.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterine nodule.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterine nodule.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "findings": "Uterine nodule.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "findings": "Uterine nodule.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "findings": "Limited scan.",
+    "prior": true,
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "findings": "Uterine nodule.",
+    "prior": true,
+    "olderScan": true,
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "No mass in the abdomen and pelvis.",
+    "expected": "settled"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast mass 4 cm in size.",
+    "answer": "Both breasts are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian cyst 4 cm in diameter.",
+    "answer": "Both ovaries are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left breast mass at 3 o'clock.",
+    "answer": "Both breasts are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Kidneys",
+    "alert": "Left renal pelvis calculus.",
+    "answer": "Kidneys are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Gall bladder",
+    "alert": "Gall bladder neck stone.",
+    "answer": "Gall bladder is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pancreas",
+    "alert": "Mass in the head of the pancreas.",
+    "answer": "Pancreas is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "X-ray hips",
+    "alert": "Left femoral head lesion.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "2D Echo",
+    "alert": "Pericardial effusion.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "2D Echo",
+    "alert": "Cardiac mass.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Pleural effusions.",
+    "answer": "Pleural effusions have resolved.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The mass has completely resolved.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Consolidation.",
+    "answer": "The lungs are clear.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Cardiomegaly.",
+    "answer": "Heart is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "CT chest",
+    "alert": "Pleural effusion.",
+    "answer": "Normal CT scan of the chest.",
+    "expected": "settled"
+  },
+  {
+    "region": "Mammogram both breasts",
+    "alert": "Left breast mass.",
+    "answer": "Normal mammogram.",
+    "expected": "settled"
+  },
+  {
+    "region": "MRI brain",
+    "alert": "Brain lesion.",
+    "answer": "Normal MRI brain.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen and pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Ovary and right kidney are normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG kidneys",
+    "alert": "Mesenteric mass abutting the left kidney.",
+    "scan": "USG KUB",
+    "answer": "Normal study.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left mass.",
+    "answer": "Both breasts are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "USG kidneys",
+    "alert": "Mass.",
+    "answer": "No renal mass.",
+    "expected": "open"
+  },
+  {
+    "region": "USG pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "4 cm\nuterine cyst.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Consolidation in the left lung.",
+    "answer": "Left lung is clear.",
+    "expected": "settled"
+  },
+  {
+    "region": "Chest",
+    "alert": "Mass in the left lung and mass in the right lung.",
+    "answer": "The mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "4 cm in size ovarian cyst.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Cyst 4 cm in diameter.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Mass at 3 o'clock.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "Mesenteric mass abutting the left kidney.",
+    "answer": "Normal study.",
+    "expected": "open"
+  },
+  {
+    "alert": "Heterogenous, solid, round to oval mass lesion in left adnexa.",
+    "answer": "No adnexal mass or lesion is seen.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Well defined hypoechoic mass adjacent to the left kidney.",
+    "answer": "Both kidneys are normal.",
+    "expected": "open"
+  },
+  {
+    "alert": "A mass lesion in the left adnexa. Left ovary could not be seen separate from it.",
+    "answer": "Both ovaries are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass to the left of the uterus.",
+    "answer": "Uterus is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass to the left of the uterus.",
+    "answer": "No uterine mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Mass to the right of the heart.",
+    "answer": "Heart is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Chest",
+    "alert": "Mass to the right of the heart.",
+    "answer": "No cardiac mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Cyst 4 cm to right of the left kidney.",
+    "answer": "Both kidneys are normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Cyst 4 cm to right of the left kidney.",
+    "answer": "No renal cyst.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass left of uterus.",
+    "answer": "Uterus is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass left of uterus.",
+    "answer": "No uterine mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass right of uterus.",
+    "answer": "Uterus is normal.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass right of uterus.",
+    "answer": "No uterine mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Both breasts",
+    "alert": "Left axillary mass.",
+    "answer": "The left breast mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Brain",
+    "alert": "Pituitary mass.",
+    "answer": "The brain mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Thyroid",
+    "alert": "Parathyroid nodule.",
+    "answer": "The thyroid nodule is no longer seen.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Mesenteric mass adjacent to the left kidney.",
+    "answer": "The left renal mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Mass in both ovaries.",
+    "answer": "The mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Bilateral ovarian masses.",
+    "answer": "The mass has resolved.",
+    "expected": "open"
+  },
+  {
+    "region": "USG Whole Abdomen",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG Whole Abdomen",
+    "alert": "Prostate nodule.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "X-ray pelvis",
+    "alert": "Left hip lesion.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG abdomen",
+    "alert": "Calculus in the neck of the gall bladder.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG abdomen",
+    "alert": "Pancreatic head mass.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "Calculus in the pelvis of the left kidney.",
+    "answer": "Normal study.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG Whole Abdomen",
+    "alert": "Left ovarian cyst 4 cm.",
+    "answer": "Normal study.",
+    "scan": "USG Abdomen",
+    "expected": "open"
+  },
+  {
+    "region": "X-ray pelvis",
+    "alert": "Left hip lesion.",
+    "answer": "Normal study.",
+    "scan": "X-ray right pelvis",
+    "expected": "open"
+  },
+  {
+    "region": "USG abdomen",
+    "alert": "Calculus in the neck of the gall bladder.",
+    "answer": "Normal study.",
+    "scan": "USG gall bladder",
+    "expected": "settled"
+  },
+  {
+    "region": "USG abdomen",
+    "alert": "Pancreatic head mass.",
+    "answer": "Normal study.",
+    "scan": "USG pancreas",
+    "expected": "settled"
+  },
+  {
+    "region": "USG abdomen",
+    "alert": "Calculus in the pelvis of the left kidney.",
+    "answer": "Normal study.",
+    "scan": "USG left kidney",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "No adnexal mass seen\nUterus is normal",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "prior": true,
+    "findings": "No adnexal mass seen\nUterus is normal",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "No adnexal mass seen. Uterus is normal",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Tiny 5 mm cyst in right ovary\nUterus measures 72 x 40 mm",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "prior": true,
+    "findings": "Tiny 5 mm cyst in right ovary\nUterus measures 72 x 40 mm",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Tiny 5 mm cyst in right ovary. Uterus measures 72 x 40 mm",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "Tiny calculus in the left kidney.",
+    "answer": "No renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "Non-obstructing calculus in the left kidney.",
+    "answer": "No renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "There is a 6 mm calculus in the left kidney.",
+    "answer": "No renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "USG KUB",
+    "alert": "6mm calculus in lower pole of left kidney.",
+    "answer": "No renal calculus.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "2D Echo",
+    "prior": true,
+    "findings": "Mild pericardial effusion.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "2D Echo",
+    "prior": true,
+    "findings": "Mild pericardial effusion. Cardiac mass.",
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Left renal mass.",
+    "answer": "",
+    "scan": "USG liver",
+    "prior": true,
+    "findings": "Hepatic nodule.",
+    "expected": "settled"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Left renal mass.",
+    "answer": "",
+    "scan": "USG kidneys",
+    "prior": true,
+    "findings": "A renal nodule.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovary is not seen\ndue to a large pelvic mass.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovary is not seen\ndue to a large pelvic mass.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass.",
+    "answer": "Right kidney not visualised\nsecondary to a large renal mass",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Abdomen",
+    "alert": "Right renal mass.",
+    "answer": "Normal study.",
+    "findings": "Right kidney not visualised\nsecondary to a large renal mass",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "The left ovarian mass has resolved\npartially.",
+    "expected": "confirmed"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "The left ovarian mass has resolved\npartially.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Left ovarian lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Hepatic nodule. Left ovarian lesion.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Hepatic nodule. Left ovary is normal.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG Whole Abdomen",
+    "prior": true,
+    "findings": "Right ovarian lesion.",
+    "expected": "settled"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": "USG",
+    "prior": true,
+    "findings": "Hepatic nodule.",
+    "expected": "open"
+  },
+  {
+    "region": "Pelvis",
+    "alert": "Left ovarian mass.",
+    "answer": "",
+    "scan": null,
+    "prior": true,
+    "findings": "Hepatic nodule.",
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Uterus is normal. The left ovarian mass has resolved\npartially.",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterus is normal. The left ovarian mass has resolved\npartially.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Uterus is normal. Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Uterus is normal. Left ovarian mass is no longer seen\nseparately from the uterus.",
+    "prior": true,
+    "expected": "open"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Left ovarian mass is no longer seen\n(limited view).",
+    "expected": "confirmed"
+  },
+  {
+    "alert": "Left ovarian mass.",
+    "answer": "Normal study.",
+    "findings": "Left ovarian mass is no longer seen\n(limited view).",
+    "prior": true,
+    "expected": "open"
+  }
+]

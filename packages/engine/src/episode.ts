@@ -1,15 +1,13 @@
-import { derived, markers, studyMarkers } from "./catalog/index.js";
-import { alertLine } from "./patterns/study-alerts.js";
-import { daysBetween, sameStudy } from "./sequence.js";
-import { trendDirection } from "./status.js";
+import { isFlaggedOptimal } from "./attention.js";
+import { catalogWithStudiesByKey } from "./catalog/index.js";
+import { fitsSeries } from "./normalise.js";
+import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
+import { cystGone, daysBetween, sameStudy } from "./sequence.js";
+import { rowTrendDirection, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Visit } from "./types.js";
 
 export const episodeWindowDays = 45;
 export const episodeMinVisits = 3;
-
-const catalog = new Map(
-  [...markers, ...derived, ...studyMarkers].map((entry) => [entry.key, entry]),
-);
 
 export type EpisodeVisit = Visit & { reportId: string };
 
@@ -71,8 +69,11 @@ function flagged(status: FindingSeverity | null) {
 function collectPoints(visits: EpisodeVisit[]) {
   const series = new Map<string, Map<string, Point>>();
   const add = (key: string, point: Point) => {
-    if (!catalog.has(key)) return;
+    if (!catalogWithStudiesByKey.has(key)) return;
     const byDate = series.get(key) ?? new Map<string, Point>();
+    const kept = byDate.get(point.date);
+    if (kept?.reportId === point.reportId && whiteCellRank(key, kept) > whiteCellRank(key, point))
+      return;
     series.set(key, byDate);
     byDate.set(point.date, point);
   };
@@ -89,24 +90,39 @@ function collectPoints(visits: EpisodeVisit[]) {
 }
 
 function repeatedMarker(key: string, all: Point[]) {
-  const entry = catalog.get(key)!;
-  const unit = all.at(-1)?.unit ?? null;
-  const points = all.flatMap(({ reportId, date, value, unit: pointUnit, status }) =>
-    value !== null && pointUnit === unit ? [{ reportId, date, value, status }] : [],
-  );
-  const first = points[0];
-  const last = points.at(-1);
-  if (!first || !last || points.length < 2) return [];
+  const entry = catalogWithStudiesByKey.get(key)!;
   const lastRow = all.at(-1)!;
-  const optimal = { low: lastRow.calibratedLow, high: lastRow.calibratedHigh };
+  const comparable = all.filter(
+    (row): row is Point & { value: number } =>
+      row.value !== null && fitsSeries(entry, row, lastRow),
+  );
+  const first = comparable[0];
+  const last = comparable.at(-1);
+  if (!first || !last || comparable.length < 2) return [];
+  const direction = rowTrendDirection(entry, first.value, last.value, lastRow, undefined, {
+    baseline: first,
+    skipped: all.filter(
+      (row) =>
+        row.date > first.date &&
+        row.date < last.date &&
+        row.value !== null &&
+        !fitsSeries(entry, row, lastRow),
+    ),
+  });
+  const withheld = [first, last].some((row) => isFlaggedOptimal({ ...row, markerKey: key }));
   return [
     {
       markerKey: key,
       name: entry.name,
-      unit,
+      unit: lastRow.unit,
       precision: entry.precision,
-      points,
-      direction: trendDirection(entry.direction, first.value, last.value, entry.precision, optimal),
+      points: comparable.map(({ reportId, date, value, status }) => ({
+        reportId,
+        date,
+        value,
+        status,
+      })),
+      direction: withheld && direction === "improving" ? ("stable" as const) : direction,
     },
   ];
 }
@@ -116,7 +132,7 @@ function repeatedMarker(key: string, all: Point[]) {
  *
  * @remarks
  * Pure ordering and grouping of stored statuses and study alert lines: no new medical rule. A repeated marker keeps only
- * the points in the unit of its latest point, the same rule as the trend pages.
+ * the points comparable with its latest point, the same rule as the trend pages.
  */
 export function buildEpisode(visits: EpisodeVisit[]) {
   const ordered = visits.toSorted((a, b) => a.date.localeCompare(b.date));
@@ -126,7 +142,7 @@ export function buildEpisode(visits: EpisodeVisit[]) {
   const outstandingMarkers = series.flatMap(({ key, points }) => {
     const [point] = points;
     if (points.length !== 1 || !point || !flagged(point.status)) return [];
-    const entry = catalog.get(key)!;
+    const entry = catalogWithStudiesByKey.get(key)!;
     return [
       {
         markerKey: key,
@@ -142,7 +158,8 @@ export function buildEpisode(visits: EpisodeVisit[]) {
     ];
   });
   const outstandingStudies = studies.flatMap(({ visit, study }) => {
-    const line = alertLine([study.result, study.impression]) ?? null;
+    const texts = [study.result, study.impression];
+    const line = cystGone(study) ? null : (alertLine(texts) ?? rangeAlertLine(texts) ?? null);
     const once = studies.filter((other) => sameStudy(other.study, study)).length <= 1;
     const watched = line !== null || study.measurements.some(({ status }) => flagged(status));
     if (!watched || !once) return [];

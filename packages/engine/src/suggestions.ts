@@ -5,24 +5,21 @@ import {
   buildAttention,
 } from "./attention.js";
 import {
-  derived,
+  catalogWithStudiesByKey,
   type Lifestyle,
   lifestyle,
   lifestyleText,
-  markers,
-  type Marker,
   type Source,
   sources,
   type TextLocale,
-  urgentLimits,
 } from "./catalog/index.js";
 import { alertHeadlineStart, studyKindNames } from "./findings.js";
-import { localizeAlertHeadline } from "./localize.js";
+import { localizeAlertText } from "./localize.js";
 import { retestDueDate } from "./retest.js";
+import { urgentLimit } from "./status.js";
 import { doctorLine } from "./suggestion.js";
 import type { Suggestion } from "./types.js";
 
-const catalog = new Map([...markers, ...derived].map((entry) => [entry.key, entry]));
 const sourceById = new Map<string, Source>(
   Object.values(sources).map((source) => [source.id, source]),
 );
@@ -45,7 +42,7 @@ const copy = {
     disclaimer: `MediWise is for information. ${doctorLine.en}`,
     urgent: (name: string): Copy => ({
       title: `See a doctor today about your ${name}`,
-      why: `Your latest ${name} is far outside the usual range.`,
+      why: `Your ${name} result in this report is far outside the usual range.`,
       next: "See a doctor today and take this report with you. If you feel unwell, go to an emergency department now.",
     }),
     alert: (headline: string): Copy => ({
@@ -87,11 +84,11 @@ const copy = {
     disclaimer: `MediWise सिर्फ़ जानकारी के लिए है। ${doctorLine.hi}`,
     urgent: (name: string): Copy => ({
       title: `अपने ${name} के बारे में आज ही डॉक्टर से मिलें`,
-      why: `आपका सबसे नया ${name} सामान्य रेंज से बहुत बाहर है।`,
+      why: `इस रिपोर्ट में आपका ${name} सामान्य रेंज से बहुत बाहर है।`,
       next: "आज ही डॉक्टर से मिलें और यह रिपोर्ट साथ ले जाएँ। अगर आपकी तबीयत ठीक नहीं है, तो अभी इमरजेंसी विभाग जाएँ।",
     }),
     alert: (headline: string): Copy => ({
-      title: localizeAlertHeadline(headline, "hi"),
+      title: localizeAlertText(headline, "hi"),
       why: "इस रिपोर्ट की एक लाइन डॉक्टर को पढ़नी चाहिए।",
       next: "अपने डॉक्टर से मिलने का समय लें। अपने अगले टेस्ट का इंतज़ार न करें। यह रिपोर्ट साथ ले जाएँ।",
     }),
@@ -142,21 +139,6 @@ function alertHeadlineOf(storedTitle: string) {
   return `${alertHeadlineStart}${name && studyNames.has(name) ? name : "test"} report.`;
 }
 
-/**
- * Tells whether a marker's latest value is past its urgent limit, and returns the limit's source when it is.
- *
- * @remarks
- * Only a risk value in the catalog unit counts, so a value the lab printed in a unit the engine could not convert never
- * raises a doctor-now suggestion.
- */
-function urgentSource(item: AttentionMarker, entry: Marker): string | undefined {
-  const limit = urgentLimits[item.markerKey];
-  if (!limit || item.status !== "risk" || item.unit !== entry.unit) return undefined;
-  if (limit.below && item.value < limit.below.value) return limit.below.source;
-  if (limit.above && item.value > limit.above.value) return limit.above.source;
-  return undefined;
-}
-
 function bySeverity({ item: a }: Flagged, { item: b }: Flagged) {
   if (a.status !== b.status) return a.status === "risk" ? -1 : 1;
   return Math.abs(b.deviation) - Math.abs(a.deviation);
@@ -199,15 +181,15 @@ export function buildSuggestions(
       });
       continue;
     }
-    const entry = catalog.get(item.markerKey);
+    const entry = catalogWithStudiesByKey.get(item.markerKey);
     if (!entry || item.status === "optimal") continue;
     const at = { markerKeys: [item.markerKey], reportId: item.reportId, date: item.date };
-    const urgent = urgentSource(item, entry);
+    const urgent = urgentLimit(item, entry);
     if (urgent) {
       doctorNow.push({
         kind: "doctor_now",
         ...at,
-        sources: sourcesOf(urgent),
+        sources: sourcesOf(urgent.source),
         ...text.urgent(entry.name),
       });
       urgentBlocks.add(lifestyle[item.markerKey]);
@@ -215,7 +197,9 @@ export function buildSuggestions(
     }
     const flagged = { item, name: entry.name };
     if (item.status === "risk") soon.push(flagged);
-    if (entry.supplementable && item.deviation < 0) supplements.push(flagged);
+    if (!item.unreadableLabRange && entry.supplementable && item.deviation < 0) {
+      supplements.push(flagged);
+    }
     const retest = entry.retest?.find(({ status }) => status === item.status);
     const dueOn = retestDueDate(item.markerKey, item.status, item.date);
     if (retest && dueOn) {
@@ -228,7 +212,9 @@ export function buildSuggestions(
       });
     }
     const side = item.deviation > 0 ? "high" : item.deviation < 0 ? "low" : undefined;
-    if (side && side === lifestyle[item.markerKey]?.side) habits.push(flagged);
+    if (!item.unreadableLabRange && side && side === lifestyle[item.markerKey]?.side) {
+      habits.push(flagged);
+    }
   }
 
   const byBlock = new Map<Lifestyle, Flagged[]>();

@@ -1,15 +1,19 @@
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
+import { Outlet, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
 import { useOnline } from "@/common/hooks/use-online";
+import { useSignInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { ErrorState } from "@/common/components/error-state";
 import { OfflineState } from "@/common/components/offline-state";
+import { queryClient } from "@/config/query-client";
 import { AskWidgetContainer } from "@/modules/assistant";
+import { forgetRefreshFailure, onRefreshOutage } from "@/modules/auth";
 import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
 import { AppTopBar } from "./app-top-bar";
 import { MobileTabBar } from "./mobile-tab-bar";
-import { isTypingTarget, resolveShortcut } from "./nav";
+import { isTypingTarget, pageTrail, resolveShortcut } from "./nav";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { SiteFooter } from "./site-footer";
 import { UpdateLine } from "./update-line";
@@ -49,7 +53,10 @@ function useShellShortcuts(setShowShortcuts: (open: boolean) => void) {
 function useRecheckOnReconnect() {
   const router = useRouter();
   useEffect(() => {
-    const recheck = () => void router.invalidate();
+    const recheck = () => {
+      forgetRefreshFailure();
+      void router.invalidate();
+    };
     window.addEventListener("online", recheck);
     return () => window.removeEventListener("online", recheck);
   }, [router]);
@@ -65,16 +72,39 @@ export function AppShell() {
 
 function ShellContent() {
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [pageKey, setPageKey] = useState(0);
+  useEffect(() => onRefreshOutage(() => setPageKey((key) => key + 1)), []);
   const t = useT();
+  const pageName = useMatches({
+    select: (matches) => {
+      if (matches.some((match) => match.status === "notFound" || match._notFound)) return;
+      const match = matches.at(-1);
+      return match && pageTrail(match.routeId).at(-1)?.page.name;
+    },
+  });
+  const title = pageName ? `${t.shell.pages[pageName]} · MediWise` : "MediWise";
+  useEffect(() => {
+    document.title = title;
+    return () => {
+      document.title = "MediWise";
+    };
+  }, [title]);
   useShellShortcuts(setShowShortcuts);
   useRecheckOnReconnect();
   const online = useOnline();
+  const message = useSignInUnavailable();
+  const router = useRouter();
+
+  function retry() {
+    void queryClient.invalidateQueries();
+    void router.invalidate();
+  }
 
   return (
     <div className="isolate min-h-svh pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:bg-card print:bg-transparent">
       <a
         href="#content"
-        className="sr-only z-50 rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-[calc(--spacing(2)+var(--safe-top))] focus:left-2 focus:ring-[3px] focus:ring-ring/50"
+        className="sr-only z-50 rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-[calc(--spacing(2)+var(--safe-top))] focus:left-2 focus:ring-[3px] focus:ring-ring"
       >
         {t.shell.skipToContent}
       </a>
@@ -95,9 +125,14 @@ function ShellContent() {
               className="mb-4 md:[&_li[aria-current=page]]:hidden print:hidden"
             />
             <UpdateLine />
-            {!online && <OfflineState />}
+            {message && (
+              <div className="mb-6 print:hidden">
+                <ErrorState message={message} onRetry={retry} />
+              </div>
+            )}
+            {!online && <OfflineState level={1} />}
             <div hidden={!online} className="min-h-svh">
-              <AskWidgetContainer>
+              <AskWidgetContainer key={pageKey}>
                 <Outlet />
               </AskWidgetContainer>
             </div>

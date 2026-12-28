@@ -1,7 +1,7 @@
 import { profileInputSchema } from "@mediwise/shared";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { ProfileForm } from "./profile-form";
 
 beforeEach(() => {

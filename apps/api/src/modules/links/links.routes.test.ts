@@ -126,6 +126,13 @@ test("a link to another user's report returns 404, to another person or an unrea
   expect(store.links).toEqual([]);
 });
 
+test("a report cannot link to itself when both ids are uppercase", async () => {
+  const reportId = ids.first.toUpperCase();
+  const res = await call("POST", `/reports/${reportId}/links`, { reportId, kind: "repeat" });
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({ title: "Select a different report" });
+});
+
 test("a proposed link is confirmed, then dismissed, and leaves the report's link list", async () => {
   store.links.push({
     id: linkId,
@@ -166,4 +173,21 @@ test("a link of another report or another user returns 404, and an unknown state
     (await call("PATCH", `/reports/${ids.first}/links/${linkId}`, { state: "proposed" })).status,
   ).toBe(400);
   expect(store.links[0]?.state).toBe("proposed");
+});
+
+test("uppercase report and link IDs confirm the link with the earlier role", async () => {
+  store.links.push({
+    id: linkId,
+    earlierReportId: ids.first,
+    laterReportId: ids.second,
+    kind: "repeat",
+    createdBy: "detector",
+    state: "proposed",
+  });
+  const path = `/reports/${ids.first.toUpperCase()}/links/${linkId.toUpperCase()}`;
+
+  const res = await call("PATCH", path, { state: "confirmed" });
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject([{ id: linkId, state: "confirmed", role: "earlier" }]);
 });

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { formatRupees } from "@/modules/payments";
 import { formatCount, formatCreditChange, formatCredits, kindLabels } from "../config/admin";
 import type { CreditGroup } from "../types";
@@ -42,7 +42,7 @@ export function CreditSection({
     <Section id={id} title={title} description={description}>
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {group.totals.map((total) => (
-          <div key={total.kind} className="rounded-xl border bg-card p-4">
+          <div key={total.kind} data-card className="rounded-xl border bg-card p-4">
             <dt className="text-sm text-muted-foreground">
               {kindLabels[total.kind] ?? total.kind}
             </dt>
@@ -68,7 +68,7 @@ export function CreditSection({
       {group.events.length === 0 ? (
         <p className="text-sm text-muted-foreground">No events in this period.</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
+        <div data-scroll-x className="overflow-x-auto rounded-xl border">
           <table className="w-full text-sm" data-testid={`${id}-events`}>
             <thead className="bg-muted/50 text-left text-muted-foreground">
               <tr>
@@ -88,9 +88,7 @@ export function CreditSection({
                   tabIndex={index === firstRows ? -1 : undefined}
                   className={revealedRow}
                 >
-                  <td className={cell}>
-                    {formatPlainDate(event.at, { day: "numeric", month: "short", year: "numeric" })}
-                  </td>
+                  <td className={cell}>{formatShortPlainDate(event.at)}</td>
                   <td className={cell}>{kindLabels[event.kind] ?? event.kind}</td>
                   <td className={`${cell} text-right font-mono`}>
                     {event.credits === null ? "" : formatCreditChange(event.credits)}
@@ -110,7 +108,7 @@ export function CreditSection({
             <button
               type="button"
               onClick={() => setAllFor(userId)}
-              className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+              className="flex min-h-12 w-full items-center justify-between gap-2 border-t px-4 text-sm font-medium text-primary transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
             >
               {t.common.showAll(group.events.length)}
               <ChevronDown className="size-4 shrink-0" aria-hidden />

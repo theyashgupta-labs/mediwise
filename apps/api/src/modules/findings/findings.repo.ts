@@ -1,6 +1,7 @@
 import type { PatternMatch, Visit } from "@mediwise/engine";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
+import type { Tx } from "../../db/deleted-accounts.js";
 import { visitDate } from "../../db/fragments.js";
 import {
   findings,
@@ -11,8 +12,7 @@ import {
   studyMeasurements,
 } from "../../db/schema.js";
 import { cipherForReport } from "../../db/user-keys.js";
-
-const earlierVisitLimit = 12;
+import { earlierVisitLimit } from "./findings.history.js";
 
 function groupRows<T>(rows: { parentId: string; data: T }[]) {
   const groups = new Map<string, T[]>();
@@ -24,21 +24,26 @@ function groupRows<T>(rows: { parentId: string; data: T }[]) {
   return groups;
 }
 
-export async function findVisits(reportIds: string[]) {
-  const visits = new Map<string, { profileId: string; patterns: PatternMatch[]; visit: Visit }>();
+export async function findVisits(reportIds: string[], tx?: Tx) {
+  const executor = tx ?? db;
+  const visits = new Map<
+    string,
+    { profileId: string; createdAt: Date; patterns: PatternMatch[]; visit: Visit }
+  >();
   if (!reportIds.length) return visits;
-  const [reportRows, markerRows, studyRows, measurementRows] = await Promise.all([
-    db
+  const queries = [
+    executor
       .select({
         id: reports.id,
         profileId: reports.profileId,
         date: visitDate,
+        createdAt: reports.createdAt,
         labName: reports.labName,
         patterns: reports.patterns,
       })
       .from(reports)
       .where(inArray(reports.id, reportIds)),
-    db
+    executor
       .select({
         parentId: reportMarkers.reportId,
         data: {
@@ -47,13 +52,14 @@ export async function findVisits(reportIds: string[]) {
           valueText: reportMarkers.valueText,
           unit: reportMarkers.unit,
           status: reportMarkers.status,
+          derived: reportMarkers.derived,
           calibratedLow: reportMarkers.calibratedLow,
           calibratedHigh: reportMarkers.calibratedHigh,
         },
       })
       .from(reportMarkers)
       .where(inArray(reportMarkers.reportId, reportIds)),
-    db
+    executor
       .select({
         parentId: studies.reportId,
         data: {
@@ -62,7 +68,9 @@ export async function findVisits(reportIds: string[]) {
           bodyRegion: studies.bodyRegion,
           performedAt: studies.performedAt,
           labName: reportFiles.labName,
+          adequacy: studies.adequacy,
           impression: studies.impressionText,
+          findings: studies.findingsText,
           result: studies.resultText,
         },
       })
@@ -70,12 +78,13 @@ export async function findVisits(reportIds: string[]) {
       .innerJoin(reportFiles, eq(reportFiles.id, studies.reportFileId))
       .where(inArray(studies.reportId, reportIds))
       .orderBy(asc(studies.pageIndex), asc(studies.id)),
-    db
+    executor
       .select({
         parentId: studyMeasurements.studyId,
         data: {
           key: studyMeasurements.key,
           value: studyMeasurements.value,
+          valueText: studyMeasurements.valueText,
           unit: studyMeasurements.unit,
           status: studyMeasurements.status,
         },
@@ -83,11 +92,14 @@ export async function findVisits(reportIds: string[]) {
       .from(studyMeasurements)
       .innerJoin(studies, eq(studies.id, studyMeasurements.studyId))
       .where(inArray(studies.reportId, reportIds)),
-  ]);
+  ] as const;
+  const [reportRows, markerRows, studyRows, measurementRows] = !tx
+    ? await Promise.all(queries)
+    : ([await queries[0], await queries[1], await queries[2], await queries[3]] as const);
   const markersByReport = groupRows(markerRows);
   const studiesByReport = groupRows(studyRows);
   const measurementsByStudy = groupRows(measurementRows);
-  for (const { id, profileId, patterns, date, labName } of reportRows) {
+  for (const { id, profileId, createdAt, patterns, date, labName } of reportRows) {
     const visit: Visit = {
       date,
       labName,
@@ -99,7 +111,7 @@ export async function findVisits(reportIds: string[]) {
         measurements: measurementsByStudy.get(study.id) ?? [],
       })),
     };
-    visits.set(id, { profileId, patterns: patterns ?? [], visit });
+    visits.set(id, { profileId, createdAt, patterns: patterns ?? [], visit });
   }
   return visits;
 }
@@ -127,11 +139,11 @@ export async function findEarlierVisits(profileId: string, reportId: string, dat
   const visits = await findVisits(ids);
   return ids.flatMap((id) => {
     const found = visits.get(id);
-    return found ? [found.visit] : [];
+    return found ? [{ ...found.visit, reportId: id }] : [];
   });
 }
 
-export async function listFindings(reportId: string) {
+export async function listFindings(reportId: string, verifiedOwnerId?: string) {
   const query = db
     .select({
       kind: findings.kind,
@@ -144,7 +156,7 @@ export async function listFindings(reportId: string) {
     .from(findings)
     .where(eq(findings.reportId, reportId))
     .orderBy(asc(findings.rank));
-  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId)]);
+  const [rows, cipher] = await Promise.all([query, cipherForReport(reportId, verifiedOwnerId)]);
   return cipher
     ? rows.map((row) => ({
         ...row,

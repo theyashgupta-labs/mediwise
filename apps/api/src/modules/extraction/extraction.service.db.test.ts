@@ -1,23 +1,32 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { AppError, ReadStoppedError } from "../../common/errors.js";
 import { db } from "../../db/client.js";
 import { jobs } from "../../db/schema.js";
 import { claudeUser } from "../../lib/claude-user.js";
-import { userDailyCostCapCents } from "../spend/index.js";
+import {
+  getSpendSummary,
+  userCostCentsLast30Days,
+  userCostCentsLastDay,
+  userDailyCostCapCents,
+} from "../spend/index.js";
 import { callTool, withJobRead } from "./extraction.service.js";
 import { reportUsage, type StepUsage } from "./extraction.usage.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
 
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: edge.create } } }));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: edge.create } },
+}));
 
 beforeEach(() => {
   edge.create.mockReset();
 });
 
-const limitMessage = "You reached your limit for reading reports today. Try again tomorrow.";
+const limitMessage =
+  "You reached your limit for reading reports today. After the limit resets, upload the report again.";
 const unreadable = "We could not read this report. Upload clearer photos or a smaller PDF.";
 
 function read(step: StepUsage) {
@@ -42,7 +51,9 @@ async function storedRead(cents: number, userId = randomUUID()) {
   onTestFinished(async () => {
     await db.delete(jobs).where(eq(jobs.userId, userId));
   });
+  const jobId = randomUUID();
   await db.insert(jobs).values({
+    id: jobId,
     userId,
     kind: "process_report",
     payload: { userId },
@@ -50,7 +61,7 @@ async function storedRead(cents: number, userId = randomUUID()) {
     attempts: 2,
     usage,
   });
-  return { userId, usage };
+  return { userId, usage, jobId };
 }
 
 test("a job at the daily limit stops before the first Claude request", async () => {
@@ -71,6 +82,37 @@ function respondWithRecord(outputTokens: number) {
   });
 }
 
+test("a completed call replaces its estimate with only the actual job cost", async () => {
+  const { userId, usage, jobId } = await storedRead(0);
+  const before = await getSpendSummary();
+  const rows = () => db.select().from(jobs).where(eq(jobs.userId, userId));
+  let duringCall: Awaited<ReturnType<typeof rows>> = [];
+  edge.create.mockImplementationOnce(async () => {
+    duringCall = await rows();
+    expect(await userCostCentsLastDay(userId)).toBe(0);
+    expect(await userCostCentsLast30Days(userId)).toBe(0);
+    expect((await getSpendSummary()).costCents).toBe(before.costCents);
+    return {
+      content: [{ type: "tool_use", name: "record", input: { ok: true } }],
+      usage: { input_tokens: 5_000, output_tokens: 2_000 },
+    };
+  });
+  const saveUsage = async () => {
+    await db.update(jobs).set({ usage }).where(eq(jobs.id, jobId));
+  };
+  await expect(
+    withJobRead(userId, usage, () => read(usage.extract), { jobId, saveUsage }),
+  ).resolves.toEqual({ ok: true });
+
+  expect(duringCall.filter((row) => row.kind === "lost_usage")).toMatchObject([
+    { payload: { userId, estimate: true } },
+  ]);
+  expect(await rows()).toMatchObject([{ id: jobId, usage }]);
+  expect(await userCostCentsLastDay(userId)).toBe(3);
+  expect(await userCostCentsLast30Days(userId)).toBe(3);
+  expect((await getSpendSummary()).costCents - before.costCents).toBeCloseTo(3);
+});
+
 test("a job checks for new spending by the same user before each call", async () => {
   const userId = randomUUID();
   const usage = reportUsage();
@@ -84,14 +126,38 @@ test("a job checks for new spending by the same user before each call", async ()
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
+test.each([0, 300])("a retry stops with half a cent left (%i earlier)", async (prior) => {
+  const { userId, usage, jobId } = await storedRead(prior ? 99.5 : userDailyCostCapCents - 0.5);
+  if (prior) {
+    const earlier = await storedRead(prior, userId);
+    await db
+      .update(jobs)
+      .set({ updatedAt: sql`now() - interval '2 days'`, status: "done" })
+      .where(eq(jobs.id, earlier.jobId));
+  }
+  respondWithRecord(600);
+  await expectStopped(
+    withJobRead(userId, usage, () => read(usage.extract), { jobId }),
+    prior
+      ? "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again."
+      : limitMessage,
+  );
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
 test("a retry counts stored usage once and stops the next step over the limit", async () => {
-  const { userId, usage } = await storedRead(userDailyCostCapCents - 0.5);
+  const { userId, usage, jobId } = await storedRead(userDailyCostCapCents - 16.5);
   respondWithRecord(600);
 
-  await withJobRead(userId, usage, async () => {
-    await expect(read(usage.extract)).resolves.toEqual({ ok: true });
-    await expectStopped(read(usage.map), limitMessage);
-  });
+  await withJobRead(
+    userId,
+    usage,
+    async () => {
+      await expect(read(usage.extract)).resolves.toEqual({ ok: true });
+      await expectStopped(read(usage.map), limitMessage);
+    },
+    { jobId },
+  );
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
@@ -132,4 +198,31 @@ test.each([
   await expect(call).rejects.not.toBeInstanceOf(ReadStoppedError);
   await expect(call).rejects.not.toBeInstanceOf(AppError);
   expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+test("a retry counts its usage once and stops the next call at the 30-day limit", async () => {
+  const { userId, usage, jobId } = await storedRead(83.5);
+  const earlier = await storedRead(300, userId);
+  await db
+    .update(jobs)
+    .set({ updatedAt: sql`now() - interval '2 days'`, status: "done" })
+    .where(eq(jobs.id, earlier.jobId));
+  respondWithRecord(600);
+  await withJobRead(
+    userId,
+    usage,
+    async () => {
+      await expect(read(usage.extract)).resolves.toEqual({ ok: true });
+      await expectStopped(
+        read(usage.map),
+        "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.",
+      );
+    },
+    { jobId },
+  );
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  await expect(
+    withJobRead(userId, usage, () => read(usage.map), { jobId, operatorRetry: true }),
+  ).resolves.toEqual({ ok: true });
+  expect(edge.create).toHaveBeenCalledTimes(2);
 });

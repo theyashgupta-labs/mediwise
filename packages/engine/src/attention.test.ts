@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/dense-history.json";
-import { type AttentionVisit, buildAttention } from "./attention.js";
-import { runEngine } from "./index.js";
+import { type AttentionVisit, buildAttention, seriesOf } from "./attention.js";
+import { assessReport, buildPatternTrends, runEngine } from "./index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "./types.js";
 
 const profile = fixture.profile as EngineProfile;
@@ -32,6 +32,229 @@ function row(
 function visit(reportId: string, date: string, markers: VisitMarker[]): AttentionVisit {
   return { reportId, date, markers };
 }
+
+describe("attention across printed unit spellings", () => {
+  function history(
+    rawName: "Hemoglobin" | "ESR",
+    ...points: [number, string, EngineValue["flag"]?][]
+  ) {
+    const range =
+      rawName === "Hemoglobin" ? { labLow: 13, labHigh: 17 } : { labLow: 0, labHigh: 15 };
+    return points.map(([value, unit, flag], index) => {
+      const { output } = assessReport({
+        profile,
+        values: [{ rawName, value, unit, ...range, ...(flag && { flag }) }],
+      });
+      const result = output.markers[0]!;
+      return visit(String(index), `2026-0${index + 1}-05`, [
+        row(
+          result.markerKey,
+          value,
+          result.status === "unknown" ? null : result.status,
+          [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+          result.unit,
+        ),
+      ]);
+    });
+  }
+
+  test("falling hemoglobin worsens even when an older result uses the latest spelling", () => {
+    const visits = history("Hemoglobin", [8, "gm%"], [14, "g/dL"], [12.5, "g/dL"], [11.5, "gm%"]);
+    for (const series of [visits.slice(1), visits]) {
+      expect(buildAttention(series)).toMatchObject([
+        { markerKey: "hemoglobin", unit: "gm%", direction: "worsening", previous: { value: 12.5 } },
+      ]);
+    }
+  });
+
+  test("hemoglobin improves from the intervening 11.5 gm% to 12 g/dL", () => {
+    const visits = history("Hemoglobin", [14, "g/dL"], [11.5, "gm%"], [12, "g/dL"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "hemoglobin", direction: "improving", previous: { value: 11.5 } },
+    ]);
+  });
+
+  test("rising ESR worsens when the latest report prints mm/1st hr", () => {
+    const visits = history("ESR", [10, "mm/hr"], [20, "mm/hr"], [28, "mm/1st hr"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "esr", unit: "mm/1st hr", direction: "worsening", previous: { value: 20 } },
+    ]);
+  });
+
+  test("hemoglobin worsens from the flagged 14 g% baseline to 18 g/dL", () => {
+    const visits = history("Hemoglobin", [8, "g/dL"], [14, "g%", "high"], [18, "g/dL"]);
+    const twin = history("Hemoglobin", [8, "g/dL"], [14, "g/dL", "high"], [18, "g/dL"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "hemoglobin", direction: "worsening", previous: { value: 14 } },
+    ]);
+    expect(buildAttention(visits)).toEqual(buildAttention(twin));
+  });
+
+  test.each(["high", "low"] as const)(
+    "a %s flag withholds optimal status and preserves the earlier warning",
+    (flag) => {
+      const hemoglobin = history("Hemoglobin", [12, "g%"], [14, "gms%", flag]);
+      const esr = history("ESR", [28, "mm/hour"], [10, "mm/h", flag]);
+      const hbTwin = history("Hemoglobin", [12, "g/dL"], [14, "g/dL", flag]);
+      const esrTwin = history("ESR", [28, "mm/hr"], [10, "mm/hr", flag]);
+      expect(hemoglobin[1]!.markers).toEqual([{ ...hbTwin[1]!.markers[0], unit: "gms%" }]);
+      expect(esr[1]!.markers).toEqual([{ ...esrTwin[1]!.markers[0], unit: "mm/h" }]);
+      expect(hemoglobin[1]!.markers[0]!.status).toBeNull();
+      expect(esr[1]!.markers[0]!.status).toBeNull();
+      expect(buildAttention(hemoglobin)).toMatchObject([{ markerKey: "hemoglobin", value: 12 }]);
+      expect(buildAttention(esr)).toMatchObject([{ markerKey: "esr", value: 28 }]);
+    },
+  );
+
+  test("hemoglobin in g/L cannot serve as a baseline for gm%", () => {
+    const visits = [
+      visit("a", "2026-01-05", [row("hemoglobin", 140, "optimal", [130, 170], "g/L")]),
+      visit("b", "2026-02-05", [row("hemoglobin", 12, "watch", [13, 17], "gm%")]),
+    ];
+    expect(buildAttention(visits)).toMatchObject([{ direction: "stable", previous: null }]);
+  });
+});
+
+test("attention shows worsening for critical calcium without a stored range", () => {
+  const visits = [
+    visit("a", "2026-01-05", [row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL")]),
+    visit("b", "2026-03-05", [row("calcium", 5.5, "risk", [null, null], "mg/dL")]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "calcium", group: "risk", direction: "worsening" },
+  ]);
+});
+
+test("attention and the blood sugar warning keep the last assessed move after a flag", () => {
+  const glucose = row("glucose_fasting", 130, "risk", [70, 99], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-05", [glucose, row("hba1c", 6, "watch", [null, 5.6], "%")]),
+    visit("b", "2026-02-05", [{ ...glucose, value: 150 }]),
+    visit("c", "2026-03-05", [{ ...glucose, value: 90, status: null }]),
+  ];
+  expect(buildAttention(visits)[0]).toMatchObject({
+    markerKey: "glucose_fasting",
+    direction: "worsening",
+    reportId: "b",
+  });
+  expect(buildPatternTrends(visits)[0]).toMatchObject({
+    severity: "risk",
+    change: "worsening",
+    matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 150, reportId: "b" }],
+  });
+});
+
+test("attention and a continuing pattern agree on a fall past the urgent glucose limit", () => {
+  const glucose = row("glucose_fasting", 125, "watch", [null, 99], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-05", [glucose, row("hba1c", 6, "watch", [null, 5.6], "%")]),
+    visit("b", "2026-03-05", [{ ...glucose, value: 50, status: "risk" }]),
+  ];
+  expect(buildAttention(visits)[0]).toMatchObject({
+    markerKey: "glucose_fasting",
+    direction: "worsening",
+  });
+  expect(buildPatternTrends(visits)[0]).toMatchObject({
+    change: "worsening",
+    matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 50 }],
+  });
+});
+
+describe("white cell results with reversed lab ranges", () => {
+  const count = { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 7 };
+  const child = { ...profile, ageYears: 8 };
+
+  test("a reversed range cannot clear a moved adult count", () => {
+    const values = [{ ...count, labLow: 7, labHigh: 2 }];
+    const { output, whiteCells } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", status: "unknown" }]);
+    expect(whiteCells.get(0)).not.toHaveProperty("labRange");
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test("a child's count outside both reversed bounds keeps its risk and precision", () => {
+    const values = [
+      { rawName: "Eosinophils", value: 504, unit: "cells/cumm", labLow: 503, labHigh: 101 },
+      count,
+    ];
+    const { output, whiteCells } = assessReport({ profile: child, values });
+    expect(output.markers).toMatchObject([
+      {
+        markerKey: "eosinophils_abs",
+        status: "risk",
+        value: 0.504,
+        calibrated: { optimalLow: 0.503, optimalHigh: 0.101 },
+      },
+      { markerKey: "neutrophils_abs", status: "unknown" },
+    ]);
+    expect(whiteCells.get(0)?.status).toBe("risk");
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each(["Lymphocytes", "Lymphocytes (Reactive)"])(
+    "a risk repeat named %s replaces an unchecked reading and retains its stored status",
+    (rawName) => {
+      const values = [
+        { rawName: "Lymphocytes", value: 30, unit: "%", labLow: 40, labHigh: 20 },
+        { rawName, value: 60, unit: "%", labLow: 20, labHigh: 40 },
+      ];
+      const { output, whiteCells } = assessReport({ profile: child, values });
+      expect(output.markers).toMatchObject([
+        { markerKey: "lymphocytes_pct", value: 60, status: "risk" },
+      ]);
+      expect(whiteCells.get(0)).toMatchObject({ value: 30, status: "unknown" });
+      expect(whiteCells.get(1)).toEqual(output.markers[0]);
+      expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    },
+  );
+});
+
+test("attention keeps the more distant risk when one report has two counts", () => {
+  const counts = [12, 0.8].map((value) => row("neutrophils_abs", value, "risk", [2, 7]));
+  expect(buildAttention([visit("one", "2026-02-01", counts)])).toMatchObject([
+    { markerKey: "neutrophils_abs", value: 12, previous: null },
+  ]);
+});
+
+test("attention puts critical hemoglobin without a range first among risks", () => {
+  const report = visit("a", "2026-02-01", [
+    row("glucose_fasting", 160, "risk", [70, 99], "mg/dL"),
+    row("hemoglobin", 6, "risk", [null, null], "g/dL"),
+  ]);
+  expect(buildAttention([report])[0]).toMatchObject({
+    markerKey: "hemoglobin",
+    group: "risk",
+    deviation: -Number.MAX_SAFE_INTEGER,
+  });
+});
+
+test("attention uses the ECG direction and precision for lab QTc readings", () => {
+  const visits = [
+    visit("first", "2026-02-01", [row("qtc_interval", 420, "optimal", [null, 449], "ms")]),
+    visit("last", "2026-02-10", [row("qtc_interval", 520, "risk", [null, 449], "ms")]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "qtc_interval", group: "risk", direction: "worsening", precision: 0 },
+  ]);
+});
+
+test("a watch marker whose change rounds to zero comes after worsening markers", () => {
+  const visits = [
+    visit("first", "2026-02-01", [
+      row("vitamin_b12", 280.8, "watch", [400, 900]),
+      row("tsh", 4.2, "watch", [0.45, 4.12]),
+    ]),
+    visit("last", "2026-02-10", [
+      row("vitamin_b12", 280.4, "watch", [400, 900]),
+      row("tsh", 4.6, "watch", [0.45, 4.12]),
+    ]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "tsh", group: "worsening", direction: "worsening" },
+    { markerKey: "vitamin_b12", group: "watch", direction: "stable" },
+  ]);
+});
 
 describe("buildAttention on the dense history", () => {
   const attention = buildAttention(dense);
@@ -194,4 +417,165 @@ describe("buildAttention with study alerts", () => {
     );
     expect(items.map(({ reportId }) => reportId)).toEqual(["b"]);
   });
+});
+
+test.each([
+  { name: "older", values: [90, 110], kept: [90, 110] },
+  { name: "newest after a warning", values: [110, 90, 90], kept: [110] },
+  { name: "only point", values: [90], kept: [90] },
+  { name: "same date as a warning", values: [110, 90], kept: [110], sameDay: true },
+  { name: "between warnings", values: [130, 90, 110], kept: [130, 90, 110] },
+  {
+    name: "PTH between low vitamin D readings",
+    visits: [
+      visit("a", "2026-01-01", [
+        row("vitamin_d", 12, "risk", [30, 60], "ng/mL"),
+        row("pth", 80, "watch", [15, 65], "pg/mL"),
+      ]),
+      visit("b", "2026-01-02", [row("pth", 60, null, [15, 65], "pg/mL")]),
+      visit("c", "2026-01-03", [
+        row("vitamin_d", 15, "risk", [30, 60], "ng/mL"),
+        row("alp", 150, "watch", [40, 130], "U/L"),
+      ]),
+    ],
+  },
+  {
+    name: "B12 below 400",
+    pattern: "b12_deficiency",
+    first: row("vitamin_b12", 500, "optimal", [300, 900], "pg/mL"),
+    latest: 350,
+    other: row("homocysteine", 18, "risk", [5, 10], "µmol/L"),
+  },
+  {
+    name: "triglycerides to HDL above 3",
+    pattern: "insulin_resistance",
+    first: row("triglycerides", 90, "optimal", [null, 150], "mg/dL"),
+    latest: 140,
+    other: row("hdl_cholesterol", 44, "optimal", [40, 80], "mg/dL"),
+  },
+])("a flagged reading ($name) cannot hide a warning", (scenario) => {
+  if (scenario.visits) {
+    expect(buildPatternTrends(scenario.visits)).toMatchObject([
+      { key: "vitamin_d_bone", change: "worsening" },
+    ]);
+    return;
+  }
+  if (scenario.pattern !== undefined) {
+    const { first, latest, other, pattern } = scenario;
+    const history = (flagged: boolean) => [
+      visit("a", "2026-01-01", [first, other]),
+      visit("b", "2026-01-02", [
+        { ...first, value: latest, status: flagged ? null : "optimal" },
+        other,
+      ]),
+    ];
+    const before = history(false);
+    const after = history(true);
+    expect(buildAttention(after)).toEqual(buildAttention(before));
+    expect(buildPatternTrends(after)).toEqual(buildPatternTrends(before));
+    expect(buildPatternTrends(after)).toMatchObject([{ key: pattern, change: "new" }]);
+    const next = visit("c", "2026-01-03", []);
+    expect(buildPatternTrends([...after, next])).toEqual(buildPatternTrends([...before, next]));
+
+    const priorMatch = visit("a", "2026-01-01", [{ ...first, value: latest }, other]);
+    const [trend] = buildPatternTrends([priorMatch, after[1]!]);
+    const source = trend?.matched.find(({ markerKey }) => markerKey === first.markerKey);
+    expect(source?.reportId).toBe("b");
+    return;
+  }
+  const { values, kept, sameDay } = scenario;
+  const history = (flagged: boolean) =>
+    values.map((value, i) => {
+      const status = value === 90 ? "optimal" : value === 110 ? "watch" : "risk";
+      return visit(String(i), `2026-01-0${sameDay ? 1 : i + 1}`, [
+        row("glucose_fasting", value, flagged && value === 90 ? null : status, [70, 99], "mg/dL"),
+      ]);
+    });
+  const before = history(false);
+  const after = history(true);
+  const points = seriesOf(after).get("glucose_fasting")!;
+  expect(points.map(({ row }) => row.value)).toEqual(kept);
+  for (const { row } of points) {
+    if (row.value === 90) expect(row.status).toBe("optimal");
+  }
+  const attention = buildAttention(after);
+  const patterns = buildPatternTrends(after);
+  if (kept.length === values.length) {
+    expect(attention).toEqual(buildAttention(before));
+    expect(patterns).toEqual(buildPatternTrends(before));
+    if (values.length > 1) expect(attention[0]?.group).toBe("worsening");
+  } else {
+    expect(buildAttention(before)).toEqual([]);
+    expect(buildPatternTrends(before).every(({ change }) => change === "cleared")).toBe(true);
+    expect(attention[0]?.group).toBe("watch");
+    expect(patterns).toMatchObject([{ key: "prediabetes", change: sameDay ? null : "stable" }]);
+  }
+});
+
+describe("attention after a held count", () => {
+  const key = "neutrophils_abs";
+  const low = row(key, 0.6, "risk", [2, 7], "10^3/µL");
+  const first = visit("first", "2026-01-01", [{ ...low, value: 0.3 }]);
+  const risk = visit("low", "2026-01-02", [low]);
+  const normal = visit("normal", "2026-01-03", [{ ...low, value: 4, status: "optimal" }]);
+
+  test.each(["2026-01-03", "2026-01-04", "2026-03-01"])(
+    "a held count on %s keeps the last warning without suggesting improvement",
+    (date) => {
+      for (const marker of [
+        row(key, 4, null, [2, 7], "10^3/µL"),
+        row("neutrophils_pct", 4000, null, [null, null], "/cu.mm"),
+      ]) {
+        const held = visit("held", date, [marker]);
+        for (const middle of [[], [normal]]) {
+          expect(buildAttention([first, risk, ...middle, held])).toMatchObject([
+            { markerKey: key, reportId: "low", group: "risk", direction: "stable", value: 0.6 },
+          ]);
+        }
+        expect(buildAttention([risk, { ...held, date: normal.date }, normal])).toEqual([]);
+      }
+    },
+  );
+
+  test("a held count cannot erase a worsening risk", () => {
+    const held = visit("held", "2026-01-04", [{ ...low, status: null }]);
+    const baseline = visit("baseline", "2026-01-01", [{ ...low, value: 1 }]);
+    expect(buildAttention([baseline, risk, normal, held])).toMatchObject([
+      { reportId: "low", direction: "worsening" },
+    ]);
+  });
+});
+
+test("a withheld calculated ratio keeps an earlier risk and establishes a later worsening", () => {
+  const ratio = (value: number, status: VisitMarker["status"]) =>
+    row("tg_hdl_ratio", value, status, [null, 2], "ratio");
+  const first = visit("a", "2026-01-01", [ratio(4, "risk")]);
+  const second = visit("b", "2026-02-01", [ratio(1.5, null)]);
+  const third = visit("c", "2026-03-01", [ratio(2.5, "watch")]);
+  expect(buildAttention([first, second])).toMatchObject([{ reportId: "a", group: "risk" }]);
+  expect(buildAttention([first, second, third])).toMatchObject([
+    { reportId: "c", group: "worsening", previous: { reportId: "b" } },
+  ]);
+});
+
+test("a same-day risk cannot hide worsening from a withheld calculation in either order", () => {
+  const ratio = (value: number, status: VisitMarker["status"]) =>
+    row("tg_hdl_ratio", value, status, [null, 2], "ratio");
+  const visits = [
+    visit("a", "2026-01-01", [ratio(4, "risk")]),
+    visit("b", "2026-01-01", [ratio(1.5, null)]),
+    visit("c", "2026-03-01", [ratio(2.5, "watch")]),
+  ];
+  for (const ordered of [visits, [visits[1]!, visits[0]!, visits[2]!]]) {
+    expect(buildAttention(ordered.slice(0, 2))).toMatchObject([{ group: "risk" }]);
+    expect(buildAttention(ordered)).toMatchObject([
+      { group: "worsening", previous: { reportId: "b" } },
+    ]);
+  }
+});
+
+test("a withheld baseline cannot imply improvement when the range narrows", () => {
+  const first = visit("a", "2026-01-01", [row("bmi", 24.5, null, [18.5, 24.9], "kg/m²")]);
+  const next = visit("b", "2026-06-01", [row("bmi", 23.5, "watch", [18.5, 22.9], "kg/m²")]);
+  expect(buildAttention([first, next])).toMatchObject([{ group: "watch", direction: "stable" }]);
 });

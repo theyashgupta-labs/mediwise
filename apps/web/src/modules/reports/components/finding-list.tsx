@@ -3,6 +3,7 @@ import { FileText } from "lucide-react";
 import { CappedList } from "@/common/components/capped-list";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { Badge } from "@/components/ui/badge";
 import { findingBody, findingChips, maxFindingCards } from "../config/findings";
 import { chipClass, markerLink } from "../config/report";
@@ -24,7 +25,7 @@ function FindingItem({
 }: FindingListProps & {
   finding: Finding;
 }) {
-  const t = useT();
+  const t = reportMessages(useT());
   const chips = findingChips(finding, detail);
   const only = chips.markers.length === 1 && chips.studies.length === 0 ? chips.markers[0] : null;
   const body = findingBody(finding.title, finding.body);
@@ -35,7 +36,7 @@ function FindingItem({
           {only ? (
             <Link
               {...markerLink(reportId, only.key)}
-              className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {finding.title}
             </Link>
@@ -50,10 +51,10 @@ function FindingItem({
       {body && <p className="text-sm text-muted-foreground">{body}</p>}
       {finding.sequence && <SequenceSteps sequence={finding.sequence} />}
       {!only && chips.markers.length + chips.studies.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label={t.report.findings.cited}>
+        <ul className="flex flex-wrap gap-1.5" aria-label={t.findings.cited}>
           {chips.studies.map((study) => (
             <li key={study.id}>
-              <Badge asChild variant="outline" className={chipClass}>
+              <Badge asChild variant="outline" data-card className={chipClass}>
                 <a href={`#study-${study.id}`}>
                   <FileText aria-hidden />
                   {study.title}

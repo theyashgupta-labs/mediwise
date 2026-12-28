@@ -1,10 +1,27 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, not, sql, type SQL } from "drizzle-orm";
 import { db } from "../../db/client.js";
+import { isAccountDeleted, lockUserCredits } from "../../db/deleted-accounts.js";
+import { estimateMarker, inFlightEstimate } from "../../db/fragments.js";
 import { assistantQuestions, jobs, paymentOrders, profiles, reports } from "../../db/schema.js";
 
-const monthStartWithBoundUnit = sql`date_trunc(${"month"}, now())`;
+const thirtyDaysAgo = sql`now() - interval '30 days'`;
+const operatorRetry = sql`${jobs.payload} @> '{"operatorRetry": true}'::jsonb`;
+const countedUsage = not(inFlightEstimate);
+const monthStart = sql`date_trunc('month', now())`;
 
-export async function listUserJobsLastDay(userId: string) {
+export async function countDraftsLastDay(userId: string) {
+  return db.$count(
+    jobs,
+    and(
+      eq(jobs.userId, userId),
+      eq(jobs.kind, "lost_usage"),
+      sql`${jobs.payload} @> '{"draft": true}'::jsonb`,
+      gte(jobs.createdAt, sql`now() - interval '24 hours'`),
+    ),
+  );
+}
+
+function listUserJobsSince(userId: string, since: SQL, excludeJobId: string | null) {
   return db
     .select({
       usage: jobs.usage,
@@ -12,7 +29,32 @@ export async function listUserJobsLastDay(userId: string) {
       outputTokens: jobs.outputTokens,
     })
     .from(jobs)
-    .where(and(eq(jobs.userId, userId), gte(jobs.updatedAt, sql`now() - interval '24 hours'`)));
+    .where(
+      and(
+        eq(jobs.userId, userId),
+        gte(jobs.updatedAt, since),
+        countedUsage,
+        sql`not (${operatorRetry})`,
+        sql`${jobs.id} is distinct from ${excludeJobId}`,
+      ),
+    );
+}
+
+export async function listUserJobsLastDay(userId: string, excludeJobId: string | null = null) {
+  return listUserJobsSince(userId, sql`now() - interval '24 hours'`, excludeJobId);
+}
+
+export async function listUserJobsLast30Days(userId: string, excludeJobId: string | null = null) {
+  return listUserJobsSince(userId, thirtyDaysAgo, excludeJobId);
+}
+
+export async function listUserQuestionsLast30Days(userId: string) {
+  return db
+    .select({ usage: assistantQuestions.usage })
+    .from(assistantQuestions)
+    .where(
+      and(eq(assistantQuestions.userId, userId), gte(assistantQuestions.createdAt, thirtyDaysAgo)),
+    );
 }
 
 /**
@@ -33,7 +75,7 @@ export async function listJobsThisMonth() {
     .from(jobs)
     .leftJoin(reports, sql`${reports.id}::text = ${jobs.payload}->>'reportId'`)
     .leftJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(gte(jobs.updatedAt, monthStartWithBoundUnit));
+    .where(and(gte(jobs.updatedAt, monthStart), ne(jobs.kind, "reconcile_payment"), countedUsage));
 }
 
 /**
@@ -47,7 +89,7 @@ export async function listQuestionsThisMonth() {
   return db
     .select({ userId: assistantQuestions.userId, usage: assistantQuestions.usage })
     .from(assistantQuestions)
-    .where(gte(assistantQuestions.createdAt, monthStartWithBoundUnit));
+    .where(gte(assistantQuestions.createdAt, monthStart));
 }
 
 /** Gross revenue includes refunded orders. */
@@ -58,7 +100,7 @@ export async function findPurchasesThisMonth() {
       revenuePaise: sql<number>`coalesce(sum(${paymentOrders.amount}), 0)::int`,
     })
     .from(paymentOrders)
-    .where(gte(paymentOrders.paidAt, monthStartWithBoundUnit));
+    .where(gte(paymentOrders.paidAt, monthStart));
   return { purchases: row?.purchases ?? 0, revenuePaise: row?.revenuePaise ?? 0 };
 }
 
@@ -76,6 +118,15 @@ export async function parkJob(job: { id: string; attempts: number }) {
   return Boolean(parked);
 }
 
+export async function hasParkedJobs() {
+  const [parked] = await db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(eq(jobs.status, "paused_budget"))
+    .limit(1);
+  return Boolean(parked);
+}
+
 export async function resumeParkedJobs() {
   const resumed = await db
     .update(jobs)
@@ -83,4 +134,37 @@ export async function resumeParkedJobs() {
     .where(eq(jobs.status, "paused_budget"))
     .returning({ id: jobs.id });
   return resumed.length;
+}
+
+export async function insertLostUsage(
+  ownerUserId: string | null,
+  {
+    draft,
+    estimate,
+    ...tokens
+  }: Pick<typeof jobs.$inferSelect, "id" | "usage" | "inputTokens" | "outputTokens"> & {
+    draft?: true;
+    estimate?: true;
+  },
+  translationOf?: string,
+) {
+  await db.transaction(async (tx) => {
+    await lockUserCredits(tx, ownerUserId ?? "");
+    const deleted = ownerUserId && (await isAccountDeleted(ownerUserId, tx));
+    const userId = (!deleted && ownerUserId) || null;
+    await tx
+      .insert(jobs)
+      .values({
+        kind: "lost_usage",
+        status: "failed",
+        userId,
+        payload: { estimate, ...(userId && { userId, translationOf, draft }) },
+        ...tokens,
+      })
+      .onConflictDoNothing({ target: jobs.id });
+  });
+}
+
+export async function deleteUsageEstimate(id: string) {
+  await db.delete(jobs).where(and(eq(jobs.id, id), eq(jobs.kind, "lost_usage"), estimateMarker));
 }

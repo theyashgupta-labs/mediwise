@@ -1,0 +1,272 @@
+{
+  "markers": [
+    {
+      "markerKey": "tsh",
+      "value": 0.3,
+      "unit": "µIU/mL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 0.45,
+        "optimalHigh": 4.12,
+        "watchLow": 0.1,
+        "watchHigh": 10,
+        "source": "ataAace2012"
+      },
+      "deviation": -0.041
+    },
+    {
+      "markerKey": "free_t4",
+      "value": 1.85,
+      "unit": "ng/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 0.9,
+        "optimalHigh": 1.7,
+        "watchLow": 0.7,
+        "watchHigh": 2,
+        "source": "tietz2022"
+      },
+      "deviation": 0.188
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": 60,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": null,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": null
+    },
+    "coverage": {
+      "measured": 1,
+      "core": 16,
+      "pct": 6
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "0 of 2 markers sit in your calibrated ranges. Free T4 is the one to move first.",
+  "moveFirst": [
+    {
+      "markerKey": "free_t4",
+      "severity": "out_of_optimal",
+      "reason": "Free T4 is 1.85 ng/dL, above your optimal range of 0.9 to 1.7 ng/dL."
+    },
+    {
+      "markerKey": "tsh",
+      "severity": "out_of_optimal",
+      "reason": "Thyroid stimulating hormone is 0.3 µIU/mL, below your optimal range of 0.45 to 4.12 µIU/mL."
+    }
+  ],
+  "followUps": [
+    {
+      "kind": "measure",
+      "markerKey": "glucose_fasting",
+      "rank": 1
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hba1c",
+      "rank": 2
+    },
+    {
+      "kind": "measure",
+      "markerKey": "insulin_fasting",
+      "rank": 3
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ldl_cholesterol",
+      "rank": 4
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hdl_cholesterol",
+      "rank": 5
+    },
+    {
+      "kind": "measure",
+      "markerKey": "triglycerides",
+      "rank": 6
+    },
+    {
+      "kind": "measure",
+      "markerKey": "apolipoprotein_b",
+      "rank": 7
+    },
+    {
+      "kind": "measure",
+      "markerKey": "lipoprotein_a",
+      "rank": 8
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hs_crp",
+      "rank": 9
+    },
+    {
+      "kind": "measure",
+      "markerKey": "alt",
+      "rank": 10
+    },
+    {
+      "kind": "measure",
+      "markerKey": "creatinine",
+      "rank": 11
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_d",
+      "rank": 12
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_b12",
+      "rank": 13
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ferritin",
+      "rank": 14
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hemoglobin",
+      "rank": 15
+    }
+  ],
+  "unmeasured": [
+    {
+      "markerKey": "glucose_fasting",
+      "name": "Fasting glucose",
+      "description": "Your blood sugar after at least eight hours without food."
+    },
+    {
+      "markerKey": "hba1c",
+      "name": "HbA1c",
+      "description": "Your average blood sugar over the last two to three months."
+    },
+    {
+      "markerKey": "insulin_fasting",
+      "name": "Fasting insulin",
+      "description": "How much insulin your body needs to keep fasting sugar steady."
+    },
+    {
+      "markerKey": "ldl_cholesterol",
+      "name": "LDL cholesterol",
+      "description": "The main cholesterol that collects in artery walls."
+    },
+    {
+      "markerKey": "hdl_cholesterol",
+      "name": "HDL cholesterol",
+      "description": "The cholesterol that removes fat from your arteries."
+    },
+    {
+      "markerKey": "triglycerides",
+      "name": "Triglycerides",
+      "description": "The main form of fat stored and carried in your blood."
+    },
+    {
+      "markerKey": "apolipoprotein_b",
+      "name": "Apolipoprotein B",
+      "description": "A count of the particles that can build plaque in arteries."
+    },
+    {
+      "markerKey": "lipoprotein_a",
+      "name": "Lipoprotein(a)",
+      "description": "An inherited cholesterol particle that raises heart risk."
+    },
+    {
+      "markerKey": "hs_crp",
+      "name": "High-sensitivity CRP",
+      "description": "Low-grade inflammation linked with heart and metabolic risk."
+    },
+    {
+      "markerKey": "alt",
+      "name": "ALT (SGPT)",
+      "description": "The enzyme that best reflects strain on liver cells."
+    },
+    {
+      "markerKey": "creatinine",
+      "name": "Creatinine",
+      "description": "A muscle waste product that shows how well kidneys filter."
+    },
+    {
+      "markerKey": "vitamin_d",
+      "name": "Vitamin D (25-OH)",
+      "description": "Your vitamin D stores, key for bones, muscles and immunity."
+    },
+    {
+      "markerKey": "vitamin_b12",
+      "name": "Vitamin B12",
+      "description": "A vitamin for nerves and red blood cells, found in animal foods."
+    },
+    {
+      "markerKey": "ferritin",
+      "name": "Ferritin",
+      "description": "Your body's iron stores."
+    },
+    {
+      "markerKey": "hemoglobin",
+      "name": "Hemoglobin",
+      "description": "The oxygen-carrying protein in red blood cells."
+    }
+  ],
+  "patterns": [
+    {
+      "key": "hyperthyroidism",
+      "name": "Hyperthyroidism pattern",
+      "description": "TSH below the range with free T4 or free T3 above the range.",
+      "severity": "risk",
+      "whatItSuggests": "Your thyroid may make too much hormone. This can cause a fast heartbeat, weight loss and a hot feeling.",
+      "whatToDo": "Speak with your doctor soon about these thyroid values.",
+      "askDoctor": [
+        "Could my TSH and thyroid hormone values point to an overactive thyroid?",
+        "Which tests can find the cause of my thyroid values?"
+      ],
+      "sources": [
+        {
+          "id": "ata2016",
+          "title": "2016 American Thyroid Association Guidelines for Diagnosis and Management of Hyperthyroidism and Other Causes of Thyrotoxicosis. Ross DS et al., Thyroid",
+          "year": 2016,
+          "url": "https://doi.org/10.1089/thy.2016.0229"
+        }
+      ],
+      "matched": [
+        {
+          "markerKey": "tsh",
+          "name": "Thyroid stimulating hormone",
+          "value": 0.3,
+          "unit": "µIU/mL"
+        },
+        {
+          "markerKey": "free_t4",
+          "name": "Free T4",
+          "value": 1.85,
+          "unit": "ng/dL"
+        }
+      ]
+    }
+  ],
+  "doctorQuestions": [
+    "Could my TSH and thyroid hormone values point to an overactive thyroid?",
+    "Which tests can find the cause of my thyroid values?"
+  ]
+}

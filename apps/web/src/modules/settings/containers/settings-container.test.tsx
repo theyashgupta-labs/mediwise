@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { localeNames, messages } from "@/config/messages";
+import { localeNames } from "@/config/messages";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   me,
@@ -364,6 +365,58 @@ describe("delete account", () => {
     );
   });
 
+  test("a local sign-out failure leaves only the account deletion confirmation", async () => {
+    fakeNetwork({
+      "GET /me": () => me,
+      "GET /profiles": () => [selfProfile],
+      "DELETE /me": () => new Response(null, { status: 204 }),
+    });
+    await renderApp("/settings");
+    await within(region(t.settings.identity.title)).findByText(me.email);
+    const remove = Storage.prototype.removeItem;
+    const storage = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (key === "sb-localhost-auth-token") throw new Error("Storage unavailable");
+      remove.call(this, key);
+    });
+    try {
+      await confirmDelete();
+      await waitFor(() => expect(storage).toHaveBeenCalledWith("sb-localhost-auth-token"));
+      expect(await screen.findByText(t.settings.accountDeleted)).toBeTruthy();
+      expect(screen.queryByText(t.common.requestFailed)).toBeNull();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  test("deleting an account offline sends no DELETE, even after reconnect", async () => {
+    const requests = fakeNetwork({
+      "GET /me": () => me,
+      "GET /profiles": () => [selfProfile],
+    });
+    const { onlineManager } = await renderApp("/settings");
+    await within(region(t.settings.identity.title)).findByText(me.email);
+
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onlineManager.setOnline(false);
+    try {
+      const dialog = within(await confirmDelete());
+
+      expect((await dialog.findByRole("alert")).textContent).toBe(t.common.requestFailed);
+      expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
+      const cancel = dialog.getByRole("button", { name: t.settings.deleteDialog.cancel });
+      expect(cancel).toHaveProperty("disabled", false);
+      await userEvent.click(cancel);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    } finally {
+      onLine.mockRestore();
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
+  });
+
   test("a failed delete keeps the dialog open with the API message and keeps the session", async () => {
     const message = "We deleted your data but not your sign-in. Try again.";
     const requests = fakeNetwork({
@@ -398,3 +451,38 @@ describe.each(["en", "hi"] as const)("about in %s", (locale) => {
     ).toBe("mailto:yashguptaab66@gmail.com");
   });
 });
+
+test.each(["response", "exception"])(
+  "an account update failure (%s) keeps Hindi and warns about the account",
+  async (failure) => {
+    fakeNetwork({
+      "GET /me": () => me,
+      "GET /profiles": () => [selfProfile],
+      "PUT /auth/v1/user": () =>
+        failure === "response" ? problem(422) : { id: me.userId, user_metadata: { locale: "hi" } },
+    });
+    await renderApp("/settings");
+    const set = Storage.prototype.setItem;
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (failure === "exception" && key === "sb-localhost-auth-token") {
+        throw new Error("Storage unavailable");
+      }
+      set.call(this, key, value);
+    });
+    try {
+      const display = region(messages.en.settings.display.title);
+      await userEvent.click(within(display).getByRole("combobox"));
+      await userEvent.click(await screen.findByRole("option", { name: localeNames.hi }));
+
+      expect(await screen.findByText(messages.hi.common.localeSaveError)).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: messages.hi.settings.title })).toBeTruthy();
+      expect(localStorage.getItem("locale")).toBe("hi");
+    } finally {
+      storage.mockRestore();
+    }
+  },
+);

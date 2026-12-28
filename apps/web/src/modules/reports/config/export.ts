@@ -1,10 +1,10 @@
 import { getIntlTag, getT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { reportsMessages } from "@/config/messages/reports";
+import { profilesMessages } from "@/config/messages/profiles";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { formatRange } from "@/common/utils/range-scale";
 import type { Profile } from "@/modules/profiles";
 import type { EarlierValue, ExportDetail, MarkerRow } from "../types";
-
-export const dateOptions = { day: "numeric", month: "short", year: "numeric" } as const;
 
 /** Writes a stored range as text for the export table, or a dash when the lab printed none. */
 export function rangeText(range: MarkerRow["labRange"]) {
@@ -20,20 +20,21 @@ export function valueText(value: number | null, text: string | null, precision =
 
 /** Names the date of birth row, so a doctor sees when the date came from a printed age. */
 export function birthDateTerm(approximate: boolean | undefined) {
-  const t = getT().reports.export;
+  const t = reportsMessages(getT()).export;
   return approximate ? t.dateOfBirthApproximate : t.dateOfBirth;
 }
 
 /** Lists the profile rows the signed-in export prints above the lab details. */
 export function profileDetails(profile: Profile | undefined): ExportDetail[] {
   const t = getT();
+  const reportsText = reportsMessages(t);
   return [
-    [t.reports.export.name, profile?.name],
+    [reportsText.export.name, profile?.name],
     [
       birthDateTerm(profile?.dateOfBirthApproximate),
-      profile?.dateOfBirth ? formatPlainDate(profile.dateOfBirth, dateOptions) : null,
+      profile?.dateOfBirth ? formatShortPlainDate(profile.dateOfBirth) : null,
     ],
-    [t.reports.export.sex, profile?.sex ? t.profiles.sex[profile.sex] : null],
+    [reportsText.export.sex, profile?.sex ? profilesMessages(t).sex[profile.sex] : null],
   ];
 }
 
@@ -47,11 +48,11 @@ export function sharedPersonDetails(person: {
   firstName: string;
   age: number | null;
 }): ExportDetail[] {
-  const t = getT().reports.export;
-  return [
-    [t.firstName, person.firstName],
-    [t.age, person.age === null ? null : t.years(person.age)],
-  ];
+  const t = reportsMessages(getT()).export;
+  const rows: ExportDetail[] = [];
+  if (person.firstName) rows.push([t.firstName, person.firstName]);
+  rows.push([t.age, person.age === null ? null : t.years(person.age)]);
+  return rows;
 }
 
 /** Returns the unit to print, or a dash for a ratio or a missing unit. */
@@ -78,7 +79,7 @@ export function earlierSource(values: EarlierValue[]) {
  */
 export function changeMark(previous: number, current: number, precision: number) {
   const delta = Number(current.toFixed(precision)) - Number(previous.toFixed(precision));
-  const t = getT().reports.export;
+  const t = reportsMessages(getT()).export;
   if (delta > 0) return { symbol: "↑", label: t.higher };
   if (delta < 0) return { symbol: "↓", label: t.lower };
   return undefined;

@@ -1,6 +1,7 @@
 import { CalendarPlus } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { dashboardMessages } from "@/config/messages/dashboard";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { isPastDue } from "../config/calendar-file";
 import type { RetestDate, RetestRow } from "../types";
@@ -12,15 +13,11 @@ type RetestListProps = {
 };
 
 export function RetestList({ retests, today, onAddToCalendar }: RetestListProps) {
-  const text = useT().dashboard.retest;
+  const text = dashboardMessages(useT()).retest;
   return (
     <ul className="divide-y">
       {retests.map((retest) => {
-        const date = formatPlainDate(retest.dueOn, {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        });
+        const date = formatShortPlainDate(retest.dueOn);
         return (
           <li
             key={retest.markerKey}

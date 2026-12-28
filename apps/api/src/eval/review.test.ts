@@ -81,6 +81,18 @@ test("an item shows the question, each sentence with its chips, the refusal copy
   );
 });
 
+test("the review shows the cited value without reversed lab or calibrated bounds", () => {
+  const fact = {
+    ...item.facts[0]!,
+    labRangeLow: 130,
+    labRangeHigh: 100,
+    calibratedLow: 130,
+    calibratedHigh: 100,
+  };
+  const text = itemLines({ ...item, facts: [fact] }, "1/1").join("\n");
+  expect(text).toContain("128 mg/dL status=watch lab=none calibrated=none");
+});
+
 test("control characters in stored text cannot move the cursor or fake a line on the reviewer's terminal", () => {
   const hostile = {
     ...item,

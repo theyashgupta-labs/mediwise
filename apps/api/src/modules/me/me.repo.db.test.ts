@@ -11,14 +11,23 @@ import {
   deletionLog,
   jobs,
   profiles,
+  readUsage,
   reportFiles,
   reports,
   userKeys,
 } from "../../db/schema.js";
 import { giveConsents } from "../consents/index.js";
 import { type Cipher, cipherFor } from "../../db/user-keys.js";
+import { reportUsage } from "../extraction/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
-import { deleteAllByOwner, exportByOwner, findSelfName, updateSelfName } from "./me.repo.js";
+import { getSpendSummary } from "../spend/index.js";
+import {
+  deleteAllByOwner,
+  exportByOwner,
+  findSelfName,
+  listFilePathsByOwner,
+  updateSelfName,
+} from "./me.repo.js";
 
 async function ownerWithQuestions(questions: string[]) {
   const userId = randomUUID();
@@ -212,6 +221,159 @@ test("account deletion leaves no jobs row for the user, in any status, and keeps
   expect(left).toEqual([{ userId: other }]);
 });
 
+function deletionJobs(createdAt = new Date("2001-02-03T04:05:06.789Z")) {
+  const fixture = eq(jobs.createdAt, createdAt);
+  onTestFinished(async () => {
+    await db.delete(jobs).where(fixture);
+  });
+  return { createdAt, remaining: () => db.select().from(jobs).where(fixture) };
+}
+
+test("account deletion keeps monthly spend and read counts without job identifiers", async () => {
+  const userId = randomUUID();
+  const reportId = randomUUID();
+  const { createdAt, remaining } = deletionJobs();
+  const usage = reportUsage();
+  usage.extract.inputTokens = 10_000;
+  const before = await getSpendSummary();
+  const original = await db
+    .insert(jobs)
+    .values([
+      {
+        createdAt,
+        userId,
+        kind: "process_report",
+        payload: { userId, reportId, fileId: randomUUID() },
+        status: "done",
+        usage,
+      },
+      {
+        createdAt,
+        userId,
+        kind: "lost_usage",
+        payload: { userId },
+        status: "failed",
+        inputTokens: 500,
+        outputTokens: 1000,
+        error: `Failed to read ${reportId}`,
+      },
+      { createdAt, userId, kind: "process_report", payload: { userId, reportId: randomUUID() } },
+    ])
+    .returning();
+  const paid = await getSpendSummary();
+  expect(paid.costCents).toBeGreaterThan(before.costCents);
+  expect(paid.reads).toBe(before.reads + 1);
+
+  await deleteAllByOwner(userId, { userIdHash: randomUUID() });
+
+  const after = await getSpendSummary();
+  expect(after.costCents).toBe(paid.costCents);
+  expect(after.reads).toBe(paid.reads);
+  const kept = await remaining();
+  expect(kept.map((job) => job.status).toSorted()).toEqual(["done", "failed"]);
+  for (const row of kept) {
+    expect(original.map((job) => job.id)).not.toContain(row.id);
+    const source = original.find((job) => job.status === row.status)!;
+    expect(row).toEqual({
+      ...source,
+      id: row.id,
+      userId: null,
+      payload: {},
+      error: null,
+    });
+  }
+});
+
+test.each([true, false])(
+  "account deletion removes Hindi rejection text and keeps one read (legacy Hindi = %s)",
+  async (legacy) => {
+    const userId = randomUUID();
+    const reportId = randomUUID();
+    const { createdAt, remaining } = deletionJobs(new Date("2002-02-03T04:05:06.789Z"));
+    const translate = { ...reportUsage().narrative, outputTokens: 500 };
+    const rejected = { ...translate, rejections: ["changes the numbers 12 to 15"] };
+    const usage = reportUsage();
+    usage.extract.inputTokens = 1000;
+    const [read] = await db
+      .insert(jobs)
+      .values([
+        {
+          createdAt,
+          userId,
+          kind: "process_report",
+          payload: { userId, reportId },
+          status: "done",
+          usage: legacy ? { ...usage, translate: rejected } : usage,
+        },
+        {
+          createdAt,
+          userId,
+          kind: "lost_usage",
+          payload: { userId, translationOf: reportId },
+          status: "failed",
+          usage: { ...reportUsage(), translate: rejected },
+        },
+        { createdAt, userId, kind: "process_report", payload: { userId, reportId }, usage: null },
+      ])
+      .returning();
+    const fixture = eq(readUsage.createdAt, createdAt);
+    onTestFinished(async () => {
+      await db.delete(readUsage).where(fixture);
+    });
+    const translated = { ...usage, translate };
+    if (!legacy) {
+      await db.update(readUsage).set({ usage: translated }).where(eq(readUsage.id, read!.id));
+    }
+
+    await deleteAllByOwner(userId, { userIdHash: randomUUID() });
+
+    const kept = await remaining();
+    expect(kept).toHaveLength(2);
+    expect(kept.find((row) => row.kind === "process_report")?.usage).toEqual(
+      legacy ? translated : usage,
+    );
+    expect(kept.find((row) => row.kind === "lost_usage")?.usage).toEqual({
+      ...reportUsage(),
+      translate,
+    });
+    for (const row of kept) {
+      expect(row.userId).toBeNull();
+      expect(row.payload).toEqual({});
+    }
+    expect(await db.select().from(readUsage).where(fixture)).toEqual([
+      { id: read!.id, reportId, createdAt, usage: translated },
+    ]);
+  },
+);
+
+test.each(["queued", "running", "paused_budget"] as const)(
+  "account deletion retires a %s job without moving its tokens into this month",
+  async (status) => {
+    const userId = await ownerWithQuestions([]);
+    const [profile] = await db.select().from(profiles).where(eq(profiles.ownerUserId, userId));
+    const [report] = await db
+      .insert(reports)
+      .values({ profileId: profile!.id, sourceKind: "pdf" })
+      .returning({ id: reports.id });
+    const { createdAt, remaining } = deletionJobs();
+    const updatedAt = new Date("2001-02-04T00:00:00Z");
+    await db.insert(jobs).values({
+      createdAt,
+      updatedAt,
+      kind: "process_report",
+      payload: { reportId: report!.id },
+      status,
+      outputTokens: 1000,
+    });
+
+    await deleteAllByOwner(userId, { userIdHash: randomUUID() });
+
+    const [kept] = await remaining();
+    expect(kept).toMatchObject({ status: "failed", updatedAt, outputTokens: 1000 });
+    expect(kept!.payload).toEqual({});
+  },
+);
+
 test("the file list of the data download names each file as uploaded, not as stored ciphertext", async () => {
   const userId = randomUUID();
   await ensureSelfProfile(userId, "asha@example.com");
@@ -224,17 +386,25 @@ test("the file list of the data download names each file as uploaded, not as sto
     .insert(reports)
     .values({ profileId: profile!.id, sourceKind: "pdf", status: "done" })
     .returning({ id: reports.id });
+  const id = randomUUID();
+  const path = `${userId}/${report!.id}/0.pdf`;
   await db.insert(reportFiles).values({
+    id,
     reportId: report!.id,
-    storagePath: `${userId}/${report!.id}/0.pdf`,
+    storagePath: path,
     mime: "application/pdf",
     size: 1,
     name: cipher.encrypt("asha-cbc.pdf"),
   });
 
   expect((await exportByOwner(userId, true)).files).toEqual([
-    { reportId: report!.id, path: `${userId}/${report!.id}/0.pdf`, name: "asha-cbc.pdf" },
+    { id, reportId: report!.id, path, name: "asha-cbc.pdf", skipReason: null },
   ]);
+  await db.update(reportFiles).set({ storagePath: "trimmed.pdf" }).where(eq(reportFiles.id, id));
+  expect(await listFilePathsByOwner(userId)).toEqual([
+    { id, path: "trimmed.pdf", skipReason: null },
+  ]);
+  expect(await listFilePathsByOwner(randomUUID())).toEqual([]);
 });
 
 test("account deletion counts deleted file rows including skipped files", async () => {

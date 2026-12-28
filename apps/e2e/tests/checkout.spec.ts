@@ -7,8 +7,11 @@ const email = `e2e-checkout-${Date.now()}@example.com`;
 const password = "e2e-Password-1";
 const paymentSuccess = new URL("../../api/fixtures/cashfree/payment-success.json", import.meta.url);
 
-const checkoutScript = `window.Cashfree = () => ({
-  checkout: () => Promise.resolve({ paymentDetails: { paymentMessage: "e2e" } }),
+const checkoutScript = `window.Cashfree = ({ mode }) => ({
+  checkout: ({ paymentSessionId, redirectTarget }) => {
+    window.checkoutRequest = { mode, paymentSessionId, redirectTarget };
+    return Promise.resolve({ paymentDetails: { paymentMessage: "e2e" } });
+  },
 });`;
 
 /**
@@ -62,21 +65,37 @@ test("a pack bought through the stubbed Cashfree checkout adds its credits after
 
   await page.goto("/credits");
   await expect(page.getByTestId("credits-balance")).toBeVisible();
+  const balance = page.getByTestId("credits-balance");
+  await expect(balance).toHaveText("You have no report credits left.");
   const [order] = await Promise.all([
-    page.waitForResponse((res) => res.url().endsWith("/payments/orders") && res.ok()),
+    page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" && res.url().endsWith("/payments/orders") && res.ok(),
+    ),
     page.getByTestId("pack-buy-pack_5").click(),
   ]);
-  const { id, sessionId, amount } = (await order.json()) as {
+  expect(order.status()).toBe(201);
+  expect(order.request().postDataJSON()).toMatchObject({ packId: "pack_5" });
+  const { id, sessionId, amount, currency } = (await order.json()) as {
     id: string;
     sessionId: string;
     amount: number;
+    currency: string;
   };
+  expect(amount).toBe(19900);
+  expect(currency).toBe("INR");
   expect(sessionId).toBe(`session_stub_${id}`);
   await expect(page.getByTestId("purchase-status-waiting")).toBeVisible();
 
+  expect(await page.evaluate(() => Reflect.get(window, "checkoutRequest"))).toEqual({
+    mode: "sandbox",
+    paymentSessionId: sessionId,
+    redirectTarget: "_modal",
+  });
+  await expect(balance).toHaveText("You have no report credits left.");
   expect((await sendPaidWebhook(id, amount / 100)).status).toBe(200);
 
   await expect(page.getByTestId("purchase-status-paid")).toBeVisible();
-  await expect(page.getByTestId("credits-balance")).toContainText("5");
+  await expect(balance).toHaveText("5 report credits left");
   expect(cashfreeCalls).toEqual(["https://sdk.cashfree.com/js/v3/cashfree.js"]);
 });

@@ -329,6 +329,7 @@ const pinned = {
     "db/encrypt-backfill.ts": "Closes the pool after encryption.",
     "db/encrypted-columns.ts": "Scans rows for encryption backfills.",
     "db/grant-credits.ts": "Closes the pool after credit grants.",
+    "db/list-raw-count-units.ts": "Closes the pool after listing raw count units.",
     "db/reread-reports.ts": "Loads completed reports for rereading.",
     "db/rewrap-keys.ts": "Closes the pool after key rotation.",
     "db/seed-history.ts": "Closes the pool after seeding.",
@@ -436,8 +437,8 @@ test("A9b repo, fragment and route decisions cannot drift", () => {
       "The webhook and order routes must return 404 before reading requests when payments are off.",
     "modules/profiles/profiles.repo.ts#2":
       "Existing self profiles can skip encryption. Markers without a file need the report lab.",
-    "modules/reports/reports.repo.ts#5":
-      "Open: Edits override generated titles. Reads need a cipher, null hashes cannot match, first pages lack cursors and usage merges need a base record.",
+    "modules/reports/reports.repo.ts#4":
+      "Open: Edits override generated titles. Reads need a cipher, null hashes cannot match and first pages lack cursors.",
     "modules/trends/trends.repo.ts#2":
       "Optional marker keys constrain both queries only for a single-marker lookup.",
   };

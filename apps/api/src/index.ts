@@ -2,10 +2,11 @@ import { serve } from "@hono/node-server";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { startWorker } from "./jobs/worker.js";
-import { log } from "./middleware/logger.js";
+import { log, startHeartbeat } from "./middleware/logger.js";
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   log.info(`api listening on http://localhost:${info.port}`);
+  startHeartbeat();
 });
 
 const worker = env.RUN_WORKER ? startWorker() : undefined;

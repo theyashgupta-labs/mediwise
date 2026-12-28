@@ -3,6 +3,8 @@ import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { errorStatus } from "@/config/query-client";
+import { dashboardMessages } from "@/config/messages/dashboard";
 import { downloadFile } from "@/common/utils/download";
 import { cn } from "@/lib/utils";
 import { useOpenAsk } from "@/modules/assistant";
@@ -35,9 +37,8 @@ import { useInstallOffer } from "@/common/hooks/use-install-prompt";
 import type { RetestDate } from "../types";
 
 export function DashboardContainer() {
-  const t = useT();
-  const text = t.dashboard;
-  const { profile, setActiveProfileId } = useActiveProfile();
+  const text = dashboardMessages(useT());
+  const { profile, profileError, setActiveProfileId } = useActiveProfile();
   const dashboard = useDashboard(profile?.id);
   const episodes = useEpisodes(profile?.id);
   const yearReview = useYearReview(profile?.id);
@@ -51,8 +52,15 @@ export function DashboardContainer() {
   const latest = data?.latest;
   const waitingForEpisodes =
     latest && episodes.isLoading && !episodes.isFetched && episodes.failureCount === 0;
-  const isEmpty = data?.recent.length === 0;
+  const failed = [dashboard, family, episodes, yearReview].filter(
+    (query) => query.isError && (query === dashboard || errorStatus(query.error) === 401),
+  );
+  const retryFailed = () => {
+    for (const query of failed) void query.refetch();
+  };
+  const isEmpty = failed.length === 0 && data?.recent.length === 0;
   const lastFailed = data?.recent[0]?.status === "failed" ? data.recent[0] : undefined;
+  const retryMatches = retry.variables === lastFailed?.id;
   const [birthPromptDismissed, dismissBirthPrompt] = useDismissedForSession(
     "approximateBirthPromptDismissed",
   );
@@ -96,17 +104,16 @@ export function DashboardContainer() {
             onAction={dismissBirthPrompt}
           />
         )}
-        {(!profile || dashboard.isPending) && <LoadingState variant="page" />}
-        {dashboard.isError && (
-          <ErrorState message={text.loadError} onRetry={() => dashboard.refetch()} />
-        )}
+        {profileError && <ErrorState {...profileError} />}
+        {!profileError && dashboard.isPending && <LoadingState variant="page" />}
+        {failed.length > 0 && <ErrorState message={text.loadError} onRetry={retryFailed} />}
         {data && data.processingCount > 0 && <ProcessingCard count={data.processingCount} />}
         {lastFailed && (
           <ReportFailed
             message={lastFailed.error ?? text.readFailed}
-            retrying={retry.isPending}
-            retryError={retry.error?.message}
-            onRetry={() => retry.mutate(lastFailed.id)}
+            retrying={retryMatches && retry.isPending}
+            retryError={retryMatches ? retry.error?.message : undefined}
+            onRetry={lastFailed.canRetry ? () => retry.mutate(lastFailed.id) : undefined}
           />
         )}
         {latest && data.newSince.length > 0 && (
@@ -115,7 +122,13 @@ export function DashboardContainer() {
         {latest && (
           <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-6">
             {!large && <LatestReportCard report={latest} />}
-            <AttentionList key={profile?.id} items={data.attention} first={3} />
+            <AttentionList
+              key={profile?.id}
+              items={data.attention}
+              first={3}
+              latestUnchecked={data.latestUnchecked}
+              uncheckedCause={data.uncheckedCause}
+            />
             {large && <LatestReportCard report={latest} />}
           </div>
         )}
@@ -144,7 +157,7 @@ export function DashboardContainer() {
               latest && "lg:grid-cols-3 lg:gap-6",
             )}
           >
-            {!dashboard.isPending && family.data && (
+            {!dashboard.isPending && errorStatus(dashboard.error) !== 401 && family.data && (
               <FamilyList
                 members={family.data}
                 activeId={profile?.id}

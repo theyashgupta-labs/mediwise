@@ -15,6 +15,26 @@ const input = (overrides: Partial<TrendSuggestionInput>): TrendSuggestionInput =
 });
 
 describe("trendSuggestion", () => {
+  test.each([5, 50])(
+    "a reversed range gives ferritin %i a retest without a supplement",
+    (value) => {
+      const latest = input({
+        markerKey: "ferritin",
+        value,
+        status: "risk",
+        optimalLow: 30,
+        optimalHigh: 13,
+      });
+      expect(trendSuggestion(latest)).toMatch(/^Retest Ferritin /);
+    },
+  );
+
+  test("a QTc trend names the ECG marker", () => {
+    const latest = input({ markerKey: "qtc_interval", value: 420, optimalHigh: 449 });
+    expect(trendSuggestion(latest)).toContain("QTc interval");
+    expect(trendSuggestion(latest, "hi")).toContain("QTc interval");
+  });
+
   test("a marker without a status gets a measure suggestion", () => {
     expect(trendSuggestion(input({ status: "unknown" }))).toBe(
       "Measure LDL cholesterol again at your next blood test. Ask your doctor before you act on this.",

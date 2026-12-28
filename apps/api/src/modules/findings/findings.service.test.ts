@@ -1,16 +1,26 @@
+import Anthropic from "@anthropic-ai/sdk";
 import type { FindingDraft, Visit } from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ClaimLostError } from "../../common/errors.js";
 import { stepUsage } from "../extraction/index.js";
 import {
   findingExamples,
   type FindingsUsage,
   listFindings,
+  statesSettledAsCurrent,
   validateFindingBody,
   writeFindings,
 } from "./findings.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: edge.create } } }));
+vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: edge.create } },
+}));
 vi.mock("./findings.repo.js", () => ({
   listFindings: async (reportId: string) => [
     {
@@ -240,6 +250,84 @@ describe("validateFindingBody", () => {
     expect(problems.map(({ rule }) => rule)).toEqual(["settled_as_current"]);
   });
 
+  test.each([
+    ["tc_hdl_ratio", "Total cholesterol to HDL ratio", "TC/HDL"],
+    ["ldl_hdl_ratio", "LDL to HDL ratio", "LDL/HDL"],
+  ])("a settled %s is checked by both catalog names", (markerKey, name, shortName) => {
+    const keys = new Set([markerKey, "tsh"]);
+    const rules = (body: string, key = markerKey) =>
+      validateFindingBody({ body, citedKeys: [key] }, keys, [
+        { markerKey, subject: markerKey, alertKeys: [] },
+      ]).map(({ rule }) => rule);
+    expect(rules(`${name} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
+    expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
+  test.each([
+    ["tc_hdl_ratio", "TC HDL ratio"],
+    ["tc_hdl_ratio", "Chol HDL ratio"],
+    ["tg_hdl_ratio", "TG HDL"],
+    ["ldl_hdl_ratio", "LDL HDL ratio"],
+    ["ast_alt_ratio", "De Ritis ratio"],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio"],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio"],
+    ["ast_alt_ratio", "SGOT/SGPT ratio"],
+    ["albumin_globulin_ratio", "Albumin/globulin ratio"],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio"],
+    ["tc_hdl_ratio", "Cholesterol:HDL ratio"],
+  ])("a settled %s is also checked as %s", (markerKey, name) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(`${name} is high.`, settled)).toBe(true);
+    expect(statesSettledAsCurrent(`The report settles ${name}.`, settled)).toBe(false);
+  });
+
+  test.each<[string, string, boolean]>([
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "LDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Total cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Chol HDL ratio is high.", true],
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio and Chol HDL ratio are high.", true],
+    ["bun_creatinine_ratio", "BUN/creatinine are optimal.", false],
+    ["urea_creatinine_ratio", "Urea/creatinine are optimal.", false],
+    ["ast_alt_ratio", "SGOT/SGPT are optimal.", false],
+    ["ast_alt_ratio", "SGOT:SGPT are optimal.", false],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio is high.", true],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio is high.", true],
+    ["ast_alt_ratio", "SGOT:SGPT ratio is high.", true],
+  ])("a settled %s matches %s only when expected (%s)", (markerKey, body, matches) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(body, settled)).toBe(matches);
+  });
+
+  test("a g/dL unit does not state a settled albumin to globulin ratio", () => {
+    const markerKey = "albumin_globulin_ratio";
+    const settled = [{ markerKey, subject: "Albumin to globulin ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("Hemoglobin has a g/dL unit.", settled)).toBe(false);
+  });
+
+  test("a list of markers does not state a settled LDL to HDL ratio", () => {
+    const settled = [{ markerKey: "ldl_hdl_ratio", subject: "LDL to HDL ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("LDL, HDL and triglycerides", settled)).toBe(false);
+  });
+
+  test.each([
+    ["ast", "AST (SGOT)", "ast_alt_ratio", "AST to ALT ratio is 1.2."],
+    ["alt", "ALT (SGPT)", "alt", "ALT is 80 U/L."],
+  ])("a settled %s still permits its short name", (markerKey, subject, key, body) => {
+    expect(
+      validateFindingBody({ body, citedKeys: [key] }, new Set([key, markerKey]), [
+        { markerKey, subject, alertKeys: [] },
+      ]),
+    ).toEqual([]);
+  });
+
   test("the example bodies in the prompt pass every rule", () => {
     const keys = new Set([...allowed, "study_1"]);
     for (const example of findingExamples) expect(validateFindingBody(example, keys)).toEqual([]);
@@ -336,6 +424,60 @@ describe("writeFindings", () => {
     );
   });
 
+  test.each([1, 2])("a settlement rejection on try %i keeps the open finding", async (attempt) => {
+    const rejected = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+    edge.create
+      .mockResolvedValueOnce(toolUse(attempt === 1 ? [rejected] : []))
+      .mockResolvedValueOnce(toolUse(attempt === 2 ? [rejected] : []));
+    const usage: FindingsUsage = stepUsage("stub");
+    const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+    expect(usage.rejections).toContain("settled_as_current");
+    expect(findings.map(({ body }) => body)).toEqual([
+      `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+      settledAlert.fallback,
+    ]);
+  });
+
+  const rejectedBody = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+  test.each([
+    ["throws", new Anthropic.APIConnectionTimeoutError()],
+    ["returns no bodies", toolUse([])],
+    ["fails validation again", toolUse([rejectedBody])],
+    ["has invalid tool input", toolUse([{ ...tshBody, body: "" }])],
+  ])(
+    "a passing finding and an open finding rejected as settled survive when the retry %s",
+    async (_, retry) => {
+      edge.create.mockResolvedValueOnce(toolUse([rejectedBody, liverBody]));
+      if (retry instanceof Error) edge.create.mockRejectedValueOnce(retry);
+      else edge.create.mockResolvedValueOnce(retry);
+
+      const usage: FindingsUsage = stepUsage("stub");
+      const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+      expect(usage.failed).toBe(retry instanceof Error ? 1 : undefined);
+
+      expect(edge.create).toHaveBeenCalledTimes(2);
+      expect(findings.map(({ body }) => body)).toEqual([
+        `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+        liverBody.body,
+        settledAlert.fallback,
+      ]);
+    },
+  );
+
+  test("a new findings write clears a previous failure even with no drafts", async () => {
+    const usage: FindingsUsage = { ...stepUsage("stub"), failed: 1 };
+    await writeFindings([], [visit], usage);
+    expect(usage.failed).toBeUndefined();
+  });
+
+  test("a lost job claim on the retry still stops the write", async () => {
+    const error = new ClaimLostError("missing");
+    edge.create.mockResolvedValueOnce(toolUse([liverBody])).mockRejectedValueOnce(error);
+    await expect(writeFindings([tsh, liver], [visit], stepUsage("stub"))).rejects.toBe(error);
+  });
+
   test("a body that fails twice drops its finding and keeps the others", async () => {
     const uncited = { ...tshBody, citedKeys: [] };
     edge.create
@@ -359,7 +501,7 @@ describe("writeFindings", () => {
     expect(usage.rejections).toEqual(["missing"]);
   });
 
-  test("a settled finding reaches the prompt as settled, and a body that calls it current is retried", async () => {
+  test("a settled finding stores the fallback even after a valid retry", async () => {
     const current = {
       number: 3,
       body: "The report mentions a mass in the right adnexa.",
@@ -383,7 +525,7 @@ describe("writeFindings", () => {
       "A finding marked settled is not a current result.",
     );
     expect(usage.rejections).toEqual(["settled_as_current"]);
-    expect(findings.at(-1)?.body).toBe(fixed.body);
+    expect(findings.at(-1)?.body).toBe(settledAlert.fallback);
   });
 
   test("no drafts make no call", async () => {

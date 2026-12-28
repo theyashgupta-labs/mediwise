@@ -1,6 +1,10 @@
+import { CreditCard } from "lucide-react";
+import { useState } from "react";
+import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { ProblemError } from "@/common/utils/problem-error";
 import { PackList } from "../components/pack-list";
 import { PurchaseStatus } from "../components/purchase-status";
@@ -11,30 +15,71 @@ type BuyCreditsContainerProps = {
 };
 
 export function BuyCreditsContainer({ returnedOrderId }: BuyCreditsContainerProps) {
-  const t = useT();
+  const t = paymentsMessages(useT());
   const packs = usePacks();
   const buy = useBuyPack();
-  const order = useOrder(buy.data ?? returnedOrderId);
-  const status = order.data?.status === "paid" ? "paid" : order.late ? "late" : "waiting";
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string>();
+  const [hiddenRefundId, setHiddenRefundId] = useState<string>();
+  const orderId = checkoutOrderId ?? returnedOrderId;
+  const order = useOrder(orderId);
+  const status = order.data?.status;
+  const finalStatus = status === "paid" || status === "refunded" ? status : undefined;
+  const showCheckError = order.isError && !finalStatus;
+  const hideRefund = status === "refunded" && order.data?.id === hiddenRefundId;
 
-  if (packs.isPending) return <LoadingState variant="card" />;
-  if (packs.isError) {
-    return <ErrorState message={t.payments.buy.loadError} onRetry={() => packs.refetch()} />;
+  function onBuy(packId: string) {
+    if (status === "refunded" || order.isPending) setHiddenRefundId(orderId);
+    buy.mutate(packId, {
+      onSuccess: (id) => {
+        if (id) setCheckoutOrderId(id);
+      },
+    });
   }
+
   return (
     <section className="space-y-6">
-      <h2 className="text-xl font-medium">{t.payments.buy.title}</h2>
-      <PackList
-        packs={packs.data}
-        buyingPackId={buy.isPending ? buy.variables : undefined}
-        onBuy={(packId) => buy.mutate(packId)}
-      />
+      {packs.isPending ? (
+        <LoadingState variant="card" />
+      ) : packs.isError ? (
+        <ErrorState message={t.buy.loadError} onRetry={() => packs.refetch()} />
+      ) : !packs.data.length ? (
+        <EmptyState icon={CreditCard} title={t.buy.title} body={t.buy.empty} />
+      ) : (
+        <>
+          <h2 className="text-xl font-medium">{t.buy.title}</h2>
+          {packs.data.some((pack) => pack.readsPaused) && (
+            <p className="text-muted-foreground">{t.buy.readsPaused}</p>
+          )}
+          <PackList
+            packs={packs.data}
+            buyingPackId={buy.isPending ? buy.variables : undefined}
+            onBuy={onBuy}
+          />
+        </>
+      )}
       {buy.isError && (
         <p role="alert" className="text-destructive">
-          {buy.error instanceof ProblemError ? buy.error.message : t.payments.buy.checkoutError}
+          {buy.error instanceof ProblemError ? buy.error.message : t.buy.checkoutError}
         </p>
       )}
-      {order.data && <PurchaseStatus status={status} credits={order.data.credits} />}
+      {order.isLoading && <LoadingState variant="card" />}
+      {showCheckError && (
+        <ErrorState
+          message={t.status.checkError}
+          onRetry={() => {
+            setHiddenRefundId(undefined);
+            return order.retry();
+          }}
+        />
+      )}
+      {order.data && !showCheckError && !buy.isPending && !hideRefund && (
+        <PurchaseStatus
+          status={finalStatus ?? (order.late ? "late" : "waiting")}
+          credits={order.data.credits}
+          partialRefund={order.data.partialRefund}
+          refundUnclear={order.data.refundUnclear}
+        />
+      )}
     </section>
   );
 }

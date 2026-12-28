@@ -1,10 +1,12 @@
-import { policyVersion } from "@mediwise/shared";
+import { consentKinds, policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
+import type { QuestionCounts } from "../../db/fragments.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { atClaudeFailureLimit, recordClaudeFailure } from "../spend/index.js";
 import type { exportByOwner } from "./me.repo.js";
 import { meRoutes } from "./me.routes.js";
 
@@ -12,6 +14,8 @@ type Download = Awaited<ReturnType<typeof exportByOwner>>["data"];
 
 const store = vi.hoisted(() => {
   const state = {
+    markers: [] as object[],
+    studyMeasurements: [] as object[],
     queued: [] as string[],
     names: new Map<string, string>(),
     paths: new Map<string, string[]>(),
@@ -21,6 +25,7 @@ const store = vi.hoisted(() => {
     credits: 3,
     freeCredits: 3,
     packs: 0,
+    purchases: new Set<string>(),
     charged: 2,
   };
   return {
@@ -31,6 +36,12 @@ const store = vi.hoisted(() => {
       },
     },
     repo: {
+      listFilePathsByOwner: async (owner: string) =>
+        (state.paths.get(owner) ?? []).map((path, index) => ({
+          id: String(index),
+          path,
+          skipReason: null,
+        })),
       findSelfName: async (owner: string) => state.names.get(owner),
       updateSelfName: async (owner: string, name: string) => {
         state.names.set(owner, name);
@@ -48,10 +59,10 @@ const store = vi.hoisted(() => {
           profiles: [{ name: state.names.get(owner) }],
           episodes: [],
           reports: [],
-          markers: [],
+          markers: state.markers,
           reportFiles: [],
           studies: [],
-          studyMeasurements: [],
+          studyMeasurements: state.studyMeasurements,
           findings: [],
           reportLinks: [],
           followUps: [],
@@ -63,6 +74,8 @@ const store = vi.hoisted(() => {
           payments: [],
         } satisfies Record<keyof Download, unknown[]>,
         files: (withFiles ? (state.paths.get(owner) ?? []) : []).map((path, index) => ({
+          id: String(index),
+          skipReason: null,
           reportId: "r1",
           path,
           name: index === 0 ? null : `page ${index}.jpg`,
@@ -133,28 +146,50 @@ vi.mock("../consents/consents.repo.js", () => ({
     }
   },
 }));
+const spend = vi.hoisted(() => ({ global: false, user: false, offline: false }));
+vi.mock("../spend/spend.repo.js", () => ({
+  listJobsThisMonth: async () => {
+    if (spend.offline) throw new Error("Spend unavailable");
+    return spend.global ? [{ outputTokens: 2_000_000 }] : [];
+  },
+  listQuestionsThisMonth: async () => [],
+  listUserJobsLast30Days: async (userId: string) =>
+    spend.user && userId === "alice" ? [{ outputTokens: 400_000 }] : [],
+  listUserQuestionsLast30Days: async (userId: string) => {
+    if (userId === "unavailable") throw new Error("Spend unavailable");
+    return [];
+  },
+}));
 vi.mock("../credits/credits.repo.js", () => ({
-  findBalance: async () => store.state.credits,
+  findCreditSummary: async () => ({
+    balance: store.state.credits,
+    waiting: store.state.credits - store.state.freeCredits,
+    reads: 1,
+    packs: store.state.packs,
+    charged: store.state.charged,
+  }),
   findQuestionCounts: async () => ({
     reads: 1,
     packs: store.state.packs,
     charged: store.state.charged,
   }),
-  findCreditUsage: async () => ({
-    balance: store.state.credits,
-    readsToday: 0,
-    waiting: store.state.credits - store.state.freeCredits,
-  }),
   debitQuestionPack: async (
-    _userId: string,
+    userId: string,
     _note: string,
     canDebit: (usage: { balance: number; waiting: number }) => boolean,
+    requestId: string,
+    hasQuestions: (counts: QuestionCounts) => boolean,
   ) => {
+    const key = `${userId}:${requestId}`;
+    if (store.state.purchases.has(key)) return store.state.credits;
+    const { packs, charged } = store.state;
+    if (hasQuestions({ reads: 1, packs, charged })) return store.state.credits;
     const usage = {
       balance: store.state.credits,
       waiting: store.state.credits - store.state.freeCredits,
     };
     if (!canDebit(usage)) return undefined;
+    if (requestId) store.state.purchases.add(key);
     store.state.freeCredits -= 1;
     store.state.packs += 1;
     return --store.state.credits;
@@ -187,8 +222,15 @@ function call(method: string, path: string, body?: object, user = "alice", name?
 }
 
 beforeEach(() => {
+  spend.offline = false;
+  spend.global = false;
+  spend.user = false;
+  env.CLAUDE_MONTHLY_CAP_CENTS = 2000;
+  store.state.purchases.clear();
   store.state.names.clear();
   store.state.paths.clear();
+  store.state.markers.length = 0;
+  store.state.studyMeasurements.length = 0;
   store.state.queued.length = 0;
   store.state.removeCalls.length = 0;
   store.state.deletedUsers.length = 0;
@@ -196,6 +238,7 @@ beforeEach(() => {
   Object.assign(store.state, { credits: 3, freeCredits: 3, packs: 0, charged: 2 });
   env.ASSISTANT_ENABLED = true;
   env.ASSISTANT_REVIEW = false;
+  env.CLAUDE_HARD_STOP = false;
   env.PAYMENTS_ENABLED = false;
   consents.length = 0;
 });
@@ -252,31 +295,130 @@ test("GET /me while the assistant is off says so and names no next step", async 
   });
 });
 
-test("POST /me/question-packs spends 1 credit for 20 questions", async () => {
-  const res = await call("POST", "/me/question-packs");
+function buyPack(requestId = randomUUID()) {
+  return call("POST", "/me/question-packs", { requestId });
+}
+
+test.each([undefined, {}, { requestId: "invalid" }])(
+  "POST /me/question-packs rejects %j without spending a credit",
+  async (body) => {
+    const res = await call("POST", "/me/question-packs", body);
+    expect(res.status).toBe(400);
+    expect(store.state.credits).toBe(3);
+    expect(store.state.packs).toBe(0);
+  },
+);
+
+test("a request with questions left answers 201 without spending a credit", async () => {
+  const res = await buyPack();
   expect(res.status).toBe(201);
-  expect(await res.json()).toEqual({ credits: 2, questionsLeft: 23 });
+  expect(await res.json()).toEqual({ credits: 3, questionsLeft: 3 });
+  expect(store.state.packs).toBe(0);
+});
+
+test("a different request buys a second pack after the first is used", async () => {
+  store.state.charged = 5;
+  const requestId = randomUUID();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await buyPack(requestId);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ credits: 2, questionsLeft: 20 });
+  }
+  expect(store.state.packs).toBe(1);
+  store.state.charged += 20;
+  const second = await buyPack();
+  expect(second.status).toBe(201);
+  expect(await second.json()).toEqual({ credits: 1, questionsLeft: 20 });
+  expect(store.state.packs).toBe(2);
+});
+
+test("a replay after spending the last credit still answers 201", async () => {
+  Object.assign(store.state, { charged: 5, credits: 1, freeCredits: 1 });
+  const requestId = randomUUID();
+  expect((await buyPack(requestId)).status).toBe(201);
+  const replay = await buyPack(requestId);
+  expect(replay.status).toBe(201);
+  expect(await replay.json()).toEqual({ credits: 0, questionsLeft: 20 });
+  expect(store.state.packs).toBe(1);
+});
+
+test.each(["global", "user"] as const)("the %s monthly cap blocks only new packs", async (cap) => {
+  store.state.charged = 5;
+  const requestId = randomUUID();
+  expect((await buyPack(requestId)).status).toBe(201);
+  spend[cap] = true;
+  expect((await buyPack()).status).toBe(201);
+  store.state.charged += 20;
+  expect((await buyPack(requestId)).status).toBe(201);
+  const res = await buyPack();
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(store.state.credits).toBe(2);
+  expect(store.state.packs).toBe(1);
+});
+
+test("the hourly Claude pause returns 503 and keeps the credit", async () => {
+  store.state.charged = 5;
+  const userId = randomUUID();
+  for (let i = 0; i < 5; i++) recordClaudeFailure(userId);
+  expect(atClaudeFailureLimit(userId)).toBe(true);
+  const res = await call("POST", "/me/question-packs", { requestId: randomUUID() }, userId);
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title:
+      "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+  });
+  expect(store.state.credits).toBe(3);
+  expect(store.state.packs).toBe(0);
+});
+
+test("a paused question pack returns a Hindi 503 problem without spending a credit", async () => {
+  env.CLAUDE_HARD_STOP = true;
+  store.state.charged = 5;
+  const res = await app.request("/me/question-packs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept-Language": "hi" },
+    body: JSON.stringify({ requestId: randomUUID() }),
+  });
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    title: "अभी आप और सवाल नहीं ले सकते। हमने आपका क्रेडिट नहीं काटा। बाद में फिर कोशिश करें।",
+  });
+  expect(store.state.credits).toBe(3);
+  expect(store.state.packs).toBe(0);
+});
+
+test("POST /me/question-packs spends 1 credit for 20 questions", async () => {
+  store.state.charged = 5;
+  const res = await buyPack();
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({ credits: 2, questionsLeft: 20 });
 });
 
 test("POST /me/question-packs with no free credit answers 402 with the no-free-credit copy while payments are off", async () => {
+  store.state.charged = 5;
   store.state.freeCredits = 0;
-  const res = await call("POST", "/me/question-packs");
+  const res = await buyPack();
   expect(res.status).toBe(402);
-  expect(await res.json()).toMatchObject({ title: "You have no free credits." });
+  expect(await res.json()).toMatchObject({ title: "You have no credits available." });
   expect(store.state.packs).toBe(0);
 });
 
 test("POST /me/question-packs with no free credit answers 402 with the buy copy while payments are on", async () => {
+  store.state.charged = 5;
   store.state.freeCredits = 0;
   env.PAYMENTS_ENABLED = true;
-  expect(await (await call("POST", "/me/question-packs")).json()).toMatchObject({
-    title: "You have no free credits. Buy credits to get more questions.",
+  expect(await (await buyPack()).json()).toMatchObject({
+    title: "You have no credits available. Buy credits to get more questions.",
   });
 });
 
 test("POST /me/question-packs answers 404 and spends nothing while the assistant is off", async () => {
   env.ASSISTANT_ENABLED = false;
-  expect((await call("POST", "/me/question-packs")).status).toBe(404);
+  expect((await buyPack()).status).toBe(404);
   expect(store.state.packs).toBe(0);
 });
 
@@ -361,6 +503,121 @@ test("DELETE /me answers a problem when Supabase keeps the sign-in", async () =>
   expect(store.state.names.has("alice")).toBe(false);
   deleteUser.mockRestore();
 });
+
+const convertedCreatinine = {
+  markerKey: "creatinine",
+  value: 1,
+  unit: "mg/dL",
+  printedValue: 88.4,
+  printedUnit: "umol/L",
+};
+
+test.each([
+  {
+    scenario: "converted creatinine with reversed bounds",
+    reading: convertedCreatinine,
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "converted creatinine with readable bounds",
+    reading: convertedCreatinine,
+    labRangeLow: 59,
+    labRangeHigh: 104,
+    keep: true,
+  },
+  {
+    scenario: "a zero repeat that supplies the missing unit",
+    reading: { ...convertedCreatinine, printedUnit: null, value: 0, printedValue: 0 },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "a converted zero",
+    reading: { ...convertedCreatinine, value: 0, printedValue: 0 },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "a text result with different units",
+    reading: { ...convertedCreatinine, value: null, printedValue: null, valueText: "<59" },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "identical units",
+    reading: { ...convertedCreatinine, printedValue: 1, printedUnit: "mg/dL" },
+    labRangeLow: 0.67,
+    labRangeHigh: 1.18,
+    keep: true,
+  },
+  {
+    scenario: "units that differ only in case",
+    reading: { ...convertedCreatinine, printedValue: 1, printedUnit: "mg/dl" },
+    labRangeLow: 0.67,
+    labRangeHigh: 1.18,
+    keep: true,
+  },
+  {
+    scenario: "a different printed value without a printed unit",
+    reading: { ...convertedCreatinine, printedUnit: null },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "a text result with a numeric repeat and no printed unit",
+    reading: { ...convertedCreatinine, printedUnit: null, printedValue: null, valueText: "<90" },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "an old row with reversed bounds and no printed reading",
+    reading: {
+      markerKey: "ferritin",
+      value: 5,
+      unit: "ng/mL",
+      printedValue: null,
+      printedUnit: null,
+      valueText: null,
+    },
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    keep: true,
+  },
+])(
+  "the account export handles lab bounds for $scenario and clears reversed calibrated bounds",
+  async ({ reading, labRangeLow, labRangeHigh, keep }) => {
+    const row = {
+      reportId: "r1",
+      ...reading,
+      status: "risk",
+      labRangeLow,
+      labRangeHigh,
+      calibratedLow: 30,
+      calibratedHigh: 13,
+    };
+    store.state.markers.push({ ...row });
+    const res = await call("GET", "/me/export");
+    expect(await res.json()).toMatchObject({
+      markers: [
+        {
+          ...row,
+          labRangeLow: keep ? labRangeLow : null,
+          labRangeHigh: keep ? labRangeHigh : null,
+          calibratedLow: null,
+          calibratedHigh: null,
+        },
+      ],
+    });
+    expect(store.state.markers).toEqual([row]);
+  },
+);
 
 test("GET /me/export answers a JSON attachment with the user's data", async () => {
   await call("PATCH", "/me", { name: "Alice" });
@@ -465,9 +722,55 @@ test("POST /me/consents ignores a policy version in the body", async () => {
   expect(consents.map(({ policyVersion }) => policyVersion)).toEqual([policyVersion]);
 });
 
+test("POST /me/consents rejects more entries than there are consent kinds", async () => {
+  const res = await call("POST", "/me/consents", { kinds: [...consentKinds, "terms"] });
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+  expect(consents).toEqual([]);
+});
+
 test("POST /me/consents answers 400 and stores nothing for an empty list or an unknown kind", async () => {
   expect((await call("POST", "/me/consents", { kinds: [] })).status).toBe(400);
   expect((await call("POST", "/me/consents", { kinds: ["marketing"] })).status).toBe(400);
   expect((await call("POST", "/me/consents", {})).status).toBe(400);
   expect(consents).toEqual([]);
+});
+
+test.each([
+  { kind: "replay", source: "global" },
+  { kind: "remaining", source: "global" },
+  { kind: "purchase", source: "global" },
+  { kind: "replay", source: "user" },
+  { kind: "remaining", source: "user" },
+  { kind: "purchase", source: "user" },
+])("a pack $kind preserves the balance during a $source spend outage", async ({ kind, source }) => {
+  spend.offline = source === "global";
+  const userId = spend.offline ? "alice" : "unavailable";
+  const requestId = randomUUID();
+  if (kind !== "remaining") store.state.charged = 5;
+  if (kind === "replay") {
+    store.state.purchases.add(`${userId}:${requestId}`);
+    store.state.packs = 1;
+    store.state.charged = 25;
+  }
+  const response = await call("POST", "/me/question-packs", { requestId }, userId);
+  expect(response.status).toBe(kind === "purchase" ? 500 : 201);
+  if (kind !== "purchase") {
+    expect(await response.json()).toEqual({
+      credits: 3,
+      questionsLeft: kind === "replay" ? 0 : 3,
+    });
+  }
+  expect(store.state.credits).toBe(3);
+});
+
+test("the account export shows both dimensions of an older scan in the stored unit", async () => {
+  const row = { studyId: "s1", key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };
+  store.state.studyMeasurements.push({ ...row });
+  const res = await call("GET", "/me/export");
+  expect(await res.json()).toMatchObject({
+    studyMeasurements: [{ ...row, valueText: "13 x 5" }],
+  });
+  expect(store.state.studyMeasurements).toEqual([row]);
 });

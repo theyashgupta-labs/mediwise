@@ -30,7 +30,7 @@ export type ShareLink = InferResponseType<
 
 export type SharedReport = InferResponseType<(typeof api.share)[":token"]["$get"], 200>;
 
-export type EarlierValue = SharedReport["earlier"][number];
+export type EarlierValue = InferResponseType<typeof api.compare.earlier.$get, 200>[number];
 
 export type ExportReport = Omit<SharedReport["report"], "studies"> & {
   studies: Omit<Study, "fileName" | "filmName">[];

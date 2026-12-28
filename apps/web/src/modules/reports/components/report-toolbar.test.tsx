@@ -28,6 +28,7 @@ const detail: ReportDetail = {
   id: "report-1",
   profileId: "profile-1",
   status: "failed",
+  canRetry: true,
   error: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   header: {
@@ -65,7 +66,7 @@ const detail: ReportDetail = {
 
 function ReportToolbarHarness() {
   const [open, setOpen] = useState(false);
-  const focusTitleRef = useRef(false);
+  const actionsRef = useRef<HTMLButtonElement>(null);
   return (
     <TooltipProvider>
       <ReportToolbar
@@ -74,11 +75,17 @@ function ReportToolbarHarness() {
         assistantOn={false}
         title={<input id="report-title" defaultValue={detail.header.title ?? ""} />}
         share={null}
-        focusTitleRef={focusTitleRef}
+        actionsRef={actionsRef}
         onRename={vi.fn()}
         onDelete={() => setOpen(true)}
       />
-      <DeleteReportDialog open={open} deleting={false} onConfirm={vi.fn()} onOpenChange={setOpen} />
+      <DeleteReportDialog
+        open={open}
+        assistantOn={false}
+        deleting={false}
+        onConfirm={vi.fn()}
+        onOpenChange={setOpen}
+      />
     </TooltipProvider>
   );
 }

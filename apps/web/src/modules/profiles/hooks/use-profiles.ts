@@ -1,11 +1,20 @@
 import type { ProfileInput, ProfileUpdate } from "@mediwise/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatLocalDate } from "@/common/utils/date";
 import { downloadFile } from "@/common/utils/download";
+import { requestFailed } from "@/common/utils/problem-error";
+import { ensureLoaderQuery } from "@/config/query-client";
 import { createProfile, deleteProfile, exportProfileCsv, getProfiles, updateProfile } from "../api";
 import type { Profile } from "../types";
 
+const profilesQuery = queryOptions({ queryKey: ["profiles"], queryFn: getProfiles });
+
+export function ensureProfiles() {
+  return ensureLoaderQuery(profilesQuery);
+}
+
 export function useProfiles() {
-  return useQuery({ queryKey: ["profiles"], queryFn: getProfiles });
+  return useQuery(profilesQuery);
 }
 
 /**
@@ -22,12 +31,30 @@ export function useProfileMutations() {
       queryClient.invalidateQueries({ queryKey: ["me"] }),
     ]);
   return {
-    create: useMutation({ mutationFn: (input: ProfileInput) => createProfile(input), onSuccess }),
-    update: useMutation({
-      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => updateProfile(id, input),
+    create: useMutation({
+      mutationFn: (input: ProfileInput) => {
+        if (navigator.onLine === false) requestFailed();
+        return createProfile(input);
+      },
+      networkMode: "always",
       onSuccess,
     }),
-    remove: useMutation({ mutationFn: (id: string) => deleteProfile(id), onSuccess }),
+    update: useMutation({
+      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => {
+        if (navigator.onLine === false) requestFailed();
+        return updateProfile(id, input);
+      },
+      networkMode: "always",
+      onSuccess,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => {
+        if (navigator.onLine === false) requestFailed();
+        return deleteProfile(id);
+      },
+      networkMode: "always",
+      onSuccess,
+    }),
   };
 }
 
@@ -36,10 +63,7 @@ export function useProfileCsv() {
   return useMutation({
     mutationFn: (profile: Pick<Profile, "id" | "name">) => exportProfileCsv(profile.id),
     onSuccess: (blob, profile) =>
-      downloadFile(
-        blob,
-        `mediwise-${profile.name}-values-${new Date().toISOString().slice(0, 10)}.csv`,
-      ),
+      downloadFile(blob, `mediwise-${profile.name}-values-${formatLocalDate(new Date())}.csv`),
   });
 }
 

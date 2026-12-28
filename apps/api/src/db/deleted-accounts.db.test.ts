@@ -20,7 +20,7 @@ import {
 import { insertConsents } from "../modules/consents/consents.repo.js";
 import {
   debitQuestionPack,
-  findBalance,
+  findCreditSummary,
   insertGrant,
   lockUserCredits,
   type Tx,
@@ -261,7 +261,7 @@ test("a review submitted after account deletion cannot restore a grade", async (
   await db.insert(assistantQuestions).values({ id, userId, question: "What changed?" });
   await deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
 
-  await upsertReview(id, "minor");
+  await expect(upsertReview(id, "minor")).resolves.toBe(false);
 
   expect(await gradeCount(id)).toBe(0);
 });
@@ -306,12 +306,30 @@ test.each(["purchase", "refund"])(
 
     const paymentRef = randomUUID();
     if (reason === "purchase") await recordPurchase(order, paymentRef);
-    else await recordRefund(order, paymentRef, 2);
+    else await recordRefund(order, paymentRef, 3960, () => 2);
 
     const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
     expect(rows).toMatchObject([{ userId: null, reason, paymentRef }]);
   },
 );
+
+test("a late second payment updates the purchase without restoring the deleted account", async () => {
+  const userId = testOwner();
+  const id = await testOrder(userId);
+  const order = (await findOrderById(id))!;
+  const paymentRef = randomUUID();
+  await recordPurchase(order, paymentRef);
+  await deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
+
+  const extra = randomUUID();
+  const note = JSON.stringify({ [extra]: order.amount });
+  await recordPurchase(order, extra);
+  expect((await findOrderById(id))?.providerPaymentId).toBe(paymentRef);
+
+  const rows = await db.select().from(creditsLedger).where(eq(creditsLedger.paymentOrderId, id));
+  expect(rows).toMatchObject([{ userId: null, reason: "purchase", paymentRef, note, delta: 5 }]);
+  expect(await findOrderById(id)).toMatchObject({ userId: null, status: "paid" });
+});
 
 test("a report refund after account deletion leaves only the unlinked debit", async () => {
   const { userId, reportId } = await fixture();
@@ -393,7 +411,13 @@ test.each(["report debit", "report refund", "question pack"] as const)(
     await race(userId, async () => {
       if (kind === "report debit") return debitReportCredit(reportId);
       if (kind === "report refund") return refundReportCredit(reportId);
-      return debitQuestionPack(userId, "Test", () => true);
+      return debitQuestionPack(
+        userId,
+        "Test",
+        () => true,
+        randomUUID(),
+        () => false,
+      );
     });
     expect(await ledger()).toEqual(before);
   },
@@ -693,7 +717,13 @@ test.each(["charged", "uncharged"])(
   async (kind) => {
     const { userId, profileId } = await fixture();
     await cipherFor(userId);
-    const row = { userId, profileId, question: "Test?", answer: { sentences: [] } };
+    const row = {
+      id: randomUUID(),
+      userId,
+      profileId,
+      question: "Test?",
+      answer: { sentences: [] },
+    };
     await race(userId, () => insertQuestion(row, kind === "charged" ? () => true : undefined));
     expect(await db.$count(assistantQuestions, eq(assistantQuestions.userId, userId))).toBe(0);
   },
@@ -710,6 +740,7 @@ test("A completed call keeps its usage without question or answer text after acc
     cacheWriteTokens: 0,
   };
   await insertClearedQuestion({
+    id: randomUUID(),
     userId,
     profileId,
     focusReportId: reportId,
@@ -805,7 +836,7 @@ test.each(["queued", "paused"] as const)(
 
     expect(await deleteReport(userId, reportId)).toEqual({ deletedCount: 1 });
     expect(await db.$count(jobs, eq(jobs.userId, userId))).toBe(0);
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     expect(await refundCount(reportId)).toBe(1);
   },
 );
@@ -817,7 +848,7 @@ test("Deleting a failed report with an outstanding debit restores the credit.", 
   await db.update(reports).set({ status: "failed" }).where(eq(reports.id, reportId));
 
   expect(await deleteReport(userId, reportId)).toEqual({ deletedCount: 1 });
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });
 
@@ -852,6 +883,7 @@ test.each(["done", "failed", "draft", "queued", "paused"] as const)(
 
 test("A debit waiting for report deletion takes no credit after the deletion commits.", async () => {
   const { userId, reportId } = await fixture();
+  await cipherFor(userId);
   await insertGrant(userId, 1, "Test");
   const results = await raceAfterWrite(
     reports,
@@ -885,11 +917,11 @@ test.each(["paused", "processing"] as const)(
     });
 
     await deleteProfile(userId, profileId);
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     expect(await refundCount(reportId)).toBe(1);
 
     await handleProcessReport(payload, reportUsage());
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
     expect(await refundCount(reportId)).toBe(1);
   },
 );
@@ -908,11 +940,11 @@ test("Deleting a profile refunds an abandoned processing report exactly once.", 
   });
 
   await deleteProfile(userId, profileId);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 
   await refundReportCredit(reportId);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });
 
@@ -941,9 +973,9 @@ async function runningReportAtBudgetCap() {
 test("Parking a running job after profile deletion refunds the report credit exactly once.", async () => {
   const { userId, profileId, reportId, job } = await runningReportAtBudgetCap();
   await deleteProfile(userId, profileId);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
   expect(await parkIfOverBudget(job)).toBe(true);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });
 
@@ -957,7 +989,7 @@ test("Parking a running job during profile deletion refunds the report credit ex
   );
 
   expect(results).toMatchObject([{ status: "fulfilled" }, { status: "fulfilled", value: true }]);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });
 
@@ -968,7 +1000,7 @@ test("A job refunds a previous debit when profile deletion removed the report be
   await deleteProfile(userId, profileId);
 
   await expect(handleProcessReport({ userId, reportId }, reportUsage())).resolves.toBeUndefined();
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });
 
@@ -985,7 +1017,7 @@ test("Rereading a completed report never refunds its debit when deletion interru
   expect(await processReport(reportId, reportUsage())).toBe(false);
   expect(await db.$count(reports, eq(reports.id, reportId))).toBe(0);
   expect(await refundCount(reportId)).toBe(0);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
 });
 
 test("A completed report keeps its debit when deletion interrupts a reread with no job.", async () => {
@@ -1023,7 +1055,7 @@ async function expectRereadWithoutRefund(read: Awaited<ReturnType<typeof film>>)
   expect(await processReport(reportId, reportUsage())).toBe(false);
   expect(await db.$count(reports, eq(reports.id, reportId))).toBe(0);
   expect(await refundCount(reportId)).toBe(0);
-  expect(await findBalance(userId)).toBe(0);
+  expect((await findCreditSummary(userId)).balance).toBe(0);
 }
 
 async function film() {
@@ -1055,7 +1087,7 @@ test.each(["during download", "before the save transaction"])(
   async (timing) => {
     const { userId, profileId, reportId, payload, image, download } = await film();
     download.mockImplementationOnce(async () => {
-      expect(await findBalance(userId)).toBe(0);
+      expect((await findCreditSummary(userId)).balance).toBe(0);
       if (timing === "during download") {
         await deleteProfile(userId, profileId);
       } else {
@@ -1071,7 +1103,7 @@ test.each(["during download", "before the save transaction"])(
 
     await expect(handleProcessReport(payload, reportUsage())).resolves.toBeUndefined();
     expect(await db.$count(reports, eq(reports.id, reportId))).toBe(0);
-    expect(await findBalance(userId)).toBe(1);
+    expect((await findCreditSummary(userId)).balance).toBe(1);
   },
 );
 
@@ -1243,7 +1275,7 @@ test.each(["run", "fail", "pause"])(
     expect(download).not.toHaveBeenCalled();
     const [report] = await db.select().from(reports).where(eq(reports.id, reportId));
     expect(report?.status).toBe("done");
-    expect(await findBalance(userId)).toBe(0);
+    expect((await findCreditSummary(userId)).balance).toBe(0);
     expect(await refundCount(reportId)).toBe(0);
   },
 );
@@ -1253,7 +1285,7 @@ test("a rerun skips a finished report even without an upload debit", async () =>
   await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
   await handleProcessReport(payload, reportUsage());
   expect(download).not.toHaveBeenCalled();
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
 });
 
 test("parking after deletion starts its unfinished scan restores the credit before resume", async () => {
@@ -1281,6 +1313,6 @@ test("parking after deletion starts its unfinished scan restores the credit befo
   });
   await deleting;
   expect(await parking).toBe(true);
-  expect(await findBalance(userId)).toBe(1);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
   expect(await refundCount(reportId)).toBe(1);
 });

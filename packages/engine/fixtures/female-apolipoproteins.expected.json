@@ -1,0 +1,248 @@
+{
+  "markers": [
+    {
+      "markerKey": "apolipoprotein_b",
+      "value": 90,
+      "unit": "mg/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 99,
+        "watchLow": null,
+        "watchHigh": 129,
+        "source": "escEas2019"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "apolipoprotein_a1",
+      "value": 106,
+      "unit": "mg/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 108,
+        "optimalHigh": null,
+        "watchLow": 97,
+        "watchHigh": null,
+        "source": "tietz2022"
+      },
+      "deviation": -0.019
+    }
+  ],
+  "derived": [
+    {
+      "markerKey": "apob_apoa1_ratio",
+      "value": 0.85,
+      "unit": "ratio",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 0.8,
+        "watchLow": null,
+        "watchHigh": 0.9,
+        "source": "millan2009"
+      },
+      "deviation": 0.062,
+      "inputs": [
+        "apolipoprotein_b",
+        "apolipoprotein_a1"
+      ]
+    }
+  ],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": 87,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": null,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": null
+    },
+    "coverage": {
+      "measured": 1,
+      "core": 16,
+      "pct": 6
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "1 of 2 markers sit in your calibrated ranges. Apolipoprotein A1 is the one to move first.",
+  "moveFirst": [
+    {
+      "markerKey": "apolipoprotein_a1",
+      "severity": "out_of_optimal",
+      "reason": "Apolipoprotein A1 is 106 mg/dL, below your optimal range of 108 mg/dL or more."
+    }
+  ],
+  "followUps": [
+    {
+      "kind": "measure",
+      "markerKey": "glucose_fasting",
+      "rank": 1
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hba1c",
+      "rank": 2
+    },
+    {
+      "kind": "measure",
+      "markerKey": "insulin_fasting",
+      "rank": 3
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ldl_cholesterol",
+      "rank": 4
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hdl_cholesterol",
+      "rank": 5
+    },
+    {
+      "kind": "measure",
+      "markerKey": "triglycerides",
+      "rank": 6
+    },
+    {
+      "kind": "measure",
+      "markerKey": "lipoprotein_a",
+      "rank": 7
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hs_crp",
+      "rank": 8
+    },
+    {
+      "kind": "measure",
+      "markerKey": "alt",
+      "rank": 9
+    },
+    {
+      "kind": "measure",
+      "markerKey": "creatinine",
+      "rank": 10
+    },
+    {
+      "kind": "measure",
+      "markerKey": "tsh",
+      "rank": 11
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_d",
+      "rank": 12
+    },
+    {
+      "kind": "measure",
+      "markerKey": "vitamin_b12",
+      "rank": 13
+    },
+    {
+      "kind": "measure",
+      "markerKey": "ferritin",
+      "rank": 14
+    },
+    {
+      "kind": "measure",
+      "markerKey": "hemoglobin",
+      "rank": 15
+    }
+  ],
+  "unmeasured": [
+    {
+      "markerKey": "glucose_fasting",
+      "name": "Fasting glucose",
+      "description": "Your blood sugar after at least eight hours without food."
+    },
+    {
+      "markerKey": "hba1c",
+      "name": "HbA1c",
+      "description": "Your average blood sugar over the last two to three months."
+    },
+    {
+      "markerKey": "insulin_fasting",
+      "name": "Fasting insulin",
+      "description": "How much insulin your body needs to keep fasting sugar steady."
+    },
+    {
+      "markerKey": "ldl_cholesterol",
+      "name": "LDL cholesterol",
+      "description": "The main cholesterol that collects in artery walls."
+    },
+    {
+      "markerKey": "hdl_cholesterol",
+      "name": "HDL cholesterol",
+      "description": "The cholesterol that removes fat from your arteries."
+    },
+    {
+      "markerKey": "triglycerides",
+      "name": "Triglycerides",
+      "description": "The main form of fat stored and carried in your blood."
+    },
+    {
+      "markerKey": "lipoprotein_a",
+      "name": "Lipoprotein(a)",
+      "description": "An inherited cholesterol particle that raises heart risk."
+    },
+    {
+      "markerKey": "hs_crp",
+      "name": "High-sensitivity CRP",
+      "description": "Low-grade inflammation linked with heart and metabolic risk."
+    },
+    {
+      "markerKey": "alt",
+      "name": "ALT (SGPT)",
+      "description": "The enzyme that best reflects strain on liver cells."
+    },
+    {
+      "markerKey": "creatinine",
+      "name": "Creatinine",
+      "description": "A muscle waste product that shows how well kidneys filter."
+    },
+    {
+      "markerKey": "tsh",
+      "name": "Thyroid stimulating hormone",
+      "description": "The brain's signal to the thyroid, the best single thyroid marker."
+    },
+    {
+      "markerKey": "vitamin_d",
+      "name": "Vitamin D (25-OH)",
+      "description": "Your vitamin D stores, key for bones, muscles and immunity."
+    },
+    {
+      "markerKey": "vitamin_b12",
+      "name": "Vitamin B12",
+      "description": "A vitamin for nerves and red blood cells, found in animal foods."
+    },
+    {
+      "markerKey": "ferritin",
+      "name": "Ferritin",
+      "description": "Your body's iron stores."
+    },
+    {
+      "markerKey": "hemoglobin",
+      "name": "Hemoglobin",
+      "description": "The oxygen-carrying protein in red blood cells."
+    }
+  ],
+  "patterns": [],
+  "doctorQuestions": []
+}

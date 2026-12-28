@@ -1,6 +1,7 @@
 import { FileSpreadsheet } from "lucide-react";
 import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { Button } from "@/common/components/controls/button";
 
 type ProfileCsvButtonProps = {
@@ -16,7 +17,7 @@ export function ProfileCsvButton({
   error,
   onDownload,
 }: ProfileCsvButtonProps) {
-  const text = useT().profiles.csv;
+  const text = profilesMessages(useT()).csv;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

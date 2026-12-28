@@ -1,4 +1,6 @@
-import { getT } from "@/common/hooks/use-locale";
+import { watchAccount } from "@/common/utils/account-generation";
+import { ProblemError } from "@/common/utils/problem-error";
+import type { Messages } from "@/config/messages";
 import { api, request, send } from "@/lib/api";
 import type { CreateReportInput, ReportNoteInput, ReportTitleInput } from "@mediwise/shared";
 import type { LinkInput, UpdateLinkInput } from "./types";
@@ -15,6 +17,47 @@ export async function deleteReport(id: string) {
   return send(api.reports[":id"].$delete({ param: { id } }));
 }
 
+function timed<T>(request: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(reject, 10_000);
+    void request.then(resolve, reject).then(() => clearTimeout(timer));
+  });
+}
+
+function cleanupStatus(error: unknown) {
+  if (error instanceof ProblemError && [404, 409].includes(error.status)) return error.status;
+  throw error;
+}
+
+export function cleanupDraft(id: string) {
+  return timed(removeDraft(id));
+}
+
+function removeDraft(id: string) {
+  return deleteReport(id).catch(cleanupStatus);
+}
+
+export function stopUpload(id: string) {
+  return timed(requestStop(id));
+}
+
+async function requestStop(id: string) {
+  const { check } = watchAccount();
+  try {
+    await send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
+    return "stopped";
+  } catch (error) {
+    if (cleanupStatus(error) === 409) return "kept";
+  }
+
+  check();
+  const report = await getReport(id).catch(cleanupStatus);
+  check();
+  if (typeof report === "number") return;
+  if (report.status === "done") return "kept";
+  if ((await removeDraft(id)) === 409) return "kept";
+}
+
 export async function endShare({ reportId, shareId }: { reportId: string; shareId: string }) {
   return send(
     api.reports[":id"].share[":shareId"].$delete({
@@ -29,6 +72,10 @@ export async function getReport(id: string) {
 
 export async function getReports(profileId: string, cursor?: string) {
   return request(api.reports.$get({ query: { profileId, cursor } }));
+}
+
+export async function getReportSiblings(profileId: string) {
+  return request(api.reports.siblings.$get({ query: { profileId } }));
 }
 
 export async function getSharedReport(token: string) {
@@ -72,8 +119,15 @@ export async function updateLink({
   );
 }
 
-export async function markReportUploaded(id: string) {
-  return request(api.reports[":id"].uploaded.$post({ param: { id } }));
+export async function markReportUploaded(
+  id: string,
+  profileId: string | undefined,
+  stopped: ReadonlySet<string>,
+) {
+  const replaces = stopped.size ? [...stopped].slice(-20).join(",") : undefined;
+  return request(
+    api.reports[":id"].uploaded.$post({ param: { id }, query: { profileId, replaces } }),
+  );
 }
 
 export async function retryReport(id: string) {
@@ -106,6 +160,7 @@ export function uploadFile(
   file: File,
   mime: string,
   signal: AbortSignal,
+  errors: Messages["reports"]["upload"]["errors"],
   onProgress: (fraction: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
@@ -116,7 +171,6 @@ export function uploadFile(
     xhr.upload.onprogress = (event) => {
       if (!signal.aborted && event.lengthComputable) onProgress(event.loaded / event.total);
     };
-    const { errors } = getT().reports.upload;
     xhr.onload = () =>
       xhr.status < 300 ? resolve() : reject(new Error(errors.notUploaded(file.name)));
     xhr.onerror = () => reject(new Error(errors.offline(file.name)));

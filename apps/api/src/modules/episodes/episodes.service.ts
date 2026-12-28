@@ -11,13 +11,24 @@ import type { EpisodeFields } from "@mediwise/shared";
 import { z } from "zod";
 import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
+import { maxEpisodePromptTokens } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
-import { callTool, type StepUsage, stepUsage } from "../extraction/index.js";
+import { estimateTokens } from "../assistant/index.js";
+import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
-import { validateNarrative } from "../narrative/index.js";
+import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { stepCostCents } from "../spend/index.js";
+import { preference, reportChecks } from "../reports/index.js";
+import {
+  isDraftLimited,
+  pendingRequest,
+  purgePendingSaves,
+  recordUsage,
+  runPaidCall,
+  stepCostCents,
+  trackClaudeFailures,
+} from "../spend/index.js";
 import * as repo from "./episodes.repo.js";
 
 const maxSummarySentences = 4;
@@ -103,6 +114,7 @@ export async function updateEpisode(
 export async function deleteEpisode(userId: string, id: string) {
   if (!(await repo.findOwnedEpisode(userId, id))) throw notFound();
   await repo.deleteEpisode(userId, id);
+  purgePendingSaves(id);
 }
 
 export async function setReportEpisode(userId: string, reportId: string, episodeId: string | null) {
@@ -216,19 +228,25 @@ function studyKey(index: number) {
 }
 
 /** Engine facts exclude private episode names and notes from the prompt. */
-function episodeFacts(episode: Episode) {
+function episodeFacts(episode: Episode, total: number) {
+  const byKey = (a: { markerKey: string }, b: { markerKey: string }) =>
+    a.markerKey.localeCompare(b.markerKey);
+  const repeated = episode.repeated.toSorted(byKey);
+  const outstanding = episode.outstanding.markers.toSorted(byKey);
+  const count = episode.timeline.length;
+  const reports = count === total ? count : `newest ${count} of ${total}`;
   const status = (value: string | null) => (value ? value : "no status");
   const lines = [
-    `Episode: ${episode.timeline.length} reports from ${episode.from} to ${episode.to}.`,
+    `Episode: ${reports} reports from ${episode.from} to ${episode.to}.`,
     "",
     "Episode key list. Cite only these keys.",
     "Markers with two values or more (key | name | values in date order with status | direction from first to last):",
-    ...episode.repeated.map(
+    ...repeated.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.points.map((p) => `${p.value}${m.unit ? ` ${m.unit}` : ""} (${status(p.status)})`).join(", ")} | ${m.direction}`,
     ),
     "Markers with one value and watch or risk status (key | name | value | status):",
-    ...episode.outstanding.markers.map(
+    ...outstanding.map(
       (m) =>
         `${m.markerKey} | ${m.name} | ${m.value ?? m.valueText}${m.unit ? ` ${m.unit}` : ""} | ${m.status}`,
     ),
@@ -241,7 +259,7 @@ function episodeFacts(episode: Episode) {
   return lines.join("\n");
 }
 
-type Problem = { message: string; index?: number };
+type Problem = { rule: NarrativeRule | "test_advice"; message: string; index?: number };
 
 function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[] {
   const problems: Problem[] = validateNarrative(
@@ -249,17 +267,17 @@ function validateSummary(sentences: Sentence[], allowed: Set<string>): Problem[]
     allowed,
   );
   sentences.forEach(({ text }, index) => {
-    if (testAdvice.test(text)) problems.push({ message: "It suggests a test.", index });
+    if (testAdvice.test(text))
+      problems.push({ rule: "test_advice", message: "It suggests a test.", index });
   });
   return problems;
 }
 
-async function writeSummary(facts: string, keys: string[], usage: StepUsage) {
+async function writeSummary(facts: string, keys: string[], tool: Anthropic.Tool, usage: StepUsage) {
   const allowed = new Set(keys);
-  const tool = summaryTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the summary for this episode with the write_summary tool.";
-  const rejected: Problem[] = [];
+  const rejected: Problem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = summarySchema.safeParse(input);
@@ -271,9 +289,9 @@ async function writeSummary(facts: string, keys: string[], usage: StepUsage) {
     } else {
       const message =
         input === undefined ? "No write_summary call was made." : z.prettifyError(parsed.error);
-      problems = [{ message }];
+      problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );
@@ -286,53 +304,174 @@ async function writeSummary(facts: string, keys: string[], usage: StepUsage) {
   return null;
 }
 
-/** Include model, prompt and facts in the hash and cache rejections as null to avoid paying twice. */
-async function summaryFor(
-  id: string,
-  cached: { hash: string; sentences: string[] | null } | null,
-  episode: Episode,
-) {
-  if (episode.timeline.length === 0) return engineSummary(episode);
-  const facts = episodeFacts(episode);
-  const model = env.ANTHROPIC_NARRATIVE_MODEL;
-  const hash = createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
-  if (cached?.hash === hash) return cached.sentences ?? engineSummary(episode);
+function byRow(a: Parameters<typeof preference>[0], b: Parameters<typeof preference>[0]) {
+  const order = preference(b) - preference(a);
+  if (order !== 0) return order;
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
-  const keys = [
-    ...episode.repeated.map(({ markerKey }) => markerKey),
-    ...episode.outstanding.markers.map(({ markerKey }) => markerKey),
-    ...episode.studies.map((_, index) => studyKey(index)),
-  ];
+function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadEpisode>>) {
+  if (page.unchecked) return null;
+  for (let dropped = 0; dropped < visits.length; dropped++) {
+    const episode = buildEpisode(
+      visits.slice(dropped).map((visit) => ({
+        ...visit,
+        markers: visit.markers.toSorted(byRow),
+        studies: visit.studies.map((study) => ({
+          ...study,
+          measurements: study.measurements.toSorted(byRow),
+        })),
+      })),
+    );
+    const facts = episodeFacts(episode, visits.length);
+    const keys = [
+      ...episode.repeated.map(({ markerKey }) => markerKey),
+      ...episode.outstanding.markers.map(({ markerKey }) => markerKey),
+      ...episode.studies.map((_, index) => studyKey(index)),
+    ];
+    const tool = summaryTool(keys);
+    if (estimateTokens(system + facts + JSON.stringify(tool)) > maxEpisodePromptTokens) continue;
+
+    const model = env.ANTHROPIC_NARRATIVE_MODEL;
+    const hash = createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
+    const cached = summary?.hash === hash ? (summary.sentences ?? engineSummary(page)) : null;
+    return { facts, keys, tool, dropped, model, hash, cached };
+  }
+  return null;
+}
+
+/** Cache rejections as null to avoid paying twice. */
+async function summarizeEpisode(
+  userId: string,
+  id: string,
+  pendingSave: ReturnType<typeof pendingRequest>,
+) {
+  const current = await loadEpisode(userId, id);
+  const { page } = current;
+  const reportIds = current.visits.map(({ reportId }) => reportId);
+  if (page.unchecked) return { ...page, summary: engineSummary(page) };
+  const input = summaryInput(current);
+  if (!input) {
+    if (current.visits.length > 0 && current.summary?.sentences?.length) {
+      await repo.saveSummary(id, { hash: "", sentences: null }, userId, reportIds);
+    }
+    return { ...page, summary: engineSummary(page) };
+  }
+  const { facts, keys, tool, dropped, model, hash, cached } = input;
+  if (cached) return { ...page, summary: cached };
+  const pending = pendingSave<string[] | null>("summary", userId, id, hash, reportIds);
+  async function save(sentences: string[] | null) {
+    try {
+      await trackClaudeFailures(
+        userId,
+        repo.saveSummary(id, { hash, sentences }, userId, reportIds),
+      );
+      pending.drop();
+    } catch (error) {
+      pending.keep(
+        sentences,
+        userId,
+        page.profileId,
+        id,
+        ...current.visits.map((visit) => visit.reportId),
+      );
+      log.warn("Episode summary save failed", error);
+    }
+    return { ...page, summary: sentences ?? engineSummary(page) };
+  }
+
+  if (pending.value !== undefined) return save(pending.value);
+  if (await isDraftLimited(userId)) {
+    return { ...page, summary: engineSummary(page) };
+  }
+
   const usage = stepUsage(model);
   try {
-    const sentences = await writeSummary(facts, keys, usage);
-    await repo.saveSummary(id, { hash, sentences });
-    return sentences ?? engineSummary(episode);
+    const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, tool, usage));
+    if (sentences && dropped > 0) {
+      sentences.push(
+        dropped === 1
+          ? "The summary does not include the oldest report."
+          : `The summary does not include the ${dropped} oldest reports.`,
+      );
+    }
+    return await save(sentences);
   } catch (error) {
     log.warn("Episode summary failed", error);
-    return engineSummary(episode);
+    return { ...page, summary: engineSummary(page) };
   } finally {
     log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
+    await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
   }
 }
 
-export async function getEpisode(userId: string, id: string) {
+async function loadEpisode(userId: string, id: string) {
   const stored = await repo.findOwnedEpisode(userId, id);
   if (!stored) throw notFound();
-  const rows = await repo.listEpisodeReports(id);
-  const visits = await Promise.all(
+  return episodeWithVisits(stored);
+}
+
+async function episodeWithVisits(
+  stored: NonNullable<Awaited<ReturnType<typeof repo.findOwnedEpisode>>>,
+) {
+  const rows = await repo.listEpisodeReports(stored.id);
+  const foundVisits = await Promise.all(
     rows.map(async ({ id: reportId }): Promise<EpisodeVisit[]> => {
       const found = await findVisit(reportId);
       return found ? [{ ...found.visit, reportId }] : [];
     }),
   );
-  const episode = buildEpisode(visits.flat());
+  const visits = foundVisits.flat();
+  const episode = buildEpisode(visits);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const timeline = episode.timeline.map((row) => ({
     ...row,
     title: byId.get(row.reportId)?.title ?? null,
     markerCount: byId.get(row.reportId)?.markerCount ?? 0,
   }));
+  const checks = reportChecks(rows);
   const { summary, ...fields } = stored;
-  return { ...fields, ...episode, timeline, summary: await summaryFor(id, summary, episode) };
+  const page = {
+    ...fields,
+    ...episode,
+    timeline,
+    ...(checks.unchecked && checks),
+  };
+  return { page, summary, visits };
+}
+
+export async function currentEpisodeSummaryHash(userId: string, id: string) {
+  const stored = await repo.findOwnedEpisode(userId, id);
+  if (!stored) return null;
+  return summaryInput(await episodeWithVisits(stored))?.hash ?? null;
+}
+
+export async function currentEpisodeSummary(userId: string, id: string) {
+  const stored = await repo.findOwnedEpisode(userId, id);
+  if (!stored?.summary?.sentences) return null;
+  return summaryInput(await episodeWithVisits(stored))?.cached ?? null;
+}
+
+export async function getEpisode(userId: string, id: string) {
+  const pendingSave = pendingRequest();
+  const initial = await loadEpisode(userId, id);
+  const { page } = initial;
+  if (page.unchecked || page.timeline.length === 0) {
+    return { ...page, summary: engineSummary(page) };
+  }
+  if (initial.summary) {
+    const cached = summaryInput(initial)?.cached;
+    if (cached) return { ...page, summary: cached };
+  }
+  return runPaidCall(
+    userId,
+    () => summarizeEpisode(userId, id, pendingSave),
+    async () => {
+      const current = await loadEpisode(userId, id);
+      const cached = summaryInput(current)?.cached;
+      return { ...current.page, summary: cached ?? engineSummary(current.page) };
+    },
+  );
 }

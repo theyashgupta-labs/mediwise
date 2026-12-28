@@ -7,6 +7,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import { useEntityProfile } from "@/modules/profiles";
 import { EpisodeSettings } from "../components/episode-settings";
@@ -17,12 +18,12 @@ import { useEpisode, useEpisodeMutations } from "../hooks/use-episodes";
 const route = getRouteApi("/_app/episodes/$episodeId");
 
 function BackLink() {
-  const t = useT();
+  const t = episodesMessages(useT());
   return (
     <Button asChild variant="outline">
       <Link to="/profiles" hash="episodes">
         <ArrowLeft aria-hidden />
-        {t.episodes.page.back}
+        {t.page.back}
       </Link>
     </Button>
   );
@@ -31,21 +32,21 @@ function BackLink() {
 export function EpisodeContainer() {
   const { episodeId } = route.useParams();
   const navigate = useNavigate();
-  const t = useT();
-  const text = t.episodes;
+  const text = episodesMessages(useT());
   const episode = useEpisode(episodeId);
   const { update, remove } = useEpisodeMutations();
   useEntityProfile(episode.data?.profileId);
-  useCrumbLabel(`/episodes/${episodeId}`, episode.data?.name);
+  useCrumbLabel(`/episodes/${episodeId}`, episode.data === null ? null : episode.data?.name);
 
   if (episode.isPending) return <LoadingState variant="page" />;
-  if (episode.isError) {
-    return <ErrorState message={text.page.loadError} onRetry={() => episode.refetch()} />;
+  if (episode.isError && episode.data === undefined) {
+    return <ErrorState level={1} message={text.page.loadError} onRetry={() => episode.refetch()} />;
   }
   const data = episode.data;
   if (!data) {
     return (
       <EmptyState
+        level={1}
         icon={Layers}
         title={text.page.notFoundTitle}
         body={text.page.notFoundBody}
@@ -64,7 +65,7 @@ export function EpisodeContainer() {
       <div className="space-y-8 lg:space-y-10">
         <EpisodeView episode={data} />
         <EpisodeSettings
-          key={`${data.name}:${data.note}`}
+          key={episodeId}
           name={data.name}
           note={data.note}
           ended={data.endedOn !== null}

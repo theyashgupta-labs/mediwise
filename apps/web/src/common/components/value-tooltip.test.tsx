@@ -18,7 +18,7 @@ test("the tooltip shows the lab name, the lab range and the optimal range", () =
   expect(html).toContain("Made-up Diagnostics");
   expect(html).toContain("below 100 mg/dL");
   expect(html).toContain("50 to 90 mg/dL");
-  expect(html).toContain("The lab changed at this result.");
+  expect(html).toContain("The lab changed for this value.");
 });
 
 test("a result without a lab name or ranges says so, and a result from the same lab has no change line", () => {

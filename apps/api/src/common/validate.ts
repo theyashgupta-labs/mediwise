@@ -4,7 +4,9 @@ import { z } from "zod";
 import { requestLocale } from "./locale.js";
 import { problem } from "./problem.js";
 
-export const idParamsSchema = z.object({ id: z.uuid() });
+export const uuidSchema = z.uuid().toLowerCase();
+
+export const idParamsSchema = z.object({ id: uuidSchema });
 
 /** Built on `hono/validator` to avoid an extra adapter package. */
 export function validate<T extends keyof ValidationTargets, S extends z.ZodType>(

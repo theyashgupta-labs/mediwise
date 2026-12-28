@@ -8,5 +8,5 @@ COPY . .
 RUN pnpm install --frozen-lockfile --filter @mediwise/api... \
   && pnpm --filter @mediwise/api... build
 WORKDIR /repo/apps/api
-ENV NODE_ENV=production RUN_WORKER=true NO_COLOR=1
+ENV NODE_ENV=production RUN_WORKER=true NO_COLOR=1 MALLOC_ARENA_MAX=2 VIPS_CONCURRENCY=1
 CMD ["node", "dist/index.js"]

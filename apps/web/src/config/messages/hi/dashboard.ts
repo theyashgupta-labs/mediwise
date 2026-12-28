@@ -76,6 +76,9 @@ export const dashboard: Messages["dashboard"] = {
   attention: {
     title: review("इन पर ध्यान दें"),
     none: review("स्कोर किए गए सभी मार्कर अपनी सबसे अच्छी रेंज में हैं।"),
+    unreadValues: review("हम आपकी रिपोर्टों का हर मान नहीं जाँच सके।"),
+    unreadRanges: review("हम आपकी रिपोर्टों की हर लैब रेंज नहीं पढ़ सके।"),
+    unchecked: review("हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।"),
     filter: review("सूची छाँटें"),
     filters: {
       all: "सभी",
@@ -86,6 +89,7 @@ export const dashboard: Messages["dashboard"] = {
     noneInFilter: review("इस समूह में कुछ नहीं है।"),
     change: (delta: string, date: string) => review(`${date} से ${delta}`),
     worsening: (change: string) => review(`बिगड़ रहा है, ${change}`),
+    stable: (change: string) => review(`स्थिर, ${change}`),
     study: review("स्टडी रिपोर्ट"),
     source: review("आपकी सभी रिपोर्ट में हर मार्कर की सबसे नई वैल्यू से।"),
   },

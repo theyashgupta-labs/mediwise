@@ -1,9 +1,13 @@
+import { readFile, stat } from "node:fs/promises";
+import { setImmediate } from "node:timers/promises";
+import { type EngineValue, runEngine } from "@mediwise/engine";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { runPaidCall } from "../spend/index.js";
 import { reportsRoutes } from "./reports.routes.js";
 import { backfillReportTitles, egfrEquation } from "./reports.service.js";
 
@@ -19,15 +23,19 @@ const store = vi.hoisted(() => {
     title?: string | null;
     titleEdited?: boolean;
     dateAmbiguous?: boolean;
+    coverage?: number;
+    score?: number;
   };
   type File = {
     id?: string;
     reportId: string;
     storagePath: string;
+    mime?: string;
     size: number;
     name?: string;
     pageClasses?: string[] | null;
     skipReason?: string | null;
+    hasStoredCopy?: boolean;
   };
   const reports: Report[] = [];
   const files: File[] = [];
@@ -55,6 +63,8 @@ const store = vi.hoisted(() => {
     title,
     titleEdited,
     dateAmbiguous,
+    coverage,
+    score,
   }: Report) => ({
     id,
     profileId,
@@ -65,6 +75,8 @@ const store = vi.hoisted(() => {
     title: title ?? null,
     titleEdited: titleEdited ?? false,
     dateAmbiguous: dateAmbiguous ?? false,
+    coverage,
+    score,
     markerCount: 0,
   });
   const find = (owner: string, id: string) =>
@@ -95,7 +107,8 @@ const store = vi.hoisted(() => {
     insights,
     credits,
     findingsRepo: {
-      listFindings: async () => findingRows,
+      findVisit: async (id: string) => ({ visit: visits.get(id) }),
+      listFindings: async () => [...findingRows],
       findVisits: async (ids: string[]) =>
         new Map(
           ids.flatMap((id) => {
@@ -103,10 +116,6 @@ const store = vi.hoisted(() => {
             return visit ? [[id, { profileId: aliceProfile, patterns: [], visit }] as const] : [];
           }),
         ),
-      findVisit: async (id: string) => {
-        const visit = visits.get(id);
-        return visit && { profileId: aliceProfile, patterns: [], visit };
-      },
     },
     linksRepo: {
       listLinks: async () => links,
@@ -118,6 +127,10 @@ const store = vi.hoisted(() => {
         owner === "alice" && id === aliceProfile ? { id, isSelf: true } : undefined,
     },
     storage: {
+      download: async () => readFile(new URL("../../../fixtures/two-pages.pdf", import.meta.url)),
+      readFileHeader: vi.fn(async (path: string) =>
+        path.endsWith(".jpg") ? Buffer.from([0xff, 0xd8, 0xff]) : Buffer.from("%PDF-"),
+      ),
       createSignedUploadUrl: async (path: string) => ({ signedUrl: `https://storage/${path}` }),
       list: async (prefix: string) =>
         [...objects]
@@ -126,12 +139,32 @@ const store = vi.hoisted(() => {
       remove: async (paths: string[]) => paths.forEach((path) => objects.delete(path)),
     },
     repo: {
+      findDetailById: async (owner: string, id: string) => {
+        const report = find(owner, id);
+        if (!report) return undefined;
+        return {
+          report: { ...view(report), canRetry: true, labName: null },
+          date: report.createdAt.toISOString().slice(0, 10),
+          insights: () => insights.current,
+        };
+      },
       findReportById: async (owner: string, id: string) => {
         const report = find(owner, id);
-        return report && view(report);
+        return report && { ...view(report), canRetry: true };
       },
       listReportFiles: async (reportId: string) =>
         files.filter((file) => file.reportId === reportId),
+      listReportSiblings: async (owner: string, profileId: string, limit: number) =>
+        reports
+          .filter((r) => r.owner === owner && r.profileId === profileId && r.status !== "draft")
+          .slice(0, limit)
+          .map(({ id, title, status, createdAt }) => ({
+            id,
+            title,
+            status,
+            collectedAt: null,
+            createdAt,
+          })),
       listReportsByProfile: async (owner: string, profileId: string, limit: number) =>
         reports
           .filter((r) => r.owner === owner && r.profileId === profileId && r.status !== "draft")
@@ -157,20 +190,32 @@ const store = vi.hoisted(() => {
         jobs.push(id);
       },
       deleteReport: async (owner: string, id: string) =>
-        drop((r) => r.owner === owner && r.id === id && r.status !== "processing"),
+        drop(
+          (r) =>
+            r.owner === owner && r.id === id && (r.status !== "processing" || !jobs.includes(id)),
+        ),
       deleteDraftsCreatedBefore: async (owner: string, before: Date) =>
         drop((r) => r.owner === owner && r.status === "draft" && r.createdAt < before),
-      listReportMarkers: async () => markerRows,
+      listReportMarkers: async () => [...markerRows],
       listFollowUps: async () => followUpRows,
       findReportInsights: async () => insights.current,
-      saveTranslation: async (_id: string, translations: object, usage: object) => {
-        insights.current = { ...insights.current, translations };
+      translationStamp: async () => "stamp",
+      saveTranslation: async (
+        _id: string,
+        translations: object,
+        usage: object,
+        skip: (latest: string) => boolean,
+      ) => {
         insights.usage = usage;
+        if (skip("stamp")) return false;
+        insights.current = { ...insights.current, translations };
+        return true;
       },
       listStudies: async () => studyRows,
       findReportProfile: async (owner: string, id: string) =>
         find(owner, id) && { id: aliceProfile, sex: "male", ancestry: "south_asian" },
       listMarkerHistory: async () => historyRows,
+      listTranslationJobTokens: async () => [],
       findReadJobTokens: async () => ({ usage: null, inputTokens: 10_000, outputTokens: 1_000 }),
       updateReportNote: async (owner: string, id: string, note: string | null) => {
         const report = find(owner, id);
@@ -227,6 +272,17 @@ const aliceProfile = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
 
 vi.mock("./reports.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
+vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return edge.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+}));
+
 vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
   listRemovablePaths: async (after?: string) => (after ? [] : store.queued.slice(0, 1000)),
   finishDeletions: async () => {},
@@ -243,8 +299,11 @@ vi.mock("../consents/consents.repo.js", () => ({
       : [];
   },
 }));
-const edge = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: edge.create } } }));
+const edge = vi.hoisted(() => ({ create: vi.fn(), insertLostUsage: vi.fn() }));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: edge.create } },
+}));
 
 const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
@@ -281,6 +340,8 @@ async function list() {
 }
 
 beforeEach(() => {
+  edge.create.mockReset();
+  edge.insertLostUsage.mockClear();
   store.reports.length = 0;
   store.files.length = 0;
   store.jobs.length = 0;
@@ -299,6 +360,41 @@ beforeEach(() => {
   consentVersions.clear();
   consentVersions.set("alice", policyVersion);
   env.CLAUDE_HARD_STOP = false;
+});
+
+test("GET /reports rejects a cursor longer than the stored microsecond timestamp", async () => {
+  const path = `/reports?profileId=${aliceProfile}&cursor=2026-01-01T00:00:00`;
+  expect((await call("GET", `${path}.123456Z`)).status).toBe(200);
+  const res = await call("GET", `${path}.1234567Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
+test("GET /reports rejects a cursor with year 0000", async () => {
+  const res = await call("GET", `/reports?profileId=${aliceProfile}&cursor=0000-01-01T00:00:00Z`);
+  expect(res.status).toBe(400);
+  expect(res.headers.get("Content-Type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 400 });
+});
+
+test("the picker requires a profile UUID and returns only the caller's reports", async () => {
+  const item = {
+    id: "00000000-0000-4000-8000-000000000123",
+    title: "Blood panel",
+    status: "done",
+    createdAt: new Date("2026-04-01T12:00:00Z"),
+  };
+  store.reports.push({ ...item, owner: "alice", profileId: aliceProfile });
+  const path = `/reports/siblings?profileId=${aliceProfile}`;
+  const response = await call("GET", path);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    items: [{ ...item, collectedAt: null, createdAt: item.createdAt.toISOString() }],
+  });
+  expect(await (await call("GET", path, "bob")).json()).toEqual({ items: [] });
+  expect((await call("GET", "/reports/siblings")).status).toBe(400);
+  expect((await call("GET", "/reports/siblings?profileId=bad")).status).toBe(400);
 });
 
 test("a PDF and a set of photos become two queued reports with their files in storage", async () => {
@@ -332,6 +428,32 @@ test("PDFs and photos in one upload become one report with one upload URL per fi
   expect(store.files.map((file) => file.name)).toEqual(["report.pdf", "report.pdf", "page.jpg"]);
 });
 
+test("POST /reports refuses HEIC before creating a report", async () => {
+  const { size } = await stat(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  const { res, body } = await create([{ name: "photo.heic", mime: "image/heic", size }]);
+  expect(res.status).toBe(400);
+  expect(body).toMatchObject({
+    detail: expect.stringContaining("Upload a PDF or photos in JPEG, PNG or WebP"),
+  });
+  expect(store.reports).toEqual([]);
+  expect(store.files).toEqual([]);
+});
+
+test("a renamed HEIC after a valid PDF prevents the entire upload", async () => {
+  const heic = await readFile(new URL("../../../fixtures/heic/photo.heic", import.meta.url));
+  const { body } = await create([pdf, { ...photo, size: heic.length }]);
+  uploadAll(body.uploadUrls, [pdf.size, heic.length]);
+  store.storage.readFileHeader
+    .mockResolvedValueOnce(Buffer.from("%PDF-"))
+    .mockResolvedValueOnce(Buffer.from(heic.subarray(0, 1024)));
+
+  const res = await call("POST", `/reports/${body.id}/uploaded`);
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({ title: "Upload a PDF or photos in JPEG, PNG or WebP" });
+  expect(store.jobs).toEqual([]);
+  expect(store.reports[0]?.status).toBe("draft");
+});
+
 test("21 files and a 30 MB file are refused with a 400", async () => {
   expect((await create(Array(21).fill(photo))).res.status).toBe(400);
   expect((await create([{ ...pdf, size: 30 * mb }])).res.status).toBe(400);
@@ -341,17 +463,25 @@ test("21 files and a 30 MB file are refused with a 400", async () => {
 test("a report lists its other documents, its skipped duplicates and a removed identity page", async () => {
   const { body } = await create([pdf]);
   store.files.length = 0;
-  const file = (name: string, pageClasses: string[] | null, skipReason: string | null = null) =>
+  const file = (
+    name: string,
+    pageClasses: string[] | null,
+    skipReason: string | null = null,
+    hasStoredCopy = true,
+  ) =>
     store.files.push({
       reportId: body.id,
       storagePath: "",
       size: 1,
       name,
+      mime: name.endsWith(".jpg") ? photo.mime : pdf.mime,
       pageClasses,
       skipReason,
+      hasStoredCopy,
     });
   file("lab-a.pdf", ["lab_panel", "lab_panel", "imaging_report"]);
   file("medical-reports.pdf", null, "duplicate");
+  file("deleted-copy.pdf", null, "duplicate", false);
   file("usg.pdf", ["imaging_report"]);
   file("mer-id.pdf", ["examination_form", "identity_document"]);
   file("aadhaar.jpg", ["identity_document"], "identity");
@@ -360,7 +490,9 @@ test("a report lists its other documents, its skipped duplicates and a removed i
 
   const res = await call("GET", `/reports/${body.id}`);
 
-  expect(((await res.json()) as { files: unknown }).files).toEqual({
+  const detail = (await res.json()) as { files: unknown };
+  expect(JSON.stringify(detail)).not.toContain('"mime"');
+  expect(detail.files).toEqual({
     otherDocuments: [{ name: "discharge.pdf", documentClass: "other" }],
     images: ["chest-xray.jpg"],
     duplicates: ["medical-reports.pdf"],
@@ -401,7 +533,7 @@ test("confirming twice adds one job", async () => {
   expect(store.jobs).toHaveLength(1);
 });
 
-test("deleting a report removes its files, and a processing report returns 409", async () => {
+test("deleting a report removes its files, and an unfinished read returns 409", async () => {
   const { body } = await create([pdf]);
   uploadAll(body.uploadUrls, [pdf.size]);
   expect((await call("DELETE", `/reports/${body.id}`)).status).toBe(204);
@@ -411,6 +543,7 @@ test("deleting a report removes its files, and a processing report returns 409",
   const busy = await create([pdf]);
   const report = store.reports.find((r) => r.id === busy.body.id);
   if (report) report.status = "processing";
+  store.jobs.push(busy.body.id);
   expect((await call("DELETE", `/reports/${busy.body.id}`)).status).toBe(409);
 });
 
@@ -600,12 +733,8 @@ test("an alert that a linked later ultrasound settles leaves the findings, the q
   if (report) report.status = "done";
   const line = "A 4.2 x 3.1 cm complex mass in the right adnexa.";
   const ultrasound = { kind: "ultrasound", bodyRegion: "Pelvis", result: null, measurements: [] };
-  store.visits.set(body.id, {
-    date: "2025-02-10",
-    labName: null,
-    markers: [],
-    studies: [{ ...ultrasound, id: "study-a", impression: line }],
-  });
+  if (report) report.createdAt = new Date("2025-02-10T00:00:00Z");
+  store.studyRows.push({ ...ultrasound, id: "study-a", impressionText: line, pageIndex: 0 });
   store.visits.set("report-b", {
     date: "2025-03-24",
     labName: null,
@@ -625,7 +754,7 @@ test("an alert that a linked later ultrasound settles leaves the findings, the q
     kind: "study_alert",
     severity: "risk",
     title: `Your ultrasound report says: "${line}"`,
-    body: "Your ultrasound report prints this line.",
+    body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
     citedKeys: [],
     citedStudyIds: ["study-a"],
   };
@@ -819,10 +948,93 @@ test("a done report lists its studies impression first, keeps a film with its X-
   expect(detail.moveFirst).toEqual([]);
 });
 
-test("a done report groups markers by catalog category with catalog copy, ranks move first and lists ratios, unmapped and unmeasured", async () => {
+test("a core marker printed as text counts as measured, so the score is not shown as capped", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) Object.assign(report, { status: "done", coverage: 50, score: 82 });
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 14 }),
+    stored({ markerKey: "glucose_fasting", value: 90 }),
+    stored({ markerKey: "hba1c", value: 5.2 }),
+    stored({ markerKey: "creatinine", value: 0.9 }),
+    stored({ markerKey: "alt", value: 22 }),
+    stored({ markerKey: "hdl_cholesterol", value: 58 }),
+    stored({ markerKey: "triglycerides", value: 95 }),
+    stored({ markerKey: "tsh", value: null, valueText: "<0.01" }),
+  );
+
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    header: {
+      coverage: { measured: 8, core: 16, pct: 50 },
+      capped: false,
+    },
+  });
+});
+
+test.each([false, true])(
+  "report detail hides reversed bounds with stored lab range %s",
+  async (legacy) => {
+    const { body } = await create([pdf]);
+    const report = store.reports.find((r) => r.id === body.id);
+    if (report) report.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "ferritin",
+        value: 5,
+        printedValue: 5,
+        printedUnit: "ng/mL",
+        unit: "ng/mL",
+        status: "risk",
+        calibratedLow: 30,
+        calibratedHigh: 13,
+        ...(legacy && { labRangeLow: 30, labRangeHigh: 13 }),
+      }),
+    );
+    const detail = await (await call("GET", `/reports/${body.id}`)).json();
+    const expected = {
+      markerKey: "ferritin",
+      status: "risk",
+      deviation: -1.471,
+      labRange: null,
+      unreadLabRange: legacy ? { printed: { low: 30, high: 13, unit: "ng/mL" } } : null,
+      calibratedRange: null,
+    };
+    expect(detail).toMatchObject({
+      moveFirst: [expected],
+      categories: [{ key: "iron", markers: [expected] }],
+    });
+  },
+);
+
+test("report detail ranks critical hemoglobin without a range before other risks", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
   if (report) report.status = "done";
+  store.markerRows.push(
+    stored({
+      markerKey: "glucose_fasting",
+      value: 160,
+      unit: "mg/dL",
+      status: "risk",
+      calibratedLow: 70,
+      calibratedHigh: 99,
+    }),
+    stored({ markerKey: "hemoglobin", value: 6, unit: "g/dL", status: "risk" }),
+  );
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    moveFirst: [
+      { markerKey: "hemoglobin", deviation: -Number.MAX_SAFE_INTEGER, calibratedRange: null },
+      { markerKey: "glucose_fasting", deviation: 2.103 },
+    ],
+  });
+});
+
+test("a done report groups markers by catalog category with catalog copy, ranks move first and lists ratios, unmapped and unmeasured", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) Object.assign(report, { status: "done", coverage: 19 });
   store.markerRows.push(
     stored({ markerKey: "hemoglobin", rawName: "Hb", valueText: "see above" }),
     stored({
@@ -1302,28 +1514,210 @@ test("a Hindi report with no translation keeps the Claude text in English and sa
   expect(detail.findings[0]?.title).toBe("TSH 12 has risk status");
 });
 
+const pressureRisk = stored({
+  markerKey: "systolic_bp",
+  value: 164,
+  unit: "mmHg",
+  status: "risk",
+});
+
+test("an open pressure risk precedes six watch findings and keeps stored questions", async () => {
+  const id = await doneReport();
+  store.markerRows.push(pressureRisk);
+  const titles = Array.from({ length: 6 }, (_, i) => `Measurement ${i + 1}`);
+  const questions = titles.map((title) => `What does ${title} mean?`);
+  store.insights.current = { doctorQuestions: questions };
+  for (const title of titles) {
+    store.findingRows.push({
+      kind: "study",
+      severity: "watch",
+      title,
+      body: "Review this result.",
+      citedKeys: [],
+      citedStudyIds: ["scan"],
+    });
+  }
+  const detail = await readJson(`/reports/${id}`);
+  expect(detail.findings.map(({ title }) => title)).toEqual([
+    "TSH 12 has risk status",
+    "Systolic blood pressure 164 mmHg has risk status",
+    ...titles,
+  ]);
+  expect(detail.doctorQuestions).toEqual(questions);
+  store.insights.current = { doctorQuestions: questions.slice(0, 5) };
+  expect((await readJson(`/reports/${id}`)).doctorQuestions).toEqual([
+    "My Systolic blood pressure is 164 mmHg. Should we retest or investigate?",
+    ...questions.slice(0, 5),
+  ]);
+});
+
+test("the owner sees each risk measurement once per study and keeps its stored body", async () => {
+  const id = await doneReport();
+  const liver = { key: "liver_length", value: 19, unit: "cm", status: "risk" };
+  const spleen = { key: "spleen_length", value: 18, unit: "cm", status: "risk" };
+  store.studyRows.push(
+    { id: "a", kind: "ultrasound", pageIndex: 0, measurements: [liver, spleen] },
+    { id: "b", kind: "ultrasound", pageIndex: 1, measurements: [liver] },
+  );
+  const title = "Liver length 19 cm has risk status";
+  const body = "The first scan lists a liver length of 19 cm.";
+  store.findingRows.push({
+    kind: "study",
+    severity: "risk",
+    title,
+    body,
+    citedKeys: [],
+    citedStudyIds: ["a"],
+  });
+  const detail = await readJson(`/reports/${id}`);
+  expect(detail.findings).toMatchObject([
+    { title: "TSH 12 has risk status" },
+    { title, body, citedStudyIds: ["a"] },
+    { title: "Spleen length 18 cm has risk status", citedStudyIds: ["a"] },
+    { title, citedStudyIds: ["b"] },
+  ]);
+  expect(detail.doctorQuestions).toEqual(["My TSH is 12. What could explain it?"]);
+});
+
+test("a translated owner report uses Hindi for restored and repaired risk text", async () => {
+  const id = await doneReport();
+  const name = "Hepatitis B surface antigen";
+  const title = `${name} null has risk status`;
+  store.markerRows.push(
+    pressureRisk,
+    stored({ markerKey: "hbsag", valueText: "Reactive", status: "risk" }),
+  );
+  store.findingRows.push({
+    kind: "risk",
+    severity: "risk",
+    title,
+    body: "This report has this result. Ask your doctor about this result.",
+    citedKeys: ["hbsag"],
+    citedStudyIds: [],
+  });
+  store.insights.current = {
+    doctorQuestions: [`My ${name} is  text. Should we retest or investigate?`],
+  };
+  expect((await readJson(`/reports/${id}`, "hi")).translation).toBe("missing");
+  store.insights.current = {
+    ...store.insights.current,
+    translations: { hi: { status: "done", text: { ...hindiText, [title]: "पुराना नतीजा" } } },
+  };
+  const detail = await readJson(`/reports/${id}`, "hi");
+  expect(detail.findings[0]?.title).toBe(hindiText["TSH 12 has risk status"]);
+  expect(detail.findings[1]?.title).toContain(`${name} Reactive जोखिम`);
+  expect(detail.findings[2]?.title).toContain("Systolic blood pressure 164 mmHg जोखिम");
+  for (const finding of detail.findings.slice(1)) expect(finding.body).toContain("नतीजा");
+  expect(detail.doctorQuestions).toHaveLength(2);
+  for (const question of detail.doctorQuestions) expect(question).toContain("जाँच");
+  expect(detail.doctorQuestions.join(" ")).toContain("Reactive");
+  expect(detail.doctorQuestions.join(" ")).toContain("164 mmHg");
+});
+
+const hindiResponse = {
+  content: [
+    {
+      type: "tool_use",
+      id: "toolu_1",
+      name: "write_hindi",
+      input: {
+        items: Object.values(hindiText).map((text, i) => ({ n: i + 1, text })),
+      },
+    },
+  ],
+  stop_reason: "tool_use",
+  usage: { input_tokens: 900, output_tokens: 400 },
+};
+
+test("a queued Hindi request returns 404 without calling Claude if the report was deleted", async () => {
+  const id = await doneReport();
+  const [, response] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.reports.pop();
+      store.insights.current = undefined;
+    }),
+    call("POST", `/reports/${id}/translation`),
+  ]);
+
+  expect(response.status).toBe(404);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("a queued Hindi request returns 409 without calling Claude if the report is no longer done", async () => {
+  const id = await doneReport();
+  const [, response] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.reports[0]!.status = "processing";
+    }),
+    call("POST", `/reports/${id}/translation`),
+  ]);
+
+  expect(response.status).toBe(409);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("a queued Hindi request sends only the current names, narrative, findings and questions", async () => {
+  const id = await doneReport();
+  const insights = store.insights.current;
+  const finding = store.findingRows[0]!;
+  const marker = store.markerRows[0]!;
+  store.insights.current = {
+    doctorQuestions: ["When should I check Ferritin?"],
+    narrative: { sections: [{ sentences: [{ text: "Ferritin is low." }] }] },
+  };
+  store.findingRows[0] = { ...finding, title: "Low Ferritin", body: "Check Ferritin again." };
+  store.markerRows[0] = stored({ markerKey: "ferritin" });
+  edge.create.mockResolvedValue(hindiResponse);
+
+  const [, response] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.insights.current = insights;
+      store.findingRows[0] = finding;
+      store.markerRows[0] = marker;
+    }),
+    call("POST", `/reports/${id}/translation`),
+  ]);
+
+  const [names, sentences] = edge.create.mock.calls[0]![0].messages[0].content;
+  expect(names.text).toContain("TSH");
+  expect(names.text).not.toContain("Ferritin");
+  expect(sentences.text).not.toContain("Ferritin");
+  for (const text of Object.keys(hindiText)) expect(sentences.text).toContain(text);
+  expect(await response.json()).toEqual({ status: "done" });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(store.insights.current).toMatchObject({ translations: { hi: { text: hindiText } } });
+});
+
+test("parallel Hindi requests for one report call Claude once", async () => {
+  const id = await doneReport();
+  edge.create.mockResolvedValue(hindiResponse);
+  const responses = await Promise.all([
+    call("POST", `/reports/${id}/translation`),
+    call("POST", `/reports/${id}/translation`),
+  ]);
+
+  for (const response of responses) expect(await response.json()).toEqual({ status: "done" });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
 test("translating a report calls Claude once, stores the Hindi text and its tokens, and a second call reuses it", async () => {
   const id = await doneReport();
-  edge.create.mockReset().mockResolvedValueOnce({
-    content: [
-      {
-        type: "tool_use",
-        id: "toolu_1",
-        name: "write_hindi",
-        input: {
-          items: Object.values(hindiText).map((text, i) => ({ n: i + 1, text })),
-        },
-      },
-    ],
-    stop_reason: "tool_use",
-    usage: { input_tokens: 900, output_tokens: 400 },
-  });
+  edge.create.mockResolvedValueOnce(hindiResponse);
 
   const first = await call("POST", `/reports/${id}/translation`);
   expect(await first.json()).toEqual({ status: "done" });
   const second = await call("POST", `/reports/${id}/translation`);
   expect(await second.json()).toEqual({ status: "done" });
   expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.insertLostUsage).toHaveBeenCalledOnce();
+  expect(edge.insertLostUsage).toHaveBeenCalledWith(
+    "alice",
+    expect.objectContaining({ inputTokens: 900, outputTokens: 400 }),
+    id,
+  );
   expect(store.insights.usage).toMatchObject({ inputTokens: 900, outputTokens: 400 });
 
   const detail = await readJson(`/reports/${id}`, "hi");
@@ -1363,4 +1757,458 @@ test("report detail and list translate a stored failure only for Hindi reads", a
   });
   expect(await uploaded.json()).toMatchObject({ error });
   expect(await (await read(path)).json()).toMatchObject({ error: report.error });
+});
+
+test("a clear resolved quote leaves no card, question or headline on report detail", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((r) => r.id === body.id)!.status = "done";
+  const line = "The mass has resolved.";
+  const study = {
+    id: "scan",
+    kind: "ultrasound",
+    impressionText: line,
+    measurements: [],
+    pageIndex: 0,
+    adequacy: "Inadequate" as string | null,
+  };
+  store.studyRows.push(study);
+  store.findingRows.push({
+    kind: "study_alert",
+    severity: "risk",
+    title: 'Your ultrasound report says: "The mass has resolved."',
+    body: "Old body.",
+    citedKeys: [],
+    citedStudyIds: ["scan"],
+  });
+  const text = "Ask your doctor about a line in your ultrasound report.";
+  store.insights.current = {
+    patterns: [],
+    doctorQuestions: [
+      'My ultrasound report says: "The mass has resolved." What does this line mean for me?',
+      "Other?",
+    ],
+    narrative: { sections: [{ heading: "The headline", sentences: [{ text, markerKeys: [] }] }] },
+  };
+  const path = `/reports/${body.id}`;
+  expect(await readJson(path)).toMatchObject({
+    findings: [
+      {
+        body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+      },
+    ],
+    narrative: { sections: [{ sentences: [{ text }] }] },
+  });
+  study.adequacy = null;
+  expect(await readJson(path)).toMatchObject({
+    findings: [],
+    settled: [],
+    doctorQuestions: ["Other?"],
+    narrative: { sections: [{ sentences: [] }] },
+  });
+});
+
+test("translation removes only the exact question of a retired alert", async () => {
+  const id = await doneReport();
+  const impression = "The mass has resolved";
+  const study = { id: "scan", kind: "ultrasound", impression, measurements: [] };
+  const ct = { ...study, id: "ct", kind: "ct", impression: "The mass has resolved, new nodule." };
+  store.visits.set(id, { date: "2025-03-01", markers: [], studies: [study, ct] });
+  const alert = {
+    kind: "study_alert",
+    severity: "risk",
+    title: 'Your ultrasound report says: "The mass has resolved"',
+    body: "Old body.",
+    citedKeys: [],
+    citedStudyIds: ["scan"],
+  };
+  store.findingRows.push(alert, {
+    ...alert,
+    title: 'Your CT scan report says: "The mass has resolved, new nodule."',
+    body: "Ask your doctor about this line of the report.",
+    citedStudyIds: ["ct"],
+  });
+  const retired =
+    'My ultrasound report says: "The mass has resolved" What does this line mean for me?';
+  const keep =
+    'My CT scan report says: "The mass has resolved, new nodule." What does this line mean for me?';
+  store.insights.current = { ...store.insights.current, doctorQuestions: [retired, keep] };
+  const translated = structuredClone(hindiResponse);
+  translated.content[0]!.input.items.splice(
+    3,
+    1,
+    { n: 4, text: 'आपकी CT स्कैन रिपोर्ट में लिखा है: "गांठ ठीक हो गई है, नई छोटी गांठ।"' },
+    { n: 5, text: "रिपोर्ट की इस पंक्ति के बारे में अपने डॉक्टर से पूछें।" },
+    {
+      n: 6,
+      text: 'मेरी CT स्कैन रिपोर्ट में लिखा है: "गांठ ठीक हो गई है, नई छोटी गांठ।" इसका क्या मतलब है?',
+    },
+  );
+  edge.create.mockResolvedValueOnce(translated);
+  const response = await call("POST", `/reports/${id}/translation`);
+  expect(await response.json()).toEqual({ status: "done" });
+  const english = edge.create.mock.calls[0]![0].messages[0].content[1].text;
+  expect(english).not.toContain(alert.title);
+  expect(english).not.toContain(retired);
+  expect(english).toContain(keep);
+});
+
+test("a page limit failure requires a new upload in either language", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((row) => row.id === body.id);
+  if (!report) throw new Error("Missing report");
+  report.status = "failed";
+  report.error = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({ canRetry: false });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    canRetry: false,
+    error: "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
+  });
+});
+
+test("report detail hides the calibrated range of a flagged reading", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(
+    stored({ markerKey: "ferritin", value: 80, unit: "ng/mL", calibratedHigh: 300 }),
+  );
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    categories: [{ key: "iron", markers: [{ status: "unknown", calibratedRange: null }] }],
+  });
+});
+
+test.each([
+  {
+    scenario: "a zero repeat that supplies the missing unit",
+    markerKey: "creatinine",
+    value: 0,
+    printedValue: 0,
+    unit: "mg/dL",
+    printedUnit: null,
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    expected: null,
+  },
+  {
+    scenario: "a zero value with converted units",
+    markerKey: "basophils_abs",
+    value: 0,
+    printedValue: 0,
+    unit: "10^3/µL",
+    printedUnit: "cells/µL",
+    labRangeLow: 0.1,
+    labRangeHigh: 0,
+    expected: null,
+  },
+  {
+    scenario: "a converted creatinine value",
+    markerKey: "creatinine",
+    value: 1,
+    printedValue: 88.4,
+    unit: "mg/dL",
+    printedUnit: "umol/L",
+    labRangeLow: 1.18,
+    labRangeHigh: 0.67,
+    expected: null,
+  },
+  {
+    scenario: "a matching value and unit",
+    markerKey: "ferritin",
+    value: 20,
+    printedValue: 20,
+    unit: "ng/mL",
+    printedUnit: "ng/mL",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    expected: { low: 30, high: 13, unit: "ng/mL" },
+  },
+  {
+    scenario: "a repeat with a different value in the same unit",
+    markerKey: "ferritin",
+    value: 5,
+    printedValue: 20,
+    unit: "ng/mL",
+    printedUnit: "ng/mL",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    expected: null,
+  },
+])("the marker page reports reversed bounds for $scenario", async ({ expected, ...row }) => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  store.markerRows.push(stored(row));
+  const res = await call("GET", `/reports/${body.id}/markers/${row.markerKey}`);
+  expect(await res.json()).toMatchObject({
+    marker: {
+      status: "unknown",
+      labRange: null,
+      unreadLabRange: { printed: expected },
+    },
+  });
+});
+
+async function printedMarkerDetail(sex: "other" | "male", input: EngineValue) {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const result = runEngine({
+    profile: { ageYears: 35, sex, ancestry: "unknown" },
+    values: [input],
+  }).markers[0]!;
+  store.markerRows.push(
+    stored({
+      markerKey: result.markerKey,
+      rawName: input.rawName,
+      value: result.value,
+      unit: result.unit,
+      printedValue: input.value,
+      printedUnit: input.unit,
+      labRangeLow: result.labRange?.low ?? null,
+      labRangeHigh: result.labRange?.high ?? null,
+      status: result.status === "unknown" ? null : result.status,
+      calibratedLow: result.calibrated?.optimalLow ?? null,
+      calibratedHigh: result.calibrated?.optimalHigh ?? null,
+    }),
+  );
+  const res = await call("GET", `/reports/${body.id}/markers/${result.markerKey}`);
+  return res.json();
+}
+
+test.each([
+  { rawName: "Hb", value: 14, unit: "gm%", labLow: 13, labHigh: 17 },
+  { rawName: "ESR", value: 10, unit: "mm/h", labLow: 0, labHigh: 15 },
+])("unflagged $rawName in $unit shows could not check when sex is unset", async (row) => {
+  const detail = await printedMarkerDetail("other", row);
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, unit: row.unit, value: row.value },
+    scoredUnknown: false,
+  });
+  expect(detail).not.toHaveProperty("marker.withheld");
+});
+
+test("flagged Hb in gm% keeps the lab flag explanation when the ranges match", async () => {
+  const detail = await printedMarkerDetail("male", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 16.5,
+    flag: "abnormal",
+  });
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, withheld: true, unit: "gm%", value: 14 },
+    scoredUnknown: false,
+  });
+});
+
+test("report detail does not attribute lab-only printed Hb bounds to a flag", async () => {
+  await printedMarkerDetail("other", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 17,
+  });
+  const detail = (await (await call("GET", `/reports/${store.reports[0]!.id}`)).json()) as Detail;
+  const marker = detail.categories[0]?.markers[0];
+  expect(marker).toMatchObject({
+    markerKey: "hemoglobin",
+    status: "unknown",
+    calibratedRange: null,
+  });
+  expect(marker).not.toHaveProperty("withheld");
+});
+
+test.each([
+  ["/cu.mm", 6000, false],
+  ["x10^3/µL", 6, false],
+  ["/cumm", 6000, true],
+] as const)(
+  "the WBC flag explanation depends on the printed unit %s when the lab range is missing",
+  async (printedUnit, printedValue, withheld) => {
+    const { body } = await create([pdf]);
+    store.reports.find((report) => report.id === body.id)!.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "wbc_count",
+        value: 6,
+        unit: "10^3/µL",
+        printedUnit,
+        printedValue,
+        calibratedLow: 4,
+        calibratedHigh: 10,
+      }),
+    );
+    const res = await call("GET", `/reports/${body.id}/markers/wbc_count`);
+    const detail = await res.json();
+    expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+    if (withheld) expect(detail).toHaveProperty("marker.withheld", true);
+    else expect(detail).not.toHaveProperty("marker.withheld");
+  },
+);
+
+test("a held neutrophil row suppresses the flag explanation only for its own family", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const count = { unit: "10^3/µL", printedUnit: "/cumm", calibratedLow: 2, calibratedHigh: 7 };
+  store.markerRows.push(
+    stored({ ...count, markerKey: "neutrophils_abs", value: 4.2, printedValue: 4200 }),
+    stored({
+      markerKey: "neutrophils_pct",
+      value: 7500,
+      unit: "/cu.mm",
+      printedUnit: "/cu.mm",
+      printedValue: 7500,
+    }),
+    stored({ ...count, markerKey: "lymphocytes_abs", value: 2.5, printedValue: 2500 }),
+  );
+  const path = `/reports/${body.id}/markers`;
+  const detail = await (await call("GET", `${path}/neutrophils_abs`)).json();
+  expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+  expect(detail).not.toHaveProperty("marker.withheld");
+  expect(await (await call("GET", `${path}/lymphocytes_abs`)).json()).toMatchObject({
+    marker: { status: "unknown", withheld: true },
+  });
+});
+
+test("a withheld ferritin reading shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ferritin = { markerKey: "ferritin", unit: "ng/mL", value: 80, status: null };
+  store.markerRows.push(stored({ ...ferritin, calibratedHigh: 300 }));
+  store.historyRows.push({
+    ...ferritin,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/ferritin`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 80, status: "unknown" }],
+    watchRange: null,
+  });
+});
+
+test("stored inflammation copy reflects withheld ferritin in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "ferritin", value: 80, calibratedLow: 45 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "anaemia_of_inflammation",
+        whatItSuggests: "Ferritin is not low.",
+        matched: [],
+      },
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check ferritin.") }],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise Ferritin की जाँच नहीं कर सका।") }],
+  });
+});
+
+test("stored thyroid copy reflects a withheld free T4 in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "free_t4", value: 1.2, calibratedLow: 0.9 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "subclinical_hypothyroidism",
+        whatItSuggests: "Free T4 is still in range.",
+        matched: [],
+      },
+    ],
+    doctorQuestions: [
+      "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?",
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check free T4.") }],
+    doctorQuestions: ["My TSH is high. Should we retest in 8 to 12 weeks?"],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise free T4 की जाँच नहीं कर सका।") }],
+  });
+});
+
+test("printed units preserve urgency and exclude unchecked ESR from the score", async () => {
+  const id = await doneReport();
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "gm%", status: "risk" }),
+    stored({ markerKey: "esr", value: 12, unit: "mm/h", labRangeLow: 20, labRangeHigh: 1 }),
+  );
+  expect(await (await read(`/reports/${id}/markers/hemoglobin`)).json()).toMatchObject({
+    urgent: true,
+  });
+  expect(await (await read(`/reports/${id}/markers/esr`)).json()).toMatchObject({
+    scoredUnknown: false,
+    urgent: false,
+  });
+});
+
+test("the marker page explains the unreadable range penalty only in a scored mean", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  const path = `/reports/${body.id}/markers`;
+  const unread = { markerKey: "ferritin", value: 20, labRangeLow: 30, labRangeHigh: 13 };
+  store.markerRows.push(stored({ ...unread, unit: "ng/mL" }));
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "g/dL", status: "risk" }),
+  );
+  for (const key of ["hemoglobin", "ferritin"]) {
+    expect(await (await read(`${path}/${key}`)).json()).toMatchObject({
+      scoredUnknown: key === "ferritin",
+      urgent: key === "hemoglobin",
+    });
+  }
+  store.markerRows[0] = stored({ ...unread, unit: "ng/mL", calibratedHigh: 300 });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({
+    scoredUnknown: false,
+    marker: { status: "unknown", calibratedRange: null, withheld: true },
+  });
+  store.markerRows[0] = stored({ ...unread, unit: "cups" });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  expect(await (await read(`/reports/${body.id}`, "hi")).json()).toMatchObject({
+    header: { formula: expect.stringContaining("20 अंक") },
+  });
+});
+
+test("the report shows both dimensions of an older scan in the stored unit", async () => {
+  const id = await doneReport();
+  const row = { key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };
+  const study = { id: "s1", kind: "ultrasound", pageIndex: 0, measurements: [row] };
+  store.studyRows.push(study);
+  expect(await readJson(`/reports/${id}`)).toMatchObject({
+    studies: [{ measurements: [{ ...row, valueText: "13 x 5" }] }],
+  });
+  expect(row.valueText).toBe("130 x 50");
+});
+
+test("a withheld calculation shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", value: 1.5, status: null };
+  store.markerRows.push(stored({ ...ratio, derived: true, calibratedHigh: 2 }));
+  store.historyRows.push({
+    ...ratio,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/tg_hdl_ratio`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 1.5, status: "unknown" }],
+    watchRange: null,
+  });
 });

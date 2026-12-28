@@ -368,9 +368,9 @@
     },
     "capped": false,
     "tier": "gold",
-    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
   },
-  "verdict": "7 of 12 markers sit in your calibrated ranges. HbA1c is the one to move first.",
+  "verdict": "7 of 12 markers sit in your calibrated ranges. HbA1c is the one to move first. Markers that we could not check: 1.",
   "moveFirst": [
     {
       "markerKey": "hba1c",
@@ -615,7 +615,7 @@
       "whatItSuggests": "Your blood sugar is above the optimal range but below the diabetes range. Many people in this range can lower it.",
       "whatToDo": "Retest HbA1c and fasting glucose in 3 to 6 months. Ask your doctor about a plan to lower your blood sugar.",
       "askDoctor": [
-        "My blood sugar is in the prediabetes range. How often should I retest it?"
+        "A blood sugar value is at risk status. What should I do about this result?"
       ],
       "sources": [
         {
@@ -646,7 +646,7 @@
     "How often should I retest my lipids and HbA1c?",
     "Do my values suggest insulin resistance?",
     "Should I have a fasting insulin test with my next HbA1c?",
-    "My blood sugar is in the prediabetes range. How often should I retest it?",
+    "A blood sugar value is at risk status. What should I do about this result?",
     "My HbA1c is 6.6 %. Should we retest or investigate?"
   ]
 }

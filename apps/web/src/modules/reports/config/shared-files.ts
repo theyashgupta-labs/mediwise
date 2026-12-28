@@ -1,5 +1,4 @@
-import { getT } from "@/common/hooks/use-locale";
-
+const maxShareAgeMs = 10 * 60 * 1000;
 const shareCache = "mediwise-share";
 const shareKey = "/share-target/files";
 
@@ -8,22 +7,54 @@ export function validateUploadSearch(search: Record<string, unknown>): { shared?
   return search.shared === 1 || search.shared === "1" ? { shared: 1 } : {};
 }
 
-/**
- * Reads the files that `sw.js` kept from a share, then deletes them from Cache Storage.
- *
- * @remarks
- * The cache name and key must match `public/sw.js`. After this call the files live only in page memory.
- */
-export async function takeSharedFiles(): Promise<File[]> {
-  if (!("caches" in window)) return [];
-  const response = await caches.match(shareKey, { cacheName: shareCache });
-  await caches.delete(shareCache);
-  if (!response) return [];
+async function freshShare(response: Response) {
   const form = await response.formData();
-  return form.getAll("files").filter((file) => file instanceof File);
+  const age = Date.now() - Number(form.get("sharedAt"));
+  return age >= 0 && age <= maxShareAgeMs ? form : null;
 }
 
-/** Tells the user how many shared files we added and what to do next. */
-export function sharedFilesLine(count: number) {
-  return getT().reports.upload.shared(count);
+export async function clearSharedFiles() {
+  if ("caches" in globalThis) await caches.delete(shareCache);
+}
+
+/** Startup cleanup runs before the upload page can warn about an unparseable share. */
+export async function clearExpiredShare() {
+  if (!("caches" in globalThis)) return;
+  const response = await caches.match(shareKey, { cacheName: shareCache });
+  if (!response) return;
+  const keep = await freshShare(response).catch(
+    () => "location" in globalThis && /shared(=|%3D)1/i.test(location.search),
+  );
+  if (!keep) await clearSharedFiles();
+}
+
+/**
+ * Returns readable files from the last ten minutes and flags any read failure.
+ *
+ * @remarks
+ * A share with no valid `sharedAt` counts as expired. Both share writers must use the same cache name, key and field.
+ */
+export async function takeSharedFiles() {
+  const files: File[] = [];
+  let unreadable = false;
+  if (!("caches" in globalThis)) return { files, unreadable };
+  try {
+    const response = await caches.match(shareKey, { cacheName: shareCache });
+    await clearSharedFiles().catch(() => undefined);
+    if (!response) return { files, unreadable };
+    const form = await freshShare(response);
+    for (const file of form?.getAll("files") ?? []) {
+      if (!(file instanceof File)) continue;
+      try {
+        const firstByte = await file.slice(0, 1).arrayBuffer();
+        if (firstByte.byteLength > 0) files.push(file);
+        else unreadable = true;
+      } catch {
+        unreadable = true;
+      }
+    }
+  } catch {
+    unreadable = true;
+  }
+  return { files, unreadable };
 }

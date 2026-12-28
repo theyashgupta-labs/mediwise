@@ -1,4 +1,5 @@
 import { getIntlTag, getT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import type { Status } from "@/common/utils/status";
 import type { Bounds } from "../types";
 
@@ -21,15 +22,18 @@ export function nameInSentence(name: string) {
  * Writes the one sentence that says where the value sits for this person.
  *
  * @remarks
- * Without a catalog watch band the engine scored against the lab range, so a risk value is outside the lab range.
+ * Text rules and urgent limits can flag a result even when the lab supplied no range.
  */
 export function statusSentence(
   name: string,
   status: Status,
   deviation: number | null,
   hasWatch: boolean,
+  range: "available" | "urgent" | "missing" = "available",
+  scoredUnknown = false,
+  withheld = false,
 ) {
-  const t = getT().markers;
+  const t = markersMessages(getT());
   const side = t.side[!deviation ? "outside" : deviation > 0 ? "above" : "below"];
   const inSentence = nameInSentence(name);
   switch (status) {
@@ -38,15 +42,23 @@ export function statusSentence(
     case "watch":
       return t.sentence.watch(inSentence, side);
     case "risk":
-      return t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"]);
+      return range === "available"
+        ? t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"])
+        : t.sentence[range];
     case "unknown":
-      return t.sentence.unknown;
+      if (withheld) return t.sentence.withheld;
+      return scoredUnknown ? t.sentence.scoredUnknown : t.sentence.unknown;
   }
 }
 
+export function roundedDelta(current: number, previous: number, precision: number) {
+  const delta = Number((current - previous).toFixed(4));
+  return Number(delta.toFixed(precision));
+}
+
 export function formatDelta(current: number, previous: number, precision: number) {
-  const delta = Number((current - previous).toFixed(precision));
-  if (delta === 0) return getT().markers.noChange;
+  const delta = roundedDelta(current, previous, precision);
+  if (delta === 0) return markersMessages(getT()).noChange;
   return `${delta > 0 ? "+" : "−"}${formatValue(Math.abs(delta), precision)}`;
 }
 

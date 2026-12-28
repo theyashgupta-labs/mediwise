@@ -11,6 +11,7 @@ import {
   reports,
   reportFiles,
   reportMarkers,
+  storageDeletions,
   studies,
 } from "../../db/schema.js";
 import {
@@ -20,6 +21,8 @@ import {
   deleteFinishedJobs,
   deleteEmptyFailures,
   deleteOldDrafts,
+  dropExpiredOriginals,
+  listExpiredReports,
 } from "./retention.repo.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -57,6 +60,31 @@ test("the sweep deletes done and failed jobs older than 30 days and never a queu
 
   expect(await statusesOf(old)).toEqual(["paused_budget", "queued", "running"]);
   expect(await statusesOf(recent)).toEqual([...statuses].toSorted());
+});
+
+test("the sweep keeps coverage until the saved report is deleted", async () => {
+  const profileId = randomUUID();
+  const reportId = randomUUID();
+  await db.insert(profiles).values({
+    id: profileId,
+    ownerUserId: randomUUID(),
+    name: "Test",
+    relation: "self",
+    ancestry: "unknown",
+  });
+  await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf", status: "done" });
+  const id = await insertJob("done", daysAgo(45), reportId);
+  const uncovered = await insertJob("failed", daysAgo(45), reportId);
+  await db
+    .update(jobs)
+    .set({ payload: { reportId, covered: ["a".repeat(64)] } })
+    .where(eq(jobs.id, id));
+
+  await deleteFinishedJobs(daysAgo(30));
+  expect(await statusesOf([id, uncovered])).toEqual(["done"]);
+  await db.delete(reports).where(eq(reports.id, reportId));
+  await deleteFinishedJobs(daysAgo(30));
+  expect(await statusesOf([id])).toEqual([]);
 });
 
 test("the sweep keeps a done job of the current month, which the spend cap still counts", async () => {
@@ -147,6 +175,84 @@ test("the sweep deletes cleared questions after 90 days but keeps a charged one 
   ).toEqual([]);
 });
 
+test("the sweep drops all remaining files only when an original has expired", async () => {
+  const ownerUserId = randomUUID();
+  const [profile] = await db
+    .insert(profiles)
+    .values({ ownerUserId, name: "Test", relation: "self", ancestry: "unknown" })
+    .returning();
+  const [report] = await db
+    .insert(reports)
+    .values({ profileId: profile!.id, sourceKind: "pdf", status: "queued" })
+    .returning();
+  const reportId = report!.id;
+  const file = { reportId, size: 1, mime: "application/pdf" };
+  const old = randomUUID();
+  const young = randomUUID();
+  const classified = randomUUID();
+  const duplicate = randomUUID();
+  await db.insert(reportFiles).values([
+    { ...file, storagePath: old },
+    { ...file, storagePath: young },
+    { ...file, storagePath: classified, pageClasses: ["lab_panel"] },
+    { ...file, storagePath: randomUUID() },
+    { ...file, storagePath: duplicate, skipReason: "duplicate" },
+  ]);
+  const expired = sql`now() + interval '129 minutes'`;
+  await db.insert(storageDeletions).values([
+    { storagePath: young, verifyAfter: sql`now() + interval '190 minutes'` },
+    { storagePath: classified, verifyAfter: expired },
+  ]);
+  const readFiles = () =>
+    db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId)).orderBy(reportFiles.id);
+  const before = await readFiles();
+  await dropExpiredOriginals(ownerUserId, reportId);
+  expect(await readFiles()).toEqual(before);
+
+  await db.insert(storageDeletions).values({ storagePath: old, verifyAfter: expired });
+  await db.update(reports).set({ status: "paused" }).where(eq(reports.id, reportId));
+  expect(await listExpiredReports()).toContainEqual({
+    id: reportId,
+    owner: ownerUserId,
+    status: "paused",
+  });
+  await dropExpiredOriginals(ownerUserId, reportId);
+  await db.update(reports).set({ status: "done" }).where(eq(reports.id, reportId));
+  expect((await listExpiredReports()).map((row) => row.id)).not.toContain(reportId);
+  await dropExpiredOriginals(ownerUserId, reportId);
+  expect(await readFiles()).toEqual(before);
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, reportId));
+  await dropExpiredOriginals(ownerUserId, reportId);
+  expect(await readFiles()).toEqual(
+    before.map((row) => ({ ...row, skipReason: row.skipReason ?? "identity" })),
+  );
+});
+
+test("the sweep keeps an expired original during a reread with saved results", async () => {
+  const ownerUserId = randomUUID();
+  const [profile] = await db
+    .insert(profiles)
+    .values({ ownerUserId, name: "Test", relation: "self", ancestry: "unknown" })
+    .returning();
+  const [report] = await db
+    .insert(reports)
+    .values({ profileId: profile!.id, sourceKind: "pdf", status: "processing", patterns: [] })
+    .returning();
+  const reportId = report!.id;
+  const storagePath = randomUUID();
+  const before = await db
+    .insert(reportFiles)
+    .values({ reportId, storagePath, size: 1, mime: "application/pdf", pageClasses: null })
+    .returning();
+  await db.insert(storageDeletions).values({ storagePath, verifyAfter: daysAgo(1) });
+
+  expect((await listExpiredReports()).map((row) => row.id)).not.toContain(reportId);
+  await dropExpiredOriginals(ownerUserId, reportId);
+  expect(await db.select().from(reportFiles).where(eq(reportFiles.reportId, reportId))).toEqual(
+    before,
+  );
+});
+
 test("all owners lose expired drafts and empty failures while markers or studies protect failed reads", async () => {
   const owners = await db
     .insert(profiles)
@@ -159,6 +265,8 @@ test("all owners lose expired drafts and empty failures while markers or studies
       })),
     )
     .returning();
+  const ownerIds = owners.map(({ id }) => id);
+  await db.update(profiles).set({ yearReviewIntro: "intro" }).where(inArray(profiles.id, ownerIds));
   const old = {
     profileId: owners[0]!.id,
     sourceKind: "pdf" as const,
@@ -190,6 +298,9 @@ test("all owners lose expired drafts and empty failures while markers or studies
     .values({ reportId, reportFileId: file!.id, kind: "other", pageIndex: 0 });
   await deleteOldDrafts(daysAgo(1 / 24));
   await deleteEmptyFailures(daysAgo(30));
+  const saved = await db.select().from(profiles).where(inArray(profiles.id, ownerIds));
+  expect(saved.find(({ id }) => id === old.profileId)?.yearReviewIntro).toBeNull();
+  expect(saved.find(({ id }) => id === owners[1]!.id)?.yearReviewIntro).toBe("intro");
   const ids = rows.map((r) => r.id);
   const kept = await db.select({ id: reports.id }).from(reports).where(inArray(reports.id, ids));
   expect(kept.map((r) => r.id).sort()).toEqual(ids.slice(3).sort());

@@ -10,9 +10,11 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { useAfterMenuClose } from "@/common/hooks/use-after-menu-close";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { assistantMessages } from "@/config/messages/assistant";
 import { GlassButton } from "@/common/components/surface/glass";
 import { IconAction } from "@/common/components/icon-action";
 import {
@@ -32,7 +34,7 @@ type ReportToolbarProps = {
   assistantOn: boolean;
   title: ReactNode;
   share: ReactNode;
-  focusTitleRef: RefObject<boolean>;
+  actionsRef: RefObject<HTMLButtonElement | null>;
   onRename: () => void;
   onDelete: () => void;
 };
@@ -43,16 +45,18 @@ export function ReportToolbar({
   assistantOn,
   title,
   share,
-  focusTitleRef,
+  actionsRef,
   onRename,
   onDelete,
 }: ReportToolbarProps) {
+  const focusTitleRef = useRef(false);
   const t = useT();
+  const reportText = reportMessages(t);
   const deleteReport = useAfterMenuClose(onDelete);
   const { header, status } = detail;
   const description = [
     (header.titleEdited || !header.title) && formatReportDate(header.collectedAt, detail.createdAt),
-    detail.labs.length > 0 && t.report.labs(detail.labs),
+    detail.labs.length > 0 && reportText.labs(detail.labs),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -60,14 +64,14 @@ export function ReportToolbar({
   const tools = (
     <>
       {status === "done" && (
-        <IconAction label={t.report.compare} asChild>
+        <IconAction label={reportText.compare} asChild>
           <Link to="/compare" search={{ b: reportId }} data-testid="report-compare-link">
             <GitCompareArrows aria-hidden />
           </Link>
         </IconAction>
       )}
       {status === "done" && (
-        <IconAction label={t.report.export} asChild>
+        <IconAction label={reportText.export} asChild>
           <Link
             to="/reports/$reportId/export"
             params={{ reportId }}
@@ -81,7 +85,7 @@ export function ReportToolbar({
       {status === "done" && share}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconAction label={t.shell.moreActions} data-testid="overflow-menu">
+          <IconAction ref={actionsRef} label={t.shell.moreActions} data-testid="overflow-menu">
             <EllipsisVertical aria-hidden />
           </IconAction>
         </DropdownMenuTrigger>
@@ -104,19 +108,17 @@ export function ReportToolbar({
             }}
           >
             <Pencil aria-hidden />
-            {t.report.rename.open}
+            {reportText.rename.open}
           </DropdownMenuItem>
-          {status !== "processing" && (
-            <DropdownMenuItem
-              variant="destructive"
-              className="min-h-11 md:min-h-8"
-              data-testid="report-delete"
-              onSelect={deleteReport.onSelect}
-            >
-              <Trash2 aria-hidden />
-              {t.report.delete}
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            variant="destructive"
+            className="min-h-11 md:min-h-8"
+            data-testid="report-delete"
+            onSelect={deleteReport.onSelect}
+          >
+            <Trash2 aria-hidden />
+            {reportText.delete}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -149,7 +151,7 @@ export function ReportToolbar({
             <GlassButton asChild className="h-auto min-h-9 max-w-full py-1.5 whitespace-normal">
               <Link to="/ask" search={{ report: reportId }} data-testid="report-ask-link">
                 <MessagesSquare aria-hidden />
-                {t.assistant.askReport}
+                {assistantMessages(t).askReport}
               </Link>
             </GlassButton>
           )}
@@ -161,19 +163,19 @@ export function ReportToolbar({
           data-testid="report-date-ambiguous"
         >
           <CalendarClock className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {t.report.dateAmbiguous}
+          {reportText.dateAmbiguous}
         </p>
       )}
       {status === "paused" && (
         <p className="flex items-center gap-3 text-muted-foreground">
           <CirclePause className="size-5" aria-hidden />
-          {t.report.paused}
+          {reportText.paused}
         </p>
       )}
       {inProgress(status) && status !== "paused" && (
         <p className="flex items-center gap-3 text-muted-foreground">
           <LoaderCircle className="size-5 animate-spin" aria-hidden />
-          {t.report.reading}
+          {reportText.reading}
         </p>
       )}
     </>

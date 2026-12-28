@@ -1,6 +1,7 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import {
+  hashUserId,
   isAccountDeleted,
   lockActiveAccount,
   lockUserCredits,
@@ -8,20 +9,42 @@ import {
 } from "../../db/deleted-accounts.js";
 import {
   balance,
+  chargedQuestionsOf,
   type CreditUsage,
   findCreditUsage as readCreditUsage,
   findQuestionCounts as readQuestionCounts,
+  ledgerOf,
+  packCount,
+  type QuestionCounts,
+  readCount,
+  rowCount,
+  waitingReportsOf,
 } from "../../db/fragments.js";
-import { creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
+import { assistantQuestions, creditsLedger, jobs, profiles, reports } from "../../db/schema.js";
 
 export { lockUserCredits, type Tx };
 
-export async function findBalance(userId: string) {
+export async function findCreditSummary(userId: string) {
+  const charged = db
+    .select({ total: rowCount })
+    .from(assistantQuestions)
+    .where(chargedQuestionsOf(userId));
+  const waiting = db
+    .select({ total: rowCount })
+    .from(reports)
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(waitingReportsOf(userId));
   const [row] = await db
-    .select({ balance })
+    .select({
+      balance,
+      reads: readCount,
+      packs: packCount,
+      charged: sql<number>`(${charged})`,
+      waiting: sql<number>`(${waiting})`,
+    })
     .from(creditsLedger)
-    .where(eq(creditsLedger.userId, userId));
-  return row?.balance ?? 0;
+    .where(ledgerOf(userId));
+  return row!;
 }
 
 export function findCreditUsage(userId: string) {
@@ -116,16 +139,28 @@ export async function refundReportCredit(
   });
 }
 
+/** A retry must still succeed when the original purchase spent the last credit. */
 export async function debitQuestionPack(
   userId: string,
   note: string,
   canDebit: (usage: CreditUsage) => boolean,
+  requestId: string,
+  hasQuestions: (counts: QuestionCounts) => boolean,
 ) {
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, userId);
+    const paymentRef = `questions:${hashUserId(`${userId}:${requestId}`)}`;
+    const purchases = await tx
+      .select({ id: creditsLedger.id })
+      .from(creditsLedger)
+      .where(eq(creditsLedger.paymentRef, paymentRef));
     const usage = await readCreditUsage(userId, tx);
+    if (purchases.length) return usage.balance;
+    if (hasQuestions(await readQuestionCounts(userId, tx))) return usage.balance;
     if (!canDebit(usage)) return undefined;
-    await tx.insert(creditsLedger).values({ userId, delta: -1, reason: "questions", note });
+    await tx
+      .insert(creditsLedger)
+      .values({ userId, delta: -1, reason: "questions", note, paymentRef });
     return usage.balance - 1;
   });
 }

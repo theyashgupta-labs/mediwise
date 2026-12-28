@@ -1,0 +1,14 @@
+{
+  "otherRegion": { "bodyRegion": "Breast", "impression": "Both breasts are normal." },
+  "repeat": {
+    "id": "second-pelvis",
+    "performedAt": "2025-03-20",
+    "impression": "A mass persists in the right adnexa."
+  },
+  "delayed": { "reportId": "delayed", "date": "2025-04-02", "performedAt": "2025-03-12" },
+  "beforeAlert": { "performedAt": "2025-02-09" },
+  "outside": {
+    "bodyRegion": "Whole abdomen",
+    "impression": "A mass persists in the right adnexa."
+  }
+}

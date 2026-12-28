@@ -1,7 +1,9 @@
 import { maxFiles, maxTotalBytes } from "@mediwise/shared";
 import { CircleCheck, Info, X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
 import { IconButton } from "@/common/components/controls/icon-button";
 import { Progress } from "@/components/ui/progress";
 import { megabytes } from "../config/files";
@@ -15,6 +17,7 @@ type FilePreviewListProps = {
   photoFlags: (PhotoFlags | undefined)[];
   uploading: boolean;
   onRemove: (index: number) => void;
+  onEmpty?: () => void;
 };
 
 const browserImages = ["image/jpeg", "image/png", "image/webp"];
@@ -42,22 +45,31 @@ export function FilePreviewList({
   photoFlags,
   uploading,
   onRemove,
+  onEmpty,
 }: FilePreviewListProps) {
-  const t = useT();
+  const t = reportsMessages(useT());
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const total = files.reduce((sum, file) => sum + file.size, 0);
+
+  function remove(index: number) {
+    flushSync(() => onRemove(index));
+    const target = removeButtons.current[index] ?? removeButtons.current[index - 1];
+    if (target) target.focus();
+    else onEmpty?.();
+  }
+
   return (
     <section
-      aria-label={t.reports.upload.selected}
+      aria-label={t.upload.selected}
+      data-card
       className="overflow-hidden rounded-xl border bg-card"
     >
       <p className="flex justify-between gap-4 border-b px-4 py-2 text-xs text-muted-foreground">
         <span>
-          <MonoNumbers text={t.reports.upload.fileCount(files.length, maxFiles)} />
+          <MonoNumbers text={t.upload.fileCount(files.length, maxFiles)} />
         </span>
         <span>
-          <MonoNumbers
-            text={t.reports.upload.totalSize(megabytes(total), maxTotalBytes / 1024 / 1024)}
-          />
+          <MonoNumbers text={t.upload.totalSize(megabytes(total), maxTotalBytes / 1024 / 1024)} />
         </span>
       </p>
       <ul className="divide-y">
@@ -73,14 +85,11 @@ export function FilePreviewList({
                 <p className="flex items-baseline justify-between gap-3">
                   <span className="truncate text-sm font-medium">{file.name}</span>
                   <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                    {uploading ? `${percent}%` : t.reports.upload.fileSize(megabytes(file.size))}
+                    {uploading ? `${percent}%` : t.upload.fileSize(megabytes(file.size))}
                   </span>
                 </p>
                 {uploading && (
-                  <Progress
-                    value={percent}
-                    aria-label={t.reports.upload.uploadingFile(file.name)}
-                  />
+                  <Progress value={percent} aria-label={t.upload.uploadingFile(file.name)} />
                 )}
                 {photoWarnings(photoFlags[index]).map((warning) => (
                   <p
@@ -96,13 +105,16 @@ export function FilePreviewList({
                 percent === 100 && (
                   <CircleCheck
                     className="size-4 shrink-0 text-primary"
-                    aria-label={t.reports.upload.uploaded}
+                    aria-label={t.upload.uploaded}
                   />
                 )
               ) : (
                 <IconButton
-                  onClick={() => onRemove(index)}
-                  label={t.reports.upload.remove(file.name)}
+                  ref={(button) => {
+                    removeButtons.current[index] = button;
+                  }}
+                  onClick={() => remove(index)}
+                  label={t.upload.remove(file.name)}
                 >
                   <X aria-hidden />
                 </IconButton>

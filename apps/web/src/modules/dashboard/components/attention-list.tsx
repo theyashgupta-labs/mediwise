@@ -4,42 +4,50 @@ import { useState } from "react";
 import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
-import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
+import { dashboardMessages } from "@/config/messages/dashboard";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue, markerLink, studiesLink } from "@/modules/reports";
-import { type AttentionFilter, attentionFilters, matchesFilter } from "../config/attention-filter";
-import type { AttentionItem } from "../types";
+import {
+  type AttentionFilter,
+  attentionFilters,
+  matchesFilter,
+  showsNoChange,
+} from "../config/attention-filter";
+import type { AttentionItem, Dashboard } from "../types";
 import { TrendsLink } from "./trends-link";
 
 type AttentionListProps = {
   items: AttentionItem[];
+  latestUnchecked?: boolean;
+  uncheckedCause?: Dashboard["uncheckedCause"];
   first: number;
 };
 
-const dateOptions = { day: "numeric", month: "short", year: "numeric" } as const;
-
 function AttentionRow({ item }: { item: AttentionItem }) {
-  const text = useT().dashboard.attention;
-  const date = formatPlainDate(item.date, dateOptions);
-  const change =
-    item.kind === "marker" && item.previous
-      ? text.change(
-          formatDelta(item.value, item.previous.value, item.precision),
-          formatPlainDate(item.previous.date, dateOptions),
-        )
-      : undefined;
-  const worsening = item.kind === "marker" && item.direction === "worsening";
-  const detail =
-    item.kind === "alert" ? text.study : worsening && change ? text.worsening(change) : change;
+  const text = dashboardMessages(useT()).attention;
+  const date = formatShortPlainDate(item.date);
+  let detail = item.kind === "alert" ? text.study : undefined;
+  if (item.kind === "marker" && item.previous) {
+    const change = text.change(
+      formatDelta(item.value, item.previous.value, item.precision),
+      formatShortPlainDate(item.previous.date),
+    );
+    detail = showsNoChange(item)
+      ? text.stable(change)
+      : item.direction === "worsening"
+        ? text.worsening(change)
+        : change;
+  }
   return (
     <Link
       {...(item.kind === "marker"
         ? markerLink(item.reportId, item.markerKey)
         : studiesLink(item.reportId))}
       data-testid="attention-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 lg:gap-x-4">
         <span className="min-w-0 flex-1 basis-24">
@@ -67,18 +75,26 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   );
 }
 
-export function AttentionList({ items, first }: AttentionListProps) {
-  const t = useT();
-  const text = t.dashboard.attention;
+export function AttentionList({
+  items,
+  first,
+  latestUnchecked = false,
+  uncheckedCause,
+}: AttentionListProps) {
+  const t = dashboardMessages(useT());
+  const text = t.attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
   const filterable = items.length > first;
   const filter = filterable ? picked : "all";
   const shown = items.filter((item) => matchesFilter(item, filter));
   return (
     <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
-      {items.length === 0 ? (
-        <p className="rounded-xl border bg-card p-4 text-muted-foreground">{text.none}</p>
-      ) : (
+      {(latestUnchecked || items.length === 0) && (
+        <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
+          {latestUnchecked ? uncheckedMessage(text, uncheckedCause) : text.none}
+        </p>
+      )}
+      {items.length > 0 && (
         <div className="space-y-3">
           {filterable && (
             <div role="group" aria-label={text.filter} className="flex flex-wrap gap-2">
@@ -97,7 +113,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
             </div>
           )}
           {shown.length === 0 ? (
-            <p className="rounded-xl border bg-card p-4 text-muted-foreground">
+            <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
               {text.noneInFilter}
             </p>
           ) : (
@@ -105,6 +121,7 @@ export function AttentionList({ items, first }: AttentionListProps) {
               items={shown}
               first={first}
               itemKey={(item) => `${item.kind}-${item.markerKey ?? item.name}`}
+              data-card
               className="overflow-hidden rounded-xl border bg-card"
             >
               {(item) => <AttentionRow item={item} />}

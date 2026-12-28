@@ -63,6 +63,10 @@ test("a shared export lists only the first name and the age", () => {
   expect(sharedPersonDetails({ firstName: "Asha", age: null })[1]).toEqual(["Age", null]);
 });
 
+test("a shared export omits the first name row when the name is hidden", () => {
+  expect(sharedPersonDetails({ firstName: "", age: 49 })).toEqual([["Age", "49 years"]]);
+});
+
 test("the signed-in export lists the full name, the date of birth and the sex", () => {
   expect(
     profileDetails({

@@ -9,7 +9,7 @@ export function SettledList({ items }: SettledListProps) {
     <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3" data-testid="settled-findings">
       {items.map((item) => (
         <li key={item.title}>
-          <article className="flex h-full flex-col gap-3 rounded-xl border bg-card p-5">
+          <article data-card className="flex h-full flex-col gap-3 rounded-xl border bg-card p-5">
             <h4 className="font-semibold text-balance">{item.title}</h4>
             <SequenceSteps sequence={item} />
           </article>

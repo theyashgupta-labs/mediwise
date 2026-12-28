@@ -23,6 +23,7 @@ import {
   timeDomain,
 } from "../utils/chart-window";
 import { formatPlainDate } from "../utils/date";
+import { formatBounds } from "../utils/range-scale";
 import { type Status, statusStyles } from "../utils/status";
 import { type LabInfo, ValueTooltip } from "./value-tooltip";
 
@@ -41,6 +42,7 @@ type ValuePoint = {
 
 type ValueChartProps = {
   points: ValuePoint[];
+  currentLabel?: string;
   band: { low: number | null; high: number | null } | null;
   bandLabel: string;
   unit?: string;
@@ -95,13 +97,22 @@ function StatusDot({ cx, cy, payload }: DotProps) {
         cy={cy}
         r={r}
         strokeWidth="2"
+        data-testid="chart-point"
         className={cn("stroke-card", statusStyles[payload.status].fill)}
       />
     </g>
   );
 }
 
-export function ValueChart({ points, band, bandLabel, unit, precision, today }: ValueChartProps) {
+export function ValueChart({
+  points,
+  currentLabel,
+  band,
+  bandLabel,
+  unit,
+  precision,
+  today,
+}: ValueChartProps) {
   const t = useT();
   const [range, setRange] = useState(() =>
     defaultChartRange(
@@ -136,12 +147,18 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
     band,
   );
   const label = shown
-    .map(
-      (point) =>
-        `${point.date}: ${format(point.value)}${unit ? ` ${unit}` : ""}${point.lab?.change ? ` (${t.common.chart.labChangedShort})` : ""}${point.linked ? ` (${t.common.chart.linkedShort})` : ""}`,
-    )
+    .map((point) => {
+      const value = `${format(point.value)}${unit ? ` ${unit}` : ""}`;
+      const details = [t.common.status[point.status]];
+      if (point.lab?.change) details.push(t.common.chart.labChangedShort);
+      if (point.linked) details.push(t.common.chart.linkedShort);
+      if (point.current && currentLabel) details.push(currentLabel);
+      return `${point.date}: ${value} (${details.join(") (")})`;
+    })
     .join(", ");
   const hasBand = band && (band.low !== null || band.high !== null);
+  const bounds = formatBounds(band, unit, "");
+  const bandName = bandLabel.includes(bounds) ? bandLabel : `${bandLabel} ${bounds}`;
   const labChanges = data.filter((point) => point.lab?.change);
   const hasLinked = shown.some((point) => point.linked);
 
@@ -163,7 +180,11 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
           ))}
         </div>
       )}
-      <div role="img" aria-label={label} data-testid="value-chart">
+      <div
+        role="img"
+        aria-label={hasBand ? `${label}, ${bandName}` : label}
+        data-testid="value-chart"
+      >
         <ChartContainer
           config={config}
           className="aspect-auto h-56 w-full [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground"
@@ -183,6 +204,8 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
                 ifOverflow="hidden"
               />
             )}
+            {band && band.low !== null && <ReferenceLine y={band.low} stroke="var(--optimal)" />}
+            {band && band.high !== null && <ReferenceLine y={band.high} stroke="var(--optimal)" />}
             <XAxis
               dataKey="time"
               type="number"
@@ -256,7 +279,7 @@ export function ValueChart({ points, band, bandLabel, unit, precision, today }: 
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground" aria-hidden>
           {hasBand && (
             <p className="flex items-center gap-1.5">
-              <span className="h-2 w-3 rounded-sm bg-optimal/15" />
+              <span className="h-2 w-3 rounded-sm border border-optimal bg-optimal/15" />
               {bandLabel}
             </p>
           )}

@@ -1,5 +1,16 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { derived, findMarker, fitsPanel, markers, toCanonical } from "@mediwise/engine";
+import {
+  catalogByKey,
+  derived,
+  findMarker,
+  fitsName,
+  fitsPanel,
+  fitUnit,
+  isBloodSample,
+  isPrintedSpelling,
+  markers,
+  toCanonical,
+} from "@mediwise/engine";
 import {
   type ExtractedMarker,
   type ExtractedReport,
@@ -7,27 +18,46 @@ import {
 } from "@mediwise/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import { AppError, ReadStoppedError } from "../../common/errors.js";
+import { AppError, ReadStoppedError, ToolRefusalError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { anthropic } from "../../lib/anthropic.js";
-import { claudeMetadata } from "../../lib/claude-user.js";
+import {
+  anthropic,
+  isClaudeConnectionError,
+  isClaudeServerError,
+  mayHaveBeenBilled,
+} from "../../lib/anthropic.js";
+import { claudeMetadata, requestUsageOwner } from "../../lib/claude-user.js";
+import { assertJobClaim } from "../../lib/job-claim.js";
 import {
   compactPageTexts,
   pdfPageTexts,
   renderPdfHeader,
   renderPdfPage,
 } from "../../lib/poppler.js";
-import { stepCostCents, userCostCentsLastDay, userDailyCostCapCents } from "../spend/index.js";
+import {
+  deleteUsageEstimate,
+  isAtDailyCostLimit,
+  isAtMonthlyCostLimit,
+  saveUsageEstimate,
+} from "../spend/index.js";
 import { checkedLabName } from "./extraction.header.js";
-import { addUsage, type ReportUsage, type StepUsage, usageDifference } from "./extraction.usage.js";
+import {
+  addUnrecordedCall,
+  addUsage,
+  type ReportUsage,
+  type StepUsage,
+  stepUsage,
+} from "./extraction.usage.js";
+
+export { isClaudeConnectionError };
 
 export type ReportFileData = { mime: string; data: Buffer };
 export type ReportPage = { text: string; header?: Buffer } | { mime: string; image: Buffer };
 type MarkerMapping = { markerKey: string | null; suggested: boolean };
 
 const maxTokens = 16_000;
+const renderBatchSize = 4;
 const catalog = [...markers, ...derived];
-const catalogByKey = new Map(catalog.map((entry) => [entry.key, entry]));
 
 const text = z.string().trim().min(1);
 
@@ -59,9 +89,10 @@ const compactReportSchema = z.object({
             z.string().nullable(),
             z.string().nullable(),
             z.number().int(),
+            z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
           ]),
         )
-        .describe("[name, value, unit, range, page]"),
+        .describe("[name, value, unit, range, page, flag]"),
     }),
   ),
 });
@@ -78,12 +109,12 @@ const extractionSystem = `You read laboratory reports and record what is printed
 - The report comes as numbered pages. A text page is the printed text with its column layout. An empty column means the field is not printed. Other pages are images.
 - panels lists the test groups in printed order. name is the main heading of the group, for example "Complete Blood Count" or "Complete Urine Examination", or null when no heading is printed. Do not use a sub-heading such as "Microscopic Examination".
 - Panel headings come in many languages and short forms, for example CBC, FBC, Blutbild, NFS, Hemograma, Emocromo, U&E, BMP, CMP, LFT, Hepatic function panel and Lipid panel. Such a heading is a panel name, never a test name.
-- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 5 items: [name, value, unit, range, page].
+- rows has one entry per printed test result of the group, in printed order. Each entry has exactly 6 items: [name, value, unit, range, page, flag].
 - name is the test name exactly as printed. A name or a value printed over two lines is one name or one value.
 - value is a number only when the printed result is a plain number. Otherwise copy the printed text, for example "Negative" or "<5".
 - A decimal comma is a decimal point. "4,5" is the number 4.5.
 - "1.234" or "1,234" can be a thousands separator or a decimal mark. Pick the reading that fits the usual range of that test.
-- A flag printed beside the value is not part of the value. For "115 H", "5.2 *", "88 L", "140 A" or a value with an arrow, value is the number only.
+- A flag printed beside the value is not part of the value. For "115 H", "5.2 *", "88 L", "140 A" or a value with an arrow, value is the number only. Copy the flag exactly as printed into item 6, or use null when no flag is printed.
 - value is always the current result. Some reports print earlier results in another column, for example the French "Antériorités" or a history column. Never copy an earlier result.
 - A test printed in two units, for example HbA1c in % and in mmol/mol, gives one row per printed value, each with its own unit.
 - unit is the printed unit, or null. Never convert a unit. When the unit is printed only inside the range, for example "<5.7 % of total Hgb", copy it into unit too.
@@ -124,20 +155,27 @@ const mappingTool: Anthropic.Tool = {
   input_schema: z.toJSONSchema(mapMarkersSchema) as Anthropic.Tool.InputSchema,
 };
 
-const jobRead = new AsyncLocalStorage<{
+type JobReadOptions = {
+  jobId?: string;
+  operatorRetry?: boolean;
+  saveUsage?: () => Promise<void>;
+};
+
+type JobRead = JobReadOptions & {
   userId: string;
   usage: ReportUsage;
-  before: ReportUsage;
-  operatorRetry: boolean;
-}>();
+  reserved: Set<StepUsage>;
+};
+
+const jobRead = new AsyncLocalStorage<JobRead>();
 
 export function withJobRead<T>(
   userId: string,
   usage: ReportUsage,
   read: () => Promise<T>,
-  operatorRetry = false,
+  options: JobReadOptions = {},
 ) {
-  return jobRead.run({ userId, usage, before: structuredClone(usage), operatorRetry }, read);
+  return jobRead.run({ userId, usage, reserved: new Set<StepUsage>(), ...options }, read);
 }
 
 /** Sonnet 5.5 rejects disabled and requires between_tools. */
@@ -151,20 +189,13 @@ function thinkingOff(model: string): Anthropic.ThinkingConfigParam {
  * @remarks
  * Strict mode returned no markers on a 25-page report, so Zod validates the input.
  */
-export async function callTool(
+export function toolRequest(
   tool: Anthropic.Tool,
   system: string,
   content: Anthropic.ContentBlockParam[],
   usage: StepUsage,
-) {
-  const job = jobRead.getStore();
-  if (job && !job.operatorRetry) {
-    const stored = await userCostCentsLastDay(job.userId);
-    const added = usageDifference(job.usage, job.before);
-    const cost = Object.values(added).reduce((sum, step) => sum + stepCostCents(step), stored);
-    if (cost >= userDailyCostCapCents) throw new ReadStoppedError("daily_limit");
-  }
-  const response = await anthropic.messages.create({
+): Anthropic.MessageCreateParamsNonStreaming {
+  return {
     model: usage.model,
     max_tokens: maxTokens,
     thinking: thinkingOff(usage.model),
@@ -173,12 +204,96 @@ export async function callTool(
     tool_choice: { type: "auto", disable_parallel_tool_use: true },
     messages: [{ role: "user", content }],
     metadata: claudeMetadata(),
-  });
-  addUsage(usage, response.usage);
+  };
+}
+
+export function hasUsage(step: StepUsage) {
+  return Boolean(
+    step.inputTokens ||
+    step.cachedInputTokens ||
+    step.cacheWriteTokens ||
+    step.outputTokens ||
+    step.unrecordedCalls,
+  );
+}
+
+export function outputAllowance(usage: StepUsage) {
+  return { ...stepUsage(usage.model), unrecordedOutputTokens: maxTokens };
+}
+
+export function mappingAllowance(usage: StepUsage) {
+  const allowance = stepUsage(usage.model);
+  addUnrecordedCall(allowance, toolRequest(mappingTool, mappingSystem, [], usage));
+  return allowance;
+}
+
+export async function jobCostLimit(
+  planned: () => Iterable<StepUsage>,
+): Promise<"daily_limit" | "month_limit" | undefined> {
+  const job = jobRead.getStore();
+  if (!job || job.operatorRetry) return;
+  const { userId, usage, jobId } = job;
+  const steps = planned();
+  if (await isAtDailyCostLimit(userId, usage, jobId, steps)) return "daily_limit";
+  if (await isAtMonthlyCostLimit(userId, usage, jobId, steps)) return "month_limit";
+}
+
+async function sendToolRequest(
+  body: Anthropic.MessageCreateParamsNonStreaming,
+  usage: StepUsage,
+  job: JobRead | undefined,
+) {
+  const canRetry = !job || usage === job.usage.narrative || usage === job.usage.findings;
+  for (let attempt = 1; ; attempt++) {
+    if (attempt === 2) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    await assertJobClaim("paid");
+    const allowance = stepUsage(usage.model);
+    let estimateId: string | undefined;
+    let recorded = false;
+    try {
+      const owner = job ? (job.operatorRetry ? null : job.userId) : requestUsageOwner();
+      if (owner !== undefined) addUnrecordedCall(allowance, body);
+      if (job && !job.operatorRetry) {
+        job.reserved.add(allowance);
+        const limit = await jobCostLimit(() => job.reserved);
+        if (limit) throw new ReadStoppedError(limit);
+      }
+      if (owner !== undefined) estimateId = await saveUsageEstimate(owner, allowance);
+      let response: Anthropic.Message;
+      try {
+        response = await anthropic.messages.create(body);
+      } catch (error) {
+        if (mayHaveBeenBilled(error)) {
+          addUnrecordedCall(usage, body);
+          recorded = true;
+        }
+        if (canRetry && attempt === 1 && isClaudeServerError(error)) continue;
+        throw error;
+      }
+      addUsage(usage, response.usage);
+      recorded = true;
+      return response;
+    } finally {
+      job?.reserved.delete(allowance);
+      if (recorded) await job?.saveUsage?.();
+      if (estimateId) await deleteUsageEstimate(estimateId);
+    }
+  }
+}
+
+export async function callTool(
+  tool: Anthropic.Tool,
+  system: string,
+  content: Anthropic.ContentBlockParam[],
+  usage: StepUsage,
+) {
+  const job = jobRead.getStore();
+  const body = toolRequest(tool, system, content, usage);
+  const response = await sendToolRequest(body, usage, job);
   if (job && (response.stop_reason === "refusal" || response.stop_reason === "max_tokens")) {
     throw new ReadStoppedError(response.stop_reason);
   }
-  if (response.stop_reason === "refusal") throw new Error(`Claude declined the ${tool.name} call`);
+  if (response.stop_reason === "refusal") throw new ToolRefusalError(tool.name);
   if (response.stop_reason === "max_tokens") {
     throw new Error(`The ${tool.name} call ran past ${maxTokens} output tokens`);
   }
@@ -202,13 +317,17 @@ export async function readPages(file: ReportFileData): Promise<ReportPage[]> {
   if (file.mime !== "application/pdf") return [{ mime: file.mime, image: file.data }];
   const texts = await pdfPageTexts(file.data);
   if (!texts) throw new Error("pdftotext could not read the PDF");
-  return Promise.all(
-    texts.map(async (text, index) => {
+  const pages: ReportPage[] = [];
+  for (let start = 0; start < texts.length; start += renderBatchSize) {
+    const batch = texts.slice(start, start + renderBatchSize).map(async (text, offset) => {
+      const index = start + offset;
       if (text === null)
         return { mime: "image/jpeg", image: await renderPdfPage(file.data, index) };
       return index === 0 ? { text, header: await renderPdfHeader(file.data) } : { text };
-    }),
-  );
+    });
+    pages.push(...(await Promise.all(batch)));
+  }
+  return pages;
 }
 
 function reportContent(pages: ReportPage[]) {
@@ -276,13 +395,66 @@ export function printedRange(range: string | null | undefined) {
   return low ? { referenceLow: Number(low[1]) } : {};
 }
 
-const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(?:HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/u;
+export function doubtfulRange(value: number | string | null, referenceText?: string | null) {
+  if (!referenceText || !/\d/.test(referenceText)) return false;
+  const { referenceLow, referenceHigh } = printedRange(referenceText);
+  if (referenceLow === undefined && referenceHigh === undefined) return true;
+  return (
+    typeof value === "number" &&
+    ((referenceLow !== undefined && value < referenceLow) ||
+      (referenceHigh !== undefined && value > referenceHigh))
+  );
+}
+
+const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/u;
+
+type PrintedMark = string | number | boolean | null;
+
+const normalFlag = /^(?:N|\(N\)|Normal\.?|WNL|null|none|n\/?a|in range|within range)$/i;
+
+function dashFlag(mark?: PrintedMark) {
+  return typeof mark === "string" && /^[-–—]$/.test(mark.trim());
+}
+
+function printedFlag(mark?: PrintedMark): ExtractedMarker["flag"] {
+  if (mark == null || mark === false) return undefined;
+  if (typeof mark !== "string") return "abnormal";
+  const flag = mark.trim();
+  if (!flag || normalFlag.test(flag)) return undefined;
+  if (/^(?:HH?|High|[↑⇧⬆⇑]+)$/i.test(flag)) return "high";
+  if (/^(?:LL?|Low|[↓⇩⬇⇓]+)$/i.test(flag)) return "low";
+  return "abnormal";
+}
+
+const flagSymbol = /[*!↑↓⇧⇩⬆⬇⇑⇓]+/u.source;
+const edgeSymbol = new RegExp(`^[([]?\\s*(${flagSymbol})|(${flagSymbol})\\s*[)\\]]?$`, "u");
+const flagWord = /[([]?\s*(High|Low|HH?|LL?|Abnormal|Critical)\s*[)\]]?/.source;
+const leadingFlag = new RegExp(`^${flagWord}\\s*${rangeNumber}$`, "i");
+const trailingFlag = new RegExp(`(?:^${rangeNumber}|\\S(?=\\s|[([]))\\s*${flagWord}$`, "i");
+const negatedFlag = new RegExp(`\\b(?:nothing|not|no|non)\\b\\s*${flagWord}$`, "i");
+
+function inlineFlag(value: string) {
+  const symbol = edgeSymbol.exec(value);
+  if (symbol) return symbol[1] ?? symbol[2];
+  if (negatedFlag.test(value)) return undefined;
+  return leadingFlag.exec(value)?.[1] ?? trailingFlag.exec(value)?.[2];
+}
+
+function printedReading(value: number | string, flag?: PrintedMark, warnOnDash = false) {
+  const text = typeof value === "string" ? plainNumbers(value.trim()) : "";
+  const match = flaggedNumber.exec(text);
+  return {
+    value: match ? Number(match[1]) : value,
+    flag:
+      printedFlag(dashFlag(flag) ? undefined : flag) ??
+      printedFlag(match?.[2] ?? inlineFlag(text)) ??
+      (warnOnDash && dashFlag(flag) ? ("abnormal" as const) : undefined),
+  };
+}
 
 /** Haiku 5.5 can return numeric strings with flags such as "115 H" despite the prompt. */
 export function printedValue(value: number | string) {
-  if (typeof value !== "string") return value;
-  const number = flaggedNumber.exec(plainNumbers(value.trim()))?.[1];
-  return number === undefined ? value : Number(number);
+  return printedReading(value).value;
 }
 
 /** Bare numbers mean years and a sex suffix /M without a number cannot supply months. */
@@ -306,8 +478,24 @@ export function printedAge(age: number | string | undefined) {
   };
 }
 
-function expandReport(report: CompactReport, firstPage: string | undefined): ExtractedReport {
+function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedReport {
+  const first = pages[0];
+  const firstPage = first && "text" in first ? first.text : undefined;
   const labName = checkedLabName(report, firstPage);
+  const pageCounts = new Map<number, { dashes: number; normal: number }>();
+  for (const { rows } of report.panels) {
+    for (const [, value, , , page, flag] of rows) {
+      if (flag === undefined || printedReading(value, flag).flag) continue;
+      const counts = pageCounts.get(page) ?? { dashes: 0, normal: 0 };
+      if (dashFlag(flag)) counts.dashes++;
+      else counts.normal++;
+      pageCounts.set(page, counts);
+    }
+  }
+  const warnOnDash = (page: number) => {
+    const counts = pageCounts.get(page);
+    return !!counts && counts.dashes <= counts.normal;
+  };
   return {
     lab: labName ? { name: labName } : undefined,
     patient: printedAge(report.age),
@@ -315,25 +503,42 @@ function expandReport(report: CompactReport, firstPage: string | undefined): Ext
     reportedAt: report.reportedAt,
     dateAmbiguous: report.dateAmbiguous,
     markers: report.panels.flatMap(({ name, rows }) =>
-      rows.map(([rawName, value, unit, range, page]) => ({
+      rows.map(([rawName, value, unit, range, page, flag]) => ({
         rawName,
         panel: name?.trim() || undefined,
-        value: printedValue(value),
+        ...printedReading(value, flag, warnOnDash(page)),
         unit: unit && /[\p{L}\d%]/u.test(unit) ? unit.trim() : undefined,
         referenceText: range?.trim() || undefined,
         ...printedRange(range),
-        pageIndex: Math.max(page - 1, 0),
+        pageIndex: page > 0 ? page - 1 : pages.length,
       })),
     ),
   };
 }
 
+const extractionPrompt =
+  "Record every test result printed in this report with the record_extraction tool.";
+
+function extractionRequest(
+  blocks: Anthropic.ContentBlockParam[],
+  usage: StepUsage,
+  text = extractionPrompt,
+) {
+  const content = [...blocks, { type: "text" as const, text }];
+  return [extractionTool, extractionSystem, content, usage] as const;
+}
+
+export function extractionAllowance(pages: ReportPage[], usage: StepUsage) {
+  const allowance = stepUsage(usage.model);
+  const request = extractionRequest(reportContent(pages), usage);
+  addUnrecordedCall(allowance, toolRequest(...request));
+  return allowance;
+}
+
 export async function extractReport(pages: ReportPage[], usage: StepUsage, call = callTool) {
   const blocks = reportContent(pages);
-  const ask = "Record every test result printed in this report with the record_extraction tool.";
-  const report = await redraft(2, ask, async (text) => {
-    const content = [...blocks, { type: "text" as const, text }];
-    const input = await call(extractionTool, extractionSystem, content, usage);
+  const report = await redraft(2, extractionPrompt, async (text) => {
+    const input = await call(...extractionRequest(blocks, usage, text));
     const parsed = compactReportSchema.safeParse(input);
     if (parsed.success) return { value: parsed.data };
     const errors =
@@ -348,9 +553,17 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
       "We could not read the values in this report. Upload clearer photos or a PDF.",
     );
   }
-  const first = pages[0];
-  const firstPage = first && "text" in first ? first.text : undefined;
-  return extractedReportSchema.parse(expandReport(report, firstPage));
+  return extractedReportSchema.parse(expandReport(report, pages));
+}
+
+export function markerAliases(extracted: ExtractedMarker[]) {
+  const byAlias = extracted.map(({ rawName, panel, value, unit, referenceLow, referenceHigh }) => {
+    const entry = findMarker(rawName, panel, value);
+    if (!entry) return null;
+    return fitUnit(entry, rawName, unit, panel, { labLow: referenceLow, labHigh: referenceHigh })
+      .key;
+  });
+  return { byAlias, needsMapping: byAlias.includes(null) };
 }
 
 /** Send only alias misses by index with panel and unit, rejecting panel mismatches and incompatible units. */
@@ -358,10 +571,8 @@ export async function mapMarkers(
   extracted: ExtractedMarker[],
   usage: StepUsage,
 ): Promise<MarkerMapping[]> {
-  const byAlias = extracted.map(
-    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
-  );
-  if (!byAlias.includes(null)) {
+  const { byAlias, needsMapping } = markerAliases(extracted);
+  if (!needsMapping) {
     return byAlias.map((markerKey) => ({ markerKey, suggested: false }));
   }
 
@@ -378,16 +589,26 @@ export async function mapMarkers(
     (mapMarkersSchema.safeParse(input).data?.mappings ?? []).map((m) => [m.index, m.markerKey]),
   );
 
+  const counts = new Map<string, number>();
+  for (const [i, alias] of byAlias.entries()) {
+    const key = alias ?? answers.get(i);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
   return extracted.map((marker, i) => {
     const aliasKey = byAlias[i];
     if (aliasKey) return { markerKey: aliasKey, suggested: false };
     const entry = catalogByKey.get(answers.get(i) ?? "");
     const unitMismatch =
-      typeof marker.value === "number" &&
       marker.unit !== undefined &&
       entry !== undefined &&
-      toCanonical(entry, 1, marker.unit) === undefined;
-    return entry && !unitMismatch && fitsPanel(entry.key, marker.panel)
+      (isPrintedSpelling(entry, marker.unit)
+        ? counts.get(entry.key) !== 1 || !isBloodSample(marker.rawName, marker.panel)
+        : typeof marker.value === "number" && toCanonical(entry, 1, marker.unit) === undefined);
+    return entry &&
+      !unitMismatch &&
+      fitsPanel(entry.key, marker.panel) &&
+      fitsName(entry.key, marker.rawName)
       ? { markerKey: entry.key, suggested: true }
       : { markerKey: null, suggested: false };
   });

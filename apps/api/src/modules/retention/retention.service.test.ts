@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stoppedUploadMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
 
+type ListUnchecked = (before: Date) => Promise<{ id: string; owner: string }[]>;
 type Sweep = (before: Date) => Promise<number>;
 
 const repo = vi.hoisted(() => ({
+  listUncheckedReports: vi.fn<ListUnchecked>(async () => [{ id: "failed", owner: "owner" }]),
+  dropUncheckedOriginals: vi.fn(async () => {
+    pending.add("unchecked");
+  }),
+  listExpiredReports: vi.fn(async () => [{ id: "queued", owner: "owner", status: "queued" }]),
+  dropExpiredOriginals: vi.fn(async () => {
+    pending.add("untrimmed");
+    pending.add("other-file");
+  }),
   deleteOldDrafts: vi.fn<Sweep>(async () => {
     pending.add("draft");
     return 1;
@@ -11,6 +22,7 @@ const repo = vi.hoisted(() => ({
     pending.add("failed");
     return 1;
   }),
+  deleteExpiredStoppedUploads: vi.fn(async () => 0),
   deleteFinishedJobs: vi.fn<Sweep>(async () => 2),
   blankJobErrors: vi.fn<Sweep>(async () => 1),
   deleteClearedQuestions: vi.fn<Sweep>(async () => 3),
@@ -19,12 +31,18 @@ const repo = vi.hoisted(() => ({
 
 vi.mock("./retention.repo.js", () => repo);
 
+const reports = vi.hoisted(() => ({
+  updateReportStatus: vi.fn<(id: string) => Promise<string>>(async () => "dropped"),
+}));
+vi.mock("../reports/reports.repo.js", () => reports);
+
 const { sweepIfDue } = await import("./retention.service.js");
 
 const minute = 60 * 1000;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  reports.updateReportStatus.mockClear();
   for (const fn of Object.values(repo)) fn.mockClear();
 });
 
@@ -86,6 +104,7 @@ test("the hourly sweep expires hour-old drafts and empty thirty-day failures the
   await sweepIfDue();
   expect(cutoff(repo.deleteOldDrafts)).toBe("2028-08-31T23:00:00.000Z");
   expect(cutoff(repo.deleteEmptyFailures)).toBe("2028-08-02T00:00:00.000Z");
+  expect(repo.dropExpiredOriginals).toHaveBeenCalledTimes(1);
   expect(pending.size).toBe(0);
 });
 
@@ -96,5 +115,36 @@ test("a failed sweep drains pending files and propagates the original error", as
   repo.deleteFinishedJobs.mockRejectedValueOnce(error);
 
   await expect(sweepIfDue()).rejects.toBe(error);
+  expect(pending.size).toBe(0);
+});
+
+test("a failed paused report does not stop the sweep from handling other reports", async () => {
+  vi.setSystemTime(new Date("2028-11-01T00:00:00Z"));
+  repo.listExpiredReports.mockResolvedValueOnce([
+    { id: "first", owner: "owner", status: "paused" },
+    { id: "second", owner: "owner", status: "paused" },
+    { id: "third", owner: "owner", status: "processing" },
+  ]);
+  reports.updateReportStatus.mockRejectedValueOnce(new Error("Write failed"));
+  await sweepIfDue();
+  expect(reports.updateReportStatus.mock.calls.map(([id]) => id)).toEqual(["first", "second"]);
+  expect(repo.dropExpiredOriginals).toHaveBeenCalledWith("owner", "third");
+  expect(pending.size).toBe(0);
+});
+
+test("the sweep drops unchecked files an hour after failure and drains the deletions", async () => {
+  vi.setSystemTime(new Date("2028-12-01T12:00:00Z"));
+  await sweepIfDue();
+  expect(repo.deleteExpiredStoppedUploads).toHaveBeenCalledWith(
+    stoppedUploadMessage,
+    new Date("2028-12-01T11:00:00Z"),
+  );
+  expect(cutoff(repo.listUncheckedReports)).toBe("2028-12-01T11:00:00.000Z");
+  expect(repo.dropUncheckedOriginals).toHaveBeenCalledWith(
+    "owner",
+    "failed",
+    new Date("2028-12-01T11:00:00Z"),
+    uncheckedFilesMessage,
+  );
   expect(pending.size).toBe(0);
 });

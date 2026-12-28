@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  catalogByKey,
+  catalogWithStudiesByKey,
   categories,
   categorySchema,
   coreMarkerKeys,
@@ -35,6 +37,17 @@ function sameFilter(a: Range, b: Range): boolean {
 function agesOverlap(a: Range, b: Range): boolean {
   return (a.ageMin ?? 0) < (b.ageMax ?? Infinity) && (b.ageMin ?? 0) < (a.ageMax ?? Infinity);
 }
+
+test("both catalogs resolve marker and derived keys, but only one includes studies", () => {
+  for (const entry of entries) {
+    expect(catalogByKey.get(entry.key)).toBe(entry);
+    expect(catalogWithStudiesByKey.get(entry.key)).toBe(entry);
+  }
+  for (const entry of studyMarkers) {
+    expect(catalogByKey.has(entry.key)).toBe(false);
+    expect(catalogWithStudiesByKey.get(entry.key)).toBe(entry);
+  }
+});
 
 describe("catalog size", () => {
   test("the catalog has at least 120 markers, 8 derived markers and 25 sources", () => {
@@ -113,6 +126,33 @@ describe("keys and aliases", () => {
   test("markers average at least 3 aliases", () => {
     const total = markers.reduce((sum, marker) => sum + marker.aliases.length, 0);
     expect(total / markers.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("lab ECG names resolve to the same entries as keyed study readings", () => {
+    expect(findMarker("QTc Bazett")).toBe(catalogWithStudiesByKey.get("qtc_interval"));
+    const rates = [
+      "Heart rate on the ECG",
+      "ECG HR",
+      "Heart rate (ECG)",
+      "Heart rate on the EKG",
+      "EKG HR",
+      "Heart rate (EKG)",
+      "Vent rate",
+      "Vent. rate (bpm)",
+      "Ventricular rate",
+      "Ventricular rate (BPM)",
+    ];
+    for (const name of rates) {
+      expect(findMarker(name)).toBe(catalogWithStudiesByKey.get("heart_rate"));
+    }
+    expect(findMarker("QTc", "Urine")).toBeUndefined();
+  });
+
+  test("generic lab rates keep the pulse mapping path", () => {
+    expect(findMarker("HR")).toBeUndefined();
+    expect(findMarker("Heart rate")).toBeUndefined();
+    expect(findMarker("Heart rate (bpm)")).toBeUndefined();
+    expect(findMarker("Pulse")?.key).toBe("pulse");
   });
 
   test("every marker resolves through findMarker by its name and each alias", () => {

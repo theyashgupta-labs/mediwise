@@ -14,11 +14,15 @@ export function EpisodeProposalContainer({ profileId, proposal }: EpisodeProposa
       key={proposal.reportIds.join()}
       proposal={proposal}
       busy={create.isPending || dismiss.isPending}
-      failed={create.isError || dismiss.isError}
-      onSave={({ name, note }) =>
-        create.mutate({ profileId, name, note, reportIds: proposal.reportIds })
-      }
-      onDismiss={() => dismiss.mutate(profileId)}
+      failed={create.isError ? "save" : dismiss.isError ? "dismiss" : null}
+      onSave={({ name, note }) => {
+        dismiss.reset();
+        create.mutate({ profileId, name, note, reportIds: proposal.reportIds });
+      }}
+      onDismiss={() => {
+        create.reset();
+        dismiss.mutate(profileId);
+      }}
     />
   );
 }

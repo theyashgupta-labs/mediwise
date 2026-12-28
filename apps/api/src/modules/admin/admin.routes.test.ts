@@ -6,6 +6,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { adminRoutes } from "./admin.routes.js";
 
 vi.mock("./admin.repo.js", () => ({
+  countRecentReads: async () => ({ failed: 0, total: 0 }),
   findQueue: async () => ({ depth: 0, oldestAt: null }),
   listFailedReports: async () => [],
   listLedgerEvents: async () => [],

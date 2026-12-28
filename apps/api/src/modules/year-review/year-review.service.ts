@@ -6,9 +6,17 @@ import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
-import { callTool, type StepUsage, stepUsage } from "../extraction/index.js";
+import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { type NarrativeProblem, validateNarrative } from "../narrative/index.js";
-import { isOverBudget, stepCostCents } from "../spend/index.js";
+import { reportChecks } from "../reports/index.js";
+import {
+  isDraftLimited,
+  pendingRequest,
+  recordUsage,
+  runPaidCall,
+  stepCostCents,
+  trackClaudeFailures,
+} from "../spend/index.js";
 import { listSeries, verdictChange, visitDate } from "../trends/index.js";
 import * as repo from "./year-review.repo.js";
 
@@ -59,7 +67,27 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
   const moved = [];
   const stillAtRisk = [];
   const measuredOnce = [];
-  for (const { markerKey, name, unit, precision, points: all } of series) {
+  for (const { markerKey, name, unit, precision, points: all, textPoints = [] } of series) {
+    const texts = textPoints.filter((point) => ids.has(point.reportId));
+    const start = texts[0];
+    const end = texts.at(-1);
+    if (
+      start?.flagged &&
+      end &&
+      start.date !== end.date &&
+      verdictChange("optimal", end.status) === "worsened"
+    ) {
+      moved.push({
+        markerKey,
+        name,
+        unit: null,
+        precision,
+        direction: "worsened" as const,
+        from: { value: start.value, date: start.date, status: start.status },
+        to: { value: end.value, date: end.date, status: end.status },
+      });
+      continue;
+    }
     const points = all.filter((point) => ids.has(point.reportId));
     const first = points[0];
     const latest = points.at(-1);
@@ -69,7 +97,14 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
       measuredOnce.push({ ...marker, ...reading(first) });
       continue;
     }
-    const change = verdictChange(first.status, latest.status);
+    const change = verdictChange(first.flagged ? "optimal" : first.status, latest.status, {
+      markerKey,
+      unit,
+      from: first.value,
+      to: latest.value,
+      calibratedLow: latest.calibratedRange?.low ?? null,
+      calibratedHigh: latest.calibratedRange?.high ?? null,
+    });
     const values = { from: reading(first), to: reading(latest) };
     if (change === "improved" || change === "worsened") {
       moved.push({ ...marker, direction: change, ...values });
@@ -78,10 +113,12 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
     }
   }
 
+  const checks = reportChecks(inWindow);
   return {
     from,
     to,
     reportCount: inWindow.length,
+    ...(checks.unchecked && checks),
     labCount: labs.size,
     score: {
       from: twoDates ? firstBroad.score : null,
@@ -115,8 +152,10 @@ function engineIntro(review: YearReview) {
     );
   }
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
-  if (worse > 0) sentences.push(`${plural(worse, "marker")} moved to a worse status.`);
-  if (moved.length === 0) sentences.push("No marker moved to a different status.");
+  if (worse > 0) sentences.push(`${plural(worse, "marker")} got worse.`);
+  if (!review.unchecked && moved.length === 0) {
+    sentences.push("No marker moved to a different status.");
+  }
   if (stillAtRisk.length > 0) {
     sentences.push(`${plural(stillAtRisk.length, "marker")} kept risk status.`);
   }
@@ -180,8 +219,11 @@ function introTool(keys: string[]): Anthropic.Tool {
 }
 
 function reviewFacts(review: YearReview) {
-  const value = (reading: { value: number; status: string }, unit: string | null) =>
-    `${reading.value}${unit ? ` ${unit}` : ""} (${reading.status === "unknown" ? "no status" : reading.status})`;
+  const value = (reading: { value: number | string; status: string }, unit: string | null) => {
+    const status = reading.status === "unknown" ? "no status" : reading.status;
+    if (typeof reading.value === "string") return status;
+    return `${reading.value}${unit ? ` ${unit}` : ""} (${status})`;
+  };
   const lines = [
     `Review window: ${review.from} to ${review.to}. Reports: ${review.reportCount}. Labs: ${review.labCount}.`,
     `Score: ${review.score.from ?? "none"} at the start, ${review.score.to ?? "none"} at the end.`,
@@ -207,7 +249,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
   const tool = introTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the intro for this year in review with the write_intro tool.";
-  const rejected: NarrativeProblem[] = [];
+  const rejected: NarrativeProblem["rule"][] = [];
   const result = await redraft(2, ask, async (text) => {
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = introSchema.safeParse(input);
@@ -224,7 +266,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
         input === undefined ? "No write_intro call was made." : z.prettifyError(parsed.error);
       problems = [{ rule: "invalid_call", message }];
     }
-    rejected.push(...problems);
+    rejected.push(...problems.map(({ rule }) => rule));
     const reasons = problems.map(({ message, index }) =>
       index === undefined ? message : `"${parsed.data?.sentences[index]?.text}" ${message}`,
     );
@@ -241,17 +283,32 @@ function introHash(model: string, facts: string) {
   return createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
 }
 
+export async function currentYearReviewIntroHash(userId: string, profileId: string) {
+  const loaded = await listSeries(userId, profileId).catch((error: unknown) => {
+    if (error instanceof AppError && error.status === 404) return null;
+    throw error;
+  });
+  if (!loaded) return null;
+  const review = buildYearReview(loaded.reports, loaded.series);
+  if (!review || review.unchecked) return null;
+  return introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
+}
+
 async function loadReview(userId: string, profileId: string) {
   const { reports, series } = await listSeries(userId, profileId);
   const review = buildYearReview(reports, series);
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  return review;
+  const reportIds = reports
+    .filter((report) => visitDate(report) >= review.from)
+    .map(({ id }) => id);
+  return { review, reportIds };
 }
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
 async function cachedIntro(profileId: string, review: YearReview, hash: string) {
+  if (review.unchecked) return engineIntro(review);
   const cached = await repo.findIntro(profileId);
   if (cached?.hash !== hash) return null;
   return cached.sentences ?? engineIntro(review);
@@ -259,33 +316,58 @@ async function cachedIntro(profileId: string, review: YearReview, hash: string) 
 
 /** Home loads on every visit, so defer paid generation until explicitly requested. */
 export async function getYearReview(userId: string, profileId: string) {
-  const review = await loadReview(userId, profileId);
+  const { review } = await loadReview(userId, profileId);
   const hash = introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
   return { ...review, intro: await cachedIntro(profileId, review, hash) };
 }
 
 /** Cache rejected intros as null to avoid repeat charges, but leave over-budget fallbacks uncached for later generation. */
 export async function writeYearReviewIntro(userId: string, profileId: string) {
-  const review = await loadReview(userId, profileId);
-  const facts = reviewFacts(review);
+  const pendingSave = pendingRequest();
+  const { review: initial } = await loadReview(userId, profileId);
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
-  const hash = introHash(model, facts);
-  const cached = await cachedIntro(profileId, review, hash);
-  if (cached) return { ...review, intro: cached };
-  if (await isOverBudget()) return { ...review, intro: engineIntro(review) };
+  const initialHash = introHash(model, reviewFacts(initial));
+  const cached = await cachedIntro(profileId, initial, initialHash);
+  if (cached) return { ...initial, intro: cached };
 
-  const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
-    ({ markerKey }) => markerKey,
-  );
-  const usage = stepUsage(model);
-  try {
-    const sentences = await writeIntro(facts, keys, usage);
-    await repo.saveIntro(profileId, { hash, sentences });
-    return { ...review, intro: sentences ?? engineIntro(review) };
-  } catch (error) {
-    log.warn("Year review intro failed", error);
-    return { ...review, intro: engineIntro(review) };
-  } finally {
-    log.info(`Year review intro cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-  }
+  return runPaidCall(userId, async () => {
+    const { review, reportIds } = await loadReview(userId, profileId);
+    const facts = reviewFacts(review);
+    const hash = introHash(model, facts);
+    const stored = await cachedIntro(profileId, review, hash);
+    if (stored) return { ...review, intro: stored };
+    const pending = pendingSave<string[] | null>("intro", userId, profileId, hash, reportIds);
+    async function save(sentences: string[] | null) {
+      try {
+        await trackClaudeFailures(
+          userId,
+          repo.saveIntro(profileId, { hash, sentences }, userId, reportIds),
+        );
+        pending.drop();
+      } catch (error) {
+        pending.keep(sentences, userId, profileId, `reports:${profileId}`);
+        log.warn("Year review intro save failed", error);
+      }
+      return { ...review, intro: sentences ?? engineIntro(review) };
+    }
+
+    if (pending.value !== undefined) return save(pending.value);
+    if (await isDraftLimited(userId)) {
+      return { ...review, intro: engineIntro(review) };
+    }
+    const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
+      ({ markerKey }) => markerKey,
+    );
+    const usage = stepUsage(model);
+    try {
+      const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
+      return await save(sentences);
+    } catch (error) {
+      log.warn("Year review intro failed", error);
+      return { ...review, intro: engineIntro(review) };
+    } finally {
+      log.info(`Year review intro cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
+      await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
+    }
+  });
 }

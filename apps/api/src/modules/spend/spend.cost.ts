@@ -12,16 +12,28 @@ const cacheWriteRate = 1.25;
  * Price unknown models conservatively at Sonnet 5.5 with a 0.1 cache read rate.
  *
  * @remarks
- * ponytail: Haiku 5.5 costs more above 100K prompt tokens, so add that price tier if prompts exceed 100K. Cache
- * writes cost 1.25 times input and reads vary by model.
+ * Haiku 5.5 charges five times the base price for calls over 100,000 prompt tokens.
+ * The totals already include those calls once.
  */
 export function stepCostCents(step: StepUsage) {
   const price = centsPerMTok[step.model] ?? unknownModel;
-  const input =
+  let input =
     step.inputTokens +
     step.cacheWriteTokens * cacheWriteRate +
-    step.cachedInputTokens * price.cacheRead;
-  return (input * price.input + step.outputTokens * price.output) / 1_000_000;
+    step.cachedInputTokens * price.cacheRead +
+    (step.unrecordedInputTokens ?? 0) +
+    (step.unrecordedCacheWriteTokens ?? 0) * (cacheWriteRate - 1);
+  let output = step.outputTokens + (step.unrecordedOutputTokens ?? 0);
+  if (step.model === "claude-haiku-5-5") {
+    const longInput =
+      (step.longInputTokens ?? 0) +
+      (step.longUnrecordedCacheWriteTokens ?? 0) * (cacheWriteRate - 1) +
+      (step.longCacheWriteTokens ?? 0) * cacheWriteRate +
+      (step.longCachedInputTokens ?? 0) * price.cacheRead;
+    input += 4 * longInput;
+    output += 4 * (step.longOutputTokens ?? 0);
+  }
+  return (input * price.input + output * price.output) / 1_000_000;
 }
 
 /** Legacy totals-only jobs ran entirely on Sonnet 5.5. */

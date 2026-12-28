@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { toastError } from "@/common/utils/problem-error";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { NotFoundState } from "@/common/components/not-found-state";
@@ -19,7 +20,11 @@ export function AdminContainer() {
   if (credits.isPending) return <LoadingState variant="page" />;
   if (credits.isError) {
     return (
-      <ErrorState message="The credit history did not load." onRetry={() => credits.refetch()} />
+      <ErrorState
+        level={1}
+        message="The credit history did not load."
+        onRetry={() => credits.refetch()}
+      />
     );
   }
   if (!credits.data) return <NotFoundState />;
@@ -64,7 +69,7 @@ export function AdminContainer() {
               onRetry={(id) =>
                 retry.mutate(id, {
                   onSuccess: () => toast.success("The report is in the queue again."),
-                  onError: (error) => toast.error(error.message),
+                  onError: toastError,
                 })
               }
             />

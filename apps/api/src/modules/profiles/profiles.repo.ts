@@ -1,11 +1,15 @@
-import { and, asc, count, desc, eq, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, ne, not, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount } from "../../db/deleted-accounts.js";
 import {
+  clearReportJobErrors,
   closeReportJobs,
   doneReportsOf,
   expiredDraft,
+  pageFileRows,
   refundHeldCredits,
+  reportPageFiles,
+  type SavedPageFile,
 } from "../../db/fragments.js";
 import {
   assistantQuestions,
@@ -66,11 +70,28 @@ const sealProfile = <T extends Partial<ProfileValues>>(cipher: Cipher, input: T)
 
 /** Keep valueCount aligned with listExportRows and use plain table names to distinguish the inner reports query. */
 export async function listProfilesByOwner(ownerUserId: string) {
+  const files = db
+    .select({ reportId: reportFiles.reportId, pages: pageFileRows.as("pages") })
+    .from(reportFiles)
+    .innerJoin(reports, eq(reports.id, reportFiles.reportId))
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(and(eq(profiles.ownerUserId, ownerUserId), eq(reports.status, "done")))
+    .groupBy(reportFiles.reportId)
+    .as("files");
   const [rows, cipher] = await Promise.all([
     db
-      .select({ ...profileColumns, reportCount: count(reports.id), valueCount })
+      .select({
+        ...profileColumns,
+        reportCount: count(reports.id),
+        valueCount,
+        exportReports: sql<{ verdict: string | null; pageFiles: SavedPageFile[] | null }[] | null>`
+          jsonb_agg(jsonb_build_object('verdict', ${reports.verdict}, 'pageFiles', ${files.pages}))
+          filter (where ${reports.status} = 'done')
+        `,
+      })
       .from(profiles)
       .leftJoin(reports, and(eq(reports.profileId, profiles.id), not(expiredDraft)))
+      .leftJoin(files, eq(files.reportId, reports.id))
       .where(eq(profiles.ownerUserId, ownerUserId))
       .groupBy(profiles.id)
       .orderBy(desc(profiles.isSelf), asc(profiles.createdAt)),
@@ -181,6 +202,11 @@ export async function deleteProfile(ownerUserId: string, id: string) {
       .select({ id: reports.id })
       .from(reports)
       .where(and(eq(reports.profileId, id), eq(reports.status, "done")));
+    const all = await tx.select({ id: reports.id }).from(reports).where(eq(reports.profileId, id));
+    await clearReportJobErrors(
+      tx,
+      all.map(({ id }) => id),
+    );
     await tx.delete(profiles).where(owned);
     await closeReportJobs(
       tx,
@@ -213,12 +239,18 @@ const exportReportColumns = {
 };
 
 export async function listExportRows(ownerUserId: string, profileId: string) {
-  const [noteRows, markerRows, studyRows, measurementRows, cipher] = await Promise.all([
+  const [reportRows, markerRows, studyRows, measurementRows, cipher] = await Promise.all([
     db
-      .select({ ...exportReportColumns, labName: reports.labName, note: reports.note })
+      .select({
+        ...exportReportColumns,
+        labName: reports.labName,
+        note: reports.note,
+        verdict: reports.verdict,
+        pageFiles: reportPageFiles,
+      })
       .from(reports)
       .innerJoin(profiles, eq(profiles.id, reports.profileId))
-      .where(and(doneReportsOf(ownerUserId, profileId), isNotNull(reports.note)))
+      .where(doneReportsOf(ownerUserId, profileId))
       .orderBy(reportDate, asc(reports.createdAt)),
     db
       .select({
@@ -284,7 +316,7 @@ export async function listExportRows(ownerUserId: string, profileId: string) {
     title: cipher.decrypt(row.title),
   });
   return {
-    noteRows: noteRows.map((row) => ({ ...open(row), note: cipher.decrypt(row.note) })),
+    reportRows: reportRows.map((row) => ({ ...open(row), note: cipher.decrypt(row.note) })),
     markerRows: markerRows.map(open),
     studyRows: studyRows.map(open),
     measurementRows: measurementRows.map(open),
