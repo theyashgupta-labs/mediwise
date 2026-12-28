@@ -253,10 +253,10 @@ function reportFacts(output: EngineOutput, profile: EngineProfile) {
         `${key} | ${name} | ${severity} | ${whatItSuggests} | ${whatToDo} | ${matched.map((condition) => condition.markerKey).join(", ")}`,
     ),
     "Markers (key | name | value | status | optimal range):",
-    ...results.map(
-      (result) =>
-        `${result.markerKey} | ${catalogWithStudiesByKey.get(result.markerKey)?.name} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(result.calibrated?.optimalLow, result.calibrated?.optimalHigh)}`,
-    ),
+    ...results.map((result) => {
+      const calibrated = result.status === "unknown" ? null : result.calibrated;
+      return `${result.markerKey} | ${catalogWithStudiesByKey.get(result.markerKey)?.name} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(calibrated?.optimalLow, calibrated?.optimalHigh)}`;
+    }),
   ];
   return lines.join("\n");
 }

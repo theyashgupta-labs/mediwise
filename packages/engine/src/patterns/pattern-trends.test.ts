@@ -34,6 +34,33 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  test("a retained risk precedes watch patterns without changing their order", () => {
+    const visits = [
+      visit("a", "2026-01-01", [homocysteine(18), b12(300)]),
+      visit("b", "2026-02-01", [
+        row("homocysteine", 8, null, [5, 10], "µmol/L"),
+        row("homa_ir", 4, "risk", [0, 2], "index"),
+        row("glucose_fasting", 110, "watch", [70, 99], "mg/dL"),
+      ]),
+    ];
+    expect(buildPatternTrends(visits).map(({ key }) => key)).toEqual([
+      "b12_deficiency",
+      "insulin_resistance",
+      "prediabetes",
+    ]);
+  });
+
+  test.each([
+    [30, null, true],
+    [null, 150, true],
+    [null, null, false],
+  ] as const)("null ferritin status uses bounds %s and %s", (low, high, matches) => {
+    const stored = row("ferritin", 80, null, [low, high], "ng/mL");
+    const report = visit("a", "2026-01-05", [stored, lowHemoglobin, highCrp]);
+    expect(Boolean(trend([report], "anaemia_of_inflammation"))).toBe(matches);
+    expect(stored.status).toBeNull();
+  });
+
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
     const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
     const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);

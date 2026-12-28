@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/dense-history.json";
-import { type AttentionVisit, buildAttention } from "./attention.js";
-import { assessReport, runEngine } from "./index.js";
+import { type AttentionVisit, buildAttention, seriesOf } from "./attention.js";
+import { assessReport, buildPatternTrends, runEngine } from "./index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "./types.js";
 
 const profile = fixture.profile as EngineProfile;
@@ -290,4 +290,97 @@ describe("buildAttention with study alerts", () => {
     );
     expect(items.map(({ reportId }) => reportId)).toEqual(["b"]);
   });
+});
+
+test.each([
+  { name: "older", values: [90, 110], kept: [90, 110] },
+  { name: "newest after a warning", values: [110, 90, 90], kept: [110] },
+  { name: "only point", values: [90], kept: [90] },
+  { name: "same date as a warning", values: [110, 90], kept: [110], sameDay: true },
+  { name: "between warnings", values: [130, 90, 110], kept: [130, 90, 110] },
+  {
+    name: "PTH between low vitamin D readings",
+    visits: [
+      visit("a", "2026-01-01", [
+        row("vitamin_d", 12, "risk", [30, 60], "ng/mL"),
+        row("pth", 80, "watch", [15, 65], "pg/mL"),
+      ]),
+      visit("b", "2026-01-02", [row("pth", 60, null, [15, 65], "pg/mL")]),
+      visit("c", "2026-01-03", [
+        row("vitamin_d", 15, "risk", [30, 60], "ng/mL"),
+        row("alp", 150, "watch", [40, 130], "U/L"),
+      ]),
+    ],
+  },
+  {
+    name: "B12 below 400",
+    pattern: "b12_deficiency",
+    first: row("vitamin_b12", 500, "optimal", [300, 900], "pg/mL"),
+    latest: 350,
+    other: row("homocysteine", 18, "risk", [5, 10], "µmol/L"),
+  },
+  {
+    name: "triglycerides to HDL above 3",
+    pattern: "insulin_resistance",
+    first: row("triglycerides", 90, "optimal", [null, 150], "mg/dL"),
+    latest: 140,
+    other: row("hdl_cholesterol", 44, "optimal", [40, 80], "mg/dL"),
+  },
+])("a flagged reading ($name) cannot hide a warning", (scenario) => {
+  if (scenario.visits) {
+    expect(buildPatternTrends(scenario.visits)).toMatchObject([
+      { key: "vitamin_d_bone", change: "new" },
+    ]);
+    return;
+  }
+  if (scenario.pattern !== undefined) {
+    const { first, latest, other, pattern } = scenario;
+    const history = (flagged: boolean) => [
+      visit("a", "2026-01-01", [first, other]),
+      visit("b", "2026-01-02", [
+        { ...first, value: latest, status: flagged ? null : "optimal" },
+        other,
+      ]),
+    ];
+    const before = history(false);
+    const after = history(true);
+    expect(buildAttention(after)).toEqual(buildAttention(before));
+    expect(buildPatternTrends(after)).toEqual(buildPatternTrends(before));
+    expect(buildPatternTrends(after)).toMatchObject([{ key: pattern, change: "new" }]);
+    const next = visit("c", "2026-01-03", []);
+    expect(buildPatternTrends([...after, next])).toEqual(buildPatternTrends([...before, next]));
+
+    const priorMatch = visit("a", "2026-01-01", [{ ...first, value: latest }, other]);
+    const [trend] = buildPatternTrends([priorMatch, after[1]!]);
+    const source = trend?.matched.find(({ markerKey }) => markerKey === first.markerKey);
+    expect(source?.reportId).toBe("b");
+    return;
+  }
+  const { values, kept, sameDay } = scenario;
+  const history = (flagged: boolean) =>
+    values.map((value, i) => {
+      const status = value === 90 ? "optimal" : value === 110 ? "watch" : "risk";
+      return visit(String(i), `2026-01-0${sameDay ? 1 : i + 1}`, [
+        row("glucose_fasting", value, flagged && value === 90 ? null : status, [70, 99], "mg/dL"),
+      ]);
+    });
+  const before = history(false);
+  const after = history(true);
+  const points = seriesOf(after).get("glucose_fasting")!;
+  expect(points.map(({ row }) => row.value)).toEqual(kept);
+  for (const { row } of points) {
+    if (row.value === 90) expect(row.status).toBe("optimal");
+  }
+  const attention = buildAttention(after);
+  const patterns = buildPatternTrends(after);
+  if (kept.length === values.length) {
+    expect(attention).toEqual(buildAttention(before));
+    expect(patterns).toEqual(buildPatternTrends(before));
+    if (values.length > 1) expect(attention[0]?.group).toBe("worsening");
+  } else {
+    expect(buildAttention(before)).toEqual([]);
+    expect(buildPatternTrends(before).every(({ change }) => change === "cleared")).toBe(true);
+    expect(attention[0]?.group).toBe("watch");
+    expect(patterns).toMatchObject([{ key: "prediabetes", change: sameDay ? null : "stable" }]);
+  }
 });

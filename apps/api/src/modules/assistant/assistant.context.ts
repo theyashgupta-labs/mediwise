@@ -480,8 +480,9 @@ function render(
     const rows = values.get(key)!;
     const newest = rows.at(-1)!.marker;
     const unit = catalogWithStudiesByKey.get(key)?.unit ?? newest.unit ?? "";
-    const optimal = range(newest.calibratedLow, newest.calibratedHigh);
-    const header = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}${optimal ? `, optimal ${optimal}` : ""}.`;
+    const latestRange = newest.status && range(newest.calibratedLow, newest.calibratedHigh);
+    const label = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}`;
+    const header = `${label}${latestRange ? `, optimal ${latestRange}` : ""}.`;
     lines.push(header);
     const last = rows.at(-1)!;
     const previous = rows.at(-2);
@@ -491,6 +492,8 @@ function render(
         : undefined;
     for (const [index, { marker, report, repeats }] of rows.entries()) {
       const ref = valueRef(report.id, key);
+      const optimal = marker.status && latestRange;
+      const heading = optimal ? header : `${label}.`;
       const readings = [marker, ...repeats];
       const printed = readings.map((row) => {
         const lab = range(row.labRangeLow, row.labRangeHigh);
@@ -509,7 +512,7 @@ function render(
       ].filter(Boolean);
       add(ref, {
         cite: { kind: "value", reportId: report.id, target: key },
-        fact: `${header} ${printed.join(". ")}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
+        fact: `${heading} ${printed.join(". ")}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
         names: [nameOf(key, marker.rawName)],
         dates: [report.date, ...(due ? [due] : [])],
         numbers: [

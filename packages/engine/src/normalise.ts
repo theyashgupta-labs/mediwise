@@ -8,6 +8,7 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   labRange?: LabRange;
+  flagged?: boolean;
   doubtfulRange?: boolean;
   whiteCell?: { index: number; moved: boolean; qualified: boolean };
   unreadableLabRange?: boolean;
@@ -140,6 +141,7 @@ export function normaliseValues(values: EngineValue[]): {
   let doubtfulUnmapped = false;
   for (const [index, input] of values.entries()) {
     const doubtfulRange =
+      !!input.flag ||
       input.doubtfulRange === true ||
       (typeof input.value === "number" &&
         ((input.labLow !== undefined && input.value < input.labLow) ||
@@ -198,6 +200,7 @@ export function normaliseValues(values: EngineValue[]): {
               },
             }),
           };
+    if (input.flag) item.flagged = true;
     item.doubtfulRange = doubtfulRange;
     if (whiteCell) item.whiteCell = whiteCell;
     if (unreadableLabRange) {

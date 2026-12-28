@@ -40,7 +40,7 @@ export const extractedReportSchema = z.object({
       referenceText: text.optional().describe("Printed reference range, verbatim"),
       referenceLow: z.number().optional(),
       referenceHigh: z.number().optional(),
-      flag: text.optional().describe("Printed flag such as H, L or *"),
+      flag: z.enum(["high", "low", "abnormal"]).optional(),
       pageIndex: z
         .number()
         .int()
