@@ -52,6 +52,7 @@ export function isFlaggedOptimal(
 }
 
 type Point = {
+  baseline?: Point;
   flagged: boolean;
   reportId: string;
   date: string;
@@ -74,22 +75,27 @@ export function seriesOf(visits: AttentionVisit[]) {
       if (row.value === null || (!flagged && row.status === null)) continue;
       const points = series.get(row.markerKey) ?? [];
       const last = points.at(-1);
+      const point: Point = {
+        reportId,
+        date,
+        flagged,
+        row: { ...row, value: row.value, status: row.status ?? "optimal" },
+      };
       if (last?.date === date) {
-        if (flagged && !last.flagged) continue;
+        if (flagged && !last.flagged) {
+          last.baseline = point;
+          continue;
+        }
         if (
           !last.flagged &&
           last.reportId === reportId &&
           whiteCellRank(row.markerKey, last.row) > whiteCellRank(row.markerKey, row)
         )
           continue;
+        if (!flagged) point.baseline = last.flagged ? last : last.baseline;
         points.pop();
       }
-      points.push({
-        reportId,
-        date,
-        flagged,
-        row: { ...row, value: row.value, status: row.status ?? "optimal" },
-      });
+      points.push(point);
       series.set(row.markerKey, points);
     }
   }
@@ -103,12 +109,17 @@ export function seriesOf(visits: AttentionVisit[]) {
 export function attentionForMarker(markerKey: string, all: Point[]) {
   const last = all.at(-1)!;
   const entry = catalogWithStudiesByKey.get(markerKey);
-  const previous = all.filter(({ row }) => sameScale(entry, row.unit, last.row.unit)).at(-2);
+  const prior = all.filter(({ row }) => sameScale(entry, row.unit, last.row.unit)).at(-2);
   const optimal = { low: last.row.calibratedLow, high: last.row.calibratedHigh };
-  const direction =
-    entry && previous
-      ? rowTrendDirection(entry, previous.row.value, last.row.value, last.row)
-      : "stable";
+  const move = (point?: Point) =>
+    entry && point ? rowTrendDirection(entry, point.row.value, last.row.value, last.row) : "stable";
+  const baseline = prior?.baseline;
+  const previous =
+    baseline && sameScale(entry, baseline.row.unit, last.row.unit) && move(baseline) === "worsening"
+      ? baseline
+      : prior;
+  const trend = move(previous);
+  const direction = trend === "improving" && (previous?.flagged || last.flagged) ? "stable" : trend;
   const group =
     last.row.status === "risk"
       ? "risk"

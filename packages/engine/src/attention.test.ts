@@ -511,3 +511,37 @@ test.each([
     expect(patterns).toMatchObject([{ key: "prediabetes", change: sameDay ? null : "stable" }]);
   }
 });
+
+test("a withheld calculated ratio keeps an earlier risk and establishes a later worsening", () => {
+  const ratio = (value: number, status: VisitMarker["status"]) =>
+    row("tg_hdl_ratio", value, status, [null, 2], "ratio");
+  const first = visit("a", "2026-01-01", [ratio(4, "risk")]);
+  const second = visit("b", "2026-02-01", [ratio(1.5, null)]);
+  const third = visit("c", "2026-03-01", [ratio(2.5, "watch")]);
+  expect(buildAttention([first, second])).toMatchObject([{ reportId: "a", group: "risk" }]);
+  expect(buildAttention([first, second, third])).toMatchObject([
+    { reportId: "c", group: "worsening", previous: { reportId: "b" } },
+  ]);
+});
+
+test("a same-day risk cannot hide worsening from a withheld calculation in either order", () => {
+  const ratio = (value: number, status: VisitMarker["status"]) =>
+    row("tg_hdl_ratio", value, status, [null, 2], "ratio");
+  const visits = [
+    visit("a", "2026-01-01", [ratio(4, "risk")]),
+    visit("b", "2026-01-01", [ratio(1.5, null)]),
+    visit("c", "2026-03-01", [ratio(2.5, "watch")]),
+  ];
+  for (const ordered of [visits, [visits[1]!, visits[0]!, visits[2]!]]) {
+    expect(buildAttention(ordered.slice(0, 2))).toMatchObject([{ group: "risk" }]);
+    expect(buildAttention(ordered)).toMatchObject([
+      { group: "worsening", previous: { reportId: "b" } },
+    ]);
+  }
+});
+
+test("a withheld baseline cannot imply improvement when the range narrows", () => {
+  const first = visit("a", "2026-01-01", [row("bmi", 24.5, null, [18.5, 24.9], "kg/m²")]);
+  const next = visit("b", "2026-06-01", [row("bmi", 23.5, "watch", [18.5, 22.9], "kg/m²")]);
+  expect(buildAttention([first, next])).toMatchObject([{ group: "watch", direction: "stable" }]);
+});

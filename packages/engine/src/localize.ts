@@ -96,6 +96,10 @@ export function localizeVerdict(verdict: string, locale: TextLocale): string {
   if (locale !== "hi") return verdict;
   const sentences = hindiSentences(verdict);
   const last = sentences.at(-1) ?? "";
+  if (last === "Ask your doctor to read the full report." && noMarkersChecked(verdict)) {
+    const base = sentences.slice(0, -1).join(" ");
+    return `${localizeVerdict(base, locale)} अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।`;
+  }
   const pages = studyPageWarning.exec(last)?.[1];
   const ranges = unreadableRangeWarning.exec(last)?.[1];
   if (pages || ranges) {
@@ -368,6 +372,8 @@ export function localizeSharedText(text: string): string {
       }
     }
   }
+  const watch = /^(.+) needs attention$/s.exec(text);
+  if (watch) return `${watch[1]} पर ध्यान दें`;
   const status = /^(.+) has (risk|watch) status$/s.exec(text);
   if (status) {
     const pattern = patterns.find((entry) => entry.name === status[1]);

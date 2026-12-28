@@ -1,3 +1,4 @@
+import { isFlaggedOptimal } from "./attention.js";
 import {
   bloodSugarCopy,
   coreMarkerKeys,
@@ -29,6 +30,7 @@ import type {
 } from "./types.js";
 
 const maxFindings = 12;
+const extraWatchSuffix = " needs attention";
 export const maxDoctorQuestions = 6;
 export const openFindingFallback =
   "This report has this result. Ask your doctor about this result.";
@@ -67,6 +69,18 @@ type Draft = Omit<FindingDraft, "rank">;
 
 function catalogOrder({ citedKeys }: Draft) {
   return catalog.get(citedKeys[0] ?? "")?.order ?? catalog.size;
+}
+
+/** An extra watch finding has no question of its own, so its settlement cannot close one. */
+export function isExtraWatch({
+  kind,
+  title,
+  citedKeys,
+}: Pick<FindingDraft, "kind" | "title" | "citedKeys">) {
+  if (kind !== "risk" || citedKeys.length !== 1 || !title.endsWith(extraWatchSuffix)) return false;
+  const key = citedKeys[0]!;
+  const name = catalog.get(key)?.entry.name;
+  return !!name && !isLabEcg(key) && title.startsWith(`${name} `);
 }
 
 function isCoreChange({ kind, citedKeys }: Draft) {
@@ -734,13 +748,30 @@ export function rankReportFindings<T extends ReportFinding>(
   };
 }
 
+function extraWatch(item: Picked): Draft {
+  const result = toResult(item);
+  return {
+    ...readingFinding(item.entry, result),
+    title: `${item.entry.name} ${withUnit(result.value, result.unit)}${extraWatchSuffix}`,
+    fallback: openFindingFallback,
+  };
+}
+
+function markerWarnings(findings: Draft[]) {
+  return new Set(
+    findings.flatMap(({ kind, citedKeys }) =>
+      kind === "change" || kind === "risk" ? citedKeys : [],
+    ),
+  );
+}
+
 function storedWatch(row: ReportFinding, picked: Map<string, Picked>, covered: Set<string>) {
   if (row.kind !== "risk" || row.severity !== "watch") return;
   if (row.citedKeys.length !== 1 || row.citedStudyIds.length) return;
   const key = row.citedKeys[0]!;
   const item = picked.get(key);
   if (covered.has(key) || item?.row.status !== "watch") return;
-  const draft = riskFinding(item);
+  const draft = isExtraWatch(row) ? extraWatch(item) : riskFinding(item);
   return draft.title === row.title ? draft : undefined;
 }
 
@@ -753,7 +784,7 @@ export function restoreStoredRepeats(
   const findings = [...built.findings];
   const titles = new Set(findings.map(({ title }) => title));
   const questions = new Set(built.doctorQuestions);
-  const covered = new Set(built.findings.flatMap(({ citedKeys }) => citedKeys));
+  const covered = markerWarnings(built.findings);
   for (const row of stored) {
     if (row.kind === "study_alert") {
       const alert = reviewStoredAlert(row, current);
@@ -878,14 +909,26 @@ function lastValues(earlier: Visit[]) {
   return found;
 }
 
+/** Check the old settlement order for ranking only. A withheld calculation cannot settle a warning. */
+function rankingRepeats(later: LaterVisit[]) {
+  const withheld = (row: VisitMarker) => row.derived && isFlaggedOptimal(row);
+  if (!later.some(({ markers }) => markers.some(withheld))) return [];
+  return later.map((visit) => ({
+    ...visit,
+    markers: visit.markers.map((row) =>
+      withheld(row) ? { ...row, status: "optimal" as const } : row,
+    ),
+  }));
+}
+
 /**
  * Picks the findings of one visit, with earlier visits for changes, the questions for the doctor and an alert headline.
  *
  * @remarks
  * Pure: the same visits give the same findings, titles and cited keys. Claude writes only the body of each finding.
  * `earlier` is newest first, and each change compares a marker with its last value in it.
- * A marker that a link or a change finding cites gets no risk or good news finding of its own.
- * Past 12 findings only core marker changes are kept, so every core marker that moved stays in the list.
+ * A scan link cannot replace a watch warning after a withheld result.
+ * Core changes and warnings kept open by withheld readings can exceed the limit.
  * A finding that a later report settles goes last and outside the 12, with no question and no headline.
  */
 export function buildFindings(
@@ -926,6 +969,17 @@ export function buildFindings(
     ...studyFindings(current),
     ...goodNews(free.filter(({ entry, row }) => core.has(entry.key) && row.status === "optimal")),
   ].map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  const covered = markerWarnings(drafts);
+  for (const item of now.values()) {
+    if (item.row.status !== "watch" || covered.has(item.entry.key)) continue;
+    const last = before.get(item.entry.key);
+    if (!last || !isFlaggedOptimal(last.item.row)) continue;
+    const draft = extraWatch(item);
+    drafts.push(withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  }
+  const repeats = rankingRepeats(later);
+  const additionalQuestions = new Set<string>();
+  let counted = 0;
   const findings = drafts
     .toSorted(
       (a, b) =>
@@ -936,18 +990,35 @@ export function buildFindings(
         Number(core.has(b.citedKeys[0] ?? "")) - Number(core.has(a.citedKeys[0] ?? "")) ||
         catalogOrder(a) - catalogOrder(b),
     )
-    .filter((draft, index) => index < maxFindings || isCoreChange(draft) || isSettled(draft))
+    .filter((draft) => {
+      if (isExtraWatch(draft)) return true;
+      if (
+        repeats.length &&
+        !isSettled(draft) &&
+        (draft.kind === "change" || draft.kind === "risk") &&
+        settleFinding(draft, current, repeats, typicalGap)?.state === "settled"
+      ) {
+        if (draft.askDoctor) additionalQuestions.add(draft.askDoctor);
+        return true;
+      }
+      counted++;
+      return counted <= maxFindings || isCoreChange(draft) || isSettled(draft);
+    })
     .map((draft, rank): FindingDraft => ({ ...draft, rank }));
   const questions = new Set([
-    ...findings.flatMap(({ askDoctor }) => askDoctor ?? []),
+    ...findings.flatMap(({ askDoctor }) =>
+      askDoctor && !additionalQuestions.has(askDoctor) ? [askDoctor] : [],
+    ),
     ...patterns.flatMap(({ askDoctor }) => askDoctor.map(copy.replace)),
   ]);
-  const settled = findings.flatMap(({ settlement }) =>
-    settlement?.state === "settled" ? [settlement] : [],
+  const settled = findings.flatMap((finding) =>
+    finding.settlement?.state === "settled" && !isExtraWatch(finding) ? [finding.settlement] : [],
   );
+  const open = new Set(openQuestions([...questions], settled));
+  for (const question of openQuestions([...additionalQuestions], settled)) open.add(question);
   return {
     findings,
-    doctorQuestions: openQuestions([...questions], settled).slice(0, maxDoctorQuestions),
+    doctorQuestions: [...open].slice(0, maxDoctorQuestions),
     headline: alertHeadline(current, findings),
   };
 }

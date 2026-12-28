@@ -4,14 +4,18 @@ import { coreMarkerKeys, markers } from "./catalog/index.js";
 import {
   buildFindings,
   maxDoctorQuestions,
+  openFindingFallback,
   rankReportFindings,
   reopenedAlert,
   restoreMissingRisks,
   restorePrintedResults,
   restoreReportFindings,
+  restoreStoredRepeats,
   reviewStoredAlert,
   storedFindingQuestion,
 } from "./findings.js";
+import { patterns as catalogPatterns } from "./patterns/catalog.js";
+import { rowTrendDirection } from "./status.js";
 import type { FindingKind, PatternMatch, Visit, VisitMarker } from "./types.js";
 
 const previous = fixture.previous as Visit;
@@ -1139,6 +1143,275 @@ test("a derived BMI risk still has a finding without a repeat", () => {
   const report = visit("2026-03-10", [marker("bmi", 34, "kg/m²", "risk")]);
   const restored = restoreReportFindings(report, [], [], [], null);
   expect(restored.findings).toMatchObject([{ citedKeys: ["bmi"], severity: "risk" }]);
+});
+
+test("a withheld BMI cannot displace the twelfth study finding", () => {
+  const first = visit("2026-01-01", [marker("bmi", 24, "kg/m²", null, [18.5, 24.9])]);
+  const last = visit("2026-03-01", [marker("bmi", 24, "kg/m²", "watch", [18.5, 22.9])]);
+  last.studies = Array.from({ length: 12 }, (_, index) => ({
+    ...ultrasound,
+    id: `scan-${index}`,
+    impression: null,
+    measurements: [{ key: "liver_length", value: 17, unit: "cm", status: "watch" as const }],
+  }));
+  const questions = Array.from({ length: maxDoctorQuestions }, (_, i) => `Question ${i + 1}?`);
+  const patterns = [{ askDoctor: questions }] as PatternMatch[];
+  const { findings, doctorQuestions } = buildFindings(last, [first], patterns);
+  expect(findings).toHaveLength(13);
+  expect(findings.filter(({ kind }) => kind === "study")).toHaveLength(12);
+  const watch = findings.find(({ citedKeys }) => citedKeys.includes("bmi"));
+  expect(watch).toMatchObject({
+    kind: "risk",
+    severity: "watch",
+    title: "Body mass index 24 kg/m² needs attention",
+    fallback: openFindingFallback,
+  });
+  expect(watch?.askDoctor).toBeUndefined();
+  expect(doctorQuestions).toEqual(questions);
+  const stored = findings.map((draft) => ({ ...draft, body: draft.fallback ?? "Study result." }));
+  const restored = restoreReportFindings(last, stored, doctorQuestions, [], null);
+  const ranked = rankReportFindings(restored.findings, restored.doctorQuestions);
+  expect(ranked.findings).toHaveLength(13);
+  expect(ranked.findings).toContainEqual(expect.objectContaining({ title: watch!.title }));
+  expect(ranked.doctorQuestions).toEqual(questions);
+  expect(restored.restoredQuestions).toEqual([]);
+});
+
+test.each([
+  {
+    before: marker("bmi", 24.5, "kg/m²", null, [18.5, 24.9]),
+    after: marker("bmi", 23.5, "kg/m²", "watch", [18.5, 22.9]),
+  },
+  {
+    before: marker("hemoglobin", 12.1, "g/dL", null, [12, 16]),
+    after: marker("hemoglobin", 12.5, "g/dL", "watch", [13, 16.5]),
+  },
+  {
+    before: marker("qtc_interval", 459, "ms", null, [null, 459]),
+    after: marker("qtc_interval", 455, "ms", "watch", [null, 449]),
+  },
+])("a tighter range adds no change finding for withheld $before.markerKey", ({ before, after }) => {
+  const first = visit("2026-01-01", [before]);
+  const last = visit("2026-03-01", [after]);
+  const { findings } = buildFindings(last, [first], []);
+  expect(findings).toMatchObject([
+    {
+      kind: "risk",
+      severity: "watch",
+      title: expect.stringContaining(
+        after.markerKey === "qtc_interval" ? "has watch status" : "needs attention",
+      ),
+    },
+  ]);
+});
+
+test.each([
+  ["optimal", "improving", 105, 90, null],
+  ["optimal", "stable", 90, 90, null],
+  ["optimal", "worsening", 80, 90, null],
+  ["watch", "improving", 115, 110, "risk"],
+  ["watch", "stable", 110, 110, "risk"],
+  ["watch", "worsening", 90, 110, "change"],
+  ["risk", "improving", 140, 130, "risk"],
+  ["risk", "stable", 130, 130, "risk"],
+  ["risk", "worsening", 90, 130, "change"],
+] as const)(
+  "a withheld earlier value preserves %s warnings when %s",
+  (status, move, a, b, kind) => {
+    const entry = markers.find(({ key }) => key === "glucose_fasting")!;
+    const wider = status === "optimal" && move === "worsening";
+    const before = marker(entry.key, a, entry.unit, null, [70, wider ? 85 : 150]);
+    const after = marker(entry.key, b, entry.unit, status, [70, wider ? null : 99]);
+    expect(rowTrendDirection(entry, a, b, after, { low: 70, high: wider ? 85 : 99 })).toBe(move);
+    const first = visit("2026-01-01", [before]);
+    const last = visit("2026-03-01", [after]);
+    const { findings } = buildFindings(last, [first], []);
+    expect(findings.map((row) => [row.kind, row.severity, row.direction])).toEqual(
+      kind ? [[kind, status, kind === "change" ? "worsening" : undefined]] : [],
+    );
+    for (const row of findings) expect(row.title).not.toMatch(/improving|stable/i);
+  },
+);
+
+test("the extra watch warning stays ahead of settled findings", () => {
+  const first = visit("2026-01-01", [marker("bmi", 24, "kg/m²", null, [18.5, 24.9])]);
+  const last = visit("2026-03-01", [
+    marker("bmi", 24, "kg/m²", "watch", [18.5, 22.9]),
+    marker("tsh", 6.1, "µIU/mL", "risk"),
+  ]);
+  const later = visit("2026-03-10", [marker("tsh", 2.1, "µIU/mL", "optimal")]);
+  const result = buildFindings(last, [first], [], [{ ...later, linked: false, reportId: "later" }]);
+  expect(result.findings).toMatchObject([
+    { citedKeys: ["bmi"], severity: "watch" },
+    { citedKeys: ["tsh"], settlement: { state: "settled" } },
+  ]);
+});
+
+test("settling the extra HbA1c watch finding keeps the lipid pattern question", () => {
+  const first = visit("2026-01-01", [marker("hba1c", 5.6, "%", null, [null, 5.6])]);
+  const last = visit("2026-03-01", [
+    marker("hba1c", 5.64, "%", "watch", [null, 5.6]),
+    marker("triglycerides", 200, "mg/dL", "risk", [null, 149]),
+    marker("hdl_cholesterol", 35, "mg/dL", "risk", [60, null]),
+  ]);
+  const later = visit("2026-03-10", [marker("hba1c", 5.5, "%", "optimal", [null, 5.6])]);
+  const triad = catalogPatterns.find(({ key }) => key === "metabolic_lipid_triad")!;
+  const result = buildFindings(
+    last,
+    [first],
+    [{ ...triad, matched: [] }],
+    [{ ...later, linked: false, reportId: "later" }],
+  );
+  expect(result.findings.find(({ citedKeys }) => citedKeys.includes("hba1c"))).toMatchObject({
+    kind: "risk",
+    severity: "watch",
+    settlement: { state: "settled" },
+  });
+  expect(result.doctorQuestions).toContain("How often should I retest my lipids and HbA1c?");
+});
+
+test("a later optimal result settles the watch warning after a withheld BMI", () => {
+  const first = visit("2026-01-01", [marker("bmi", 24, "kg/m²", null, [18.5, 24.9])]);
+  const last = visit("2026-03-01", [marker("bmi", 24, "kg/m²", "watch", [18.5, 22.9])]);
+  const later = visit("2026-03-10", [marker("bmi", 22, "kg/m²", "optimal", [18.5, 22.9])]);
+  const result = buildFindings(last, [first], [], [{ ...later, linked: false, reportId: "later" }]);
+  expect(result.findings).toMatchObject([{ settlement: { state: "settled", reportId: "later" } }]);
+  expect(result.doctorQuestions).toEqual([]);
+});
+
+test.each(["optimal", null] as const)(
+  "a withheld repeat keeps the worsening eGFR warning past 12 findings from a %s baseline",
+  (status) => {
+    const egfr = (value: number, state: VisitMarker["status"]) =>
+      marker("egfr", value, "mL/min/1.73m²", state, [90, null]);
+    const first = visit("2026-01-01", [egfr(104, status)]);
+    const current = visit("2026-06-01", [egfr(83, "watch")]);
+    current.studies = Array.from({ length: 12 }, (_, index) => ({
+      ...ultrasound,
+      id: `scan-${index}`,
+      impression: null,
+      measurements: [{ key: "liver_length", value: 19, unit: "cm", status: "risk" as const }],
+    }));
+    const later = visit("2026-06-10", [{ ...egfr(104, null), derived: true }]);
+    const result = buildFindings(
+      current,
+      [first],
+      [],
+      [{ ...later, reportId: "repeat", linked: false }],
+    );
+    expect(result.findings.filter(({ kind }) => kind === "study")).toHaveLength(12);
+    const warning = result.findings.find(({ citedKeys }) => citedKeys.includes("egfr"));
+    expect(warning).toMatchObject({
+      kind: "change",
+      severity: "watch",
+      title: "Estimated GFR worsening: 104 mL/min/1.73m² in Jan 2026, 83 mL/min/1.73m² in Jun 2026",
+    });
+    expect(warning?.settlement).toBeUndefined();
+  },
+);
+
+test.each([
+  ["bmi", "Body mass index", "kg/m²", 24, 30, 24.9],
+  ["estimated_average_glucose", "Estimated average glucose", "mg/dL", 114, 146, 114],
+] as const)(
+  "only a checked optimal repeat closes the %s change question",
+  (key, name, unit, a, b, high) => {
+    const first = visit("2026-01-01", [marker(key, a, unit, "optimal", [null, high])]);
+    const current = visit("2026-06-01", [marker(key, b, unit, "risk", [null, high])]);
+    const repeat = (status: VisitMarker["status"], derived = true) => ({
+      ...visit("2026-06-10", [{ ...marker(key, a, unit, status, [null, high]), derived }]),
+      linked: false,
+      reportId: "repeat",
+    });
+    const question = `My ${name} went from ${a} ${unit} to ${b} ${unit}. What could explain this change?`;
+    expect(buildFindings(current, [first], [], [repeat(null)]).doctorQuestions).toEqual([question]);
+    expect(buildFindings(current, [first], [], [repeat("optimal")]).doctorQuestions).toEqual([]);
+    const questions = Array.from({ length: maxDoctorQuestions }, (_, i) => `Question ${i + 1}?`);
+    const patterns = [{ askDoctor: questions }] as PatternMatch[];
+    const full = buildFindings(current, [first], patterns, [repeat(null)]);
+    expect(full.doctorQuestions).toEqual(questions);
+    const printed = buildFindings(current, [first], patterns, [repeat(null, false)]);
+    expect(printed.doctorQuestions[0]).toBe(question);
+  },
+);
+
+test("a withheld printed repeat keeps the original question ahead of pattern questions", () => {
+  const glucose = (value: number, status: VisitMarker["status"]) =>
+    marker("glucose_fasting", value, "mg/dL", status, [70, 99]);
+  const first = visit("2026-01-01", [glucose(90, null)]);
+  const current = visit("2026-06-01", [glucose(130, "risk")]);
+  const later = visit("2026-06-10", [glucose(90, null)]);
+  const questions = Array.from({ length: maxDoctorQuestions }, (_, i) => `Question ${i + 1}?`);
+  const patterns = [{ askDoctor: questions }] as PatternMatch[];
+  const result = buildFindings(current, [first], patterns, [
+    { ...later, reportId: "repeat", linked: false },
+  ]);
+  expect(result.doctorQuestions).toEqual(buildFindings(current, [first], patterns).doctorQuestions);
+  expect(result.doctorQuestions[0]).toContain("went from 90 mg/dL to 130 mg/dL");
+});
+
+test.each(["printed", "unchecked after calculation"])(
+  "the eGFR question stays in the first six when the repeat is %s",
+  (scenario) => {
+    const egfr = (value: number, status: VisitMarker["status"]) =>
+      marker("egfr", value, "mL/min/1.73m²", status, [90, null]);
+    const first = visit("2026-01-01", [egfr(95, "optimal")]);
+    const risks = markers
+      .filter((entry) => entry.category === "lipids" && entry.unit !== "text")
+      .slice(0, 6)
+      .map((entry) => marker(entry.key, 200, entry.unit, "risk"));
+    const current = visit("2026-06-01", [egfr(50, "risk"), ...risks]);
+    const derived = scenario !== "printed";
+    const later = [
+      {
+        ...visit("2026-06-10", [{ ...egfr(92, null), derived }]),
+        reportId: "repeat",
+        linked: false,
+      },
+    ];
+    if (derived) {
+      later.push({
+        ...visit("2026-06-12", [marker("egfr", 93, "mL/min/1.73m²", null)]),
+        reportId: "unchecked",
+        linked: false,
+      });
+    }
+    const result = buildFindings(current, [first], [], later);
+    expect(result.doctorQuestions).toHaveLength(maxDoctorQuestions);
+    expect(result.doctorQuestions[0]).toContain("My Estimated GFR went from 95");
+  },
+);
+
+test("a shared report restores the extra watch title without a question", () => {
+  const first = visit("2026-01-01", [marker("bmi", 24, "kg/m²", null, [18.5, 24.9])]);
+  const current = visit("2026-06-01", [marker("bmi", 24, "kg/m²", "watch", [18.5, 22.9])]);
+  const stored = buildFindings(current, [first], []).findings.map((draft) => ({
+    ...draft,
+    body: openFindingFallback,
+  }));
+  const shared = restoreStoredRepeats(current, stored, buildFindings(current, [], []));
+  expect(shared.findings).toMatchObject([{ title: "Body mass index 24 kg/m² needs attention" }]);
+  expect(shared.doctorQuestions).toEqual([]);
+});
+
+test("a scan link keeps the extra glucose watch on the report and its shared copy", () => {
+  const glucose = (value: number, status: VisitMarker["status"]) =>
+    marker("glucose_fasting", value, "mg/dL", status, [70, 99]);
+  const first = visit("2026-01-01", [glucose(99, null)]);
+  const current = visit("2026-06-01", [glucose(99.4, "watch")]);
+  current.studies = [{ ...ultrasound, impression: "Fatty liver", measurements: [] }];
+  const built = buildFindings(current, [first], []);
+  const stored = built.findings.map((draft) => ({ ...draft, body: openFindingFallback }));
+  const shared = restoreStoredRepeats(current, stored, buildFindings(current, [], []));
+  for (const result of [built, shared]) {
+    expect(result.findings).toContainEqual(expect.objectContaining({ kind: "link" }));
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ kind: "risk", severity: "watch", citedKeys: ["glucose_fasting"] }),
+    );
+    expect(result.doctorQuestions).toContain(
+      "My scan report mentions a fatty liver. What does it say, and do I need more tests?",
+    );
+  }
 });
 
 test("a change uses the intervening blood result and prints each unit", () => {

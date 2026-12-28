@@ -364,8 +364,12 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
     if (sugar.bloodSugarRisk) current.set(sugar.key, sugar);
   }
   const active = [...current.values()];
+  const withheldFreeT4 = full.latest.get("free_t4")?.flagged;
+  const withheldFerritin = full.latest.get("ferritin")?.flagged;
   for (const trend of active) {
-    if (trend.crossedRange || trend.bloodSugarRisk) Object.assign(trend, patternText(trend, "en"));
+    if (trend.crossedRange || trend.bloodSugarRisk || withheldFreeT4 || withheldFerritin) {
+      Object.assign(trend, patternText(trend, "en", [], withheldFreeT4, withheldFerritin));
+    }
   }
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
   return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];

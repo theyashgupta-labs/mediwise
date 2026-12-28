@@ -828,7 +828,7 @@ test("a printed flag stays separate from an out-of-range value even for an unmap
     { rawName: "Fasting glucose", value: 90, unit: "mg/dL", flag: "high" },
     { rawName: "Made-up test", value: 5, flag: "abnormal" },
   ]);
-  expect(normalised).toMatchObject([{ flagged: true, doubtfulRange: false }]);
+  expect(normalised).toMatchObject([{ flagged: true, flag: "high", doubtfulRange: false }]);
   expect(doubtfulUnmapped).toBe(false);
   expect(flaggedUnmapped).toBe(true);
 });
