@@ -52,8 +52,7 @@ test("the Hindi share limit message does not say that this link was opened too m
   const res = await shareApp.request("/", { headers });
   expect(res.status).toBe(429);
   expect(await res.json()).toMatchObject({
-    detail:
-      "पिछले एक घंटे में शेयर लिंक के लिए हमें बहुत ज़्यादा अनुरोध मिले। बाद में फिर से कोशिश करें।",
+    detail: "पिछले एक घंटे में शेयर लिंक के लिए हमें बहुत ज़्यादा अनुरोध मिले। बाद में फिर से कोशिश करें।",
   });
 });
 
