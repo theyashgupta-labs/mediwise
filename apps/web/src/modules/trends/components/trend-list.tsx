@@ -7,7 +7,7 @@ import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { formatChange, formatShortChange } from "../config/trends";
+import { displayDirection, formatChange, formatShortChange } from "../config/trends";
 import type { TrendItem } from "../types";
 import { Sparkline } from "./sparkline";
 
@@ -21,7 +21,7 @@ const columns =
 const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const t = useT();
   const latest = item.points.at(-1);
-  const direction = trendsMessages(t).direction[item.direction];
+  const direction = trendsMessages(t).direction[displayDirection(item)];
   return (
     <Link
       to="/trends/$markerKey"

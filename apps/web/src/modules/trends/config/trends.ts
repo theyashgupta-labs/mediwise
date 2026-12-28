@@ -9,6 +9,7 @@ import type {
   CompareRow,
   Direction,
   ReportHeader,
+  TrendDetail,
   TrendItem,
   TrendSearch,
   TrendSort,
@@ -36,6 +37,10 @@ export function displayUnit(unit: string | null) {
 export function roundedChange(change: Change, precision: number) {
   const digits = Math.max(precision, 2);
   return { digits, absolute: change ? Number(change.absolute.toFixed(digits)) : 0 };
+}
+
+export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {
+  return change && roundedChange(change, precision).absolute === 0 ? "stable" : direction;
 }
 
 /**
@@ -93,7 +98,12 @@ export function sparklinePoints(values: number[], width: number, height: number)
 
 /** Writes a change as its percent when it has one, else as the full change. */
 export function formatShortChange(change: Change, precision: number, unit: string | null) {
-  if (!change || change.percent === null || Number(change.percent.toFixed(1)) === 0) {
+  if (
+    !change ||
+    roundedChange(change, precision).absolute === 0 ||
+    change.percent === null ||
+    Number(change.percent.toFixed(1)) === 0
+  ) {
     return formatChange(change, precision, unit);
   }
   const sign = change.percent > 0 ? "+" : "−";
@@ -120,7 +130,7 @@ export function summaryLine(summary: Comparison["summary"]) {
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
   return (
     (!category || item.category === category) &&
-    (!direction || item.direction === direction) &&
+    (!direction || displayDirection(item) === direction) &&
     (!status || item.latestStatus === status)
   );
 }

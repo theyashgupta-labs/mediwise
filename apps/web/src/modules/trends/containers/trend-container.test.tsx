@@ -263,3 +263,19 @@ test("the trend stays hidden when a 500 follows a 403", async () => {
   expect(screen.getByText(text.loadError)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
 });
+
+test("a change that rounds to zero shows Stable and a neutral change label", async () => {
+  network(
+    () => ({
+      ...trend,
+      change: { absolute: 0.002, percent: 0.1 },
+      direction: "worsening",
+      points: [point("r1", "2026-02-03", 1.344), point("r2", "2026-08-04", 1.346)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  expect(await screen.findByText("Stable")).toBeTruthy();
+  expect(screen.getByText("No change").classList.contains("text-muted-foreground")).toBe(true);
+});
