@@ -245,17 +245,43 @@ test("a save refreshes an untouched note and disables Save without further edits
   expect(saveButton().hasAttribute("disabled")).toBe(true);
 });
 
-test("opening a cached episode shows only its own name and note", async () => {
+test("a name saved with a trailing space follows later changes from another device", async () => {
+  let serverName = episode.name;
+  familyNetwork({
+    [`GET ${path}`]: () => ({ ...episode, name: serverName }),
+    [`PATCH ${path}`]: () => {
+      serverName = savedName;
+      return {};
+    },
+  });
+  await renderApp(path);
+  const name = await screen.findByRole("textbox", { name: fields.name });
+  await userEvent.clear(name);
+  await userEvent.type(name, `${savedName} `);
+  await userEvent.click(saveButton());
+  await screen.findByRole("heading", { name: savedName });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: settings.end }).hasAttribute("disabled")).toBe(false),
+  );
+
+  serverName = "Annual review";
+  await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
+  await screen.findByRole("heading", { name: serverName });
+  expect(screen.getByRole("textbox", { name: fields.name })).toHaveProperty("value", serverName);
+  expect(saveButton().hasAttribute("disabled")).toBe(true);
+});
+
+test("a cached episode with the same name and note does not inherit drafts", async () => {
+  const first = { ...episode, note: "Autumn visits" };
   const other = {
-    ...episode,
+    ...first,
     id: "00000000-0000-4000-8000-0000000000e2",
     profileId: selfProfile.id,
-    name: "Annual review",
-    note: "Autumn visits",
+    endedOn: first.to,
   };
   const otherPath = `/episodes/${other.id}`;
   familyNetwork({
-    [`GET ${path}`]: () => episode,
+    [`GET ${path}`]: () => first,
     [`GET ${otherPath}`]: () => other,
   });
   const { navigate } = await renderApp(path);
@@ -264,7 +290,7 @@ test("opening a cached episode shows only its own name and note", async () => {
   queryClient.setQueryData(["episodes", other.id], other);
   await navigate(otherPath);
 
-  await screen.findByRole("heading", { name: other.name });
+  await screen.findByRole("button", { name: settings.reopen });
   expect(screen.getByDisplayValue(other.name)).toBeTruthy();
   expect(screen.getByDisplayValue(other.note)).toBeTruthy();
   expect(saveButton().hasAttribute("disabled")).toBe(true);
