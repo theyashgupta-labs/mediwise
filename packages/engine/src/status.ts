@@ -216,6 +216,13 @@ export function whiteCellRank(
   return band - 1 / (2 + Math.abs(distance));
 }
 
+/** Checks whether the displayed values agree or their difference rounds to zero. */
+export function roundsToNoChange(previous: number, latest: number, precision: number) {
+  if (previous.toFixed(precision) === latest.toFixed(precision)) return true;
+  const delta = Number((latest - previous).toFixed(4));
+  return Number(delta.toFixed(precision)) === 0;
+}
+
 /**
  * Tells whether the last move of a marker is good, bad or none, from the catalog direction.
  *
@@ -230,9 +237,7 @@ export function trendDirection(
   precision: number,
   optimal: { low: number | null; high: number | null },
 ): TrendDirection {
-  if (previous.toFixed(precision) === latest.toFixed(precision)) return "stable";
-  const delta = Number((latest - previous).toFixed(4));
-  if (Number(delta.toFixed(precision)) === 0) return "stable";
+  if (roundsToNoChange(previous, latest, precision)) return "stable";
   const unbounded = optimal.low === null && optimal.high === null;
   if (unbounded && direction === "high_is_bad")
     return latest < previous ? "improving" : "worsening";

@@ -8,10 +8,11 @@ type ChangeLabelProps = {
   change: Change;
   precision: number;
   unit: string | null;
+  stable?: boolean;
   className?: string;
 };
 
-export function ChangeLabel({ change, precision, unit, className }: ChangeLabelProps) {
+export function ChangeLabel({ change, precision, unit, stable, className }: ChangeLabelProps) {
   useLocale();
   const { absolute } = roundedChange(change, precision);
   const Arrow = absolute === 0 ? ArrowRight : absolute > 0 ? ArrowUp : ArrowDown;
@@ -22,8 +23,8 @@ export function ChangeLabel({ change, precision, unit, className }: ChangeLabelP
         className,
       )}
     >
-      <Arrow className="size-4 shrink-0" aria-hidden />
-      {formatChange(change, precision, unit)}
+      {!stable && <Arrow className="size-4 shrink-0" aria-hidden />}
+      {formatChange(change, precision, unit, stable)}
     </span>
   );
 }
