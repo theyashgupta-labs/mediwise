@@ -9,7 +9,7 @@ import type {
   TrendDirection,
 } from "./types.js";
 
-export type Assessed = { entry: Marker; result: MarkerResult };
+export type Assessed = { entry: Marker; result: MarkerResult; unreadableLabRange?: boolean };
 
 function specificity(range: Range): number {
   const aged = range.ageMin !== undefined || range.ageMax !== undefined;
@@ -191,6 +191,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
+    ...(item.unreadableLabRange && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,
       value,

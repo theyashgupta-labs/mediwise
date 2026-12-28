@@ -113,6 +113,21 @@ describe("fixtures", () => {
   });
 });
 
+test("a reversed weight range prevents an all-clear while an absent range does not", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
+  const weight = { rawName: "Weight", value: 73, unit: "kg" };
+  const { verdict } = runEngine({
+    profile,
+    values: [glucose, { ...weight, labLow: 80, labHigh: 60 }],
+  });
+  expect(verdict).toContain("Markers that we could not check: 1.");
+  expect(verdict).not.toContain("Nothing needs to move first");
+  expect(runEngine({ profile, values: [glucose, weight] }).verdict).toBe(
+    "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+  );
+});
+
 describe("printed ferritin ranges", () => {
   const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
   const ferritin = { rawName: "Ferritin", value: 50, unit: "ng/mL" };

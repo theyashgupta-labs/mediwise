@@ -71,11 +71,11 @@ export function writeVerdict(
   const checked = new Map<string, MarkerResult>();
   const uncheckedKeys = new Set<string>();
   if (uncheckedBmi) uncheckedKeys.add("bmi");
-  for (const { entry, result } of assessed) {
+  for (const { entry, result, unreadableLabRange } of assessed) {
     const lab = countsInScore(entry);
     if (!lab && !String(result.value).trim()) continue;
-    if (!lab && !entry.ranges.length && result.status === "unknown") continue;
     if (result.status === "unknown") {
+      if (!lab && !entry.ranges.length && !unreadableLabRange) continue;
       uncheckedKeys.add(entry.key);
     } else if (lab || statusOnly) {
       checked.set(entry.key, result);

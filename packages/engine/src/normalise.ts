@@ -7,6 +7,7 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   labRange?: LabRange;
+  unreadableLabRange?: boolean;
 };
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
@@ -83,9 +84,8 @@ export function normaliseValues(values: EngineValue[]): {
       typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
     const earlier = seen.get(entry.key);
     const { labLow, labHigh } = input;
-    const hasLabRange =
-      (labLow !== undefined || labHigh !== undefined) &&
-      !(labLow !== undefined && labHigh !== undefined && labLow > labHigh);
+    const unreadableLabRange = labLow !== undefined && labHigh !== undefined && labLow > labHigh;
+    const hasLabRange = !unreadableLabRange && (labLow !== undefined || labHigh !== undefined);
     const item: Normalised =
       value === undefined
         ? {
@@ -109,6 +109,7 @@ export function normaliseValues(values: EngineValue[]): {
               },
             }),
           };
+    if (unreadableLabRange) item.unreadableLabRange = true;
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);
