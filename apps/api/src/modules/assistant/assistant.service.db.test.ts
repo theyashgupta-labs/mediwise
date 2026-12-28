@@ -1239,8 +1239,8 @@ test("the review day lists the kept questions of that UTC day from consenting ac
   ]);
   expect(JSON.stringify(day)).not.toContain(owner);
 
-  await storeReview(kept!.id, "minor");
-  await storeReview(kept!.id, "pass");
+  await expect(storeReview(kept!.id, "minor")).resolves.toBe(true);
+  await expect(storeReview(kept!.id, "pass")).resolves.toBe(true);
   expect((await loadReviewDay("2031-03-03", () => true))[0]!.verdict).toBe("pass");
   expect(
     await db
@@ -1248,4 +1248,16 @@ test("the review day lists the kept questions of that UTC day from consenting ac
       .from(schema.assistantReviews)
       .where(eq(schema.assistantReviews.questionId, kept!.id)),
   ).toEqual([{ verdict: "pass" }]);
+});
+
+test("storeReview returns false and saves no grade after the chat is cleared", async () => {
+  const { owner, profile } = await newAsker(1);
+  edge.create.mockResolvedValue(answer(good));
+  const item = await askQuestion(owner, profile, { question: "What was my HbA1c?" });
+  await clearQuestions(owner, profile);
+
+  await expect(storeReview(item.id, "minor")).resolves.toBe(false);
+  expect(
+    await db.$count(schema.assistantReviews, eq(schema.assistantReviews.questionId, item.id)),
+  ).toBe(0);
 });
