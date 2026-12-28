@@ -10,6 +10,8 @@ export const uncheckedFilesMessage =
 export const pdfTrimFailureMessage =
   "We could not remove the ID page from this PDF. Upload the report without that page.";
 
+export const stoppedUploadMessage =
+  "We stopped this upload because you started another one. To read it, select Read it again within 1 hour.";
 export const pageLimitMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
 export const monthLimitMessage =
   "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.";
@@ -93,6 +95,9 @@ const hindi = {
   ),
   "Add a date of birth to this profile. Then try again.": review(
     "इस प्रोफ़ाइल में जन्म की तारीख डालें। फिर से कोशिश करें।",
+  ),
+  [stoppedUploadMessage]: review(
+    "आपने दूसरा अपलोड शुरू किया, इसलिए हमने यह अपलोड रोक दिया। इसे पढ़ने के लिए 1 घंटे के अंदर फिर से पढ़ें चुनें।",
   ),
   [pageLimitMessage]: review("इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।"),
   [monthLimitMessage]: review(

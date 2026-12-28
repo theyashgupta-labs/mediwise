@@ -18,9 +18,9 @@ import * as storage from "../lib/storage.js";
 import type { AuthEnv } from "../middleware/auth.js";
 import { giveConsents } from "../modules/consents/index.js";
 import { findCreditSummary } from "../modules/credits/credits.repo.js";
-import { assertCanRetryReport } from "../modules/credits/index.js";
+import { assertCanRetryReport, chargeReport } from "../modules/credits/index.js";
 import { reportUsage } from "../modules/extraction/index.js";
-import { readFailureMessage, reportsRoutes } from "../modules/reports/index.js";
+import { processReport, readFailureMessage, reportsRoutes } from "../modules/reports/index.js";
 import { requeueFailedReport } from "../modules/reports/reports.repo.js";
 import { failProcessReport, handleProcessReport } from "./process-report.job.js";
 
@@ -143,6 +143,7 @@ async function retryAccount(credits = 1) {
 
   return {
     userId,
+    app,
     failedReport,
     seedRefundedReads,
     runQueuedReads,
@@ -151,6 +152,33 @@ async function retryAccount(credits = 1) {
       db.select({ id: jobs.id }).from(jobs).where(eq(jobs.userId, userId)).orderBy(jobs.id),
   };
 }
+
+test("a charged claim that resumes after a stop cannot spend or refund again", async () => {
+  const account = await retryAccount();
+  const { userId, app } = account;
+  const reportId = await account.failedReport();
+  const payload = { userId, reportId };
+  await db.update(reports).set({ status: "queued" }).where(eq(reports.id, reportId));
+  const claim = { id: randomUUID(), attempts: 1 };
+  await db.insert(jobs).values({
+    ...claim,
+    userId,
+    kind: "process_report",
+    payload,
+    status: "running",
+  });
+  expect(await chargeReport(reportId, "job")).toBe(true);
+  const stop = await app.request(`/reports/${reportId}/draft?keep=1`, { method: "DELETE" });
+  expect(stop.status).toBe(204);
+  await processReport(reportId, reportUsage(), false, "job", false, claim);
+  await handleProcessReport(payload, reportUsage(), claim);
+  const ledger = await db.select().from(creditsLedger).where(eq(creditsLedger.reportId, reportId));
+  expect(ledger.map((entry) => entry.reason).sort()).toEqual(["refund", "upload"]);
+  expect((await findCreditSummary(userId)).balance).toBe(1);
+  const history = await db.select().from(jobs).where(eq(jobs.userId, userId));
+  expect(history).toMatchObject([{ status: "failed", payload }]);
+  expect(history[0]?.id).not.toBe(claim.id);
+});
 
 test("an empty study read refunds once and a successful retry costs one net credit", async () => {
   const account = await retryAccount();
