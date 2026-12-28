@@ -567,6 +567,12 @@ export async function mapMarkers(
     (mapMarkersSchema.safeParse(input).data?.mappings ?? []).map((m) => [m.index, m.markerKey]),
   );
 
+  const counts = new Map<string, number>();
+  for (const [i, alias] of byAlias.entries()) {
+    const key = alias ?? answers.get(i);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
   return extracted.map((marker, i) => {
     const aliasKey = byAlias[i];
     if (aliasKey) return { markerKey: aliasKey, suggested: false };
@@ -575,7 +581,7 @@ export async function mapMarkers(
       marker.unit !== undefined &&
       entry !== undefined &&
       (isPrintedSpelling(entry, marker.unit)
-        ? !isBloodSample(marker.rawName, marker.panel)
+        ? counts.get(entry.key) !== 1 || !isBloodSample(marker.rawName, marker.panel)
         : typeof marker.value === "number" && toCanonical(entry, 1, marker.unit) === undefined);
     return entry &&
       !unitMismatch &&

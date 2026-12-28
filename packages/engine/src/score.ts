@@ -32,10 +32,10 @@ function weightedMean(items: Assessed[]): number | null {
   let total = 0;
   let weight = 0;
   let checked = false;
-  for (const { entry, result, canonical, unreadableLabRange } of items) {
+  for (const { entry, result, unreadableLabRange } of items) {
     let { status } = result;
     if (status === "unknown") {
-      if (!unreadableLabRange || typeof result.value !== "number" || !canonical) {
+      if (!unreadableLabRange || typeof result.value !== "number" || result.unit !== entry.unit) {
         continue;
       }
       status = "risk";

@@ -4734,3 +4734,15 @@ test("a suggested fluid name cannot displace a later blood hemoglobin at risk", 
     { markerKey: "hemoglobin", value: 8, status: "risk" },
   ]);
 });
+
+test.each([0, 1])("a suggested gm%% row at index %i cannot hide a blood risk", async (index) => {
+  const rows = [["Hemoglobin", 8, "gm%", "13 - 17", 1]];
+  rows.splice(index, 0, ["Hb estimation", 14, "gm%", "13 - 17", 1]);
+  const read = await readLabRows(rows, [{ index, markerKey: "hemoglobin" }]);
+  expect(read.markerRows[index]).toMatchObject({ markerKey: null, value: 14, status: null });
+  expect(read.markerRows[1 - index]).toMatchObject({
+    markerKey: "hemoglobin",
+    value: 8,
+    status: "risk",
+  });
+});

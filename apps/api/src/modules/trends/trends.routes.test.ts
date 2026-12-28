@@ -784,9 +784,21 @@ test.each([
   ["hemoglobin", "gms%", "g/dL"],
   ["esr", "mm/1st hour", "mm/hr"],
 ])("compare and export use assessed %s values across %s and %s", async (markerKey, a, b) => {
-  const earlier = { reportId: ids.first, markerKey, unit: a, value: 14, status: "optimal" as const };
+  const earlier = {
+    reportId: ids.first,
+    markerKey,
+    unit: a,
+    value: 14,
+    status: "optimal" as const,
+  };
   store.rows.length = 0;
-  store.rows.push(earlier, { reportId: ids.second, markerKey, unit: b, value: 12, status: "watch" });
+  store.rows.push(earlier, {
+    reportId: ids.second,
+    markerKey,
+    unit: b,
+    value: 12,
+    status: "watch",
+  });
   const compare = async () => (await json(`/compare?a=${ids.first}&b=${ids.second}`)).body.groups;
   const previous = async () => (await json(`/compare/earlier?reportId=${ids.second}`)).body;
   expect(await compare()).toMatchObject([

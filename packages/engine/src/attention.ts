@@ -37,7 +37,7 @@ export type AttentionItem =
  * Identifies an optimal numeric reading flagged by the lab.
  *
  * @remarks
- * No column stores the flag. Only these readings retain calibrated bounds with a null status.
+ * No column stores the flag. Lab-only ranges can also leave calibrated bounds with a null status.
  */
 export function isFlaggedOptimal(
   row: Pick<VisitMarker, "value" | "status" | "calibratedLow" | "calibratedHigh">,

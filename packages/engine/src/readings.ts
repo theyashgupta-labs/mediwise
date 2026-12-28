@@ -22,8 +22,7 @@ export function pickMarkers<M extends Lab>({ markers }: { markers: M[] }) {
     const entry = catalogWithStudiesByKey.get(row.markerKey ?? "");
     if (!entry) continue;
     const unit = isPrintedSpelling(entry, row.unit) && assessed(row) ? entry.unit : row.unit;
-    const value =
-      row.value === null ? undefined : toCanonical(entry, row.value, unit ?? undefined);
+    const value = row.value === null ? undefined : toCanonical(entry, row.value, unit ?? undefined);
     const item = { entry, row, value };
     const kept = picked.get(entry.key);
     if (!kept || preference(item) < preference(kept)) picked.set(entry.key, item);

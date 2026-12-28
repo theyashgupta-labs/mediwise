@@ -22,7 +22,6 @@ import type {
 export type Assessed = {
   entry: Marker;
   result: MarkerResult;
-  canonical: boolean;
   printed?: boolean;
   flagged?: boolean;
   unreadableLabRange?: boolean;
@@ -399,7 +398,6 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
-    canonical: item.canonical,
     ...(item.printed && { printed: true }),
     ...(unreadable && { unreadableLabRange: true }),
     result: {
