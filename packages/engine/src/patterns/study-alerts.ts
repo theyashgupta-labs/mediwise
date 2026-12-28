@@ -210,27 +210,37 @@ export function alertLine(texts: (string | null | undefined)[]) {
   );
 }
 
-const findingBreak = /\b(?:but|however|although|though)\b|;|,(?=\s*(?:no|not|without|neither)\b)/i;
+const findingBreak =
+  /\b(?:but|however|although|though)\b|;|,(?=\s*(?:no|not|neither)\b)|\b(?=without\b|(?:with|and)\s+no\b)/i;
+const uncertain = /\b(?:(?:cannot\s+be|not|to\s+be)\s+excluded|to\s+be\s+ruled\s+out)\b/gi;
 
-function positiveXrayFinding(sentence: string) {
+function positiveXrayFinding(sentence: string, readWords: boolean) {
   return sentence.split(findingBreak).some((clause) => {
-    if (negation.test(clause) || linkOnlyNegation.test(clause)) return false;
-    return alertLine([clause.replace(/\blateral\s+mass(?:es)?\b/gi, "")]);
+    const text = clause
+      .trim()
+      .replace(/\.$/, "")
+      .replace(uncertain, "")
+      .replace(/\blateral\s+mass(?:es)?\b/gi, "");
+    if (negation.test(text) || linkOnlyNegation.test(text)) return false;
+    return studyAlertRules.some((rule) => saysPositive(rule, text, readWords));
   });
 }
 
-export function studyAlertTexts(study: VisitStudy) {
-  const texts = [study.result, study.impression];
-  if (study.kind !== "xray" || study.impression?.trim() || !study.findings || alertLine(texts)) {
-    return { texts, fromFindings: false };
+export function studyAlertLine(study: VisitStudy) {
+  const printed = alertLine([study.result, study.impression]);
+  if (printed || study.kind !== "xray" || study.impression?.trim() || !study.findings) {
+    return { line: printed, fromFindings: false };
   }
-  const joined = study.findings.replace(/\s+/g, " ");
-  const positive = sentencesOf([joined]).filter(positiveXrayFinding);
-  return { texts: positive, fromFindings: positive.length > 0 };
-}
-
-export function studyAlertTitle(name: string, line: string) {
-  return `Your ${name} report says: "${line}"`;
+  const sentences = study.findings
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .join("\n")
+    .replace(/\n(?=\p{Ll})/gu, " ")
+    .split(/\n|(?<=\.)(?<!\b(?:rt|lt)\.)[ \t]+/i);
+  const line =
+    sentences.find((sentence) => positiveXrayFinding(sentence, false)) ??
+    sentences.find((sentence) => positiveXrayFinding(sentence, true));
+  return { line, fromFindings: line !== undefined };
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;

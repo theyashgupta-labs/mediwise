@@ -9,7 +9,7 @@ import {
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
-import { alertLine, resolved, studyAlertTexts, studyAlertTitle } from "./patterns/study-alerts.js";
+import { resolved, studyAlertLine } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
 import { clearStudy, openQuestions, settleFinding } from "./sequence.js";
@@ -234,7 +234,7 @@ function studyFindings(current: Visit, restoreOnly = false): Draft[] {
 
 function alertText(name: string, line: string) {
   return {
-    title: studyAlertTitle(name, line),
+    title: `Your ${name} report says: "${line}"`,
     note: "Ask your doctor about this line of the report.",
     fallback: `Your ${name} report prints this line.`,
     askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
@@ -252,9 +252,8 @@ function alertFindings(current: Visit, includeFindings = true) {
   let additional = 0;
   const alerts = current.studies.flatMap((study) => {
     if (study.kind === "examination") return [];
-    const { texts, fromFindings } = studyAlertTexts(study);
+    const { line, fromFindings } = studyAlertLine(study);
     if (fromFindings && !includeFindings) return [];
-    const line = alertLine(texts);
     if (!line) return [];
     if (fromFindings) additional++;
     const name = studyKindNames[study.kind] ?? "test";
@@ -726,9 +725,8 @@ export function limitDoctorQuestions(
   if (questions.length <= limit) return questions;
   const additional = new Set<string>();
   for (const study of current?.studies ?? []) {
-    const { texts, fromFindings } = studyAlertTexts(study);
+    const { line, fromFindings } = studyAlertLine(study);
     if (!fromFindings) continue;
-    const line = alertLine(texts);
     if (line) additional.add(alertText(studyKindNames[study.kind] ?? "test", line).askDoctor);
   }
   let used = 0;

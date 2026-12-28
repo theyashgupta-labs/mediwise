@@ -593,31 +593,63 @@ describe("study alerts", () => {
     ]);
   });
 
-  test("a negated X-ray finding without an impression raises no alert", () => {
-    expect(xrayAlerts("No pleural effusion. Normal chest.", null)).toEqual([]);
-  });
-
   test.each([
-    "Pleural effusion: Nil.",
-    "Consolidation: None.",
-    "Focal lesion is not seen.",
-    "Cardiomegaly is absent.",
-    "Neither consolidation nor effusion is seen.",
-    "Lungs are clear of consolidation.",
-    "The lateral masses of C1 are normal.",
-    "No evidence of focal\nconsolidation or effusion.",
-  ])("normal X-ray findings do not alert for %j", (line) => {
-    expect(xrayAlerts(line, null)).toEqual([]);
+    ["No pleural effusion. Normal chest.", null],
+    ["Pleural effusion: Nil.", null],
+    ["Consolidation: None.", null],
+    ["Focal lesion is not seen.", null],
+    ["Cardiomegaly is absent.", null],
+    ["Neither consolidation nor effusion is seen.", null],
+    ["Lungs are clear of consolidation.", null],
+    ["The lateral masses of C1 are normal.", null],
+    ["No evidence of focal\nconsolidation or effusion.", null],
+    ["No consolidation in the rt. lower zone or pleural effusion.", null],
+    ["No consolidation in the lt. lower zone or pleural effusion.", null],
+    ["Pleural effusion: N.", null],
+    ["Pleural effusion: N", null],
+    [effusion, effusion],
+    ["Right pleural effusion, no pneumothorax.", true],
+    ["Consolidation: None.\nRight pleural\neffusion.", effusion],
+    ["Right pleural effusion\nNo pneumothorax\nBony cage is normal", "Right pleural effusion"],
+    ["Moderate right pleural effusion without mediastinal shift.", true],
+    ["Cardiomegaly with no pulmonary congestion.", true],
+    ["Cardiomegaly and no pulmonary congestion.", true],
+    ["Right hilar mass, malignancy cannot be excluded.", true],
+    ["Consolidation in right lower zone, tuberculosis to be ruled out.", true],
+    ["Pleural effusion not excluded.", true],
+    ["Pleural effusion to be excluded.", true],
+    ["Rt. lower zone consolidation.", true],
+    ["Lt. pleural effusion.", true],
+  ] as const)("the X-ray findings %j give the expected printed quote", (text, expected) => {
+    const line = expected === true ? text : expected;
+    expect(xrayAlerts(text, null).map(({ title }) => title)).toEqual(
+      line ? [`Your X-ray report says: "${line}"`] : [],
+    );
   });
 
-  test.each([effusion, "Right pleural effusion, no pneumothorax."])(
-    "a positive X-ray clause still alerts for %j",
-    (line) => {
-      expect(xrayAlerts(line, null)).toMatchObject([
-        { title: `Your X-ray report says: "${line}"` },
-      ]);
-    },
-  );
+  test("a linked normal chest X-ray leaves a findings-only alert and question open", () => {
+    const study = {
+      id: "chest",
+      kind: "xray",
+      bodyRegion: "Chest",
+      findings: effusion,
+      impression: null,
+      measurements: [],
+    };
+    const before = { ...visit("2025-02-01", []), studies: [study] };
+    const later = {
+      ...visit("2025-02-10", []),
+      reportId: "follow-up",
+      linked: true,
+      studies: [{ ...study, id: "repeat", findings: null, impression: "Normal chest." }],
+    };
+    const report = buildFindings(before, [], [], [later]);
+    expect(report.findings).toMatchObject([{ kind: "study_alert", citedStudyIds: [study.id] }]);
+    expect(report.findings[0]?.settlement).toBeUndefined();
+    expect(report.doctorQuestions).toEqual([
+      `My X-ray report says: "${effusion}" What does this line mean for me?`,
+    ]);
+  });
 
   test("an ultrasound cannot alert from findings alone", () => {
     const report = withStudy({ findings: "Renal mass.", impression: null, result: null });
