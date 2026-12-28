@@ -2,6 +2,24 @@ import { bloodSugarCopy, localizeSharedText } from "@mediwise/engine";
 import { expect, test } from "vitest";
 import { settleReport } from "./links.service.js";
 
+test("a stored blood sugar sentence keeps the lipid triad and its Hindi name", () => {
+  const copy = bloodSugarCopy([{ markerKey: "glucose_fasting", status: "risk" }]);
+  const items = copy.sentence({
+    text: "The metabolic syndrome lipid triad appears with blood sugar in the prediabetes range.",
+    markerKeys: ["prediabetes", "metabolic_lipid_triad"],
+  });
+  expect(items).toEqual([
+    { text: "HbA1c or fasting glucose is at risk status.", markerKeys: ["glucose_fasting"] },
+    {
+      text: "Metabolic syndrome lipid triad has risk status",
+      markerKeys: ["metabolic_lipid_triad"],
+    },
+  ]);
+  expect(localizeSharedText(items[1]!.text)).toBe(
+    "मेटाबॉलिक सिंड्रोम की लिपिड तिकड़ी जोखिम की श्रेणी में है",
+  );
+});
+
 test("risk glucose replaces stale questions and narrative only on read", () => {
   const current = {
     date: "2026-01-01",

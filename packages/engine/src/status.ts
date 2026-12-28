@@ -305,6 +305,10 @@ export function rowTrendDirection(
   if (move === "improving" && latest < previous && sameScale(entry, row.unit, entry.unit)) {
     const lows = entry.ranges.flatMap(({ watch }) => watch[0] ?? []);
     const hasLow = optimal.low !== null && optimal.low > 0;
+    if (!hasLow) {
+      const sexes = new Set(entry.ranges.map(({ sex }) => sex));
+      if (!sexes.has(undefined) && !(sexes.has("male") && sexes.has("female"))) return move;
+    }
     const floor = hasLow ? urgentLimits[entry.key]?.below?.value : Math.min(...lows);
     if (lows.length && floor !== undefined && latest < floor) return "worsening";
   }

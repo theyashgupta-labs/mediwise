@@ -26,6 +26,31 @@ function trend(key: string, before: VisitMarker[], after: VisitMarker[]) {
   ]).find((item) => item.key === key);
 }
 
+test("a male-only estradiol range cannot supply a missing low for a woman", () => {
+  const estradiol = row("estradiol", 5, "optimal", null, 32);
+  expect(rowTrendDirection(catalogByKey.get("estradiol")!, 45, 5, estradiol)).toBe("improving");
+  const tsh = row("tsh", 0.09, "optimal", null, 4.12);
+  expect(rowTrendDirection(catalogByKey.get("tsh")!, 8, 0.09, tsh)).toBe("worsening");
+});
+
+test("lipid recovery cannot clear the triad when glucose crosses into low risk status", () => {
+  const before = [
+    row("triglycerides", 200, "watch", null, 150),
+    row("hdl_cholesterol", 35, "watch", 40, null),
+    row("glucose_fasting", 125, "watch", 70, 99),
+  ];
+  const after = [
+    row("triglycerides", 120, "optimal", null, 150),
+    row("hdl_cholesterol", 62, "optimal", 40, null),
+    row("glucose_fasting", 45, "risk", 70, 99),
+  ];
+  expect(trend("metabolic_lipid_triad", before, after)).toMatchObject({
+    change: "worsening",
+    crossedRange: true,
+    matched: [{ markerKey: "glucose_fasting", value: 45, reportId: "b" }],
+  });
+});
+
 test("a one-sided glucose range cannot treat a fall below the watch band as recovery", () => {
   const entry = catalogByKey.get("glucose_fasting")!;
   const reading = row(entry.key, 50, "optimal", null, 100);

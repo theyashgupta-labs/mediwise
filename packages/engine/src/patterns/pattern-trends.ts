@@ -306,9 +306,10 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
           if (unit === "ratio") return false;
           const from = previous.get(markerKey)!.row;
           const to = latest.get(markerKey)!.row;
-          if (!remaining.length && !(match.key === "vitamin_d_bone" && to.status === "risk")) {
-            return false;
-          }
+          const riskExit =
+            to.status === "risk" &&
+            (match.key === "vitamin_d_bone" || match.key === "metabolic_lipid_triad");
+          if (!remaining.length && !riskExit) return false;
           return (
             from.status !== "optimal" &&
             to.status !== "optimal" &&

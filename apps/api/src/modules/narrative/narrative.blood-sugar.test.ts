@@ -3,6 +3,31 @@ import { expect, test } from "vitest";
 import { stepUsage } from "../extraction/index.js";
 import { writeNarrative } from "./narrative.service.js";
 
+test("a corrected HbA1c sentence keeps the cited HOMA-IR risk", async () => {
+  const profile = { ageYears: 40, sex: "male", ancestry: "unknown" } as const;
+  const output = runEngine({
+    profile,
+    values: [
+      { rawName: "HbA1c", markerKey: "hba1c", value: 7, unit: "%" },
+      { rawName: "FBS", markerKey: "glucose_fasting", value: 90, unit: "mg/dL" },
+      { rawName: "Fasting insulin", markerKey: "insulin_fasting", value: 20, unit: "µIU/mL" },
+    ],
+  });
+  const narrative = await writeNarrative(output, profile, stepUsage("stub"), async () => ({
+    sentences: [
+      {
+        section: "The headline",
+        text: "HOMA-IR has risk status and HbA1c is in the prediabetes range.",
+        citedKeys: ["homa_ir", "hba1c"],
+      },
+    ],
+  }));
+  expect(narrative?.sections[0]?.sentences).toEqual([
+    { text: "HbA1c or fasting glucose is at risk status.", markerKeys: ["hba1c"] },
+    { text: "HOMA-IR has risk status", markerKeys: ["homa_ir"] },
+  ]);
+});
+
 test("the prompt and narrative use risk wording even with a stored watch pattern", async () => {
   const profile = { ageYears: 40, sex: "male", ancestry: "unknown" } as const;
   const watch = { rawName: "HbA1c", markerKey: "hba1c", value: 6, unit: "%" };

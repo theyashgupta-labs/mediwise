@@ -205,6 +205,14 @@ async function buildOverview(
         reportPattern(pattern, repeatReadings(markers, await findingsFor(id))).severity === "risk"
       ) {
         sugar.bloodSugarRisk = true;
+        sugar.severity = "risk";
+        if (sugar.change !== "worsening") sugar.change = null;
+        const firstWatch = trends.findIndex((trend) => trend.severity === "watch");
+        const index = trends.indexOf(sugar);
+        if (firstWatch !== -1 && firstWatch < index) {
+          trends.splice(index, 1);
+          trends.splice(firstWatch, 0, sugar);
+        }
         break;
       }
     }

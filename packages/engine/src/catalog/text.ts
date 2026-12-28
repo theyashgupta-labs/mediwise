@@ -1,3 +1,4 @@
+import { patterns as catalogPatterns } from "../patterns/catalog.js";
 import type { MarkerStatus, Pattern, PatternMatch } from "../types.js";
 import { lifestyle } from "./advice.js";
 import { hindiLifestyleText, hindiMarkerText, hindiPatternText } from "./hi/index.js";
@@ -148,7 +149,12 @@ export function bloodSugarCopy(rows: StatusRows, patterns: PatternMatch[] = []) 
     if (!stale(item.text)) return [item];
     const items = [{ text: description, markerKeys: keys }];
     for (const key of new Set(item.markerKeys)) {
-      if (keys.includes(key)) continue;
+      if (keys.includes(key) || key === "prediabetes") continue;
+      const pattern = catalogPatterns.find((entry) => entry.key === key);
+      if (pattern) {
+        items.push({ text: `${pattern.name} has ${pattern.severity} status`, markerKeys: [key] });
+        continue;
+      }
       const entry = catalogWithStudiesByKey.get(key);
       if (!entry) continue;
       const status = (["risk", "watch"] as const).find((band) =>

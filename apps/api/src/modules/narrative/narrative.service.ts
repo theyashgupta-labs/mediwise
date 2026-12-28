@@ -202,7 +202,7 @@ export function validateNarrative(
 }
 
 function toNarrative(sentences: DraftSentence[], output: EngineOutput): Narrative {
-  const copy = bloodSugarCopy(output.markers, output.patterns);
+  const copy = bloodSugarCopy([...output.markers, ...output.derived], output.patterns);
   return {
     sections: narrativeHeadings.map((heading) => ({
       heading,
