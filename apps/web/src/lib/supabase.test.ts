@@ -361,8 +361,43 @@ test.each([
 });
 
 test.each([
+  ...[404, 408, 409, 422, 505, 540, 599].map((status) => ({
+    reply: `JSON ${status}`,
+    respond: () => Response.json({ message: "Unavailable" }, { status }),
+  })),
+  { reply: "HTML 400", respond: () => blocked(400) },
+  { reply: "HTML 401", respond: () => blocked(401) },
+  { reply: "text 540", respond: () => new Response("Project paused", { status: 540 }) },
+  { reply: "200 with an empty object", respond: () => Response.json({}) },
+  { reply: "200 with null", respond: () => Response.json(null) },
+  { reply: "HTML 200", respond: () => blocked(200) },
+  ...["access_token", "refresh_token", "expires_in"].map((field) => ({
+    reply: `200 without ${field}`,
+    respond: () => Response.json({ ...session, [field]: undefined }),
+  })),
+])("a $reply on refresh preserves the expired session in storage", async ({ respond }) => {
+  const auth = await loadClient();
+  await auth.initialize();
+  const outage = vi.fn();
+  auth.onRefreshOutage(outage);
+  const expired = { ...session, expires_at: 1 };
+  localStorage.setItem(key, JSON.stringify(expired));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return respond();
+  });
+
+  const { data } = await auth.getSession();
+  expect(requests[0]?.url).toBe(host + "/auth/v1/token?grant_type=refresh_token");
+  expect(stored()).toStrictEqual(expired);
+  expect(data.session).toBeNull();
+  expect(outage).toHaveBeenCalledOnce();
+});
+
+test.each([
   { status: 403, message: "Forbidden" },
   { status: 400, message: "Invalid refresh token" },
+  { status: 401, message: "Invalid refresh token" },
 ])("a JSON $status rejecting a refresh removes the session", async ({ status, message }) => {
   const { auth, listener } = await prepareSignOut();
   const outage = vi.fn();
@@ -424,6 +459,7 @@ test.each([
   { reply: 429, expired: false, notified: false },
   { reply: 403, expired: true, notified: true },
   { reply: 403, expired: false, notified: false },
+  { reply: 540, expired: false, notified: false },
   { reply: 503, expired: true, notified: false },
   { reply: 503, expired: false, notified: false },
   { reply: "network", expired: true, notified: false },

@@ -177,37 +177,52 @@ describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
   });
 });
 
-test("a limited refresh after expiry closes the profile sheet and removes its values", async () => {
-  familyNetwork({
-    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [] }),
-  });
-  await renderApp("/profiles");
-  const edit = await screen.findByRole("button", { name: `Edit ${memberProfile.name}` });
-  await userEvent.click(edit);
-  const sheet = await screen.findByRole("dialog", { name: "Edit profile" });
-  expect(within(sheet).getByDisplayValue(memberProfile.name)).toBeTruthy();
-  const birth = memberProfile.dateOfBirth ?? "";
-  expect(within(sheet).getByDisplayValue(birth)).toBeTruthy();
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+test.each([
+  { status: 429, respond: () => problem(429) },
+  { status: 540, respond: () => problem(540, "Project paused") },
+])(
+  "a $status on refresh after expiry closes the profile sheet and keeps the session for retry",
+  async ({ status, respond }) => {
+    familyNetwork({
+      [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [] }),
+    });
+    await renderApp("/profiles");
+    const edit = await screen.findByRole("button", { name: `Edit ${memberProfile.name}` });
+    await userEvent.click(edit);
+    const sheet = await screen.findByRole("dialog", { name: "Edit profile" });
+    expect(within(sheet).getByDisplayValue(memberProfile.name)).toBeTruthy();
+    const birth = memberProfile.dateOfBirth ?? "";
+    expect(within(sheet).getByDisplayValue(birth)).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
-  const key = "sb-localhost-auth-token";
-  const session = JSON.parse(localStorage.getItem(key) ?? "null");
-  localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
-  fakeNetwork({
-    "POST /auth/v1/token": () => problem(429),
-    "GET /me": () => problem(401),
-    "GET /profiles": () => problem(401),
-  });
-  await act(async () => {
-    await checkSession();
-  });
+    const key = "sb-localhost-auth-token";
+    const session = JSON.parse(localStorage.getItem(key) ?? "null");
+    const expired = JSON.stringify({
+      ...session,
+      refresh_token: `refresh-${status}`,
+      expires_at: 1,
+    });
+    localStorage.setItem(key, expired);
+    fakeNetwork({
+      "POST /auth/v1/token": respond,
+      "GET /me": () => problem(401),
+      "GET /profiles": () => problem(401),
+    });
+    await act(async () => {
+      await checkSession();
+    });
 
-  expect(await screen.findByText(messages.en.common.signInUnavailable)).toBeTruthy();
-  expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
-  expect(screen.queryByDisplayValue(memberProfile.name)).toBeNull();
-  expect(screen.queryByDisplayValue(birth)).toBeNull();
-  expect(location.pathname).toBe("/profiles");
-});
+    const message = await screen.findByText(messages.en.common.signInUnavailable);
+    const alert = message.closest<HTMLElement>('[role="alert"]');
+    if (!alert) throw new Error("The outage message has no alert.");
+    expect(within(alert).getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+    expect(screen.queryByDisplayValue(memberProfile.name)).toBeNull();
+    expect(screen.queryByDisplayValue(birth)).toBeNull();
+    expect(location.pathname).toBe("/profiles");
+    expect(localStorage.getItem(key)).toBe(expired);
+  },
+);
 
 test("reconnecting forgets the cached refresh failure before rerunning the guards", async () => {
   familyNetwork();

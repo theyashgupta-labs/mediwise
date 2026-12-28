@@ -14,15 +14,17 @@ const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
 
 async function isRefreshOutage(input: string, method: string | undefined, response: Response) {
-  if (method !== "POST" || (response.status !== 429 && response.status !== 403)) return false;
+  if (method !== "POST") return false;
   const url = new URL(input);
   if (!url.pathname.endsWith("/token") || url.searchParams.get("grant_type") !== "refresh_token") {
     return false;
   }
-  if (response.status === 429) return true;
+  const { status } = response;
+  if ((status >= 500 && status <= 504) || (status >= 520 && status <= 530)) return false;
+  if (!response.ok && status !== 400 && status !== 401 && status !== 403) return true;
   try {
-    await response.clone().json();
-    return false;
+    const body: Partial<Session> | null = await response.clone().json();
+    return response.ok && (!body?.access_token || !body.refresh_token || !body.expires_in);
   } catch {
     return true;
   }
