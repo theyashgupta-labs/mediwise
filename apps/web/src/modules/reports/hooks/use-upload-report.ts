@@ -5,7 +5,14 @@ import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
-import { cleanupDraft, createReport, markReportUploaded, stopUpload, uploadFile } from "../api";
+import {
+  cleanupDraft,
+  createReport,
+  getReport,
+  markReportUploaded,
+  stopUpload,
+  uploadFile,
+} from "../api";
 import { toReportFile } from "./use-selected-files";
 
 const pendingStops = new Set<string>();
@@ -14,6 +21,15 @@ const pendingDeletes = new Set<string>();
 
 function hasStatus(error: unknown, ...statuses: number[]) {
   return error instanceof ProblemError && statuses.includes(error.status);
+}
+
+async function checkStoppedUpload(id: string) {
+  const report = await getReport(id).catch(() => undefined);
+  if (report?.status === "failed" && report.canRetry && stopped.has(id)) {
+    toast.info(reportsMessages(getT()).upload.earlierUploadStopped, {
+      id: "earlier-upload-stopped",
+    });
+  }
 }
 
 function deleteDraft(id: string) {
@@ -123,7 +139,9 @@ export function useUploadReport() {
       }
     },
     onSettled: async (_id, error, _input, _result, { client }) => {
-      if (error && stopped.size) toast.info(reportsMessages(getT()).upload.earlierUploadStopped);
+      if (error) {
+        for (const id of stopped) void checkStoppedUpload(id);
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: ["reports"] }),
         client.invalidateQueries({ queryKey: ["me"] }),

@@ -19,6 +19,7 @@ vi.mock("../modules/retention/retention.repo.js", () => ({
   listExpiredReports: async () => [],
   listUncheckedReports: async () => [],
   dropExpiredOriginals: vi.fn(),
+  deleteExpiredStoppedUploads: vi.fn(),
   deleteFinishedJobs: vi.fn(),
   blankJobErrors: vi.fn(),
   deleteClearedQuestions: vi.fn(),

@@ -107,7 +107,7 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 - `jobs.error`: the sweep removes the text 7 days after the last update of the job. The error can quote report content.
 - `assistant_questions`: see Assistant questions.
 - `deletion_log`: see Deletion log.
-- The sweep deletes drafts older than one hour for all accounts. It deletes failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period. This preserves data from an earlier successful read.
+- The sweep deletes drafts older than one hour for all accounts. The sweep also deletes a stopped upload if no files remain, unless you read it again. It deletes other failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period. This preserves data from an earlier successful read.
 - Deleting or skipping a file queues its storage path in the same transaction. After commit, the API or worker attempts removal. If removal fails, it retries once after one second.
 - Opening a report directly or through a share link triggers a background retry for that report's queued paths only. The worker checks the full queue at startup and hourly. Each pass skips live files and reserved uploads.
 - Trimming identity pages stores the PDF at a new path and queues the old path for deletion. The queue reserves the new path during upload and removes the file if the swap does not happen.
