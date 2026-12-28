@@ -80,7 +80,7 @@ export function repeatsMarker(
   );
 }
 
-const modalityWords: [string, RegExp][] = [
+export const modalityWords: [string, RegExp][] = [
   ["mammogram", /mammo/],
   ["ultrasound", /\b(usg|ultra ?sound|sonography|tvs|tas|doppler|echo)/],
   ["ct", /\b(ct|cect|ncct|hrct)\b|computed tomography/],
@@ -119,7 +119,7 @@ function printed(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Names the modality of a study from its printed name, else from its kind, or null for a kind that is not imaging. */
-function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
+export function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
   const name = printed(study);
   return (
     modalityWords.find(([, words]) => words.test(name))?.[0] ?? kindModality[study.kind] ?? null
@@ -139,7 +139,10 @@ function regions(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Tells whether two studies have the same modality and cover at least one same body region. */
-export function sameStudy(a: VisitStudy, b: VisitStudy) {
+export function sameStudy(
+  a: Pick<VisitStudy, "kind" | "bodyRegion">,
+  b: Pick<VisitStudy, "kind" | "bodyRegion">,
+) {
   const kind = modality(a);
   if (!kind || kind !== modality(b)) return false;
   const other = regions(b);
@@ -419,7 +422,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
 }
 
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
-function findingCandidates(text: string, references: readonly RegExp[]) {
+function findingCandidates(text: string) {
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
   const variants = normalized === text ? [text] : [normalized, text];
   const candidates = sentencesOf(variants).map((sentence) => ({
@@ -451,11 +454,6 @@ function findingCandidates(text: string, references: readonly RegExp[]) {
       .filter(Boolean);
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
-      if (key === "cyst" && variant === normalized) {
-        for (const pattern of references) {
-          candidates.push(...referencedCystCandidates(variant, says, minSizeMm, pattern));
-        }
-      }
       const emitted = new Map<number, string[]>();
       const run: string[] = [];
       let first: number | undefined;
@@ -520,7 +518,20 @@ function findingCandidates(text: string, references: readonly RegExp[]) {
       }
     }
   }
-  return candidates;
+  const byPattern = new Map<RegExp, ReturnType<typeof referencedCystCandidates>>();
+  function referenced(pattern: RegExp) {
+    const cached = byPattern.get(pattern);
+    if (cached) return cached;
+    const matches = [];
+    for (const { key, says, minSizeMm } of studyAlertRules) {
+      if (key === "cyst" && minSizeMm !== undefined) {
+        matches.push(...referencedCystCandidates(normalized, says, minSizeMm, pattern));
+      }
+    }
+    byPattern.set(pattern, matches);
+    return matches;
+  }
+  return { candidates, referenced };
 }
 
 function clearStatement(text: string, type: string | null) {
@@ -601,6 +612,7 @@ function settleAlert(
   study: VisitStudy,
   current: Visit,
   later: LaterVisit[],
+  cache: Map<string, ReturnType<typeof findingCandidates>>,
   references: readonly RegExp[],
 ): Settlement | undefined {
   const texts = [study.result, study.impression];
@@ -686,7 +698,13 @@ function settleAlert(
     const scan = scanSites(match);
     const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
     function blocks(text: string, sizedOnly: boolean) {
-      return findingCandidates(text, references).some(({ sentence, found }) => {
+      let analysis = cache.get(text);
+      if (!analysis) {
+        analysis = findingCandidates(text);
+        cache.set(text, analysis);
+      }
+      const { candidates, referenced } = analysis;
+      function blocksAlert({ sentence, found }: (typeof candidates)[number]) {
         if (!found.size) return false;
         if (sizedOnly && ![...found].some((key) => sizedKeys.has(key))) return false;
         return (
@@ -694,7 +712,11 @@ function settleAlert(
           rules.some((key) => (!sizedOnly || sizedKeys.has(key)) && found.has(key)) ||
           overlapsAlert(sitesOf(sentence))
         );
-      });
+      }
+      return (
+        candidates.some(blocksAlert) ||
+        references.some((pattern) => referenced(pattern).some(blocksAlert))
+      );
     }
     if (match.findings && blocks(match.findings, false)) return true;
     return summaries.some((text) => blocks(text, true));
@@ -923,9 +945,13 @@ export function settleFinding(
   if (finding.kind === "study_alert") {
     const study = current.studies.find(({ id }) => id === finding.citedStudyIds[0]);
     if (!study) return undefined;
-    const original = settleAlert(study, current, later, [cystReference]);
+    const cache = new Map<string, ReturnType<typeof findingCandidates>>();
+    const original = settleAlert(study, current, later, cache, [cystReference]);
     if (original?.state !== "settled") return original;
-    const reviewed = settleAlert(study, current, later, [cystReference, measuredCystReference]);
+    const reviewed = settleAlert(study, current, later, cache, [
+      cystReference,
+      measuredCystReference,
+    ]);
     return reviewed?.state === "settled" ? original : undefined;
   }
   const [key] = finding.citedKeys;
