@@ -33,6 +33,88 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+describe("attention across printed unit spellings", () => {
+  function history(
+    rawName: "Hemoglobin" | "ESR",
+    ...points: [number, string, EngineValue["flag"]?][]
+  ) {
+    const range =
+      rawName === "Hemoglobin" ? { labLow: 13, labHigh: 17 } : { labLow: 0, labHigh: 15 };
+    return points.map(([value, unit, flag], index) => {
+      const { output } = assessReport({
+        profile,
+        values: [{ rawName, value, unit, ...range, ...(flag && { flag }) }],
+      });
+      const result = output.markers[0]!;
+      return visit(String(index), `2026-0${index + 1}-05`, [
+        row(
+          result.markerKey,
+          value,
+          result.status === "unknown" ? null : result.status,
+          [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+          result.unit,
+        ),
+      ]);
+    });
+  }
+
+  test("falling hemoglobin worsens even when an older result uses the latest spelling", () => {
+    const visits = history("Hemoglobin", [8, "gm%"], [14, "g/dL"], [12.5, "g/dL"], [11.5, "gm%"]);
+    for (const series of [visits.slice(1), visits]) {
+      expect(buildAttention(series)).toMatchObject([
+        { markerKey: "hemoglobin", unit: "gm%", direction: "worsening", previous: { value: 12.5 } },
+      ]);
+    }
+  });
+
+  test("hemoglobin improves from the intervening 11.5 gm% to 12 g/dL", () => {
+    const visits = history("Hemoglobin", [14, "g/dL"], [11.5, "gm%"], [12, "g/dL"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "hemoglobin", direction: "improving", previous: { value: 11.5 } },
+    ]);
+  });
+
+  test("rising ESR worsens when the latest report prints mm/1st hr", () => {
+    const visits = history("ESR", [10, "mm/hr"], [20, "mm/hr"], [28, "mm/1st hr"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "esr", unit: "mm/1st hr", direction: "worsening", previous: { value: 20 } },
+    ]);
+  });
+
+  test("hemoglobin worsens from the flagged 14 g% baseline to 18 g/dL", () => {
+    const visits = history("Hemoglobin", [8, "g/dL"], [14, "g%", "high"], [18, "g/dL"]);
+    const twin = history("Hemoglobin", [8, "g/dL"], [14, "g/dL", "high"], [18, "g/dL"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "hemoglobin", direction: "worsening", previous: { value: 14 } },
+    ]);
+    expect(buildAttention(visits)).toEqual(buildAttention(twin));
+  });
+
+  test.each(["high", "low"] as const)(
+    "a %s flag withholds optimal status and preserves the earlier warning",
+    (flag) => {
+      const hemoglobin = history("Hemoglobin", [12, "g%"], [14, "gms%", flag]);
+      const esr = history("ESR", [28, "mm/hour"], [10, "mm/h", flag]);
+      const hbTwin = history("Hemoglobin", [12, "g/dL"], [14, "g/dL", flag]);
+      const esrTwin = history("ESR", [28, "mm/hr"], [10, "mm/hr", flag]);
+      expect(hemoglobin[1]!.markers).toEqual([{ ...hbTwin[1]!.markers[0], unit: "gms%" }]);
+      expect(esr[1]!.markers).toEqual([{ ...esrTwin[1]!.markers[0], unit: "mm/h" }]);
+      expect(hemoglobin[1]!.markers[0]!.status).toBeNull();
+      expect(esr[1]!.markers[0]!.status).toBeNull();
+      expect(buildAttention(hemoglobin)).toMatchObject([{ markerKey: "hemoglobin", value: 12 }]);
+      expect(buildAttention(esr)).toMatchObject([{ markerKey: "esr", value: 28 }]);
+    },
+  );
+
+  test("hemoglobin in g/L cannot serve as a baseline for gm%", () => {
+    const visits = [
+      visit("a", "2026-01-05", [row("hemoglobin", 140, "optimal", [130, 170], "g/L")]),
+      visit("b", "2026-02-05", [row("hemoglobin", 12, "watch", [13, 17], "gm%")]),
+    ];
+    expect(buildAttention(visits)).toMatchObject([{ direction: "stable", previous: null }]);
+  });
+});
+
 test("attention shows worsening for critical calcium without a stored range", () => {
   const visits = [
     visit("a", "2026-01-05", [row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL")]),
@@ -41,6 +123,41 @@ test("attention shows worsening for critical calcium without a stored range", ()
   expect(buildAttention(visits)).toMatchObject([
     { markerKey: "calcium", group: "risk", direction: "worsening" },
   ]);
+});
+
+test("attention and the blood sugar warning keep the last assessed move after a flag", () => {
+  const glucose = row("glucose_fasting", 130, "risk", [70, 99], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-05", [glucose, row("hba1c", 6, "watch", [null, 5.6], "%")]),
+    visit("b", "2026-02-05", [{ ...glucose, value: 150 }]),
+    visit("c", "2026-03-05", [{ ...glucose, value: 90, status: null }]),
+  ];
+  expect(buildAttention(visits)[0]).toMatchObject({
+    markerKey: "glucose_fasting",
+    direction: "worsening",
+    reportId: "b",
+  });
+  expect(buildPatternTrends(visits)[0]).toMatchObject({
+    severity: "risk",
+    change: "worsening",
+    matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 150, reportId: "b" }],
+  });
+});
+
+test("attention and a continuing pattern agree on a fall past the urgent glucose limit", () => {
+  const glucose = row("glucose_fasting", 125, "watch", [null, 99], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-05", [glucose, row("hba1c", 6, "watch", [null, 5.6], "%")]),
+    visit("b", "2026-03-05", [{ ...glucose, value: 50, status: "risk" }]),
+  ];
+  expect(buildAttention(visits)[0]).toMatchObject({
+    markerKey: "glucose_fasting",
+    direction: "worsening",
+  });
+  expect(buildPatternTrends(visits)[0]).toMatchObject({
+    change: "worsening",
+    matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 50 }],
+  });
 });
 
 describe("white cell results with reversed lab ranges", () => {

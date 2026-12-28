@@ -1,5 +1,6 @@
 import {
   buildFindings,
+  catalogWithStudiesByKey,
   daysBetween,
   type FindingDraft,
   isWhiteCell,
@@ -133,7 +134,24 @@ export function rewriteHistory(
         ? []
         : [{ id, doctorQuestions: rebuilt.doctorQuestions }];
     }
-    const rows = engineFindings(rebuilt.findings).map((row) => {
+    const drafts = rebuilt.findings.map((draft) => {
+      if (
+        draft.kind !== "change" ||
+        draft.direction !== "worsening" ||
+        (draft.fallback ?? openFindingFallback) !== openFindingFallback ||
+        !findings.some(
+          (old) => old.kind === "change" && isDeepStrictEqual(old.citedKeys, draft.citedKeys),
+        )
+      )
+        return draft;
+      const name = catalogWithStudiesByKey.get(draft.citedKeys[0]!)?.name;
+      if (!name) return draft;
+      return {
+        ...draft,
+        fallback: `${name} got worse. Ask your doctor what could explain this change.`,
+      };
+    });
+    const rows = engineFindings(drafts).map((row) => {
       if (couldConfirm && overlaps(row)) return row;
       const match = findings.find(
         (old) =>

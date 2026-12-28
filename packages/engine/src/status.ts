@@ -1,6 +1,13 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, isWhiteCell, round, type Normalised } from "./normalise.js";
+import {
+  isPrintedSpelling,
+  isReversedRange,
+  isWhiteCell,
+  type Normalised,
+  round,
+  sameScale,
+} from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -14,6 +21,7 @@ import type {
 export type Assessed = {
   entry: Marker;
   result: MarkerResult;
+  printed?: boolean;
   flagged?: boolean;
   unreadableLabRange?: boolean;
 };
@@ -148,14 +156,15 @@ export function deviation(
  * Returns the urgent limit that a marker value crosses.
  *
  * @remarks
- * Only numeric risks in the catalog unit qualify, so an unconverted value cannot trigger urgent advice.
+ * Urgent limits use the catalog scale, so only risk values in that unit or an equivalent printed spelling count.
  */
 export function urgentLimit(
   item: { value: number | string | null; unit: string | null; status: MarkerStatus },
   entry: Marker,
 ) {
   const { value, unit, status } = item;
-  if (typeof value !== "number" || status !== "risk" || unit !== entry.unit) return;
+  if (typeof value !== "number" || status !== "risk") return;
+  if (unit !== entry.unit && !isPrintedSpelling(entry, unit)) return;
   const limit = urgentLimits[entry.key];
   if (limit?.below && value < limit.below.value) return limit.below;
   if (limit?.above && value > limit.above.value) return limit.above;
@@ -264,17 +273,18 @@ export function trendDirection(
   const before = Math.abs(roundedDistance(previous, range));
   const after = Math.abs(roundedDistance(latest, range));
   if (isReversedRange(optimal.low, optimal.high)) return after > before ? "worsening" : "stable";
+  if (
+    optimal.low !== null &&
+    optimal.high !== null &&
+    ((previous < optimal.low && latest > optimal.high) ||
+      (previous > optimal.high && latest < optimal.low))
+  )
+    return "worsening";
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }
 
-/**
- * Checks for visible worsening beyond urgent limits on a risk row with no stored range.
- *
- * @remarks
- * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
- * Urgent limits apply only in the catalog unit.
- */
+/** A one-sided range can miss an urgent limit on the other side on the catalog scale. */
 export function rowTrendDirection(
   entry: Marker,
   previous: number,
@@ -282,12 +292,7 @@ export function rowTrendDirection(
   row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
 ): TrendDirection {
-  if (
-    row.status === "risk" &&
-    row.unit === entry.unit &&
-    row.calibratedLow === null &&
-    row.calibratedHigh === null
-  ) {
+  if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
     const limit = urgentLimits[entry.key];
     if (limit && !roundsToNoChange(previous, latest, entry.precision)) {
       const low = limit.below?.value ?? -Infinity;
@@ -341,7 +346,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    offset = deviation(value, calibrated);
+    if (item.printed && status === "optimal") {
+      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+        status = "unknown";
+        calibrated = null;
+      } else if (item.flagged) {
+        status = "unknown";
+      }
+    }
+    if (calibrated) offset = deviation(value, calibrated);
   } else if (item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
@@ -365,6 +378,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
+    ...(item.printed && { printed: true }),
     ...(unreadable && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,

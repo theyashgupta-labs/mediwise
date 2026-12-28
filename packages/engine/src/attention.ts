@@ -1,5 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { isReversedRange } from "./normalise.js";
+import { isReversedRange, sameScale } from "./normalise.js";
 import { rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -98,10 +98,10 @@ export function seriesOf(visits: AttentionVisit[]) {
   return series;
 }
 
-function toItem(markerKey: string, all: Point[]) {
+export function attentionForMarker(markerKey: string, all: Point[]) {
   const last = all.at(-1)!;
-  const previous = all.filter(({ row }) => row.unit === last.row.unit).at(-2);
   const entry = catalogWithStudiesByKey.get(markerKey);
+  const previous = all.filter(({ row }) => sameScale(entry, row.unit, last.row.unit)).at(-2);
   const optimal = { low: last.row.calibratedLow, high: last.row.calibratedHigh };
   const direction =
     entry && previous
@@ -174,7 +174,7 @@ export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
 ): AttentionItem[] {
-  const items = [...seriesOf(visits)].flatMap(([key, points]) => toItem(key, points));
+  const items = [...seriesOf(visits)].flatMap(([key, points]) => attentionForMarker(key, points));
   const ranked = groupOrder.flatMap((group) =>
     items
       .filter(({ item }) => item.group === group)

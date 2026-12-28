@@ -36,6 +36,14 @@ function statusOf(visitRows: Visit, key: string) {
   return visitRows.markers.find((row) => row.markerKey === key && row.status)?.status ?? null;
 }
 
+test("a risk to watch swing produces a worsening change finding", () => {
+  const before = visit("2026-01-01", [marker("calcium", 14, "mg/dL", "risk", [8.6, 10.2])]);
+  const after = visit("2026-02-01", [marker("calcium", 8.5, "mg/dL", "watch", [8.6, 10.2])]);
+  expect(buildFindings(after, [before], []).findings).toMatchObject([
+    { kind: "change", direction: "worsening", citedKeys: ["calcium"] },
+  ]);
+});
+
 test("a lab QTc at risk has a finding and a named doctor question", () => {
   const report = visit("2026-02-01", [marker("qtc_interval", 520, "ms", "risk", [null, 449])]);
   const result = buildFindings(report, [], []);

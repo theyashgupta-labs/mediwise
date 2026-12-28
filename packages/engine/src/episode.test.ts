@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/episode-workup.json";
 import { buildEpisode, type EpisodeVisit, proposeEpisode } from "./episode.js";
+import { runEngine, type EngineValue } from "./index.js";
 
 const visits = fixture.visits as EpisodeVisit[];
 const dated = visits.map(({ reportId, date }) => ({ id: reportId, date }));
@@ -57,6 +58,111 @@ describe("proposeEpisode", () => {
 
 describe("buildEpisode", () => {
   const episode = buildEpisode(visits.toReversed());
+
+  test("an episode shows worsening when potassium crosses the entire range", () => {
+    const history = [6.5, 2.5].map((value, i): EpisodeVisit => ({
+      ...visits[i]!,
+      studies: [],
+      markers: [
+        {
+          markerKey: "potassium",
+          value,
+          valueText: null,
+          unit: "mmol/L",
+          status: "risk",
+          calibratedLow: 3.5,
+          calibratedHigh: 5,
+        },
+      ],
+    }));
+    expect(buildEpisode(history).repeated[0]?.direction).toBe("worsening");
+  });
+
+  function repeated(...readings: EngineValue[]) {
+    const profile = { ageYears: 35, sex: "male", ancestry: "unknown" } as const;
+    const dates = ["2026-01-05", "2026-01-20", "2026-02-05"];
+    const history = readings.map((reading, index): EpisodeVisit => {
+      const result = runEngine({ profile, values: [reading] }).markers[0]!;
+      return {
+        reportId: String(index),
+        date: dates[index]!,
+        studies: [],
+        labName: null,
+        markers: [
+          {
+            markerKey: result.markerKey,
+            value: Number(result.value),
+            valueText: null,
+            unit: result.unit,
+            status: result.status === "unknown" ? null : result.status,
+            calibratedLow: result.calibrated?.optimalLow ?? null,
+            calibratedHigh: result.calibrated?.optimalHigh ?? null,
+          },
+        ],
+      };
+    });
+    return buildEpisode(history).repeated;
+  }
+
+  const hb = { rawName: "Hemoglobin", labLow: 13, labHigh: 17 };
+
+  test("hemoglobin worsens from the first blood result across a change to gm%", () => {
+    const series = repeated(
+      { ...hb, value: 14, unit: "g/dL" },
+      { ...hb, value: 10, unit: "gm%" },
+      { ...hb, value: 12, unit: "gm%" },
+    );
+    expect(series).toMatchObject([
+      {
+        unit: "gm%",
+        direction: "worsening",
+        points: [{ value: 14 }, { value: 10 }, { value: 12 }],
+      },
+    ]);
+  });
+
+  test("unassessed pleural fluid cannot set the baseline for blood hemoglobin", () => {
+    const series = repeated(
+      { ...hb, value: 1, unit: "gm%", panel: "Pleural Fluid" },
+      { ...hb, value: 14, unit: "g/dL" },
+      { ...hb, value: 12, unit: "g/dL" },
+    );
+    expect(series).toMatchObject([
+      { direction: "worsening", points: [{ value: 14 }, { value: 12 }] },
+    ]);
+  });
+
+  test("an unchecked latest reading keeps only its exact unit spelling", () => {
+    const series = repeated(
+      { ...hb, value: 14, unit: "g/dL" },
+      { ...hb, value: 2, unit: "gm%", panel: "Pleural Fluid" },
+      { ...hb, value: 1, unit: "gm%", panel: "Pleural Fluid" },
+    );
+    expect(series).toMatchObject([{ points: [{ value: 2 }, { value: 1 }] }]);
+  });
+
+  test("a flagged baseline with calibrated bounds survives a change of spelling", () => {
+    const series = repeated(
+      { ...hb, value: 14, unit: "g%", flag: "high" },
+      { ...hb, value: 12, unit: "g/dL" },
+    );
+    expect(series).toMatchObject([
+      { direction: "worsening", points: [{ value: 14, status: null }, { value: 12 }] },
+    ]);
+  });
+
+  test("ESR worsens from 8 to 25 with either spelling of the later units", () => {
+    const esr = { rawName: "ESR", labLow: 0, labHigh: 15 };
+    const series = (unit: string) =>
+      repeated(
+        { ...esr, value: 8, unit: "mm/hr" },
+        { ...esr, value: 60, unit },
+        { ...esr, value: 25, unit },
+      );
+    const twin = series("mm/hr")[0]!;
+    expect(twin.direction).toBe("worsening");
+    expect(series("mm/1st hr")).toEqual([{ ...twin, unit: "mm/1st hr" }]);
+  });
 
   test("reversed bounds give the same episode direction as absent bounds", () => {
     const history = [5, 12].map((value, i): EpisodeVisit => ({

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
+import { buildAttention, runEngine, type AttentionVisit } from "./index.js";
 import { normaliseValues } from "./normalise.js";
 import {
   assess,
@@ -181,6 +182,34 @@ describe("deviation", () => {
   );
 });
 
+test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const visits = [6.4, 6, 5].map((value, index): AttentionVisit => {
+    const unit = index === 2 ? "gm%" : "g/dL";
+    const values = [{ rawName: "Hemoglobin", value, unit }];
+    const result = runEngine({ profile, values }).markers[0]!;
+    expect(result.calibrated).toBeNull();
+    return {
+      reportId: String(index),
+      date: `2026-01-0${index + 1}`,
+      markers: [
+        {
+          markerKey: result.markerKey,
+          value,
+          valueText: null,
+          unit: result.unit,
+          status: result.status === "unknown" ? null : result.status,
+          calibratedLow: null,
+          calibratedHigh: null,
+        },
+      ],
+    };
+  });
+  expect(buildAttention(visits)).toMatchObject([
+    { unit: "gm%", direction: "worsening", previous: { value: 6 } },
+  ]);
+});
+
 test.each([
   ["calcium", 9.5, 14, "risk", "mg/dL", null, "worsening"],
   ["calcium", 9.5, 5.5, "risk", "mg/dL", null, "worsening"],
@@ -189,7 +218,8 @@ test.each([
   ["calcium", 5.5, 5.46, "risk", "mg/dL", null, "stable"],
   ["calcium", 5, 5.5, "risk", "mg/dL", null, "stable"],
   ["calcium", 9.5, 5.5, "watch", "mg/dL", null, "stable"],
-  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "stable"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "worsening"],
+  ["fasting glucose", 125, 50, "risk", "mg/dL", 99, "worsening"],
   ["calcium", 2.4, 2, "risk", "mmol/L", null, "stable"],
   ["phosphorus", 4, 1, "risk", "mg/dL", null, "stable"],
 ] as const)(
@@ -201,6 +231,17 @@ test.each([
 );
 
 describe("trendDirection", () => {
+  test.each([
+    [14, 5.5, 8.6, 10.2],
+    [6.5, 2.5, 3.5, 5],
+    [125, 50, 70, 99],
+    [14, 8.5, 8.6, 10.2],
+    [5.5, 10.3, 8.6, 10.2],
+    [4, 0, 1, 3],
+  ])("a swing from %s to %s across %s to %s worsens", (from, to, low, high) => {
+    expect(trendDirection("both", from, to, 1, { low, high })).toBe("worsening");
+  });
+
   const band = { low: 135, high: 145 };
 
   test("a drop in HbA1c below reversed bounds is worsening", () => {

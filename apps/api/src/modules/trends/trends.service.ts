@@ -3,6 +3,7 @@ import {
   categoryLabel,
   daysBetween,
   derived,
+  fitsSeries,
   isFlaggedOptimal,
   type Marker,
   markers,
@@ -59,10 +60,26 @@ export function computeChange(previous: number, latest: number) {
 export function verdictChange(
   a: Status | null,
   b: Status | null,
+  reading?: {
+    markerKey: string;
+    unit: string | null;
+    from: number;
+    to: number;
+    calibratedLow: number | null;
+    calibratedHigh: number | null;
+  },
 ): "improved" | "worsened" | "same" | "new" | "gone" {
   if (a === null) return "new";
   if (b === null) return "gone";
   if (a === "unknown" || b === "unknown" || a === b) return "same";
+  if (a === "risk" && b === "watch" && reading) {
+    const entry = catalog.get(reading.markerKey)?.entry;
+    if (
+      entry &&
+      rowTrendDirection(entry, reading.from, reading.to, { ...reading, status: b }) === "worsening"
+    )
+      return "worsened";
+  }
   return statusRank[b] < statusRank[a] ? "improved" : "worsened";
 }
 
@@ -103,7 +120,7 @@ export function visitDate(report: Pick<StoredReport, "collectedAt" | "createdAt"
  * Plot the newest value per collection day and keep alternatives for tooltips.
  *
  * @remarks
- * Use only the latest unit to avoid mixing scales. Connect adjacent points only for linked reports or marker
+ * Use the latest reading to avoid mixing scales. Connect adjacent points only for linked reports or marker
  * repeats.
  */
 function toSeries(
@@ -121,9 +138,10 @@ function toSeries(
     const date = visitDate(report);
     byDate.set(date, [...(byDate.get(date) ?? []), { report, row, value: row.value }]);
   }
-  const unit = [...byDate.values()].at(-1)?.at(-1)?.row.unit ?? null;
-  const days = [...byDate.values()].flatMap((found) => {
-    const inUnit = found.filter(({ row }) => row.unit === unit);
+  const groups = [...byDate.values()];
+  const latest = groups.at(-1)?.at(-1)?.row;
+  const days = groups.flatMap((found) => {
+    const inUnit = found.filter(({ row }) => latest && fitsSeries(entry, row, latest));
     const kept = inUnit.at(-1);
     return kept ? [{ ...kept, sameDay: inUnit.slice(0, -1) }] : [];
   });
@@ -145,7 +163,7 @@ function toSeries(
     name: entry.name,
     shortName: entry.shortName ?? null,
     category: entry.category,
-    unit,
+    unit: latest?.unit ?? null,
     precision: entry.precision,
     points: days.map(({ report, row, value, sameDay }, index) => ({
       reportId: report.id,
@@ -349,7 +367,13 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
+        verdictChange: verdictChange(
+          rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA,
+          statusB,
+          typeof valueA === "number" && rowB && rowB.value !== null
+            ? { ...rowB, markerKey: key, from: valueA, to: rowB.value }
+            : undefined,
+        ),
       },
     ];
   });

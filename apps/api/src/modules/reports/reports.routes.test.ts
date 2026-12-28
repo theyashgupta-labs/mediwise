@@ -1945,6 +1945,21 @@ test.each([
   });
 });
 
+test("printed units preserve urgency and exclude unchecked ESR from the score", async () => {
+  const id = await doneReport();
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "gm%", status: "risk" }),
+    stored({ markerKey: "esr", value: 12, unit: "mm/h", labRangeLow: 20, labRangeHigh: 1 }),
+  );
+  expect(await (await read(`/reports/${id}/markers/hemoglobin`)).json()).toMatchObject({
+    urgent: true,
+  });
+  expect(await (await read(`/reports/${id}/markers/esr`)).json()).toMatchObject({
+    scoredUnknown: false,
+    urgent: false,
+  });
+});
+
 test("the marker page explains the unreadable range penalty only in a scored mean", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);

@@ -1,5 +1,6 @@
 import {
   alertHeadlineStart,
+  bloodSugarKeys,
   buildFindings,
   categories,
   categoryLabel,
@@ -695,10 +696,19 @@ function buildReportDetail(
           ]
         : [];
     }),
-    patterns: (insights?.patterns ?? []).map((match) => ({
-      ...match,
-      ...patternText(match, locale),
-    })),
+    patterns: (insights?.patterns ?? []).map((match) => {
+      const pattern = { ...match, ...patternText(match, locale, rows) };
+      if (match.key !== "prediabetes") return pattern;
+      const matched = new Map(match.matched.map((item) => [item.markerKey, item]));
+      for (const row of rows) {
+        const { markerKey, status, value, unit } = row;
+        if (!markerKey || !bloodSugarKeys.includes(markerKey) || status !== "risk") continue;
+        pattern.severity = "risk";
+        const name = catalog.get(markerKey)!.entry.name;
+        if (value !== null) matched.set(markerKey, { markerKey, name, value, unit: unit ?? "" });
+      }
+      return { ...pattern, matched: [...matched.values()] };
+    }),
     doctorQuestions: (insights?.doctorQuestions ?? []).map(hedgeStoredQuestion),
     narrative: insights?.narrative ?? null,
   };

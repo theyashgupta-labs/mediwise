@@ -14,7 +14,7 @@ export const yearReview: Messages["yearReview"] = {
       }),
     stillAtRisk: (n: number) => review(`${formatCount("hi", n)} अब भी जोखिम में`),
   },
-  direction: { improved: review("बेहतर स्थिति"), worsened: review("खराब स्थिति") },
+  direction: { improved: review("बेहतर स्थिति"), worsened: review("ज़्यादा खराब") },
   to: "से",
   noScore: "कोई स्कोर नहीं",
   stats: { score: "स्कोर", reports: "रिपोर्ट", labs: "लैब", moved: review("बदले मार्कर") },

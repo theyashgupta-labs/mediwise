@@ -1,7 +1,8 @@
 import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
-import { alertHeadlineStart, openFindingFallback } from "./findings.js";
+import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.js";
+import { isPrintedSpelling } from "./normalise.js";
 import { links } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
 import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
@@ -61,9 +62,9 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
       `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। ${hindiDoctorAdvice}${hindiUnchecked(unknown)}`,
   ],
   [
-    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.(?: Markers that we could not check: (\d+)\.)?$/,
-    (optimal, scored, name, unknown) =>
-      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${hindiUnchecked(unknown)}`,
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.( Ask your doctor about each other value outside its calibrated range\.)?(?: Markers that we could not check: (\d+)\.)?$/,
+    (optimal, scored, name, advice, unknown) =>
+      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${advice ? " " + hindiDoctorAdvice : ""}${hindiUnchecked(unknown)}`,
   ],
   [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\.(?: Markers that we could not check: (\d+)\.)?$/,
@@ -323,6 +324,15 @@ export function localizeSharedText(text: string): string {
   if (!text) return text;
   const fallback = "इस रिपोर्ट में यह नतीजा है। इस नतीजे के बारे में अपने डॉक्टर से पूछें।";
   if (text === openFindingFallback) return fallback;
+  const hasNote = text.endsWith(` ${methodNote}`);
+  const body = hasNote ? text.slice(0, -methodNote.length - 1) : text;
+  const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
+  if (worse) {
+    const message = `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
+    return hasNote
+      ? `${message} अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।`
+      : message;
+  }
   const question = hindiQuestions.get(text);
   if (question) return question;
   for (const link of links) {
@@ -335,11 +345,13 @@ export function localizeSharedText(text: string): string {
   }
   const alert = localizeAlertText(text, "hi");
   if (alert !== text) return alert;
-  const reading = /^(.+?) is (-?\d+(?:\.\d+)?) (\S+)\.$/.exec(text);
+  const reading = /^(.+?) is (-?\d+(?:\.\d+)?) (.+)\.$/.exec(text);
   if (reading) {
     const [, name, value, unit] = reading;
     for (const entry of catalogWithStudiesByKey.values()) {
-      if (entry.name === name && entry.unit === unit) return `${name} का नतीजा ${value} ${unit} है।`;
+      if (entry.name === name && (entry.unit === unit || isPrintedSpelling(entry, unit))) {
+        return `${name} का नतीजा ${value} ${unit} है।`;
+      }
     }
   }
   const status = /^(.+) has (risk|watch) status$/s.exec(text);
