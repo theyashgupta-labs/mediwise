@@ -20,6 +20,18 @@ test("a range does not take the quote from a printed mass", () => {
   expect(alertKeys(texts)).toEqual(new Set(["mass"]));
 });
 
+test.each([
+  ["Left ovarian cyst has reduced since March 2024 to 2 cm.", false],
+  ["Left ovarian cyst reduced since 12/03/2025 to 18 mm.", false],
+  ["Cyst reduced since March 10 to 2 cm.", false],
+  ["Cyst decreased from 4 to 2 cm.", true],
+  ["Cyst measures 3.5 to 4 cm.", true],
+  ["Cyst measures 4.5 or 2 cm.", true],
+  ["Cyst may be 4 to 2 cm.", true],
+])("the alert distinguishes sizes from dates in %s", (line, expected) => {
+  expect(alertLine([line]) ?? rangeAlertLine([line])).toBe(expected ? line : undefined);
+});
+
 test.each(["maximum point five cm", "two decimal five cm"])(
   "the alert still reads the final size in %s",
   (size) => {

@@ -221,7 +221,10 @@ export function alertLine(texts: (string | null | undefined)[]) {
 export function rangeAlertLine(texts: (string | null | undefined)[]) {
   return sentencesOf(texts).find((sentence) => {
     const digits = writtenSizesToDigits(sentence);
-    const joined = digits.replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
+    const joined = digits.replace(
+      /(?<![\d/.-])(?<!\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) )(\d{1,2}(?:\.\d+)?) (?:to|or) (?=\d)/g,
+      "$1x",
+    );
     return joined !== digits && !alertLine([sentence]) && alertLine([joined]);
   });
 }
