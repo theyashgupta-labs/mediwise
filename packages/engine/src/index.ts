@@ -108,11 +108,13 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  const nonOptimal = new Set(
-    all.filter(({ result }) => result.status !== "optimal").map(({ entry }) => entry.key),
-  );
-  for (const { printed, result } of all) {
-    if (printed && result.status === "optimal" && nonOptimal.has(result.markerKey)) uncheck(result);
+  for (const { printed, result } of repeated) {
+    if (printed) uncheck(result);
+  }
+  for (const { entry, result } of repeated) {
+    if (result.status === "optimal") continue;
+    const primary = assessed[positions.get(entry.key)!]!;
+    if (primary.printed && primary.result.status === "optimal") uncheck(primary.result);
   }
   const firstUnmoved = new Map<string, MarkerResult["status"]>();
   for (const { whiteCell, result } of all) {
@@ -171,8 +173,7 @@ function assessLabs(input: EngineInput) {
   for (const [i, kept] of assessed.entries()) {
     if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
     for (const [j, repeat] of repeated.entries()) {
-      if (repeat.printed || repeat.entry.key !== kept.entry.key || repeat.result.status !== "risk")
-        continue;
+      if (repeat.entry.key !== kept.entry.key || repeat.result.status !== "risk") continue;
       promote(i, j);
       break;
     }

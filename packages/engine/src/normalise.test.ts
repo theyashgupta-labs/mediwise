@@ -52,6 +52,7 @@ describe("printed hemoglobin and ESR units", () => {
     "%s in %s matches %s with a clean range",
     (rawName, unit, twin, low, normal, high) => {
       const row = { rawName, unit, value: normal };
+      expect(toCanonical(findMarker(rawName)!, normal, unit)).toBeUndefined();
       const clean = { ...row, labLow: normal - 1, labHigh: normal + 1 };
       for (const value of [low, normal, high]) {
         const reading = { ...row, value, labLow: value - 1, labHigh: value + 1 };
@@ -77,10 +78,37 @@ describe("printed hemoglobin and ESR units", () => {
   );
 
   test("the spellings apply only to their own marker", () => {
-    expect(toCanonical(findMarker("Albumin")!, 4, "gm%")).toBeUndefined();
-    expect(toCanonical(findMarker("Total protein")!, 7, "gm%")).toBeUndefined();
-    expect(toCanonical(findMarker("Hemoglobin")!, 14, "mm/h")).toBeUndefined();
+    expect(
+      results(
+        { rawName: "Albumin", value: 4, unit: "gm%" },
+        { rawName: "Total protein", value: 7, unit: "gm%" },
+        { rawName: "Hemoglobin", value: 14, unit: "mm/h" },
+      ),
+    ).toMatchObject([
+      { unit: "gm%", status: "unknown" },
+      { unit: "gm%", status: "unknown" },
+      { unit: "mm/h", status: "unknown" },
+    ]);
   });
+
+  test.each([
+    ["Hemoglobin", 14, "g/dL", 8, "gm%"],
+    ["ESR", 8, "mm/hr", 90, "mm/1st hr"],
+  ] as const)(
+    "%s counts the printed repeat as unchecked in either order",
+    (rawName, value, unit, other, spelling) => {
+      const primary = { rawName, value, unit };
+      const printed = { rawName, value: other, unit: spelling };
+      for (const values of [
+        [primary, printed],
+        [printed, primary],
+      ]) {
+        const { markers, verdict } = runEngine({ profile, values });
+        expect(markers).toMatchObject([{ value, unit, status: "optimal" }]);
+        expect(verdict).toContain("Markers that we could not check: 1.");
+      }
+    },
+  );
 
   test("a low g/dL reading stays primary in either order", () => {
     const printed = { rawName: "Hemoglobin", value: 14, unit: "gm%", labLow: 13, labHigh: 17 };

@@ -68,7 +68,7 @@ export function toCanonical(entry: Marker, value: number, unit?: string): number
 function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
   const key = normaliseUnit(unit);
-  if (key === normaliseUnit(entry.unit) || printedUnits.get(entry.key)?.test(key)) return value;
+  if (key === normaliseUnit(entry.unit)) return value;
   const conversion = entry.conversions.find((c) => normaliseUnit(c.from) === key);
   if (!conversion) return undefined;
   const converted = value * conversion.factor + (conversion.offset ?? 0);
@@ -169,10 +169,9 @@ export function normaliseValues(values: EngineValue[]): {
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
     const printed = printedUnits.get(entry.key)?.test(normaliseUnit(input.unit ?? ""));
+    const unit = printed && isBloodSample(input.rawName, input.panel) ? entry.unit : input.unit;
     const value =
-      typeof input.value === "number" && (!printed || isBloodSample(input.rawName, input.panel))
-        ? toCanonical(conversion, input.value, input.unit)
-        : undefined;
+      typeof input.value === "number" ? toCanonical(conversion, input.value, unit) : undefined;
     const earlier = seen.get(entry.key);
     const { labLow, labHigh } = input;
     const unreadableLabRange = isReversedRange(labLow, labHigh);
@@ -195,8 +194,8 @@ export function normaliseValues(values: EngineValue[]): {
             canonical: true,
             ...(hasLabRange && {
               labRange: {
-                low: convertLabBound(conversion, input.labLow, input.unit),
-                high: convertLabBound(conversion, input.labHigh, input.unit),
+                low: convertLabBound(conversion, input.labLow, unit),
+                high: convertLabBound(conversion, input.labHigh, unit),
               },
             }),
           };
@@ -205,7 +204,9 @@ export function normaliseValues(values: EngineValue[]): {
     if (whiteCell) item.whiteCell = whiteCell;
     if (unreadableLabRange) {
       item.unreadableLabRange = true;
-      if (value !== undefined) item.outsideLabRange = outsideReading(conversion, input, value);
+      if (value !== undefined) {
+        item.outsideLabRange = outsideReading(conversion, { ...input, unit }, value);
+      }
     }
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
