@@ -332,6 +332,8 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     "Right renal cyst of four x five (4 x 5) cm.",
     "Right renal cyst of one hundred-twenty mm.",
     "Right renal cyst of four cross two cm.",
+    "Right renal cyst of three and three quarter cm.",
+    "Right renal cyst of three point o one cm.",
   ])("raises the alert for %j", (line) => {
     expect(alertLine([line])).toBe(line);
   });
@@ -356,6 +358,10 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     "Right renal cyst of two point twenty five cm.",
     "Right renal cyst of zero point twenty five cm.",
     "Right renal cyst of two point twelve cm.",
+    "Right renal cyst of about point five cm.",
+    "Right renal cyst, point five cm.",
+    "Right renal cyst of size point five cm.",
+    "Right renal cyst of two point o five cm.",
   ])("raises no alert for %j", (line) => {
     expect(alertLine([line])).toBeUndefined();
   });
@@ -392,7 +398,15 @@ describe("a cyst size in words or with the unit in full in a first report", () =
 
   const goneThenReason = "Left ovarian mass is no longer seen.\ndue to bowel gas.";
 
-  test.each([goneThenReason, `${goneThenReason}\nRight renal cyst of four cm.`])(
+  const gone = "Left ovarian mass is no longer seen.";
+
+  test.each([
+    goneThenReason,
+    `${goneThenReason}\nRight renal cyst of four cm.`,
+    `${gone}\non the right, a four cm renal cyst is seen.`,
+    `${gone}\nas before, right renal cyst of four cm.`,
+    `${gone}\nright renal cyst of 4 centimetres.`,
+  ])(
     "a normal scan does not settle %j",
     (first) => {
       expect(twoReports(first, "Normal study.")?.state).not.toBe("settled");

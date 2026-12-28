@@ -502,8 +502,9 @@ function settleAlert(
   const texts = [study.result, study.impression];
   const sentences = sentencesOf(texts);
   const alerts = sentences.filter((sentence) => alertLine([sentence]));
-  const printed = alerts.filter(alertsAsPrinted);
-  const quotable = printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
+  const printed = alerts.filter((sentence) => sentencesOf([sentence]).some(alertsAsPrinted));
+  const quotable =
+    printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
   const [line] = quotable;
   if (!line) return undefined;
   const keys = alertKeys(texts);

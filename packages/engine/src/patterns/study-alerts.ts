@@ -127,6 +127,12 @@ const numberWords = new RegExp(
   "g",
 );
 
+const pointModifiers =
+  "widest|largest|greatest|broadest|longest|deepest|maximum|maximal|this|its|the|same";
+const decimal = new RegExp(
+  String.raw`\b(?:(\d+)[ -]|(?<!\b(?:${pointModifiers})[ -]))point((?:[ -](?:\d+|oh?))+)\b`,
+  "g",
+);
 const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
 const bracket = new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g");
 
@@ -145,11 +151,11 @@ function writtenSizesToDigits(sentence: string) {
       String(count * 100 + Number(rest)),
     )
     .replace(
-      /\b(?:(\d+)[ -]|(?<=\b(?:of|measuring|measures)[ -]))point((?:[ -](?:\d+|oh))+)\b/g,
-      (_, whole = "0", digits) => whole + "." + digits.replaceAll("oh", "0").replace(/[ -]/g, ""),
+      decimal,
+      (_, whole = "0", digits) => whole + "." + digits.replace(/oh?/g, "0").replace(/[ -]/g, ""),
     )
     .replace(
-      /(\d) (?:and|&) (?:(?:(?:a|1)[ -])?(half|quarter)|3[ -]quarters)\b/g,
+      /(\d) (?:and|&) (?:(?:(?:a|1)[ -])?(half|quarter)|3[ -]quarters?)\b/g,
       (_, digit, part) => digit + (part === "half" ? ".5" : part ? ".25" : ".75"),
     )
     .replace(/\bhalf a\b/g, "0.5")
