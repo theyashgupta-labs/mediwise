@@ -605,8 +605,8 @@ test.each([
   await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
   await waitFor(() => expect(finishClear).toBeDefined());
   if (retry === "during" || retry === "after") {
-    await userEvent.click(screen.getByRole("button", { name: t.clearDialog.cancel }));
-    await send();
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(ids).toHaveLength(2));
     expect(ids[1]).toBe(ids[0]);
   }
   if (first === "during" || retry === "during") await failAsk();
