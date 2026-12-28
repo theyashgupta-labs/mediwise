@@ -347,9 +347,31 @@ const cystReference =
 const measuredCystReference =
   /(?:\b(?:larger|smaller|identical) ones|(?<![a-z])(?:mm|cm|(?:milli|centi)met(?:re|er))s?\)?(?:,? (?!an?\b)[a-z-]{1,24}){0,8},? ones?)\b/i;
 
+const dimension = String.raw`\d{1,6}(?:\.\d{1,6})?`;
+const dimensions = String.raw`${dimension}(?:(?: ?[mc]m)? ?[x×*] ?${dimension}){0,2}`;
+const cystMeasurement = String.raw`${dimensions} ?[mc]m`;
+const listedSize = String.raw`${dimensions}(?: ?[mc]m)?`;
+const adjectives = String.raw`(?:,? (?!(?:and|with|shows?|no|an?)\b)[a-z-]{1,24}){0,8}`;
+const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
+const measuredOne = /\bone(?=,? measur(?:ing|es|ed)\b| is seen in the [a-z-]{1,24} measuring\b)/gi;
+const relatedFocus = "(?:similar|identical|smaller|larger) (?:focus|foci|lesions?|areas?)";
+const sizeStart = String.raw`(?<!\bmeasur(?:es|ing|ed) )`;
+const describedCystWords = /ones|sized|measur|focus|foci|lesion|area/i;
+const describedCystReference = new RegExp(
+  String.raw`\b(?<!\b(?:no|without|grade|seg(?:ment)?|no (?:larger|smaller|identical|similar)) )` +
+    String.raw`(?:(?:ones(?: is seen in the [a-z-]{1,24})?|${relatedFocus}),? measur(?:ing|es|ed) ` +
+    String.raw`(?:approx(?:imately)? |about |up ?to )?(?:${dimension} to )?${cystMeasurement}|` +
+    String.raw`${sizeStart}(?:${listedSize}, )?${listedSize},? and ${dimensions} ?([mc]m)${adjectives} ones|` +
+    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized${adjectives} ones|` +
+    String.raw`${adjectives},? ${relatedFocus}))\b`,
+  "g",
+);
+
+const equipment =
+  /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\btumou?r )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
+
 /** Each pattern needs its own walk because an earlier match can move the size boundary. */
 function referencedCystCandidates(text: string, says: RegExp, limit: number, pattern: RegExp) {
-  if (!pattern.test(text.replace(/\s+/g, " "))) return [];
   function hasLargeSize(value: string) {
     return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
   }
@@ -362,8 +384,11 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
   let seenCyst = false;
   let previous: string[] = [];
   let needsNext = false;
+  let previousEquipment = false;
   for (const raw of normalized.split(/(?<=\.)\s+|;\s*/)) {
     const sentence = raw.replace(/\s+/g, " ");
+    const nearby = previousEquipment;
+    if (pattern === describedCystReference) previousEquipment = equipment.test(sentence);
     if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
     let start = 0;
     if (!seenCyst) {
@@ -383,8 +408,25 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
       needsNext = false;
     }
     const rest = sentence.slice(start);
-    const reference = pattern.exec(rest);
     const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
+    if (pattern === describedCystReference) {
+      previous = context;
+      if (previousEquipment || (nearby && !/\b(?:seen|noted|visuali[sz]ed)\b/i.test(sentence))) {
+        continue;
+      }
+      const words = rest.replace(measuredOne, "ones").replace(sizedOne, "$&s");
+      for (const [phrase, unit] of writtenSizesToDigits(words).matchAll(pattern)) {
+        const sizes = unit
+          ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
+          : phrase.replace(/(\d) to /, "$1x");
+        if (largestMm(sizes) < limit) continue;
+        candidates.push({ sentence, found });
+        for (const site of context) candidateSites.add(site);
+        break;
+      }
+      continue;
+    }
+    const reference = pattern.exec(rest);
     let sizeText = context.some((site) => organs.has(site)) ? sentence : "";
     let extended = "";
     if (reference) {
@@ -519,9 +561,16 @@ function findingCandidates(text: string) {
     }
   }
   const byPattern = new Map<RegExp, ReturnType<typeof referencedCystCandidates>>();
+  let collapsed: string | undefined;
   function referenced(pattern: RegExp) {
     const cached = byPattern.get(pattern);
     if (cached) return cached;
+    collapsed ??= normalized.replace(/\s+/g, " ");
+    const gate = pattern === describedCystReference ? describedCystWords : pattern;
+    if (!gate.test(collapsed)) {
+      byPattern.set(pattern, []);
+      return [];
+    }
     const matches = [];
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (key === "cyst" && minSizeMm !== undefined) {
@@ -952,7 +1001,16 @@ export function settleFinding(
       cystReference,
       measuredCystReference,
     ]);
-    return reviewed?.state === "settled" ? original : undefined;
+    if (reviewed?.state !== "settled") return undefined;
+    if (![...cache.values()].some(({ referenced }) => referenced(describedCystReference).length)) {
+      return original;
+    }
+    const described = settleAlert(study, current, later, cache, [
+      cystReference,
+      measuredCystReference,
+      describedCystReference,
+    ]);
+    return described?.state === "settled" ? original : undefined;
   }
   const [key] = finding.citedKeys;
   if ((finding.kind === "risk" || finding.kind === "change") && key) {
