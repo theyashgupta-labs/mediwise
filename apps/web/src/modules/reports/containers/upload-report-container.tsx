@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Camera, CircleAlert } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { ErrorState } from "@/common/components/error-state";
@@ -28,6 +28,7 @@ export function UploadReportContainer() {
   const session = useSession();
   const refreshConsents = useRefreshConsents();
   const selected = useSelectedFiles();
+  const fileInput = useRef<HTMLInputElement>(null);
   const photoFlags = usePhotoFlags(selected.files);
   const shared = useSharedFiles(selected.add);
   const { upload, progress } = useUploadReport();
@@ -92,6 +93,7 @@ export function UploadReportContainer() {
               onRemove={shared.discard}
             />
             <DropZone
+              ref={fileInput}
               disabled={uploading}
               onFiles={(files) => {
                 upload.reset();
@@ -118,6 +120,7 @@ export function UploadReportContainer() {
                   upload.reset();
                   selected.remove(index);
                 }}
+                onEmpty={() => fileInput.current?.focus()}
               />
             )}
             {messages.length > 0 && (
