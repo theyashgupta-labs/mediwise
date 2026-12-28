@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
 import { normaliseValues } from "./normalise.js";
-import { assess, deviation, matchRange, selectRange, trendDirection } from "./status.js";
+import {
+  assess,
+  deviation,
+  matchRange,
+  selectRange,
+  showExtraWhiteCell,
+  trendDirection,
+} from "./status.js";
 import type { CalibratedRange, EngineProfile, MarkerStatus } from "./types.js";
 
 const adult: EngineProfile = { ageYears: 40, sex: "male", ancestry: "european" };
@@ -16,6 +23,14 @@ function status(rawName: string, value: number, profile = adult, labRange?: Cali
     profile,
   ).result;
 }
+
+test("only status determines whether to show an extra white cell with reversed bounds", () => {
+  const row = { markerKey: "neutrophils_pct", value: 55, labRangeLow: 70, labRangeHigh: 40 };
+  expect(showExtraWhiteCell({ ...row, status: "optimal" })).toBe(false);
+  expect(showExtraWhiteCell({ ...row, status: "watch" })).toBe(true);
+  expect(showExtraWhiteCell({ ...row, status: "risk" })).toBe(true);
+  expect(showExtraWhiteCell({ ...row, status: null })).toBe(true);
+});
 
 test("a reversed lab range preserves a text rule's watch status", () => {
   const reading = { rawName: "Anti Hbs Titre", value: "<2.0" };
