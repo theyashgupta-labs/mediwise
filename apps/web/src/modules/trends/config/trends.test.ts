@@ -66,19 +66,34 @@ test("the summary names a marker that was not retested only when there is one", 
   );
 });
 
-test("two reports with one title get the file name, other reports keep their title or date", () => {
+test("the compare picker uses file names, upload dates and numbers to distinguish reports", () => {
   const report = (id: string, collectedAt: string, title: string | null, fileName: string | null) =>
-    ({ id, collectedAt, createdAt: `${collectedAt}T08:00:00Z`, title, fileName }) as ReportHeader;
+    ({ id, collectedAt, createdAt: `${collectedAt}T12:00:00Z`, title, fileName }) as ReportHeader;
   const labels = reportLabels([
     report("a", "2026-02-10", "10 Feb 2026 · blood panel (20 markers)", "blood.pdf"),
     report("b", "2026-02-10", "10 Feb 2026 · blood panel (20 markers)", "urine.pdf"),
     report("c", "2026-02-10", "10 Feb 2026 · ultrasound", "scan.pdf"),
     report("d", "2025-02-10", null, "old.pdf"),
+    report("e", "2026-02-11", "Panel", "panel.pdf"),
+    report("f", "2026-02-12", "Panel", "panel.pdf"),
+    report("g", "2026-02-13", "Scan", null),
+    report("h", "2026-02-13", "Scan", null),
+    report("i", "2026-02-13", "Scan, 13 Feb 2026 (2)", null),
+    report("j", "2026-02-14", null, null),
+    report("k", "2026-02-14", null, null),
   ]);
+  expect(new Set(labels.values()).size).toBe(labels.size);
   expect(labels.get("a")).toBe("10 Feb 2026 · blood panel (20 markers), blood.pdf");
   expect(labels.get("b")).toBe("10 Feb 2026 · blood panel (20 markers), urine.pdf");
   expect(labels.get("c")).toBe("10 Feb 2026 · ultrasound");
   expect(labels.get("d")).toBe("10 Feb 2025");
+  expect(labels.get("e")).toBe("Panel, panel.pdf, 11 Feb 2026");
+  expect(labels.get("f")).toBe("Panel, panel.pdf, 12 Feb 2026");
+  expect(labels.get("g")).toBe("Scan, 13 Feb 2026");
+  expect(labels.get("h")).toBe("Scan, 13 Feb 2026 (3)");
+  expect(labels.get("i")).toBe("Scan, 13 Feb 2026 (2)");
+  expect(labels.get("j")).toBe("14 Feb 2026");
+  expect(labels.get("k")).toBe("14 Feb 2026 (2)");
 });
 
 test("a trend row shows only when it passes every active filter", () => {

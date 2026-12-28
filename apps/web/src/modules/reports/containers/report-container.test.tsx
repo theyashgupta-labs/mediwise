@@ -650,6 +650,33 @@ test("the picker loads 30 siblings once and lists only eligible reports in order
   expect(requests.some(({ path }) => path.startsWith("/reports?"))).toBe(false);
 });
 
+test("the link picker shows upload dates for two siblings with the same title", async () => {
+  const sibling = {
+    id: "00000000-0000-4000-8000-0000000000c2",
+    status: "done",
+    title: "Thyroid panel",
+    collectedAt: "2026-07-01",
+    createdAt: "2026-07-03T12:00:00Z",
+  };
+  const items = [
+    sibling,
+    { ...sibling, id: "00000000-0000-4000-8000-0000000000c3", createdAt: "2026-07-02T12:00:00Z" },
+  ];
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => report,
+    "GET /reports/siblings": () => ({ items }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.links.otherReport;
+  await userEvent.click(await screen.findByRole("combobox", { name }));
+
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    "Thyroid panel, 3 Jul 2026",
+    "Thyroid panel, 2 Jul 2026",
+  ]);
+});
+
 test("an open title field closes when the reader moves to another report", async () => {
   const otherId = "00000000-0000-4000-8000-0000000000c2";
   fakeNetwork({
