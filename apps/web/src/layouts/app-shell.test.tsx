@@ -74,6 +74,7 @@ test("report and marker tab titles omit private names and route parameters", asy
       status: "failed",
       header: { title },
       labs: [],
+      links: [],
       files: { otherDocuments: [], images: [], duplicates: [], identityRemoved: false },
     }),
     [`GET ${path}/markers/tsh`]: () => ({
