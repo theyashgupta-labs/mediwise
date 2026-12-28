@@ -274,6 +274,149 @@ describe("runEngine", () => {
   });
 });
 
+describe("white cell percentages and counts", () => {
+  const profile = full.profile;
+  const cells = [
+    ["Neutrophils", 60, 4.2],
+    ["Lymphocytes", 30, 2],
+    ["Monocytes", 6, 0.4],
+    ["Eosinophils", 3, 0.2],
+    ["Basophils", 0.5, 0.04],
+  ] as const;
+
+  test.each(cells)("%s keeps both normal results in either order", (rawName, pct, abs) => {
+    const percent = { rawName, value: pct, unit: "%" };
+    const count = { rawName, value: abs, unit: "10^3/uL" };
+    for (const values of [
+      [percent, count],
+      [count, percent],
+    ]) {
+      const output = runEngine({ profile, values });
+      expect(output.markers).toMatchObject(
+        values.map(({ value, unit }) => ({
+          markerKey: `${rawName.toLowerCase()}_${unit === "%" ? "pct" : "abs"}`,
+          value,
+        })),
+      );
+      expect(output.verdict).toContain("Nothing needs to move first");
+    }
+  });
+
+  test.each(cells)("high %s block the all-clear even on a repeat", (rawName, pct, abs) => {
+    const percent = { rawName, value: pct, unit: "%" };
+    const count = { rawName, value: abs, unit: "10^3/uL" };
+    for (const first of [percent, count]) {
+      for (const high of [
+        { ...percent, value: 90 },
+        { ...count, value: 10 },
+      ]) {
+        const output = runEngine({ profile, values: [first, high] });
+        expect(output.markers).toHaveLength(first.unit === high.unit ? 1 : 2);
+        expect(output.verdict).not.toContain("Nothing needs to move first");
+      }
+    }
+  });
+
+  test.each([
+    ["Neutrophils %", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils PERCENT", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils Pct", "10^3/uL", "neutrophils_pct"],
+    ["neutrophils_pct", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils (Relative)", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils", "thou/uL", "neutrophils_pct"],
+    ["Neutrophils", undefined, "neutrophils_pct"],
+    ["Absolute neutrophil count", "%", "neutrophils_abs"],
+    ["Neutrophil Count (Absolute)", "%", "neutrophils_abs"],
+    ["Neutrophil (Abs) count", "%", "neutrophils_abs"],
+    ["ANC", "%", "neutrophils_abs"],
+    ["Immature granulocytes", "%", "immature_granulocytes_abs"],
+  ] as const)("%s with unit %s stays unchecked", (rawName, unit, markerKey) => {
+    const output = runEngine({ profile, values: [{ rawName, value: 4.2, unit }] });
+    expect(output.markers).toMatchObject([{ markerKey, status: "unknown" }]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each([
+    ["Neutrophils", "Ascitic fluid"],
+    ["Neutrophils", "CSF"],
+    ["Neutrophils", "Pleural fluid"],
+    ["Neutrophils", "BAL"],
+    ["Neutrophils", "Bronchoalveolar lavage"],
+    ["Neutrophils", "Ascites cell count"],
+    ["Neutrophils", "Pericardial"],
+    ["Neutrophils", "Effusion"],
+    ["Neutrophils", "Joint"],
+    ["Neutrophils", "Aspirate"],
+    ["Neutrophils", "Drain"],
+    ["Neutrophils", "C.S.F. Examination"],
+    ["Neutrophils", "Bone marrow"],
+    ["Neutrophils (CSF)", undefined],
+    ["Neutrophils (BAL)", undefined],
+    ["Neutrophils (Pleural fluid)", undefined],
+  ] as const)("%s in %s stays unchecked", (rawName, panel) => {
+    const values = [{ rawName, value: 2500, unit: "cells/cumm", panel }];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_pct", status: "unknown" }]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each(["CBC", "Differential count", "Differential Leucocyte Count", "Peripheral smear"])(
+    "%s keeps the blood count conversion",
+    (panel) => {
+      const values = [{ rawName: "Neutrophils", value: 2500, unit: "cells/cumm", panel }];
+      expect(runEngine({ profile, values }).markers).toMatchObject([
+        { markerKey: "neutrophils_abs", value: 2.5 },
+      ]);
+    },
+  );
+
+  test.each(["Neutrophil count (%)", "Neutrophil count %"])(
+    "%s maps to a percentage",
+    (rawName) => {
+      const values = [{ rawName, value: 60, unit: "%" }];
+      expect(runEngine({ profile, values }).markers).toMatchObject([
+        { markerKey: "neutrophils_pct", value: 60 },
+      ]);
+    },
+  );
+
+  test("a child keeps both neutrophil results with their printed ranges", () => {
+    const rawName = "Neutrophils";
+    const values = [
+      { rawName, value: 60, unit: "%", labLow: 30, labHigh: 70 },
+      { rawName, value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 5 },
+    ];
+    const output = runEngine({ profile: { ...profile, ageYears: 8 }, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: "neutrophils_pct", labRange: { low: 30, high: 70 } },
+      { markerKey: "neutrophils_abs", labRange: { low: 2, high: 5 } },
+    ]);
+  });
+
+  test.each(cells)("%s can label both results with 'count'", (cell, pct, abs) => {
+    const rawName = `${cell.slice(0, -1)} count`;
+    const values = [
+      { rawName, value: pct, unit: "%" },
+      { rawName, value: abs, unit: "10^3/uL" },
+    ];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: `${cell.toLowerCase()}_pct`, value: pct },
+      { markerKey: `${cell.toLowerCase()}_abs`, value: abs },
+    ]);
+    expect(output.verdict).toContain("Nothing needs to move first");
+  });
+
+  test("a convertible count unit corrects a stored percentage key", () => {
+    const values = [
+      { rawName: "Neutrophils", markerKey: "neutrophils_pct", value: 4200, unit: "cells/uL" },
+    ];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", value: 4.2 }]);
+    expect(output.verdict).toContain("Nothing needs to move first");
+  });
+});
+
 /** Mulberry32: a seeded generator, so the property test is itself repeatable. */
 function seeded(seed: number): () => number {
   let state = seed;

@@ -155,7 +155,7 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { normaliseUnit, toCanonical } from "./normalise.js";
+export { fitUnit, normaliseUnit, toCanonical } from "./normalise.js";
 export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {

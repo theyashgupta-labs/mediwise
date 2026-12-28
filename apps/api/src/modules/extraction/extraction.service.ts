@@ -5,6 +5,7 @@ import {
   findMarker,
   fitsName,
   fitsPanel,
+  fitUnit,
   markers,
   toCanonical,
 } from "@mediwise/engine";
@@ -486,9 +487,10 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
 }
 
 export function markerAliases(extracted: ExtractedMarker[]) {
-  const byAlias = extracted.map(
-    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
-  );
+  const byAlias = extracted.map(({ rawName, panel, value, unit }) => {
+    const entry = findMarker(rawName, panel, value);
+    return entry ? fitUnit(entry, rawName, unit, panel).key : null;
+  });
   return { byAlias, needsMapping: byAlias.includes(null) };
 }
 

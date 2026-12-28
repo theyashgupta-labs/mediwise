@@ -1,4 +1,5 @@
 import { catalogWithStudiesByKey, findMarker, fitsName, type Marker } from "./catalog/index.js";
+import { specimen } from "./printed-sections.js";
 import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
 
 export type Normalised = {
@@ -10,6 +11,7 @@ export type Normalised = {
 };
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
+const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
 
 export function round(value: number, digits: number): number {
   const factor = 10 ** digits;
@@ -49,6 +51,28 @@ export function toCanonical(entry: Marker, value: number, unit?: string): number
   return round(value * conversion.factor + (conversion.offset ?? 0), entry.precision);
 }
 
+/** Labs can print the same white cell name for a percentage and an absolute blood count. */
+export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
+  if (!unit) return entry;
+  const match = whiteCellKey.exec(entry.key);
+  if (!match) return entry;
+  const nonBlood =
+    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f)\b/i;
+  for (const label of [panel ?? "", rawName]) {
+    if (specimen(label) !== "blood" || nonBlood.test(label)) return entry;
+  }
+  const [, cell, kind] = match;
+  if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
+    const count = catalogWithStudiesByKey.get(`${cell}_abs`);
+    if (count && toCanonical(count, 1, unit) !== undefined) return count;
+  }
+  if (kind === "abs" && unit === "%" && !/abs/i.test(rawName)) {
+    const percent = findMarker(rawName.replace(/\bcount\s*(?:\(%\)|%)?\s*$/i, ""));
+    if (percent?.key === `${cell}_pct`) return percent;
+  }
+  return entry;
+}
+
 function convertLabBound(entry: Marker, bound: number | undefined, unit?: string): number | null {
   return bound === undefined ? null : (toCanonical(entry, bound, unit) ?? null);
 }
@@ -70,15 +94,16 @@ export function normaliseValues(values: EngineValue[]): {
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
   for (const input of values) {
-    const entry =
+    const resolved =
       (input.markerKey &&
         fitsName(input.markerKey, input.rawName) &&
         catalogWithStudiesByKey.get(input.markerKey)) ||
       findMarker(input.rawName, input.panel, input.value);
-    if (!entry) {
+    if (!resolved) {
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
       continue;
     }
+    const entry = fitUnit(resolved, input.rawName, input.unit, input.panel);
     const value =
       typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
     const earlier = seen.get(entry.key);
