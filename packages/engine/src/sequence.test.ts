@@ -352,19 +352,158 @@ describe("linked scans", () => {
     return sideStudies(region, findings, kidneyAlert);
   }
 
+  function afterNormalScan(field: "impression" | "result", text: string) {
+    const { current, visit } = kidneyStudies("Right kidney", "");
+    const study = { ...visit.studies[0]!, id: "follow-up", findings: null, impression: null };
+    const followUp = laterWith({
+      date: "2025-04-02",
+      reportId: "follow-up",
+      studies: [{ ...study, [field]: text }],
+    });
+    return { current, visits: [visit, followUp] };
+  }
+
   test.each([
-    "Left renal cyst 45 mm.\nNo calculus\n",
-    "No renal cyst\n",
-    "Rt. renal cyst.\nNo calculus\n",
-    "Renal cyst.\nNo calculus\n",
-    "Left renal cyst 45 mm\n",
-    "Left renal cyst 45 mm ",
-  ])("18 KB of repeated %j settles in under 2000 ms on a CI runner with coverage", (shape) => {
-    const findings = repeatedFindings(shape, 18_000);
-    const { current, visit } = kidneyStudies("Left kidney", findings);
-    const start = Date.now();
-    settleFinding(alert, current, [visit]);
-    expect(Date.now() - start).toBeLessThan(2000);
+    "Right renal cyst of four cm.",
+    "Right renal cyst.\nIt measures four\ncm.",
+    "Right renal cyst measuring four X five cm.",
+    "Right renal cyst, four and a half centimetres.",
+    "Right renal cyst, Forty-Five mm.",
+    "Right renal cyst, three by four centimeters.",
+  ])("a cyst size written in words keeps the alert open for %j", (findings) => {
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
+  });
+
+  describe.each(["impression", "result"] as const)("a later %s", (field) => {
+    test.each(["Right renal cyst of four cm.", "Right renal cyst, four X five cm."])(
+      "the alert stays open after a normal scan followed by %j",
+      (text) => {
+        const { current, visits } = afterNormalScan(field, text);
+        expect(settleFinding(alert, current, visits)?.state).not.toBe("settled");
+      },
+    );
+  });
+
+  describe.each(["Right kidney", "Left kidney"])("a scan of the %s", (region) => {
+    const side = region === "Left kidney" ? "left" : "right";
+    test.each([
+      `Measuring 45 mm\nin\nits\nlargest\naxis\nis a ${side} renal cyst.`,
+      `A 45 mm\nwell defined\nanechoic\nthin walled\nunilocular\ncyst in ${side} kidney.`,
+      `4.5 X 4 cm\nwell defined\nanechoic\nthin walled\nunilocular\ncyst in ${side} kidney.`,
+      `Four cm\nwell defined\nanechoic\nthin walled\nunilocular\ncyst in ${side} kidney.`,
+    ])("a size several lines before the cyst keeps the alert open for %j", (findings) => {
+      const { current, visit } = kidneyStudies(region, findings);
+      expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
+    });
+  });
+
+  test.each([
+    "Right renal cyst.\nNo free fluid.\nIt measures 45 mm.",
+    "Right renal cyst.\nNo lymphadenopathy.\nSize 45 mm.",
+    "Right renal cyst.\nLiver is normal.\nDiameter 45 mm.",
+    "Right renal cyst.\nLeft kidney is normal.\nDiameter 45 mm.",
+    "Right renal cyst.\nNo cyst in left kidney.\nDiameter 45 mm.",
+    "Right renal cyst.\nNo hydronephrosis.\nDiameter 4.5 X 4 cm.",
+    "Right ovarian cyst.\nNo free fluid.\nRight ovary measures 45 x 40 mm.",
+    "Right renal cyst.\nNo free fluid.\nIt measures 45 X\n40 mm.",
+    "Right ovarian cyst.\nNo free fluid.\nRight ovary measures\n45 X 40 mm.",
+  ])("an unrelated clear statement leaves the cyst measurement in scope for %j", (findings) => {
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
+  });
+
+  test.each([
+    "Two cysts in right kidney, 12 mm.",
+    "One cyst in right kidney, 12 mm.",
+    "Liver is enlarged.\nSmall cyst 12 mm in right kidney.",
+    "Right renal cyst 12 mm.\nNo free fluid.",
+    "Right renal cyst 12 mm.\nNo free fluid.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst 12 mm.\nNo hydronephrosis.\nLiver measures 14 cm.",
+    "Right renal cyst 12 mm.\nRight kidney is normal.\nDiameter 45 mm.",
+    "No renal cyst.\nGrade 1 fatty liver.",
+    "No calculus or cyst in right kidney.\nRight kidney measures 100 x 45 mm.",
+    "Right renal cyst 12 mm.\nNo cyst in left kidney.\nUterus measures 80 mm.",
+  ])("a normal scan settles the alert with small or absent cysts in %j", (findings) => {
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    expect(settleFinding(alert, current, [visit])?.state).toBe("settled");
+  });
+
+  test.each([
+    "Right renal cyst 12 mm.\nUterus measures 80 x 40 mm.",
+    "12 mm cyst in right kidney.\nLiver measures 14 cm.",
+    "Right renal cyst 12 mm.\nSpleen measures 95 mm.",
+    "Right renal cyst 12 mm.\nProstate measures 40 x 35 x 30 mm.",
+    "Cyst in right ovary 12 mm.\nRight kidney measures 100 x 45 mm.",
+    "Right renal cyst 12 mm.\nAnother is seen in the liver.\nLiver measures 45 mm.",
+    "Right renal cyst.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm.\nUterus measures 80 mm.\nIt measures 45 mm.",
+    "Right ovarian cyst 12 mm.\nRight ovary measures 45 x 40 mm.",
+    "Liver cyst 12 mm.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nRight kidney measures 45 mm.",
+    "Cyst 12 mm.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm.\nUterus measures 80 mm with a 45 mm cyst.",
+    "Right renal cyst 12 mm\nUterus measures 80 mm.",
+    "Right renal cyst 45 mm.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm.\nLiver measures 45 mm.\nHepatic cyst.",
+    "Right renal cyst 12 mm.\nA cyst is seen in the\nliver.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm and cyst in\nliver.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nMyometrial cyst.\nUterus measures 45 mm.",
+    "Right renal cyst.\nCommon bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst 12 mm.\nLeft renal cyst.\nUterus measures 80 mm.",
+    "Abdominal cyst 12 mm.\nLiver measures 45 mm.",
+    "Cyst in liver 12 mm.\nNo free fluid.\nRight renal cyst 12 mm.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nLiver measures 45 mm.\nNo free fluid.\nHepatic cyst.",
+    "Right renal cyst 12 mm.\nNo calculus\nCyst noted.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nNo hydronephrosis\nLeft renal cyst.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm and a myometrial cyst.\nUterus measures 45 mm.",
+    "Right renal cyst\nCommon bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst, common bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst 12 mm.\nPolycystic liver.\nLiver measures 45 mm.",
+  ])("the alert stays open when an organ measurement follows a cyst in %j", (findings) => {
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
+  });
+
+  function timingCase(field: string, shape: string) {
+    const text = "".padEnd(20_000, shape);
+    if (field === "impression") return afterNormalScan(field, text);
+    const { current, visit } = kidneyStudies("Left kidney", text);
+    if (field === "all") {
+      visit.studies[1] = { ...visit.studies[1]!, impression: text, result: text };
+    }
+    return { current, visits: [visit] };
+  }
+
+  test.each([
+    ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
+    ["findings", "No renal cyst\n"],
+    ["findings", "Rt. renal cyst.\nNo calculus\n"],
+    ["findings", "Renal cyst.\nNo calculus\n"],
+    ["findings", "Left renal cyst 45 mm\n"],
+    ["findings", "Left renal cyst 45 mm "],
+    ["findings", "Renal cyst.\nNo free fluid.\n"],
+    ["findings", "Right renal cyst.\nRight kidney is normal.\n"],
+    ["findings", "cyst\n"],
+    ["findings", "four cm\n"],
+    ["findings", "four cm cyst "],
+    ["findings", "Uterus measures 80 mm.\nRenal cyst 12 mm.\n"],
+    ["impression", "Right renal cyst of four cm.\n"],
+    ["all", "four cm cyst.\n"],
+  ])(
+    "20,000 characters of %s repeating %j take under 2000 ms on a CI runner with coverage",
+    (field, shape) => {
+      const { current, visits } = timingCase(field, shape);
+      const start = Date.now();
+      settleFinding(alert, current, visits);
+      expect(Date.now() - start).toBeLessThan(2000);
+    },
+  );
+
+  test("a cyst size in words beyond 20,000 impression characters keeps the alert open", () => {
+    const text = repeatedFindings("Normal study.\n", 20_000) + "\nRight renal cyst of four cm.";
+    const { current, visits } = afterNormalScan("impression", text);
+    expect(settleFinding(alert, current, visits)?.state).not.toBe("settled");
   });
 
   test.each([

@@ -13,7 +13,7 @@ import {
   studyAlertRules,
   withoutSizes,
 } from "./patterns/study-alerts.js";
-import { covers, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
+import { covers, side, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, repeatReading } from "./readings.js";
 import type {
@@ -249,6 +249,48 @@ const sizedKeys = new Set(
 );
 const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
 const measurementStart = /^[-–•*(~\s]*(?:\d|approx|largest|(?:it )?(?:measur|size|dimension))/i;
+const wordSize =
+  /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half)[\s-]+(?:mm|cms?|(?:milli|centi)met(?:re|er)s?)\b/i;
+const organSize = new RegExp(
+  `^(?:the )?(?:${side} )?(uterus|liver|spleen|prostate|kidney) measures ` +
+    "\\d+(?:\\.\\d+)?(?: x \\d+(?:\\.\\d+)?)* (?:mm|cm)\\.$",
+  "i",
+);
+
+/** Wrapped lines share a sentence's anatomy, including sites printed after the cyst. */
+function mentionSites(units: string[], says: RegExp) {
+  const mentions = new Map<number, Sites>();
+  let end = 0;
+  for (const [i, unit] of units.entries()) {
+    if (!unit.endsWith(".") && i + 1 < units.length) continue;
+    const start = end;
+    end = i + 1;
+    const sentence = units.slice(start, end);
+    const first = sentence.findIndex((part) => says.test(part));
+    if (first < 0) continue;
+    const text = sentence.join(" ");
+    mentions.set(start + first, sitesOf(text, sides(text)));
+  }
+  return mentions;
+}
+
+function withoutOtherOrganSize(unit: string, organs: Set<string>) {
+  const organ = organSize.exec(unit)?.[1]?.toLowerCase();
+  return organ && !organs.has(organ) ? "" : unit;
+}
+
+function clearUnit(unit: string, previous?: string) {
+  if (!unit.endsWith(".") || (previous && !previous.endsWith("."))) return false;
+  const value = statement(unit);
+  return [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value));
+}
+
+function uterusAfterOvarianCyst(unit: string, previous?: string) {
+  return (
+    /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
+    measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
+  );
+}
 
 function runCandidates(run: string[], key: string) {
   const found = new Set([key]);
@@ -262,6 +304,33 @@ function runCandidates(run: string[], key: string) {
       if (bilateral) candidates.push({ sentence: "bilateral " + pair, found });
     }
     if (bilateral) candidates.push({ sentence: "bilateral " + sentence, found });
+  }
+  return candidates;
+}
+
+/** A leading measurement without a side may apply to either side of the named organ. */
+function wideCandidates(
+  run: string[],
+  first: number,
+  organs: Set<string>,
+  key: string,
+  limit: number,
+  prior?: string[],
+) {
+  if (prior && prior.length === run.length && run.every((unit, i) => unit === prior[i])) return [];
+  const measured = run.map((unit) => withoutOtherOrganSize(unit, organs).replace(/X/g, "x"));
+  const text = measured.join(" ");
+  if (
+    largestMm(text) < limit &&
+    !wordSize.test(text) &&
+    !/\d/.test(withoutSizes(measured.slice(first).join(" ")))
+  ) {
+    return [];
+  }
+  const candidates = runCandidates(run, key);
+  const prefix = measured.slice(0, first).join(" ");
+  if (!sides(prefix, []).length && (largestMm(prefix) >= limit || wordSize.test(prefix))) {
+    for (const sentence of organs) candidates.push({ sentence, found: new Set([key]) });
   }
   return candidates;
 }
@@ -299,39 +368,67 @@ function findingCandidates(text: string) {
       .filter(Boolean);
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
+      const emitted = new Map<number, string[]>();
       const run: string[] = [];
       let first: number | undefined;
       for (let i = 0; i <= units.length; i++) {
         const unit = units[i];
         const previous = units[i - 1];
-        const value = statement(unit ?? "");
-        if (
-          !unit ||
-          (unit.endsWith(".") &&
-            (!previous || previous.endsWith(".")) &&
-            [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value)))
-        ) {
+        if (!unit || clearUnit(unit, previous)) {
           if (first !== undefined) {
             const text = run.slice(first).join(" ");
             if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
               candidates.push(...runCandidates(run, key));
+              emitted.set(i, run.slice());
             }
           }
           run.length = 0;
           first = undefined;
           continue;
         }
-        if (
-          /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
-          measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
-        ) {
-          continue;
-        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
         if (first === undefined) {
           if (previous?.endsWith(".")) run.length = 0;
           if (says.test(unit)) first = run.length;
         }
         run.push(unit);
+      }
+
+      const mentions = mentionSites(units, says);
+      const wide: string[] = [];
+      const named = new Map<string, Sites[number]>();
+      let unknown = false;
+      let firstWide: number | undefined;
+      for (let i = 0; i <= units.length; i++) {
+        const unit = units[i];
+        const previous = units[i - 1];
+        if (
+          !unit ||
+          (clearUnit(unit, previous) &&
+            (firstWide === undefined ||
+              (!unknown && covers([...named.values()], sitesOf(unit, sides(unit))))))
+        ) {
+          if (firstWide !== undefined) {
+            const wideOrgans = new Set([...named.values()].map(({ site }) => site));
+            candidates.push(
+              ...wideCandidates(wide, firstWide, wideOrgans, key, minSizeMm, emitted.get(i)),
+            );
+          }
+          wide.length = 0;
+          firstWide = undefined;
+          named.clear();
+          unknown = false;
+          continue;
+        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
+        if (firstWide === undefined && previous?.endsWith(".")) wide.length = 0;
+        const mention = mentions.get(i);
+        if (mention) {
+          firstWide ??= wide.length;
+          if (!mention.length) unknown = true;
+          for (const site of mention) named.set(site.site + ":" + site.sides.join(","), site);
+        }
+        wide.push(unit);
       }
     }
   }
@@ -471,14 +568,27 @@ function settleAlert(
   }
 
   function conflicts(match: VisitStudy) {
-    if (!match.findings) return false;
-    if (match.findings.length > maxFindingsLength) return true;
+    const summaries = [match.impression, match.result].filter(
+      (text): text is string => !!text && wordSize.test(text),
+    );
+    if (!match.findings && !summaries.length) return false;
+    if (match.findings && match.findings.length > maxFindingsLength) return true;
+    if (summaries.some((text) => text.length > maxFindingsLength)) return true;
     const scan = scanSites(match);
     const relevant = !scan.length || sameScan(match) || type === "ecg" || overlapsAlert(scan);
-    return findingCandidates(match.findings).some(({ sentence, found }) => {
-      if (!found.size) return false;
-      return relevant || rules.some((key) => found.has(key)) || overlapsAlert(sitesOf(sentence));
-    });
+    function blocks(text: string, sizedOnly: boolean) {
+      return findingCandidates(text).some(({ sentence, found }) => {
+        if (!found.size) return false;
+        if (sizedOnly && ![...found].some((key) => sizedKeys.has(key))) return false;
+        return (
+          relevant ||
+          rules.some((key) => (!sizedOnly || sizedKeys.has(key)) && found.has(key)) ||
+          overlapsAlert(sitesOf(sentence))
+        );
+      });
+    }
+    if (match.findings && blocks(match.findings, false)) return true;
+    return summaries.some((text) => blocks(text, true));
   }
 
   /**
