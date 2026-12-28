@@ -114,11 +114,13 @@ export function writeVerdict(
     if (!inReadings && !/\d/.test(printed)) continue;
     uncheckedKeys.add(result.markerKey);
   }
+  const needsAdvice = (result: MarkerResult) =>
+    outsideRange(result) && (!top?.printed || result.markerKey !== top.entry.key);
   const outside =
-    labAndRatioReadings.some(({ result }) => outsideRange(result)) ||
-    readings.some(outsideRange) ||
-    assessed.some(({ result }) => outsideRange(result)) ||
-    derived.some(outsideRange);
+    labAndRatioReadings.some(({ result }) => needsAdvice(result)) ||
+    readings.some(needsAdvice) ||
+    assessed.some(({ result }) => needsAdvice(result)) ||
+    derived.some(needsAdvice);
   const rangeWarning = unreadableKeys.size
     ? ` Lab ranges that we could not read: ${unreadableKeys.size}.`
     : "";
@@ -132,7 +134,10 @@ export function writeVerdict(
     return `Markers in your calibrated ranges: ${optimal} of ${checked.size}. Ask your doctor to read the full report.${unchecked}`;
   }
   const summary = `${optimal} of ${checked.size} markers sit in your calibrated ranges.`;
-  if (top) return `${summary} ${top.entry.name} is the one to move first.${unchecked}`;
+  if (top) {
+    const advice = top.printed && outside ? " " + doctorAdvice : "";
+    return `${summary} ${top.entry.name} is the one to move first.${advice}${unchecked}`;
+  }
   if (outside) return `${summary} ${doctorAdvice}${unchecked}`;
   if (!unchecked)
     return `All ${checked.size} markers sit in your calibrated ranges. Nothing needs to move first.`;

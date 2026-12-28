@@ -65,6 +65,10 @@ export function toCanonical(entry: Marker, value: number, unit?: string): number
   return convert(entry, value, unit, true);
 }
 
+export function isPrintedSpelling(entry: Marker, unit?: string | null): boolean {
+  return printedUnits.get(entry.key)?.test(normaliseUnit(unit ?? "")) ?? false;
+}
+
 function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
   const key = normaliseUnit(unit);
@@ -168,7 +172,7 @@ export function normaliseValues(values: EngineValue[]): {
       whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
-    const printed = printedUnits.get(entry.key)?.test(normaliseUnit(input.unit ?? ""));
+    const printed = isPrintedSpelling(entry, input.unit);
     const unit = printed && isBloodSample(input.rawName, input.panel) ? entry.unit : input.unit;
     const value =
       typeof input.value === "number" ? toCanonical(conversion, input.value, unit) : undefined;
@@ -190,7 +194,7 @@ export function normaliseValues(values: EngineValue[]): {
         : {
             entry,
             value,
-            unit: entry.unit,
+            unit: printed ? input.unit! : entry.unit,
             canonical: true,
             ...(hasLabRange && {
               labRange: {
