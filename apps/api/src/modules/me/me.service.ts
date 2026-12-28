@@ -81,10 +81,22 @@ async function signFiles(
 
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
-  const filesByReport = new Map<string, typeof data.reportFiles>();
+  const markers = data.markers ?? [];
+  const markerFiles = new Set(markers.map((row) => row.reportFileId));
+  const studyFiles = new Set(data.studies?.map((row) => row.reportFileId));
+  const noted = new Set(markers.filter((row) => row.note !== null).map((row) => row.reportId));
+  type PageFiles = NonNullable<Parameters<typeof savedReportPages>[0]["pageFiles"]>;
+  const filesByReport = new Map<string, PageFiles>();
   for (const file of data.reportFiles ?? []) {
     const files = filesByReport.get(file.reportId) ?? [];
-    files.push(file);
+    files.push({
+      ...file,
+      coverage: {
+        hasMarker: markerFiles.has(file.id),
+        hasStudy: studyFiles.has(file.id),
+        hasNote: noted.has(file.reportId),
+      },
+    });
     filesByReport.set(file.reportId, files);
   }
   for (const report of data.reports ?? []) {

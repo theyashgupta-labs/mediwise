@@ -1,6 +1,7 @@
 import type { Source } from "../catalog/index.js";
 import { sources } from "../catalog/sources.js";
-import { negation } from "./negation.js";
+import type { VisitStudy } from "../types.js";
+import { linkOnlyNegation, negation } from "./negation.js";
 import { side, sites, siteText } from "./study-sites.js";
 
 const {
@@ -207,6 +208,29 @@ export function alertLine(texts: (string | null | undefined)[]) {
     sentences.find(alertsAsPrinted) ??
     sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
   );
+}
+
+const findingBreak = /\b(?:but|however|although|though)\b|;|,(?=\s*(?:no|not|without|neither)\b)/i;
+
+function positiveXrayFinding(sentence: string) {
+  return sentence.split(findingBreak).some((clause) => {
+    if (negation.test(clause) || linkOnlyNegation.test(clause)) return false;
+    return alertLine([clause.replace(/\blateral\s+mass(?:es)?\b/gi, "")]);
+  });
+}
+
+export function studyAlertTexts(study: VisitStudy) {
+  const texts = [study.result, study.impression];
+  if (study.kind !== "xray" || study.impression?.trim() || !study.findings || alertLine(texts)) {
+    return { texts, fromFindings: false };
+  }
+  const joined = study.findings.replace(/\s+/g, " ");
+  const positive = sentencesOf([joined]).filter(positiveXrayFinding);
+  return { texts: positive, fromFindings: positive.length > 0 };
+}
+
+export function studyAlertTitle(name: string, line: string) {
+  return `Your ${name} report says: "${line}"`;
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;

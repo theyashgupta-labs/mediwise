@@ -10,6 +10,7 @@ import {
   reportMarkers,
   reports,
   storageDeletions,
+  studies,
 } from "./schema.js";
 import type { Cipher } from "./user-keys.js";
 
@@ -35,12 +36,36 @@ export async function clearReportText(
   }
 }
 
-export type SavedPageFile = Pick<typeof reportFiles.$inferSelect, "pageClasses" | "skipReason">;
+type FileCoverage = { hasMarker: boolean; hasStudy: boolean; hasNote: boolean };
+
+export type SavedPageFile = Pick<typeof reportFiles.$inferSelect, "pageClasses" | "skipReason"> & {
+  coverage?: FileCoverage;
+};
+
+export const fileCoverage = sql<FileCoverage>`jsonb_build_object(
+  'hasMarker', exists (
+    select 1 from ${reportMarkers} m
+    where m.report_id = ${reportFiles}.report_id and m.report_file_id = ${reportFiles}.id
+  ),
+  'hasStudy', exists (
+    select 1 from ${studies} s
+    where s.report_id = ${reportFiles}.report_id and s.report_file_id = ${reportFiles}.id
+  ),
+  'hasNote', exists (
+    select 1 from ${reportMarkers} m
+    where m.report_id = ${reportFiles}.report_id and m.note is not null
+  )
+)`;
+
+export const pageFileRows = sql<SavedPageFile[]>`jsonb_agg(jsonb_build_object(
+  'pageClasses', ${reportFiles}.page_classes,
+  'skipReason', ${reportFiles}.skip_reason,
+  'coverage', ${fileCoverage}
+))`;
 
 export const reportPageFiles = sql<SavedPageFile[] | null>`(
-  select jsonb_agg(jsonb_build_object('pageClasses', f.page_classes, 'skipReason', f.skip_reason))
-  from ${reportFiles} f
-  where f.report_id = ${reports}.${sql.identifier("id")}
+  select ${pageFileRows} from ${reportFiles}
+  where ${reportFiles}.report_id = ${reports}.${sql.identifier("id")}
 )`;
 
 export const reportColumns = {

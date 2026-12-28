@@ -9,7 +9,7 @@ import {
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
-import { alertLine, resolved } from "./patterns/study-alerts.js";
+import { alertLine, resolved, studyAlertTexts, studyAlertTitle } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
 import { clearStudy, openQuestions, settleFinding } from "./sequence.js";
@@ -234,7 +234,7 @@ function studyFindings(current: Visit, restoreOnly = false): Draft[] {
 
 function alertText(name: string, line: string) {
   return {
-    title: `Your ${name} report says: "${line}"`,
+    title: studyAlertTitle(name, line),
     note: "Ask your doctor about this line of the report.",
     fallback: `Your ${name} report prints this line.`,
     askDoctor: `My ${name} report says: "${line}" What does this line mean for me?`,
@@ -242,17 +242,21 @@ function alertText(name: string, line: string) {
 }
 
 /**
- * Builds a risk finding for each study whose result or impression prints a line the alert table marks.
+ * Builds a risk finding from a result, an impression or X-ray findings without an impression.
  *
  * @remarks
  * The engine note and the fallback body point to the doctor on every read, so the alert holds even when Claude fails.
  * An examination form is left out, because its verdict is the doctor's own.
  */
-function alertFindings(current: Visit) {
-  return current.studies.flatMap((study) => {
-    const line =
-      study.kind === "examination" ? undefined : alertLine([study.result, study.impression]);
+function alertFindings(current: Visit, includeFindings = true) {
+  let additional = 0;
+  const alerts = current.studies.flatMap((study) => {
+    if (study.kind === "examination") return [];
+    const { texts, fromFindings } = studyAlertTexts(study);
+    if (fromFindings && !includeFindings) return [];
+    const line = alertLine(texts);
     if (!line) return [];
+    if (fromFindings) additional++;
     const name = studyKindNames[study.kind] ?? "test";
     return [
       {
@@ -268,6 +272,7 @@ function alertFindings(current: Visit) {
       },
     ];
   });
+  return { alerts, additional };
 }
 
 function namedDates(body: string) {
@@ -325,7 +330,7 @@ function markerQuestion(finding: StoredFinding, current: Visit) {
 }
 
 function alertDraft(finding: StoredFinding, current: Visit) {
-  return alertFindings(current).find(
+  return alertFindings(current).alerts.find(
     ({ citedStudyIds }) => citedStudyIds[0] === finding.citedStudyIds[0],
   );
 }
@@ -360,7 +365,7 @@ export function reviewStoredAlert(
   if (!current || !study || match[1] !== name || finding.citedStudyIds.length !== 1) {
     return fallback;
   }
-  const [draft] = alertFindings({ ...current, studies: [study] });
+  const [draft] = alertFindings({ ...current, studies: [study] }, false).alerts;
   if (draft) {
     return {
       state: "replace" as const,
@@ -558,7 +563,7 @@ export function restoreStudyAlerts<T extends AlertSource>(current: Visit, stored
     }
     return false;
   });
-  const missing = alertFindings(current).filter(({ title, citedStudyIds }) => {
+  const missing = alertFindings(current).alerts.filter(({ title, citedStudyIds }) => {
     const id = citedStudyIds[0]!;
     if (!covered.has(id)) return true;
     if (!replacements.has(id)) return false;
@@ -713,16 +718,34 @@ function priority(row: ReportFinding) {
   return row.kind === "study_alert" ? 0 : row.severity === "risk" ? 1 : 2;
 }
 
+export function limitDoctorQuestions(
+  questions: string[],
+  current?: Visit,
+  limit = maxDoctorQuestions,
+) {
+  if (questions.length <= limit) return questions;
+  const additional = new Set<string>();
+  for (const study of current?.studies ?? []) {
+    const { texts, fromFindings } = studyAlertTexts(study);
+    if (!fromFindings) continue;
+    const line = alertLine(texts);
+    if (line) additional.add(alertText(studyKindNames[study.kind] ?? "test", line).askDoctor);
+  }
+  let used = 0;
+  return questions.filter((question) => additional.has(question) || used++ < limit);
+}
+
 export function rankReportFindings<T extends ReportFinding>(
   findings: T[],
   questions: string[],
   restored: string[] = [],
+  current?: Visit,
 ) {
-  const available = Math.max(0, maxDoctorQuestions - questions.length);
   const extra = [...new Set(restored)].filter((question) => !questions.includes(question));
+  const keep = new Set(limitDoctorQuestions([...questions, ...extra], current));
   return {
     findings: findings.toSorted((a, b) => priority(a) - priority(b)),
-    doctorQuestions: [...extra.slice(0, available), ...questions],
+    doctorQuestions: [...extra.filter((question) => keep.has(question)), ...questions],
   };
 }
 
@@ -824,8 +847,9 @@ export function restoreMissingRisks(
         .filter((risk) => !changes.has(risk.citedKeys[0]!))
         .map((risk, index) => ({ ...risk, rank: rebuilt.findings.length + index })),
     ],
-    doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
-      0,
+    doctorQuestions: limitDoctorQuestions(
+      [...new Set([...questions, ...rebuilt.doctorQuestions])],
+      current,
       Math.max(maxDoctorQuestions, questions.length),
     ),
   };
@@ -871,7 +895,7 @@ function lastValues(earlier: Visit[]) {
  * Pure: the same visits give the same findings, titles and cited keys. Claude writes only the body of each finding.
  * `earlier` is newest first, and each change compares a marker with its last value in it.
  * A marker that a link or a change finding cites gets no risk or good news finding of its own.
- * Past 12 findings only core marker changes are kept, so every core marker that moved stays in the list.
+ * Alerts from findings alone take no slots from the first 12 findings. Keep every core marker change.
  * A finding that a later report settles goes last and outside the 12, with no question and no headline.
  */
 export function buildFindings(
@@ -896,8 +920,9 @@ export function buildFindings(
   });
   const cited = new Set([...links, ...changes].flatMap(({ citedKeys }) => citedKeys));
   const free = [...now.values()].filter(({ entry }) => !cited.has(entry.key));
+  const { alerts, additional } = alertFindings(current);
   const drafts = [
-    ...alertFindings(current),
+    ...alerts,
     ...links,
     ...changes,
     ...free
@@ -920,7 +945,9 @@ export function buildFindings(
         Number(core.has(b.citedKeys[0] ?? "")) - Number(core.has(a.citedKeys[0] ?? "")) ||
         catalogOrder(a) - catalogOrder(b),
     )
-    .filter((draft, index) => index < maxFindings || isCoreChange(draft) || isSettled(draft))
+    .filter(
+      (draft, index) => index < maxFindings + additional || isCoreChange(draft) || isSettled(draft),
+    )
     .map((draft, rank): FindingDraft => ({ ...draft, rank }));
   const questions = new Set([
     ...findings.flatMap(({ askDoctor }) => askDoctor ?? []),
@@ -931,7 +958,7 @@ export function buildFindings(
   );
   return {
     findings,
-    doctorQuestions: openQuestions([...questions], settled).slice(0, maxDoctorQuestions),
+    doctorQuestions: limitDoctorQuestions(openQuestions([...questions], settled), current),
     headline: alertHeadline(current, findings),
   };
 }

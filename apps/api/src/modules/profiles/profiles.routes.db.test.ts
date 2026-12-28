@@ -234,6 +234,9 @@ test("CSV warns once per unchecked done report even when it has no other rows", 
   const warnings = lines.filter((line) => line.includes(warning));
   expect(warnings.map((line) => line.split(",").at(-1))).toEqual([reportId, empty]);
   expect(lines.filter((line) => line.endsWith(empty))).toEqual([warnings[1]]);
+  const profile = (await owner.list()).find((row) => row.id === profileId);
+  expect(profile).toMatchObject({ valueCount: 5 });
+  expect(profile).not.toHaveProperty("exportReports");
   expect(lines.some((line) => line.startsWith("marker,") && line.endsWith(reportId))).toBe(true);
 });
 

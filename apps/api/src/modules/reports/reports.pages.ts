@@ -26,12 +26,16 @@ export function savedReportPages({
   narrative?: Narrative | null;
 }) {
   const pages: PageClass[] = [];
+  const hasCitation = pageFiles?.some((file) => file.coverage?.hasMarker);
   let dropped = 0;
-  for (const { skipReason, pageClasses } of pageFiles ?? []) {
+  for (const { skipReason, pageClasses, coverage } of pageFiles ?? []) {
     if (skipReason === "duplicate") continue;
     if (skipReason === "identity") {
       if (pageClasses === null) dropped++;
       continue;
+    }
+    if (hasCitation && coverage && !coverage.hasMarker && !coverage.hasStudy && !coverage.hasNote) {
+      dropped += pageClasses?.filter((page) => page === "lab_panel").length ?? 0;
     }
     pages.push(...(pageClasses ?? []));
   }

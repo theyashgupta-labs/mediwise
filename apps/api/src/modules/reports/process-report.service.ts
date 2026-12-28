@@ -1365,6 +1365,7 @@ async function readReportFiles(
       restored.findings,
       restored.doctorQuestions,
       restored.restoredQuestions,
+      current,
     );
     step(
       "findings",

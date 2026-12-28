@@ -262,6 +262,38 @@ const openAlert = {
   body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
 };
 
+test("a restored or reopened X-ray question keeps all six marker questions", () => {
+  const scan = {
+    id: "chest",
+    kind: "xray",
+    bodyRegion: "Chest",
+    findings: "Right pleural effusion.",
+    impression: null,
+    measurements: [],
+  };
+  const sequence = { ...lipidSequence, current: { ...lipidVisit, studies: [scan] } };
+  const findings = [...lipidRisks, ...storedRisk.findings];
+  const questions = [...lipidQuestions, riskQuestion];
+  const extra = 'My X-ray report says: "Right pleural effusion." What does this line mean for me?';
+  const restored = settleReport(earlierId, sequence, {
+    findings,
+    doctorQuestions: questions,
+    narrative: null,
+  });
+  expect(restored.doctorQuestions).toEqual([extra, ...questions]);
+  const xray = {
+    ...storedAlert,
+    title: 'Your X-ray report says: "Right pleural effusion."',
+    citedStudyIds: [scan.id],
+  };
+  const reopened = settleStored(earlierId, sequence, {
+    findings: [xray, ...findings],
+    doctorQuestions: [],
+    narrative: null,
+  });
+  expect(reopened.doctorQuestions).toEqual([extra, ...questions]);
+});
+
 test("a stored open alert keeps its first slot when six risks reopen", () => {
   const result = settleStored(earlierId, lipidSequence, {
     findings: [openAlert, ...lipidRisks, ...storedRisk.findings],

@@ -67,6 +67,7 @@ export async function getSharedExport(token: string, locale: TextLocale = "en") 
           : null,
     },
     report: {
+      ...(report.unchecked && { unchecked: true as const }),
       header: {
         title: header.title,
         labName: header.labName,

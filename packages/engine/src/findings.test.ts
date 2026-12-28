@@ -577,6 +577,100 @@ describe("study alerts", () => {
     studies: [{ ...ultrasound, ...study }],
   });
 
+  const effusion = "Right pleural effusion.";
+  const xrayAlerts = (
+    findings: string,
+    impression: string | null,
+    result: string | null = null,
+  ) => {
+    const report = withStudy({ kind: "xray", bodyRegion: "Chest", findings, impression, result });
+    return buildFindings(report, [], []).findings.filter(({ kind }) => kind === "study_alert");
+  };
+
+  test.each([null, "", "  "])("an X-ray with impression %j quotes the finding", (impression) => {
+    expect(xrayAlerts(effusion, impression)).toMatchObject([
+      { title: `Your X-ray report says: "${effusion}"`, citedStudyIds: [ultrasound.id] },
+    ]);
+  });
+
+  test("a negated X-ray finding without an impression raises no alert", () => {
+    expect(xrayAlerts("No pleural effusion. Normal chest.", null)).toEqual([]);
+  });
+
+  test.each([
+    "Pleural effusion: Nil.",
+    "Consolidation: None.",
+    "Focal lesion is not seen.",
+    "Cardiomegaly is absent.",
+    "Neither consolidation nor effusion is seen.",
+    "Lungs are clear of consolidation.",
+    "The lateral masses of C1 are normal.",
+    "No evidence of focal\nconsolidation or effusion.",
+  ])("normal X-ray findings do not alert for %j", (line) => {
+    expect(xrayAlerts(line, null)).toEqual([]);
+  });
+
+  test.each([effusion, "Right pleural effusion, no pneumothorax."])(
+    "a positive X-ray clause still alerts for %j",
+    (line) => {
+      expect(xrayAlerts(line, null)).toMatchObject([
+        { title: `Your X-ray report says: "${line}"` },
+      ]);
+    },
+  );
+
+  test("an ultrasound cannot alert from findings alone", () => {
+    const report = withStudy({ findings: "Renal mass.", impression: null, result: null });
+    const { findings } = buildFindings(report, [], []);
+    expect(findings.some((row) => row.kind === "study_alert")).toBe(false);
+  });
+
+  test("the findings-only question leaves room for all six risk questions", () => {
+    const panel = visit("2025-02-01", [
+      marker("hemoglobin", 8, "g/dL", "risk"),
+      marker("tsh", 10, "µIU/mL", "risk"),
+      marker("creatinine", 3, "mg/dL", "risk"),
+      marker("triglycerides", 300, "mg/dL", "risk"),
+      marker("hba1c", 8.7, "%", "risk"),
+      marker("ldl_cholesterol", 201, "mg/dL", "risk"),
+    ]);
+    const baseline = buildFindings(panel, [], []).doctorQuestions;
+    expect(baseline).toHaveLength(6);
+    const scan = withStudy({ kind: "xray", findings: effusion, impression: null, result: null });
+    const report = { ...panel, studies: scan.studies };
+    const question = `My X-ray report says: "${effusion}" What does this line mean for me?`;
+    const built = buildFindings(report, [], []);
+    expect(built.doctorQuestions).toEqual([question, ...baseline]);
+    const saved = restoreReportFindings(report, [], [], [], null);
+    const ranked = rankReportFindings(saved.findings, [], saved.restoredQuestions, report);
+    expect(new Set(ranked.doctorQuestions)).toEqual(new Set([question, ...baseline]));
+    const restored = restoreMissingRisks(
+      report,
+      [{ kind: "risk", citedKeys: ["ldl_cholesterol"] }],
+      {
+        ...built,
+        findings: built.findings.filter((row) => !row.citedKeys.includes("ldl_cholesterol")),
+      },
+    );
+    expect(new Set(restored.doctorQuestions)).toEqual(new Set([question, ...baseline]));
+  });
+
+  test("an impression takes precedence over the X-ray findings", () => {
+    expect(xrayAlerts(effusion, "Normal chest.")).toEqual([]);
+    expect(xrayAlerts(effusion, "Cardiomegaly.")).toMatchObject([
+      { title: 'Your X-ray report says: "Cardiomegaly."' },
+    ]);
+  });
+
+  test("a printed result keeps its alert when findings are also present", () => {
+    expect(xrayAlerts(effusion, null, "Cardiomegaly.")).toMatchObject([
+      { title: 'Your X-ray report says: "Cardiomegaly."' },
+    ]);
+    expect(xrayAlerts(effusion, null, "Chest radiograph.")).toMatchObject([
+      { title: `Your X-ray report says: "${effusion}"` },
+    ]);
+  });
+
   const stored = {
     kind: "study_alert" as const,
     citedStudyIds: [ultrasound.id],
@@ -618,6 +712,23 @@ describe("study alerts", () => {
     expect(reviewStoredAlert(old, visit)).toMatchObject({
       body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
     });
+  });
+
+  test("a findings-only alert cannot replace an existing alert", () => {
+    const report = withStudy({ impression: null, result: null, findings: "New nodule." });
+    expect(reviewStoredAlert(old, report)).toMatchObject({ state: "keep", title: old.title });
+  });
+
+  test("a findings-only alert cannot push another study alert out of the list", () => {
+    const scan = withStudy({ impression: null, findings: effusion, result: null, kind: "xray" });
+    const others = Array.from({ length: 12 }, (_, i) => ({
+      ...ultrasound,
+      id: `study-${i}`,
+      impression: "Right renal mass.",
+    }));
+    const report = { ...scan, studies: [...scan.studies, ...others] };
+    const { findings } = buildFindings(report, [], []);
+    expect(findings.filter((row) => row.kind === "study_alert")).toHaveLength(13);
   });
 
   test("a small cyst still contradicts a stored resolution", () => {

@@ -11,7 +11,9 @@ import {
   profiles,
   readUsage,
   reportFiles,
+  reportMarkers,
   reports,
+  studies,
   userKeys,
 } from "../../db/schema.js";
 import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
@@ -23,6 +25,7 @@ import {
   deleteReport,
   getMarkerDetail,
   getReportDetail,
+  listReports,
   listReportSiblings,
   translateReport,
 } from "./reports.service.js";
@@ -54,6 +57,69 @@ async function savedPanel(verdict: string) {
   const { reportIds } = await insertDenseHistory(owner, [saved]);
   return { owner, reportId: reportIds[0]! };
 }
+
+const clearPanel = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+
+async function twoLabFiles() {
+  const { owner, reportId } = await savedPanel(clearPanel);
+  const file = { reportId, mime: "application/pdf", size: 1 };
+  const first = randomUUID();
+  const second = randomUUID();
+  await db.insert(reportFiles).values([
+    { ...file, id: first, storagePath: `${reportId}/1.pdf`, pageClasses: ["lab_panel"] },
+    {
+      ...file,
+      id: second,
+      storagePath: `${reportId}/2.pdf`,
+      pageIndex: 1,
+      pageClasses: ["lab_panel", "lab_panel"],
+    },
+  ]);
+  await db
+    .update(reportMarkers)
+    .set({ reportFileId: first })
+    .where(eq(reportMarkers.reportId, reportId));
+  return { owner, reportId, second };
+}
+
+test("the report list and detail count every lab page in an uncited file", async () => {
+  const { owner, reportId } = await twoLabFiles();
+  const detail = await getReportDetail(owner, reportId);
+  const list = await listReports(owner, detail.profileId);
+  const verdict = "1 of 1 markers sit in your calibrated ranges. We could not check 2 pages.";
+  expect(detail).toMatchObject({ unchecked: true, verdict });
+  expect(list.items).toMatchObject([{ id: reportId, verdict }]);
+});
+
+test.each(["duplicate", "identity", "not lab", "study", "cited", "legacy", "repeat", "zero"])(
+  "a second file adds no lab warning for %s",
+  async (reason) => {
+    const { owner, reportId, second } = await twoLabFiles();
+    const target = eq(reportFiles.id, second);
+    if (reason === "duplicate" || reason === "identity") {
+      await db.update(reportFiles).set({ skipReason: reason }).where(target);
+    } else if (reason === "not lab") {
+      await db
+        .update(reportFiles)
+        .set({ pageClasses: ["imaging_report"] })
+        .where(target);
+    } else if (reason === "study") {
+      await db
+        .insert(studies)
+        .values({ reportId, reportFileId: second, pageIndex: 0, kind: "xray" });
+    } else if (reason === "cited") {
+      await db.insert(reportMarkers).values({ reportId, reportFileId: second, rawName: "Sample" });
+    } else {
+      const change =
+        reason === "legacy" ? { reportFileId: null } : { note: reason === "zero" ? "" : "5 %" };
+      await db.update(reportMarkers).set(change).where(eq(reportMarkers.reportId, reportId));
+    }
+    const detail = await getReportDetail(owner, reportId);
+    expect(detail).not.toHaveProperty("unchecked");
+    expect(detail.verdict).toBe(clearPanel);
+    expect((await listReports(owner, detail.profileId)).items[0]?.verdict).toBe(clearPanel);
+  },
+);
 
 test.each(["raw_image", "other"] as const)(
   "report detail replaces a saved all-clear for a %s page without rewriting the verdict",

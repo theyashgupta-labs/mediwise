@@ -316,7 +316,11 @@ export async function getReportDetail(
     typicalGap: related.typicalGap,
   };
   const files = describeFiles(storedFiles, storedStudies, done);
-  const { verdict, narrative } = savedReportPages({
+  const {
+    verdict,
+    narrative,
+    unchecked: pagesUnchecked,
+  } = savedReportPages({
     verdict: report.verdict,
     pageFiles: done ? storedFiles : [],
     narrative: insights?.narrative,
@@ -348,6 +352,7 @@ export async function getReportDetail(
   const unchecked = noMarkersChecked(verdict);
   const detail = {
     ...read,
+    ...(done && pagesUnchecked && { unchecked: true as const }),
     verdict: verdict && reportVerdict(verdict, settled.findings, locale, unchecked),
     ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions, unchecked),
     studies: storedStudies.map((study) => toStudy(study, locale)),

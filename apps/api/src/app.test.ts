@@ -16,7 +16,17 @@ vi.mock("./modules/profiles/profiles.repo.js", () => ({
   insertSelfProfileIfMissing: async () => {},
   findProfileById: async () => ({ id: profileId }),
   listExportRows: async () => ({
-    noteRows: [{ reportId: id, reportDate: "2026-09-01", title: "Panel", labName: "Sample", note }],
+    reportRows: [
+      {
+        reportId: id,
+        reportDate: "2026-09-01",
+        title: "Panel",
+        labName: "Sample",
+        note,
+        verdict: null,
+        pageFiles: null,
+      },
+    ],
     markerRows: [],
     studyRows: [],
     measurementRows: [],

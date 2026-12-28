@@ -22,12 +22,12 @@ const store = vi.hoisted(() => {
   };
   const rows: Row[] = [];
   const exportRows: {
-    noteRows: object[];
+    reportRows: object[];
     markerRows: object[];
     studyRows: object[];
     measurementRows: object[];
   } = {
-    noteRows: [],
+    reportRows: [],
     markerRows: [],
     studyRows: [],
     measurementRows: [],
@@ -42,7 +42,7 @@ const store = vi.hoisted(() => {
       listProfilesByOwner: async (owner: string) =>
         owned(owner)
           .sort((a, b) => Number(b.isSelf) - Number(a.isSelf))
-          .map((row) => ({ ...row, reportCount: 0 })),
+          .map((row) => ({ ...row, reportCount: 0, valueCount: 0, exportReports: null })),
       findProfileById: async (owner: string, id: string) => find(owner, id),
       countProfilesByOwner: async (owner: string) => owned(owner).length,
       insertProfile: async (owner: string, input: ProfileValues) => {
@@ -127,7 +127,7 @@ async function createMember(user = "alice") {
 
 beforeEach(() => {
   store.rows.length = 0;
-  store.exportRows.noteRows = [];
+  store.exportRows.reportRows = [];
   store.exportRows.markerRows = [];
   store.exportRows.studyRows = [];
   store.exportRows.measurementRows = [];
@@ -464,8 +464,14 @@ test("a visit note is one note row before the values of its report, quoted and g
       calibratedHigh: null,
     },
   ];
-  store.exportRows.noteRows = [
-    { ...report, labName: null, note: '=Tired for two weeks, "started walking daily"' },
+  store.exportRows.reportRows = [
+    {
+      ...report,
+      verdict: null,
+      pageFiles: null,
+      labName: null,
+      note: '=Tired for two weeks, "started walking daily"',
+    },
   ];
   const lines = (await (await call("GET", `/profiles/${id}/export.csv`)).text()).split("\r\n");
   expect(lines[1]).toBe(
