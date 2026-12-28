@@ -223,6 +223,43 @@ test.each([
   ]);
 });
 
+test.each([
+  { name: "settleStored", settle: settleStored },
+  { name: "settleReport", settle: settleReport },
+])("$name keeps the scan question without a stored uric acid finding", ({ settle }) => {
+  const impression = "Uric acid calculus in the left kidney.";
+  const study = { ...originalStudy, bodyRegion: "Abdomen", impression };
+  const urate = {
+    ...risk.markers[0]!,
+    markerKey: "uric_acid",
+    value: 7.5,
+    unit: "mg/dL",
+    status: "watch" as const,
+    calibratedHigh: 7,
+  };
+  const current = { ...risk, studies: [study], markers: [...risk.markers, urate] };
+  const alert = {
+    ...storedAlert,
+    title: `Your ultrasound report says: "${impression}"`,
+    body: "Ask your doctor about this line of the report.",
+  };
+  const studyQuestion = `My ultrasound report says: "${impression}" What does this line mean for me?`;
+  const result = settle(
+    earlierId,
+    { current, later: [], typicalGap: null },
+    {
+      findings: [alert, ...storedRisk.findings],
+      doctorQuestions: [studyQuestion, ...sixQuestions],
+      narrative: null,
+    },
+  );
+  expect(result.doctorQuestions).toEqual([
+    studyQuestion,
+    ...sixQuestions.slice(0, 5),
+    riskQuestion,
+  ]);
+});
+
 describe("stored X-ray and CT alerts with the same impression", () => {
   const xray = {
     ...originalStudy,

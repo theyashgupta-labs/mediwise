@@ -212,12 +212,15 @@ export function settleStored(
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   const settlements = settled.map(({ settlement }) => settlement);
-  const markerSubjects = stored.findings.flatMap(({ kind, citedKeys }) => {
-    if (kind !== "risk" && kind !== "change") return [];
-    return citedKeys.flatMap((key) => {
-      const subject = catalogWithStudiesByKey.get(key)?.name;
-      return subject ? [{ subject }] : [];
-    });
+  const markerKeys = new Set([
+    ...current.markers.map(({ markerKey }) => markerKey),
+    ...stored.findings.flatMap(({ kind, citedKeys }) =>
+      kind === "risk" || kind === "change" ? citedKeys : [],
+    ),
+  ]);
+  const markerSubjects = [...markerKeys].flatMap((key) => {
+    const subject = catalogWithStudiesByKey.get(key)?.name;
+    return subject ? [{ subject }] : [];
   });
   const quotes = states.flatMap(({ finding }) => {
     if (finding.kind !== "study_alert") return [];
