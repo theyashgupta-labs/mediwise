@@ -164,27 +164,11 @@ type ContrastPair = {
 };
 
 const knownFailures: Record<Theme, string[]> = {
-  light: [
-    "optimal/12 on card",
-    "optimal/15 on card",
-    "watch/40 on card",
-    "risk/55 on card",
-    "muted-foreground/70 on accent",
-    "optimal/45 on card>muted",
-    "muted-foreground/25 on card>muted",
-    "watch/40 on card>muted",
-    "risk/55 on card>muted",
-  ],
+  light: ["muted-foreground/70 on accent"],
   dark: [
     "destructive on popover>destructive/20",
     "destructive on glass-tint-surface",
     "destructive on glass-tint-overlay",
-    "optimal/12 on card",
-    "optimal/15 on card",
-    "watch/40 on card",
-    "optimal/45 on card>muted",
-    "muted-foreground/25 on card>muted",
-    "watch/40 on card>muted",
   ],
 };
 
@@ -256,14 +240,9 @@ function webPairs(theme: Theme) {
   );
   add("ui", statuses, ["muted"]);
   add("ui", ["chart-1"], ["card", "background"]);
-  add("ui", ["optimal/12", "optimal/15"], ["card"]);
-  add("ui", ["optimal/70", "watch/40", "risk/55"], ["card"]);
+  add("ui", ["optimal", "watch", "risk", "muted-foreground"], ["card", ["card", "muted"]]);
+  add("ui", ["optimal"], [["card", "muted", "muted-foreground/25"]]);
   add("ui", ["muted-foreground/70"], ["card", "accent"]);
-  add(
-    "ui",
-    ["optimal/45", "muted-foreground/25", "optimal/70", "watch/40", "risk/55"],
-    [["card", "muted"]],
-  );
   return pairs;
 }
 
@@ -332,4 +311,10 @@ test.each(themes)("the original toast focus shadow fails 3:1 in %s", (theme) => 
 test.each(themes)("the accent alone fails 3:1 on the popover in %s", (theme) => {
   const accent = toSrgb(token(theme, "accent"));
   expect(contrast(accent, toSrgb(token(theme, "popover")))).toBeLessThan(3);
+});
+
+test.each(themes)("the soft band fill alone fails 3:1 on the card in %s", (theme) => {
+  const card = toSrgb(token(theme, "card"));
+  const fill = composite(resolveColor(theme, "optimal/12"), card);
+  expect(contrast(fill, card)).toBeLessThan(3);
 });
