@@ -369,16 +369,24 @@ const measuredOne = new RegExp(
 const originalOne = new RegExp(measuredOne.source + "(?! is visuali[sz]ed)", "gi");
 const pairedOrgan =
   /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
+const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
 const pairedOrganSize = new RegExp(
-  String.raw`^(?:the )?(?:${side} )?${pairedOrgan.source} measures \d`,
+  String.raw`^(?:the )?(?:${side} )?${pairedOrgan.source} measures ${qualifier}\d`,
   "i",
 );
-const relatedFocus = "(?:similar|identical|smaller|larger) (?:focus|foci|lesions?|areas?)";
-const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
+const findingNoun = "(?:focus|foci|lesions?|areas?)";
+const relatedFocus = `(?:similar|identical|smaller|larger) ${findingNoun}`;
+const pairedFinding = new RegExp(
+  String.raw`\b${findingNoun}(?= (?:(?:is|are) (?:also )?(?:seen|noted|present|identified|visuali[sz]ed) )?` +
+    `(?:in|within) (?:both|each|bilateral) (?:the )?${pairedOrgan.source})|` +
+    String.raw`\b(?:both|each) ${pairedOrgan.source} (?:shows?|has|have) (?:an? )?` +
+    String.raw`(?:(?!(?:no|normal)\b)[a-z-]{1,24} ){0,4}?${findingNoun}\b`,
+  "i",
+);
 const locatedFinding = new RegExp(
   String.raw`^(?:,? measur(?:ing|es|ed) ${qualifier}(?:${dimension} to )?${cystMeasurement})?,? ` +
     "(?:(?:is|was) )?(?:seen|noted|identified|visuali[sz]ed) (?:in|within|at|on|near)\\b" +
-    String.raw`(?! (?:the )?(?:${side} )?(?:normal position|renal (?:fossae?|bed))\b)`,
+    String.raw`(?! (?:(?:the|its|their) )?(?:${side} )?(?:normal position|renal (?:fossae?|bed))\b)`,
 );
 const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
 const describedCystWords = /ones|sized|measur|focus|foci|lesion|area/i;
@@ -412,16 +420,11 @@ function firstFindingEnd(sentence: string) {
   let start = 0;
   for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
     const part = sentence.slice(start, separator.index);
-    const noun = /\b(?:focus|foci|lesions?|areas?)\b/i.exec(part);
-    if (
-      noun &&
-      pairedOrgan.test(part) &&
-      !/\b(?:unremarkable|normal|(?:is|are) clear)\b/i.test(part)
-    ) {
-      const before = part.slice(0, noun.index);
-      if (!negation.test(before) && !linkOnlyNegation.test(before)) {
-        return start + noun.index + noun[0].length;
-      }
+    const finding = pairedFinding.exec(part);
+    if (finding && !/\b(?:unremarkable|normal|(?:is|are|appears?) clear)\b/i.test(part)) {
+      const end = finding.index + finding[0].length;
+      const prefix = part.slice(0, end);
+      if (!negation.test(prefix) && !linkOnlyNegation.test(prefix)) return start + end;
     }
     start = separator.index + separator[0].length;
   }

@@ -864,6 +864,8 @@ describe("linked scans", () => {
       "A 12 mm one is seen in the liver. Liver measures 45 mm.",
       "The right one is seen in the right lower renal pole measuring 45 mm.",
       "No calculus is seen, however both kidneys show anechoic foci. The left one measures 45 mm.",
+      "Foci are also noted within bilateral kidneys. The left one measures 45 mm.",
+      "Each kidney has a small round thin-walled anechoic focus. The left one measures 45 mm.",
       "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
@@ -871,6 +873,11 @@ describe("linked scans", () => {
 
     test("a size on the line after the cyst keeps the alert open", () => {
       expect(cystSettlement("Right renal cyst.\nIt measures 45 mm.")).toBeUndefined();
+    });
+
+    test("the lesion rule blocks settlement when negation follows the noun", () => {
+      const line = "Focal lesion is not seen in either kidney. The left one measures 101 mm.";
+      expect(cystSettlement(cleared + line)).toBeUndefined();
     });
 
     test.each(measuredReferences)("a small or unrelated reference settles in %j", (line) => {
@@ -911,6 +918,14 @@ describe("linked scans", () => {
       "No calculus, hydronephrosis or focal lesion is seen in either kidney. The left one measures 101 mm.",
       "Both adnexal areas are clear. The left one measures 34 x 20 mm.",
       "Visualised areas of both kidneys are unremarkable. The left one measures 101 mm.",
+      "Both adnexal areas show no mass. The left one measures 34 x 20 mm.",
+      "Both adnexal areas show no mass. Right ovary measures approximately 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "An echogenic focus is not seen in either kidney. The left one measures 101 mm.",
+      "Both adnexal areas appear clear. The left one measures 34 x 20 mm.",
+      "Both kidneys are normal. The left one is seen in its normal position measuring 101 mm.",
+      "Both kidneys are normal. The left one is seen in their normal position measuring 101 mm.",
+      "Foci are seen in both ovaries. Right ovary measures approximately 32 mm. The left one measures 34 mm.",
+      "Both kidneys show no focal areas. The left one measures 101 mm.",
     ])("the cyst alert stays settled for %j", (line) => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
