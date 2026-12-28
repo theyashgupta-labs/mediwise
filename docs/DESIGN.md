@@ -85,7 +85,7 @@ Why these choices:
 - Surfaces separate with a 1 px border or ring, never a shadow. `shadow-xs` and `shadow-sm` render nothing.
 - Only overlays (menus, select lists, toasts, sheets) use `shadow-md` and up, which map to one soft overlay shadow.
 - A card is one step lighter than the page in both themes. In dark, a popover is one more step lighter.
-- Glass panels (`GlassCard`, the glass `PageHeader`, `GlassDialogContent`) use `shadow-(--shadow-glass)`: a lit top edge and one soft shadow. Glass bars (the phone header) have no shadow. The desktop top bar is solid `bg-card` (MEDI-209). The phone tab bar floats over the page, so it also uses `shadow-(--shadow-glass)`.
+- Glass panels (`GlassCard`, the glass `PageHeader`, `GlassDialogContent`) use `shadow-(--shadow-glass)` for a lit top edge and one soft shadow. The phone header has no shadow. The desktop top bar is solid `bg-card` (MEDI-209). The phone tab bar and the Ask launcher float over the page, so both use `shadow-(--shadow-glass)`.
 
 ## Do and do not
 
@@ -298,7 +298,7 @@ Lighthouse accessibility on 2026-10-13 (desktop, dev server, Lighthouse 12.8.2):
 - **Hover and press.** A `foreground/5` fill on hover (pointer devices only). The item scales to 90% while pressed, only when the system allows motion (MEDI-178). With reduced motion the item does not move and the transitions are off.
 - **Hide on scroll.** The bar slides down when the page scrolls down and comes back when it scrolls up or reaches the top (`useScrollingDown`, steps under 8 px do not count). A step that comes with a new page height does not count either, because the browser makes it when rows above the view render (MEDI-178). It stays in view while focus is in it.
 - **Dialogs and sheets.** The bar slides down while a dialog, a sheet or a menu locks the page scroll (`data-scroll-locked` on `body`).
-- **Room under the bar.** The page content has 164 px of bottom padding plus the safe-area inset on every page, so the last row scrolls clear of the bar and the launcher (MEDI-169, MEDI-176, was `7rem`). The Ask composer sits 88 px plus the safe inset from the bottom on phones, above the bar.
+- **Room under the bar.** The page content has 164 px of bottom padding plus the safe-area inset on every page, so the last row scrolls clear of the bar and the launcher (MEDI-169, MEDI-176, was `7rem`). The composer on `/ask` uses solid `bg-card`. It sits 88 px plus the safe inset from the bottom on phones, above the bar.
 - **Long lists on a phone.** Trends rows skip rendering off screen (`content-visibility: auto`) with a size estimate per row: 4.5rem on a phone and 3rem from container size `@2xl`. Rows have no suggestion line since MEDI-203 (MEDI-178). The measured averages at 390 px are 157 px and 93 px. The old 5rem estimate fits only from `sm` (79 px) and moved the page end by 1600 px after a scroll to the bottom.
 
 Screenshots on 2026-10-15, web dev server on the local e2e stack, the made-up dense history fixture (`db:seed-history`), 390 x 844.
@@ -350,7 +350,7 @@ Measured for MEDI-178: on Trends at 390 px the last footer link ends at 720 px, 
 
 ### Ask chat widget (MEDI-151)
 
-- **Launcher.** A 56 px round button with the idle mascot at 48 px. It uses the bar glass, a 1 px border and `shadow-(--shadow-glass)`, as the tab bar does. On a phone it sits above the tab bar, 16 px from the right edge (MEDI-169). From `md` it is 16 px from the right and the bottom. Its accessible name is "Open the chat".
+- **Launcher.** A 56 px round button with the idle mascot at 48 px. The launcher uses solid `bg-card` and changes to `bg-muted` on hover. It has a 1 px border and `shadow-(--shadow-glass)`. On a phone it sits above the tab bar, 16 px from the right edge (MEDI-169). From `md` it is 16 px from the right and the bottom. Its accessible name is "Open the chat".
 - **When it shows.** On every app page when `GET /me` has the assistant on. It does not show when the assistant is off, on `/ask` (the page has its own mascot) or offline.
 - **Room for the launcher.** Phone pages have 164 px plus the bottom safe inset of bottom padding. Desktop pages now have 96 px (was 48 px), so the last row of a page can scroll clear of the launcher.
 - **Panel.** From `md`, a glass surface 400 px wide and up to 600 px tall (`GlassSurface layer="surface"`, 24 px radius) at the launcher corner. It grows from the bottom-right corner. Under `md`, a bottom sheet with round top corners leaves 8 px plus the top safe inset above it. The scrim dims the page on a phone and is clear on desktop.
@@ -448,7 +448,7 @@ New tokens:
 - **Contrast rule.** Text on glass must pass 4.5:1 with the tint composited over pure black (light theme) or pure white (dark theme), whatever is behind it. `src/color.test.ts` checks foreground, muted-foreground and primary on every tint.
 - **No colour wash (MEDI-203).** The page background is plain paper. The two radial washes behind the shell and the auth pages are gone. The `ambient-1` and `ambient-2` tokens stay, because the mascot uses `ambient-1`.
 - **No glass on glass.** Use `GlassButton` or the transparent `glassControl` style on glass, not a second glass layer. Dialogs have no blur of their own, because the shadcn scrim already blurs the page.
-- **At most two blurred layers in one view:** the phone header after scroll and one panel. The desktop top bar has no blur.
+- **At most two blurred layers in one view.** On a scrolled phone page, these are the header and the tab bar. The desktop top bar has no blur.
 - **Motion.** The glass never animates. The header fill fades in 150 ms when the page scrolls. `motion-reduce` turns transitions off.
 
 ### Components
