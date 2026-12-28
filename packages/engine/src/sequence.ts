@@ -525,6 +525,7 @@ function isKidneySize(size: string) {
 }
 
 function harmlessReport(study: VisitStudy) {
+  if (/\d/.test(study.bodyRegion ?? "")) return false;
   return [study.findings, study.impression, study.result].every((field) => {
     const lines = sentencesOf([field]).map((line) => line.toLowerCase().replace(/\.$/, ""));
     return lines.every((line, index) => {
@@ -1015,6 +1016,10 @@ function settleAlert(
   if (!line) return undefined;
   const keys = alertKeys(texts);
   const cystAlert = keys.has("cyst");
+  const checkLargeFindings =
+    cystAlert &&
+    references.includes(measuredCystReference) &&
+    !later.every((visit) => visit.studies.every(harmlessReport));
   const rules = [...keys];
   const wanted = wantedRegions(study, alerts);
   const fallback = sides(studyName(study));
@@ -1179,9 +1184,7 @@ function settleAlert(
     }
     if (match.findings && blocks(match.findings, false)) return true;
     if (
-      cystAlert &&
-      references.includes(measuredCystReference) &&
-      !harmlessReport(match) &&
+      checkLargeFindings &&
       ((match.findings && hasLargeFinding(match.findings, relevant)) ||
         summaries.some((text) => hasLargeFinding(text, relevant)))
     ) {

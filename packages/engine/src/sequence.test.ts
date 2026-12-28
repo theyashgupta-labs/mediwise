@@ -939,7 +939,8 @@ describe("linked scans", () => {
   const bothKidneys =
     "Right kidney measures 98 x 42 mm and shows a small focus in the lower pole while left kidney measures 101 x 45 mm";
   const multipleFoci = "Multiple anechoic foci are seen in the right kidney.";
-  const collection = kidneyLabel + ". A 45 mm hypoechoic collection is seen in the upper pole.";
+  const largeCollection = "A 45 mm hypoechoic collection is seen in the upper pole.";
+  const collection = kidneyLabel + ". " + largeCollection;
   const posterior = "An anechoic area posterior to the right kidney and IVC measures 34 mm.";
   const singleNode = multipleFoci + " A lymph node is also seen. The largest measures 45 mm.";
   const nodes = "A few lymph nodes are seen. The largest measures 45 mm.";
@@ -1028,6 +1029,43 @@ describe("linked scans", () => {
     const latest = visits[1]!;
     latest.studies[0] = { ...latest.studies[0]!, ...report };
     expect(settleFinding(alert, current, visits)).toBeUndefined();
+  });
+
+  const { current: cystVisit, visit: normalVisit } = sideStudies(
+    "Right kidney",
+    kidneyLabel,
+    cystAlert,
+  );
+  const extraStudy = {
+    ...normalVisit.studies[0]!,
+    id: "additional",
+    impression: null,
+    findings: largeCollection,
+  };
+  const extraVisit = laterWith({
+    reportId: "additional",
+    date: "2025-04-02",
+    studies: [extraStudy],
+  });
+  const inImpression = { ...extraStudy, findings: null, impression: largeCollection };
+  const inRegion = { ...extraStudy, findings: null, bodyRegion: "Right kidney 45 mm" };
+
+  test.each<[string, LaterVisit[]]>([
+    ["newer findings", [normalVisit, extraVisit]],
+    ["a newer impression", [normalVisit, { ...extraVisit, studies: [inImpression] }]],
+    ["the same visit", [{ ...normalVisit, studies: [...normalVisit.studies, extraStudy] }]],
+    ["an unlinked visit", [normalVisit, { ...extraVisit, linked: false }]],
+    ["an older follow-up", [{ ...extraVisit, date: "2025-03-01" }, normalVisit]],
+    ["the body region", [normalVisit, { ...extraVisit, studies: [inRegion] }]],
+  ])("the cyst alert stays open with a measurement in %s", (_, visits) => {
+    expect(settleFinding(alert, cystVisit, visits)).toBeUndefined();
+  });
+
+  test("two harmless follow-up studies settle the cyst alert", () => {
+    const studies = [{ ...extraStudy, findings: "Left kidney is normal." }];
+    expect(settleFinding(alert, cystVisit, [normalVisit, { ...extraVisit, studies }])?.state).toBe(
+      "settled",
+    );
   });
 
   const smallCyst = "Right renal cyst 12 mm.";
