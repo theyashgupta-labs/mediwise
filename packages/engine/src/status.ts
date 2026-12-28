@@ -93,20 +93,42 @@ function within(value: number, low: number | null, high: number | null): boolean
 }
 
 /**
+ * Rounds the signed distance to three decimals with an optional magnitude floor.
+ *
+ * @remarks
+ * Reversed or equal bounds keep the plain quotient to preserve existing follow-ups and suggestions.
+ */
+function roundedDistance(
+  value: number,
+  calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
+  minMagnitude = 0,
+): number {
+  const { optimalLow: low, optimalHigh: high } = calibrated;
+  const width = low !== null && high !== null ? high - low : Math.abs(low ?? high ?? 0) || 1;
+  if (low !== null && value < low) {
+    const distance = round((value - low) / width, 3);
+    return width > 0 ? Math.min(-minMagnitude, distance) : distance;
+  }
+  if (high !== null && value > high) {
+    const distance = round((value - high) / width, 3);
+    return width > 0 ? Math.max(minMagnitude, distance) : distance;
+  }
+  return 0;
+}
+
+/**
  * Signed distance from the nearest optimal bound as a fraction of the optimal width.
  *
  * @remarks
  * A one-sided range has no width, so the distance is a fraction of the bound itself, or of 1 when that bound is 0.
+ * For ordered or one-sided ranges, an out-of-range result has a magnitude of at least 0.001
+ * so rounding preserves the sign that tells callers which side of the range the value is on.
  */
 export function deviation(
   value: number,
   calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
 ): number {
-  const { optimalLow: low, optimalHigh: high } = calibrated;
-  const width = low !== null && high !== null ? high - low : Math.abs(low ?? high ?? 0) || 1;
-  if (low !== null && value < low) return round((value - low) / width, 3);
-  if (high !== null && value > high) return round((value - high) / width, 3);
-  return 0;
+  return roundedDistance(value, calibrated, 0.001);
 }
 
 /**
@@ -128,8 +150,8 @@ export function trendDirection(
     return latest < previous ? "improving" : "worsening";
   if (unbounded && direction === "low_is_bad") return latest > previous ? "improving" : "worsening";
   const range = { optimalLow: optimal.low, optimalHigh: optimal.high };
-  const before = Math.abs(deviation(previous, range));
-  const after = Math.abs(deviation(latest, range));
+  const before = Math.abs(roundedDistance(previous, range));
+  const after = Math.abs(roundedDistance(latest, range));
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }
