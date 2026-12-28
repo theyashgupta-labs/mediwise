@@ -32,7 +32,7 @@ export function AskThread({ items, pending, error, flagging, onFact, onFlag }: A
       ))}
       {pending !== null && (
         <article className="space-y-3" data-testid="assistant-pending">
-          <UserBubble>{pending}</UserBubble>
+          <UserBubble label={t.you}>{pending}</UserBubble>
           <p
             role="status"
             data-card
