@@ -1451,3 +1451,13 @@ test("lower blood hemoglobin after fluid in gm% has no improving finding", () =>
     );
   }
 });
+
+test("a held WBC can show worsening but cannot produce an improving change", () => {
+  const before = visit("2026-01-01", [marker("wbc_count", 20, "10^3/µL", "risk", [4, 11])]);
+  const changes = (value: number) => {
+    const after = visit("2026-01-05", [marker("wbc_count", value, "10^3/µL", null, [4, 11])]);
+    return buildFindings(after, [before], []).findings.filter(({ kind }) => kind === "change");
+  };
+  expect(changes(8)).toEqual([]);
+  expect(changes(25)).toMatchObject([{ direction: "worsening" }]);
+});

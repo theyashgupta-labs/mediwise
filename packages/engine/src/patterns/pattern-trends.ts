@@ -5,7 +5,7 @@ import {
   seriesOf,
 } from "../attention.js";
 import { bloodSugarKeys, catalogByKey, patternText, withFreeT4Warning } from "../catalog/index.js";
-import { round, sameScale } from "../normalise.js";
+import { heldCountKey, round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
   MarkerResult,
@@ -234,6 +234,17 @@ function applyBloodSugarRisk(trend: PatternTrend, history: ReturnType<typeof ser
  * A reversal can resolve a whole pattern, but a swing alone cannot resolve a partial match.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
+  const readable = visits.filter(
+    ({ markers }) => !markers.length || !markers.every((row) => heldCountKey(row)),
+  );
+  const fallback = readable.length < visits.length ? comparePatterns(readable) : [];
+  return comparePatterns(visits, fallback);
+}
+
+function comparePatterns(
+  visits: AttentionVisit[],
+  priorTrends: PatternTrend[] = [],
+): PatternTrend[] {
   const assessed = seriesOf(visits);
   const histories = [assessed];
   if (visits.some(({ markers }) => markers.some(isFlaggedOptimal))) {
@@ -362,6 +373,11 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   if (sugar) {
     applyBloodSugarRisk(sugar, assessed);
     if (sugar.bloodSugarRisk) current.set(sugar.key, sugar);
+  }
+  for (const trend of priorTrends) {
+    if (trend.change === "improving" || trend.change === "cleared") continue;
+    if (trend.change !== "worsening" && current.get(trend.key)?.change === "worsening") continue;
+    current.set(trend.key, trend);
   }
   const active = [...current.values()];
   const withheldFreeT4 = full.latest.get("free_t4")?.flagged;

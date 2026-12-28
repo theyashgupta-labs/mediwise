@@ -512,6 +512,40 @@ test.each([
   }
 });
 
+describe("attention after a held count", () => {
+  const key = "neutrophils_abs";
+  const low = row(key, 0.6, "risk", [2, 7], "10^3/µL");
+  const first = visit("first", "2026-01-01", [{ ...low, value: 0.3 }]);
+  const risk = visit("low", "2026-01-02", [low]);
+  const normal = visit("normal", "2026-01-03", [{ ...low, value: 4, status: "optimal" }]);
+
+  test.each(["2026-01-03", "2026-01-04", "2026-03-01"])(
+    "a held count on %s keeps the last warning without suggesting improvement",
+    (date) => {
+      for (const marker of [
+        row(key, 4, null, [2, 7], "10^3/µL"),
+        row("neutrophils_pct", 4000, null, [null, null], "/cu.mm"),
+      ]) {
+        const held = visit("held", date, [marker]);
+        for (const middle of [[], [normal]]) {
+          expect(buildAttention([first, risk, ...middle, held])).toMatchObject([
+            { markerKey: key, reportId: "low", group: "risk", direction: "stable", value: 0.6 },
+          ]);
+        }
+        expect(buildAttention([risk, { ...held, date: normal.date }, normal])).toEqual([]);
+      }
+    },
+  );
+
+  test("a held count cannot erase a worsening risk", () => {
+    const held = visit("held", "2026-01-04", [{ ...low, status: null }]);
+    const baseline = visit("baseline", "2026-01-01", [{ ...low, value: 1 }]);
+    expect(buildAttention([baseline, risk, normal, held])).toMatchObject([
+      { reportId: "low", direction: "worsening" },
+    ]);
+  });
+});
+
 test("a withheld calculated ratio keeps an earlier risk and establishes a later worsening", () => {
   const ratio = (value: number, status: VisitMarker["status"]) =>
     row("tg_hdl_ratio", value, status, [null, 2], "ratio");

@@ -567,6 +567,7 @@ export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export {
   fitsSeries,
   fitUnit,
+  heldCountKey,
   isBloodSample,
   isCountMarker,
   isPrintedCountUnit,

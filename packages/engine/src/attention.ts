@@ -1,5 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { isReversedRange, sameScale } from "./normalise.js";
+import { heldCountKey, isReversedRange, sameScale } from "./normalise.js";
 import { findTextRule, rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -181,13 +181,33 @@ function openAlerts(alerts: AttentionAlert[]) {
  *
  * @remarks
  * Each marker is judged on its latest value, whatever report it came from, and on its direction from the value before.
+ * A newer unchecked count keeps the last warning, even after a normal repeat.
  * Open study alert lines lead the risk group. `visits` must be in date order, oldest first.
  */
 export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
 ): AttentionItem[] {
-  const items = [...seriesOf(visits)].flatMap(([key, points]) => attentionForMarker(key, points));
+  const held = new Set<string>();
+  for (const { markers } of visits) {
+    for (const row of markers) {
+      const key = heldCountKey(row);
+      if (key) held.add(key);
+    }
+    for (const row of markers) {
+      if (row.status !== null && row.value !== null) held.delete(row.markerKey);
+    }
+  }
+  const items = [...seriesOf(visits)].flatMap(([key, points]) => {
+    if (!held.has(key)) return attentionForMarker(key, points);
+    const warning = points.findLastIndex(({ row }) => row.status !== "optimal");
+    if (warning < 0) return attentionForMarker(key, points);
+    const warnings = attentionForMarker(key, points.slice(0, warning + 1));
+    for (const { item } of warnings) {
+      if (item.direction === "improving") item.direction = "stable";
+    }
+    return warnings;
+  });
   const ranked = groupOrder.flatMap((group) =>
     items
       .filter(({ item }) => item.group === group)

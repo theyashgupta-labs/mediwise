@@ -104,6 +104,19 @@ describe("buildEpisode", () => {
     return buildEpisode(history).repeated;
   }
 
+  test.each(["/cu.mm", "/cumm"])("a held WBC after a high %s count cannot improve", (unit) => {
+    const base = { rawName: "WBC count", unit, labLow: 4000, labHigh: 11000 };
+    for (const repeat of [
+      { rawName: base.rawName, unit: "/cu.mm", value: 8000 },
+      { ...base, unit: "/cu.mm", value: 8000, flag: "high" as const },
+      { ...base, value: 8000, flag: "high" as const },
+    ]) {
+      expect(repeated({ ...base, value: 20000 }, repeat)).toMatchObject([
+        { direction: "stable", points: [{ value: 20 }, { value: 8, status: null }] },
+      ]);
+    }
+  });
+
   const hb = { rawName: "Hemoglobin", labLow: 13, labHigh: 17 };
 
   test("a withheld repeat cannot show improvement in an episode", () => {

@@ -351,3 +351,29 @@ test("an unchecked latest printed ESR cannot show improvement", () => {
   expect(rowTrendDirection(entry, 5, 25, row)).toBe("worsening");
   expect(rowTrendDirection(entry, 25, 5, { ...row, unit: "mm/hr" })).toBe("improving");
 });
+
+test("only held counts lose an improving direction and keep a worsening direction", () => {
+  const row = { status: null, unit: "/cu.mm", calibratedLow: 4, calibratedHigh: 10 };
+  for (const name of ["WBC count", "Neutrophils"]) {
+    const entry = findMarker(name)!;
+    expect(rowTrendDirection(entry, 20, 8, row)).toBe("stable");
+    expect(rowTrendDirection(entry, 20, 25, row)).toBe("worsening");
+    expect(rowTrendDirection(entry, 20, 8, { ...row, status: "optimal" })).toBe("improving");
+  }
+  const pct = findMarker("Neutrophils")!;
+  expect(rowTrendDirection(pct, 20, 8, { ...row, unit: "%" })).toBe("improving");
+  expect(rowTrendDirection(ldl, 20, 8, row)).toBe("improving");
+});
+
+test("a held absolute eosinophil count without bounds can worsen but cannot improve", () => {
+  const entry = findMarker("Absolute eosinophil count")!;
+  const row = { status: null, unit: entry.unit, calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 0.9, 0.3, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 0.9, 1.2, row)).toBe("worsening");
+});
+
+test("a held WBC below the urgent floor still worsens", () => {
+  const entry = findMarker("WBC count")!;
+  const row = { status: null, unit: entry.unit, calibratedLow: 1, calibratedHigh: 10 };
+  expect(rowTrendDirection(entry, 20, 1.5, row)).toBe("worsening");
+});

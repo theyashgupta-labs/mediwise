@@ -759,3 +759,62 @@ describe("buildPatternTrends on the dense history", () => {
     ]);
   });
 });
+
+test("held-only reports preserve worsening without carrying over improvement or clearance", () => {
+  const first = visit("a", "2026-01-01", [homocysteine(18), b12(300)]);
+  const worse = visit("b", "2026-01-02", [homocysteine(22)]);
+  const better = visit("b", "2026-01-02", [homocysteine(15)]);
+  const cleared = visit("b", "2026-01-02", [b12(520)]);
+  const count = row("wbc_count", 8, null, [4, 11], "10^3/µL");
+  const held = visit("c", "2026-01-03", [count]);
+  const extra = visit("d", "2026-01-04", [
+    row("neutrophils_pct", 4000, null, [null, null], "/cu.mm"),
+  ]);
+  const change = (...later: AttentionVisit[]) => trend([first, ...later], "b12_deficiency")?.change;
+  expect(change(worse, held, extra)).toBe("worsening");
+  expect(change(better, held)).toBe("stable");
+  expect(change(cleared, held)).toBeUndefined();
+  for (const markers of [[], [count, ferritin], [{ ...ferritin, status: null }]]) {
+    expect(change(worse, { ...held, markers })).toBe("stable");
+  }
+});
+
+describe("a held-only report preserves the last pattern and its evidence", () => {
+  const held = visit("c", "2026-01-03", [row("wbc_count", 8000, null, [null, null], "/cu.mm")]);
+
+  test("a rounded glucose change keeps the stable pattern and earlier reading", () => {
+    const first = visit("a", "2026-01-01", [
+      row("glucose_fasting", 99.4, "watch", [70, 99], "mg/dL"),
+    ]);
+    const next = visit("b", "2026-01-02", [
+      row("glucose_fasting", 99, "optimal", [70, 99], "mg/dL"),
+    ]);
+    expect(trend([first, next, held], "prediabetes")).toMatchObject({
+      change: "stable",
+      matched: [{ markerKey: "glucose_fasting", value: 99.4, reportId: "a" }],
+    });
+  });
+
+  test("a new B12 pattern stays new", () => {
+    const first = visit("a", "2026-01-01", [{ ...homocysteine(8), status: "optimal" }, b12(300)]);
+    const next = visit("b", "2026-01-02", [homocysteine(18)]);
+    expect(trend([first, next, held], "b12_deficiency")?.change).toBe("new");
+  });
+
+  test("one readable report still has no change label", () => {
+    const first = visit("a", "2026-01-01", [homocysteine(18), b12(300)]);
+    expect(trend([first, held], "b12_deficiency")?.change).toBeNull();
+  });
+
+  test("a worsening bone pattern retains the calcium reading that crossed the range", () => {
+    const calcium = row("calcium", 8.3, "watch", [8.6, 10.2], "mg/dL");
+    const first = visit("a", "2026-01-01", [lowVitaminD, highPth, calcium]);
+    const next = visit("b", "2026-01-02", [{ ...calcium, value: 10.5 }]);
+    const result = trend([first, next, held], "vitamin_d_bone");
+    expect(result?.change).toBe("worsening");
+    expect(result?.matched).toContainEqual(
+      expect.objectContaining({ markerKey: "calcium", value: 10.5, reportId: "b" }),
+    );
+    expect(result).toEqual(trend([first, next], "vitamin_d_bone"));
+  });
+});

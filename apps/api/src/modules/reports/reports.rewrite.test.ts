@@ -502,6 +502,33 @@ test.each(repeats)(
   },
 );
 
+test("a rewrite preserves the risk question when a held count follows a normal repeat", () => {
+  const low = {
+    ...b.markers[0]!,
+    markerKey: "neutrophils_abs",
+    unit: "10^3/µL",
+    value: 0.6,
+    calibratedLow: 2,
+    calibratedHigh: 7,
+  };
+  const current = { ...b, markers: [low] };
+  const normal = { ...low, value: 4, status: "optimal" as const };
+  const held = { ...normal, status: null, calibratedLow: null, calibratedHigh: null };
+  const history = new Map([
+    ["B", done(current)],
+    ["C", done({ ...b, date: "2025-02-11", markers: [normal] })],
+    ["D", done({ ...b, date: "2025-04-10", markers: [held] })],
+  ]);
+  const risk = buildFindings(current, [], []);
+  const findings = engineFindings(risk.findings);
+  const removed = { ...current, date: "2025-02-12", reportId: "A" };
+  const report = { id: "B", findings, doctorQuestions: [] };
+  expect(risk.doctorQuestions.length).toBeGreaterThan(0);
+  expect(rewriteHistory(removed, history, [report], [])[0]?.doctorQuestions).toEqual(
+    risk.doctorQuestions,
+  );
+});
+
 test("a wording change alone does not rewrite stored questions on deletion", () => {
   const { patterns } = runEngine({
     profile: { ageYears: 40, sex: "male", ancestry: "unknown" },

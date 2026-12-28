@@ -2,6 +2,7 @@ import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
   assessed,
+  heldCountKey,
   isCountMarker,
   isPrintedSpelling,
   isReversedRange,
@@ -320,6 +321,8 @@ export function rowTrendDirection(
         : undefined;
     if (lows.length && floor !== undefined && latest < floor) return "worsening";
   }
+  const status = row.status === "unknown" ? null : row.status;
+  if (heldCountKey({ ...row, status, markerKey: entry.key, value: latest })) return "stable";
   if (
     entry.category === "vitals" &&
     (row.status === null || row.status === "unknown") &&

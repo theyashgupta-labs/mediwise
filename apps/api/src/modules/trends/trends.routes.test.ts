@@ -1035,3 +1035,19 @@ test("an unchecked upload after the same-day ESR baseline blocks an improving tr
   store.reports.unshift(extra);
   expect(await trend()).toMatchObject({ direction: "improving" });
 });
+
+test.each(["wbc_count", "neutrophils_abs"])(
+  "a held %s cannot improve on the trend page or in the list",
+  async (markerKey) => {
+    const base = { markerKey, unit: "10^3/µL", calibratedLow: 4, calibratedHigh: 11 };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...base, reportId: ids.first, value: 20, status: "risk" },
+      { ...base, reportId: ids.second, value: 8, status: null },
+    );
+    const expected = { markerKey, direction: "stable", latestStatus: "unknown" };
+    const detail = await json(`/trends/${markerKey}?profileId=${ids.profile}`);
+    expect(detail.body).toMatchObject(expected);
+    expect((await json(`/trends?profileId=${ids.profile}`)).body.markers).toMatchObject([expected]);
+  },
+);

@@ -329,6 +329,7 @@ const pinned = {
     "db/encrypt-backfill.ts": "Closes the pool after encryption.",
     "db/encrypted-columns.ts": "Scans rows for encryption backfills.",
     "db/grant-credits.ts": "Closes the pool after credit grants.",
+    "db/list-raw-count-units.ts": "Closes the pool after listing raw count units.",
     "db/reread-reports.ts": "Loads completed reports for rereading.",
     "db/rewrap-keys.ts": "Closes the pool after key rotation.",
     "db/seed-history.ts": "Closes the pool after seeding.",
