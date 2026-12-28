@@ -421,7 +421,10 @@ describe("linked scans", () => {
     "Right renal cyst 12 mm.\nNo free fluid.\nUterus measures 80 x 40 mm.",
     "Right renal cyst 12 mm.\nNo hydronephrosis.\nLiver measures 14 cm.",
     "Right renal cyst 12 mm.\nRight kidney is normal.\nDiameter 45 mm.",
-  ])("a normal scan settles the alert with small cyst findings %j", (findings) => {
+    "No renal cyst.\nGrade 1 fatty liver.",
+    "No calculus or cyst in right kidney.\nRight kidney measures 100 x 45 mm.",
+    "Right renal cyst 12 mm.\nNo cyst in left kidney.\nUterus measures 80 mm.",
+  ])("a normal scan settles the alert with small or absent cysts in %j", (findings) => {
     const { current, visit } = kidneyStudies("Right kidney", findings);
     expect(settleFinding(alert, current, [visit])?.state).toBe("settled");
   });
@@ -447,6 +450,15 @@ describe("linked scans", () => {
     "Right renal cyst 12 mm.\nUterus measures 80 mm with a 45 mm cyst.",
     "Right renal cyst 12 mm\nUterus measures 80 mm.",
     "Right renal cyst 45 mm.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm.\nLiver measures 45 mm.\nHepatic cyst.",
+    "Right renal cyst 12 mm.\nA cyst is seen in the\nliver.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm and cyst in\nliver.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nMyometrial cyst.\nUterus measures 45 mm.",
+    "Right renal cyst.\nCommon bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst 12 mm.\nLeft renal cyst.\nUterus measures 80 mm.",
+    "Abdominal cyst 12 mm.\nLiver measures 45 mm.",
+    "Cyst in liver 12 mm.\nNo free fluid.\nRight renal cyst 12 mm.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nLiver measures 45 mm.\nNo free fluid.\nHepatic cyst.",
   ])("a possible large cyst keeps the alert open despite an organ size in %j", (findings) => {
     const { current, visit } = kidneyStudies("Right kidney", findings);
     expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
@@ -456,6 +468,9 @@ describe("linked scans", () => {
     const text = "".padEnd(20_000, shape);
     if (field === "impression") return afterNormalScan(field, text);
     const { current, visit } = kidneyStudies("Left kidney", text);
+    if (field === "all") {
+      visit.studies[1] = { ...visit.studies[1]!, impression: text, result: text };
+    }
     return { current, visits: [visit] };
   }
 
@@ -473,6 +488,7 @@ describe("linked scans", () => {
     ["findings", "four cm cyst "],
     ["findings", "Uterus measures 80 mm.\nRenal cyst 12 mm.\n"],
     ["impression", "Right renal cyst of four cm.\n"],
+    ["all", "four cm cyst.\n"],
   ])(
     "20,000 characters of %s repeating %j take under 2000 ms on a CI runner with coverage",
     (field, shape) => {

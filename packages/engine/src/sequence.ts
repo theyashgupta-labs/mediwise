@@ -257,49 +257,48 @@ const organSize = new RegExp(
   "i",
 );
 
-/** Include wrapped anatomy once, even when one sentence mentions several cysts. */
-function mentionSites(units: string[], says: RegExp) {
-  let start = 0;
-  return units.map((unit, index) => {
-    if (units[index - 1]?.endsWith(".")) start = index;
-    if (!says.test(unit)) return;
-    const text = units.slice(start, index + 1).join(" ");
-    start = index + 1;
-    return sitesOf(text, sides(text));
-  });
+/** Wrapped lines share a sentence's anatomy, including sites printed after the cyst. */
+function cystSentences(units: string[], says: RegExp, limit: number) {
+  const mentions = new Map<number, Sites>();
+  const organs = new Set<string>();
+  let allowed = true;
+  let end = 0;
+  for (const [i, unit] of units.entries()) {
+    if (!unit.endsWith(".") && i + 1 < units.length) continue;
+    const start = end;
+    end = i + 1;
+    const sentence = units.slice(start, end);
+    const first = sentence.findIndex((part) => says.test(part));
+    if (first < 0) continue;
+    const text = sentence.join(" ");
+    const named = sitesOf(text, sides(text));
+    mentions.set(start + first, named);
+    const value = statement(text);
+    if (!allowed || absent.test(value) || resolved.test(value)) continue;
+    const size = largestMm(text);
+    allowed =
+      named.length > 0 &&
+      named.every(({ site }) => !["abdomen", "pelvis", "kub"].includes(site)) &&
+      size > 0 &&
+      size < limit &&
+      !/\d/.test(withoutSizes(text)) &&
+      !wordSize.test(text);
+    for (const { site } of named) organs.add(site);
+  }
+  return { mentions, organs: allowed && organs.size ? organs : undefined };
 }
 
-function cystBlock() {
-  const named = new Map<string, Sites[number]>();
-  const organs = new Set<string>();
-  let unknown = false;
-  let checked = 0;
-  let largest = 0;
-  let uncertain = false;
+function clearUnit(unit: string, previous?: string) {
+  if (!unit.endsWith(".") || (previous && !previous.endsWith("."))) return false;
+  const value = statement(unit);
+  return [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value));
+}
 
-  function mention(found: Sites) {
-    if (!found.length) unknown = true;
-    for (const site of found) {
-      organs.add(site.site);
-      named.set(site.site + ":" + site.sides.join(","), site);
-    }
-  }
-
-  function clearedBy(unit: string) {
-    return !unknown && named.size > 0 && covers([...named.values()], sitesOf(unit, sides(unit)));
-  }
-
-  /** A complete sentence boundary lets consecutive measurements reuse the size already checked. */
-  function skip(organ: string, run: string[], first: number, limit: number) {
-    if (!organs.size || organs.has(organ) || uncertain) return false;
-    const text = run.slice(Math.max(first, checked)).join(" ");
-    checked = run.length;
-    largest = Math.max(largest, largestMm(text));
-    uncertain = wordSize.test(text) || /\d/.test(withoutSizes(text));
-    return largest > 0 && largest < limit && !uncertain;
-  }
-
-  return { mention, clearedBy, skip, organs };
+function uterusAfterOvarianCyst(unit: string, previous?: string) {
+  return (
+    /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
+    measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
+  );
 }
 
 function runCandidates(run: string[], key: string) {
@@ -379,98 +378,74 @@ function findingCandidates(text: string) {
       .split(/\n|(?<=\.)\s+/)
       .map((unit) => unit.trim())
       .filter(Boolean);
-    const measurements = new Map<number, string>();
-    let offset = 0;
-    for (const line of lines) {
-      const organ = organSize.exec(line)?.[1]?.toLowerCase();
-      if (organ && units[offset - 1]?.endsWith(".")) measurements.set(offset, organ);
-      offset += line.split(/(?<=\.)\s+/).length;
-    }
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
-      const mentions = mentionSites(units, says);
+      const { mentions, organs } = cystSentences(units, says, minSizeMm);
       const emitted = new Map<number, string[]>();
       const run: string[] = [];
-      let runBlock = measurements.size ? cystBlock() : undefined;
       let first: number | undefined;
       for (let i = 0; i <= units.length; i++) {
         const unit = units[i];
         const previous = units[i - 1];
-        const value = statement(unit ?? "");
-        if (
-          !unit ||
-          (unit.endsWith(".") &&
-            (!previous || previous.endsWith(".")) &&
-            [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value)))
-        ) {
+        if (!unit || clearUnit(unit, previous)) {
           if (first !== undefined) {
-            const text = run.slice(first).join(" ");
+            const text = run
+              .slice(first)
+              .map((part, index, parts) => {
+                if (!organs || !parts[index - 1]?.endsWith(".")) return part;
+                const organ = organSize.exec(part)?.[1]?.toLowerCase();
+                return organ && !organs.has(organ) ? "" : part;
+              })
+              .join(" ");
             if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
               candidates.push(...runCandidates(run, key));
               emitted.set(i, run.slice());
             }
           }
           run.length = 0;
-          if (runBlock) runBlock = cystBlock();
           first = undefined;
           continue;
         }
-        if (
-          /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
-          measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
-        ) {
-          continue;
-        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
         if (first === undefined) {
           if (previous?.endsWith(".")) run.length = 0;
           if (says.test(unit)) first = run.length;
         }
-        const mention = mentions[i];
-        if (mention) runBlock?.mention(mention);
-        const organ = key === "cyst" && measurements.get(i);
-        if (organ && first !== undefined && runBlock?.skip(organ, run, first, minSizeMm)) continue;
         run.push(unit);
       }
 
       const wide: string[] = [];
+      const named = new Map<string, Sites[number]>();
+      let unknown = false;
       let firstWide: number | undefined;
-      let block = cystBlock();
       for (let i = 0; i <= units.length; i++) {
         const unit = units[i];
         const previous = units[i - 1];
-        const value = statement(unit ?? "");
         if (
           !unit ||
-          (unit.endsWith(".") &&
-            (!previous || previous.endsWith(".")) &&
-            [absent, resolved, normalOrgans, otherClear].some((rule) => rule.test(value)) &&
-            block.clearedBy(unit))
+          (clearUnit(unit, previous) &&
+            (firstWide === undefined ||
+              (!unknown && covers([...named.values()], sitesOf(unit, sides(unit))))))
         ) {
           if (firstWide !== undefined) {
+            const wideOrgans = new Set([...named.values()].map(({ site }) => site));
             candidates.push(
-              ...wideCandidates(wide, firstWide, block.organs, key, minSizeMm, emitted.get(i)),
+              ...wideCandidates(wide, firstWide, wideOrgans, key, minSizeMm, emitted.get(i)),
             );
           }
           wide.length = 0;
           firstWide = undefined;
-          block = cystBlock();
+          named.clear();
+          unknown = false;
           continue;
         }
-        if (
-          /^Uterus measures \d+(?:\s*x\s*\d+)?\s*mm\.?$/.test(unit) &&
-          measuredOvarianCyst.test(previous?.replace(/\.$/, "") ?? "")
-        ) {
-          continue;
-        }
+        if (uterusAfterOvarianCyst(unit, previous)) continue;
         if (firstWide === undefined && previous?.endsWith(".")) wide.length = 0;
-        const mention = mentions[i];
+        const mention = mentions.get(i);
         if (mention) {
           firstWide ??= wide.length;
-          block.mention(mention);
-        }
-        const organ = key === "cyst" && measurements.get(i);
-        if (organ && firstWide !== undefined && block.skip(organ, wide, firstWide, minSizeMm)) {
-          continue;
+          if (!mention.length) unknown = true;
+          for (const site of mention) named.set(site.site + ":" + site.sides.join(","), site);
         }
         wide.push(unit);
       }
