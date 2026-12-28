@@ -20,7 +20,7 @@ const refusedErrors = new WeakSet<object>();
 const serverResults = new WeakMap<Query, number>();
 const droppedQueries = new WeakSet<Query>();
 
-function errorStatus(error: unknown) {
+export function errorStatus(error: unknown) {
   if (typeof error !== "object" || error === null || !("status" in error)) return;
   return typeof error.status === "number" ? error.status : undefined;
 }
