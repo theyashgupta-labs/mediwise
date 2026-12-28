@@ -3,6 +3,7 @@ import {
   hedgeStoredQuestion,
   isReversedRange,
   noMarkersChecked,
+  normaliseUnit,
   reportVerdict,
   restoreReportFindings,
   reviewStoredAlert,
@@ -221,12 +222,18 @@ async function updateReportText(data: ExportData) {
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
   const findings = await updateReportText(data);
-  for (const row of data.markers ?? []) {
+  const markers = (data.markers ?? []).map((marker) => {
+    const row = { ...marker };
+    if (row.printedUnit && normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "")) {
+      row.labRangeLow = null;
+      row.labRangeHigh = null;
+    }
     if (isReversedRange(row.calibratedLow, row.calibratedHigh)) {
       row.calibratedLow = null;
       row.calibratedHigh = null;
     }
-  }
+    return row;
+  });
   for (const episode of data.episodes) {
     const { id, summary } = episode;
     if (!summary?.sentences || summary.hash !== (await currentEpisodeSummaryHash(userId, id))) {
@@ -240,5 +247,11 @@ export async function exportMe(userId: string, withFiles = false) {
     }
   }
   const files = withFiles ? await signFiles(userId, rows) : undefined;
-  return { exportedAt: new Date().toISOString(), ...data, findings, ...(files && { files }) };
+  return {
+    exportedAt: new Date().toISOString(),
+    ...data,
+    markers,
+    findings,
+    ...(files && { files }),
+  };
 }
