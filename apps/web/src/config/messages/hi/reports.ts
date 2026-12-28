@@ -99,6 +99,7 @@ export const reports: Messages["reports"] = {
     endedBody: "जिसने आपको यह लिंक भेजा, उनसे नया लिंक माँगें।",
   },
   export: {
+    unreadValues: review("हम इस रिपोर्ट का हर मान नहीं जाँच सके।"),
     unreadRanges: review("हम इस रिपोर्ट की हर लैब रेंज नहीं पढ़ सके।"),
     unchecked: review("हम इस रिपोर्ट का हर पेज नहीं जाँच सके।"),
     title: "रिपोर्ट का सारांश",

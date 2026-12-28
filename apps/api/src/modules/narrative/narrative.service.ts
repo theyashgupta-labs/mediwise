@@ -107,6 +107,7 @@ Content rules:
 - We could not check 1 page.
 - We could not check N pages.
 - Ask your doctor about each other value outside its calibrated range.
+- We could not check every value on this report.
 - We could not check any marker on this report against a calibrated range.
 
 Two narratives that pass every rule, as write_narrative input:

@@ -1,8 +1,10 @@
 import { catalogByKey, countsInScore, hindiSentences } from "./catalog/index.js";
+import { sameScale } from "./normalise.js";
 import type { Assessed } from "./status.js";
 import type { DerivedResult, MarkerResult } from "./types.js";
 
 export const doctorAdvice = "Ask your doctor about each other value outside its calibrated range.";
+export const partialCheckWarning = "We could not check every value on this report.";
 const fullReportAdvice = "Ask your doctor to read the full report.";
 const noneChecked = "We could not check any marker on this report against a calibrated range.";
 
@@ -38,6 +40,7 @@ export function verdictCaveats(verdict: string): string[] {
   return hindiSentences(verdict).filter(
     (sentence) =>
       sentence === noneChecked ||
+      sentence === partialCheckWarning ||
       sentence === doctorAdvice ||
       (sentence === fullReportAdvice && verdict.startsWith(noneChecked)) ||
       unreadableRangeWarning.test(sentence) ||
@@ -50,6 +53,7 @@ export function hasUncheckedPages(verdict: string) {
   return verdictCaveats(verdict).some(
     (sentence) =>
       sentence === noneChecked ||
+      sentence === partialCheckWarning ||
       unreadableRangeWarning.test(sentence) ||
       studyPageWarning.test(sentence),
   );
@@ -75,8 +79,10 @@ export function writeVerdict(
   unmappedCount: number,
   readings: MarkerResult[],
   labAndRatioReadings: Assessed[],
+  promotedUrgent: ReadonlySet<MarkerResult>,
   bodyMass: { results: MarkerResult[]; unchecked: boolean },
   uncheckedStudyPages = 0,
+  hasUrgentPrintedRepeat = false,
 ): string {
   const statusOnly = unmappedCount === 0 && !assessed.some(({ entry }) => countsInScore(entry));
   const calculated = derived.filter(({ markerKey, status, calibrated }) => {
@@ -117,8 +123,15 @@ export function writeVerdict(
     if (!flagged && !inReadings && !/\d/.test(printed)) continue;
     uncheckedKeys.add(result.markerKey);
   }
-  const needsAdvice = (result: MarkerResult) =>
-    outsideRange(result) && (!top?.printed || result.markerKey !== top.entry.key);
+  const compareReadings = promotedUrgent.size > 0 || hasUrgentPrintedRepeat;
+  function needsAdvice(result: MarkerResult) {
+    if (!outsideRange(result)) return false;
+    if (!top || result.markerKey !== top.result.markerKey) return true;
+    if (result.value === top.result.value && sameScale(top.entry, result.unit, top.result.unit)) {
+      return false;
+    }
+    return compareReadings || !top.printed;
+  }
   const outside =
     labAndRatioReadings.some(({ result }) => needsAdvice(result)) ||
     readings.some(needsAdvice) ||
@@ -139,16 +152,28 @@ export function writeVerdict(
     const advice = statusOnly && (withheldBmi || printedBmi) ? ` ${fullReportAdvice}` : "";
     return uncheckedVerdict(0, outside) + advice + warnings;
   }
-  const optimal = [...checked.values()].filter((result) => result.status === "optimal").length;
+  const judged = [...checked.values()];
+  const optimal = judged.filter((result) => result.status === "optimal").length;
   const unknown = unmappedCount + uncheckedKeys.size;
   const markerWarning = unknown ? ` Markers that we could not check: ${unknown}.` : "";
-  const unchecked = markerWarning + warnings;
+  const unread = (result: MarkerResult) =>
+    result.status === "unknown" && uncheckedKeys.has(result.markerKey);
+  const hasUnread =
+    unmappedCount > 0 ||
+    bodyMass.unchecked ||
+    assessed.some(({ result }) => unread(result)) ||
+    labAndRatioReadings.some(({ result }) => unread(result)) ||
+    readings.some(unread) ||
+    derived.some(unread);
+  const partial =
+    hasUnread && judged.every((row) => urgentWithoutRange(row) || promotedUrgent.has(row));
+  const unchecked = (partial ? ` ${partialCheckWarning}` : "") + markerWarning + warnings;
   if (statusOnly) {
     return `Markers in your calibrated ranges: ${optimal} of ${checked.size}. ${fullReportAdvice}${unchecked}`;
   }
   const summary = `${optimal} of ${checked.size} markers sit in your calibrated ranges.`;
   if (top) {
-    const advice = top.printed && outside ? " " + doctorAdvice : "";
+    const advice = (top.printed || compareReadings) && outside ? " " + doctorAdvice : "";
     return `${summary} ${top.entry.name} is the one to move first.${advice}${unchecked}`;
   }
   if (outside) return `${summary} ${doctorAdvice}${unchecked}`;

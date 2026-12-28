@@ -121,13 +121,16 @@ function foldRepeats<
   },
 >(rows: Row[], promotedPrints: Map<string, number>) {
   const first = new Map<string, Row>();
-  for (const [key, index] of promotedPrints) first.set(key, rows[index]!);
   const rounded = (value: number | null) => (value === null ? null : round(value, 2));
   const matches = (a: Row, b: Row) =>
     a.markerKey === b.markerKey &&
     rounded(a.value) === rounded(b.value) &&
     a.unit === b.unit &&
     a.status === b.status;
+  for (const [key, index] of promotedPrints) {
+    const row = rows[index];
+    if (row?.markerKey === key) first.set(key, row);
+  }
   for (const row of rows) {
     const key = row.markerKey;
     if (!key || !isWhiteCell(key) || !row.status) continue;

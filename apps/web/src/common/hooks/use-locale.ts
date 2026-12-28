@@ -197,9 +197,10 @@ export function getIntlTag() {
 }
 
 export function uncheckedMessage(
-  text: { unchecked: string; unreadRanges: string },
-  cause?: "range" | "both",
+  text: { unchecked: string; unreadRanges: string; unreadValues: string },
+  cause?: "range" | "both" | "value",
 ) {
+  if (cause === "value") return text.unreadValues;
   if (cause === "both") return `${text.unreadRanges} ${text.unchecked}`;
   return cause === "range" ? text.unreadRanges : text.unchecked;
 }

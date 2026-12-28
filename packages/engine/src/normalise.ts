@@ -24,6 +24,8 @@ export function isReversedRange(low?: number | null, high?: number | null) {
   return low != null && high != null && low > high;
 }
 
+type PrintedValue = Normalised & { index: number };
+
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
 const printedUnits = new Map([
   ["hemoglobin", /^g(?:ms?)?%$/],
@@ -329,14 +331,14 @@ export function normaliseValues(
   values: EngineValue[],
   alarms?: (item: Normalised) => boolean,
 ): {
-  normalised: Normalised[];
+  normalised: PrintedValue[];
   unmapped: UnmappedValue[];
-  repeats: Normalised[];
+  repeats: PrintedValue[];
   doubtfulUnmapped: boolean;
   flaggedUnmapped: boolean;
 } {
-  const normalised: Normalised[] = [];
-  const repeats: Normalised[] = [];
+  const normalised: PrintedValue[] = [];
+  const repeats: PrintedValue[] = [];
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
   let doubtfulUnmapped = false;
@@ -373,20 +375,21 @@ export function normaliseValues(
       item = normaliseValue(input, index, named ?? resolved, doubtfulRange, false);
       item.heldFrom = heldFrom;
     }
-    const { entry, printed } = item;
+    const row: PrintedValue = { ...item, index };
+    const { entry, printed } = row;
     const earlier = seen.get(entry.key);
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
-      normalised.push(item);
+      normalised.push(row);
     } else if (
-      item.canonical &&
+      row.canonical &&
       !printed &&
       (!normalised[earlier]!.canonical || normalised[earlier]!.printed)
     ) {
       repeats.push(normalised[earlier]!);
-      normalised[earlier] = item;
+      normalised[earlier] = row;
     } else {
-      repeats.push(item);
+      repeats.push(row);
     }
   }
   return { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped };

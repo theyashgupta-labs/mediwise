@@ -556,3 +556,13 @@ test("the CSV keeps scan values and leaves only the reversed printed range blank
   );
   expect(right.printedRange).toBe("120 - 90");
 });
+
+test("the CSV warns only about unchecked values", async () => {
+  const { id } = await createMember();
+  const verdict = "We could not check every value on this report.";
+  store.exportRows.reportRows = [{ ...report, verdict, note: null }];
+  const csv = await (await call("GET", `/profiles/${id}/export.csv`)).text();
+  expect(csv.match(/^warning,/gm)).toHaveLength(1);
+  expect(csv).toContain(verdict);
+  expect(csv).not.toMatch(/every page|every lab range/);
+});
