@@ -47,6 +47,24 @@ export function lifestyleText(markerKey: string, locale: TextLocale): LifestyleT
 
 export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests" | "whatToDo">;
 
+const uncheckedFerritin = {
+  en: {
+    description: "Haemoglobin is low and CRP is high. MediWise could not check ferritin.",
+    whatItSuggests:
+      "Inflammation may stop your body from using its iron stores. MediWise could not check ferritin.",
+  },
+  hi: {
+    description: "हीमोग्लोबिन कम है और CRP ज़्यादा है। MediWise Ferritin की जाँच नहीं कर सका।",
+    whatItSuggests:
+      "सूजन आपके शरीर को आयरन का भंडार इस्तेमाल करने से रोक सकती है। MediWise Ferritin की जाँच नहीं कर सका।",
+  },
+};
+
+export function withFerritinWarning<T extends PatternMatch>(match: T): T {
+  if (match.key !== "anaemia_of_inflammation") return match;
+  return { ...match, ...uncheckedFerritin.en };
+}
+
 const uncheckedT4 = {
   en: {
     description: "TSH is above the range. MediWise could not check free T4.",
@@ -103,6 +121,13 @@ export function patternText(
     };
   }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
+  if (
+    pattern.key === "anaemia_of_inflammation" &&
+    pattern.description === uncheckedFerritin.en.description
+  ) {
+    const { name, whatToDo } = hindi ?? pattern;
+    return { name, whatToDo, ...uncheckedFerritin[locale] };
+  }
   if (
     pattern.key === "subclinical_hypothyroidism" &&
     (withheld || pattern.description === uncheckedT4.en.description)

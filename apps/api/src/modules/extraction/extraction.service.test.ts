@@ -935,7 +935,9 @@ test.each([
   ["low", ["L", "LL", "Low", "↓", "↓↓", "⬇"]],
   ["abnormal", ["*", "A", "C", "!", "Abnormal", "Critical", "?"]],
   ["abnormal", [true, 0, 1]],
-  [undefined, ["", " ", "-", "\u2013", "\u2014", "N", "(n)", "Normal", "NORMAL.", null, false]],
+  ["abnormal", ["−"]],
+  [undefined, ["-", "–", "—"]],
+  [undefined, ["", " ", "N", "(n)", "Normal", "NORMAL.", null, false]],
   [undefined, ["WNL", "null", "None", "N/A", "na", "in range", "Within Range"]],
 ] as const)("the sixth item gives flag %s for %j", async (flag, marks) => {
   const rows = marks.map((mark) => ["Test", 115, null, null, 1, mark]);
@@ -943,6 +945,80 @@ test.each([
     panels: [{ name: null, rows }],
   }));
   expect(report.markers.map((marker) => marker.flag)).toEqual(marks.map(() => flag));
+});
+
+test.each([
+  [
+    ["-", "H", "L", " — "],
+    [undefined, "high", "low", undefined],
+  ],
+  [
+    [null, "-"],
+    [undefined, "abnormal"],
+  ],
+  [
+    ["H", "", " – "],
+    ["high", undefined, "abnormal"],
+  ],
+  [
+    ["N", "—"],
+    [undefined, "abnormal"],
+  ],
+  [
+    ["Normal", "-"],
+    [undefined, "abnormal"],
+  ],
+] as const)(
+  "each page uses flags %j to distinguish dash placeholders from warnings",
+  async (flags, expected) => {
+    const panels = flags.map((flag) => ({
+      name: null,
+      rows: [["Test", 90, null, "70-99", 1, flag]],
+    }));
+    const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+      panels,
+    }));
+    expect(report.markers.map((marker) => marker.flag)).toEqual(expected);
+  },
+);
+
+test("a blank flag on one page cannot turn another page's dashes into warnings", async () => {
+  const rows = [
+    ["Test", 90, null, "70-99", 1, "-"],
+    ["Test", 90, null, "70-99", 1, null],
+    ["Test", 90, null, "70-99", 2, "-"],
+  ];
+  const report = await extractReport(
+    [{ text: "Test" }, { text: "Test" }],
+    reportUsage().extract,
+    async () => ({ panels: [{ name: null, rows }] }),
+  );
+  expect(report.markers.map((marker) => marker.flag)).toEqual(["abnormal", undefined, undefined]);
+});
+
+test("a five-item row gives no evidence about dash flags", async () => {
+  const rows = [
+    ["Test", 90, null, "70-99", 1],
+    ["Test", 91, null, "70-99", 1, "-"],
+  ];
+  const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers.map(({ flag }) => flag)).toEqual([undefined, undefined]);
+});
+
+test("dashes in values and ranges stay separate from page flags", async () => {
+  const rows = [
+    ["Test", "-", null, "—", 1, null],
+    ["Test", 90, null, "70-99", 1, " - "],
+  ];
+  const report = await extractReport([{ text: "Test" }], reportUsage().extract, async () => ({
+    panels: [{ name: null, rows }],
+  }));
+  expect(report.markers).toMatchObject([
+    { value: "-", referenceText: "—", flag: undefined },
+    { value: 90, referenceText: "70-99", flag: "abnormal" },
+  ]);
 });
 
 test("old rows and conflicting flags keep the number and warning", async () => {

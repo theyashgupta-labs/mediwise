@@ -60,6 +60,7 @@ export type SnapshotMarker = {
   labRangeLow: number | null;
   labRangeHigh: number | null;
   status: Status | null;
+  derived?: boolean;
   calibratedLow: number | null;
   calibratedHigh: number | null;
 };
@@ -745,16 +746,20 @@ export function buildContext(snapshot: Snapshot): AssistantContext {
     const date = dateOf.get(reportId)!;
     if (markerKey && date > (newestOf.get(markerKey) ?? "")) newestOf.set(markerKey, date);
   }
-  const kept = current.markers.filter(
-    ({ reportId, markerKey, status }) =>
-      !(
-        status === "optimal" &&
-        markerKey &&
-        daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
-        newestOf.get(markerKey)! > dateOf.get(reportId)!
-      ),
-  );
-  cuts = [`Older optimal values: ${current.markers.length - kept.length}.`];
+  const superseded = ({ reportId, markerKey }: SnapshotMarker) =>
+    markerKey !== null &&
+    daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
+    newestOf.get(markerKey)! > dateOf.get(reportId)!;
+  let withheld = 0;
+  const kept = current.markers.filter((row) => {
+    if (!superseded(row)) return true;
+    if (row.status === "optimal") return false;
+    if (!row.derived || !isFlaggedOptimal(row)) return true;
+    withheld++;
+    return false;
+  });
+  cuts = [`Older optimal values: ${current.markers.length - kept.length - withheld}.`];
+  if (withheld) cuts.push(`Older unchecked calculations: ${withheld}.`);
   current = { ...current, markers: kept };
   context = render(current, cuts, settlements);
   if (estimateTokens(context.text) <= maxContextTokens) return context;

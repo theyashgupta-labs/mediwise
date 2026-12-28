@@ -1,3 +1,4 @@
+import { isFlaggedOptimal } from "./attention.js";
 import {
   coreMarkerKeys,
   countsInScore,
@@ -12,7 +13,14 @@ import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
-import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
+import {
+  clearStudy,
+  cystGone,
+  daysBetween,
+  openQuestions,
+  repeatMarkerDays,
+  settleFinding,
+} from "./sequence.js";
 import { rowTrendDirection, storedDeviation } from "./status.js";
 import type {
   FindingDraft,
@@ -27,6 +35,7 @@ import type {
 } from "./types.js";
 
 const maxFindings = 12;
+const extraWatchSuffix = " needs attention";
 export const maxDoctorQuestions = 6;
 export const openFindingFallback =
   "This report has this result. Ask your doctor about this result.";
@@ -65,6 +74,18 @@ type Draft = Omit<FindingDraft, "rank">;
 
 function catalogOrder({ citedKeys }: Draft) {
   return catalog.get(citedKeys[0] ?? "")?.order ?? catalog.size;
+}
+
+/** An extra watch finding has no question of its own, so its settlement cannot close one. */
+export function isExtraWatch({
+  kind,
+  title,
+  citedKeys,
+}: Pick<FindingDraft, "kind" | "title" | "citedKeys">) {
+  if (kind !== "risk" || citedKeys.length !== 1 || !title.endsWith(extraWatchSuffix)) return false;
+  const key = citedKeys[0]!;
+  const name = catalog.get(key)?.entry.name;
+  return !!name && !isLabEcg(key) && title.startsWith(`${name} `);
 }
 
 function isCoreChange({ kind, citedKeys }: Draft) {
@@ -858,6 +879,21 @@ function lastValues(earlier: Visit[]) {
   return found;
 }
 
+/** A withheld repeat cannot settle a warning, but leaving it open must not displace other findings. */
+function withheldRepeats(current: Visit, later: LaterVisit[]) {
+  const keys = new Set<string>();
+  for (const visit of later) {
+    const days = daysBetween(current.date, visit.date);
+    if (days <= 0 || days > repeatMarkerDays) continue;
+    for (const { row } of pickMarkers(visit).values()) {
+      if (row.value === null) continue;
+      if (isFlaggedOptimal(row)) keys.add(row.markerKey);
+      else if (row.status !== null) keys.delete(row.markerKey);
+    }
+  }
+  return keys;
+}
+
 /**
  * Picks the findings of one visit, with earlier visits for changes, the questions for the doctor and an alert headline.
  *
@@ -865,7 +901,7 @@ function lastValues(earlier: Visit[]) {
  * Pure: the same visits give the same findings, titles and cited keys. Claude writes only the body of each finding.
  * `earlier` is newest first, and each change compares a marker with its last value in it.
  * A marker that a link or a change finding cites gets no risk or good news finding of its own.
- * Past 12 findings only core marker changes are kept, so every core marker that moved stays in the list.
+ * Core changes and warnings kept open by withheld readings can exceed the limit.
  * A finding that a later report settles goes last and outside the 12, with no question and no headline.
  */
 export function buildFindings(
@@ -904,6 +940,21 @@ export function buildFindings(
     ...studyFindings(current),
     ...goodNews(free.filter(({ entry, row }) => core.has(entry.key) && row.status === "optimal")),
   ].map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  for (const item of free) {
+    if (item.row.status !== "watch" || isLabEcg(item.entry.key)) continue;
+    const last = before.get(item.entry.key);
+    if (!last || !isFlaggedOptimal(last.item.row)) continue;
+    const result = toResult(item);
+    const draft = {
+      ...readingFinding(item.entry, result),
+      title: `${item.entry.name} ${withUnit(result.value, result.unit)}${extraWatchSuffix}`,
+      fallback: openFindingFallback,
+    };
+    drafts.push(withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
+  }
+  const withheld = withheldRepeats(current, later);
+  const additionalQuestions = new Set<string>();
+  let counted = 0;
   const findings = drafts
     .toSorted(
       (a, b) =>
@@ -914,18 +965,38 @@ export function buildFindings(
         Number(core.has(b.citedKeys[0] ?? "")) - Number(core.has(a.citedKeys[0] ?? "")) ||
         catalogOrder(a) - catalogOrder(b),
     )
-    .filter((draft, index) => index < maxFindings || isCoreChange(draft) || isSettled(draft))
+    .filter((draft) => {
+      if (isExtraWatch(draft)) return true;
+      const key = draft.citedKeys[0];
+      const pending =
+        (draft.kind === "change" || draft.kind === "risk") &&
+        draft.severity !== "optimal" &&
+        key !== undefined &&
+        withheld.has(key);
+      const entry = pending && catalog.get(key)?.entry;
+      if (!entry || !("formula" in entry)) {
+        counted++;
+        if (counted <= maxFindings || isCoreChange(draft) || isSettled(draft)) return true;
+        if (!pending) return false;
+      }
+      if (draft.askDoctor) additionalQuestions.add(draft.askDoctor);
+      return true;
+    })
     .map((draft, rank): FindingDraft => ({ ...draft, rank }));
   const questions = new Set([
-    ...findings.flatMap(({ askDoctor }) => askDoctor ?? []),
+    ...findings.flatMap(({ askDoctor }) =>
+      askDoctor && !additionalQuestions.has(askDoctor) ? [askDoctor] : [],
+    ),
     ...patterns.flatMap(({ askDoctor }) => askDoctor),
   ]);
-  const settled = findings.flatMap(({ settlement }) =>
-    settlement?.state === "settled" ? [settlement] : [],
+  const settled = findings.flatMap((finding) =>
+    finding.settlement?.state === "settled" && !isExtraWatch(finding) ? [finding.settlement] : [],
   );
+  const open = new Set(openQuestions([...questions], settled));
+  for (const question of openQuestions([...additionalQuestions], settled)) open.add(question);
   return {
     findings,
-    doctorQuestions: openQuestions([...questions], settled).slice(0, maxDoctorQuestions),
+    doctorQuestions: [...open].slice(0, maxDoctorQuestions),
     headline: alertHeadline(current, findings),
   };
 }

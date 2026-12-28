@@ -177,10 +177,18 @@ function toSeries(
     const move = (bounds: typeof optimal) =>
       rowTrendDirection(entry, previous.value, last.value, last.row, bounds);
     const calibrated = move(optimal);
-    if (!isWhiteCell(entry.key) || last.row.status !== null) return calibrated;
-    const unbounded = move({ low: null, high: null });
-    if (unbounded === "worsening" || calibrated === "worsening") return "worsening" as const;
-    return "stable" as const;
+    if (isWhiteCell(entry.key) && last.row.status === null) {
+      const unbounded = move({ low: null, high: null });
+      if (unbounded === "worsening" || calibrated === "worsening") return "worsening" as const;
+      return "stable" as const;
+    }
+    if (
+      calibrated === "improving" &&
+      (isFlaggedOptimal(previous.row) || isFlaggedOptimal(last.row))
+    ) {
+      return "stable" as const;
+    }
+    return calibrated;
   };
   return {
     markerKey: entry.key,

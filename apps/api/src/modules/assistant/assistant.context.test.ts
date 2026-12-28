@@ -666,7 +666,7 @@ test("the assistant avoids a stored reassurance about a withheld free T4", () =>
   expect(text).not.toContain("Free T4 is still in range.");
 });
 
-test("trimming old optimal results keeps printed HbA1c history and study warnings", () => {
+test.each([false, true])("trimming keeps history and warnings with derived=%s", (derived) => {
   const data = snapshot();
   const full = data.reports[0]!;
   full.date = "2020-01-01";
@@ -686,7 +686,9 @@ test("trimming old optimal results keeps printed HbA1c history and study warning
   );
   data.markers = data.reports.flatMap(({ id }) =>
     Array.from({ length: 100 }, (_, i) =>
-      i === 0 ? marker(id, "free_t4", 1.2, null) : marker(id, `marker_${i}`, 5, "optimal"),
+      i === 0
+        ? marker(id, "free_t4", 1.2, null)
+        : { ...marker(id, `marker_${i}`, 5, derived ? null : "optimal"), derived },
     ),
   );
   data.markers.push(
@@ -697,7 +699,11 @@ test("trimming old optimal results keeps printed HbA1c history and study warning
   data.studies[0]!.findingsText = "Repeat this scan.";
   const { text, refs, cuts } = buildContext(data);
   expect(estimateTokens(text)).toBeLessThanOrEqual(maxContextTokens);
-  expect(cuts).toEqual([`Older optimal values: ${31 * 99}.`]);
+  expect(cuts).toEqual(
+    derived
+      ? ["Older optimal values: 0.", `Older unchecked calculations: ${31 * 99}.`]
+      : [`Older optimal values: ${31 * 99}.`],
+  );
   expect(text).toContain("Change between the last two values: +0.4 %.");
   expect(refs.get("R1:hba1c")?.fact).toContain("9 % risk");
   expect(text).toContain("Repeat this scan.");
@@ -749,4 +755,20 @@ test("the assistant keeps scan values and omits only the reversed printed range"
   expect(text).toContain("Left kidney length 110 mm (printed range 90 - 120)");
   expect(text).not.toContain("120 - 90");
   expect(measurements[0]?.printedRange).toBe("120 - 90");
+});
+
+test("the assistant gives a withheld calculation no status or optimal range", () => {
+  const data = snapshot();
+  data.markers = [
+    {
+      ...marker(yearlyId, "tg_hdl_ratio", 1.5, null),
+      derived: true,
+      unit: "ratio",
+      calibratedLow: null,
+      calibratedHigh: 2,
+    },
+  ];
+  const ref = buildContext(data).refs.get("R3:tg_hdl_ratio")!;
+  expect(ref.fact).toContain("1.5 ratio no status");
+  expect(ref.fact).not.toContain("optimal");
 });

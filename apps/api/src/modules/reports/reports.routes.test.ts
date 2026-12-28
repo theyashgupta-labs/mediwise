@@ -2096,3 +2096,22 @@ test("the report shows both dimensions of an older scan in the stored unit", asy
   });
   expect(row.valueText).toBe("130 x 50");
 });
+
+test("a withheld calculation shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", value: 1.5, status: null };
+  store.markerRows.push(stored({ ...ratio, derived: true, calibratedHigh: 2 }));
+  store.historyRows.push({
+    ...ratio,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/tg_hdl_ratio`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 1.5, status: "unknown" }],
+    watchRange: null,
+  });
+});

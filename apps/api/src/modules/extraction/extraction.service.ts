@@ -408,8 +408,11 @@ const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/
 
 type PrintedMark = string | number | boolean | null;
 
-const normalFlag =
-  /^(?:-|\u2013|\u2014|N|\(N\)|Normal\.?|WNL|null|none|n\/?a|in range|within range)$/i;
+const normalFlag = /^(?:N|\(N\)|Normal\.?|WNL|null|none|n\/?a|in range|within range)$/i;
+
+function dashFlag(mark?: PrintedMark) {
+  return typeof mark === "string" && /^[-–—]$/.test(mark.trim());
+}
 
 function printedFlag(mark?: PrintedMark): ExtractedMarker["flag"] {
   if (mark == null || mark === false) return undefined;
@@ -474,6 +477,14 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
   const first = pages[0];
   const firstPage = first && "text" in first ? first.text : undefined;
   const labName = checkedLabName(report, firstPage);
+  const pagesWithNormalFlags = new Set<number>();
+  for (const { rows } of report.panels) {
+    for (const [, , , , page, flag] of rows) {
+      if (flag !== undefined && !dashFlag(flag) && !printedFlag(flag)) {
+        pagesWithNormalFlags.add(page);
+      }
+    }
+  }
   return {
     lab: labName ? { name: labName } : undefined,
     patient: printedAge(report.age),
@@ -484,7 +495,10 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
       rows.map(([rawName, value, unit, range, page, flag]) => ({
         rawName,
         panel: name?.trim() || undefined,
-        ...printedReading(value, flag),
+        ...printedReading(
+          value,
+          dashFlag(flag) && !pagesWithNormalFlags.has(page) ? undefined : flag,
+        ),
         unit: unit && /[\p{L}\d%]/u.test(unit) ? unit.trim() : undefined,
         referenceText: range?.trim() || undefined,
         ...printedRange(range),

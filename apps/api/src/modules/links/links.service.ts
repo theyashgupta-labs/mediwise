@@ -3,6 +3,7 @@ import {
   alertHeadlineStart,
   daysBetween,
   type FindingDraft,
+  isExtraWatch,
   type LaterVisit,
   maxDoctorQuestions,
   openQuestions,
@@ -211,7 +212,7 @@ export function settleStored(
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   let doctorQuestions = openQuestions(
     stored.doctorQuestions.filter((question) => !retired.has(question)),
-    settled.map(({ settlement }) => settlement),
+    settled.flatMap(({ finding, settlement }) => (isExtraWatch(finding) ? [] : [settlement])),
   );
   if (alerts.length || markers.length) {
     const openAlerts = new Set<string>();

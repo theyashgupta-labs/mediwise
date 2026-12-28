@@ -154,3 +154,32 @@ test("a reversed repeat keeps the urgent hemoglobin verdict and both warnings", 
   expect(output.verdict).toContain("Markers that we could not check: 1.");
   expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
 });
+
+test("a flagged printed BMI and its repeat keep the unchecked report warning", () => {
+  const bmi = { rawName: "BMI", value: 22, unit: "kg/m²" };
+  const { verdict } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [{ ...bmi, flag: "high" }, bmi],
+  });
+  expect(verdict).toBe(uncheckedVerdict());
+  expect(hasUncheckedPages(verdict)).toBe(true);
+});
+
+test("a withheld BMI keeps the request for a doctor to read the report", () => {
+  const { verdict } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [
+      { rawName: "Height", value: 170, unit: "cm", flag: "low" },
+      { rawName: "Weight", value: 60, unit: "kg" },
+    ],
+  });
+  expect(verdict).toContain("We could not check any marker");
+  expect(hasUncheckedPages(verdict)).toBe(false);
+  expect(hasUncheckedPages(`${verdict} We could not check 1 page.`)).toBe(true);
+  expect(hasUncheckedPages(`${verdict} Lab ranges that we could not read: 1.`)).toBe(true);
+  expect(hasUncheckedPages(uncheckedVerdict())).toBe(true);
+  expect(verdictCaveats(verdict)).toContain("Ask your doctor to read the full report.");
+  expect(localizeVerdict(verdict, "hi")).toBe(
+    "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
+  );
+});
