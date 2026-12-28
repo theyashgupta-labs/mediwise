@@ -77,11 +77,27 @@ export function runEngine(input: EngineInput): EngineOutput {
 export function assessReport(input: EngineInput) {
   const { normalised, unmapped, repeats } = normaliseValues(input.values);
   const assessed = normalised.map((item) => assess(item, input.profile));
+  const derivedResults = deriveMarkers(assessed, input.profile);
+  const patterns = runPatterns({
+    markers: assessed.map(({ result }) => result),
+    derived: derivedResults,
+  });
+  for (const [i, kept] of assessed.entries()) {
+    if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
+    for (const [j, repeat] of repeats.entries()) {
+      if (repeat.entry.key !== kept.entry.key) continue;
+      const candidate = assess(repeat, input.profile);
+      if (candidate.result.status !== "risk") continue;
+      assessed[i] = candidate;
+      repeats[j] = normalised[i]!;
+      normalised[i] = repeat;
+      break;
+    }
+  }
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
-  const derivedResults = deriveMarkers(assessed, input.profile);
   const studies = normaliseValues(input.measurements ?? []);
   const extra = [...repeats, ...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...extra], input.profile);
@@ -89,7 +105,6 @@ export function assessReport(input: EngineInput) {
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map((item) => assess(item, input.profile).result);
   const additional = [...readings, ...bodyMass.results];
-  const patterns = runPatterns({ markers: results, derived: derivedResults });
   const output: EngineOutput = {
     markers: results,
     derived: derivedResults,
@@ -103,10 +118,13 @@ export function assessReport(input: EngineInput) {
       additional,
       extra
         .filter(
-          ({ entry }) =>
-            countsInScore(entry) || "formula" in entry || /\bratio\b/i.test(entry.name),
+          ({ entry, unreadableLabRange }) =>
+            unreadableLabRange ||
+            countsInScore(entry) ||
+            "formula" in entry ||
+            /\bratio\b/i.test(entry.name),
         )
-        .map((item) => assess(item, input.profile).result),
+        .map((item) => assess(item, input.profile)),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
@@ -155,8 +173,14 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { normaliseUnit, toCanonical } from "./normalise.js";
-export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
+export { isReversedRange, normaliseUnit, toCanonical } from "./normalise.js";
+export {
+  hasUncheckedPages,
+  hasUnreadableLabRanges,
+  uncheckedVerdict,
+  verdictCaveats,
+  withPageWarning,
+} from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,
@@ -170,7 +194,7 @@ export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
 export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
-export { deviation, matchRange, trendDirection } from "./status.js";
+export { deviation, matchRange, storedDeviation, trendDirection } from "./status.js";
 export type * from "./types.js";
 export {
   alertHeadline,
@@ -190,11 +214,14 @@ export {
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {
   daysBetween,
+  modality,
+  modalityWords,
   openQuestions,
   repeatMarkerDays,
   repeatStudyDays,
   repeatsMarker,
   repeatGap,
+  sameStudy,
   settleFinding,
   typicalGapDays,
 } from "./sequence.js";
@@ -213,6 +240,7 @@ export {
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
 export { alertKeys } from "./patterns/study-alerts.js";
+export { side, sites } from "./patterns/study-sites.js";
 export {
   categoryLabel,
   localizeAlertText,

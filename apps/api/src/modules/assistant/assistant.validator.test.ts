@@ -1,6 +1,6 @@
 import type { Settlement } from "@mediwise/engine";
 import { describe, expect, test } from "vitest";
-import type { ContextRef } from "./assistant.context.js";
+import type { ContextRef, SnapshotStudy } from "./assistant.context.js";
 import { validateAnswer } from "./assistant.validator.js";
 
 const refs = new Map<string, ContextRef>([
@@ -399,4 +399,244 @@ describe("validateAnswer", () => {
     expect(rules("Ask your doctor about insulin shots.", ["R6:hba1c"])).toContain("treatment_word");
     expect(rules("Ask your doctor about rosuvastatin.", ["R6:hba1c"])).toContain("treatment_word");
   });
+});
+
+const chest: SnapshotStudy = {
+  id: "ct",
+  reportId: "r6",
+  pageIndex: 0,
+  kind: "ct",
+  bodyRegion: "Chest",
+  performedAt: "2026-08-04",
+  labName: null,
+  impression: "A left lung mass.",
+  result: null,
+  findingsText: null,
+  measurements: [],
+};
+const xray = { ...chest, id: "xray", reportId: "r1", kind: "xray", impression: "A chest mass." };
+const ctReport = "Your CT chest report prints a mass.";
+const ctQuote = 'The CT report prints "A left lung mass."';
+const rightMass = "Your CT prints a right lung mass.";
+const mass = "Your CT prints a mass.";
+
+type StudyCase = {
+  text: string;
+  cites?: string[];
+  open?: Partial<SnapshotStudy>;
+  previous?: SnapshotStudy | null;
+  key?: string;
+  next?: { text: string; cites: string[] };
+  pass?: boolean;
+  secondSettlement?: boolean;
+  rule?: string;
+};
+
+const studyCases: StudyCase[] = [
+  { text: ctReport, pass: true },
+  { text: ctQuote, cites: ["R6:S1"], pass: true },
+  { text: ctQuote, cites: ["F1", "R6:S1"], pass: true },
+  { text: "Your CT prints a left lung mass." },
+  { text: "The chest CT scan report of 4 Aug 2026 says: “A left lung mass.”", pass: true },
+  { text: mass, open: { impression: null, result: "A left lung mass." }, pass: true },
+  { text: rightMass, open: { impression: "A right\nlung mass." } },
+  { text: mass, open: { impression: "A 3.5 x 2 cm mass in the right upper lobe." }, pass: true },
+  { text: "Your CT prints a lung mass." },
+  { text: mass, open: { impression: "Right lung mass in CXR." } },
+  {
+    text: 'The CT report prints "Right lung mass on X-ray."',
+    cites: ["R6:S1"],
+    open: { impression: "Right lung mass on X-ray." },
+  },
+  {
+    text: 'The CT report prints "Right lung mass on USG."',
+    cites: ["R6:S1"],
+    open: { impression: "Right lung mass on USG." },
+  },
+  {
+    text: 'The CT report prints "Right lung mass in CXR."',
+    cites: ["R6:S1"],
+    open: { impression: "Right lung mass in CXR." },
+  },
+  {
+    text: "Your CT prints a bladder calculus.",
+    open: { impression: "Gall bladder calculus." },
+    key: "calculus",
+  },
+  { text: "Your CT prints a head mass.", open: { impression: "Pancreatic head mass." } },
+  {
+    text: "Your CT prints a left kidney stone.",
+    open: { impression: "Left kidney\nStone in right kidney" },
+    key: "calculus",
+  },
+  { text: mass, open: { impression: "No mass is seen now.", result: "Left lung mass." } },
+  { text: mass, open: { result: "No mass is seen now." } },
+  { text: mass, open: { impression: "A nodule.", result: "Left lung mass." }, pass: true },
+  { text: ctQuote, cites: ["R6:S1"], open: { result: "No mass is seen now." }, pass: true },
+  {
+    text: 'The CT report prints "A left lung mass. The right lung is clear."',
+    cites: ["R6:S1"],
+    open: { impression: "A left lung mass. The right lung is clear." },
+    pass: true,
+  },
+  { text: ctQuote, cites: ["R6:S1"], open: { impression: "A left lung mass. It has regressed." } },
+  { text: rightMass, open: { impression: "Normal right lung, mass in left lung." } },
+  { text: rightMass, open: { impression: "1) Fibrosis in right lung\n2) Mass in left lung" } },
+  {
+    text: 'The CT report prints "lung mass."',
+    cites: ["R6:S1"],
+    open: { impression: "No evidence of rt. lung mass." },
+  },
+  { text: "Your CT prints a lung mass.", open: { impression: "No evidence of rt. lung mass." } },
+  {
+    text: "Your CT prints a pleural effusion.",
+    open: { impression: "Pleural effusion (-)." },
+    key: "effusion",
+  },
+  {
+    text: "Your MRI prints a mass.",
+    open: { kind: "mri", bodyRegion: "Breast", impression: "Non-mass enhancement in left breast." },
+  },
+  { text: "Your CT prints an ovarian mass.", open: { impression: "Non-ovarian mass." } },
+  { text: rightMass, open: { impression: "Findings suggestive of right lung mass." } },
+  { text: rightMass, open: { impression: "Status post resection of right lung mass." } },
+  { text: rightMass, open: { impression: "The right lung mass has completely regressed." } },
+  { text: rightMass, open: { impression: "R/O right lung mass." } },
+  { text: ctReport, next: { text: "Ask your doctor to explain it.", cites: [] }, pass: true },
+  { text: ctReport, next: { text: mass, cites: ["F1"] }, pass: true },
+  {
+    text: "Your CT pelvis prints a mass.",
+    open: { bodyRegion: "Pelvis", impression: "A mass." },
+    previous: chest,
+    pass: true,
+  },
+  { text: rightMass, open: { impression: "Left lung mass with right pleural effusion." } },
+  { text: rightMass, open: { impression: "Left lung mass, no right lung mass." } },
+  {
+    text: "Your CT prints a kidney mass.",
+    open: { bodyRegion: "Abdomen", impression: "A liver mass, both kidneys are normal." },
+  },
+  { text: "Your CT mass has resolved." },
+  { text: "The mass on your CT is gone." },
+  { text: "A later scan cleared the CT mass." },
+  { text: "A mass appears on your CT and on your chest scan." },
+  { text: "Your CT prints a mass, and so does your chest scan." },
+  { text: "All your scans including the CT print a mass." },
+  { text: "Your CT shows the mass on your skiagram." },
+  { text: 'Your CT and chest scan read "A left lung mass."', cites: ["R6:S1"] },
+  { text: "Your CT prints an upper lobe mass.", open: { impression: "A left lower lobe mass." } },
+  {
+    text: "Your CT chest prints a right lung mass.",
+    open: { findingsText: "Comparison: chest X-ray showed a right lung mass." },
+  },
+  {
+    text: "Your CT prints a pleural effusion.",
+    open: { findingsText: "Pleural effusion: Nil." },
+    key: "effusion",
+  },
+  {
+    text: 'Your CT reads "Right lung mass."',
+    cites: ["R6:S1"],
+    open: { impression: "No evidence of focal\nright lung mass." },
+  },
+  { text: "Your CT prints a benign mass." },
+  { text: "Your CT mass is smaller now." },
+  { text: ctReport, next: { text: "Your X-ray report shows it as well.", cites: ["R1:S1"] } },
+  { text: ctReport, next: { text: "It has resolved.", cites: ["F1"] } },
+  { text: ctReport, next: { text: "The report of 24 Mar 2025 settles it.", cites: ["L1"] } },
+  { text: ctReport + " It has resolved." },
+  { text: "Your CT prints a lung mass.", open: { bodyRegion: "Abdomen" }, previous: chest },
+  {
+    text: "Your CT whole body prints a mass.",
+    open: { bodyRegion: "Whole body" },
+    previous: chest,
+  },
+  { text: ctReport, previous: { ...chest, bodyRegion: "Whole body" } },
+  { text: mass, open: { impression: "Possible lung mass." } },
+  { text: mass, open: { impression: "X-ray shows a mass." } },
+  { text: mass, open: { impression: "A nodule." } },
+  { text: mass, open: { impression: "Body mass." } },
+  { text: mass, open: { impression: null, findingsText: "A mass." } },
+  { text: ctReport, previous: { ...chest, bodyRegion: null } },
+  { text: ctReport, previous: { ...chest, bodyRegion: "Lungs" } },
+  { text: mass, previous: null },
+  { text: ctReport, secondSettlement: true },
+  { text: mass, cites: ["F1", "L1"], rule: "paraphrased_study" },
+  { text: mass, cites: ["F1", "L2"] },
+  { text: mass, cites: ["R1:S1"] },
+  { text: mass, cites: ["R6"] },
+  { text: mass, cites: ["F2"] },
+  { text: mass, cites: ["F1", "R1:S1"] },
+  { text: mass, cites: ["F1", "F9"] },
+  { text: "The CT mass is settled." },
+  { text: "Your scan prints a mass." },
+  { text: "Your X-ray prints a mass." },
+  { text: "Your CT and X-ray print a mass." },
+  { text: "Your CT prints a mass with an X-ray finding." },
+  { text: "Your CT prints a mass while the scan prints a mass." },
+  { text: "Your CT prints a mass in both lungs." },
+  { text: "Your CT prints an adnexal mass." },
+  { text: "Your CT prints a mass, and your scan shows a mass." },
+  { text: "The earlier CT mass appears here." },
+  { text: "Your CT shows the sonogram mass." },
+  { text: "Your CT shows the mass too." },
+  { text: "Your CT showed a mass before." },
+  { text: "Your old CT shows a mass." },
+  { text: "Your first CT shows a mass." },
+  { text: "Your last CT shows a mass." },
+  { text: "Your CT shows a mass on sonograms." },
+  { text: "Your CT film shows a mass." },
+  { text: "Your CT films show a mass." },
+  { text: "Your CT shows the MR mass." },
+  { text: "Your CT prints a liver mass.", open: { impression: "A chest mass. Liver is normal." } },
+  { text: rightMass, open: { impression: "A chest mass. No right lung mass." } },
+  { text: rightMass, open: { impression: "A chest mass. A right lung nodule." } },
+];
+
+test.each(studyCases)("checks the cited study for $text (case %#)", (row) => {
+  const study = { ...chest, ...row.open };
+  const previous = row.previous === undefined ? xray : row.previous;
+  const resolved = {
+    ...settled[0]!,
+    earlier: previous?.impression ?? "A mass.",
+    later: "No chest mass.",
+    subject: row.key ?? "mass",
+    alertKeys: [row.key ?? "mass"],
+    study: previous ?? undefined,
+  };
+  const finding: ContextRef = {
+    cite: { kind: "finding", reportId: study.reportId, target: "f1" },
+    dates: ["2026-08-04"],
+    numbers: [],
+    fact: "CT chest mass",
+    studies: [study],
+  };
+  const scans = new Map(refs);
+  scans.set("F1", finding);
+  scans.set("F2", { ...finding, studies: [study, xray] });
+  scans.set("L1", {
+    ...refs.get("L2")!,
+    settlement: resolved,
+    quotes: [resolved.earlier, resolved.later],
+  });
+  for (const scan of [study, xray]) {
+    scans.set(`${scan.reportId.toUpperCase()}:S1`, {
+      ...finding,
+      cite: { kind: "study", reportId: scan.reportId, target: scan.id },
+      studies: [scan],
+      quotes: [scan.impression, scan.result, scan.findingsText].flatMap(
+        (line) => line?.split("\n") ?? [],
+      ),
+    });
+  }
+  const sentences = [{ text: row.text, cites: row.cites ?? ["F1"] }];
+  if (row.next) sentences.push(row.next);
+  const results = [resolved];
+  if (row.secondSettlement) results.push({ ...resolved, study: chest });
+  const { problems } = validateAnswer(
+    { kind: "answer", sentences },
+    { refs: scans, settled: results },
+  );
+  if (row.pass) expect(problems).toEqual([]);
+  else expect(problems.map(({ rule }) => rule)).toContain(row.rule ?? "settled_as_current");
 });

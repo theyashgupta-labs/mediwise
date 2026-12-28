@@ -1,8 +1,14 @@
+import { roundedDelta } from "@/modules/markers";
 import type { AttentionItem } from "../types";
 
 export const attentionFilters = ["all", "worsening", "risk", "watch"] as const;
 
 export type AttentionFilter = (typeof attentionFilters)[number];
+
+export function showsNoChange(item: Extract<AttentionItem, { kind: "marker" }>) {
+  if (!item.previous) return false;
+  return roundedDelta(item.value, item.previous.value, item.precision) === 0;
+}
 
 /**
  * Tells whether an attention row belongs to a filter chip.
@@ -14,5 +20,6 @@ export function matchesFilter(item: AttentionItem, filter: AttentionFilter) {
   if (filter === "all") return true;
   if (filter === "risk") return item.group === "risk";
   if (item.kind === "alert") return false;
-  return filter === "worsening" ? item.direction === "worsening" : item.status === "watch";
+  if (filter === "watch") return item.status === "watch";
+  return item.direction === "worsening" && !showsNoChange(item);
 }

@@ -4,9 +4,10 @@ import {
   queryOptions,
   useInfiniteQuery,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ensureLoaderQuery } from "@/config/query-client";
+import { dropRefused, ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports, getReportSiblings } from "../api";
 import { inProgress, reportPollMs } from "../config/status";
 import type { ReportSummary } from "../types";
@@ -35,7 +36,7 @@ export function useReports(profileId: string | undefined) {
   return useInfiniteQuery({
     queryKey: ["reports", "list", profileId],
     queryFn: async ({ client, queryKey, pageParam }) => {
-      const page = await getReports(profileId ?? "", pageParam);
+      const page = await dropRefused(client, queryKey, getReports(profileId ?? "", pageParam));
       const cached = client.getQueryData<InfiniteData<typeof page>>(queryKey);
       await invalidateIfReportFinished(
         client,
@@ -58,7 +59,7 @@ export function useSiblings(profileId: string | undefined) {
   const query = useQuery({
     queryKey: ["reports", "list", profileId, "siblings"],
     queryFn: async ({ client, queryKey }) => {
-      const result = await getReportSiblings(profileId ?? "");
+      const result = await dropRefused(client, queryKey, getReportSiblings(profileId ?? ""));
       const cached = client.getQueryData<typeof result>(queryKey);
       await invalidateIfReportFinished(client, cached?.items, result.items);
       return result;
@@ -81,7 +82,7 @@ function reportQuery(id: string) {
   return queryOptions({
     queryKey: ["reports", id],
     queryFn: async ({ client, queryKey }) => {
-      const report = await getReport(id);
+      const report = await dropRefused(client, queryKey, getReport(id));
       const cached = client.getQueryData<typeof report>(queryKey);
       if (cached && inProgress(cached.status) && !inProgress(report.status)) {
         await client.invalidateQueries({ refetchType: "none" });
@@ -111,6 +112,7 @@ export function useReport(id: string) {
 const reportWaitMs = 15 * 60_000;
 
 export function useReportDetail(id: string) {
+  const client = useQueryClient();
   const [expiredId, setExpiredId] = useState<string>();
   const options = reportQuery(id);
   const report = useQuery({
@@ -129,8 +131,10 @@ export function useReportDetail(id: string) {
   }, [id, waiting, timedOut]);
 
   function retryLoad() {
-    setExpiredId(undefined);
-    void report.refetch();
+    const updatedAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
+    void report.refetch().then((result) => {
+      if (result.isSuccess && result.dataUpdatedAt > updatedAt) setExpiredId(undefined);
+    });
   }
 
   return { report, timedOut, retryLoad };

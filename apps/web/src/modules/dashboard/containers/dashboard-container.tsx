@@ -3,6 +3,7 @@ import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
+import { errorStatus } from "@/config/query-client";
 import { dashboardMessages } from "@/config/messages/dashboard";
 import { downloadFile } from "@/common/utils/download";
 import { cn } from "@/lib/utils";
@@ -51,8 +52,15 @@ export function DashboardContainer() {
   const latest = data?.latest;
   const waitingForEpisodes =
     latest && episodes.isLoading && !episodes.isFetched && episodes.failureCount === 0;
-  const isEmpty = data?.recent.length === 0;
+  const failed = [dashboard, family, episodes, yearReview].filter(
+    (query) => query.isError && (query === dashboard || errorStatus(query.error) === 401),
+  );
+  const retryFailed = () => {
+    for (const query of failed) void query.refetch();
+  };
+  const isEmpty = failed.length === 0 && data?.recent.length === 0;
   const lastFailed = data?.recent[0]?.status === "failed" ? data.recent[0] : undefined;
+  const retryMatches = retry.variables === lastFailed?.id;
   const [birthPromptDismissed, dismissBirthPrompt] = useDismissedForSession(
     "approximateBirthPromptDismissed",
   );
@@ -98,15 +106,13 @@ export function DashboardContainer() {
         )}
         {profileError && <ErrorState {...profileError} />}
         {!profileError && dashboard.isPending && <LoadingState variant="page" />}
-        {dashboard.isError && (
-          <ErrorState message={text.loadError} onRetry={() => dashboard.refetch()} />
-        )}
+        {failed.length > 0 && <ErrorState message={text.loadError} onRetry={retryFailed} />}
         {data && data.processingCount > 0 && <ProcessingCard count={data.processingCount} />}
         {lastFailed && (
           <ReportFailed
             message={lastFailed.error ?? text.readFailed}
-            retrying={retry.isPending}
-            retryError={retry.error?.message}
+            retrying={retryMatches && retry.isPending}
+            retryError={retryMatches ? retry.error?.message : undefined}
             onRetry={lastFailed.canRetry ? () => retry.mutate(lastFailed.id) : undefined}
           />
         )}
@@ -150,7 +156,7 @@ export function DashboardContainer() {
               latest && "lg:grid-cols-3 lg:gap-6",
             )}
           >
-            {!dashboard.isPending && family.data && (
+            {!dashboard.isPending && errorStatus(dashboard.error) !== 401 && family.data && (
               <FamilyList
                 members={family.data}
                 activeId={profile?.id}

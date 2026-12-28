@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
@@ -51,7 +53,10 @@ function network(self = selfProfile) {
   });
 }
 
-afterEach(resetApp);
+afterEach(() => {
+  resetApp();
+  signInUnavailable.set(undefined);
+});
 
 test.each(["en", "hi"] as const)(
   "an episode warns in %s instead of ruling out watch or risk results",
@@ -166,6 +171,264 @@ test("a missing episode has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "We could not find this episode" }),
   ).toBeTruthy();
+});
+
+test.each([200, 500, "network", 401] as const)(
+  "a token swap retries the episode once and keeps the draft unless refused (%s)",
+  async (status) => {
+    let refreshing = false;
+    let attempts = 0;
+    familyNetwork({
+      [`GET ${path}`]: () => {
+        if (!refreshing) return episode;
+        attempts++;
+        if (attempts === 1 || status === 401) {
+          const key = "sb-localhost-auth-token";
+          const session = JSON.parse(localStorage.getItem(key) ?? "null");
+          const token = attempts === 1 ? "new" : "latest";
+          localStorage.setItem(key, JSON.stringify({ ...session, access_token: token }));
+          return problem(401);
+        }
+        if (status === "network") throw new TypeError("Failed to fetch");
+        return status === 200 ? episode : problem(status);
+      },
+    });
+    await renderApp(path);
+    const name = messages.en.episodes.fields.note;
+    await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    refreshing = true;
+    const queryKey = ["episodes", episode.id];
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(attempts).toBe(2);
+    if (status === 401) {
+      await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.loadError });
+      expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+      expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+      expect(screen.queryByText(episode.name)).toBeNull();
+      return;
+    }
+    expect(queryClient.getQueryState(queryKey)?.status).toBe(status === 200 ? "success" : "error");
+    expect(screen.getByRole("heading", { name: episode.name })).toBeTruthy();
+    expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
+  },
+);
+
+const { fields, settings } = messages.en.episodes;
+const savedName = "Winter visits";
+
+function saveButton() {
+  return screen.getByRole("button", { name: settings.save });
+}
+
+async function startNameSave(savedNote: string | null = null) {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let saved = false;
+  const patches: unknown[] = [];
+  familyNetwork({
+    [`GET ${path}`]: () => (saved ? { ...episode, name: savedName, note: savedNote } : episode),
+    [`PATCH ${path}`]: async ({ body }) => {
+      patches.push(body);
+      await pending;
+      saved = true;
+      return {};
+    },
+  });
+  await renderApp(path);
+  const name = await screen.findByRole("textbox", { name: fields.name });
+  await userEvent.clear(name);
+  await userEvent.type(name, savedName);
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(patches).toEqual([{ name: savedName, note: "" }]));
+  return { finish, patches };
+}
+
+test("a note typed during a name save stays and is sent on the next save", async () => {
+  const { finish, patches } = await startNameSave();
+  const note = "Spring visits";
+  await userEvent.type(screen.getByRole("textbox", { name: fields.note }), note);
+  finish();
+
+  await screen.findByRole("heading", { name: savedName });
+  await waitFor(() => expect(saveButton().hasAttribute("disabled")).toBe(false));
+  expect(screen.getByDisplayValue(note)).toBeTruthy();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(patches[1]).toEqual({ name: savedName, note }));
+});
+
+test.each(["Summer visits", episode.name])(
+  "changing the name to %s during a save keeps the new draft and enables Save",
+  async (draft) => {
+    const { finish } = await startNameSave();
+    const name = screen.getByRole("textbox", { name: fields.name });
+    await userEvent.clear(name);
+    await userEvent.type(name, draft);
+    finish();
+
+    await screen.findByRole("heading", { name: savedName });
+    await waitFor(() => expect(saveButton().hasAttribute("disabled")).toBe(false));
+    expect(screen.getByDisplayValue(draft)).toBeTruthy();
+  },
+);
+
+test("a save refreshes an untouched note and disables Save without further edits", async () => {
+  const { finish } = await startNameSave("Updated note");
+  finish();
+
+  await screen.findByDisplayValue("Updated note");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: settings.end }).hasAttribute("disabled")).toBe(false),
+  );
+  expect(screen.getByDisplayValue(savedName)).toBeTruthy();
+  expect(saveButton().hasAttribute("disabled")).toBe(true);
+});
+
+test("a name saved with a trailing space follows later changes from another device", async () => {
+  let serverName = episode.name;
+  familyNetwork({
+    [`GET ${path}`]: () => ({ ...episode, name: serverName }),
+    [`PATCH ${path}`]: () => {
+      serverName = savedName;
+      return {};
+    },
+  });
+  await renderApp(path);
+  const name = await screen.findByRole("textbox", { name: fields.name });
+  await userEvent.clear(name);
+  await userEvent.type(name, `${savedName} `);
+  await userEvent.click(saveButton());
+  await screen.findByRole("heading", { name: savedName });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: settings.end }).hasAttribute("disabled")).toBe(false),
+  );
+
+  serverName = "Annual review";
+  await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
+  await screen.findByRole("heading", { name: serverName });
+  expect(screen.getByRole("textbox", { name: fields.name })).toHaveProperty("value", serverName);
+  expect(saveButton().hasAttribute("disabled")).toBe(true);
+});
+
+test("a cached episode with the same name and note does not inherit drafts", async () => {
+  const first = { ...episode, note: "Autumn visits" };
+  const other = {
+    ...first,
+    id: "00000000-0000-4000-8000-0000000000e2",
+    profileId: selfProfile.id,
+    endedOn: first.to,
+  };
+  const otherPath = `/episodes/${other.id}`;
+  familyNetwork({
+    [`GET ${path}`]: () => first,
+    [`GET ${otherPath}`]: () => other,
+  });
+  const { navigate } = await renderApp(path);
+  await userEvent.type(await screen.findByRole("textbox", { name: fields.name }), " draft");
+  await userEvent.type(screen.getByRole("textbox", { name: fields.note }), "Spring visits");
+  queryClient.setQueryData(["episodes", other.id], other);
+  await navigate(otherPath);
+
+  await screen.findByRole("button", { name: settings.reopen });
+  expect(screen.getByDisplayValue(other.name)).toBeTruthy();
+  expect(screen.getByDisplayValue(other.note)).toBeTruthy();
+  expect(saveButton().hasAttribute("disabled")).toBe(true);
+});
+
+test("a failed refresh keeps the loaded episode and settings note draft", async () => {
+  let failed = false;
+  familyNetwork({ [`GET ${path}`]: () => (failed ? problem(500) : episode) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  failed = true;
+  const queryKey = ["episodes", episode.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
+});
+
+test("a 404 on refresh removes the draft and the episode name from the breadcrumb", async () => {
+  let deleted = false;
+  familyNetwork({ [`GET ${path}`]: () => (deleted ? problem(404) : episode) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  const breadcrumb = screen.getByRole("navigation", { name: messages.en.shell.breadcrumb });
+  expect(within(breadcrumb).getByText(episode.name)).toBeTruthy();
+  deleted = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.notFoundTitle });
+  expect(within(breadcrumb).queryByText(episode.name)).toBeNull();
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+});
+
+test("a 401 during a sign-in outage clears the episode and draft", async () => {
+  let refused = false;
+  familyNetwork({
+    [`GET ${path}`]: () => {
+      if (!refused) return episode;
+      const key = "sb-localhost-auth-token";
+      const session = JSON.parse(localStorage.getItem(key) ?? "null");
+      const expired = { ...session, refresh_token: "episode-refresh", expires_at: 1 };
+      localStorage.setItem(key, JSON.stringify(expired));
+      signInUnavailable.set(undefined);
+      return problem(401);
+    },
+    "POST /auth/v1/token": () => problem(429),
+  });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  refused = true;
+  const queryKey = ["episodes", episode.id];
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
+      status: 401,
+      message: messages.en.common.signInUnavailable,
+    });
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+    expect(screen.queryByText(episode.name)).toBeNull();
+    expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+  });
+});
+
+test("a 403 removes the episode and draft and a later 500 cannot restore them", async () => {
+  let status = 200;
+  familyNetwork({ [`GET ${path}`]: () => (status === 200 ? episode : problem(status)) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  const queryKey = ["episodes", episode.id];
+  status = 403;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.loadError });
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+  expect(screen.queryByRole("heading", { name: episode.name })).toBeNull();
+
+  status = 500;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.queryByText(episode.name)).toBeNull();
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
 });
 
 test("a failed episode request has a page heading", async () => {

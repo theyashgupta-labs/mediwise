@@ -2,7 +2,7 @@
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -100,6 +100,7 @@ const auth = vi.hoisted(() => {
   const outages = new Set<() => void>();
   const listeners = new Set<(event: string, session: Session) => void>();
   return {
+    sessionStorageKey: "sb-localhost-auth-token",
     getSession: async () => ({ data: { session }, error }),
     onRefreshOutage(listener: () => void) {
       outages.add(listener);
@@ -141,7 +142,7 @@ async function signOut() {
   queryClient.setQueryData(["owner"], "A");
   expect(queryClient.getQueryData(["owner"])).toBe("A");
   auth.enter(null);
-  await vi.waitFor(() => expect(queryClient.getQueryData(["owner"])).toBeUndefined(), {
+  await vi.waitFor(() => expect(queryClient.getQueryState(["owner"])).toBeUndefined(), {
     timeout: 4000,
   });
   expect(router.state.location.pathname).toBe("/login");
@@ -205,6 +206,154 @@ function shareStorage() {
   };
 }
 
+function changeStorage(newValue: string | null, key = auth.sessionStorageKey) {
+  window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+}
+
+test.each(["SIGNED_IN", "INITIAL_SESSION", "TOKEN_REFRESHED", "USER_UPDATED", "storage"])(
+  "%s clears mounted and inactive data only when the account changes",
+  async (event) => {
+    const enter = (id: string) => {
+      if (event === "storage") changeStorage(JSON.stringify({ user: { id } }));
+      else auth.enter(id, event);
+    };
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...location, reload });
+    auth.enter("A", "INITIAL_SESSION");
+    reload.mockClear();
+    const storage = shareStorage();
+    storage.share("sample.pdf", Date.now());
+    signInUnavailable.set("Try later.");
+    renderHook(() => useCrumbLabel("/reports/a", "Sample panel")).unmount();
+    const queryKey = ["mounted"];
+    queryClient.setQueryData(queryKey, "A");
+    queryClient.setQueryData(["inactive"], "A");
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => pending,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const refresh = observer.refetch();
+      changeStorage("{");
+      changeStorage(null, "other");
+      enter("A");
+      expect(reload).not.toHaveBeenCalled();
+      expect(observer.getCurrentResult().data).toBe("A");
+      expect(queryClient.getQueryData(["inactive"])).toBe("A");
+      expect(storage.names()).toEqual(["mediwise-share"]);
+      expect(signInUnavailable.get()).toBe("Try later.");
+      expect(renderHook(useCrumbLabels).result.current.get("/reports/a")).toBe("Sample panel");
+      act(() => enter("B"));
+      expect(reload).toHaveBeenCalledOnce();
+      expect(observer.getCurrentResult().data).toBeUndefined();
+      expect(queryClient.getQueryData(["inactive"])).toBeUndefined();
+      expect(renderHook(useCrumbLabels).result.current.size).toBe(0);
+      expect(signInUnavailable.get()).toBeUndefined();
+      expect(storage.names()).toEqual([]);
+      finish("late A");
+      await refresh;
+      expect(observer.getCurrentResult().data).toBeUndefined();
+      expect(queryClient.getQueryState(queryKey)).toBeUndefined();
+    } finally {
+      unsubscribe();
+    }
+  },
+);
+
+test.each([
+  ["/ask?q=Sample+question", true],
+  ["/reset-password", false],
+  ["/auth/callback?next=%2Freports", false],
+  [`/share/${token}`, false],
+  ["/reports/r1", false],
+] as const)("an account switch on %s clears only the Ask destination", (path, replaceAsk) => {
+  const reload = vi.fn();
+  const replace = vi.fn();
+  const url = new URL(path, location.href);
+  vi.stubGlobal("location", { pathname: url.pathname, search: url.search, reload, replace });
+  auth.enter("A");
+  reload.mockClear();
+  replace.mockClear();
+  auth.enter("B");
+  if (replaceAsk) {
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/ask");
+    expect(reload).not.toHaveBeenCalled();
+  } else {
+    expect(reload).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+  }
+});
+
+test("removing the stored session signs out and forgets the last account", async () => {
+  auth.enter("A");
+  queryClient.setQueryData(["owner"], "A");
+  const observer = new QueryObserver(queryClient, { queryKey: ["owner"], enabled: false });
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    expect(observer.getCurrentResult().data).toBe("A");
+    auth.reset();
+    changeStorage(null);
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    await vi.waitFor(() => expect(queryClient.getQueryState(["owner"])).toBeUndefined(), {
+      timeout: 4000,
+    });
+    expect(router.state.location.pathname).toBe("/login");
+  } finally {
+    unsubscribe();
+  }
+  queryClient.setQueryData(["owner"], "signed out");
+  auth.enter("B");
+  expect(queryClient.getQueryData(["owner"])).toBe("signed out");
+});
+
+test("a mounted page empties without fetching again while sign-out opens login", async () => {
+  auth.enter("A");
+  const queryFn = vi.fn(async () => "A");
+  const options = { queryKey: ["mounted"], queryFn };
+  const observer = new QueryObserver(queryClient, options);
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("A"));
+    auth.enter(null);
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    observer.setOptions(options);
+    renderHook(() => useCrumbLabel("/reports/a", "Sample panel")).unmount();
+    await vi.waitFor(() => expect(queryClient.getQueryState(options.queryKey)).toBeUndefined(), {
+      timeout: 4000,
+    });
+    expect(router.state.location.pathname).toBe("/login");
+    expect(queryFn).toHaveBeenCalledOnce();
+    expect(renderHook(useCrumbLabels).result.current.size).toBe(0);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("a sign-in during login navigation refreshes the new account's mounted queries", async () => {
+  fakeNetwork({});
+  auth.enter("A");
+  auth.enter(null);
+  auth.enter("B");
+  const queryKey = ["mounted"];
+  queryClient.setQueryData(queryKey, "cached B");
+  const observer = new QueryObserver(queryClient, { queryKey, queryFn: async () => "fresh B" });
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    expect(observer.getCurrentResult().data).toBe("cached B");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("fresh B"), {
+      timeout: 4000,
+    });
+    expect(queryClient.getQueryData(queryKey)).toBe("fresh B");
+  } finally {
+    unsubscribe();
+  }
+});
+
 test("sign-out clears the sign-in outage message", async () => {
   auth.enter("A");
   signInUnavailable.set("Try later.");
@@ -233,6 +382,16 @@ test("the next account cannot take an unstamped report shared while signed out",
   await vi.waitFor(() => expect(storage.names()).toEqual([]));
 }, 10000);
 
+test("the next account keeps a fresh report shared while signed out", async () => {
+  const storage = shareStorage();
+  auth.enter("A");
+  await signOut();
+  storage.share("signed-out-panel.pdf", Date.now());
+  auth.enter("B");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(storage.names()).toEqual(["mediwise-share"]);
+}, 10000);
+
 test("sign-out removes the previous account's report title from breadcrumbs", async () => {
   const path = "/reports/owner-a";
   const title = "A private thyroid panel";
@@ -248,6 +407,7 @@ test("sign-out removes the previous account's report title from breadcrumbs", as
 }, 10000);
 
 test("a fresh share survives the initial session and sign-in", async () => {
+  await signOut();
   const storage = shareStorage();
   storage.share("fresh.pdf", Date.now());
   auth.enter(null, "INITIAL_SESSION");

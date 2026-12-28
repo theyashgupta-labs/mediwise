@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { dropRefused } from "@/config/query-client";
 import {
   createEpisode,
   deleteEpisode,
@@ -12,7 +13,7 @@ import {
 export function episodesQuery(profileId: string | undefined) {
   return queryOptions({
     queryKey: ["episodes", "profile", profileId],
-    queryFn: () => getEpisodes(profileId ?? ""),
+    queryFn: ({ client, queryKey }) => dropRefused(client, queryKey, getEpisodes(profileId ?? "")),
     enabled: Boolean(profileId),
   });
 }
@@ -22,7 +23,10 @@ export function useEpisodes(profileId: string | undefined) {
 }
 
 export function useEpisode(id: string) {
-  return useQuery({ queryKey: ["episodes", id], queryFn: () => getEpisode(id) });
+  return useQuery({
+    queryKey: ["episodes", id],
+    queryFn: ({ client, queryKey }) => dropRefused(client, queryKey, getEpisode(id)),
+  });
 }
 
 /**

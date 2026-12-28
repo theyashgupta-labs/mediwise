@@ -11,6 +11,8 @@ import {
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
+const senders = new Map<string, string>();
+
 /**
  * Builds the headers of every API call: the session token and the language the user picked.
  *
@@ -22,9 +24,10 @@ async function authHeaders(): Promise<Record<string, string>> {
   await new Promise((resume) => setTimeout(resume));
   const { data } = await supabase.auth.getSession();
   const language = { "Accept-Language": getLocale() };
-  return data.session
-    ? { ...language, Authorization: `Bearer ${data.session.access_token}` }
-    : language;
+  if (!data.session) return language;
+  const authorization = `Bearer ${data.session.access_token}`;
+  senders.set(authorization, data.session.user.id);
+  return { ...language, Authorization: authorization };
 }
 
 /**
@@ -33,7 +36,11 @@ async function authHeaders(): Promise<Record<string, string>> {
  * @remarks
  * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
  */
-async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
+async function authFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  retried = false,
+): Promise<Response> {
   const clearsAtStart = signInUnavailable.clearCount();
   const res = await fetch(input, init).catch(requestFailed);
   if (res.ok) {
@@ -43,12 +50,22 @@ async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
     if (isSignInOutage(error)) {
       const message = getT().common.signInUnavailable;
       if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
-      throw new Error(message);
+      throw Object.assign(new Error(message), { status: 401 });
     }
     if (data.session) {
-      const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
-      const sent = new Headers(headers).get("Authorization");
-      if (sent !== `Bearer ${data.session.access_token}`) return res;
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      const sent = headers.get("Authorization");
+      const current = `Bearer ${data.session.access_token}`;
+      if (sent !== current) {
+        const sender = sent && senders.get(sent);
+        if (!sender || sender !== data.session.user.id || retried) return res;
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method.toUpperCase() !== "GET") return res;
+        headers.set("Authorization", current);
+        return authFetch(input, { ...init, headers }, true);
+      }
     }
     await supabase.auth.signOut({ scope: "local" });
   } else if (res.status === 503) {

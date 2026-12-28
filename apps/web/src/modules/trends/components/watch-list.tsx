@@ -7,7 +7,7 @@ import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
-import { formatDelta } from "@/modules/markers";
+import { formatDelta, roundedDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
 import type { WatchItem } from "../types";
 
@@ -24,7 +24,11 @@ function WatchRow({ item }: { item: WatchItem }) {
       formatDelta(item.value, item.previous.value, item.precision),
       formatShortPlainDate(item.previous.date),
     );
-  const detail = change && item.direction === "worsening" ? text.worsening(change) : change;
+  const worsening =
+    item.direction === "worsening" &&
+    item.previous &&
+    roundedDelta(item.value, item.previous.value, item.precision) !== 0;
+  const detail = change && worsening ? text.worsening(change) : change;
   return (
     <Link
       to="/trends/$markerKey"

@@ -39,7 +39,7 @@ export function MarkerContainer() {
   );
 
   if (query.isPending) return <LoadingState variant="page" />;
-  if (query.isError) {
+  if (query.isError && query.data === undefined) {
     return (
       <ErrorState level={1} message={markersText.page.loadError} onRetry={() => query.refetch()} />
     );

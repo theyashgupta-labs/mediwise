@@ -9,6 +9,7 @@ import {
   type Snapshot,
   type SnapshotMarker,
 } from "./assistant.context.js";
+import { validateAnswer } from "./assistant.validator.js";
 
 const earlierId = "a0000000-0000-4000-8000-000000000001";
 const laterId = repeat.later.reportId;
@@ -180,6 +181,26 @@ function snapshot(): Snapshot {
 }
 
 describe("buildContext", () => {
+  test("reversed bounds cannot appear in assistant facts or support a numeric citation", () => {
+    const data = snapshot();
+    data.markers.push({
+      ...marker(yearlyId, "ferritin", 5, "risk"),
+      unit: "ng/mL",
+      labRangeLow: 30,
+      labRangeHigh: 13,
+      calibratedLow: 30,
+      calibratedHigh: 13,
+    });
+    const { text, refs } = buildContext(data);
+    const ref = refs.get("R3:ferritin")!;
+    expect(text).not.toContain("30 to 13");
+    expect(ref.fact).toContain("5 ng/mL risk");
+    expect(ref.fact).not.toContain("30 to 13");
+    expect(ref.numbers).toContain(5);
+    expect(ref.numbers).not.toContain(30);
+    expect(ref.numbers).not.toContain(13);
+  });
+
   test("reports are numbered oldest first and every reference kind maps to its source", () => {
     const { text, refs } = buildContext(snapshot());
     expect(text).toContain("R1: 10 Feb 2025, Lakeview Imaging.");
@@ -511,4 +532,47 @@ test("assistant facts omit clear alerts and follow the current printed line", ()
   scan.result = "New nodule.";
   expect(facts()[0]?.fact).toContain('Your ultrasound report says: "New nodule."');
   expect(facts()[0]?.fact).not.toContain(finding.body);
+});
+
+test("a settled chest X-ray leaves the CT mass open in the assistant context", () => {
+  const data = snapshot();
+  const [first, repeatScan] = data.studies;
+  const xray = { kind: "xray", bodyRegion: "Chest", findingsText: null };
+  data.studies = [
+    { ...first!, ...xray, impression: "A mass." },
+    { ...repeatScan!, ...xray, impression: "Normal chest X-ray." },
+    {
+      ...repeatScan!,
+      id: "ct",
+      reportId: yearlyId,
+      performedAt: "2025-08-04",
+      kind: "ct",
+      bodyRegion: "Chest",
+      impression: "A left lung mass.",
+    },
+  ];
+  const alert = data.findings[0]!;
+  data.findings = [
+    { ...alert, title: "The X-ray shows a mass" },
+    {
+      ...alert,
+      id: "open",
+      reportId: yearlyId,
+      title: "The CT shows a mass",
+      citedStudyIds: ["ct"],
+    },
+  ];
+
+  const context = buildContext(data);
+  expect(context.settled).toMatchObject([{ study: { kind: "xray", bodyRegion: "Chest" } }]);
+  const link = [...context.refs.values()].find((ref) => ref.settlement);
+  expect(link?.settlement).toBe(context.settled[0]);
+  const finding = [...context.refs].find(([, ref]) => ref.cite.target === "open")![0];
+  const check = (text: string, ref: string) =>
+    validateAnswer({ kind: "answer", sentences: [{ text, cites: [ref] }] }, context).problems;
+  expect(check("Your CT chest report prints a mass.", finding)).toEqual([]);
+  expect(check('The CT report prints "A left lung mass."', "R3:S1")).toEqual([]);
+  expect(check("Your X-ray prints a mass.", finding)).toContainEqual(
+    expect.objectContaining({ rule: "settled_as_current" }),
+  );
 });

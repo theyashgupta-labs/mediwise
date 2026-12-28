@@ -1,11 +1,14 @@
 import {
   type EnsureQueryDataOptions,
+  hashKey,
   MutationCache,
   type MutationMeta,
   type Query,
   QueryClient,
+  type QueryFilters,
   type QueryKey,
 } from "@tanstack/react-query";
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 
 function markQueriesStale(meta: MutationMeta | undefined) {
   void queryClient.invalidateQueries({ refetchType: "none" });
@@ -15,11 +18,28 @@ function markQueriesStale(meta: MutationMeta | undefined) {
 }
 
 const nonRetryableStatuses = new Set([400, 403, 404, 409, 422, 429]);
+const refusedErrors = new WeakSet<object>();
+const serverResults = new WeakMap<Query, number>();
+const droppedQueries = new WeakSet<Query>();
+
+export function errorStatus(error: unknown) {
+  if (typeof error !== "object" || error === null || !("status" in error)) return;
+  return typeof error.status === "number" ? error.status : undefined;
+}
+
+function hasRefusalStatus(error: unknown): error is object {
+  const status = errorStatus(error);
+  return status !== undefined && status < 500 && status !== 408;
+}
+
+function isRefused(error: unknown) {
+  return typeof error === "object" && error !== null && refusedErrors.has(error);
+}
 
 function shouldRetryQuery(failureCount: number, error: unknown) {
-  if (failureCount >= 3) return false;
-  if (typeof error !== "object" || error === null || !("status" in error)) return true;
-  return typeof error.status !== "number" || !nonRetryableStatuses.has(error.status);
+  if (failureCount >= 3 || isRefused(error)) return false;
+  const status = errorStatus(error);
+  return status === undefined || !nonRetryableStatuses.has(status);
 }
 
 export const queryClient = new QueryClient({
@@ -33,8 +53,19 @@ export const queryClient = new QueryClient({
 const loaderQueries = new WeakSet<Query>();
 
 queryClient.getQueryCache().subscribe((event) => {
-  if (event.type !== "updated" || event.action.type !== "invalidate") return;
+  if (event.type !== "updated") return;
   const { query } = event;
+  if (event.action.type === "success" && !event.action.manual) {
+    serverResults.set(query, (serverResults.get(query) ?? 0) + 1);
+    droppedQueries.delete(query);
+  } else if (droppedQueries.has(query) && query.state.data !== undefined) {
+    query.setState({ data: undefined, status: "error" });
+  }
+  if (event.action.type === "error" && isRefused(event.action.error)) {
+    query.setState({ data: undefined });
+    clearCrumbLabels();
+  }
+  if (event.action.type !== "invalidate") return;
   if (
     loaderQueries.has(query) &&
     query.getObserversCount() === 0 &&
@@ -59,4 +90,68 @@ export function ensureLoaderQuery<TData, TKey extends QueryKey>(
   const query = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
   if (query) loaderQueries.add(query);
   return pending;
+}
+
+export async function dropRefused<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  load: Promise<T>,
+): Promise<T> {
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  const count = query && serverResults.get(query);
+  try {
+    return await load;
+  } catch (error) {
+    if (hasRefusalStatus(error) && client.getQueryData(queryKey) !== undefined) {
+      refusedErrors.add(error);
+      if (errorStatus(error) !== 429 && query && serverResults.get(query) === count) {
+        droppedQueries.add(query);
+        query.setState({ data: undefined, status: "error", error: error as Error });
+        clearCrumbLabels();
+      }
+    }
+    throw error;
+  }
+}
+
+export function discardQueries(client: QueryClient, filters: QueryFilters) {
+  client.removeQueries({ ...filters, type: "inactive" });
+  void client.resetQueries({ ...filters, type: "active" });
+}
+
+export async function dropCachedCopies<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  load: Promise<T>,
+) {
+  function discardCopies() {
+    const sourceHash = hashKey(queryKey);
+    const copies = client.getQueryCache().findAll({
+      predicate: (query) => {
+        const [prefix] = query.queryKey;
+        const { data, fetchStatus, fetchFailureReason } = query.state;
+        return (
+          (prefix === "trends" || prefix === "markers") &&
+          query.queryHash !== sourceHash &&
+          data !== null &&
+          (data !== undefined ||
+            (fetchStatus === "fetching" && !hasRefusalStatus(fetchFailureReason)))
+        );
+      },
+    });
+    const matches = new Set(copies);
+    discardQueries(client, { predicate: (query) => matches.has(query) });
+  }
+
+  try {
+    const value = await load;
+    if (value === null) {
+      discardCopies();
+      clearCrumbLabels();
+    }
+    return value;
+  } catch (error) {
+    if (hasRefusalStatus(error)) discardCopies();
+    throw error;
+  }
 }

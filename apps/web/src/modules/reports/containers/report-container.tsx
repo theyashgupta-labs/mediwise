@@ -23,7 +23,7 @@ import { ReportLinks } from "../components/report-links";
 import { ReportNote } from "../components/report-note";
 import { ReportSummary } from "../components/report-summary";
 import { ReportTitle } from "../components/report-title";
-import { formatReportDate } from "../config/report";
+import { uniqueLabels } from "../config/report";
 import { useReportLinks } from "../hooks/use-report-links";
 import { useReportTranslation } from "../hooks/use-report-translation";
 import { useDeleteReport } from "../hooks/use-delete-report";
@@ -45,6 +45,7 @@ export function ReportContainer() {
   const { report, timedOut, retryLoad } = useReportDetail(reportId);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
+  const retryMatches = retry.variables === reportId;
   const remove = useDeleteReport();
   const saveNote = useUpdateReportNote();
   const saveTitle = useUpdateReportTitle();
@@ -61,18 +62,17 @@ export function ReportContainer() {
   if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.error instanceof ProblemError && report.error.status === 404) return <RouteNotFound />;
-  if (report.isError || timedOut) {
+  if ((report.isError && report.data === undefined) || timedOut) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
   const detail = report.data;
   const { header, status } = detail;
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
-  const linkCandidates = (peers.data ?? [])
-    .filter((item) => item.status === "done" && !excluded.has(item.id))
-    .map((item) => ({
-      id: item.id,
-      label: item.title ?? formatReportDate(item.collectedAt, item.createdAt),
-    }));
+  const done = (peers.data ?? []).filter((item) => item.status === "done");
+  const linkCandidates = Array.from(uniqueLabels(done, "link"))
+    .filter(([id]) => !excluded.has(id))
+    .map(([id, label]) => ({ id, label }));
+  const latestLink = links.link.submittedAt > links.update.submittedAt ? links.link : links.update;
   function setFilter(next: MarkerFilter) {
     void navigate({
       to: "/reports/$reportId",
@@ -124,8 +124,8 @@ export function ReportContainer() {
       {status === "failed" && (
         <ReportFailed
           message={report.data.error ?? t.readError}
-          retrying={retry.isPending}
-          retryError={retry.error?.message}
+          retrying={retryMatches && retry.isPending}
+          retryError={retryMatches ? retry.error?.message : undefined}
           onRetry={report.data.canRetry ? () => retry.mutate(reportId) : undefined}
         />
       )}
@@ -157,7 +157,7 @@ export function ReportContainer() {
                   candidates={linkCandidates}
                   onRetry={peers.failed ? peers.refetch : undefined}
                   busy={links.link.isPending || links.update.isPending}
-                  failed={links.link.isError || links.update.isError}
+                  failed={latestLink.isError && latestLink.variables.reportId === reportId}
                   onUpdate={(linkId, state) => links.update.mutate({ reportId, linkId, state })}
                   onLink={(otherId, kind) => links.link.mutate({ reportId, otherId, kind })}
                 />

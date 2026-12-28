@@ -2,6 +2,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import {
@@ -9,6 +10,7 @@ import {
   familyNetwork,
   me,
   memberProfile,
+  never,
   problem,
   renderApp,
   resetApp,
@@ -85,7 +87,10 @@ function network(assistantMe: object) {
   });
 }
 
-afterEach(resetApp);
+afterEach(() => {
+  resetApp();
+  signInUnavailable.set(undefined);
+});
 
 test("a report without a score shows its verdict without score details", async () => {
   const verdict =
@@ -148,6 +153,38 @@ test("a dropped original leaves the failure message without a retry button", asy
   await screen.findByText(error);
   expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
 });
+
+test.each(["failed", "pending"])(
+  "a %s retry stays on the original report after navigation",
+  async (state) => {
+    const first = { ...report, status: "failed" };
+    const second = {
+      ...first,
+      id: "00000000-0000-4000-8000-0000000000c2",
+      error: "The sample report could not be read.",
+    };
+    familyNetwork({
+      [`GET /reports/${first.id}`]: () => first,
+      [`GET /reports/${second.id}`]: () => second,
+      [`POST /reports/${first.id}/retry`]: state === "pending" ? never : () => problem(500),
+    });
+    const { navigate } = await renderApp(`/reports/${first.id}`);
+    const retry = { name: messages.en.report.readAgain };
+    await userEvent.click(await screen.findByRole("button", retry));
+    if (state === "pending") {
+      await waitFor(() =>
+        expect(screen.getByRole("button", retry)).toHaveProperty("disabled", true),
+      );
+    } else {
+      await screen.findByText(messages.en.common.requestFailed);
+    }
+
+    await navigate(`/reports/${second.id}`);
+    await screen.findByText(second.error);
+    expect(screen.queryByText(messages.en.common.requestFailed)).toBeNull();
+    expect(screen.getByRole("button", retry)).toHaveProperty("disabled", false);
+  },
+);
 
 test("a failed report skips the list of reports to link", async () => {
   const requests = familyNetwork({
@@ -613,6 +650,69 @@ test("the picker loads 30 siblings once and lists only eligible reports in order
   expect(requests.some(({ path }) => path.startsWith("/reports?"))).toBe(false);
 });
 
+test("the link picker shows upload dates for two siblings with the same title", async () => {
+  const sibling = {
+    id: "00000000-0000-4000-8000-0000000000c2",
+    status: "done",
+    title: "Thyroid panel",
+    collectedAt: "2026-07-01",
+    createdAt: "2026-07-03T12:00:00Z",
+  };
+  const items = [
+    sibling,
+    { ...sibling, id: "00000000-0000-4000-8000-0000000000c3", createdAt: "2026-07-02T12:00:00Z" },
+  ];
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => report,
+    "GET /reports/siblings": () => ({ items }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.links.otherReport;
+  await userEvent.click(await screen.findByRole("combobox", { name }));
+
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    "Thyroid panel, 3 Jul 2026",
+    "Thyroid panel, 2 Jul 2026",
+  ]);
+});
+
+test("the third report keeps its number when the second is already linked", async () => {
+  const sibling = {
+    status: "done",
+    title: "Thyroid panel",
+    collectedAt: "2026-07-01",
+  };
+  const upload = (id: string, minute: string) => ({
+    ...sibling,
+    id: `00000000-0000-4000-8000-0000000000${id}`,
+    createdAt: `2026-07-03T12:${minute}:00Z`,
+  });
+  const linked = upload("c3", "01");
+  const items = [upload("c4", "02"), linked, upload("c2", "00")];
+  const link = {
+    id: "00000000-0000-4000-8000-0000000000d1",
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+    role: "later",
+    other: { id: linked.id, title: linked.title, date: linked.collectedAt },
+  };
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
+    "GET /reports/siblings": () => ({ items }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.links.otherReport;
+  await userEvent.click(await screen.findByRole("combobox", { name }));
+
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    "Thyroid panel, 3 Jul 2026 (3)",
+    "Thyroid panel, 3 Jul 2026",
+  ]);
+});
+
 test("an open title field closes when the reader moves to another report", async () => {
   const otherId = "00000000-0000-4000-8000-0000000000c2";
   fakeNetwork({
@@ -680,6 +780,92 @@ describe("loading reports for the link picker", () => {
     status: "done",
     title: "Lipid panel",
   };
+  const link = {
+    id: "00000000-0000-4000-8000-0000000000d1",
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+    role: "later",
+    other: { id: newer.id, title: newer.title, date: "2026-07-01" },
+  };
+
+  async function failLink() {
+    let dismissed = false;
+    let olderDismissed = false;
+    const olderLink = { ...link, id: "00000000-0000-4000-8000-0000000000d2", role: "earlier" };
+    const other = { id: report.id, title: report.header.title, date: report.header.collectedAt };
+    familyNetwork({
+      ...otherSections,
+      [`GET /reports/${report.id}`]: () => (dismissed ? report : { ...report, links: [link] }),
+      [`GET /reports/${newer.id}`]: () => ({
+        ...report,
+        id: newer.id,
+        header: { ...report.header, title: newer.title },
+        links: [{ ...link, role: "earlier", other }],
+      }),
+      [`GET /reports/${newer.id}/share`]: () => [],
+      [`GET /reports/${older.id}`]: () => ({
+        ...report,
+        id: older.id,
+        header: { ...report.header, title: older.title },
+        links: olderDismissed ? [] : [olderLink],
+      }),
+      [`GET /reports/${older.id}/share`]: () => [],
+      "GET /reports/siblings": () => ({ items: [older] }),
+      [`POST /reports/${report.id}/links`]: () => problem(500),
+      [`PATCH /reports/${report.id}/links/${link.id}`]: () => {
+        dismissed = true;
+        return { ...link, state: "dismissed" };
+      },
+      [`PATCH /reports/${older.id}/links/${olderLink.id}`]: () => {
+        olderDismissed = true;
+        return { ...olderLink, state: "dismissed" };
+      },
+    });
+    const { navigate } = await renderApp(`/reports/${report.id}`);
+    await userEvent.click(await screen.findByRole("combobox", picker, { timeout: 10_000 }));
+    await userEvent.click(await screen.findByRole("option", { name: older.title }));
+    await userEvent.click(screen.getByRole("button", { name: text.add }));
+    expect((await screen.findByRole("alert")).textContent).toBe(text.failed);
+    return navigate;
+  }
+
+  async function dismissLink(name: string) {
+    await screen.findByRole("link", { name });
+    await userEvent.click(screen.getByRole("button", { name: text.dismiss }));
+    await waitFor(() => expect(screen.queryByRole("link", { name })).toBeNull());
+  }
+
+  test("dismissing another link clears the error from a failed link", async () => {
+    await failLink();
+    await dismissLink(text.repeatOf(newer.title));
+    expect(screen.queryByText(text.failed)).toBeNull();
+  });
+
+  test("dismissing a link on another report does not bring back a cleared error", async () => {
+    const navigate = await failLink();
+    await dismissLink(text.repeatOf(newer.title));
+    expect(screen.queryByText(text.failed)).toBeNull();
+
+    await navigate(`/reports/${older.id}`);
+    await dismissLink(text.repeatedIn(newer.title));
+
+    await navigate(`/reports/${report.id}`);
+    await screen.findByRole("heading", { level: 1, name: report.header.title });
+    await screen.findByRole("combobox", picker);
+    expect(screen.queryByText(text.failed)).toBeNull();
+  });
+
+  test("opening a linked report leaves the link error on the original report", async () => {
+    await failLink();
+    await userEvent.click(screen.getByRole("link", { name: text.repeatOf(newer.title) }));
+    const back = await screen.findByRole("link", { name: text.repeatedIn(report.header.title) });
+    expect(screen.queryByText(text.failed)).toBeNull();
+
+    await userEvent.click(back);
+    await screen.findByRole("heading", { level: 1, name: report.header.title });
+    expect((await screen.findByRole("alert")).textContent).toBe(text.failed);
+  });
 
   async function openLinks() {
     await renderApp(`/reports/${report.id}`);
@@ -748,14 +934,6 @@ describe("loading reports for the link picker", () => {
   });
 
   test("an existing link stays visible alongside the load error and retry button", async () => {
-    const link = {
-      id: "00000000-0000-4000-8000-0000000000d1",
-      kind: "repeat",
-      state: "confirmed",
-      createdBy: "user",
-      role: "later",
-      other: { id: newer.id, title: newer.title, date: "2026-07-01" },
-    };
     familyNetwork({
       ...otherSections,
       [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
@@ -776,17 +954,169 @@ test("a missing report shows the not-found page without a retry button", async (
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
 });
 
-test("a 404 on refetch replaces the cached report with the not-found page", async () => {
-  let deleted = false;
-  familyNetwork({ [`GET /reports/${report.id}`]: () => (deleted ? problem(404) : report) });
+test.each([200, 500, "network", 401] as const)(
+  "a token swap retries the report once and keeps the draft unless refused (%s)",
+  async (status) => {
+    const path = `/reports/${report.id}`;
+    let refreshing = false;
+    let attempts = 0;
+    familyNetwork({
+      [`GET ${path}`]: () => {
+        if (!refreshing) return report;
+        attempts++;
+        if (attempts === 1 || status === 401) {
+          const key = "sb-localhost-auth-token";
+          const session = JSON.parse(localStorage.getItem(key) ?? "null");
+          const token = attempts === 1 ? "new" : "latest";
+          localStorage.setItem(key, JSON.stringify({ ...session, access_token: token }));
+          return problem(401);
+        }
+        if (status === "network") throw new TypeError("Failed to fetch");
+        return status === 200 ? report : problem(status);
+      },
+    });
+    await renderApp(path);
+    const name = messages.en.report.note.label;
+    await userEvent.click(await screen.findByRole("heading", { name }));
+    await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    refreshing = true;
+    const queryKey = ["reports", report.id];
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(attempts).toBe(2);
+    if (status === 401) {
+      await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+      expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+      expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
+      expect(screen.queryByText(report.header.title)).toBeNull();
+      return;
+    }
+    expect(queryClient.getQueryState(queryKey)?.status).toBe(status === 200 ? "success" : "error");
+    expect(screen.getByRole("heading", { name: report.header.title })).toBeTruthy();
+    expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
+  },
+);
+
+test("a failed refresh keeps the loaded report and visit note draft", async () => {
+  let failed = false;
+  familyNetwork({ [`GET /reports/${report.id}`]: () => (failed ? problem(500) : report) });
   await renderApp(`/reports/${report.id}`);
-  await screen.findByTestId("report-done");
-  deleted = true;
-  await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  failed = true;
+  const queryKey = ["reports", report.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
+});
+
+test("a 404 removes the report and draft and a later 500 cannot restore them", async () => {
+  let status = 200;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => (status === 200 ? report : problem(status)),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  const queryKey = ["reports", report.id];
+  status = 404;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
   await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
   expect(screen.getByRole("link", { name: messages.en.shell.notFound.home })).toBeTruthy();
   expect(screen.queryByTestId("report-done")).toBeNull();
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
+
+  status = 500;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
+  expect(screen.queryByTestId("report-done")).toBeNull();
+});
+
+test("a 401 during a sign-in outage clears the report and draft", async () => {
+  let refused = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => {
+      if (!refused) return report;
+      const key = "sb-localhost-auth-token";
+      const session = JSON.parse(localStorage.getItem(key) ?? "null");
+      const expired = { ...session, refresh_token: "report-refresh", expires_at: 1 };
+      localStorage.setItem(key, JSON.stringify(expired));
+      signInUnavailable.set(undefined);
+      return problem(401);
+    },
+    "POST /auth/v1/token": () => problem(429),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  refused = true;
+  const queryKey = ["reports", report.id];
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
+      status: 401,
+      message: messages.en.common.signInUnavailable,
+    });
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+    expect(screen.queryByText(report.header.title)).toBeNull();
+    expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
+  });
+});
+
+test("a 403 on refresh replaces the cached report with the load error", async () => {
+  let forbidden = false;
+  familyNetwork({ [`GET /reports/${report.id}`]: () => (forbidden ? problem(403) : report) });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByTestId("report-done");
+  forbidden = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  expect(screen.queryByTestId("report-done")).toBeNull();
+});
+
+test("a refused report stays hidden after a 500 and a return to the page", async () => {
+  let status = 200;
+  const path = `/reports/${report.id}`;
+  familyNetwork({ [`GET ${path}`]: () => (status === 200 ? report : problem(status)) });
+  const { navigate } = await renderApp(path);
+  await screen.findByRole("heading", { level: 1, name: report.header.title });
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  const queryKey = ["reports", report.id];
+  status = 403;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  status = 500;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+
+  await navigate("/reports");
+  await screen.findByRole("heading", { level: 1, name: messages.en.reports.list.title });
+  await navigate(path);
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  expect(screen.queryByText(report.header.title)).toBeNull();
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
 });
 
 test("a 500 shows a page heading and a retry button", async () => {
@@ -796,6 +1126,56 @@ test("a 500 shows a page heading and a retry button", async () => {
     await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test("a failed retry after the 15 minute wait keeps the load error visible", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let failed = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () =>
+      failed ? problem(500) : { ...report, status: "processing" },
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  await act(async () => {
+    vi.advanceTimersByTime(15 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  const queryKey = ["reports", report.id];
+  await waitFor(() => expect(queryClient.isFetching({ queryKey, exact: true })).toBe(0));
+
+  failed = true;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
+});
+
+test("cancelling a retry after the wait expires keeps the load error visible", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const retry = vi.fn(never);
+  let expired = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => (expired ? retry() : { ...report, status: "processing" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  await act(async () => {
+    vi.advanceTimersByTime(15 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  const filters = { queryKey: ["reports", report.id], exact: true };
+  await waitFor(() => expect(queryClient.isFetching(filters)).toBe(0));
+
+  expired = true;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+  await act(() => queryClient.cancelQueries(filters));
+  expect(queryClient.getQueryState(filters.queryKey)?.status).toBe("success");
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
 });
 
 test.each(["queued", "processing"])("a %s report gets a fresh wait on retry", async (status) => {

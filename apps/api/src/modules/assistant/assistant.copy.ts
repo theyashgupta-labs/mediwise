@@ -4,7 +4,7 @@ export const refusalCopy: Record<AssistantRefusalKind, string> = {
   diagnosis:
     "MediWise cannot say if you have a condition. Only a doctor can make a diagnosis. You can ask about a value in your reports.",
   treatment:
-    "MediWise cannot suggest a medicine, a dose or a treatment. Ask your doctor before you change a medicine.",
+    "MediWise cannot suggest a medicine, a dose or a treatment. Ask your doctor before you change a medicine. If someone took too much, or feels very unwell, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
   worry: "MediWise cannot tell you how serious this is. Ask your doctor about this result.",
   prediction: "MediWise cannot predict your health. Ask your doctor about your risk.",
   not_in_data: "Your reports do not show this. MediWise answers only from the reports you added.",

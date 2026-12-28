@@ -16,7 +16,7 @@ import { formatReportDate } from "@/modules/reports";
 import { ChangeLabel } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
 import { TrendPoints } from "../components/trend-points";
-import { directionStyles, displayUnit } from "../config/trends";
+import { directionStyles, displayDirection, displayUnit } from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
 
 const route = getRouteApi("/_app/trends/$markerKey");
@@ -55,7 +55,7 @@ export function TrendContainer() {
 
   if (profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
-  if (trend.isError) {
+  if (trend.isError && trend.data === undefined) {
     return <ErrorState level={1} message={t.detail.loadError} onRetry={() => trend.refetch()} />;
   }
   if (!trend.data) {
@@ -71,6 +71,7 @@ export function TrendContainer() {
   }
 
   const data = trend.data;
+  const direction = displayDirection(data);
   const points = data.points.map((point) => ({
     ...point,
     date: formatReportDate(point.collectedAt, point.createdAt),
@@ -81,12 +82,12 @@ export function TrendContainer() {
       <div className="space-y-8">
         {data.change && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-muted-foreground">{t.direction[data.direction]}</span>
+            <span className="text-muted-foreground">{t.direction[direction]}</span>
             <ChangeLabel
               change={data.change}
               precision={data.precision}
               unit={data.unit}
-              className={cn("text-base", directionStyles[data.direction].text)}
+              className={cn("text-base", directionStyles[direction].text)}
             />
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>

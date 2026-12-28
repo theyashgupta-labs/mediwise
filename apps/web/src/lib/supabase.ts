@@ -55,6 +55,7 @@ async function isRefreshOutage(input: string, method: string | undefined, respon
 class BrowserAuthClient extends AuthClient {
   private readonly refreshOutages = createListeners();
   readonly onRefreshOutage = this.refreshOutages.subscribe;
+  readonly sessionStorageKey = this.storageKey;
   private readonly verifierKey = this.storageKey + "-code-verifier";
   private readonly verifiers = new WeakMap<Error, string>();
 

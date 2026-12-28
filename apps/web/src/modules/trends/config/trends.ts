@@ -1,14 +1,16 @@
+import { roundedTrendChange } from "@mediwise/shared";
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
 import { formatValue } from "@/modules/markers";
-import { formatReportDate } from "@/modules/reports";
+import { uniqueLabels } from "@/modules/reports";
 import type {
   Change,
   Comparison,
   CompareRow,
   Direction,
   ReportHeader,
+  TrendDetail,
   TrendItem,
   TrendSearch,
   TrendSort,
@@ -33,6 +35,14 @@ export function displayUnit(unit: string | null) {
   return unit && unit !== "ratio" ? unit : undefined;
 }
 
+export function roundedChange(change: Change, precision: number) {
+  return roundedTrendChange(change?.absolute ?? 0, precision);
+}
+
+export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {
+  return change && roundedChange(change, precision).absolute === 0 ? "stable" : direction;
+}
+
 /**
  * Formats a change with an explicit sign, the unit and the percent when it is known.
  *
@@ -40,11 +50,11 @@ export function displayUnit(unit: string | null) {
  * The change keeps at least 2 decimals, so 41.1 to 47.3 reads +6.2 even when the marker shows whole numbers.
  */
 export function formatChange(change: Change, precision: number, unit: string | null) {
-  const digits = Math.max(precision, 2);
-  if (!change || Number(change.absolute.toFixed(digits)) === 0) {
+  const { digits, absolute: rounded } = roundedChange(change, precision);
+  if (!change || rounded === 0) {
     return markersMessages(getT()).noChange;
   }
-  const sign = change.absolute > 0 ? "+" : "−";
+  const sign = rounded > 0 ? "+" : "−";
   const shown = displayUnit(unit);
   const absolute = `${sign}${formatValue(Math.abs(change.absolute), digits)}${shown ? ` ${shown}` : ""}`;
   return change.percent === null
@@ -88,7 +98,12 @@ export function sparklinePoints(values: number[], width: number, height: number)
 
 /** Writes a change as its percent when it has one, else as the full change. */
 export function formatShortChange(change: Change, precision: number, unit: string | null) {
-  if (!change || change.percent === null || Number(change.percent.toFixed(1)) === 0) {
+  if (
+    !change ||
+    roundedChange(change, precision).absolute === 0 ||
+    change.percent === null ||
+    Number(change.percent.toFixed(1)) === 0
+  ) {
     return formatChange(change, precision, unit);
   }
   const sign = change.percent > 0 ? "+" : "−";
@@ -115,33 +130,11 @@ export function summaryLine(summary: Comparison["summary"]) {
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
   return (
     (!category || item.category === category) &&
-    (!direction || item.direction === direction) &&
+    (!direction || displayDirection(item) === direction) &&
     (!status || item.latestStatus === status)
   );
 }
 
-/**
- * Labels each report by its title, or its date when it has none, keyed by report id.
- *
- * @remarks
- * Two reports with one title add the name of their first file, so the picker never shows one text twice.
- */
 export function reportLabels(reports: ReportHeader[]) {
-  const base = new Map(
-    reports.map((report) => [
-      report.id,
-      report.title ?? formatReportDate(report.collectedAt, report.createdAt),
-    ]),
-  );
-  const counts = new Map<string, number>();
-  for (const label of base.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return new Map(
-    reports.map((report) => {
-      const label = base.get(report.id)!;
-      return [
-        report.id,
-        counts.get(label)! > 1 && report.fileName ? `${label}, ${report.fileName}` : label,
-      ];
-    }),
-  );
+  return uniqueLabels(reports, "compare");
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
+import { normaliseValues } from "./normalise.js";
 import { assess, deviation, matchRange, selectRange, trendDirection } from "./status.js";
 import type { CalibratedRange, EngineProfile, MarkerStatus } from "./types.js";
 
@@ -15,6 +16,20 @@ function status(rawName: string, value: number, profile = adult, labRange?: Cali
     profile,
   ).result;
 }
+
+test("a reversed lab range preserves a text rule's watch status", () => {
+  const reading = { rawName: "Anti Hbs Titre", value: "<2.0" };
+  // Exercise the text rule without a catalog range taking precedence.
+  const entry = { ...findMarker(reading.rawName)!, ranges: [] };
+  const baseline = normaliseValues([reading]).normalised[0]!;
+  const reversed = normaliseValues([{ ...reading, labLow: 30, labHigh: 13 }]).normalised[0]!;
+  const expected = assess({ ...baseline, entry }, adult).result.status;
+  expect(expected).toBe("watch");
+  expect(assess({ ...reversed, entry }, adult)).toMatchObject({
+    unreadableLabRange: true,
+    result: { status: expected },
+  });
+});
 
 describe("selectRange", () => {
   test("an ancestry range wins over the general range", () => {
@@ -124,18 +139,56 @@ describe("deviation", () => {
     expect(deviation(135, closed)).toBe(0.5);
   });
 
+  test("a value just below the optimal bound keeps a negative deviation", () => {
+    expect(deviation(29.99, closed)).toBe(-0.001);
+  });
+
+  test("a value just above the optimal bound keeps a positive deviation", () => {
+    expect(deviation(100.01, closed)).toBe(0.001);
+  });
+
   test("a one-sided range measures against the bound itself", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
+
+  test.each([
+    [20, 30, 13, 0.588],
+    [5, 30, 13, -1.471],
+    [50, 30, 13, 2.176],
+    [0.5, 0, 0, Infinity],
+    [-0.5, 0, 0, -Infinity],
+  ])(
+    "deviation preserves magnitude and the outside direction for %s (%s to %s)",
+    (value, optimalLow, optimalHigh, expected) => {
+      expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
+    },
+  );
 });
 
 describe("trendDirection", () => {
   const band = { low: 135, high: 145 };
 
+  test("a drop in HbA1c below reversed bounds is worsening", () => {
+    expect(trendDirection("high_is_bad", 5, 3.5, 1, { low: 6, high: 4 })).toBe("worsening");
+  });
+
+  test.each([
+    [20, 5, "worsening"],
+    [12, 5, "worsening"],
+    [5, 12, "stable"],
+    [50, 40, "stable"],
+  ] as const)("ferritin from %i to %i with reversed bounds is %s", (from, to, expected) => {
+    expect(trendDirection("both", from, to, 1, { low: 30, high: 13 })).toBe(expected);
+  });
+
   test("a marker that is bad both ways improves when it moves toward the optimal range", () => {
     expect(trendDirection("both", 130, 133, 0, band)).toBe("improving");
     expect(trendDirection("both", 150, 155, 0, band)).toBe("worsening");
     expect(trendDirection("both", 138, 142, 0, band)).toBe("stable");
+  });
+
+  test("urine creatinine worsens when it falls from 19.9 to 19.7", () => {
+    expect(trendDirection("both", 19.9, 19.7, 1, { low: 20, high: 300 })).toBe("worsening");
   });
 
   test("a move that stays inside the optimal range is stable, whatever the direction", () => {

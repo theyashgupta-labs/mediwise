@@ -4,7 +4,7 @@ import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { api, request, send } from "./api";
 
 const auth = vi.hoisted(() => ({
-  session: null as { access_token: string } | null,
+  session: null as { access_token: string; user: { id: string } } | null,
   error: null as Error | null,
   signOut: vi.fn(async () => ({ error: null as Error | null })),
 }));
@@ -17,6 +17,8 @@ vi.mock("@/lib/supabase", () => ({
     },
   },
 }));
+
+const user = { id: "user-one" };
 
 function stubFetch(status: number, body = "{}") {
   const calls: Headers[] = [];
@@ -47,7 +49,7 @@ test("api client exposes GET /me", () => {
 });
 
 test("api client sends the access token of the current session", async () => {
-  auth.session = { access_token: "token-1" };
+  auth.session = { access_token: "token-1", user };
   const calls = stubFetch(200);
   await api.me.$get();
   expect(calls[0]?.get("Authorization")).toBe("Bearer token-1");
@@ -66,7 +68,7 @@ test("a 401 answer signs the user out", async () => {
 test("a late 401 for a tokenless request preserves a session refreshed in flight", async () => {
   vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
-    auth.session = { access_token: "refreshed" };
+    auth.session = { access_token: "refreshed", user };
     return new Response(null, { status: 401 });
   });
 
@@ -74,19 +76,59 @@ test("a late 401 for a tokenless request preserves a session refreshed in flight
   expect(auth.signOut).not.toHaveBeenCalled();
 });
 
-test("a late 401 for an old token preserves the newer session", async () => {
-  auth.session = { access_token: "old" };
+test.each([200, 401, 503])("a late 401 retries with the new token for %i", async (status) => {
+  auth.session = { access_token: "old", user };
+  const tokens: (string | null)[] = [];
+  const detail = "We cannot check your session. Try again later.";
   vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer old");
-    auth.session = { access_token: "new" };
+    tokens.push(new Headers(init?.headers).get("Authorization"));
+    if (tokens.length === 1) {
+      auth.session = { access_token: "new", user };
+      return new Response(null, { status: 401 });
+    }
+    if (status !== 503) return new Response(null, { status });
+    return Response.json({ code: "sign_in_unavailable", title: "Unavailable", detail }, { status });
+  });
+
+  const response = await api.me.$get();
+  expect(tokens).toEqual(["Bearer old", "Bearer new"]);
+  expect(response.status).toBe(status);
+  if (status === 401) expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  else expect(auth.signOut).not.toHaveBeenCalled();
+  expect(signInUnavailable.get()).toBe(status === 503 ? detail : undefined);
+});
+
+test("a second token swap stops retries and preserves the latest session", async () => {
+  auth.session = { access_token: "old", user };
+  const tokens: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    tokens.push(new Headers(init?.headers).get("Authorization"));
+    auth.session = { access_token: tokens.length === 1 ? "new" : "latest", user };
+    return new Response(String(tokens.length), { status: 401 });
+  });
+
+  const response = await api.me.$get();
+  expect(response.status).toBe(401);
+  expect(await response.text()).toBe("2");
+  expect(tokens).toEqual(["Bearer old", "Bearer new"]);
+  expect(auth.signOut).not.toHaveBeenCalled();
+});
+
+test("a late 401 after a user change leaves the new session alone without retrying", async () => {
+  auth.session = { access_token: "old", user };
+  const fetchMock = vi.fn(async () => {
+    auth.session = { access_token: "other", user: { id: "user-two" } };
     return new Response(null, { status: 401 });
   });
+  vi.stubGlobal("fetch", fetchMock);
+
   expect((await api.me.$get()).status).toBe(401);
+  expect(fetchMock).toHaveBeenCalledOnce();
   expect(auth.signOut).not.toHaveBeenCalled();
 });
 
 test("a 401 for a request with a token still signs out the current session", async () => {
-  auth.session = { access_token: "token-1" };
+  auth.session = { access_token: "token-1", user };
   const calls = stubFetch(401);
   await api.me.$get();
   expect(calls[0]?.get("Authorization")).toBe("Bearer token-1");
@@ -101,11 +143,12 @@ test("a missing session leaves no outage message even if local sign-out fails", 
   expect(signInUnavailable.get()).toBeUndefined();
 });
 
-test("a retryable session check replaces the 401 without signing out", async () => {
+test("a retryable session check preserves the 401 without signing out", async () => {
   auth.error = new AuthRetryableFetchError("Unavailable", 503);
   stubFetch(401, JSON.stringify({ title: "Unauthorized", detail: "Sign in to continue." }));
   const message = "We cannot check your session. Try again later.";
-  await expect(request(api.me.$get())).rejects.toThrow(new Error(message));
+  const pending = request(api.me.$get());
+  await expect(pending).rejects.toMatchObject({ status: 401, message });
   expect(auth.signOut).not.toHaveBeenCalled();
   expect(signInUnavailable.get()).toBe(message);
 });
@@ -152,7 +195,7 @@ test.each([
   fetchMock.mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal("fetch", fetchMock);
   const late = api.me.$get();
-  if (status === 401) await expect(late).rejects.toThrow(new Error(detail));
+  if (status === 401) await expect(late).rejects.toMatchObject({ status: 401, message: detail });
   else expect((await late).status).toBe(503);
   expect(auth.signOut).not.toHaveBeenCalled();
   expect(signInUnavailable.get()).toBeUndefined();
@@ -182,7 +225,7 @@ test("only an outage request started after the last success can restore the mess
 });
 
 test("a sign-in outage keeps the session and body until the next success", async () => {
-  auth.session = { access_token: "token-1" };
+  auth.session = { access_token: "token-1", user };
   const detail = "We cannot check your session. Try again later.";
   const body = { code: "sign_in_unavailable", title: "Service Unavailable", detail };
   stubFetch(503, JSON.stringify(body));

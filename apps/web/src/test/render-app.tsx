@@ -158,11 +158,15 @@ export async function switchProfile(name: RegExp) {
 /**
  * Stores a Supabase session the way the client does after sign-in, so no auth call is needed.
  */
-function storeSession(locale: Locale, metadata: Record<string, unknown> = {}) {
+function storeSession(
+  locale: Locale,
+  metadata: Record<string, unknown> = {},
+  accessToken = "test-access-token",
+) {
   localStorage.setItem(
     "sb-localhost-auth-token",
     JSON.stringify({
-      access_token: "test-access-token",
+      access_token: accessToken,
       refresh_token: "test-refresh-token",
       token_type: "bearer",
       expires_in: 3600,
@@ -179,6 +183,11 @@ function storeSession(locale: Locale, metadata: Record<string, unknown> = {}) {
       },
     }),
   );
+}
+
+export function refuseAfterTokenChange() {
+  storeSession("en", {}, crypto.randomUUID());
+  return problem(401);
 }
 
 /**

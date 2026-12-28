@@ -36,10 +36,10 @@ export function EpisodeContainer() {
   const episode = useEpisode(episodeId);
   const { update, remove } = useEpisodeMutations();
   useEntityProfile(episode.data?.profileId);
-  useCrumbLabel(`/episodes/${episodeId}`, episode.data?.name);
+  useCrumbLabel(`/episodes/${episodeId}`, episode.data === null ? null : episode.data?.name);
 
   if (episode.isPending) return <LoadingState variant="page" />;
-  if (episode.isError) {
+  if (episode.isError && episode.data === undefined) {
     return <ErrorState level={1} message={text.page.loadError} onRetry={() => episode.refetch()} />;
   }
   const data = episode.data;
@@ -65,7 +65,7 @@ export function EpisodeContainer() {
       <div className="space-y-8 lg:space-y-10">
         <EpisodeView episode={data} />
         <EpisodeSettings
-          key={`${data.name}:${data.note}`}
+          key={episodeId}
           name={data.name}
           note={data.note}
           ended={data.endedOn !== null}

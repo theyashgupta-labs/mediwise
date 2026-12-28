@@ -33,19 +33,53 @@ export function showStartupLoading(app: typeof router) {
 
 supabase.auth.onRefreshOutage(() => void router.invalidate());
 
-supabase.auth.onAuthStateChange((event, session) => {
-  if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) void syncLocale(session);
-  if (event !== "SIGNED_OUT") {
-    void clearExpiredShare();
-    return;
-  }
+let lastUserId: string | undefined;
+
+function dropAccountData() {
   signInUnavailable.set(undefined);
   clearLocaleSaveError();
   void clearSharedFiles();
-  void router.navigate({ to: "/login" }).then(() => {
+  clearCrumbLabels();
+  for (const query of queryClient.getQueryCache().getAll()) query.reset();
+}
+
+function changeAccount(id: string) {
+  if (lastUserId && lastUserId !== id) {
+    dropAccountData();
     queryClient.clear();
+    if (location.pathname === "/ask") location.replace("/ask");
+    else location.reload();
+  }
+  lastUserId = id;
+}
+
+function signedOut() {
+  lastUserId = undefined;
+  dropAccountData();
+  void router.navigate({ to: "/login" }).then(() => {
+    if (lastUserId) void queryClient.resetQueries();
+    else queryClient.clear();
     clearCrumbLabels();
   });
+}
+
+supabase.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_OUT") return signedOut();
+  if (session?.user.id) changeAccount(session.user.id);
+  if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) void syncLocale(session);
+  void clearExpiredShare();
+});
+
+window.addEventListener("storage", ({ key, newValue }) => {
+  if (key !== supabase.auth.sessionStorageKey) return;
+  if (newValue === null) return signedOut();
+  let id: unknown;
+  try {
+    id = JSON.parse(newValue)?.user?.id;
+  } catch {
+    return;
+  }
+  if (typeof id === "string" && id) changeAccount(id);
 });
 
 declare module "@tanstack/react-router" {

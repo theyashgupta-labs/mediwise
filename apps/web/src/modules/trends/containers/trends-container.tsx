@@ -45,7 +45,7 @@ function Content({ ready, trends }: ContentProps) {
   );
 
   if (!ready || trends.isPending) return <LoadingState variant="list" />;
-  if (trends.isError) {
+  if (!trends.data) {
     return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
   if (trends.data.reportCount < 2) {
