@@ -43,6 +43,20 @@ test("a HEAD request and a GET request together exhaust the same limit", async (
 
 const shareApp = new Hono().use(shareViewLimit).get("/", (c) => c.body(null, 204));
 
+test("the Hindi share limit message does not say that this link was opened too many times", async () => {
+  const headers = { "CF-Connecting-IP": "203.0.113.36", "Accept-Language": "hi" };
+  for (let i = 0; i < 60; i++) {
+    expect((await shareApp.request("/", { headers })).status).toBe(204);
+  }
+
+  const res = await shareApp.request("/", { headers });
+  expect(res.status).toBe(429);
+  expect(await res.json()).toMatchObject({
+    detail:
+      "पिछले एक घंटे में साझा लिंक के लिए हमें बहुत ज़्यादा अनुरोध मिले। बाद में फिर से कोशिश करें।",
+  });
+});
+
 test("missing and invalid CF-Connecting-IP share a limit despite changes to X-Forwarded-For", async () => {
   const open = (attempt: number) =>
     shareApp.request("/", { headers: { "X-Forwarded-For": `198.51.100.${attempt}` } });
