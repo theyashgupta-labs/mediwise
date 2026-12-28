@@ -450,6 +450,14 @@ const priorCystReference = describedPattern(
 );
 const organBeforeSize = new RegExp(`${sites.source} (?:is|are|measures?|span) ${qualifier}$`, "i");
 const organLabel = new RegExp(`${sites.source}: ${qualifier}$`, "i");
+const cystFinding = new RegExp(String.raw`\b(?:cysts?|${findingNoun})\b`);
+const findingAfterSize = String.raw`(?:[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
+const organMeasurement = new RegExp(
+  String.raw`(?:${sites.source}(?: (?:span|length|size))?|\b(?:left|right|lt|rt|other)(?: 1\b)?)` +
+    String.raw`(?: (?:measures?|measured|is|are|of):? | ?:? ?(?!${qualifier}${cystMeasurement},? ?${findingAfterSize}))` +
+    String.raw`${qualifier}${cystMeasurement}\b`,
+  "gi",
+);
 const standaloneSize = new RegExp(String.raw`^${cystMeasurement}(?:,|$| in (?:span|length)\b)`);
 const sizeAtLineEnd = new RegExp(
   String.raw`(: ${qualifier}${cystMeasurement}s?)\n(?![x×*]|by\b)`,
@@ -996,6 +1004,42 @@ function settleAlert(
     );
   }
 
+  function hasLargeFinding(text: string) {
+    let previous: Sites = [];
+    let previousOrganSize = false;
+    let finding = false;
+    for (const sentence of sentencesOf([text.replace(/\b(rt|lt|approx)\./gi, "$1")])) {
+      const named = sitesOf(sentence);
+      const direction = sides(sentence, []);
+      const context = named.length
+        ? named
+        : previous.map((site) => (direction.length ? { ...site, sides: direction } : site));
+      previous = named;
+      const digits = writtenSizesToDigits(sentence).replace(/(\d)(?=, *anechoic\b)/g, "$1 mm");
+      const sizes = digits.replace(organMeasurement, (size) =>
+        !previousOrganSize && /^other\b/i.test(size) ? size : " ",
+      );
+      previousOrganSize = sizes !== digits;
+      if (context.length && !overlapsAlert(context)) continue;
+      if (normalOrgans.test(digits) && !digits.includes("in size")) finding = false;
+      const clauses = digits.split(/[,;]|\b(?:but|however|although|though)\b/);
+      const positive = clauses.some((part) => {
+        const noun = cystFinding.exec(part);
+        if (!noun) return false;
+        const before = part.slice(0, noun.index);
+        if (negation.test(before) || linkOnlyNegation.test(before)) return false;
+        const after = part.slice(noun.index);
+        if (/\b(?:not|no longer|absent|resolved)\b/.test(after)) return false;
+        return !/\b(?:is|are|appears?) (?:normal|clear|unremarkable)\b/.test(after);
+      });
+      if (positive) finding = true;
+      else if (!finding || !/\b(?:largest|larger|ones?|other|more)\b/i.test(sentence)) continue;
+      else if (equipment.test(digits) || cystFinding.test(digits)) continue;
+      if (largestMm(sizes) >= cystLimit) return true;
+    }
+    return false;
+  }
+
   function conflicts(match: VisitStudy) {
     const summaries = [match.impression, match.result].filter(
       (text): text is string => !!text && sizedSummary(text, cystAlert),
@@ -1027,6 +1071,13 @@ function settleAlert(
       );
     }
     if (match.findings && blocks(match.findings, false)) return true;
+    if (
+      cystAlert &&
+      references.includes(measuredCystReference) &&
+      ((match.findings && hasLargeFinding(match.findings)) || summaries.some(hasLargeFinding))
+    ) {
+      return true;
+    }
     return summaries.some((text) => blocks(text, true));
   }
 

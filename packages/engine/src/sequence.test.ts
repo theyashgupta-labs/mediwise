@@ -994,6 +994,84 @@ describe("linked scans", () => {
       expect(cystSettlement(line)).toBeUndefined();
     });
 
+    if (field === "findings") {
+      test.each([
+        ["Liver: 45 mm, well defined anechoic area.", "open"],
+        ["Foci are seen in the liver. Liver measures 145 mm.", "settled"],
+        ["Foci are seen in the liver. Liver: 145 mm.", "settled"],
+        ["Foci are seen in the liver. Liver span 145 mm.", "settled"],
+        ["Foci are seen in the liver. Liver is 145 mm.", "settled"],
+      ])("the liver cyst alert for %j is %s", (line, state) => {
+        const { current, visit } = sideStudies("Liver", line, {
+          bodyRegion: "Liver",
+          impression: "Liver cyst 45 mm.",
+        });
+        expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
+      });
+
+      test.each([
+        "Right kidney is normal in size, shape and echotexture and shows anechoic foci, the largest measuring 45 mm.",
+        "Right kidney is normal in size with anechoic foci, the largest measuring 45 mm.",
+        "Right kidney is normal in size, shows anechoic foci, the largest measuring 45 mm.",
+        "Right kidney appears normal in size and shows anechoic foci, the largest measuring 45 mm.",
+        "Anechoic foci are seen in the right kidney. The largest measures 45 mm.",
+        "Anechoic foci are seen in the right kidney. The other measures 45 mm.",
+        "Anechoic foci are seen in the right kidney. The other one is 45 mm.",
+        "Anechoic foci are seen in the right kidney. The larger is 45 mm.",
+        "Anechoic foci are seen in the right kidney. One is 45 mm.",
+        "Anechoic foci are seen in the right kidney. Two more measure 45 mm.",
+        "Anechoic foci are seen in the right kidney. The remaining ones are 45 mm.",
+        "Anechoic foci are seen. The largest measures 30 millimetres.",
+        "Right kidney shows a well defined 45-mm anechoic area.",
+        "Right kidney: 45 mm, well defined anechoic area.",
+        "Right kidney: 45,anechoic area.",
+        "Right kidney measures 98 x 42 mm and shows foci. The largest measures 45 mm.",
+      ])("a finding at or above the limit keeps the cyst alert open in %j", (line) => {
+        expect(cystSettlement(line)).toBeUndefined();
+      });
+
+      test.each([
+        "Size: 102 x 44 mm.",
+        "It measures 102 x 44 mm.",
+        "RK - 102 x 44 mm.",
+        "Right kidney measures: 102 x 44 mm.",
+        "IVC 32 mm.",
+        "102 x 44 mm.",
+        "The left one measures 101 mm.",
+        "The right one measures 101 mm.",
+        "Right kidney measures 98 mm. The other measures 101 mm.",
+        "Right kidney measures 98 mm. The other one measures 101 mm.",
+      ])("a small focus leaves the alert settled before %j", (line) => {
+        expect(cystSettlement("Small focus of 4 mm in right kidney. " + line)?.state).toBe(
+          "settled",
+        );
+      });
+
+      test.each([
+        "Right kidney measures 98 x 42 mm, smaller area of scarring seen.",
+        "Anechoic foci are seen. Right kidney: 98 mm.",
+        "Anechoic foci are seen. Right kidney length is 98 mm.",
+        "Anechoic foci are seen. Right kidney is 98 mm.",
+        "Anechoic foci are seen. Kidneys: right 98 mm, left 101 mm.",
+        "Right kidney measures 98 mm with a small area of scarring. The left one measures 101 mm.",
+        "Anechoic foci are seen. Liver span 145 mm.",
+        "Anechoic foci are seen. Spleen is 110 mm.",
+        "No anechoic area is seen in the right kidney. The largest measures 45 mm.",
+        "Anechoic area not seen. The largest measures 45 mm.",
+        "Anechoic foci are seen in the right kidney. The largest measures 29 mm.",
+        "Anechoic foci are seen in the left kidney. The largest measures 45 mm.",
+        "Anechoic foci are seen in the liver. The largest measures 45 mm.",
+        "Right kidney shows foci. Left kidney is normal. The largest measures 45 mm.",
+      ])("the later findings leave the right renal cyst alert settled in %j", (line) => {
+        expect(cystSettlement(line)?.state).toBe("settled");
+      });
+
+      test("a later focus does not reopen a calculus alert", () => {
+        const line = "Anechoic foci are seen in the right kidney. The largest measures 45 mm.";
+        expect(kidneySettlement(line, kidneyAlert)?.state).toBe("settled");
+      });
+    }
+
     test.each([
       "One measuring 29 mm is seen in the spleen.",
       "A 29 mm anechoic area is seen in the liver.",
