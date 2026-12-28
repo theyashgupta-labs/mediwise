@@ -20,7 +20,6 @@ const senders = new Map<string, string>();
  * @remarks
  * The API writes catalog and report text in the `Accept-Language` locale, so the header carries the app choice, not the browser list.
  * It waits one task first, so the queries a new page starts in its commit run after the tab tap paints.
- * A switch during session lookup could send the previous account's request with the new account's token.
  */
 async function authHeaders(): Promise<Record<string, string>> {
   const accountChanged = watchAccount();
@@ -38,8 +37,7 @@ async function authHeaders(): Promise<Record<string, string>> {
  * Check the current session before signing out after a 401.
  *
  * @remarks
- * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
- * Account switches do not cancel mutations, so we buffer the full body before checking for a switch and dropping any late response that could write the previous account's data into the new account's cache.
+ * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must not sign out a newer session, restore a cleared outage message or write to the new cache after an account switch.
  */
 async function authFetch(
   input: RequestInfo | URL,
