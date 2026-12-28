@@ -3,6 +3,7 @@ import { formatCount } from "../locales";
 
 export const trends = {
   direction: { improving: "Improving", worsening: "Worsening", stable: "Stable" },
+  changedBy: (change: string) => `Changed by ${change}`,
   verdict: {
     improved: "Improved",
     worsened: "Worsened",

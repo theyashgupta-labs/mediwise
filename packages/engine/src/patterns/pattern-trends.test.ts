@@ -22,6 +22,8 @@ const ferritin = row("ferritin", 80, "optimal", [30, 150], "ng/mL");
 const lowHemoglobin = row("hemoglobin", 11, "watch", [13, 17], "g/dL");
 const highHsCrp = row("hs_crp", 4, "watch", [0, 1], "mg/L");
 const highCrp = row("crp", 12, "risk", [0, 5], "mg/L");
+const lowVitaminD = row("vitamin_d", 22, "watch", [30, 100], "ng/mL");
+const highPth = row("pth", 78, "watch", [15, 65], "pg/mL");
 
 function visit(reportId: string, date: string, markers: VisitMarker[]): AttentionVisit {
   return { reportId, date, markers };
@@ -101,6 +103,128 @@ describe("buildPatternTrends", () => {
       visit("b", "2026-03-05", [row("crp", 2, "optimal", [0, 5], "mg/L")]),
     ];
     expect(trend(fewer, "anaemia_of_inflammation")?.change).toBe("improving");
+  });
+
+  test("a PTH rise worsens the pattern when calcium and phosphorus leave on rounded zeros", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        row("calcium", 8.56, "watch", [8.6, 10.2], "mg/dL"),
+        row("phosphorus", 2.46, "watch", [2.5, 4.5], "mg/dL"),
+        row("pth", 40, "optimal", [15, 65], "pg/mL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("calcium", 8.6, "optimal", [8.6, 10.2], "mg/dL"),
+        row("phosphorus", 2.5, "optimal", [2.5, 4.5], "mg/dL"),
+        highPth,
+      ]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test("a large hs-CRP rise worsens the pattern when the CRP fall rounds to zero", () => {
+    const esr = row("esr", 25, "watch", [null, 15], "mm/hr");
+    const visits = [
+      visit("a", "2026-01-05", [
+        esr,
+        row("crp", 5.04, "watch", [null, 5], "mg/L"),
+        row("hs_crp", 0.5, "optimal", [null, 1], "mg/L"),
+      ]),
+      visit("b", "2026-03-05", [
+        esr,
+        row("crp", 5, "optimal", [null, 5], "mg/L"),
+        row("hs_crp", 6, "risk", [null, 1], "mg/L"),
+      ]),
+    ];
+    expect(trend(visits, "inflammation_signal")?.change).toBe("worsening");
+  });
+
+  test("a fall to critical calcium worsens the pattern even without calibrated bounds", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        highPth,
+        row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL"),
+      ]),
+      visit("b", "2026-03-05", [row("calcium", 5.5, "risk", [null, null], "mg/dL")]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test("calcium moving from equally far above to below the range adds a low match", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        highPth,
+        row("calcium", 10.6, "watch", [8.6, 10.2], "mg/dL"),
+      ]),
+      visit("b", "2026-03-05", [row("calcium", 8.2, "watch", [8.6, 10.2], "mg/dL")]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test("only a visible CRP rise or a first measurement makes an extra match worsening", () => {
+    const baseline = [ferritin, lowHemoglobin, highHsCrp];
+    const normal = row("crp", 5, "optimal", [0, 5], "mg/L");
+    const justHigh = row("crp", 5.04, "watch", [0, 5], "mg/L");
+    const change = (before: VisitMarker[], after: VisitMarker[]) =>
+      trend(
+        [visit("a", "2026-01-05", [...baseline, ...before]), visit("b", "2026-03-05", after)],
+        "anaemia_of_inflammation",
+      )?.change;
+
+    expect(change([], [justHigh])).toBe("worsening");
+    expect(change([normal], [highCrp])).toBe("worsening");
+    expect(change([normal], [justHigh])).toBe("stable");
+  });
+
+  test("shared markers decide the trend when CRP leaves the match but reads stable", () => {
+    const before = visit("a", "2026-01-05", [
+      ferritin,
+      lowHemoglobin,
+      highHsCrp,
+      row("crp", 5.04, "watch", [0, 5], "mg/L"),
+    ]);
+    const normal = row("crp", 5, "optimal", [0, 5], "mg/L");
+    const higher = row("hs_crp", 6, "watch", [0, 1], "mg/L");
+    const change = (...markers: VisitMarker[]) =>
+      trend([before, visit("b", "2026-03-05", [normal, ...markers])], "anaemia_of_inflammation")
+        ?.change;
+
+    expect.soft(change()).toBe("stable");
+    expect.soft(change(higher)).toBe("worsening");
+  });
+
+  test("the ratio trend compares tenths but keeps hundredths in the matched value", () => {
+    const hdl = row("hdl_cholesterol", 50, "optimal", [40, 80], "mg/dL");
+    const triglycerides = (value: number) =>
+      row("triglycerides", value, "watch", [0, 150], "mg/dL");
+    const visits = [
+      visit("a", "2026-01-05", [hdl, triglycerides(155.5)]),
+      visit("b", "2026-02-05", [triglycerides(157)]),
+      visit("c", "2026-03-05", [triglycerides(158)]),
+    ];
+
+    expect(trend(visits, "insulin_resistance")?.change).toBe("worsening");
+    expect(trend(visits.slice(0, 2), "insulin_resistance")).toMatchObject({
+      change: "stable",
+      matched: [{ unit: "ratio", value: 3.14 }],
+    });
+  });
+
+  test("a ratio crossing 3 in either direction stays stable when both rows show 3.0", () => {
+    const homa = row("homa_ir", 4, "watch", [0, 2], "index");
+    const hdl = row("hdl_cholesterol", 50, "optimal", [40, 80], "mg/dL");
+    const below = row("triglycerides", 149, "optimal", [0, 150], "mg/dL");
+    const above = row("triglycerides", 151, "watch", [0, 150], "mg/dL");
+    const visits = [
+      visit("a", "2026-01-05", [homa, hdl, below]),
+      visit("b", "2026-02-05", [above]),
+      visit("c", "2026-03-05", [below]),
+    ];
+
+    expect.soft(trend(visits.slice(0, 2), "insulin_resistance")?.change).toBe("stable");
+    expect.soft(trend(visits, "insulin_resistance")?.change).toBe("stable");
   });
 
   test("a ratio that rises because HDL drops makes the pattern worsening while triglycerides stay flat", () => {

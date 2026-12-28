@@ -21,7 +21,9 @@ const columns =
 const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const t = useT();
   const latest = item.points.at(-1);
-  const direction = trendsMessages(t).direction[displayDirection(item)];
+  const displayed = displayDirection(item);
+  const direction = trendsMessages(t).direction[displayed];
+  const stable = displayed === "stable";
   return (
     <Link
       to="/trends/$markerKey"
@@ -35,7 +37,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
       <span className="min-w-0">
         <span className="block font-medium break-words">{item.name}</span>
         <span className="block text-sm text-muted-foreground @2xl:hidden">
-          {direction}, {formatShortChange(item.change, item.precision, item.unit)}
+          {direction}, {formatShortChange(item.change, item.precision, item.unit, stable)}
         </span>
       </span>
       <span className="hidden text-sm text-muted-foreground @2xl:block">{direction}</span>
@@ -55,7 +57,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
         />
       </span>
       <span className="hidden text-right font-mono text-sm text-muted-foreground @2xl:block">
-        {formatChange(item.change, item.precision, item.unit)}
+        {formatChange(item.change, item.precision, item.unit, stable)}
       </span>
       <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
     </Link>
