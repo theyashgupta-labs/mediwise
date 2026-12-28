@@ -861,6 +861,9 @@ describe("linked scans", () => {
       "The liver shows 45, 20 and 12 mm ones.",
       "One measuring 4 to 2 cm is seen in the liver.",
       "2 more are seen in the liver. No free fluid. Liver measures 45 mm.",
+      "A 12 mm one is seen in the liver. Liver measures 45 mm.",
+      "The right one is seen in the right lower renal pole measuring 45 mm.",
+      "No calculus is seen, however both kidneys show anechoic foci. The left one measures 45 mm.",
       "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
@@ -897,6 +900,17 @@ describe("linked scans", () => {
       "Visualised areas of the pancreas are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
       "Liver is fatty with focal areas of sparing. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
       "Right kidney measures 98 x 42 mm with a small area of scarring. The left one measures 101 x 45 mm.",
+      "No calculus, hydronephrosis or focal lesion is seen in either kidney. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Both adnexal areas are clear. Right ovary measures 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "Visualised areas of both kidneys are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
+      "Left kidney shows a small focal area of scarring. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "A 5 mm echogenic focus is seen in the right kidney. Right ovary measures 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "Both kidneys are normal. The left one is seen in normal position measuring 101 mm.",
+      "Right kidney is seen in the right renal fossa, measuring 98 x 42 mm. The left one is seen in the left renal fossa, measuring 101 x 45 mm.",
+      "Both kidneys are normal. The left one is seen in the renal bed measuring 101 mm.",
+      "No calculus, hydronephrosis or focal lesion is seen in either kidney. The left one measures 101 mm.",
+      "Both adnexal areas are clear. The left one measures 34 x 20 mm.",
+      "Visualised areas of both kidneys are unremarkable. The left one measures 101 mm.",
     ])("the cyst alert stays settled for %j", (line) => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
