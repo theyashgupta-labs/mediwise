@@ -228,7 +228,7 @@ export async function exportMe(userId: string, withFiles = false) {
       ? normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "")
       : (row.printedValue != null && row.printedValue !== row.value) ||
         (row.valueText != null && typeof row.value === "number");
-    if (converted) {
+    if (isReversedRange(row.labRangeLow, row.labRangeHigh) && converted) {
       row.labRangeLow = null;
       row.labRangeHigh = null;
     }
