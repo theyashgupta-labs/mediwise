@@ -1084,3 +1084,55 @@ test.each([
     values.map((value) => [value, flag]),
   );
 });
+
+test("a printed hemoglobin suggestion yields to another suggested g/dL row", async () => {
+  const mappings = [0, 1].map((index) => ({ index, markerKey: "hemoglobin" }));
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  expect(
+    await mapMarkers(
+      [
+        { rawName: "Hb estimation", value: 14, unit: "gm%", pageIndex: 0 },
+        { rawName: "Sample B", value: 8, unit: "g/dL", pageIndex: 0 },
+      ],
+      reportUsage().map,
+    ),
+  ).toEqual([
+    { markerKey: null, suggested: false },
+    { markerKey: "hemoglobin", suggested: true },
+  ]);
+});
+
+test.each([
+  ["hemoglobin", "gm%", true],
+  ["hemoglobin", "mm/h", false],
+  ["esr", "mm/h", true],
+] as const)("suggested %s accepts %s only if it matches", async (key, unit, accepted) => {
+  const mappings = [{ index: 0, markerKey: key }];
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const row = { rawName: "Sample A", unit, value: 12, pageIndex: 0 };
+  expect(await mapMarkers([row], reportUsage().map)).toEqual([
+    { markerKey: accepted ? key : null, suggested: accepted },
+  ]);
+});
+
+test.each([
+  { rawName: "Pleural Fluid Hemoglobin", value: 1 },
+  { rawName: "Sample A", panel: "CSF", value: 1 },
+  { rawName: "Sample A", panel: "Pleural Fluid", value: "<1" },
+])("a printed unit cannot validate a fluid sample %j", async (sample) => {
+  const mappings = [{ index: 0, markerKey: "hemoglobin" }];
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const row = { ...sample, unit: "gm%", pageIndex: 0 };
+  expect(await mapMarkers([row], reportUsage().map)).toEqual([
+    { markerKey: null, suggested: false },
+  ]);
+});

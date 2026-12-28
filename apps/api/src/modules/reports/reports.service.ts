@@ -8,6 +8,7 @@ import {
   countsInScore,
   coverageCap,
   derived,
+  fitsSeries,
   freeT4Question,
   hedgeStoredQuestion,
   hindiScoreFormula,
@@ -15,6 +16,7 @@ import {
   isFlaggedOptimal,
   isLabEcg,
   isPrintedCountUnit,
+  isPrintedSpelling,
   isReversedRange,
   isWhiteCell,
   labRangeUnitChanged,
@@ -342,10 +344,15 @@ export async function getReportDetail(
   const withheld = rows.some(
     (marker) => marker.markerKey === "free_t4" && isFlaggedOptimal(marker),
   );
+  const needsProfile = rows.some((marker) => {
+    const entry = marker.markerKey && catalog.get(marker.markerKey)?.entry;
+    return entry && isPrintedSpelling(entry, marker.unit) && isFlaggedOptimal(marker);
+  });
   const read = buildReportDetail(
     report,
     merged.markers,
     followUps,
+    needsProfile ? await repo.findReportProfile(userId, id) : undefined,
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
     withheld,
@@ -524,6 +531,7 @@ function toStudy(study: Awaited<ReturnType<typeof repo.listStudies>>[number], lo
 }
 
 type StoredReport = Awaited<ReturnType<typeof getReport>>;
+type ReportProfile = Awaited<ReturnType<typeof repo.findReportProfile>> | undefined;
 type StoredMarker = Awaited<ReturnType<typeof repo.listReportMarkers>>[number];
 type StoredFollowUp = Awaited<ReturnType<typeof repo.listFollowUps>>[number];
 type StoredInsights = Awaited<ReturnType<typeof repo.findReportInsights>>;
@@ -562,11 +570,23 @@ function countFamily(key: string) {
   return key.replace(/_(pct|abs)$/, "");
 }
 
+function hasCatalogBounds(row: StoredMarker, entry: Marker, profile: ReportProfile) {
+  if (!isPrintedSpelling(entry, row.unit)) return true;
+  if (!profile || row.value === null) return false;
+  const range = matchRange(
+    entry,
+    { sex: profile.sex ?? "other", ancestry: profile.ancestry },
+    { value: row.value, status: "optimal", optimal: [row.calibratedLow, row.calibratedHigh] },
+  );
+  return range && (!range.sex || range.sex === profile.sex);
+}
+
 function toMarkerRow(
   row: StoredMarker,
   entry: Marker,
   locale: TextLocale,
   printedCountFamilies: Set<string>,
+  profile: ReportProfile,
 ) {
   const { labRangeLow: low, labRangeHigh: high } = row;
   const changedUnit = labRangeUnitChanged(row);
@@ -586,7 +606,8 @@ function toMarkerRow(
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
     ...(isFlaggedOptimal(row) &&
-      !printedCountFamilies.has(countFamily(entry.key)) && {
+      !printedCountFamilies.has(countFamily(entry.key)) &&
+      hasCatalogBounds(row, entry, profile) && {
         withheld: true,
       }),
     deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
@@ -619,6 +640,7 @@ function buildReportDetail(
   report: StoredReport,
   rows: StoredMarker[],
   storedFollowUps: StoredFollowUp[],
+  profile: ReportProfile,
   insights?: StoredInsights,
   locale: TextLocale = "en",
   withheldFreeT4 = false,
@@ -653,7 +675,7 @@ function buildReportDetail(
     }
     if (row.derived && countsInScore(known.entry)) {
       derivedRows.push({
-        row: toMarkerRow(row, known.entry, locale, printedCountFamilies),
+        row: toMarkerRow(row, known.entry, locale, printedCountFamilies, profile),
         order: known.order,
       });
       continue;
@@ -661,7 +683,7 @@ function buildReportDetail(
     if (seen.has(known.entry.key) && !showExtraWhiteCell(row)) continue;
     seen.add(known.entry.key);
     mapped.push({
-      row: toMarkerRow(row, known.entry, locale, printedCountFamilies),
+      row: toMarkerRow(row, known.entry, locale, printedCountFamilies, profile),
       entry: known.entry,
       order: known.order,
     });
@@ -774,7 +796,14 @@ export async function getMarkerDetail(
   ]);
   const date = report.collectedAt ?? report.createdAt.toISOString().slice(0, 10);
   const merged = mergeEcg(rows, studies, date);
-  const detail = buildReportDetail(report, merged.markers, storedFollowUps, undefined, locale);
+  const detail = buildReportDetail(
+    report,
+    merged.markers,
+    storedFollowUps,
+    profile,
+    undefined,
+    locale,
+  );
   const measured = detail.categories.flatMap((category) => category.markers);
   const ordered = [...measured, ...detail.derived];
   const index = ordered.findIndex((row) => row.markerKey === markerKey);
@@ -813,9 +842,13 @@ export async function getMarkerDetail(
           },
         )
       : undefined;
+  const selected = merged.markers
+    .filter((row) => row.markerKey === markerKey)
+    .toSorted((a, b) => preference(a) - preference(b))[0];
   const history = new Map<string, { point: HistoryPoint; rank: number }>();
   for (const row of await repo.listMarkerHistory(userId, profile.id, markerKey)) {
-    if (row.value === null || row.unit !== marker.unit) continue;
+    if (row.value === null) continue;
+    if (row.unit !== marker.unit && (!selected || !fitsSeries(entry, row, selected))) continue;
     const { reportId, collectedAt, createdAt, value } = row;
     const date = collectedAt ?? createdAt.toISOString().slice(0, 10);
     const kept = history.get(date);

@@ -99,7 +99,16 @@ function repeatedMarker(key: string, all: Point[]) {
   const first = comparable[0];
   const last = comparable.at(-1);
   if (!first || !last || comparable.length < 2) return [];
-  const direction = rowTrendDirection(entry, first.value, last.value, lastRow);
+  const direction = rowTrendDirection(entry, first.value, last.value, lastRow, undefined, {
+    baseline: first,
+    skipped: all.filter(
+      (row) =>
+        row.date > first.date &&
+        row.date < last.date &&
+        row.value !== null &&
+        !fitsSeries(entry, row, lastRow),
+    ),
+  });
   const withheld = [first, last].some((row) => isFlaggedOptimal({ ...row, markerKey: key }));
   return [
     {

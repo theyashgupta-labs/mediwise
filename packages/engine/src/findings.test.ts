@@ -1413,3 +1413,41 @@ test("a scan link keeps the extra glucose watch on the report and its shared cop
     );
   }
 });
+
+test("a change uses the intervening blood result and prints each unit", () => {
+  const old = visit("2025-01-01", [marker("hemoglobin", 8, "g/dL", "risk", [13, 17])]);
+  const middle = visit("2025-02-01", [marker("hemoglobin", 14, "gm%", "optimal", [13, 17])]);
+  const fluid = visit("2025-03-01", [marker("hemoglobin", 1, "gm%", null)]);
+  const last = visit("2025-04-01", [marker("hemoglobin", 12, "g/dL", "watch", [13, 17])]);
+  const change = buildFindings(last, [fluid, middle, old], []).findings.find(
+    (item) => item.kind === "change",
+  );
+  expect(change?.title).toMatch(/worsening.*14 gm%.*12 g\/dL/);
+  expect(buildFindings(middle, [old], []).findings[0]?.title).toMatch(/8 g\/dL.*14 gm%/);
+  expect(buildFindings(fluid, [old], []).findings).not.toContainEqual(
+    expect.objectContaining({ kind: "change" }),
+  );
+});
+
+test("an unchecked printed result blocks only improving changes across that visit", () => {
+  const old = visit("2025-01-01", [marker("hemoglobin", 8, "g/dL", "risk", [13, 17])]);
+  const missing = visit("2025-02-01", [marker("hemoglobin", 14, "gm%", null)]);
+  const current = visit("2025-03-01", [marker("hemoglobin", 12, "g/dL", "watch", [13, 17])]);
+  const changes = (earlier: Visit[]) =>
+    buildFindings(current, earlier, []).findings.filter((item) => item.kind === "change");
+  expect(changes([missing, old])).toEqual([]);
+  expect(changes([old])).toMatchObject([{ direction: "improving" }]);
+  const other = visit("2025-02-01", [marker("esr", 14, "mm/h", null)]);
+  expect(changes([other, old])).toMatchObject([{ direction: "improving" }]);
+});
+
+test("lower blood hemoglobin after fluid in gm% has no improving finding", () => {
+  const old = visit("2025-01-01", [marker("hemoglobin", 22, "g/dL", "risk", [13, 17])]);
+  const fluid = visit("2025-02-01", [marker("hemoglobin", 21, "gm%", null)]);
+  const blood = visit("2025-03-01", [marker("hemoglobin", 18, "gm%", "watch", [13, 17])]);
+  for (const earlier of [[fluid], [fluid, old]]) {
+    expect(buildFindings(blood, earlier, []).findings).not.toContainEqual(
+      expect.objectContaining({ kind: "change", direction: "improving" }),
+    );
+  }
+});

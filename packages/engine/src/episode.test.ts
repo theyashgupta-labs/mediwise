@@ -140,6 +140,31 @@ describe("buildEpisode", () => {
     ]);
   });
 
+  test("an episode cannot improve across an omitted printed fluid reading", () => {
+    const first = { ...hb, value: 8, unit: "g/dL" };
+    const fluid = { ...hb, value: 14, unit: "gm%", panel: "Pleural Fluid" };
+    const last = { ...hb, value: 12, unit: "g/dL" };
+    expect(repeated(first, fluid, last)).toMatchObject([
+      { direction: "stable", points: [{ value: 8 }, { value: 12 }] },
+    ]);
+    expect(repeated(first, fluid, { ...last, value: 7 })).toMatchObject([
+      { direction: "worsening" },
+    ]);
+    expect(repeated(fluid, first, last)).toMatchObject([{ direction: "improving" }]);
+  });
+
+  test("an episode keeps both gm% points without claiming improvement from fluid", () => {
+    const fluid = { ...hb, value: 21, unit: "gm%", panel: "Pleural Fluid" };
+    const blood = { ...hb, value: 18, unit: "gm%" };
+    expect(repeated(fluid, blood)).toMatchObject([
+      { direction: "stable", points: [{ value: 21 }, { value: 18 }] },
+    ]);
+    expect(repeated({ ...fluid, value: 14 }, blood)).toMatchObject([{ direction: "worsening" }]);
+    expect(repeated({ ...fluid, panel: "Blood" }, blood)).toMatchObject([
+      { direction: "improving" },
+    ]);
+  });
+
   test("an unchecked latest reading keeps only its exact unit spelling", () => {
     const series = repeated(
       { ...hb, value: 14, unit: "g/dL" },

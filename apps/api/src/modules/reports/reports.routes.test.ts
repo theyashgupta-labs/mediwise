@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
+import { type EngineValue, runEngine } from "@mediwise/engine";
 import { policyVersion } from "@mediwise/shared";
 import { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -1943,6 +1944,77 @@ test.each([
       unreadLabRange: { printed: expected },
     },
   });
+});
+
+async function printedMarkerDetail(sex: "other" | "male", input: EngineValue) {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const result = runEngine({
+    profile: { ageYears: 35, sex, ancestry: "unknown" },
+    values: [input],
+  }).markers[0]!;
+  store.markerRows.push(
+    stored({
+      markerKey: result.markerKey,
+      rawName: input.rawName,
+      value: result.value,
+      unit: result.unit,
+      printedValue: input.value,
+      printedUnit: input.unit,
+      labRangeLow: result.labRange?.low ?? null,
+      labRangeHigh: result.labRange?.high ?? null,
+      status: result.status === "unknown" ? null : result.status,
+      calibratedLow: result.calibrated?.optimalLow ?? null,
+      calibratedHigh: result.calibrated?.optimalHigh ?? null,
+    }),
+  );
+  const res = await call("GET", `/reports/${body.id}/markers/${result.markerKey}`);
+  return res.json();
+}
+
+test.each([
+  { rawName: "Hb", value: 14, unit: "gm%", labLow: 13, labHigh: 17 },
+  { rawName: "ESR", value: 10, unit: "mm/h", labLow: 0, labHigh: 15 },
+])("unflagged $rawName in $unit shows could not check when sex is unset", async (row) => {
+  const detail = await printedMarkerDetail("other", row);
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, unit: row.unit, value: row.value },
+    scoredUnknown: false,
+  });
+  expect(detail).not.toHaveProperty("marker.withheld");
+});
+
+test("flagged Hb in gm% keeps the lab flag explanation when the ranges match", async () => {
+  const detail = await printedMarkerDetail("male", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 16.5,
+    flag: "abnormal",
+  });
+  expect(detail).toMatchObject({
+    marker: { status: "unknown", calibratedRange: null, withheld: true, unit: "gm%", value: 14 },
+    scoredUnknown: false,
+  });
+});
+
+test("report detail does not attribute lab-only printed Hb bounds to a flag", async () => {
+  await printedMarkerDetail("other", {
+    rawName: "Hb",
+    value: 14,
+    unit: "gm%",
+    labLow: 13,
+    labHigh: 17,
+  });
+  const detail = (await (await call("GET", `/reports/${store.reports[0]!.id}`)).json()) as Detail;
+  const marker = detail.categories[0]?.markers[0];
+  expect(marker).toMatchObject({
+    markerKey: "hemoglobin",
+    status: "unknown",
+    calibratedRange: null,
+  });
+  expect(marker).not.toHaveProperty("withheld");
 });
 
 test.each([
