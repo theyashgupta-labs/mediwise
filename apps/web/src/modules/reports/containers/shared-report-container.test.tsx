@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
@@ -7,6 +7,8 @@ import { queryClient } from "@/config/query-client";
 import { fakeNetwork, problem, renderApp, resetApp } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
+
+const pageWarning = "We could not check every page of this report.";
 
 afterEach(resetApp);
 
@@ -16,6 +18,7 @@ test("an ended share link has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "This link has ended" }),
   ).toBeTruthy();
+  expect(screen.queryByText(pageWarning)).toBeNull();
 });
 
 test("a failed shared report request has a page heading", async () => {
@@ -29,6 +32,7 @@ test("a failed shared report request has a page heading", async () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "We could not load this report." }),
     ).toBeTruthy();
+    expect(screen.queryByText(pageWarning)).toBeNull();
   } finally {
     vi.useRealTimers();
   }
@@ -71,6 +75,34 @@ const shared = {
   },
 };
 
+test.each([
+  ["en", pageWarning],
+  ["hi", "हम इस रिपोर्ट का हर पेज नहीं जाँच सके।"],
+] as const)(
+  "a share warns once in %s on screen and in print only after the report loads",
+  async (locale, warning) => {
+    let release: () => void = () => {};
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fakeNetwork({
+      "GET /share/sample": async () => {
+        await ready;
+        return { ...shared, report: { ...shared.report, unchecked: true } };
+      },
+    });
+    await renderApp("/share/sample", { signedIn: false, locale });
+    expect(await screen.findByText(messages[locale].common.loading)).toBeTruthy();
+    expect(screen.queryByText(warning)).toBeNull();
+    release();
+    const article = await screen.findByTestId("report-export");
+    const pages = screen.getByTestId("export-pages");
+    await waitFor(() => expect(pages.childElementCount).toBeGreaterThan(0));
+    expect.soft(within(article).queryAllByText(warning)).toHaveLength(1);
+    expect(within(pages).queryAllByText(warning)).toHaveLength(1);
+  },
+);
+
 test.each(["en", "hi"] as const)("an offline share in %s opens once on retry", async (locale) => {
   const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   try {
@@ -89,6 +121,7 @@ test.each(["en", "hi"] as const)("an offline share in %s opens once on retry", a
     window.dispatchEvent(new Event("online"));
     await userEvent.click(retry);
     expect(await screen.findByTestId("report-export")).toBeTruthy();
+    expect(screen.queryByText(pageWarning)).toBeNull();
     expect(requests.filter(({ path }) => path === "/share/sample")).toHaveLength(1);
   } finally {
     connection.mockRestore();

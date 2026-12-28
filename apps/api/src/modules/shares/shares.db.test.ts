@@ -752,6 +752,55 @@ test.each([
   },
 );
 
+const clearVerdict = "All 3 markers sit in your calibrated ranges. Nothing needs to move first.";
+
+test.each([
+  { name: "one unread page", pages: ["lab_panel", "other"], verdict: clearVerdict },
+  {
+    name: "several unread pages",
+    pages: ["lab_panel", "other", "raw_image"],
+    verdict: clearVerdict,
+  },
+  {
+    name: "an uncited lab page",
+    pages: ["lab_panel", "lab_panel"],
+    verdict: "We could not check 1 page.",
+  },
+] as const)("the doctor and share exports flag $name", async ({ pages, verdict }) => {
+  const { owner, reportId, reportFileId, token } = await sharePanel(optimal);
+  await db.update(reports).set({ verdict }).where(eq(reports.id, reportId));
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: [...pages] })
+    .where(eq(reportFiles.id, reportFileId));
+
+  const detail = await getReportDetail(owner, reportId);
+  const shared = await getSharedExport(token);
+  expect.soft(detail).toMatchObject({ unchecked: true });
+  expect.soft(shared.report).toMatchObject({ unchecked: true });
+
+  await db.update(reports).set({ verdict: clearVerdict }).where(eq(reports.id, reportId));
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: ["lab_panel"] })
+    .where(eq(reportFiles.id, reportFileId));
+  expect(await getReportDetail(owner, reportId)).not.toHaveProperty("unchecked");
+  expect((await getSharedExport(token)).report).not.toHaveProperty("unchecked");
+});
+
+test("both exports flag a saved study with page classes and no verdict", async () => {
+  const { owner, reportId, reportFileId, token } = await sharePanel([], "Normal.");
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: ["imaging_report"] })
+    .where(eq(reportFiles.id, reportFileId));
+
+  const detail = await getReportDetail(owner, reportId);
+  expect(detail.verdict).toBeNull();
+  expect.soft(detail).toMatchObject({ unchecked: true });
+  expect((await getSharedExport(token)).report).toMatchObject({ unchecked: true });
+});
+
 test("good news on a healthy shared report has an empty body", async () => {
   const { report } = await sharePanel(optimal);
   expect(report.findings).toContainEqual(expect.objectContaining({ kind: "good_news", body: "" }));

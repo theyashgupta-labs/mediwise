@@ -99,6 +99,7 @@ export const reports: Messages["reports"] = {
     endedBody: "जिसने आपको यह लिंक भेजा, उनसे नया लिंक माँगें।",
   },
   export: {
+    unchecked: review("हम इस रिपोर्ट का हर पेज नहीं जाँच सके।"),
     title: "रिपोर्ट का सारांश",
     downloadPdf: "PDF डाउनलोड करें",
     pdfHint: "प्रिंट विंडो में Save as PDF चुनें। फ़ोन पर Share चुनें।",

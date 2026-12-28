@@ -8,6 +8,7 @@ import {
   type ProfileUpdate,
 } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
+import { savedReportPages } from "../reports/index.js";
 import { isVital } from "../studies/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
@@ -29,7 +30,11 @@ export async function ensureSelfProfile(userId: string, email: string, name?: st
 /** Profile lists may load before /me creates the self profile. */
 export async function listProfiles(userId: string, email: string, name?: string) {
   await ensureSelfProfile(userId, email, name);
-  return repo.listProfilesByOwner(userId);
+  const rows = await repo.listProfilesByOwner(userId);
+  return rows.map(({ exportReports, ...profile }) => {
+    const warnings = exportReports?.filter((row) => savedReportPages(row).unchecked).length ?? 0;
+    return { ...profile, valueCount: profile.valueCount + warnings };
+  });
 }
 
 /** The plan limit tolerates concurrent inserts taking seven profiles to nine. */
@@ -160,22 +165,32 @@ function reportCells(report: ExportReport) {
 /** A profile has only a few thousand values, so the CSV fits in memory. */
 export async function exportProfileCsv(userId: string, id: string) {
   await getOwnedProfile(userId, id);
-  const { noteRows, markerRows, studyRows, measurementRows } = await repo.listExportRows(
+  const { reportRows, markerRows, studyRows, measurementRows } = await repo.listExportRows(
     userId,
     id,
   );
   const rows = [
-    ...noteRows.map((row) => ({
-      ...reportCells(row),
-      type: "note",
-      key: null,
-      name: null,
-      value: row.note,
-      unit: null,
-      status: null,
-      printedRange: null,
-      calibratedRange: null,
-    })),
+    ...reportRows.flatMap((row) => {
+      const cells = {
+        ...reportCells(row),
+        key: null,
+        name: null,
+        unit: null,
+        status: null,
+        printedRange: null,
+        calibratedRange: null,
+      };
+      const lines = [];
+      if (savedReportPages(row).unchecked) {
+        lines.push({
+          ...cells,
+          type: "warning",
+          value: "We could not check every page of this report.",
+        });
+      }
+      if (row.note !== null) lines.push({ ...cells, type: "note", value: row.note });
+      return lines;
+    }),
     ...markerRows.map((row) => ({
       ...reportCells(row),
       type: row.markerKey && isVital(row.markerKey) ? "vital" : "marker",

@@ -181,7 +181,7 @@ async function history() {
     bodyRegion: "Chest",
     impressionText: "=No active lesion",
   });
-  return { owner, reportId, path: `/${profileId}/export.csv` };
+  return { owner, profileId, panel, reportId, path: `/${profileId}/export.csv` };
 }
 
 test("CSV rows quote the panel lab and keep the imaging lab on the study", async () => {
@@ -197,6 +197,47 @@ test("CSV rows quote the panel lab and keep the imaging lab on the study", async
     `study,2025-02-14,${title},Lakeview Imaging,xray,Chest,'=No active lesion,,,,,visit-2025-02-14,${reportId}`,
     "",
   ]);
+});
+
+test("CSV warns once per unchecked done report even when it has no other rows", async () => {
+  const { owner, profileId, panel, reportId, path } = await history();
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: ["lab_panel", "other", "other"] })
+    .where(eq(reportFiles.id, panel));
+  const empty = randomUUID();
+  const failed = randomUUID();
+  const clear = randomUUID();
+  const foreign = randomUUID();
+  const otherProfile = await owner.add();
+  const base = { profileId, sourceKind: "pdf", status: "done", collectedAt: "2025-03-12" } as const;
+  await db.insert(reports).values([
+    { ...base, id: empty, verdict: "We could not check 1 page." },
+    { ...base, id: failed, status: "failed" },
+    { ...base, id: clear, verdict: "All 1 markers sit in your calibrated ranges." },
+    { ...base, id: foreign, profileId: otherProfile },
+  ]);
+  for (const id of [empty, failed, clear, foreign]) {
+    await db.insert(reportFiles).values({
+      reportId: id,
+      storagePath: `${id}/0.pdf`,
+      mime: "application/pdf",
+      size: 12,
+      pageClasses: id === failed || id === foreign ? ["other"] : ["lab_panel"],
+    });
+  }
+
+  const response = await owner.call("GET", path);
+  expect(response.status).toBe(200);
+  const lines = (await response.text()).split("\r\n");
+  const warning = "We could not check every page of this report.";
+  const warnings = lines.filter((line) => line.includes(warning));
+  expect(warnings.map((line) => line.split(",").at(-1))).toEqual([reportId, empty]);
+  expect(lines.filter((line) => line.endsWith(empty))).toEqual([warnings[1]]);
+  const profile = (await owner.list()).find((row) => row.id === profileId);
+  expect(profile).toMatchObject({ valueCount: 5 });
+  expect(profile).not.toHaveProperty("exportReports");
+  expect(lines.some((line) => line.startsWith("marker,") && line.endsWith(reportId))).toBe(true);
 });
 
 test("a stranger receives 404 when exporting a relative's history", async () => {

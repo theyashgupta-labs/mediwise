@@ -38,6 +38,7 @@ import {
   droppedOriginal,
   expiredDraft,
   expiredOriginal,
+  fileCoverage,
   findCreditUsage,
   markerLabName,
   openReport,
@@ -191,6 +192,7 @@ export async function listReportFiles(reportId: string, verifiedOwnerId?: string
   );
   const query = db
     .select({
+      coverage: fileCoverage,
       hasStoredCopy: sql<boolean>`exists (${copies})`,
       id: reportFiles.id,
       storagePath: reportFiles.storagePath,

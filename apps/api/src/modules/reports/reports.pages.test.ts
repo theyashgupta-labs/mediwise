@@ -1,0 +1,32 @@
+import { expect, test } from "vitest";
+import { savedReportPages } from "./reports.pages.js";
+
+const verdict = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+const lab = {
+  skipReason: null,
+  pageClasses: ["lab_panel" as const],
+  coverage: { hasMarker: false, hasStudy: false, hasNote: false },
+};
+const cited = { ...lab, coverage: { ...lab.coverage, hasMarker: true } };
+
+test("the same unread file in a stored verdict and the file list counts once", () => {
+  const pageFiles = [cited, lab];
+  const first = savedReportPages({ verdict, pageFiles });
+  expect(first.verdict).toBe(
+    "1 of 1 markers sit in your calibrated ranges. We could not check 1 page.",
+  );
+  expect(savedReportPages({ verdict: first.verdict, pageFiles })).toEqual(first);
+});
+
+test("a missing file citation cannot reduce a larger stored warning", () => {
+  const saved = "We could not check 3 pages.";
+  expect(savedReportPages({ verdict: saved, pageFiles: [lab, cited] })).toMatchObject({
+    unchecked: true,
+    verdict: saved,
+  });
+});
+
+test("missing coverage data cannot establish that a lab file was uncited", () => {
+  const pageFiles = [cited, { skipReason: null, pageClasses: lab.pageClasses }];
+  expect(savedReportPages({ verdict, pageFiles })).toMatchObject({ verdict, unchecked: false });
+});

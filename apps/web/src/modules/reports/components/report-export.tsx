@@ -309,6 +309,11 @@ function ExportBody({
             </div>
           ))}
         </dl>
+        {report.unchecked && (
+          <p data-atom className="break-inside-avoid font-medium">
+            {text.unchecked}
+          </p>
+        )}
         {report.note && (
           <div data-atom className="break-inside-avoid">
             <p className="text-muted-foreground">{text.note}</p>
