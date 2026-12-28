@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { stepUsage } from "../extraction/index.js";
 import {
+  doubtfulStudyRange,
   rangeInUnit,
   readStudies,
   shownRange,
@@ -260,6 +261,11 @@ test.each([
   ["spleen_length", "39.6", "mm", "cm", "3.96"],
   ["qtc_interval", "< 450 ms", "s", "s", "< 0.45 s"],
   ["qtc_interval", "0.35 - 0.45 s", "ms", "ms", "350 - 450 ms"],
+  ["qtc_interval", "< 0,45 s", "ms", "ms", "< 450 ms"],
+  ["pr_interval", "PR: 0.12 - 0.20 s", "ms", "ms", "120 - 200 ms"],
+  ["pr_interval", "PR interval: 0,12-0,20 sec", "ms", "ms", "120 - 200 ms"],
+  ["qtc_interval", "< 0.45 s (25 mm/s)", "ms", "ms", "< 450 ms (25 mm/s)"],
+  ["qtc_interval", "QTc: 0,4-0,455 s (50 mm/sec)", "ms", "ms", "400 - 455 ms (50 mm/sec)"],
   ["qt_interval", "< 0.45 sec", "ms", "ms", "< 450 ms"],
   ["rr_interval", "< 1 second", "ms", "ms", "< 1000 ms"],
   ["qtc_interval", "< 0.45 seconds", null, null, "< 0.45 seconds"],
@@ -365,8 +371,12 @@ test.each([
   ["qtc_interval", "< 450 (RR 1 s)", "ms", "< 450 (RR 1 s)"],
   ["qtc_interval", "< 450 sec", "ms", "< 450 sec"],
   ["qtc_interval", "450 ms ~ 0.45 s", "ms", "450 ms ~ 0.45 s"],
-  ["qtc_interval", "< 0,45 s", "ms", "< 0,45 s"],
-  ["pr_interval", "PR: 0.12 - 0.20 s", "ms", "PR: 0.12 - 0.20 s"],
+  ["qtc_interval", "QT: 0.35-0.45 s", "ms", "QT: 0.35-0.45 s"],
+  ["qtc_interval", "< 0.45 (25 mm/s)", "ms", "< 0.45 (25 mm/s)"],
+  ["qtc_interval", "< 0,45", "ms", "< 0,45"],
+  ["qtc_interval", "900 - 1,200 ms", "ms", "900 - 1,200 ms"],
+  ["qtc_interval", "< 1,200 s", "ms", "< 1,200 s"],
+  ["qtc_interval", "< 0,4500 s", "ms", "< 0,4500 s"],
   ["right_kidney_length", "10-20 (cm)", "mm", null],
   ["spleen_length", "< 2 (mm)", "cm", null],
   ["spleen_length", "90-120 (mm)", "cm", null],
@@ -381,7 +391,6 @@ test.each([
   ["qtc_interval", "< 0.45", "ms", "< 0.45"],
   ["sokolow_lyon", "< 35", "mV", "< 35"],
   [null, "12 ~ 4.7 in", null, "12 ~ 4.7 in"],
-  [null, "12 cm ~ 4.7", null, "12 cm ~ 4.7"],
   [null, "12 cm ~ 4.7 in", null, "12 cm ~ 4.7 in"],
   [null, "up to 12 cm ~ 4.7 in", null, "up to 12 cm ~ 4.7 in"],
   [null, "< 12 cm ~ 4.7 in", null, "< 12 cm ~ 4.7 in"],
@@ -405,6 +414,15 @@ test.each([
   ["spleen_length", 10, "cm", "80-120", null],
   ["portal_vein_diameter", 10, "mm", "< 31", null],
   ["cbd_diameter", 5, "mm", "< 0.6", null],
+  ["portal_vein_diameter", 11, "mm", "< 1.3", null],
+  ["portal_vein_diameter", 11, "mm", "0.7-1.3", null],
+  ["portal_vein_diameter", 1.1, "mm", "< 1.3", "< 1.3"],
+  ["portal_vein_diameter", 15, "mm", "< 13", "< 13"],
+  ["portal_vein_diameter", null, "mm", "< 1.3", "< 1.3"],
+  ["portal_vein_diameter", 11, null, "< 1.3", "< 1.3"],
+  ["cbd_diameter", 12, "mm", "< 6", "< 6"],
+  ["cbd_diameter", 1.2, "mm", "< 0.7", null],
+  ["cbd_diameter", 11, "mm", "< 1.3", null],
 ] as const)(
   "%s checks the printed value %s %s before hiding %s",
   (key, value, unit, range, expected) => {
@@ -413,7 +431,27 @@ test.each([
 );
 
 test.each([
+  ["qtc_interval", 410, "ms", "0.35 - 0.45 s", false],
+  ["qtc_interval", 480, "ms", "0.35 - 0.45 s", true],
+  ["qtc_interval", 410, "ms", "0.35 - 0.45", true],
+  ["portal_vein_diameter", 11, "mm", "< 1.3 cm", true],
+] as const)(
+  "%s checks %s %s against %s for verdict doubt",
+  (key, value, unit, printedRange, expected) => {
+    expect(doubtfulStudyRange({ key, value, unit, printedRange, valueText: null })).toBe(expected);
+  },
+);
+
+test.each([
   ["120 - 90", null],
+  ["120 mm~90", null],
+  ["12 cm ~ 4.7", null],
+  ["120~90 deg", null],
+  ["120~90\u00b0", null],
+  ["< 120~90", null],
+  ["< 90~120", "< 90~120"],
+  ["90~120 deg", "90~120 deg"],
+  ["90 mm~120", "90 mm~120"],
   ["120~90", null],
   ["120~90 mm", null],
   ["120mm~90mm", null],

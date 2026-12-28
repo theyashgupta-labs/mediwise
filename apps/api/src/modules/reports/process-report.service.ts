@@ -75,6 +75,7 @@ import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause, stepCostCents } from "../spend/index.js";
 import {
   assertStudyPageLength,
+  doubtfulStudyRange,
   rangeInUnit,
   readStudies,
   sizeInUnit,
@@ -1204,7 +1205,7 @@ function studyValue(measurement: StudyMeasurement): EngineValue {
     unit: measurement.unit ?? undefined,
     doubtfulRange:
       (measurement.valueText !== null && /\d/.test(measurement.printedRange ?? "")) ||
-      doubtfulRange(measurement.value, measurement.printedRange),
+      doubtfulStudyRange(measurement),
   };
 }
 
