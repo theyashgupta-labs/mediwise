@@ -1,3 +1,4 @@
+import { patterns } from "@mediwise/engine";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
@@ -369,7 +370,7 @@ test("the download hides saved text while a report is queued", async () => {
     .set({
       status: "queued",
       verdict,
-      patterns: [{ ...engine.patterns[0]!, matched: [] }],
+      patterns: [{ ...patterns[0]!, matched: [] }],
       doctorQuestions: cipher.encryptJson([question]),
       narrative: cipher.encryptJson({ sections: [{ heading: "The headline", sentences }] }),
       translations: cipher.encryptJson({ hi: { status: "done", text } }),
