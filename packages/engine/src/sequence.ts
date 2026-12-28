@@ -352,7 +352,10 @@ const measuredCystReference =
 const dimension = String.raw`\d{1,6}(?:\.\d{1,6})?`;
 const dimensions = String.raw`${dimension}(?:(?: ?[mc]m)? ?[x×*] ?${dimension}){0,2}`;
 const cystMeasurement = String.raw`${dimensions} ?[mc]m`;
-const sharedUnit = new RegExp(String.raw`\d(?:, ?|,? and | to )${cystMeasurement}\b`);
+const sharedUnit = new RegExp(
+  String.raw`(\d)(?=(?:(?:, ?|,? and | to )${dimensions}){1,2} ?([mc]m)\b)`,
+  "g",
+);
 const listedSize = String.raw`${dimensions}(?: ?[mc]m)?`;
 const adjectives = String.raw`(?:,? (?!(?:and|with|shows?|no|an?)\b)[a-z-]{1,24}){0,8}`;
 const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
@@ -363,6 +366,7 @@ const measuredOne = new RegExp(
   String.raw`(\b(?:left|right|lt|rt|other) )?\bone(?=${measurement}\b)`,
   "gi",
 );
+const originalOne = new RegExp(measuredOne.source + "(?! is visuali[sz]ed)", "gi");
 const pairedOrgan =
   /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
 const relatedFocus = "(?:similar|identical|smaller|larger) (?:focus|foci|lesions?|areas?)";
@@ -389,8 +393,13 @@ function sizedSummary(text: string | null | undefined): text is string {
   if (!text) return false;
   if (wordSize.test(text)) return true;
   if (!/\d/.test(text)) return false;
-  const digits = writtenSizesToDigits(text);
-  return largestMm(digits) >= cystLimit || sharedUnit.test(digits);
+  const measured = cystReference.test(text)
+    ? text
+    : sentencesOf([text])
+        .filter((sentence) => !organSize.test(sentence))
+        .join(" ");
+  const digits = writtenSizesToDigits(measured);
+  return largestMm(digits.replace(sharedUnit, "$1$2")) >= cystLimit;
 }
 
 function firstFindingEnd(sentence: string) {
@@ -402,7 +411,7 @@ function firstFindingEnd(sentence: string) {
       !negation.test(clause) &&
       !linkOnlyNegation.test(clause) &&
       !/\bnormal\b/i.test(clause) &&
-      (pairedOrgan.test(clause) || !sitesOf(clause).length)
+      pairedOrgan.test(clause)
     ) {
       return separator.index;
     }
@@ -415,6 +424,16 @@ function firstFindingEnd(sentence: string) {
 function referencedCystCandidates(text: string, says: RegExp, limit: number, pattern: RegExp) {
   function hasLargeSize(value: string) {
     return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
+  }
+
+  function hasLargeReference(words: string) {
+    for (const [, phrase = "", unit] of writtenSizesToDigits(words).matchAll(pattern)) {
+      const sizes = unit
+        ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
+        : phrase.replace(/(\d) to /, "$1x");
+      if (largestMm(sizes) >= limit) return true;
+    }
+    return false;
   }
 
   const normalized = text.replace(/\b(seg|max|dia|diam)\./gi, "$1");
@@ -470,6 +489,9 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
         continue;
       }
       const paired = hasPairedOrgan || (previousPairedOrgan && !says.test(sentence));
+      const original = rest
+        .replace(originalOne, (match, direction) => (paired && direction ? match : match + "s"))
+        .replace(sizedOne, "$&s");
       const words = rest
         .replace(measuredOne, (match, direction: string | undefined, index: number) => {
           if (paired && direction && start + index < findingEnd) {
@@ -480,14 +502,9 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
           return match + "s";
         })
         .replace(sizedOne, "$&s");
-      for (const [, phrase = "", unit] of writtenSizesToDigits(words).matchAll(pattern)) {
-        const sizes = unit
-          ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
-          : phrase.replace(/(\d) to /, "$1x");
-        if (largestMm(sizes) < limit) continue;
+      if (hasLargeReference(original) || (words !== original && hasLargeReference(words))) {
         candidates.push({ sentence, found });
         for (const site of context) candidateSites.add(site);
-        break;
       }
       continue;
     }

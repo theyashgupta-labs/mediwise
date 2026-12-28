@@ -809,6 +809,8 @@ describe("linked scans", () => {
       "The liver shows 4.5 and 1.2 cm ones.",
       "The liver shows 45, 20 and 12 mm ones.",
       "One measuring 4 to 2 cm is seen in the liver.",
+      "2 more are seen in the liver. No free fluid. Liver measures 45 mm.",
+      "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
     });
@@ -842,6 +844,8 @@ describe("linked scans", () => {
       "Both kidneys are seen within the renal fossae, the rt. one measures 98 mm.",
       "Focal area of fatty sparing is seen in the liver. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
       "Visualised areas of the pancreas are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
+      "Liver is fatty with focal areas of sparing. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Right kidney measures 98 x 42 mm with a small area of scarring. The left one measures 101 x 45 mm.",
     ])("the cyst alert stays settled for %j", (line) => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
@@ -850,6 +854,12 @@ describe("linked scans", () => {
       test.each([
         "Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
         "Right renal cyst 12 mm, Bosniak 1.",
+        "Right renal cyst 10 to 12 mm.",
+        "Two right renal cysts, 10 and 12 mm.",
+        "Right renal cyst, Bosniak 1, 12 mm.",
+        "Liver measures 145 mm. Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
+        "Liver measures 145 mm. Right renal cyst 12 mm, Bosniak 1.",
+        "Right renal cyst 12 mm. Liver measures 145 mm.",
       ])("unrelated numbers leave the alert settled in %j", (text) => {
         expect(cystSettlement(text)?.state).toBe("settled");
       });
@@ -1260,9 +1270,9 @@ describe("linked scans", () => {
     "arm leg knee shoulder ankle wrist hand 3cm one; ";
 
   test.each([
-    ["impression", cleared + "One measuring 29 mm is seen in the spleen. "],
+    ["impression", cleared + "One measuring 29 mm is seen in the spleen. Spleen length 95 mm. "],
     ["findings", cleared + overlappingSizes + " "],
-    ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. "],
+    ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. 95 mm. "],
     ["findings", cleared + "The right one measuring 29 mm is seen in the right kidney. "],
     ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
     ["findings", "No renal cyst\n"],
