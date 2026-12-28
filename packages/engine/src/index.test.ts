@@ -113,19 +113,33 @@ describe("fixtures", () => {
   });
 });
 
-test("a reversed weight range prevents an all-clear while an absent range does not", () => {
+describe("printed weight and height ranges", () => {
   const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
   const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
   const weight = { rawName: "Weight", value: 73, unit: "kg" };
-  const { verdict } = runEngine({
-    profile,
-    values: [glucose, { ...weight, labLow: 80, labHigh: 60 }],
+  const reversed = { ...weight, labLow: 80, labHigh: 60 };
+  const height = { rawName: "Height", value: 166, unit: "cm" };
+
+  test.each([
+    { order: "weight alone", rows: [reversed] },
+    { order: "weight first", rows: [reversed, weight] },
+    { order: "weight second", rows: [weight, reversed] },
+    { order: "unitless weight first", rows: [{ ...reversed, unit: undefined }, weight] },
+    { order: "height second", rows: [height, { ...height, labLow: 180, labHigh: 150 }] },
+  ])("a reversed range on $order prevents an all-clear", ({ rows }) => {
+    const { verdict } = runEngine({ profile, values: [glucose, ...rows] });
+    expect(verdict).toContain("Markers that we could not check: 1.");
+    expect(verdict).not.toContain("Nothing needs to move first");
   });
-  expect(verdict).toContain("Markers that we could not check: 1.");
-  expect(verdict).not.toContain("Nothing needs to move first");
-  expect(runEngine({ profile, values: [glucose, weight] }).verdict).toBe(
-    "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
-  );
+
+  test.each([
+    { order: "single", rows: [weight] },
+    { order: "repeated", rows: [weight, weight] },
+  ])("a $order weight without a range keeps the all-clear", ({ rows }) => {
+    expect(runEngine({ profile, values: [glucose, ...rows] }).verdict).toBe(
+      "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+    );
+  });
 });
 
 describe("printed ferritin ranges", () => {

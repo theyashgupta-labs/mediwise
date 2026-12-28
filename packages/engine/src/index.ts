@@ -103,8 +103,11 @@ export function assessReport(input: EngineInput) {
       additional,
       extra
         .filter(
-          ({ entry }) =>
-            countsInScore(entry) || "formula" in entry || /\bratio\b/i.test(entry.name),
+          ({ entry, unreadableLabRange }) =>
+            unreadableLabRange ||
+            countsInScore(entry) ||
+            "formula" in entry ||
+            /\bratio\b/i.test(entry.name),
         )
         .map((item) => assess(item, input.profile).result),
       bodyMass.unchecked,
