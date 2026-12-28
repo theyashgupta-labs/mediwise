@@ -891,6 +891,9 @@ describe("linked scans", () => {
     "An anechoic area near the aorta, 45 mm.",
     "A focus is seen in the right kidney near the IVC measuring 45 mm.",
     "A focus is seen between the right kidney and the aorta 32 mm.",
+    smallFocus + " and inferior vena cava measures 35 mm.",
+    smallFocus + ", aorta 3.2 cm.",
+    smallFocus + " and portal vein 30 mm.",
     smallFocus + ", portal vein 36 mm.",
     "A focus is seen between the right kidney and the aorta measuring 32 mm.",
     "Right kidney: 98 x 42 mm, small echogenic focus. It measures 45 mm.",
@@ -905,6 +908,13 @@ describe("linked scans", () => {
   test.each([
     scarring + "Size: 102 x 44 mm.",
     scarring + "It measures 102 x 44 mm.",
+    scarring + "It measures 102 mm x 44 mm.",
+    "Right kidney: 98 mm x 42 mm, small echogenic focus in the lower pole.",
+    "Right kidney: 98 x 42 mm, small focus. Left kidney: 101 x 45 mm.",
+    "Right kidney: 80 x 30 mm, tiny focus. The right kidney measures 80 x 30 mm and the left kidney measures 140 x 65 mm.",
+    smallFocus + ", IVC 35 mm.",
+    smallFocus + ", lymph node 45 mm.",
+    smallFocus + ". Several mesenteric lymph nodes are noted. The largest measures 45 mm.",
     foci + "It measures 29 mm.",
     foci + "No free fluid. Size 45 mm.",
     "No foci are seen in the right kidney. It measures 45 mm.",
@@ -913,9 +923,6 @@ describe("linked scans", () => {
     "Right kidney: 42 x 80 mm, tiny foci.",
     smallFocus + ". Multiple lymph nodes are seen. The largest measures 45 mm.",
     smallFocus + ", IVC 32 mm.",
-    smallFocus + " and inferior vena cava measures 35 mm.",
-    smallFocus + ", aorta 3.2 cm.",
-    smallFocus + " and portal vein 30 mm.",
     smallFocus + ", mesenteric lymph node 32 mm.",
     "Right kidney measures 98 x 42 mm and shows a small echogenic focus while left kidney measures 101 x 45 mm.",
     "Right kidney shows a small echogenic focus, right kidney measures 98 x 42 mm while left kidney measures 101 x 45 mm.",
@@ -923,6 +930,104 @@ describe("linked scans", () => {
       ". Right kidney measures 98 x 42 mm with a small focus, while left kidney measures 101 x 45 mm.",
   ])("the right renal cyst alert settles for %j", (line) => {
     expect(kidneySettlement(line, cystAlert)?.state).toBe("settled");
+  });
+
+  const kidneyLabel = "Right kidney: 98 x 42 mm, small echogenic focus in the lower pole";
+  const position =
+    "Right kidney is normal in size, shape, position and echotexture, measures 98 x 42 mm and shows ";
+  const area = position + "an anechoic area";
+  const bothKidneys =
+    "Right kidney measures 98 x 42 mm and shows a small focus in the lower pole while left kidney measures 101 x 45 mm";
+  const multipleFoci = "Multiple anechoic foci are seen in the right kidney.";
+  const collection = kidneyLabel + ". A 45 mm hypoechoic collection is seen in the upper pole.";
+  const posterior = "An anechoic area posterior to the right kidney and IVC measures 34 mm.";
+  const singleNode = multipleFoci + " A lymph node is also seen. The largest measures 45 mm.";
+  const nodes = "A few lymph nodes are seen. The largest measures 45 mm.";
+
+  test.each([
+    "An anechoic area abutting the right kidney and IVC measures 34 mm.",
+    posterior,
+    "An anechoic area anterior to the right kidney and aorta measures 34 mm.",
+    "An anechoic focus abutting the right kidney and the aorta measures 35 mm.",
+    "An anechoic area displacing the right kidney and lymph nodes measures 60 mm.",
+    "An anechoic area abutting the right kidney and lymph nodes measures 45 mm.",
+    "Foci in the right kidney and lymph nodes measure 45 mm and 12 mm respectively.",
+    "An anechoic focus abutting the right kidney and the aorta 32 mm.",
+    "An anechoic area adjacent to the right kidney and IVC measures 34 mm.",
+    "An anechoic area posterior to the right kidney and IVC measures 36 mm.",
+    "An anechoic area is seen in the right kidney and IVC measures 34 mm.",
+    smallFocus + " and IVC measures 34 mm.",
+    area + ". It measures 90 x 70 mm.",
+    area + ". Its size is 45 mm.",
+    area + ". No internal vascularity is seen. It measures 45 mm.",
+    area + ".\nMeasures 45 x 30 mm.",
+    area + ". It is 45 mm in diameter.",
+    area + " of 45 x 30.",
+    position + "a 5 mm echogenic focus and an anechoic area. It measures 45 mm.",
+    position + "a large anechoic area occupying the lower pole.",
+    area + ". It measures 45 mm.",
+    kidneyLabel + ". An exophytic anechoic structure of 45 mm is seen in the upper pole.",
+    collection,
+    kidneyLabel + "\nand a 45 mm anechoic SOL in the upper pole.",
+    kidneyLabel + "\n45 mm in size.",
+    kidneyLabel + "\n(45 mm).",
+    kidneyLabel + ". Its size is 45 mm.",
+    kidneyLabel + ". It measures around 45 mm.",
+    kidneyLabel + ". It measures 82 x 45 mm.",
+    "Right kidney: 98 x 42 mm, small focus\nin the lower pole measuring 45 mm.",
+    kidneyLabel + ". An anechoic area of 45 mm is seen in the upper pole.",
+    kidneyLabel + "\nmeasuring 45 mm.",
+    bothKidneys + ". It measures 45 mm.",
+    bothKidneys + ". Size 45 mm.",
+    bothKidneys + ". An anechoic structure of 45 mm is seen in the right kidney.",
+    "Anechoic focus is seen in the right kidney, IVC 32 mm. Its size is 45 mm.",
+    multipleFoci + " " + nodes,
+    singleNode,
+    multipleFoci + "\nA few lymph nodes are seen.\nLargest measures 45 mm.",
+    "An anechoic area is seen in the right kidney. It measures 90 x 70 mm.",
+    "Right kidney measures 98 x 42 mm and shows an anechoic focus. It measures 45 mm.",
+    multipleFoci + " Measures 45 mm.",
+    multipleFoci + "\n- Size: 45 mm.",
+    smallFocus + ", aorta 3.4 cm.",
+    kidneyLabel + ". Left kidney is normal. A 45 mm hypoechoic collection is seen.",
+    "A 45 mm hypoechoic collection is seen in the right kidney. " + kidneyLabel + ".",
+    smallFocus +
+      ". Multiple lymph nodes are seen. The largest measures 45 mm. A 45 mm hypoechoic collection is seen in the upper pole.",
+    smallFocus + ", anechoic area abutting the liver and IVC measures 34 mm.",
+    smallFocus + ", collection abutting the psoas and aorta measures 34 mm.",
+    "Right kidney has cortical thickness of 12 mm and an anechoic area abutting the liver and IVC measures 34 mm.",
+    smallFocus + ". " + multipleFoci + " " + nodes,
+    "Right kidney shows a large anechoic area and a small focus in the lower pole while left kidney measures 101 x 45 mm.",
+    kidneyLabel + ". IVC 32 mm.",
+    "Right kidney: 98 x 12 mm, small focus.",
+    kidneyLabel +
+      ". The right kidney measures 98 x 42 mm and the left kidney measures 140 x 66 mm.",
+    kidneyLabel + ". Further evaluation advised.",
+    smallFocus + ", IVC 36 mm.",
+    "An anechoic area measuring 34 mm is seen abutting the right kidney and IVC.",
+    kidneyLabel + ". An exophytic SOL is seen in the upper pole, 4.5 x 4.0 cm.",
+    "Right kidney measures 98 x 42 mm and shows an anechoic area. Size 45 mm.",
+    smallFocus + ". Multiple lymph nodes are seen. No free fluid. The largest measures 45 mm.",
+    "Small focus of 10 mm in right kidney, IVC 32 mm.",
+    { impression: posterior },
+    { result: singleNode },
+    { findings: collection },
+    { findings: kidneyLabel + ".", result: "A 45 mm exophytic structure is seen." },
+    { impression: "Right kidney shows an anechoic area of 45 mm." },
+    {
+      findings: kidneyLabel + ".",
+      impression: "A 45 mm exophytic structure is seen in the right kidney.",
+    },
+  ])("the cyst alert stays open when the follow-up reports %j", (report) => {
+    if (typeof report === "string") {
+      expect(kidneySettlement(report, cystAlert)).toBeUndefined();
+      return;
+    }
+    const { current, visits } = afterNormalScan("findings", "");
+    current.studies[0] = { ...current.studies[0]!, ...cystAlert };
+    const latest = visits[1]!;
+    latest.studies[0] = { ...latest.studies[0]!, ...report };
+    expect(settleFinding(alert, current, visits)).toBeUndefined();
   });
 
   const smallCyst = "Right renal cyst 12 mm.";
