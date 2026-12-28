@@ -58,7 +58,7 @@ describe("proposeEpisode", () => {
 describe("buildEpisode", () => {
   const episode = buildEpisode(visits.toReversed());
 
-  test("a resolved cyst stays outstanding only with conflicting findings", () => {
+  test("a resolved cyst stays outstanding when findings are unclear", () => {
     const visit = visits[1]!;
     const result = "The cyst of 4 cm is no longer seen.";
     const study = { ...visit.studies[0]!, result, impression: null, measurements: [] };

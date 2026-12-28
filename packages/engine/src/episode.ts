@@ -1,6 +1,6 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { alertLine } from "./patterns/study-alerts.js";
-import { daysBetween, sameStudy } from "./sequence.js";
+import { cystGone, daysBetween, sameStudy } from "./sequence.js";
 import { trendDirection } from "./status.js";
 import type { FindingSeverity, Visit } from "./types.js";
 
@@ -138,7 +138,7 @@ export function buildEpisode(visits: EpisodeVisit[]) {
     ];
   });
   const outstandingStudies = studies.flatMap(({ visit, study }) => {
-    const line = alertLine([study.result, study.impression], study.findings) ?? null;
+    const line = cystGone(study) ? null : (alertLine([study.result, study.impression]) ?? null);
     const once = studies.filter((other) => sameStudy(other.study, study)).length <= 1;
     const watched = line !== null || study.measurements.some(({ status }) => flagged(status));
     if (!watched || !once) return [];

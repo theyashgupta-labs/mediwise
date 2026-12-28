@@ -16,13 +16,11 @@ const {
 
 type AlertRule = { key: string; says: RegExp; minSizeMm?: number; sources: Source[] };
 
-const cystThresholdMm = 30;
-
 export const studyAlertRules: AlertRule[] = [
   { key: "mass", says: /(?<!body )\bmass(es)?\b/i, sources: [bankier2024, andreotti2020] },
   { key: "lesion", says: /\blesions?\b/i, sources: [bankier2024, nayar2015] },
   { key: "nodule", says: /\bnodul(e|es|ar)\b/i, sources: [bankier2024] },
-  { key: "cyst", says: /\bcyst/i, minSizeMm: cystThresholdMm, sources: [andreotti2020] },
+  { key: "cyst", says: /\bcyst/i, minSizeMm: 30, sources: [andreotti2020] },
   { key: "calculus", says: /\bcalcul(us|i)\b|\b(gall)?stones?\b/i, sources: [eauUrolithiasis2024] },
   { key: "hydronephrosis", says: /\bhydronephros/i, sources: [eauUrolithiasis2024] },
   { key: "effusion", says: /\beffusion/i, sources: [roberts2023] },
@@ -104,25 +102,12 @@ export const resolved = new RegExp(
   "i",
 );
 
-export const otherClear =
-  /^no (?:free fluid(?: in (?:the )?(?:pod|pelvis|abdomen))?|lymphadenopathy)(?: is seen)?\.?$/;
-export const cystReference =
-  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:one|two|three|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)? ?(?:mm|cm) )?one)\b/i;
-
-export function statement(text: string) {
-  return text
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/^impression: */, "");
-}
-
 const clauseBreak = /\b(?:but|however|although|though)\b|[;:]/i;
 
 /** The largest printed size in a sentence, in millimetres, or 0 when it prints none. */
 export function largestMm(sentence: string) {
   let largest = 0;
-  const measured = sentence.replace(/(\d)\s+(?:to|or)\s+(?=\d)/gi, "$1x");
-  for (const [, numbers = "", unit = ""] of measured.matchAll(size)) {
+  for (const [, numbers = "", unit = ""] of sentence.matchAll(size)) {
     if (!unit) continue;
     const factor = unit.toLowerCase() === "cm" ? 10 : 1;
     for (const number of numbers.split(/[x×*]/)) {
@@ -151,7 +136,7 @@ const decimal = new RegExp(
 );
 const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
 const cystSize = `${dimensions} ?(?:cm|mm)`;
-const goneCyst = new RegExp(
+export const goneCyst = new RegExp(
   "^(?:the )?(?:previously (?:seen|noted) )?" +
     `(?:${cystSize} ${modifiers}cysts?|${modifiers}cysts?(?: (?:of|measuring) ${cystSize})?)` +
     `(?:${place})? ` +
@@ -186,7 +171,8 @@ export function writtenSizesToDigits(sentence: string) {
     .replace(bracket, (text, first, repeat) =>
       repeat && values(first) === values(repeat) ? first : text,
     )
-    .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
+    .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m")
+    .replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
 }
 
 /**
@@ -216,42 +202,6 @@ export function alertsAsPrinted(sentence: string) {
   return studyAlertRules.some((rule) => saysPositive(rule, sentence, false));
 }
 
-type StudyTexts = (string | null | undefined)[];
-
-function clearSentence(sentence: string) {
-  const text = statement(sentence);
-  return (
-    absent.test(text) ||
-    resolved.test(text) ||
-    normalStudy.test(text) ||
-    normalOrgans.test(text) ||
-    otherClear.test(text) ||
-    (/\bcysts?\b/.test(text) && goneCyst.test(writtenSizesToDigits(text)))
-  );
-}
-
-/** Findings can describe a second cyst or qualify a resolution, so either must keep the alert. */
-function cystGone(sentences: string[], detail?: string | null) {
-  if (!sentences.some((line) => /\bcysts?\b/i.test(line)) || !sentences.every(clearSentence)) {
-    return false;
-  }
-  return !sentencesOf([detail]).some((sentence) => {
-    if (continuation.test(sentence)) return true;
-    if (clearSentence(sentence)) return false;
-    return (
-      /\bcyst/i.test(sentence) ||
-      cystReference.test(statement(sentence)) ||
-      largestMm(sentence) >= cystThresholdMm ||
-      largestMm(writtenSizesToDigits(sentence)) >= cystThresholdMm
-    );
-  });
-}
-
-export function alertLine(texts: StudyTexts, detail?: string | null) {
-  const sentences = sentencesOf(texts);
-  return cystGone(sentences, detail) ? undefined : ungatedAlertLine(sentences);
-}
-
 /**
  * Finds the first printed sentence that marks a study as one to ask the doctor about, or undefined.
  *
@@ -260,7 +210,8 @@ export function alertLine(texts: StudyTexts, detail?: string | null) {
  * ponytail: a negation in the same clause hides a later positive phrase ("No hydronephrosis, 6 mm calculus"). Add a
  * scoped negation window if real reports print that shape.
  */
-export function ungatedAlertLine(sentences: string[]) {
+export function alertLine(texts: (string | null | undefined)[]) {
+  const sentences = sentencesOf(texts);
   return (
     sentences.find(alertsAsPrinted) ??
     sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
@@ -270,7 +221,7 @@ export function ungatedAlertLine(sentences: string[]) {
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;
 
 /** A continuation may qualify a resolution, but joining alone can hide a separate positive finding. */
-export function sentencesOf(texts: StudyTexts) {
+export function sentencesOf(texts: (string | null | undefined)[]) {
   return texts.flatMap((text) => {
     const lines = (text ?? "").split("\n").map((line) => line.trim());
     return lines.flatMap((line, index) => {
@@ -291,23 +242,8 @@ export function sentencesOf(texts: StudyTexts) {
 }
 
 /** Lists the keys of every alert rule that the texts state as positive, so two studies can be compared rule by rule. */
-export function alertKeys(texts: StudyTexts, detail?: string | null) {
-  return reportKeys(texts, detail).found;
-}
-
-/** A sized resolution cannot confirm an alert, but must still block settlement as it did before. */
-export function reportKeys(texts: StudyTexts, detail?: string | null) {
+export function alertKeys(texts: (string | null | undefined)[]) {
   const sentences = sentencesOf(texts);
-  const stated = ungatedAlertKeys(sentences);
-  const found = stated.has("cyst") && cystGone(sentences, detail) ? new Set<string>() : stated;
-  return { stated, found };
-}
-
-export function sentenceKeys(sentence: string) {
-  return ungatedAlertKeys(sentencesOf([sentence]));
-}
-
-function ungatedAlertKeys(sentences: string[]) {
   return new Set(
     studyAlertRules
       .filter((rule) => sentences.some((sentence) => saysPositive(rule, sentence)))

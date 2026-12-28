@@ -3,20 +3,16 @@ import { mergeEcg } from "./ecg.js";
 import {
   absent,
   alertKeys,
+  alertLine,
   alertsAsPrinted,
-  cystReference,
+  goneCyst,
   knownAlert,
   largestMm,
   normalOrgans,
   normalStudy,
-  otherClear,
-  reportKeys,
   resolved,
-  sentenceKeys,
   sentencesOf,
-  statement,
   studyAlertRules,
-  ungatedAlertLine,
   withoutSizes,
   writtenSizesToDigits,
 } from "./patterns/study-alerts.js";
@@ -230,8 +226,17 @@ const joinsSites =
   /&|\b(and|compressing|abutting|involving|extending|displacing|invading|encasing|infiltrating)\b/i;
 
 const separateFromFinding = /\bseparate(?:ly)? from (?:it|(?:the|this) (mass|lesion))\.?$/;
+const otherClear =
+  /^no (?:free fluid(?: in (?:the )?(?:pod|pelvis|abdomen))?|lymphadenopathy)(?: is seen)?\.?$/;
 const limitation =
   /\b(?:not (?:(?!not )\w+ )*(?:visuali[sz]ed|assessed|evaluated|examined|seen|visible|identified|imaged|included|scanned|studied)|non[ -]?visuali[sz](?:ed|ation)|could not|cannot|can not|couldn't|unable to|obscured|limited|limitations?|sub[ -]?optimal|(?:poorly|suboptimally|partially) (?:seen|visuali[sz]ed)|non[ -]?diagnostic|degraded|poor view|incomplete|inadequate)\b/i;
+
+function statement(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/^impression: */, "");
+}
 
 const adequate =
   /^(?:(?:smear|specimen|sample) is )?(?:(?:satisfactory|adequate)(?: for evaluation)?|satisfactory for evaluation; endocervical\/transformation zone component present)\.?$/i;
@@ -333,6 +338,9 @@ function wideCandidates(
   return candidates;
 }
 
+const cystReference =
+  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:one|two|three|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)? ?(?:mm|cm) )?one)\b/i;
+
 function referencedCystCandidates(text: string, says: RegExp, limit: number) {
   if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
   const normalized = text.replace(/\b(seg|max|dia|diam)\./gi, "$1");
@@ -388,7 +396,7 @@ function findingCandidates(text: string) {
   const variants = normalized === text ? [text] : [normalized, text];
   const candidates = sentencesOf(variants).map((sentence) => ({
     sentence,
-    found: sentenceKeys(sentence),
+    found: alertKeys([sentence]),
   }));
   for (const variant of variants) {
     const lines = variant
@@ -403,7 +411,7 @@ function findingCandidates(text: string) {
         if (measurementStart.test(line)) joined = joined.replace(/\.$/, "");
         joined += " " + line;
         for (const sentence of sentencesOf([joined])) {
-          const found = new Set([...sentenceKeys(sentence)].filter((key) => sizedKeys.has(key)));
+          const found = new Set([...alertKeys([sentence])].filter((key) => sizedKeys.has(key)));
           if (found.size) candidates.push({ sentence, found });
         }
       }
@@ -485,23 +493,39 @@ function findingCandidates(text: string) {
   return candidates;
 }
 
+function clearStatement(text: string, type: string | null) {
+  return (
+    resolved.test(text) ||
+    absent.test(text) ||
+    normalStudy.test(text) ||
+    normalOrgans.test(text) ||
+    otherClear.test(text) ||
+    (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
+    (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
+  );
+}
+
+/** Another sentence can qualify the resolution or describe a second cyst anywhere in the report. */
+export function cystGone(study: VisitStudy) {
+  if (!adequateSample(study)) return false;
+  const type = modality(study);
+  let gone = false;
+  for (const sentence of sentencesOf([study.impression, study.result, study.findings])) {
+    const text = statement(sentence);
+    if (/\bcysts?\b/.test(text) && goneCyst.test(writtenSizesToDigits(text))) gone = true;
+    else if (!clearStatement(text, type)) return false;
+  }
+  return gone;
+}
+
 export function clearStudy(study: VisitStudy) {
   if (!adequateSample(study)) return false;
   const sentences = sentencesOf([study.impression, study.result]);
   if (!sentences.length) return false;
   const type = modality(study);
-  return [...sentences, ...sentencesOf([study.findings])].every((sentence) => {
-    const text = statement(sentence);
-    return (
-      resolved.test(text) ||
-      absent.test(text) ||
-      normalStudy.test(text) ||
-      normalOrgans.test(text) ||
-      otherClear.test(text) ||
-      (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
-      (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
-    );
-  });
+  return [...sentences, ...sentencesOf([study.findings])].every((sentence) =>
+    clearStatement(statement(sentence), type),
+  );
 }
 
 const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
@@ -536,9 +560,9 @@ function reportOrderSettles(
     if (conflicts(match)) return false;
     const sentences = sentencesOf([match.impression, match.result]);
     if (!sentences.length) continue;
-    const { stated } = reportKeys(sentences, match.findings);
-    if (!stated.size && saysClear(match, sentences)) return true;
-    if ([...stated].some((key) => keys.has(key))) return false;
+    const found = alertKeys(sentences);
+    if (!found.size && saysClear(match, sentences)) return true;
+    if ([...found].some((key) => keys.has(key))) return false;
   }
   return false;
 }
@@ -549,15 +573,14 @@ function settleAlert(
   later: LaterVisit[],
 ): Settlement | undefined {
   const texts = [study.result, study.impression];
-  const keys = alertKeys(texts, study.findings);
-  if (!keys.size) return undefined;
   const sentences = sentencesOf(texts);
-  const alerts = sentences.filter((sentence) => ungatedAlertLine(sentencesOf([sentence])));
+  const alerts = sentences.filter((sentence) => alertLine([sentence]));
   const printed = alerts.filter((sentence) => sentencesOf([sentence]).some(alertsAsPrinted));
   const quotable =
     printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
   const [line] = quotable;
   if (!line) return undefined;
+  const keys = alertKeys(texts);
   const rules = [...keys];
   const wanted = wantedRegions(study, alerts);
   const fallback = sides(studyName(study));
@@ -567,7 +590,7 @@ function settleAlert(
   const original = scanSites(study);
   let needsOriginalSites = false;
   const earlierRules = alerts.flatMap((text) => {
-    const positive = sentenceKeys(text);
+    const positive = alertKeys([text]);
     const joined = joinsSites.test(text);
     const sentence = statement(text);
     const named = sitesOf(sentence, fallback);
@@ -716,7 +739,7 @@ function settleAlert(
       }
     }
     if (keys.has("not_separate") && (gone.has("mass") || gone.has("lesion"))) {
-      const references = alerts.filter((alert) => sentenceKeys(alert).has("not_separate"));
+      const references = alerts.filter((alert) => alertKeys([alert]).has("not_separate"));
       const covered = references.every((alert) => {
         const match = separateFromFinding.exec(alert.toLowerCase());
         return match && (!match[1] || gone.has(match[1]));
@@ -743,9 +766,10 @@ function settleAlert(
         type === "ecg" ||
         (wanted.some((key) => covered.has(key)) &&
           alertSides.some((side) => scanSides.includes(side)));
-      const { found, stated } = reportKeys(sentences, match.findings);
-      const repeats = rules.some((key) => found.has(key));
-      if (stated.size && !conflict && !overlaps && !rules.some((key) => stated.has(key))) continue;
+      const stated = alertKeys(sentences);
+      const repeats = rules.some((key) => stated.has(key));
+      if (stated.size && !conflict && !overlaps && !repeats) continue;
+      const found = cystGone(match) ? new Set<string>() : stated;
       const day: ScanDay = days.get(date) ?? {};
       const earlier =
         overlaps &&
@@ -755,12 +779,12 @@ function settleAlert(
             !mixed.test(sentence) &&
             (type === "ecg" ||
               sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
-            [...sentenceKeys(sentence)].some((key) => found.has(key)),
+            [...alertKeys([sentence])].some((key) => found.has(key)),
         );
       if (earlier) {
-        const earlierKeys = sentenceKeys(earlier);
+        const earlierKeys = alertKeys([earlier]);
         const quote = sentences.find((sentence) =>
-          [...sentenceKeys(sentence)].some((key) => earlierKeys.has(key)),
+          [...alertKeys([sentence])].some((key) => earlierKeys.has(key)),
         )!;
         day.confirmed = { visit, match, earlier, later: quote };
       } else if (stated.size || conflict) {

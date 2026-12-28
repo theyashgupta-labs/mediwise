@@ -8,6 +8,7 @@ import fixture from "../fixtures/repeat-study.json";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
 import { alertKeys, alertLine, sentencesOf } from "./patterns/study-alerts.js";
 import {
+  cystGone,
   openQuestions,
   repeatGap,
   repeatsMarker,
@@ -420,16 +421,29 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
   });
 
-  test.each(["4 cm", "four cm"])("a cyst of %s stated as gone raises no alert", (size) => {
+  test.each(["4 cm", "four cm", "4 to 2 cm"])("a clear study suppresses a cyst of %s", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
-    expect(alertLine([line])).toBeUndefined();
+    const study = { ...earlierStudy!, result: null, impression: line };
+    expect(cystGone(study)).toBe(true);
+    expect(alertLine([line])).toBe(line);
+    expect(alertKeys([line])).toEqual(new Set(["cyst"]));
+  });
+
+  test("a later normal study still settles a stored alert for a resolved cyst", () => {
+    const result = twoReports("The cyst of 4 cm is no longer seen.", "Normal study.");
+    expect(result?.state).toBe("settled");
+  });
+
+  test("a gone cyst can appear in findings but a normal study alone is insufficient", () => {
+    const study = { ...earlierStudy!, impression: "Normal study.", result: null };
+    expect(cystGone(study)).toBe(false);
+    expect(cystGone({ ...study, findings: "The cyst of 4 cm has resolved." })).toBe(true);
   });
 
   test.each(["The cyst of 4 cm is no longer seen.", "cyst of four cm has resolved"])(
     "%j neither confirms nor settles an earlier alert",
     (line) => {
       expect(twoReports("4 cm cyst.", line)).toBeUndefined();
-      expect(twoReports(line, "4 cm cyst.")).toBeUndefined();
     },
   );
 
