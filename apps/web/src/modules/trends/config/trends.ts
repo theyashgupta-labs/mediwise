@@ -39,7 +39,6 @@ export function roundedChange(change: Change, precision: number) {
   return roundedTrendChange(change?.absolute ?? 0, precision);
 }
 
-/** Rounds the change at the marker precision to determine whether it is zero. */
 export function roundsToNoChange(delta: number, precision: number) {
   return roundedDelta(delta, 0, precision) === 0;
 }
