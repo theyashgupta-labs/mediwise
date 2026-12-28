@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { FileText, Upload } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
+import { errorStatus } from "@/config/query-client";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -29,7 +30,12 @@ export function ReportsContainer() {
   const { profile, profileError } = useActiveProfile();
   const reports = useReports(profile?.id);
   const items = reports.data?.pages.flatMap((page) => page.items) ?? [];
-  const olderFailed = reports.isFetchNextPageError && items.length > 0;
+  const rateLimited = items.length > 0 && errorStatus(reports.error) === 429;
+
+  function retryRateLimit() {
+    if (!reports.isFetchNextPageError) void reports.refetch({ cancelRefetch: false });
+    else if (!reports.isFetchingNextPage) void reports.fetchNextPage();
+  }
 
   return (
     <>
@@ -39,7 +45,7 @@ export function ReportsContainer() {
       />
       {profileError && <ErrorState {...profileError} />}
       {!profileError && reports.isPending && <LoadingState variant="list" />}
-      {reports.isError && !olderFailed && (
+      {reports.isError && !rateLimited && (
         <ErrorState message={reportsText.list.loadError} onRetry={() => reports.refetch()} />
       )}
       {reports.isSuccess && items.length === 0 && (
@@ -53,13 +59,10 @@ export function ReportsContainer() {
       {items.length > 0 && (
         <div className="space-y-6">
           <ReportList reports={items} />
-          {olderFailed && (
-            <ErrorState
-              message={reportsText.list.loadError}
-              onRetry={() => reports.fetchNextPage()}
-            />
+          {rateLimited && (
+            <ErrorState message={reportsText.list.loadError} onRetry={retryRateLimit} />
           )}
-          {reports.hasNextPage && !olderFailed && (
+          {reports.hasNextPage && !rateLimited && (
             <Button
               variant="outline"
               onClick={() => reports.fetchNextPage()}

@@ -7,6 +7,7 @@ import { adoptLangParam, clearLocaleSaveError, syncLocale } from "@/common/hooks
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { clearAskDraft } from "@/modules/assistant";
 import { clearExpiredShare, clearSharedFiles } from "@/modules/reports";
 import { routeTree } from "@/routeTree.gen";
 
@@ -36,6 +37,7 @@ supabase.auth.onRefreshOutage(() => void router.invalidate());
 let lastUserId: string | undefined;
 
 function dropAccountData() {
+  clearAskDraft();
   signInUnavailable.set(undefined);
   clearLocaleSaveError();
   void clearSharedFiles();

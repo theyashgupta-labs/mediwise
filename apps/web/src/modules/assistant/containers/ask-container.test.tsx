@@ -702,7 +702,19 @@ test.each(["address", "panel"])("Back forgets the question from the %s", async (
     await userEvent.type(await screen.findByRole("textbox"), draft);
     const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
     expect(link.getAttribute("href")).toBe("/ask");
-    await userEvent.click(link);
+    const push = vi.spyOn(history, "pushState");
+    const replace = vi.spyOn(history, "replaceState");
+    try {
+      await userEvent.click(link);
+      expect(JSON.stringify(history.state)).not.toContain(draft);
+      await waitFor(() => expect(push).toHaveBeenCalled());
+      for (const [state] of [...push.mock.calls, ...replace.mock.calls]) {
+        expect(JSON.stringify(state)).not.toContain(draft);
+      }
+    } finally {
+      push.mockRestore();
+      replace.mockRestore();
+    }
   }
 
   const search = source === "address" ? `?report=${reportId}` : "";

@@ -1,3 +1,4 @@
+export { askDraft, clearAskDraft } from "./config/ask-draft";
 export { validateAskSearch } from "./config/ask-search";
 export { AskContainer } from "./containers/ask-container";
 export { AskWidgetContainer } from "./containers/ask-widget-container";

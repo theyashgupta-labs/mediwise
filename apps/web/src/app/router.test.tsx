@@ -17,6 +17,7 @@ import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { askDraft } from "@/modules/assistant";
 import {
   fakeNetwork,
   familyNetwork,
@@ -363,6 +364,14 @@ test("sign-out clears the sign-in outage message", async () => {
   expect(signInUnavailable.get()).toBe("Try later.");
   await signOut();
   expect(signInUnavailable.get()).toBeUndefined();
+});
+
+test("sign-out clears a draft even when the Ask page never mounted", async () => {
+  auth.enter("A");
+  askDraft.set("Sample question");
+  expect(askDraft.get()).toBe("Sample question");
+  await signOut();
+  expect(askDraft.get()).toBeUndefined();
 });
 
 test("sign-out removes the pending report from the share cache", async () => {
