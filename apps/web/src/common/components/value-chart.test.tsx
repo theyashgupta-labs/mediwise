@@ -20,7 +20,38 @@ beforeEach(() => {
   );
 });
 
-test("the trend chart names the bounds and unit of the shaded range", () => {
+test.each([
+  { low: 5, high: 10, bounds: [0, 1] },
+  { low: null, high: 10, bounds: [1] },
+  { low: 5, high: null, bounds: [0] },
+])("the chart outlines only real bounds from $low to $high", async ({ low, high, bounds }) => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  render(
+    <ValueChart
+      points={[
+        { key: "a", day: "2025-01-01", date: "Jan", value: 5, status: "optimal" },
+        { key: "b", day: "2025-02-01", date: "Feb", value: 10, status: "optimal" },
+      ]}
+      band={{ low, high }}
+      bandLabel="Optimal range"
+      precision={0}
+      today={new Date("2025-02-02")}
+    />,
+  );
+  const chart = screen.getByTestId("value-chart");
+  const points = await screen.findAllByTestId("chart-point");
+  const lines = [...chart.querySelectorAll('line[stroke="var(--optimal)"]')];
+  expect(chart.querySelector('[fill="var(--optimal)"][fill-opacity="0.12"]')).toBeTruthy();
+  expect(points).toHaveLength(2);
+  expect(lines).toHaveLength(bounds.length);
+  for (const index of bounds) {
+    const y = points[index]?.getAttribute("cy");
+    const edge = lines.find((line) => line.getAttribute("y1") === y);
+    expect(edge?.getAttribute("y2")).toBe(y);
+  }
+});
+
+test("the chart names the bounds and unit and outlines the range swatch", () => {
   render(
     <ValueChart
       points={[
@@ -37,7 +68,8 @@ test("the trend chart names the bounds and unit of the shaded range", () => {
   expect(
     screen.getByRole("img", { name: /Optimal range for your profile 5 to 10 mg\/L$/ }),
   ).toBeTruthy();
-  expect(screen.getByText("Optimal range for your profile")).toBeTruthy();
+  const legend = screen.getByText("Optimal range for your profile");
+  expect(legend.querySelector('[class~="bg-optimal/15"].border.border-optimal')).toBeTruthy();
 });
 
 test("the chart names each result's status and the shaded range", () => {

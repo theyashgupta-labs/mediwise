@@ -204,6 +204,8 @@ export function ValueChart({
                 ifOverflow="hidden"
               />
             )}
+            {band && band.low !== null && <ReferenceLine y={band.low} stroke="var(--optimal)" />}
+            {band && band.high !== null && <ReferenceLine y={band.high} stroke="var(--optimal)" />}
             <XAxis
               dataKey="time"
               type="number"
@@ -277,7 +279,7 @@ export function ValueChart({
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground" aria-hidden>
           {hasBand && (
             <p className="flex items-center gap-1.5">
-              <span className="h-2 w-3 rounded-sm bg-optimal/15" />
+              <span className="h-2 w-3 rounded-sm border border-optimal bg-optimal/15" />
               {bandLabel}
             </p>
           )}

@@ -32,10 +32,16 @@ const fills: Record<BandSegment["kind"], string> = {
   none: "fill-muted",
 };
 
+const edges: Record<Kind, string> = {
+  optimal: "stroke-optimal",
+  watch: "stroke-watch",
+  risk: "stroke-risk",
+};
+
 const swatches: Record<Kind, string> = {
-  optimal: "bg-optimal/70",
-  watch: "bg-watch/40",
-  risk: "bg-risk/55",
+  optimal: "border-optimal bg-optimal/70",
+  watch: "border-watch bg-watch/40",
+  risk: "border-risk bg-risk/55",
 };
 
 function anchor(pct: number) {
@@ -106,15 +112,24 @@ export function WhereYouSit({
           </clipPath>
           <g clipPath={`url(#${clipId})`}>
             <rect y="40" width="100%" height="12" className="fill-muted" />
-            {segments.map((segment) => (
-              <rect
-                key={segment.from}
-                x={`${segment.from}%`}
-                width={`${segment.to - segment.from}%`}
-                y="40"
-                height="12"
-                className={fills[segment.kind]}
-              />
+            {segments.map(({ from, to, kind }, index) => (
+              <svg key={from} x={`${from}%`} width={`${to - from}%`} y="40" height="12">
+                <rect width="100%" height="100%" className={fills[kind]} />
+                {kind !== "none" && (
+                  <>
+                    <rect
+                      width="100%"
+                      height="100%"
+                      strokeWidth="2"
+                      className={cn("fill-none", edges[kind])}
+                    />
+                    {index > 0 && <line y2="100%" strokeWidth="4" className={edges[kind]} />}
+                    {index < segments.length - 1 && (
+                      <line x1="100%" x2="100%" y2="100%" strokeWidth="4" className={edges[kind]} />
+                    )}
+                  </>
+                )}
+              </svg>
             ))}
             {segments.slice(1).map((segment) => (
               <line
@@ -174,7 +189,7 @@ export function WhereYouSit({
           {legend.map(({ kind, range }) => (
             <div key={kind} className="space-y-0.5">
               <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <span className={cn("h-2 w-3 rounded-sm", swatches[kind])} />
+                <span className={cn("h-2 w-3 rounded-sm border", swatches[kind])} />
                 {t.common.status[kind]}
               </dt>
               <dd>{range}</dd>
