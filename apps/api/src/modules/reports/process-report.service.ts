@@ -2,7 +2,6 @@ import {
   assessMeasurements,
   assessReport,
   buildFindings,
-  catalogWithStudiesByKey,
   derived,
   type FindingDraft,
   type EngineOutput,
@@ -12,7 +11,6 @@ import {
   isReversedRange,
   isWhiteCell,
   joinWrappedNames,
-  normaliseUnit,
   rankReportFindings,
   restoreMissingRisks,
   restoreReportFindings,
@@ -77,7 +75,9 @@ import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause, stepCostCents } from "../spend/index.js";
 import {
   assertStudyPageLength,
+  rangeInUnit,
   readStudies,
+  sizeInUnit,
   type StudyDraft,
   type StudyMeasurement,
   type StudyPage,
@@ -1181,15 +1181,6 @@ export async function processReport(
   }
 }
 
-function studyScaleChanged(measurement: StudyMeasurement, unit: string | null) {
-  if (!measurement.unit || !unit) return false;
-  const from = normaliseUnit(measurement.unit);
-  if (from === normaliseUnit(unit)) return false;
-  const entry = catalogWithStudiesByKey.get(measurement.key);
-  const conversion = entry?.conversions.find((item) => normaliseUnit(item.from) === from);
-  return conversion !== undefined && (conversion.factor !== 1 || (conversion.offset ?? 0) !== 0);
-}
-
 function studyValue(measurement: StudyMeasurement): EngineValue {
   return {
     rawName: measurement.key,
@@ -1318,14 +1309,20 @@ async function readReportFiles(
         const status = result?.status;
         const flagged = status === "optimal" && read?.flaggedKeys.has(measurement.key);
         const converted = typeof result?.value === "number" ? result.value : undefined;
+        const value = converted ?? measurement.value;
         const unit = converted === undefined ? measurement.unit : (result?.unit ?? null);
         return [
           {
             key: measurement.key,
-            value: converted ?? measurement.value,
-            valueText: measurement.valueText,
+            value,
+            valueText: sizeInUnit(measurement.key, measurement.valueText, value),
             unit,
-            printedRange: studyScaleChanged(measurement, unit) ? null : measurement.printedRange,
+            printedRange: rangeInUnit(
+              measurement.key,
+              measurement.printedRange,
+              measurement.unit,
+              unit,
+            ),
             status: status && status !== "unknown" && !flagged ? status : null,
           },
         ];

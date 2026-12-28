@@ -1,10 +1,25 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { derived, type EngineValue, markers, studyMarkers } from "@mediwise/engine";
+import {
+  catalogWithStudiesByKey,
+  derived,
+  type EngineValue,
+  isReversedRange,
+  markers,
+  normaliseUnit,
+  studyMarkers,
+  toCanonical,
+} from "@mediwise/engine";
 import { type PageClass, type StudyKind, studyKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { callTool, doubtfulRange, type ReportPage, type StepUsage } from "../extraction/index.js";
+import {
+  callTool,
+  doubtfulRange,
+  printedRange,
+  type ReportPage,
+  type StepUsage,
+} from "../extraction/index.js";
 
 export type StudyPage = { page: ReportPage; pageClass: PageClass; pageIndex: number };
 
@@ -162,6 +177,100 @@ function pageBlocks(pages: StudyPage[]) {
   });
 }
 
+const dimensions = /^(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)$/i;
+
+export function sizeInUnit(key: string, valueText: string | null, value: number | null) {
+  if (!valueText || value === null) return valueText;
+  const size = dimensions.exec(valueText);
+  if (!size || Number(size[1]) === value) return valueText;
+  const entry = catalogWithStudiesByKey.get(key);
+  if (!entry) return valueText;
+  const conversion = entry.conversions.find(
+    ({ from }) => toCanonical(entry, Number(size[1]), from) === value,
+  );
+  if (!conversion) return valueText;
+  const width = toCanonical(entry, Number(size[2]), conversion.from);
+  return Number.isFinite(width) ? `${value} x ${width}` : valueText;
+}
+
+const rangeLabel = /^(?:n|normal(?:\s+(?:range|size))?)\b\s*:?\s*/i;
+const rangePrefix = String.raw`(?:[<>]=?|[≤≥]|up\s*to|less\s+than|below|more\s+than|above)?`;
+const rangeBound = String.raw`\d+(?:\.\d+)?(?:\s*([a-z°/]+)\b)?`;
+const rangeForm = new RegExp(
+  String.raw`^${rangePrefix}\s*${rangeBound}(?:\s*(?:-|–|to)\s*${rangeBound})?$`,
+  "i",
+);
+
+function rangeBody(range: string) {
+  const text = range
+    .trim()
+    .replace(/\.(?=\s*\)?$)/, "")
+    .trimEnd();
+  const body = text.replace(rangeLabel, "");
+  if (!body.startsWith("(") || !body.endsWith(")")) return body;
+  const inner = body.slice(1, -1).trim();
+  return body === text ? inner.replace(rangeLabel, "") : inner;
+}
+
+type Scale = { factor: number; offset?: number };
+
+function sameScale(a: Scale, b: Scale) {
+  return a.factor === b.factor && (a.offset ?? 0) === (b.offset ?? 0);
+}
+
+export function rangeInUnit(
+  key: string,
+  range: string | null,
+  printedUnit: string | null,
+  unit: string | null,
+) {
+  if (!range) return range;
+  const entry = catalogWithStudiesByKey.get(key);
+  const printed = normaliseUnit(printedUnit ?? "");
+  const stored = normaliseUnit(unit ?? "");
+  if (!entry) return printed === stored ? range : null;
+
+  const scales = new Map<string, Scale>([[normaliseUnit(entry.unit), { factor: 1 }]]);
+  for (const conversion of entry.conversions)
+    scales.set(normaliseUnit(conversion.from), conversion);
+  const scaleOf = (word: string) => {
+    const name = normaliseUnit(word);
+    return scales.get(name) ?? scales.get(name.replace(/s$/, ""));
+  };
+  let named: Scale | undefined;
+  const words = range.match(/[a-z°/]+/gi) ?? [];
+  for (const word of words.flatMap((word) => (scaleOf(word) ? [word] : word.split("/")))) {
+    const scale = scaleOf(word);
+    if (!scale) continue;
+    if (named && !sameScale(named, scale)) return null;
+    named = scale;
+  }
+  if (!named && printed === stored) return range;
+  const source = named ?? scaleOf(printed);
+  const target = scaleOf(stored);
+  if (!source || !target || !unit) return null;
+  if (sameScale(source, target)) return range;
+
+  const match = rangeForm.exec(rangeBody(range));
+  if (!match || match.slice(1).some((word) => word && !scaleOf(word))) return null;
+  let valid = true;
+  const converted = range.replace(/\d+(?:\.\d+)?|[a-z°/]+/gi, (part) => {
+    if (scaleOf(part)) return unit;
+    if (!/^\d/.test(part)) return part;
+    const canonical = Number(part) * source.factor + (source.offset ?? 0);
+    const result = (canonical - (target.offset ?? 0)) / target.factor;
+    if (!Number.isFinite(result)) valid = false;
+    return String(Number(result.toPrecision(15)));
+  });
+  return valid ? converted : null;
+}
+
+export function shownRange(range: string | null) {
+  const bounds = range?.replace(/(\d)\s*[a-z°/]+\s*(?:-|–|\bto)\s*(?=\d)/i, "$1 - ");
+  const { referenceLow, referenceHigh } = printedRange(bounds);
+  return isReversedRange(referenceLow, referenceHigh) ? null : range;
+}
+
 const blank = (text: string | null) => (text?.trim() ? text.trim() : null);
 
 function withoutLabel(text: string | null) {
@@ -182,7 +291,7 @@ function toMeasurement(
   range: string | null,
 ): StudyMeasurement {
   const text = typeof value === "string" ? value.trim() : null;
-  const size = text ? /^(\d+(?:\.\d+)?)\s*[x×*]\s*\d+(?:\.\d+)?$/i.exec(text) : null;
+  const size = text ? dimensions.exec(text) : null;
   const plain = text && /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : null;
   const number = typeof value === "number" ? value : (plain ?? (size ? Number(size[1]) : null));
   const [low, high] = plausible[key] ?? [Infinity, -Infinity];
