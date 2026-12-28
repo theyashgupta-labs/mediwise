@@ -14,6 +14,7 @@ import {
   me,
   never,
   problem,
+  refuseAfterTokenChange,
   renderApp,
   resetApp,
   selfProfile,
@@ -1191,4 +1192,23 @@ test("a failed profile request offers a retry on /", async () => {
   const heading = screen.getByRole("heading", { level: 1 });
   expect(heading.textContent).toBe(messages.en.dashboard.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test.each([
+  { path: "/dashboard/family", key: ["dashboard", "family"] },
+  { path: `/profiles/${selfProfile.id}/episodes`, key: ["episodes", "profile", selfProfile.id] },
+  { path: `/profiles/${selfProfile.id}/year-review`, key: ["year-review", selfProfile.id] },
+])("Home offers retry after a 401 on $path", async ({ path, key }) => {
+  overviewNetwork(overview);
+  await renderApp("/");
+  await screen.findByTestId("latest-report-link");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  fakeNetwork({ [`GET ${path}`]: refuseAfterTokenChange });
+  await act(() => queryClient.refetchQueries({ queryKey: key, exact: true }));
+  await screen.findByText(messages.en.dashboard.loadError);
+  expect(screen.queryByText(messages.en.dashboard.empty.title)).toBeNull();
+  overviewNetwork(overview);
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(screen.queryByText(messages.en.dashboard.loadError)).toBeNull());
+  await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe("success"));
 });

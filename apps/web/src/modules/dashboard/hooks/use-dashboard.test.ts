@@ -1,12 +1,14 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
   problem,
+  refuseAfterTokenChange,
   renderApp,
   resetApp,
   selfProfile,
@@ -112,3 +114,46 @@ test("Home handles failures of all four reads", async () => {
   await screen.findByText(messages.en.dashboard.empty.title);
   expect(screen.queryByText(messages.en.dashboard.loadError)).toBeNull();
 }, 15_000);
+
+test.each(["dashboard", "dashboard-status"])("a 401 on %s clears Home", async (source) => {
+  const report = {
+    id: "r1",
+    date: "2026-08-04",
+    status: "done",
+    title: "Sample panel",
+    score: null,
+    fileNames: [],
+  };
+  let refused = false;
+  familyNetwork({
+    "GET /dashboard": () =>
+      refused
+        ? refuseAfterTokenChange()
+        : { latest: null, recent: [report], processingCount: 1, retests: [] },
+    "GET /dashboard/status": () => (refused ? refuseAfterTokenChange() : { processingCount: 1 }),
+    "GET /dashboard/family": () => [
+      { ...selfProfile, latest: null },
+      { ...memberProfile, latest: { date: report.date, score: 78, riskCount: 0 } },
+    ],
+    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [], proposal: null }),
+    [`GET /profiles/${selfProfile.id}/year-review`]: () => problem(404),
+  });
+  await renderApp("/");
+  await screen.findByText("Sample panel");
+  const family = { name: messages.en.dashboard.family.title };
+  const section = within(await screen.findByRole("region", family));
+  expect(section.getByText(memberProfile.name)).toBeTruthy();
+  expect(section.getByText("78")).toBeTruthy();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  refused = true;
+  await act(() => queryClient.refetchQueries({ queryKey: [source, selfProfile.id] }));
+  await screen.findByText(messages.en.dashboard.loadError);
+  expect(screen.queryByText("Sample panel")).toBeNull();
+  expect(screen.queryByRole("region", family)).toBeNull();
+  expect(screen.queryByText(messages.en.dashboard.empty.title)).toBeNull();
+  expect(queryClient.getQueryData(["dashboard", selfProfile.id])).toBeUndefined();
+  expect(queryClient.getQueryData([source, selfProfile.id])).toBeUndefined();
+  refused = false;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await screen.findByText("Sample panel");
+});

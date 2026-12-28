@@ -13,7 +13,7 @@ import {
 export function episodesQuery(profileId: string | undefined) {
   return queryOptions({
     queryKey: ["episodes", "profile", profileId],
-    queryFn: () => getEpisodes(profileId ?? ""),
+    queryFn: ({ client, queryKey }) => dropRefused(client, queryKey, getEpisodes(profileId ?? "")),
     enabled: Boolean(profileId),
   });
 }

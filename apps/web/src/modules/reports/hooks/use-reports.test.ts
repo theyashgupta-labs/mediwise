@@ -1,10 +1,19 @@
 /** @vitest-environment jsdom */
 import { focusManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
-import { fakeNetwork, resetApp, selfProfile } from "@/test/render-app";
+import { messages } from "@/test/messages";
+import {
+  fakeNetwork,
+  familyNetwork,
+  refuseAfterTokenChange,
+  renderApp,
+  resetApp,
+  selfProfile,
+} from "@/test/render-app";
 import { loadReport, useReport, useSiblings } from "./use-reports";
 
 afterEach(resetApp);
@@ -274,4 +283,38 @@ test("retrying a failed report starts fast polling again", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a 401 on the next page drops all loaded reports", async () => {
+  const items = [{ id: "sample", status: "done", title: "Sample panel", fileNames: [] }];
+  let refused = false;
+  familyNetwork({
+    "GET /reports": () => (refused ? refuseAfterTokenChange() : { items, nextCursor: "older" }),
+  });
+  const text = messages.en.reports.list;
+  await renderApp("/reports");
+  await screen.findByText("Sample panel");
+  refused = true;
+  await userEvent.click(screen.getByRole("button", { name: text.showOlder }));
+  await screen.findByText(text.loadError);
+  expect(screen.queryByText("Sample panel")).toBeNull();
+  expect(screen.queryByText(text.emptyTitle)).toBeNull();
+  expect(queryClient.getQueryData(["reports", "list", selfProfile.id])).toBeUndefined();
+  refused = false;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await screen.findByText("Sample panel");
+}, 15_000);
+
+test("a 401 clears the sibling picker and offers retry", async () => {
+  const items = [{ id: "sample", status: "done" }];
+  fakeNetwork({ "GET /reports/siblings": () => ({ items }) });
+  const { result } = renderSiblings();
+  await waitFor(() => expect(result.current.data).toEqual(items));
+  fakeNetwork({ "GET /reports/siblings": refuseAfterTokenChange });
+  await act(async () => {
+    await result.current.refetch();
+  });
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.data).toBeUndefined();
+  expect(queryClient.getQueryData(["reports", "list", selfProfile.id, "siblings"])).toBeUndefined();
 });
