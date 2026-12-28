@@ -1,3 +1,4 @@
+import { hedgeStoredFinding, restoreReportFindings } from "@mediwise/engine";
 import type { UpdateMeInput } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
@@ -8,6 +9,7 @@ import { isReviewRequired } from "../assistant/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getCreditSummary } from "../credits/index.js";
 import { currentEpisodeSummaryHash } from "../episodes/index.js";
+import { loadSequences, settleReport } from "../links/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
 import { savedReportPages } from "../reports/index.js";
 import { purgePendingSaves } from "../spend/index.js";
@@ -79,8 +81,48 @@ async function signFiles(
   return files.flatMap(({ id }) => downloads.get(id) ?? []);
 }
 
+async function updateFindingText(data: Awaited<ReturnType<typeof repo.exportByOwner>>["data"]) {
+  const byReport = new Map<string, typeof data.findings>();
+  for (const row of data.findings ?? []) {
+    const { title, body } = hedgeStoredFinding(row);
+    row.title = title;
+    row.body = body;
+    const rows = byReport.get(row.reportId) ?? [];
+    rows.push(row);
+    byReport.set(row.reportId, rows);
+  }
+  const byProfile = new Map<string, string[]>();
+  for (const { id, profileId, status } of data.reports ?? []) {
+    if (status !== "done" || !byReport.has(id)) continue;
+    const ids = byProfile.get(profileId) ?? [];
+    ids.push(id);
+    byProfile.set(profileId, ids);
+  }
+  for (const [profileId, ids] of byProfile) {
+    const sequences = await loadSequences(profileId, ids);
+    for (const reportId of ids) {
+      const sequence = sequences.get(reportId);
+      if (!sequence) continue;
+      const findings = byReport.get(reportId)!.sort((a, b) => a.rank - b.rank);
+      const byId = new Map(findings.map((row) => [row.id, row]));
+      const input = { findings, doctorQuestions: [], narrative: null };
+      const { current, later, typicalGap } = sequence;
+      const restored = restoreReportFindings(current, findings, [], later, typicalGap).findings;
+      const open = settleReport(reportId, sequence, input).findings;
+      for (const finding of [...restored, ...open]) {
+        if (!("id" in finding) || typeof finding.id !== "string") continue;
+        const row = byId.get(finding.id);
+        if (!row) continue;
+        row.title = finding.title;
+        row.body = finding.body;
+      }
+    }
+  }
+}
+
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
+  await updateFindingText(data);
   const markers = data.markers ?? [];
   const markerFiles = new Set(markers.map((row) => row.reportFileId));
   const studyFiles = new Set(data.studies?.map((row) => row.reportFileId));
