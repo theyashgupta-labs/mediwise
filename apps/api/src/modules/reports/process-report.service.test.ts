@@ -3460,6 +3460,18 @@ test.each([
   );
 });
 
+test("reactive lymphocytes stay unchecked in storage but retain the verdict warning", async () => {
+  const read = await readLabRows([
+    ["Lymphocytes", 30, "%", null, 1],
+    ["Lymphocytes (Reactive)", 60, "%", null, 1],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    { value: 30, status: "optimal" },
+    { value: 60, status: null, calibratedLow: null, calibratedHigh: null },
+  ]);
+  expect(read.output.verdict).toContain(outsideAdvice);
+});
+
 test.each([
   ["Lymphocytes", 30, "Lymphocytes (Atypical)"],
   ["Neutrophils", 60, "Neutrophils (Band)"],
@@ -3471,7 +3483,7 @@ test.each([
   expect(read.markerRows).toMatchObject([
     { value, status: "optimal" },
     { value: 3, status: null, calibratedLow: null, calibratedHigh: null },
-    { value: 4.2, status: "optimal" },
+    { value: 4.2, status: null },
   ]);
   const flagged = await readLabRows([primary, [qualified, 3, "%", "0-2", 1], count]);
   expect(flagged.markerRows).toMatchObject([
@@ -3577,11 +3589,13 @@ test("different abnormal white cell prints retain their own values and statuses"
   expect(normals.markerRows).toHaveLength(1);
   const equivalent = await readLabRows([low, ["ANC", 0.8, "10^3/uL", null, 1]]);
   expect(equivalent.markerRows).toHaveLength(1);
-  const rounded = await readLabRows([
-    ["Neutrophils", 812, "cells/cumm", null, 1],
-    ["Absolute neutrophil count", 812, "cells/cumm", null, 1],
-  ]);
-  expect(rounded.markerRows).toMatchObject([{ value: 0.812, status: "risk" }]);
+  for (const value of [812, 815]) {
+    const rounded = await readLabRows([
+      ["Neutrophils", value, "cells/cumm", null, 1],
+      ["Absolute neutrophil count", value, "cells/cumm", null, 1],
+    ]);
+    expect(rounded.markerRows).toMatchObject([{ value: value / 1000, status: "risk" }]);
+  }
   const percentages = await readLabRows([
     ["Neutrophils", 60, "%", null, 1],
     ["Neutrophils", 90, "%", null, 1],

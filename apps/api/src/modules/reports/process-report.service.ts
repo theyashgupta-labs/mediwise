@@ -13,6 +13,7 @@ import {
   rankReportFindings,
   restoreMissingRisks,
   restoreReportFindings,
+  round,
   showExtraWhiteCell,
   uncheckedVerdict,
   type Visit,
@@ -116,9 +117,10 @@ function foldRepeats<
   },
 >(rows: Row[]) {
   const first = new Map<string, Row>();
+  const rounded = (value: number | null) => (value === null ? null : round(value, 2));
   const matches = (a: Row, b: Row) =>
     a.markerKey === b.markerKey &&
-    a.value?.toFixed(2) === b.value?.toFixed(2) &&
+    rounded(a.value) === rounded(b.value) &&
     a.unit === b.unit &&
     a.status === b.status;
   for (const row of rows) {

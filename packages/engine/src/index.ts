@@ -89,15 +89,13 @@ function assessLabs(input: EngineInput) {
     primary?: { whiteCell: Normalised["whiteCell"]; result: MarkerResult },
   ) => {
     const row = assess(item, input.profile);
-    if (item.whiteCell?.qualified && primary?.whiteCell && !primary.whiteCell.qualified) {
-      uncheck(row.result);
-    }
+    const qualifiedRepeat = item.whiteCell?.qualified && primary?.whiteCell?.qualified === false;
     const canPromote =
       item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
     const hiddenFlag = abnormal(row.result)
       ? primary && !abnormal(primary.result) && !canPromote
       : item.doubtfulRange;
-    return { ...row, whiteCell: item.whiteCell, hiddenFlag };
+    return { ...row, whiteCell: item.whiteCell, hiddenFlag, qualifiedRepeat };
   };
   const assessed = normalised.map((item) => evaluate(item));
   const positions = new Map(assessed.map(({ entry }, index) => [entry.key, index]));
@@ -108,8 +106,14 @@ function assessLabs(input: EngineInput) {
     doubtfulUnmapped ||
     all.some(({ hiddenFlag }) => hiddenFlag) ||
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
-  for (const { whiteCell, result } of all) {
+  for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
+    if (qualifiedRepeat) {
+      const stored = { ...result };
+      uncheck(stored);
+      whiteCells.set(whiteCell.index, stored);
+      continue;
+    }
     if (whiteCell.moved && result.status === "optimal" && (flagged || !result.labRange)) {
       uncheck(result);
     }
@@ -211,7 +215,7 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { fitUnit, isWhiteCell, normaliseUnit, toCanonical } from "./normalise.js";
+export { fitUnit, isWhiteCell, normaliseUnit, round, toCanonical } from "./normalise.js";
 export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
