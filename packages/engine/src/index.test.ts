@@ -1078,3 +1078,137 @@ test.each([
     expect.soft(result.verdict).toBe(same.verdict);
   }
 });
+
+describe("reports with unread ranges and repeats", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const male = { ...profile, sex: "male" } as const;
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
+  const reversed = { labLow: 100, labHigh: 70 };
+  const ferritin = { rawName: "Ferritin", unit: "ng/mL", value: 20 };
+  const unread = { ...ferritin, labLow: 30, labHigh: 13 };
+  const valid = { ...ferritin, labLow: 13, labHigh: 150 };
+
+  test("unchecked numeric ferritin carries its core weight only in means with checked markers", () => {
+    const tibc = { rawName: "TIBC", value: 300, unit: "µg/dL" };
+    const score = (...values: EngineInput["values"]) => runEngine({ profile, values }).score;
+    expect(score(unread)).toMatchObject({ overall: 0, byCategory: { iron: null } });
+    expect(score(unread, glucose).byCategory.iron).toBeNull();
+    expect(score(unread, tibc)).toMatchObject({ overall: 47, byCategory: { iron: 47 } });
+    expect(score({ ...unread, unit: "cups" }, tibc).byCategory.iron).toBe(100);
+    expect(score({ ...unread, value: "note" }, tibc).byCategory.iron).toBe(100);
+    expect(score(ferritin, tibc).byCategory.iron).toBe(100);
+  });
+
+  test("a valid repeat checks the same value and keeps both warnings", () => {
+    for (const values of [
+      [unread, valid],
+      [valid, unread],
+    ]) {
+      const output = runEngine({ profile, values });
+      expect(output.markers[0]).toMatchObject({ status: "optimal", value: 20 });
+      expect(output.verdict).toContain("Markers that we could not check: 1.");
+      expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    }
+  });
+
+  test("risk wins over optimal and a different optimal value cannot replace an unchecked row", () => {
+    const first = (...rows: EngineInput["values"]) =>
+      runEngine({ profile, values: [unread, ...rows] }).markers[0];
+    expect(first({ ...valid, value: 25 })).toMatchObject({ status: "unknown", value: 20 });
+    expect(first(valid, { ...valid, value: 5 })).toMatchObject({ status: "risk", value: 5 });
+  });
+
+  test("a weight outside its printed range blocks the all-clear as a repeat or measurement", () => {
+    const weight = { rawName: "Weight", unit: "kg", value: 73 };
+    const high = { ...weight, value: 95, labLow: 60, labHigh: 80 };
+    for (const rows of [
+      { values: [glucose, weight, high] },
+      { values: [glucose], measurements: [high] },
+    ]) {
+      expect(runEngine({ profile: male, ...rows }).verdict).toContain("Ask your doctor");
+    }
+  });
+
+  test.each([
+    [glucose, { ...glucose, value: "see note", ...reversed }],
+    [
+      { ...glucose, ...reversed },
+      { ...glucose, value: "High" },
+    ],
+  ])("a reversed glucose row leaves repeated text unchecked", (first, second) => {
+    const { verdict } = runEngine({ profile: male, values: [first, second] });
+    expect(verdict).toContain("Markers that we could not check: 1.");
+  });
+
+  test("plain text repeats and blank repeats with a catalog range keep the all-clear", () => {
+    for (const repeat of [
+      { ...glucose, value: "High" },
+      { ...glucose, value: " ", ...reversed },
+    ]) {
+      expect(runEngine({ profile: male, values: [glucose, repeat] }).verdict).toContain(
+        "Nothing needs to move first",
+      );
+    }
+  });
+
+  test.each([
+    { first: 55, expected: 8 },
+    { first: 40, expected: 4 },
+  ])("the worse ratio wins for HDL $first and ties keep the first ratio", ({ first, expected }) => {
+    const hdl = { rawName: "HDL cholesterol", unit: "mg/dL", labLow: 60, labHigh: 35 };
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Triglycerides", value: 160, unit: "mg/dL" },
+        { ...hdl, value: first },
+        { ...hdl, value: 20 },
+      ],
+    });
+    expect(output.derived).toContainEqual(
+      expect.objectContaining({ markerKey: "tg_hdl_ratio", value: expected, status: "risk" }),
+    );
+  });
+
+  test("patterns from both readings appear once with risk first", () => {
+    const hdl = { rawName: "HDL cholesterol", unit: "mg/dL", labLow: 60, labHigh: 35 };
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Triglycerides", value: 160, unit: "mg/dL" },
+        { ...hdl, value: 40 },
+        { ...hdl, value: 20 },
+        { rawName: "Vitamin B12", value: 150, unit: "pg/mL" },
+        { rawName: "Homocysteine", value: 20, unit: "µmol/L" },
+      ],
+    });
+    expect(output.patterns.map(({ key }) => key)).toEqual(["b12_deficiency", "insulin_resistance"]);
+  });
+
+  test("a promoted B12 reading adds the deficiency pattern", () => {
+    const b12 = { rawName: "Vitamin B12", unit: "pg/mL", labLow: 900, labHigh: 200 };
+    const output = runEngine({
+      profile: { ...profile, ageYears: 12 },
+      values: [
+        { rawName: "Homocysteine", value: 20, unit: "µmol/L", labLow: 5, labHigh: 15 },
+        { ...b12, value: 600 },
+        { ...b12, value: 100 },
+      ],
+    });
+    expect(output.patterns.map(({ key }) => key)).toContain("b12_deficiency");
+  });
+});
+
+test("a child's identical white cell percentage with valid bounds keeps the unread row", () => {
+  const profile = { ageYears: 8, sex: "male", ancestry: "unknown" } as const;
+  const percent = { rawName: "Neutrophils", value: 55, unit: "%" };
+  const values = [
+    { ...percent, labLow: 70, labHigh: 40 },
+    { ...percent, labLow: 40, labHigh: 70 },
+  ];
+  const { output, whiteCells } = assessReport({ profile, values });
+  expect(output.markers[0]?.status).toBe("optimal");
+  expect(whiteCells.get(0)?.status).toBe("unknown");
+  expect(whiteCells.get(1)?.status).toBe("optimal");
+  expect(output.verdict).toContain("Markers that we could not check: 1.");
+  expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+});
