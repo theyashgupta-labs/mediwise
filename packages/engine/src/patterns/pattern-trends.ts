@@ -15,6 +15,7 @@ export type PatternChange = "new" | TrendDirection | "cleared";
 
 export type PatternTrend = Omit<PatternMatch, "matched"> & {
   change: PatternChange | null;
+  bloodSugarRisk?: boolean;
   matched: (PatternMatch["matched"][number] & { reportId: string })[];
 };
 
@@ -119,6 +120,17 @@ function exitDirection(condition: MatchedCondition, previous: Latest, latest: La
   const from = previous.get(condition.markerKey)!.row.status;
   const to = comparison.row.status;
   return from !== to && (from === "optimal" || to === "risk") ? "worsening" : move;
+}
+
+function improvedOnExit(condition: MatchedCondition, previous: Latest, latest: Latest) {
+  const comparison = comparisonOf(condition, previous, latest);
+  if (!comparison || flaggedMove(condition, previous, latest)) return false;
+  const { from, to, entry, row } = comparison;
+  if (roundsToNoChange(from, to, entry.precision)) return false;
+  if (!row) return true;
+  const earlier = previous.get(condition.markerKey)!.row;
+  const side = storedDeviation(earlier, from);
+  return side === 0 || (side > 0 ? to < from : to > from);
 }
 
 function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previous: Latest) {
@@ -226,12 +238,17 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
     }
   }
 
-  for (const { before, latest, previous, partial, warningsOnly } of sources) {
+  const continuing = new Set(current.keys());
+  for (const { before, latest, previous, partial, warningsOnly, matches } of sources) {
     const withoutFlags = warningsOnly ? undefined : matchesWithoutNewFlags(previous, latest);
     for (const match of before.values()) {
-      const remaining = partial.get(match.key);
       const selected = current.get(match.key);
-      if (!remaining || selected?.change === "worsening") continue;
+      const stillMatches = continuing.has(match.key);
+      if (!stillMatches && selected?.change === "worsening") continue;
+      const activeMatch = matches.find(({ key }) => key === match.key);
+      if (activeMatch && selected?.change !== "worsening") continue;
+      const remaining = activeMatch?.matched ?? partial.get(match.key);
+      if (!remaining) continue;
       const held = new Set(remaining.map(({ name }) => name));
       const exited = match.matched.filter((item) => !held.has(item.name));
       const matched = exited
@@ -240,19 +257,30 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
           const to = latest.get(item.markerKey)!.row;
           if (from.status === "optimal" || to.status === "optimal") return false;
           return (
-            storedDeviation(from, from.value) < 0 === storedDeviation(to, to.value) < 0 &&
+            (stillMatches ||
+              storedDeviation(from, from.value) < 0 === storedDeviation(to, to.value) < 0) &&
             exitDirection(item, previous, latest) === "worsening"
           );
         })
         .map((item) => ({ ...item, value: latest.get(item.markerKey)!.row.value }));
       if (matched.length) {
-        current.set(match.key, {
-          ...withReports({ ...match, matched }, latest),
-          change: "worsening",
-        });
+        const warning = withReports({ ...match, matched }, latest);
+        if (selected && stillMatches) {
+          selected.change = "worsening";
+          for (const item of warning.matched) {
+            if (!selected.matched.some(({ name }) => name === item.name)) {
+              selected.matched.push(item);
+            }
+          }
+        } else {
+          current.set(match.key, { ...warning, change: "worsening" });
+        }
       } else if (selected || warningsOnly) {
         continue;
-      } else if (withoutFlags?.has(match.key)) {
+      } else if (
+        withoutFlags?.has(match.key) ||
+        !exited.some((item) => improvedOnExit(item, previous, latest))
+      ) {
         current.set(match.key, { ...withReports(match, previous), change: "stable" });
       } else if (!cleared.has(match.key)) {
         cleared.set(match.key, { ...withReports(match, previous), change: "cleared" });
@@ -261,5 +289,14 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   }
   const active = [...current.values()];
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
+  const trends = [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
+  const sugar = trends.find(({ key }) => key === "prediabetes");
+  if (
+    sugar &&
+    (full.latest.get("hba1c")?.row.status === "risk" ||
+      full.latest.get("glucose_fasting")?.row.status === "risk")
+  ) {
+    sugar.bloodSugarRisk = true;
+  }
+  return trends;
 }

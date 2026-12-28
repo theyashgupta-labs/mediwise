@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { buildPatternTrends } from "../patterns/pattern-trends.js";
 import { patterns } from "../patterns/catalog.js";
 import { hindiMarkerText, hindiPatternText } from "./hi/index.js";
 import { derived, markers, studyMarkers } from "./index.js";
@@ -6,6 +7,50 @@ import { devanagariWordCount, hindiCopyProblems, markerText, patternText } from 
 
 const entries = [...markers, ...derived, ...studyMarkers];
 const fields = ["description", "whatItIs", "whyItMatters", "whatMovesIt"] as const;
+
+test.each([
+  [6, 7, "worsening"],
+  [6, 6.01, "stable"],
+  [7, 7, "stable"],
+] as const)("risk HbA1c from %s to %s uses blood sugar copy for %s", (from, to, change) => {
+  const glucose = {
+    markerKey: "glucose_fasting",
+    value: 110,
+    valueText: null,
+    status: "watch" as const,
+    calibratedLow: 70,
+    calibratedHigh: 99,
+    unit: "mg/dL",
+  };
+  const a1c = {
+    ...glucose,
+    markerKey: "hba1c",
+    calibratedLow: null,
+    calibratedHigh: 5.6,
+    unit: "%",
+  };
+  const [trend] = buildPatternTrends([
+    {
+      date: "2026-01-01",
+      reportId: "a",
+      markers: [glucose, { ...a1c, value: from, status: from === 7 ? "risk" : "watch" }],
+    },
+    { date: "2026-02-01", reportId: "b", markers: [{ ...a1c, value: to, status: "risk" }] },
+  ]);
+  expect(trend).toMatchObject({ key: "prediabetes", change });
+  expect(patternText(trend!, "en")).toMatchObject({
+    name: "Blood sugar",
+    description: "HbA1c or fasting glucose is at risk status.",
+    whatItSuggests: "HbA1c or fasting glucose is at risk status.",
+    whatToDo: "Ask your doctor about this result.",
+  });
+  expect(patternText(trend!, "hi")).toMatchObject({
+    name: "ब्लड शुगर",
+    description: "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।",
+    whatItSuggests: "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।",
+    whatToDo: "इस नतीजे के बारे में अपने डॉक्टर से पूछें।",
+  });
+});
 
 describe("Hindi catalog text", () => {
   test("every marker has all four Hindi fields, and a South Asian note when English has one", () => {

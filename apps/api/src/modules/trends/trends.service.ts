@@ -59,10 +59,26 @@ export function computeChange(previous: number, latest: number) {
 export function verdictChange(
   a: Status | null,
   b: Status | null,
+  reading?: {
+    markerKey: string;
+    unit: string | null;
+    from: number;
+    to: number;
+    calibratedLow: number | null;
+    calibratedHigh: number | null;
+  },
 ): "improved" | "worsened" | "same" | "new" | "gone" {
   if (a === null) return "new";
   if (b === null) return "gone";
   if (a === "unknown" || b === "unknown" || a === b) return "same";
+  if (a === "risk" && b === "watch" && reading) {
+    const entry = catalog.get(reading.markerKey)?.entry;
+    if (
+      entry &&
+      rowTrendDirection(entry, reading.from, reading.to, { ...reading, status: b }) === "worsening"
+    )
+      return "worsened";
+  }
   return statusRank[b] < statusRank[a] ? "improved" : "worsened";
 }
 
@@ -349,7 +365,13 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
+        verdictChange: verdictChange(
+          rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA,
+          statusB,
+          typeof valueA === "number" && rowB && rowB.value !== null
+            ? { ...rowB, markerKey: key, from: valueA, to: rowB.value }
+            : undefined,
+        ),
       },
     ];
   });

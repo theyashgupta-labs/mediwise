@@ -1,7 +1,7 @@
 import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
-import { alertHeadlineStart, openFindingFallback } from "./findings.js";
+import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.js";
 import { links } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
 import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
@@ -323,6 +323,15 @@ export function localizeSharedText(text: string): string {
   if (!text) return text;
   const fallback = "इस रिपोर्ट में यह नतीजा है। इस नतीजे के बारे में अपने डॉक्टर से पूछें।";
   if (text === openFindingFallback) return fallback;
+  const hasNote = text.endsWith(` ${methodNote}`);
+  const body = hasNote ? text.slice(0, -methodNote.length - 1) : text;
+  const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
+  if (worse) {
+    const message = `${worse[1]} का नतीजा पहले से खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
+    return hasNote
+      ? `${message} अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।`
+      : message;
+  }
   const question = hindiQuestions.get(text);
   if (question) return question;
   for (const link of links) {

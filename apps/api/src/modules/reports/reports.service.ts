@@ -694,7 +694,7 @@ function buildReportDetail(
     }),
     patterns: (insights?.patterns ?? []).map((match) => ({
       ...match,
-      ...patternText(match, locale),
+      ...patternText(match, locale, rows),
     })),
     doctorQuestions: (insights?.doctorQuestions ?? []).map(hedgeStoredQuestion),
     narrative: insights?.narrative ?? null,

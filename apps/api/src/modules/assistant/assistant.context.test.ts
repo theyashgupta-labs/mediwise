@@ -622,3 +622,9 @@ test("a flagged reading supplies no optimal range or calibrated citation numbers
   expect(older.numbers).not.toContain(45);
   expect(older.numbers).not.toContain(300);
 });
+
+test("a risk glucose reading changes the blood sugar pattern name in assistant facts", () => {
+  const data = snapshot();
+  data.markers.push({ ...marker(yearlyId, "glucose_fasting", 50, "risk"), unit: "mg/dL" });
+  expect(buildContext(data).refs.get("P:prediabetes")?.names).toEqual(["Blood sugar"]);
+});

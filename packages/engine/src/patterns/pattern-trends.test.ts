@@ -104,6 +104,30 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "prediabetes")?.change).toBe("worsening");
   });
 
+  test("a continuing bone pattern lists both worse exits once after its retained markers", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        highPth,
+        row("calcium", 5.5, "risk", [8.6, 10.2], "mg/dL"),
+        row("phosphorus", 2, "watch", [2.5, 4.5], "mg/dL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("calcium", 10.4, "watch", [8.6, 10.2], "mg/dL"),
+        row("phosphorus", 6, "risk", [2.5, 4.5], "mg/dL"),
+      ]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")).toMatchObject({
+      change: "worsening",
+      matched: [
+        { markerKey: "vitamin_d", reportId: "a" },
+        { markerKey: "pth", reportId: "a" },
+        { markerKey: "calcium", value: 10.4, reportId: "b" },
+        { markerKey: "phosphorus", value: 6, reportId: "b" },
+      ],
+    });
+  });
+
   test("a worse calcium exit outweighs an improving ALP exit", () => {
     const visits = [
       visit("a", "2026-01-05", [
@@ -146,15 +170,26 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "b12_deficiency")?.change).toBe("cleared");
   });
 
-  test("a wider ALP range leaves the bone pattern stable with PTH and cleared without it", () => {
+  test("a wider ALP range leaves the bone pattern stable with or without PTH", () => {
     const alp = row("alp", 420, "risk", [null, 400], "U/L");
     const later = visit("b", "2026-03-05", [row("alp", 430, "optimal", [null, 500], "U/L")]);
     const before = (...extra: VisitMarker[]) =>
       visit("a", "2026-01-05", [lowVitaminD, alp, ...extra]);
     expect(trend([before(highPth), later], "vitamin_d_bone")?.change).toBe("stable");
     expect(trend([before(), later], "vitamin_d_bone")).toMatchObject({
-      change: "cleared",
+      change: "stable",
       matched: [{ markerKey: "vitamin_d" }, { markerKey: "alp", value: 420, reportId: "a" }],
+    });
+  });
+
+  test("an invisible exit cannot clear a pattern", () => {
+    const visits = [
+      visit("a", "2026-01-05", [{ ...watchGlucose, value: 99.4 }]),
+      visit("b", "2026-03-05", [{ ...watchGlucose, value: 99, status: "optimal" }]),
+    ];
+    expect(trend(visits, "prediabetes")).toMatchObject({
+      change: "stable",
+      matched: [{ value: 99.4, reportId: "a" }],
     });
   });
 

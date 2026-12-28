@@ -13,6 +13,21 @@ import { links, patterns } from "./patterns/catalog.js";
 
 const profile = { ageYears: 40, sex: "male" as const, ancestry: "south_asian" as const };
 
+test("a rebuilt worsening finding keeps the marker name in Hindi", () => {
+  expect(
+    localizeSharedText("Calcium got worse. Ask your doctor what could explain this change."),
+  ).toBe("Calcium का नतीजा पहले से खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।");
+});
+
+test("a rebuilt finding keeps the lab method warning in Hindi", () => {
+  const text = "Calcium got worse. Ask your doctor what could explain this change.";
+  const note =
+    "Different labs measured these values, so the method may differ. Compare them with care.";
+  expect(localizeSharedText(`${text} ${note}`)).toBe(
+    `${localizeSharedText(text)} अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।`,
+  );
+});
+
 describe("verdict", () => {
   test("each verdict form has a Hindi form with the same numbers and the marker name as printed", () => {
     const verdicts = [

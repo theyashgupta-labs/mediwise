@@ -128,6 +128,10 @@ vi.mock("./reports.repo.js", () => ({
     hasStorageDeletions: edge.queued.size > 0,
     date: "2025-01-01",
     insights: () => ({
+      patterns:
+        id === "glucose"
+          ? [{ key: "prediabetes", name: "Prediabetes range", description: "In range." }]
+          : [],
       narrative:
         id === "ecg"
           ? {
@@ -162,6 +166,12 @@ vi.mock("./reports.repo.js", () => ({
       calibratedHigh: 7,
     })),
   listReportMarkers: async (id: string) => {
+    if (id === "glucose") {
+      return [
+        { markerKey: "hba1c", value: 6, status: "watch", unit: "%" },
+        { markerKey: "glucose_fasting", value: 50, status: "risk", unit: "mg/dL" },
+      ];
+    }
     if (id === "unchecked-first" || id === "optimal-first") {
       const count = { markerKey: "neutrophils_abs", unit: "10^3/µL" };
       const unchecked = { ...count, value: 6.8, status: null };
@@ -1234,4 +1244,10 @@ test("a PDF count failure prevents a user retry from queueing", async () => {
   edge.pdfPageCount.mockRejectedValueOnce(new Error("pdfinfo unavailable"));
   await expectReportLimit(retryReport("owner", "id"), 503, readUnavailable);
   expect(repo.requeueFailedReport).not.toHaveBeenCalled();
+});
+
+test("a report with risk glucose uses blood sugar wording for its stored pattern", async () => {
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  const detail = await getReportDetail("owner", "glucose");
+  expect(detail.patterns).toMatchObject([{ key: "prediabetes", name: "Blood sugar" }]);
 });

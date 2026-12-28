@@ -43,6 +43,22 @@ test("attention shows worsening for critical calcium without a stored range", ()
   ]);
 });
 
+test("attention and a continuing pattern agree on a fall past the urgent glucose limit", () => {
+  const glucose = row("glucose_fasting", 125, "watch", [null, 99], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-05", [glucose, row("hba1c", 6, "watch", [null, 5.6], "%")]),
+    visit("b", "2026-03-05", [{ ...glucose, value: 50, status: "risk" }]),
+  ];
+  expect(buildAttention(visits)[0]).toMatchObject({
+    markerKey: "glucose_fasting",
+    direction: "worsening",
+  });
+  expect(buildPatternTrends(visits)[0]).toMatchObject({
+    change: "worsening",
+    matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 50 }],
+  });
+});
+
 describe("white cell results with reversed lab ranges", () => {
   const count = { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 7 };
   const child = { ...profile, ageYears: 8 };

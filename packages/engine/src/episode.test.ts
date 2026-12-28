@@ -58,6 +58,25 @@ describe("proposeEpisode", () => {
 describe("buildEpisode", () => {
   const episode = buildEpisode(visits.toReversed());
 
+  test("an episode shows worsening when potassium crosses the entire range", () => {
+    const history = [6.5, 2.5].map((value, i): EpisodeVisit => ({
+      ...visits[i]!,
+      studies: [],
+      markers: [
+        {
+          markerKey: "potassium",
+          value,
+          valueText: null,
+          unit: "mmol/L",
+          status: "risk",
+          calibratedLow: 3.5,
+          calibratedHigh: 5,
+        },
+      ],
+    }));
+    expect(buildEpisode(history).repeated[0]?.direction).toBe("worsening");
+  });
+
   test("reversed bounds give the same episode direction as absent bounds", () => {
     const history = [5, 12].map((value, i): EpisodeVisit => ({
       ...visits[i]!,

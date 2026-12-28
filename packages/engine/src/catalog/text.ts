@@ -1,4 +1,4 @@
-import type { Pattern } from "../types.js";
+import type { MarkerStatus, Pattern } from "../types.js";
 import { lifestyle } from "./advice.js";
 import { hindiLifestyleText, hindiMarkerText, hindiPatternText } from "./hi/index.js";
 import type { Lifestyle, Marker } from "./schema.js";
@@ -49,12 +49,32 @@ export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests
 
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
 export function patternText(
-  pattern: PatternText & { key: string },
+  pattern: PatternText & { key: string; bloodSugarRisk?: boolean },
   locale: TextLocale,
+  rows: readonly { markerKey: string | null; status: MarkerStatus | null }[] = [],
 ): PatternText {
+  if (
+    pattern.key === "prediabetes" &&
+    (pattern.bloodSugarRisk ||
+      rows.some(
+        ({ markerKey, status }) =>
+          status === "risk" && (markerKey === "hba1c" || markerKey === "glucose_fasting"),
+      ))
+  ) {
+    const description =
+      locale === "hi"
+        ? "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।"
+        : "HbA1c or fasting glucose is at risk status.";
+    return {
+      name: locale === "hi" ? "ब्लड शुगर" : "Blood sugar",
+      description,
+      whatItSuggests: description,
+      whatToDo:
+        locale === "hi" ? "इस नतीजे के बारे में अपने डॉक्टर से पूछें।" : "Ask your doctor about this result.",
+    };
+  }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
-  if (hindi) return hindi;
-  const { name, description, whatItSuggests, whatToDo } = pattern;
+  const { name, description, whatItSuggests, whatToDo } = hindi ?? pattern;
   return { name, description, whatItSuggests, whatToDo };
 }
 
