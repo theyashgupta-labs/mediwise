@@ -11,6 +11,22 @@ function pageWarning(count: number) {
   return count ? ` We could not check ${count} page${count === 1 ? "" : "s"}.` : "";
 }
 
+export function withPageWarning(verdict: string, count: number) {
+  if (!count) return verdict;
+  const sentences = hindiSentences(verdict);
+  const previous = studyPageWarning.exec(sentences.at(-1) ?? "");
+  if (previous) sentences.pop();
+  const saved = Number(previous?.[1] ?? 0);
+  const total = Math.max(saved, count);
+  const base = sentences
+    .join(" ")
+    .replace(
+      /^All (\d+) markers sit in your calibrated ranges\. Nothing needs to move first\.$/,
+      "$1 of $1 markers sit in your calibrated ranges.",
+    );
+  return (base + pageWarning(total)).trim();
+}
+
 export function uncheckedVerdict(uncheckedStudyPages = 0, outside = false) {
   return noneChecked + (outside ? ` ${doctorAdvice}` : "") + pageWarning(uncheckedStudyPages);
 }

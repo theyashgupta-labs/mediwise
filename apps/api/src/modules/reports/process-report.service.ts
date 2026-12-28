@@ -84,7 +84,7 @@ import {
   releaseReservation,
 } from "../storage-deletions/index.js";
 import { assertReportPageLimit } from "./reports.page-limit.js";
-import { emptyResultFiles, studyClasses } from "./reports.pages.js";
+import { emptyResultFiles, studyClasses, unreadPageCount } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
@@ -251,7 +251,7 @@ async function sortFiles(
   const updates = new Map<string, { sha256: string; pageClasses: PageClass[] }>();
   const studyFiles: StudyFile[] = [];
   const films: string[] = [];
-  let imagePages = 0;
+  const keptClasses: PageClass[] = [];
   const skipped = report.files.filter((file) => file.skipReason === "duplicate").length;
   let duplicates = 0;
   type PreparedFile = {
@@ -482,11 +482,9 @@ async function sortFiles(
         labFiles.push(...labPages.map(() => file.id));
         const study = sorted.filter(({ pageClass }) => studyClasses.has(pageClass));
         if (study.length > 0) studyFiles.push({ fileId: file.id, pages: study });
-        const images = sorted.filter(({ pageClass }) => pageClass === "raw_image").length;
-        if (images > 0) {
-          imagePages += images;
-          if (images === sorted.length) films.push(file.id);
-        }
+        const types = sorted.map(({ pageClass }) => pageClass);
+        keptClasses.push(...types);
+        if (types.length && types.every((type) => type === "raw_image")) films.push(file.id);
       } catch (error) {
         if (error instanceof ClaimLostError) throw error;
         if (isPdfTrimFailure(error)) firstFailure = { error };
@@ -528,7 +526,8 @@ async function sortFiles(
   if (size > maxPagesBytes) {
     throw new AppError(413, "These files are larger than 40 MB together. Upload a smaller PDF.");
   }
-  return { lab, labFiles, studyFiles, films, imagePages, updates };
+  const unread = unreadPageCount(keptClasses);
+  return { lab, labFiles, studyFiles, films, unread, updates };
 }
 
 /** Fall back after two rejections or an exception to avoid repeating extraction for optional prose. */
@@ -726,7 +725,9 @@ export async function readReport(
   }));
   const fileIds = extracted.map((marker) => fileOfPage(facts.pageFiles, marker.pageIndex));
   const markerFiles = new Set(fileIds);
-  const uncheckedLabPages = (facts.pageFiles ?? []).filter((id) => !markerFiles.has(id)).length;
+  const cited = new Set(extracted.map((marker) => marker.pageIndex));
+  if (pages.length === 1 && extracted.length > 0) cited.add(0);
+  const uncheckedLabPages = pages.filter((_, index) => !cited.has(index)).length;
   const { output, readings } = assessReport({
     profile,
     values,
@@ -1160,7 +1161,7 @@ async function readReportFiles(
   const step = stepLogger(reportId);
   step("processing");
 
-  const { lab, labFiles, studyFiles, films, imagePages, updates } = await sortFiles(
+  const { lab, labFiles, studyFiles, films, unread, updates } = await sortFiles(
     report,
     usage,
     reclassify,
@@ -1199,7 +1200,7 @@ async function readReportFiles(
   if (studyFiles.length && !studies.length && !lab.length && !films.length) {
     throw new AppError(422, readFailureMessage);
   }
-  const uncheckedStudyPages = unreadPages + (lab.length || studyFiles.length ? imagePages : 0);
+  const uncheckedStudyPages = unreadPages + unread;
   const vitals = vitalValues(studies);
   const promoted = new Set(vitals.map(({ markerKey }) => markerKey));
   const measurements = studies.flatMap((study) => {

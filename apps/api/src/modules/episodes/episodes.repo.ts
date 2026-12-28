@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
-import { reportColumns, visitDate } from "../../db/fragments.js";
+import { reportColumns, reportPageFiles, visitDate } from "../../db/fragments.js";
 import { type CachedSentences, episodes, profiles, reports } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForEpisode, cipherForProfile } from "../../db/user-keys.js";
 
@@ -165,7 +165,13 @@ export async function deleteEpisode(ownerUserId: string, id: string) {
 export async function listEpisodeReports(episodeId: string) {
   const [rows, cipher] = await Promise.all([
     db
-      .select({ id: reports.id, title: reports.title, markerCount: reportColumns.markerCount })
+      .select({
+        id: reports.id,
+        title: reports.title,
+        markerCount: reportColumns.markerCount,
+        verdict: reports.verdict,
+        pageFiles: reportPageFiles,
+      })
       .from(reports)
       .where(and(eq(reports.episodeId, episodeId), eq(reports.status, "done")))
       .orderBy(visitDate, reports.createdAt),

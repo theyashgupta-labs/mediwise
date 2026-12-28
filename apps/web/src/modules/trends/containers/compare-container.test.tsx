@@ -30,6 +30,30 @@ const row = (name: string, statusA: string, statusB: string, verdictChange: stri
 
 afterEach(resetApp);
 
+test.each(["en", "hi"] as const)(
+  "Compare warns in %s instead of claiming no status changed on unchecked reports",
+  async (locale) => {
+    const a = report("a", "2024-03-09");
+    const b = report("b", "2025-03-29");
+    const rows = [row("Creatinine", "optimal", "optimal", "same")];
+    familyNetwork({
+      "GET /compare": () => ({
+        reports: [b, a],
+        a,
+        b,
+        unchecked: true,
+        summary: { improved: 0, worsened: 0, same: 1, new: 0, gone: 0 },
+        groups: [{ key: "kidney", label: "Kidney", rows }],
+      }),
+    });
+    await renderApp("/compare", { locale });
+    const t = messages[locale].trends;
+    await screen.findByTestId("compare-show");
+    expect(screen.queryByText(t.compare.noChange)).toBeNull();
+    expect(screen.getByText(t.watch.unchecked)).toBeTruthy();
+  },
+);
+
 test("compare starts with the changed rows only, and Show all adds the unchanged rows", async () => {
   const a = report("a", "2024-03-09");
   const b = report("b", "2025-03-29");

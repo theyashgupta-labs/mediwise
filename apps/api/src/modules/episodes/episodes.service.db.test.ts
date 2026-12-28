@@ -28,6 +28,20 @@ beforeEach(() => {
   create.mockReset();
 });
 
+test("an episode flags an unread page even when it uses the fallback summary", async () => {
+  const userId = randomUUID();
+  const history = denseHistoryReports("2026-10-13").slice(0, 1);
+  history[0]!.verdict = "We could not check 1 page.";
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
+  const { id } = await createEpisode(userId, profileId, { name: "Autumn visit", reportIds });
+  const cap = env.CLAUDE_MONTHLY_CAP_CENTS;
+  onTestFinished(() => {
+    env.CLAUDE_MONTHLY_CAP_CENTS = cap;
+  });
+  env.CLAUDE_MONTHLY_CAP_CENTS = 0;
+  expect(await getEpisode(userId, id)).toMatchObject({ unchecked: true });
+});
+
 test("an episode skips generation at the cap and still returns cached prose", async () => {
   const userId = randomUUID();
   const history = denseHistoryReports("2026-10-13").slice(0, 1);

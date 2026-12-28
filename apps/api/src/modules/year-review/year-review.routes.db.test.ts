@@ -96,6 +96,31 @@ async function success(request: Response | Promise<Response>) {
   return response.json() as Promise<unknown>;
 }
 
+test("the year in review flags an unread page in the first visit", async () => {
+  const { first, read } = await visits(account());
+  await db
+    .update(reports)
+    .set({ verdict: "We could not check 1 page." })
+    .where(eq(reports.id, first));
+  expect(await success(read())).toMatchObject({ unchecked: true });
+});
+
+test("the fallback intro avoids a no-change claim when a page is unread", async () => {
+  const { last, write } = await visits(account());
+  await db
+    .update(reports)
+    .set({ verdict: "We could not check 1 page." })
+    .where(eq(reports.id, last));
+  create.mockResolvedValueOnce({
+    stop_reason: "refusal",
+    content: [],
+    usage: { input_tokens: 500, output_tokens: 10 },
+  });
+  expect(await success(write())).toMatchObject({
+    intro: expect.not.arrayContaining(["No marker moved to a different status."]),
+  });
+});
+
 test("a study file adds its distinct lab to the review", async () => {
   const { first, read } = await visits(account());
   expect(await success(read())).toMatchObject({ labCount: 1 });

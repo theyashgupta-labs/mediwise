@@ -66,7 +66,13 @@ function Content({ ready, trends }: ContentProps) {
     );
   }
   if (trends.data.markers.length === 0) {
-    return <EmptyState icon={TrendingUp} title={t.list.noSharedTitle} body={t.list.noSharedBody} />;
+    return (
+      <EmptyState
+        icon={TrendingUp}
+        title={t.list.noSharedTitle}
+        body={trends.data.unchecked ? t.watch.unchecked : t.list.noSharedBody}
+      />
+    );
   }
 
   return (

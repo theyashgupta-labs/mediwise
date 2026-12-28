@@ -15,6 +15,7 @@ import { maxEpisodePromptTokens } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { estimateTokens } from "../assistant/index.js";
+import { hasUncheckedReports } from "../dashboard/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
@@ -313,6 +314,7 @@ function byRow(a: Parameters<typeof preference>[0], b: Parameters<typeof prefere
 }
 
 function summaryInput({ page, summary, visits }: Awaited<ReturnType<typeof loadEpisode>>) {
+  if (page.unchecked) return null;
   for (let dropped = 0; dropped < visits.length; dropped++) {
     const episode = buildEpisode(
       visits.slice(dropped).map((visit) => ({
@@ -350,6 +352,7 @@ async function summarizeEpisode(
   const current = await loadEpisode(userId, id);
   const { page } = current;
   const reportIds = current.visits.map(({ reportId }) => reportId);
+  if (page.unchecked) return { ...page, summary: engineSummary(page) };
   const input = summaryInput(current);
   if (!input) {
     if (current.visits.length > 0 && current.summary?.sentences?.length) {
@@ -430,7 +433,13 @@ async function episodeWithVisits(
     markerCount: byId.get(row.reportId)?.markerCount ?? 0,
   }));
   const { summary, ...fields } = stored;
-  return { page: { ...fields, ...episode, timeline }, summary, visits };
+  const page = {
+    ...fields,
+    ...episode,
+    timeline,
+    ...(hasUncheckedReports(rows) && { unchecked: true }),
+  };
+  return { page, summary, visits };
 }
 
 export async function currentEpisodeSummaryHash(userId: string, id: string) {
@@ -449,7 +458,9 @@ export async function getEpisode(userId: string, id: string) {
   const pendingSave = pendingRequest();
   const initial = await loadEpisode(userId, id);
   const { page } = initial;
-  if (page.timeline.length === 0) return { ...page, summary: engineSummary(page) };
+  if (page.unchecked || page.timeline.length === 0) {
+    return { ...page, summary: engineSummary(page) };
+  }
   if (initial.summary) {
     const cached = summaryInput(initial)?.cached;
     if (cached) return { ...page, summary: cached };

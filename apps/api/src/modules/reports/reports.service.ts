@@ -76,7 +76,7 @@ import {
 } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import { assertReportPageLimit } from "./reports.page-limit.js";
-import { readableClasses } from "./reports.pages.js";
+import { readableClasses, savedReportPages } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
 import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
 import { matchesReportSignature } from "./reports.signature.js";
@@ -213,8 +213,12 @@ export async function listReports(
   locale: TextLocale = "en",
 ) {
   const rows = await repo.listReportsByProfile(userId, profileId, pageSize + 1, cursor);
-  const items = rows.slice(0, pageSize).map((report) => ({
+  const items = rows.slice(0, pageSize).map(({ pageFiles, ...report }) => ({
     ...report,
+    verdict:
+      report.status === "done"
+        ? savedReportPages({ verdict: report.verdict, pageFiles }).verdict
+        : report.verdict,
     error: report.error && problemText(report.error, locale),
   }));
   return { items, nextCursor: rows.length > pageSize ? (items.at(-1)?.cursor ?? null) : null };
@@ -224,7 +228,10 @@ export async function listReports(
 async function getReportWithExpiry(userId: string, id: string, locale: TextLocale) {
   const row = await repo.findReportById(userId, id);
   if (!row) throw new AppError(404, "We could not find this report");
-  const { expiredDraft, ...report } = row;
+  const { expiredDraft, pageFiles, ...report } = row;
+  if (report.status === "done") {
+    report.verdict = savedReportPages({ verdict: report.verdict, pageFiles }).verdict;
+  }
   return {
     expiredDraft,
     report: {
@@ -309,6 +316,11 @@ export async function getReportDetail(
     typicalGap: related.typicalGap,
   };
   const files = describeFiles(storedFiles, storedStudies, done);
+  const { verdict, narrative } = savedReportPages({
+    verdict: report.verdict,
+    pageFiles: done ? storedFiles : [],
+    narrative: insights?.narrative,
+  });
   const merged = mergeEcg(rows, storedStudies, row.date);
   const read = buildReportDetail(
     report,
@@ -321,7 +333,7 @@ export async function getReportDetail(
     ? settleReport(id, sequence, {
         findings: storedFindings,
         doctorQuestions: read.doctorQuestions,
-        narrative: read.narrative,
+        narrative,
       })
     : {
         reopenedQuestions: [],
@@ -333,10 +345,10 @@ export async function getReportDetail(
         doctorQuestions: single?.doctorQuestions ?? read.doctorQuestions,
         narrative: read.narrative,
       };
-  const unchecked = noMarkersChecked(report.verdict);
+  const unchecked = noMarkersChecked(verdict);
   const detail = {
     ...read,
-    verdict: report.verdict && reportVerdict(report.verdict, settled.findings, locale, unchecked),
+    verdict: verdict && reportVerdict(verdict, settled.findings, locale, unchecked),
     ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions, unchecked),
     studies: storedStudies.map((study) => toStudy(study, locale)),
     labs: [
