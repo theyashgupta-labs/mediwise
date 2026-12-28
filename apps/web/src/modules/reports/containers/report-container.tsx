@@ -69,10 +69,10 @@ export function ReportContainer() {
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
   const linkCandidates = (peers.data ?? [])
     .filter((item) => item.status === "done" && !excluded.has(item.id))
-    .map((item) => ({
-      id: item.id,
-      label: item.title ?? formatReportDate(item.collectedAt, item.createdAt),
-    }));
+    .map((r) => ({ id: r.id, label: r.title ?? formatReportDate(r.collectedAt, r.createdAt) }));
+  const latestLinkAction = [links.link, links.update]
+    .filter((action) => action.variables?.reportId === reportId)
+    .sort((a, b) => b.submittedAt - a.submittedAt)[0];
   function setFilter(next: MarkerFilter) {
     void navigate({
       to: "/reports/$reportId",
@@ -157,7 +157,7 @@ export function ReportContainer() {
                   candidates={linkCandidates}
                   onRetry={peers.failed ? peers.refetch : undefined}
                   busy={links.link.isPending || links.update.isPending}
-                  failed={links.link.isError || links.update.isError}
+                  failed={latestLinkAction?.isError ?? false}
                   onUpdate={(linkId, state) => links.update.mutate({ reportId, linkId, state })}
                   onLink={(otherId, kind) => links.link.mutate({ reportId, otherId, kind })}
                 />

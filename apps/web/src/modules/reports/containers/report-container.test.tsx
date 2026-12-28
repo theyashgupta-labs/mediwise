@@ -684,6 +684,57 @@ describe("loading reports for the link picker", () => {
     status: "done",
     title: "Lipid panel",
   };
+  const link = {
+    id: "00000000-0000-4000-8000-0000000000d1",
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+    role: "later",
+    other: { id: newer.id, title: newer.title, date: "2026-07-01" },
+  };
+
+  async function failLink() {
+    let dismissed = false;
+    const other = { id: report.id, title: report.header.title, date: report.header.collectedAt };
+    familyNetwork({
+      ...otherSections,
+      [`GET /reports/${report.id}`]: () => (dismissed ? report : { ...report, links: [link] }),
+      [`GET /reports/${newer.id}`]: () => ({
+        ...report,
+        id: newer.id,
+        header: { ...report.header, title: newer.title },
+        links: [{ ...link, role: "earlier", other }],
+      }),
+      [`GET /reports/${newer.id}/share`]: () => [],
+      "GET /reports/siblings": () => ({ items: [older] }),
+      [`POST /reports/${report.id}/links`]: () => problem(500),
+      [`PATCH /reports/${report.id}/links/${link.id}`]: () => {
+        dismissed = true;
+        return { ...link, state: "dismissed" };
+      },
+    });
+    await renderApp(`/reports/${report.id}`);
+    await userEvent.click(await screen.findByRole("combobox", picker, { timeout: 10_000 }));
+    await userEvent.click(await screen.findByRole("option", { name: older.title }));
+    await userEvent.click(screen.getByRole("button", { name: text.add }));
+    expect((await screen.findByRole("alert")).textContent).toBe(text.failed);
+  }
+
+  test("dismissing another link clears the error from a failed link", async () => {
+    await failLink();
+    await userEvent.click(screen.getByRole("button", { name: text.dismiss }));
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: text.repeatOf(newer.title) })).toBeNull(),
+    );
+    expect(screen.queryByText(text.failed)).toBeNull();
+  });
+
+  test("opening a linked report leaves the link error on the original report", async () => {
+    await failLink();
+    await userEvent.click(screen.getByRole("link", { name: text.repeatOf(newer.title) }));
+    await screen.findByRole("link", { name: text.repeatedIn(report.header.title) });
+    expect(screen.queryByText(text.failed)).toBeNull();
+  });
 
   async function openLinks() {
     await renderApp(`/reports/${report.id}`);
@@ -752,14 +803,6 @@ describe("loading reports for the link picker", () => {
   });
 
   test("an existing link stays visible alongside the load error and retry button", async () => {
-    const link = {
-      id: "00000000-0000-4000-8000-0000000000d1",
-      kind: "repeat",
-      state: "confirmed",
-      createdBy: "user",
-      role: "later",
-      other: { id: newer.id, title: newer.title, date: "2026-07-01" },
-    };
     familyNetwork({
       ...otherSections,
       [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
