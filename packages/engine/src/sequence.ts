@@ -695,10 +695,11 @@ function settleAlert(
       const earlier =
         overlaps &&
         repeats &&
-        alerts.find(
-          (sentence, index) =>
+        [line, ...alerts].find(
+          (sentence) =>
             !mixed.test(sentence) &&
-            (type === "ecg" || sentenceSides[index]!.some((side) => scanSides.includes(side))) &&
+            (type === "ecg" ||
+              sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
             [...alertKeys([sentence])].some((key) => found.has(key)),
         );
       if (earlier) {

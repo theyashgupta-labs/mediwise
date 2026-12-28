@@ -321,6 +321,17 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     "Right renal cyst of four into two cm.",
     "Right renal cyst of thirty\u2011five mm.",
     "Right renal cyst of thirty\u2013five mm.",
+    "Right renal cyst at its widest point four cm.",
+    "Right renal cyst measures at its widest point 4 centimetres.",
+    "Right renal cyst of three and three quarters cm.",
+    "Right renal cyst of three & a half cm.",
+    "Right renal cyst of four-point-zero cm.",
+    "Right renal cyst of four point five (4.5) cm.",
+    "Right renal cyst of four (4.0) cm.",
+    "Right renal cyst of four(4) cm.",
+    "Right renal cyst of four x five (4 x 5) cm.",
+    "Right renal cyst of one hundred-twenty mm.",
+    "Right renal cyst of four cross two cm.",
   ])("raises the alert for %j", (line) => {
     expect(alertLine([line])).toBe(line);
   });
@@ -339,6 +350,12 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     "Right renal cyst of two point two five cm.",
     "Right renal cyst of two point seven five cm.",
     "Right renal cyst of two and a quarter cm.",
+    "Right renal cyst of two-point-five cm.",
+    "Right renal cyst of zero-point-five cm.",
+    "Right renal cyst of two point oh five cm.",
+    "Right renal cyst of two point twenty five cm.",
+    "Right renal cyst of zero point twenty five cm.",
+    "Right renal cyst of two point twelve cm.",
   ])("raises no alert for %j", (line) => {
     expect(alertLine([line])).toBeUndefined();
   });
@@ -346,6 +363,23 @@ describe("a cyst size in words or with the unit in full in a first report", () =
   test("a line that needs no word reading is quoted before a size in words", () => {
     const mass = "Suspicious mass in liver.";
     expect(alertLine([`Right renal cyst of four cm. ${mass}`])).toBe(mass);
+  });
+
+  test("a later report that repeats a mass keeps the mass as the earlier quote", () => {
+    const mass = "Mass in right kidney.";
+    const report = (size: string) => ({
+      ...earlier.studies[0]!,
+      result: null,
+      impression: `Right renal cyst of ${size}. ${mass}`,
+    });
+    const current = { ...earlier, studies: [report("four cm")] };
+    const visit = laterWith({ studies: [report("4 cm")] });
+    const finding = { ...alert, citedStudyIds: [current.studies[0]!.id] };
+    expect(settleFinding(finding, current, [visit])).toMatchObject({
+      state: "confirmed",
+      subject: mass,
+      earlier: mass,
+    });
   });
 
   test.each(["4 cm", "four cm"])("a cyst of %s stated as gone still raises the alert", (size) => {

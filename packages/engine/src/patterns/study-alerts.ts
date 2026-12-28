@@ -128,6 +128,8 @@ const numberWords = new RegExp(
 );
 
 function writtenSizesToDigits(sentence: string) {
+  const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
+  const values = (text: string) => text.split(/[x×*]/).map(Number).join("x");
   return sentence
     .toLowerCase()
     .replace(/\s+/g, " ")
@@ -137,20 +139,23 @@ function writtenSizesToDigits(sentence: string) {
       if (ten) return String((tens.indexOf(ten) + 2) * 10 + small.indexOf(digit) + 1);
       return String(small.indexOf(word) + 1);
     })
-    .replace(/\b(?:(?:(\d)|a) )?hundred(?: (?:and )?(\d{1,2}))?\b/g, (_, count = 1, rest = 0) =>
+    .replace(/\b(?:(?:(\d)|a) )?hundred(?:[ -](?:and )?(\d{1,2}))?\b/g, (_, count = 1, rest = 0) =>
       String(count * 100 + Number(rest)),
     )
     .replace(
-      /\b(?:(\d+) )?point (\d(?: \d)*)\b/g,
-      (_, whole = "0", digits) => whole + "." + digits.replaceAll(" ", ""),
+      /\b(?:(\d+)[ -]|(?<=\b(?:of|measuring|measures)[ -]))point((?:[ -](?:\d+|oh))+)\b/g,
+      (_, whole = "0", digits) => whole + "." + digits.replaceAll("oh", "0").replace(/[ -]/g, ""),
     )
     .replace(
-      /(\d) and (?:(?:a|1)[ -])?(half|quarter)\b/g,
-      (_, digit, part) => digit + (part === "half" ? ".5" : ".25"),
+      /(\d) (?:and|&) (?:(?:(?:a|1)[ -])?(half|quarter)|3[ -]quarters)\b/g,
+      (_, digit, part) => digit + (part === "half" ? ".5" : part ? ".25" : ".75"),
     )
     .replace(/\bhalf a\b/g, "0.5")
-    .replace(/\b(\d+) \(\1\)/g, "$1")
-    .replace(/-?\b(?:by|into)\b-?/g, "x")
+    .replace(/-?\b(?:by|into|cross)\b-?/g, "x")
+    .replace(
+      new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g"),
+      (text, first, repeat) => (repeat && values(first) === values(repeat) ? first : text),
+    )
     .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
 }
 
