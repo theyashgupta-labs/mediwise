@@ -1,4 +1,11 @@
-import { hedgeStoredFinding, restoreReportFindings } from "@mediwise/engine";
+import {
+  hedgeStoredFinding,
+  hedgeStoredQuestion,
+  noMarkersChecked,
+  reportVerdict,
+  restoreReportFindings,
+  reviewStoredAlert,
+} from "@mediwise/engine";
 import type { UpdateMeInput } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
@@ -11,7 +18,7 @@ import { getCreditSummary } from "../credits/index.js";
 import { currentEpisodeSummaryHash } from "../episodes/index.js";
 import { loadSequences, settleReport } from "../links/index.js";
 import { ensureSelfProfile } from "../profiles/index.js";
-import { savedReportPages } from "../reports/index.js";
+import { savedReportPages, withClaudeText } from "../reports/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import { currentYearReviewIntroHash } from "../year-review/index.js";
@@ -81,48 +88,48 @@ async function signFiles(
   return files.flatMap(({ id }) => downloads.get(id) ?? []);
 }
 
-async function updateFindingText(data: Awaited<ReturnType<typeof repo.exportByOwner>>["data"]) {
-  const byReport = new Map<string, typeof data.findings>();
-  for (const row of data.findings ?? []) {
-    const { title, body } = hedgeStoredFinding(row);
-    row.title = title;
-    row.body = body;
-    const rows = byReport.get(row.reportId) ?? [];
-    rows.push(row);
-    byReport.set(row.reportId, rows);
-  }
-  const byProfile = new Map<string, string[]>();
-  for (const { id, profileId, status } of data.reports ?? []) {
-    if (status !== "done" || !byReport.has(id)) continue;
-    const ids = byProfile.get(profileId) ?? [];
-    ids.push(id);
-    byProfile.set(profileId, ids);
-  }
-  for (const [profileId, ids] of byProfile) {
-    const sequences = await loadSequences(profileId, ids);
-    for (const reportId of ids) {
-      const sequence = sequences.get(reportId);
-      if (!sequence) continue;
-      const findings = byReport.get(reportId)!.sort((a, b) => a.rank - b.rank);
-      const byId = new Map(findings.map((row) => [row.id, row]));
-      const input = { findings, doctorQuestions: [], narrative: null };
-      const { current, later, typicalGap } = sequence;
-      const restored = restoreReportFindings(current, findings, [], later, typicalGap).findings;
-      const open = settleReport(reportId, sequence, input).findings;
-      for (const finding of [...restored, ...open]) {
-        if (!("id" in finding) || typeof finding.id !== "string") continue;
-        const row = byId.get(finding.id);
-        if (!row) continue;
-        row.title = finding.title;
-        row.body = finding.body;
-      }
-    }
-  }
+type ExportData = Awaited<ReturnType<typeof repo.exportByOwner>>["data"];
+type ReportText = ReturnType<typeof settleReport>;
+type Finding = ReturnType<typeof restoreReportFindings>["findings"][number];
+type ExportFinding = Finding & {
+  reportId: string;
+  rank?: number;
+  sequence?: NonNullable<ReportText["findings"][number]["sequence"]>;
+};
+
+function shownStrings(page: ReportText) {
+  return [
+    ...page.findings.flatMap(({ title, body }) => [title, body]),
+    ...page.settled.map(({ title }) => title),
+    ...page.doctorQuestions,
+    ...(page.narrative?.sections ?? []).flatMap(({ sentences }) =>
+      sentences.map(({ text }) => text),
+    ),
+  ];
 }
 
-export async function exportMe(userId: string, withFiles = false) {
-  const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
-  await updateFindingText(data);
+async function updateReportText(data: ExportData) {
+  const byReport = new Map<string, typeof data.findings>();
+  const byId = new Map<string, ExportFinding>();
+  for (const row of data.findings ?? []) {
+    byId.set(row.id, { ...row, title: "", body: "" });
+    const rows = byReport.get(row.reportId) ?? [];
+    rows.push(hedgeStoredFinding(row));
+    byReport.set(row.reportId, rows);
+  }
+  const output = [...byId.values()];
+  const byProfile = new Map<string, typeof data.reports>();
+  for (const report of data.reports ?? []) {
+    if (report.status !== "done") {
+      report.doctorQuestions = null;
+      report.narrative = null;
+      report.translations = null;
+      continue;
+    }
+    const reports = byProfile.get(report.profileId) ?? [];
+    reports.push(report);
+    byProfile.set(report.profileId, reports);
+  }
   const markers = data.markers ?? [];
   const markerFiles = new Set(markers.map((row) => row.reportFileId));
   const studyFiles = new Set(data.studies?.map((row) => row.reportFileId));
@@ -141,15 +148,76 @@ export async function exportMe(userId: string, withFiles = false) {
     });
     filesByReport.set(file.reportId, files);
   }
-  for (const report of data.reports ?? []) {
-    if (report.status !== "done") continue;
-    const { verdict, narrative } = savedReportPages({
-      ...report,
-      pageFiles: filesByReport.get(report.id),
-    });
-    report.verdict = verdict;
-    report.narrative = narrative;
+  for (const [profileId, reports] of byProfile) {
+    const ids = reports.map(({ id }) => id);
+    const sequences = await loadSequences(profileId, ids);
+    for (const report of reports) {
+      const reportId = report.id;
+      const sequence = sequences.get(reportId);
+      if (!sequence) throw new Error("Missing report sequence");
+      const findings = (byReport.get(reportId) ?? []).sort((a, b) => a.rank - b.rank);
+      const { verdict, narrative } = savedReportPages({
+        ...report,
+        pageFiles: filesByReport.get(reportId),
+      });
+      const settled = settleReport(reportId, sequence, {
+        findings,
+        doctorQuestions: (report.doctorQuestions ?? []).map(hedgeStoredQuestion),
+        narrative,
+      });
+      const unchecked = noMarkersChecked(verdict);
+      const { translations } = report;
+      const page = (locale: "en" | "hi") =>
+        withClaudeText(settled, locale, translations, false, settled.reopenedQuestions, unchecked);
+      const en = page("en");
+      report.verdict = verdict && reportVerdict(verdict, en.findings, "en", unchecked);
+      report.narrative = en.narrative;
+      report.doctorQuestions = en.doctorQuestions;
+      const status = translations?.hi?.status;
+      if (status === "done") {
+        const hi = shownStrings(page("hi"));
+        const text = Object.fromEntries(shownStrings(en).map((key, i) => [key, hi[i]!]));
+        report.translations = { hi: { status, text } };
+      } else {
+        report.translations = status === "failed" ? { hi: { status, text: {} } } : null;
+      }
+
+      const show = (finding: Finding, steps: ExportFinding["sequence"] | null) => {
+        const { id, kind, severity, title, body, citedKeys, citedStudyIds } = finding;
+        const row = id && byId.get(id);
+        const text = { severity, title, body, ...(steps && { sequence: steps }) };
+        if (row) Object.assign(row, text);
+        else output.push({ reportId, kind, citedKeys, citedStudyIds, ...text });
+      };
+      for (const finding of en.findings) show(finding, finding.sequence);
+      if (!en.settled.length) continue;
+      const { current, later, typicalGap } = sequence;
+      const restored = restoreReportFindings(current, findings, [], later, typicalGap);
+      const source = ({ id, kind, citedKeys, citedStudyIds, title }: Finding) =>
+        id ?? JSON.stringify([kind, citedKeys, citedStudyIds, title]);
+      const open = new Set(en.findings.map(source));
+      const candidates = restored.findings.flatMap((finding) => {
+        const alert = reviewStoredAlert(finding, current);
+        if (alert?.state === "omit") return [];
+        const shown = { ...finding, title: alert?.title ?? finding.title };
+        return open.has(source(shown)) ? [] : [shown];
+      });
+      for (const { kind, title, ...steps } of en.settled) {
+        const index = candidates.findIndex(
+          (finding) => finding.kind === kind && finding.title === title,
+        );
+        if (index < 0) throw new Error("Missing settled finding");
+        const [finding] = candidates.splice(index, 1);
+        show({ ...finding!, body: "" }, steps);
+      }
+    }
   }
+  return output;
+}
+
+export async function exportMe(userId: string, withFiles = false) {
+  const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
+  const findings = await updateReportText(data);
   for (const episode of data.episodes) {
     const { id, summary } = episode;
     if (!summary?.sentences || summary.hash !== (await currentEpisodeSummaryHash(userId, id))) {
@@ -163,5 +231,5 @@ export async function exportMe(userId: string, withFiles = false) {
     }
   }
   const files = withFiles ? await signFiles(userId, rows) : undefined;
-  return { exportedAt: new Date().toISOString(), ...data, ...(files && { files }) };
+  return { exportedAt: new Date().toISOString(), ...data, findings, ...(files && { files }) };
 }

@@ -4,6 +4,7 @@ import { deleteMe, exportMe } from "./me.service.js";
 const edge = vi.hoisted(() => ({
   list: vi.fn(),
   snapshot: vi.fn(),
+  loadSequences: vi.fn(),
   summaryHash: vi.fn(),
   introHash: vi.fn(),
   current: vi.fn(),
@@ -15,6 +16,7 @@ const edge = vi.hoisted(() => ({
   deleteUser: vi.fn(),
 }));
 
+vi.mock("../links/index.js", () => ({ loadSequences: edge.loadSequences }));
 vi.mock("../episodes/index.js", () => ({ currentEpisodeSummaryHash: edge.summaryHash }));
 vi.mock("../year-review/index.js", () => ({ currentYearReviewIntroHash: edge.introHash }));
 
@@ -120,6 +122,19 @@ test("an empty export needs no text checks", async () => {
   expect(await exportMe("owner")).toMatchObject({ profiles: [], episodes: [] });
   expect(edge.summaryHash).not.toHaveBeenCalled();
   expect(edge.introHash).not.toHaveBeenCalled();
+});
+
+test("a failed sequence read stops the export even when a done report has no findings", async () => {
+  const report = { id: "r1", profileId: "p1", status: "done", verdict: null };
+  const finding = { reportId: report.id, kind: "risk", title: "Old title", body: "Old body" };
+  const failure = new Error("Sequence read failed");
+  for (const findings of [[finding], []]) {
+    edge.snapshot.mockResolvedValueOnce({
+      data: { profiles: [], episodes: [], reports: [report], findings },
+    });
+    edge.loadSequences.mockRejectedValueOnce(failure);
+    await expect(exportMe("owner")).rejects.toBe(failure);
+  }
 });
 
 const original = {

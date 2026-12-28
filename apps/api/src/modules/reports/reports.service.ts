@@ -381,7 +381,7 @@ type ClaudeText = Pick<
 >;
 
 /** Settle in English first. Shares translate only the single-report engine templates. */
-function withClaudeText<T extends ClaudeText>(
+export function withClaudeText<T extends ClaudeText>(
   text: T,
   locale: TextLocale,
   translations: StoredTranslations | undefined,

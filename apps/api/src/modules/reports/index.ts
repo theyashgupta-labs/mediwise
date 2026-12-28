@@ -17,4 +17,5 @@ export {
   preference,
   retryReport,
   toRange,
+  withClaudeText,
 } from "./reports.service.js";
