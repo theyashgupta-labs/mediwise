@@ -101,34 +101,6 @@ async function savedReport(verdict: string | null) {
   return { profileId, reportId, file };
 }
 
-test("Home quotes an X-ray finding when the report has no impression or result", async () => {
-  const { profileId, reportId, file } = await savedReport(null);
-  const reportFileId = randomUUID();
-  const findingsText = "Right pleural effusion.";
-  await db.insert(schema.reportFiles).values({
-    ...file,
-    id: reportFileId,
-    pageClasses: ["imaging_report"],
-  });
-  await db.insert(schema.studies).values({
-    reportId,
-    reportFileId,
-    pageIndex: 0,
-    kind: "xray",
-    bodyRegion: "Chest",
-    findingsText,
-    impressionText: null,
-    resultText: null,
-  });
-
-  const response = await testClient(app).dashboard.$get({ query: { profileId } });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const home = await response.json();
-  expect(home.attention).toMatchObject([
-    { kind: "alert", reportId, title: expect.stringContaining(findingsText) },
-  ]);
-});
-
 describe.each([
   ["dashboard", "latestUnchecked"],
   ["trends", "unchecked"],

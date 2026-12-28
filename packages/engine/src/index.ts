@@ -170,7 +170,6 @@ export {
   alertHeadline,
   alertHeadlineStart,
   buildFindings,
-  limitDoctorQuestions,
   maxDoctorQuestions,
   rankReportFindings,
   openFindingFallback,

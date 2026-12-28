@@ -127,19 +127,6 @@ describe("buildEpisode", () => {
     ]);
   });
 
-  test("a single X-ray without an impression quotes the outstanding finding", () => {
-    const study = {
-      id: "chest",
-      kind: "xray",
-      bodyRegion: "Chest",
-      impression: null,
-      findings: "Right pleural effusion.",
-      measurements: [],
-    };
-    const result = buildEpisode([{ ...visits[0]!, studies: [study] }]);
-    expect(result.outstanding.studies).toMatchObject([{ studyId: study.id, line: study.findings }]);
-  });
-
   test("an episode with no visits is empty", () => {
     expect(buildEpisode([])).toMatchObject({ from: null, to: null, timeline: [], repeated: [] });
   });

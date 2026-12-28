@@ -4,7 +4,7 @@ import {
   daysBetween,
   type FindingDraft,
   type LaterVisit,
-  limitDoctorQuestions,
+  maxDoctorQuestions,
   openQuestions,
   rankReportFindings,
   reopenedAlert,
@@ -238,7 +238,7 @@ export function settleStored(
       ...available,
       ...markers,
     ]);
-    const keep = new Set(limitDoctorQuestions([...priority], current));
+    const keep = new Set([...priority].slice(0, maxDoctorQuestions));
     doctorQuestions = wanted.filter((question) => keep.has(question));
   }
   return {
@@ -279,12 +279,7 @@ export function settleReport(
     reopenedQuestions: settled.doctorQuestions.filter(
       (question) => !restored.doctorQuestions.includes(question),
     ),
-    ...rankReportFindings(
-      settled.findings,
-      settled.doctorQuestions,
-      restored.restoredQuestions,
-      current,
-    ),
+    ...rankReportFindings(settled.findings, settled.doctorQuestions, restored.restoredQuestions),
   };
 }
 
