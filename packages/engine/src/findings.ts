@@ -8,7 +8,6 @@ import {
   studyMarkers,
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
-import { isWhiteCell } from "./normalise.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
@@ -185,7 +184,7 @@ function toResult({ entry, row, value }: Picked): MarkerResult {
   };
 }
 
-function linkFinding(match: PatternMatch, current: Visit, picked: Map<string, Picked>): Draft {
+function linkFinding(match: PatternMatch, current: Visit): Draft {
   const studies = current.studies.filter(({ id }) => match.studyIds?.includes(id));
   return {
     kind: "link",
@@ -195,10 +194,7 @@ function linkFinding(match: PatternMatch, current: Visit, picked: Map<string, Pi
     citedStudyIds: studies.map(({ id }) => id),
     facts: [
       ...match.matched.map(({ markerKey, name, value, unit }) => {
-        const row = isWhiteCell(markerKey)
-          ? picked.get(markerKey)?.row
-          : current.markers.find((item) => item.markerKey === markerKey);
-        const status = row?.status ?? null;
+        const status = current.markers.find((row) => row.markerKey === markerKey)?.status ?? null;
         return `${name} (${markerKey}) is ${withUnit(value, unit)} with ${statusText(status)}.`;
       }),
       match.whatItSuggests,
@@ -893,7 +889,7 @@ export function buildFindings(
   const links = runLinks(
     { markers: [...now.values()].map(toResult), derived: [] },
     current.studies,
-  ).map((match) => linkFinding(match, current, now));
+  ).map((match) => linkFinding(match, current));
   const changes = [...now.values()].flatMap((item) => {
     const last = before.get(item.entry.key);
     const found = last && changeFinding(last.item, item, last.visit, current);

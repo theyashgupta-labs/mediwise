@@ -10,7 +10,6 @@ import {
   deviation,
   hedgeStoredQuestion,
   isLabEcg,
-  isWhiteCell,
   localizeAlertText,
   localizeFollowUp,
   localizeSharedText,
@@ -30,6 +29,7 @@ import {
   restoreStoredRepeats,
   reviewStoredAlert,
   scoreFormula,
+  showExtraWhiteCell,
   studyMarkers,
   type TextLocale,
   whiteCellRank,
@@ -612,8 +612,7 @@ function buildReportDetail(
       derivedRows.push({ row: toMarkerRow(row, known.entry, locale), order: known.order });
       continue;
     }
-    const flagged = row.status === "risk" || row.status === "watch";
-    if (seen.has(known.entry.key) && !(flagged && isWhiteCell(known.entry.key))) continue;
+    if (seen.has(known.entry.key) && !showExtraWhiteCell(row)) continue;
     seen.add(known.entry.key);
     mapped.push({
       row: toMarkerRow(row, known.entry, locale),

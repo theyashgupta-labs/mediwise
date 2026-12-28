@@ -4,7 +4,7 @@ import { type PageClass, type StudyKind, studyKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
-import { callTool, type ReportPage, type StepUsage } from "../extraction/index.js";
+import { callTool, doubtfulRange, type ReportPage, type StepUsage } from "../extraction/index.js";
 
 export type StudyPage = { page: ReportPage; pageClass: PageClass; pageIndex: number };
 
@@ -298,6 +298,7 @@ export function vitalValues(studies: StudyDraft[]): EngineValue[] {
           markerKey: measurement.key,
           value: measurement.value,
           unit: measurement.unit ?? undefined,
+          doubtfulRange: doubtfulRange(measurement.value, measurement.printedRange),
         },
       ];
     }),

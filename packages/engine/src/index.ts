@@ -76,20 +76,24 @@ export function runEngine(input: EngineInput): EngineOutput {
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
-  const { normalised, unmapped, repeats } = normaliseValues(input.values);
+  const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
   const evaluate = (item: Normalised) => {
     const row = assess(item, input.profile);
-    const hiddenFlag = item.outsideLabRange && row.result.status === "optimal";
+    const hiddenFlag =
+      item.doubtfulRange && row.result.status !== "watch" && row.result.status !== "risk";
     return { ...row, whiteCell: item.whiteCell, hiddenFlag };
   };
   const assessed = normalised.map(evaluate);
   const repeated = repeats.map(evaluate);
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  const flagged = all.some(({ hiddenFlag }) => hiddenFlag);
+  const flagged =
+    doubtfulUnmapped ||
+    all.some(({ hiddenFlag }) => hiddenFlag) ||
+    input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
   for (const { whiteCell, result } of all) {
     if (!whiteCell) continue;
-    if (flagged && whiteCell.moved && result.status === "optimal") {
+    if (whiteCell.moved && result.status === "optimal" && (flagged || !result.labRange)) {
       result.status = "unknown";
       result.calibrated = null;
       result.deviation = 0;
@@ -97,10 +101,11 @@ function assessLabs(input: EngineInput) {
     whiteCells.set(whiteCell.index, result);
   }
   for (const [index, row] of repeated.entries()) {
-    if (!row.whiteCell) continue;
+    if (!row.whiteCell || row.whiteCell.qualified) continue;
     const key = row.entry.key;
     const position = assessed.findIndex(({ entry }) => entry.key === key);
     const kept = assessed[position]!;
+    if (kept.whiteCell?.qualified) continue;
     if (whiteCellRank(key, row.result) > whiteCellRank(key, kept.result)) {
       assessed[position] = row;
       repeated[index] = kept;
@@ -206,7 +211,13 @@ export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
 export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
-export { deviation, matchRange, trendDirection, whiteCellRank } from "./status.js";
+export {
+  deviation,
+  matchRange,
+  showExtraWhiteCell,
+  trendDirection,
+  whiteCellRank,
+} from "./status.js";
 export type * from "./types.js";
 export {
   alertHeadline,

@@ -162,6 +162,12 @@ vi.mock("./reports.repo.js", () => ({
       calibratedHigh: 7,
     })),
   listReportMarkers: async (id: string) => {
+    if (id === "unchecked-first" || id === "optimal-first") {
+      const count = { markerKey: "neutrophils_abs", unit: "10^3/µL" };
+      const unchecked = { ...count, value: 6.8, status: null };
+      const normal = { ...count, value: 5, status: "optimal", calibratedLow: 2, calibratedHigh: 7 };
+      return id === "unchecked-first" ? [unchecked, normal] : [normal, unchecked];
+    }
     if (id === "counts") {
       const count = {
         markerKey: "neutrophils_abs",
@@ -174,6 +180,8 @@ vi.mock("./reports.repo.js", () => ({
         { ...count, value: 8, status: "watch" },
         { ...count, value: 0.8, status: "risk" },
         { ...count, value: 12, status: "risk" },
+        { ...count, value: 6.5, status: "optimal", labRangeHigh: 6 },
+        { ...count, value: 4.2, status: null, labRangeHigh: 4 },
       ];
     }
     if (id === "ecg") {
@@ -236,6 +244,18 @@ vi.mock("../../lib/storage.js", () => ({
   createSignedUploadUrl: async () => ({ signedUrl: "https://storage/upload" }),
 }));
 
+test.each(["unchecked-first", "optimal-first"])(
+  "report detail shows the primary ANC before the unchecked count (%s)",
+  async (id) => {
+    edge.findReportById.mockResolvedValueOnce({ status: "done" });
+    const detail = await getReportDetail("owner", id);
+    expect(detail.categories.flatMap((group) => group.markers)).toMatchObject([
+      { markerKey: "neutrophils_abs", value: 5, status: "optimal" },
+      { markerKey: "neutrophils_abs", value: 6.8, status: "unknown" },
+    ]);
+  },
+);
+
 test("report detail shows each flagged count and marker detail skips repeats", async () => {
   const done = { status: "done", collectedAt: "2025-01-01" };
   edge.findReportById.mockResolvedValueOnce(done).mockResolvedValueOnce(done);
@@ -244,6 +264,8 @@ test("report detail shows each flagged count and marker detail skips repeats", a
     { value: 12, status: "risk" },
     { value: 0.8, status: "risk" },
     { value: 8, status: "watch" },
+    { value: 6.5, status: "optimal" },
+    { value: 4.2, status: "unknown" },
   ]);
   expect(await getMarkerDetail("owner", "counts", "neutrophils_abs")).toMatchObject({
     marker: { value: 12, status: "risk" },

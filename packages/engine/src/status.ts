@@ -131,6 +131,21 @@ export function deviation(
   return roundedDistance(value, calibrated, 0.001);
 }
 
+export function showExtraWhiteCell(row: {
+  markerKey: string | null;
+  status: MarkerStatus | null;
+  value: number | null;
+  labRangeLow: number | null;
+  labRangeHigh: number | null;
+}) {
+  if (!row.markerKey || !isWhiteCell(row.markerKey) || typeof row.value !== "number") return false;
+  return (
+    row.status !== "optimal" ||
+    (row.labRangeLow != null && row.value < row.labRangeLow) ||
+    (row.labRangeHigh != null && row.value > row.labRangeHigh)
+  );
+}
+
 /** Keep distance within a single status band so even a large deviation cannot outrank a risk. */
 export function whiteCellRank(
   key: string | null,
@@ -206,7 +221,15 @@ function classify(
 /** Gives a normalised value its calibrated range, status and deviation. */
 export function assess(item: Normalised, profile: EngineProfile): Assessed {
   const { entry, value, unit, labRange } = item;
-  const calibrated = item.canonical ? calibrate(entry, profile, labRange) : null;
+  let calibrated = item.canonical ? calibrate(entry, profile, labRange) : null;
+  if (
+    item.whiteCell?.moved &&
+    unit === "10^3/µL" &&
+    calibrated?.source === "lab" &&
+    ((calibrated.optimalLow ?? 0) > 100 || (calibrated.optimalHigh ?? 0) > 100)
+  ) {
+    calibrated = null;
+  }
   let status: MarkerStatus = typeof value === "string" ? textStatus(entry, value) : "unknown";
   let offset = 0;
   if (calibrated && typeof value === "number") {

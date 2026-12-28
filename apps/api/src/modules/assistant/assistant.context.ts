@@ -3,7 +3,6 @@ import {
   daysBetween,
   type FindingKind,
   type FindingSeverity,
-  isWhiteCell,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -19,6 +18,7 @@ import {
   sameScoreScale,
   type Settlement,
   settleFinding,
+  showExtraWhiteCell,
   typicalGapDays,
   type Visit,
   whiteCellRank,
@@ -381,9 +381,7 @@ function render(
       if (marker.reportId !== report.id || !key) continue;
       const kept = seen.get(key);
       if (kept) {
-        if (isWhiteCell(key) && (marker.status === "risk" || marker.status === "watch")) {
-          kept.repeats.push(marker);
-        }
+        if (showExtraWhiteCell(marker)) kept.repeats.push(marker);
         continue;
       }
       const reading = { marker, report, repeats: [] };

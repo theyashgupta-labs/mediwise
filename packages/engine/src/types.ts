@@ -14,6 +14,7 @@ export type EngineValue = {
   unit?: string;
   labLow?: number;
   labHigh?: number;
+  doubtfulRange?: boolean;
 };
 
 export type EngineInput = {

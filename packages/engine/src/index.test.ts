@@ -284,7 +284,7 @@ describe("white cell percentages and counts", () => {
   test.each([undefined, "neutrophils_abs"])(
     "a moved count with stored key %s stays unchecked when a printed flag is hidden",
     (markerKey) => {
-      const clean = { ...count, markerKey };
+      const clean = { ...count, markerKey, labLow: 2, labHigh: 7 };
       const flagged = { ...clean, labLow: 2, labHigh: 4 };
       const hemoglobin = { rawName: "Hemoglobin", value: 140, unit: "g/L", labLow: 145 };
       for (const values of [
@@ -320,18 +320,25 @@ describe("white cell percentages and counts", () => {
   });
 
   test.each([
-    ["Eosinophils", 504, 20, 500],
-    ["Neutrophils", 1996, 2000, 7000],
-    ["Basophils", 104, 0, 100],
-  ] as const)(
-    "%s outside the printed range stays unchecked after rounding",
-    (rawName, value, labLow, labHigh) => {
-      const values = [{ rawName, value, labLow, labHigh, unit: "cells/cumm" }];
-      const output = runEngine({ profile, values });
-      expect(output.markers).toMatchObject([{ status: "unknown" }]);
-      expect(output.verdict).not.toContain("Nothing needs to move first");
-    },
-  );
+    "Atypical",
+    "Reactive",
+    "Band",
+    "Immature",
+    "Variant",
+    "Abnormal",
+    "Large",
+    "Plasmacytoid",
+  ])("%s lymphocytes neither move nor replace the differential", (qualifier) => {
+    const rawName = `Lymphocytes (${qualifier})`;
+    const values = [
+      { rawName: "Lymphocytes", value: 30, unit: "%" },
+      { rawName, value: 3, unit: "%" },
+      { rawName, value: 2, unit: "10^3/uL" },
+    ];
+    expect(runEngine({ profile, values }).markers).toMatchObject([
+      { markerKey: "lymphocytes_pct", value: 30, status: "optimal" },
+    ]);
+  });
 
   test.each([
     [{ ...percent, value: 82 }, { ...percent, value: 97 }, "risk"],
@@ -375,7 +382,7 @@ describe("white cell percentages and counts", () => {
         { value: values[1]!.value, status: "risk" },
       ]);
     }
-    const values = [count, { ...count, value: 5 }];
+    const values = [count, { ...count, value: 5 }].map((row) => ({ ...row, labHigh: 7 }));
     expect(runEngine({ profile, values }).markers).toMatchObject([{ value: 4.2 }]);
   });
 
@@ -389,7 +396,7 @@ describe("white cell percentages and counts", () => {
 
   test.each(cells)("%s keeps both normal results in either order", (rawName, pct, abs) => {
     const percent = { rawName, value: pct, unit: "%" };
-    const count = { rawName, value: abs, unit: "10^3/uL" };
+    const count = { rawName, value: abs, unit: "10^3/uL", labLow: 0 };
     for (const values of [
       [percent, count],
       [count, percent],
@@ -451,6 +458,19 @@ describe("white cell percentages and counts", () => {
     ["Neutrophils", "Joint"],
     ["Neutrophils", "Aspirate"],
     ["Neutrophils", "Drain"],
+    ["Neutrophils", "Dialysis"],
+    ["Neutrophils", "Dialysate"],
+    ["Neutrophils", "Pus"],
+    ["Neutrophils", "Paracentesis"],
+    ["Neutrophils", "Thoracentesis"],
+    ["Neutrophils", "Drainage"],
+    ["Neutrophils", "Wound"],
+    ["Neutrophils", "Abscess"],
+    ["Neutrophils", "Swab"],
+    ["Neutrophils", "Exudate"],
+    ["Neutrophils", "Transudate"],
+    ["Neutrophils", "Amniotic"],
+    ["Neutrophils", "Cyst"],
     ["Neutrophils", "C.S.F. Examination"],
     ["Neutrophils", "Bone marrow"],
     ["Neutrophils (CSF)", undefined],
@@ -504,10 +524,10 @@ describe("white cell percentages and counts", () => {
     ];
     const output = runEngine({ profile, values });
     expect(output.markers).toMatchObject([
-      { markerKey: `${cell.toLowerCase()}_pct`, value: pct },
-      { markerKey: `${cell.toLowerCase()}_abs`, value: abs },
+      { markerKey: `${cell.toLowerCase()}_pct`, value: pct, status: "unknown" },
+      { markerKey: `${cell.toLowerCase()}_abs`, value: abs, status: "optimal" },
     ]);
-    expect(output.verdict).toContain("Nothing needs to move first");
+    expect(output.verdict).not.toContain("Nothing needs to move first");
   });
 
   test("a convertible count unit corrects a stored percentage key", () => {
@@ -515,8 +535,10 @@ describe("white cell percentages and counts", () => {
       { rawName: "Neutrophils", markerKey: "neutrophils_pct", value: 4200, unit: "cells/uL" },
     ];
     const output = runEngine({ profile, values });
-    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", value: 4.2 }]);
-    expect(output.verdict).toContain("Nothing needs to move first");
+    expect(output.markers).toMatchObject([
+      { markerKey: "neutrophils_abs", value: 4.2, status: "unknown" },
+    ]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
   });
 });
 

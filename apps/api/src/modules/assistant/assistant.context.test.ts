@@ -181,6 +181,14 @@ function snapshot(): Snapshot {
 }
 
 describe("buildContext", () => {
+  test("a repeat outside its printed range stays in the report citation", () => {
+    const data = snapshot();
+    const count = { ...marker(yearlyId, "neutrophils_abs", 5, "optimal"), unit: "10^3/µL" };
+    data.markers = [count, { ...count, value: 4.2, status: null, labRangeHigh: 4 }];
+    const { refs } = buildContext(data);
+    expect(refs.get("R3:neutrophils_abs")?.numbers).toEqual(expect.arrayContaining([5, 4.2]));
+  });
+
   test("two flagged counts share a report citation and do not imply a change over time", () => {
     const data = snapshot();
     const count = {

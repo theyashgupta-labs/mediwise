@@ -2847,6 +2847,7 @@ async function labWithoutBirthDate(
   withStudy = false,
   age?: number,
   studyInput: ReturnType<typeof studyResult> | Record<string, never> = studyResult(1),
+  rows = [["Sample A", 65, "ng/mL", null, 1]],
 ) {
   onTestFinished(() => purgePendingSaves("owner"));
   await photos(withStudy ? [1, 2] : [1]);
@@ -2858,7 +2859,7 @@ async function labWithoutBirthDate(
     record_studies: studyInput,
     record_extraction: {
       age,
-      panels: [{ name: null, rows: [["Sample A", 65, "ng/mL", null, 1]] }],
+      panels: [{ name: null, rows }],
     },
     map_markers: { mappings: [{ index: 0, markerKey: "ferritin" }] },
   };
@@ -3384,12 +3385,133 @@ test("a child's identical neutrophil percentages keep both statuses from differe
   ]);
 });
 
-test("a checked percentage replaces an earlier unitless print", async () => {
+test.each([
+  { name: "no range", row: ["Neutrophils", 6.8, "10^3/uL", null, 1] },
+  { name: "in range", row: ["Neutrophils", 6.8, "10^3/uL", "2-7", 1], status: "optimal" },
+  { name: "risk without range", row: ["Neutrophils", 15, "10^3/uL", null, 1], status: "risk" },
+  { name: "sex-specific", range: "Female: 2.0-6.0, Male: 2.0-7.0" },
+  { name: "unit digits", range: "2.0 - 6.0 10³/µL" },
+  { name: "tiers", range: "Normal: 2-6, High: >6" },
+  { name: "no digits", range: "See notes" },
+  { name: "inside", range: "2-6", status: "optimal" },
+  { name: "unknown lab status", other: ["Hemoglobin", 14, "other", "15-17", 1] },
+  { name: "visible risk", other: ["Hemoglobin", 7, "g/dL", "13-17", 1], status: "optimal" },
+  { name: "vital", measurement: ["systolic_bp", 110, "mmHg", "115-125"] },
+  { name: "study", measurement: ["liver_length", 13, "cm", "10-12"] },
+  { name: "no catalog range", measurement: ["p_axis", 65, "deg", "10-60"] },
+  { name: "unknown measurement", unknown: true },
+  { name: "child scale", age: 8, row: ["Eosinophils", 4.5, "10^3/uL", "0-500", 1] },
+  {
+    name: "converted",
+    row: ["Eosinophils", 504, "cells/cumm", null, 1],
+    value: 0.504,
+    status: "watch",
+  },
+  {
+    name: "upper bound",
+    row: ["Eosinophils", 504, "cells/cumm", "20-500", 1],
+    value: 0.504,
+    status: "watch",
+  },
+  {
+    name: "lower bound",
+    row: ["Neutrophils", 1996, "cells/cumm", "2000-7000", 1],
+    value: 1.996,
+    status: "watch",
+  },
+  {
+    name: "basophils",
+    row: ["Basophils", 104, "cells/cumm", "0-100", 1],
+    value: 0.104,
+    status: "watch",
+  },
+  {
+    name: "explicit",
+    row: ["Absolute eosinophil count", 504, "cells/cumm", null, 1],
+    value: 0.5,
+    status: "optimal",
+  },
+])("white cell assessment respects the printed range and scale ($name)", async (example) => {
+  const row = example.row ?? ["Neutrophils", 4.2, "10^3/uL", example.range ?? "2-7", 1];
+  const expected = { value: example.value ?? row[1], status: example.status ?? null };
+  if (example.measurement) {
+    const input = studyResult(1);
+    const study = input.studies[0]!;
+    if (example.measurement[0] === "systolic_bp") study.kind = "examination";
+    if (example.measurement[0] === "p_axis") study.kind = "ecg";
+    study.measurements = [example.measurement];
+    await labWithoutBirthDate(true, 34, input, [row]);
+    await processReport("r", reportUsage());
+    const [, report, markers] = files.saveResult.mock.calls[0]!;
+    expect(markers[0]).toMatchObject(expected);
+    expect(report.verdict).not.toContain("Nothing needs to move first");
+    return;
+  }
+  const read = await readLabRows(example.other ? [row, example.other] : [row], [], {
+    vitals: [],
+    hasStudies: false,
+    performedAt: example.age === 8 ? "1996-01-01" : "2022-01-01",
+    measurements: example.unknown ? [{ rawName: "Unknown", value: 3, doubtfulRange: true }] : [],
+  });
+  expect(read.markerRows[0]).toMatchObject(expected);
+  expect(read.output.verdict.includes("Nothing needs to move first")).toBe(
+    example.status === "optimal" && !example.other,
+  );
+});
+
+test("printed flags keep extra counts visible even without a catalog warning", async () => {
+  const flagged = ["Neutrophils", 4.2, "10^3/uL", "2-4", 1];
+  const normal = ["ANC", 5, "10^3/uL", null, 1];
+  for (const rows of [
+    [flagged, normal],
+    [normal, flagged],
+  ]) {
+    const read = await readLabRows(rows);
+    expect(read.markerRows).toMatchObject(
+      rows.map((row) => ({ value: row[1], status: row === flagged ? null : "optimal" })),
+    );
+  }
+  const read = await readLabRows([
+    ["ANC", 4, "10^3/uL", null, 1],
+    ["ANC", 6.5, "10^3/uL", "2-6", 1],
+  ]);
+  expect(read.markerRows).toMatchObject([{ value: 4 }, { value: 6.5 }]);
+  const same = await readLabRows([
+    ["ANC", 4.2, "10^3/uL", "2-6", 1],
+    ["ANC", 4.2, "10^3/uL", "2-4", 1],
+  ]);
+  expect(same.markerRows).toMatchObject([{ value: 4.2, labRangeHigh: 4 }]);
+});
+
+test("an unchecked count stays visible beside the primary ANC in either order", async () => {
+  const unchecked = ["Neutrophils", 6.8, "10^3/uL", null, 1];
+  const normal = ["ANC", 5, "10^3/uL", null, 1];
+  for (const rows of [
+    [unchecked, normal],
+    [normal, unchecked],
+  ]) {
+    const read = await readLabRows(rows);
+    expect(read.output.markers).toMatchObject([{ value: 5, status: "optimal" }]);
+    expect(read.markerRows).toMatchObject(
+      rows.map((row) => ({
+        markerKey: "neutrophils_abs",
+        value: row[1],
+        status: row === unchecked ? null : "optimal",
+      })),
+    );
+  }
+  const repeated = await readLabRows([unchecked, normal, unchecked]);
+  expect(repeated.markerRows).toMatchObject([{ value: 6.8 }, { value: 5 }]);
+});
+
+test("a checked percentage stays primary beside an earlier unitless print", async () => {
   const read = await readLabRows([
     ["Neutrophils", 60, null, null, 1],
     ["Neutrophils", 60, "%", null, 1],
   ]);
+  expect(read.output.markers).toMatchObject([{ value: 60, unit: "%", status: "optimal" }]);
   expect(read.markerRows).toMatchObject([
+    { markerKey: "neutrophils_pct", value: 60, printedUnit: null, status: null },
     { markerKey: "neutrophils_pct", value: 60, printedUnit: "%", status: "optimal" },
   ]);
 });
@@ -3410,12 +3532,12 @@ test("different abnormal white cell prints retain their own values and statuses"
       })),
     );
   }
-  const normal = ["Neutrophils", 4.2, "10^3/uL", null, 1];
+  const normal = ["Neutrophils", 4.2, "10^3/uL", "2-7", 1];
   expect((await readLabRows([normal, high])).markerRows).toMatchObject([
     { value: 4.2, status: "optimal" },
     { value: 12, status: "risk" },
   ]);
-  const normals = await readLabRows([normal, ["Neutrophils", 5, "10^3/uL", null, 1]]);
+  const normals = await readLabRows([normal, ["Neutrophils", 5, "10^3/uL", "2-7", 1]]);
   expect(normals.markerRows).toHaveLength(1);
   const equivalent = await readLabRows([low, ["ANC", 0.8, "10^3/uL", null, 1]]);
   expect(equivalent.markerRows).toHaveLength(1);
