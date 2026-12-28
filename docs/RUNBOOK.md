@@ -126,12 +126,13 @@ It checks every 15 minutes while the API is awake. The worker sleeps with the AP
 The worker counts only `process_report` jobs.
 `failed` counts jobs with status `failed`. `total` counts jobs with status `done` or `failed`.
 Both counts use the job's last update time (`updatedAt`) in the past 30 minutes.
-When a user deletes a report or profile, the job can close but keep its earlier `updatedAt`.
-This makes `total` approximate.
+When a user deletes a report, profile or account, an unfinished job can close as `done` or `failed`.
+It keeps its earlier `updatedAt`, so both counts are approximate.
 
 A user's damaged file also counts as a failed read.
 Check the labels in `/admin` → Failed reads.
-In Render → `mediwise-api` → Logs, look for lines with both `kind=process_report` and `status=failed`.
+In Render → `mediwise-api` → Logs, search for `kind=process_report` with `status=failed` or `status=abandoned`.
+For `status=abandoned`, see [Reads fail](#reads-fail-healthreads) for the `alert kind=abandoned` instructions.
 
 ## The worker stops, or jobs stay paused (monthly cap or hard stop)
 
