@@ -241,6 +241,7 @@ function webPairs(theme: Theme) {
   add("ui", statuses, ["muted"]);
   add("ui", ["chart-1"], ["card", "background"]);
   add("ui", ["optimal", "watch", "risk", "muted-foreground"], ["card", ["card", "muted"]]);
+  add("ui", ["optimal"], [["card", "muted", "muted-foreground/25"]]);
   add("ui", ["muted-foreground/70"], ["card", "accent"]);
   return pairs;
 }

@@ -36,6 +36,11 @@ export function RangeBar({
   const clipId = useId();
   const t = useT();
   const scale = rangeScale(value, labRange, calibratedRange);
+  const separators = scale.lab
+    ? [scale.lab.from, scale.lab.to].filter(
+        (x) => scale.calibrated && scale.calibrated.from < x && x < scale.calibrated.to,
+      )
+    : [];
   const lab = labRange && scale.lab ? formatRange(labRange, unit) : undefined;
   const calibrated =
     calibratedRange && scale.calibrated ? formatRange(calibratedRange, unit) : undefined;
@@ -59,6 +64,15 @@ export function RangeBar({
           {scale.calibrated && <BandRect band={scale.calibrated} className="fill-optimal/45" />}
           {scale.lab && <BandRect band={scale.lab} edge className="stroke-muted-foreground" />}
           {scale.calibrated && <BandRect band={scale.calibrated} edge className="stroke-optimal" />}
+          {separators.map((x) => {
+            const position = { x1: `${x}%`, x2: `${x}%`, y1: 3, y2: 11 };
+            return (
+              <g key={x}>
+                <line {...position} strokeWidth="3" className="stroke-card" />
+                <line {...position} className="stroke-muted-foreground" />
+              </g>
+            );
+          })}
         </g>
         <circle
           cx={`${scale.value}%`}
