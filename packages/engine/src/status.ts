@@ -11,7 +11,12 @@ import type {
   VisitMarker,
 } from "./types.js";
 
-export type Assessed = { entry: Marker; result: MarkerResult; unreadableLabRange?: boolean };
+export type Assessed = {
+  entry: Marker;
+  result: MarkerResult;
+  printed?: boolean;
+  unreadableLabRange?: boolean;
+};
 
 function specificity(range: Range): number {
   const aged = range.ageMin !== undefined || range.ageMax !== undefined;
@@ -315,6 +320,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
+    ...(item.printed && { printed: true }),
     ...(unreadable && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,
@@ -323,7 +329,6 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
       status,
       calibrated,
       ...(labRange && { labRange }),
-      ...(status === "unknown" && item.printed),
       deviation: offset,
     },
   };

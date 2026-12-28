@@ -74,11 +74,22 @@ export function runEngine(input: EngineInput): EngineOutput {
   return assessReport(input).output;
 }
 
-function uncheck(result: MarkerResult, printed?: Normalised["printed"]) {
-  if (printed) Object.assign(result, printed);
+function uncheck(result: MarkerResult) {
   result.status = "unknown";
   result.calibrated = null;
   result.deviation = 0;
+}
+
+function guardPrinted(rows: Assessed[], nonOptimal = new Set<string>()) {
+  const printedKeys = new Set<string>();
+  for (const { result, printed } of rows) {
+    if (printed) printedKeys.add(result.markerKey);
+    if (result.status !== "optimal") nonOptimal.add(result.markerKey);
+  }
+  for (const { result, printed } of rows) {
+    if (printed && result.status === "optimal" && nonOptimal.has(result.markerKey)) uncheck(result);
+  }
+  return printedKeys;
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
@@ -92,14 +103,15 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     const row = assess(item, input.profile);
     const qualifiedRepeat = item.whiteCell?.qualified && primary?.whiteCell?.qualified === false;
     const canPromote =
-      item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
+      !item.printed &&
+      item.whiteCell?.qualified === false &&
+      primary?.whiteCell?.qualified === false;
     const hiddenFlag = abnormal(row.result)
       ? primary && !abnormal(primary.result) && !canPromote
       : item.doubtfulRange ||
         (row.result.status === "optimal" && row.result.calibrated?.source === "lab");
     return {
       ...row,
-      printed: item.printed,
       whiteCell: item.whiteCell,
       hiddenFlag: item.whiteCell?.qualified || hiddenFlag,
       qualifiedRepeat,
@@ -110,8 +122,10 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
+  const unconfirmedCounts = new Set<string>();
   const firstUnmoved = new Map<string, MarkerResult["status"]>();
   for (const { whiteCell, result } of all) {
+    if (whiteCell?.unconfirmedCount) unconfirmedCounts.add(whiteCell.unconfirmedCount);
     if (!whiteCell || whiteCell.moved || firstUnmoved.has(result.markerKey)) continue;
     firstUnmoved.set(result.markerKey, result.status);
   }
@@ -119,23 +133,26 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     doubtfulUnmapped ||
     all.some(({ hiddenFlag }) => hiddenFlag) ||
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
-  for (const { whiteCell, result, qualifiedRepeat, printed } of all) {
+  for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
     if (result.status === "optimal" && firstUnmoved.get(result.markerKey) === "unknown") {
-      uncheck(result, printed);
+      uncheck(result);
     }
     if (qualifiedRepeat) {
       const stored = { ...result };
-      uncheck(stored, printed);
+      uncheck(stored);
       whiteCells.set(whiteCell.index, stored);
       continue;
     }
     if (
       whiteCell.moved &&
       result.status === "optimal" &&
-      (flagged || !result.labRange || result.calibrated?.source === "lab")
+      (flagged ||
+        unconfirmedCounts.has(result.markerKey) ||
+        !result.labRange ||
+        result.calibrated?.source === "lab")
     ) {
-      uncheck(result, printed);
+      uncheck(result);
     }
     whiteCells.set(whiteCell.index, result);
   }
@@ -158,17 +175,12 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
       promote(position, index);
     }
   }
-  for (const { result } of [...repeated, ...studyReadings]) {
-    if (result.status === "optimal") continue;
-    const position = positions.get(result.markerKey);
-    if (position === undefined) continue;
-    const primary = assessed[position]!;
-    if (primary.printed && primary.result.status === "optimal") {
-      uncheck(primary.result, primary.printed);
-    }
+  for (const result of whiteCells.values()) {
+    if (result.status !== "optimal") unconfirmedCounts.add(result.markerKey);
   }
+  const printedKeys = guardPrinted([...all, ...studyReadings], unconfirmedCounts);
   /** Keep derived values and patterns based on the readings selected before risk promotion. */
-  const derivedResults = deriveMarkers(assessed, input.profile);
+  const derivedResults = deriveMarkers(assessed, input.profile, printedKeys);
   const patterns = runPatterns({
     markers: assessed.map(({ result }) => result),
     derived: derivedResults,
@@ -274,11 +286,13 @@ export function assessReport(input: EngineInput) {
  * Pure like `runEngine`. A key the catalog does not hold, or a unit it cannot convert, comes back with no result.
  */
 export function assessMeasurements(values: EngineValue[], profile: EngineProfile) {
-  return values.map((value) => {
+  const rows = values.map((value) => {
     const { normalised } = normaliseValues([value]);
     const [item] = normalised;
-    return item && value.markerKey === item.entry.key ? assess(item, profile).result : undefined;
+    return item && value.markerKey === item.entry.key ? assess(item, profile) : undefined;
   });
+  guardPrinted(rows.filter((row) => row !== undefined));
+  return rows.map((row) => row?.result);
 }
 
 export * from "./catalog/index.js";
