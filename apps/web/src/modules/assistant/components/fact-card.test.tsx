@@ -25,6 +25,8 @@ test.each([
 ])("the fact card shows the unread lab range warning for $printed", ({ printed, warning }) => {
   const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
   const detail: MarkerDetail = {
+    scoredUnknown: false,
+    urgent: false,
     report: {
       id: "r1",
       title: "Thyroid panel",

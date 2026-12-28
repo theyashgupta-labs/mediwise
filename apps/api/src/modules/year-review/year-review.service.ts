@@ -97,7 +97,14 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
       measuredOnce.push({ ...marker, ...reading(first) });
       continue;
     }
-    const change = verdictChange(first.flagged ? "optimal" : first.status, latest.status);
+    const change = verdictChange(first.flagged ? "optimal" : first.status, latest.status, {
+      markerKey,
+      unit,
+      from: first.value,
+      to: latest.value,
+      calibratedLow: latest.calibratedRange?.low ?? null,
+      calibratedHigh: latest.calibratedRange?.high ?? null,
+    });
     const values = { from: reading(first), to: reading(latest) };
     if (change === "improved" || change === "worsened") {
       moved.push({ ...marker, direction: change, ...values });
@@ -145,7 +152,7 @@ function engineIntro(review: YearReview) {
     );
   }
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
-  if (worse > 0) sentences.push(`${plural(worse, "marker")} moved to a worse status.`);
+  if (worse > 0) sentences.push(`${plural(worse, "marker")} got worse.`);
   if (!review.unchecked && moved.length === 0) {
     sentences.push("No marker moved to a different status.");
   }

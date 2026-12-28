@@ -144,6 +144,7 @@ export * from "./schema.js";
 export { sources } from "./sources.js";
 export { studyMarkers } from "./studies.js";
 export {
+  bloodSugarKeys,
   devanagariWordCount,
   type FollowUpText,
   freeT4Question,

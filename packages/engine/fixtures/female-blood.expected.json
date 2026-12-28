@@ -102,7 +102,7 @@
     },
     "capped": true,
     "tier": "bronze",
-    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
   },
   "verdict": "All 5 markers sit in your calibrated ranges. Nothing needs to move first.",
   "moveFirst": [],

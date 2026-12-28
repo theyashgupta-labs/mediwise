@@ -1990,6 +1990,50 @@ test("stored thyroid copy reflects a withheld free T4 in both languages", async 
   });
 });
 
+test("printed units preserve urgency and exclude unchecked ESR from the score", async () => {
+  const id = await doneReport();
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "gm%", status: "risk" }),
+    stored({ markerKey: "esr", value: 12, unit: "mm/h", labRangeLow: 20, labRangeHigh: 1 }),
+  );
+  expect(await (await read(`/reports/${id}/markers/hemoglobin`)).json()).toMatchObject({
+    urgent: true,
+  });
+  expect(await (await read(`/reports/${id}/markers/esr`)).json()).toMatchObject({
+    scoredUnknown: false,
+    urgent: false,
+  });
+});
+
+test("the marker page explains the unreadable range penalty only in a scored mean", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  const path = `/reports/${body.id}/markers`;
+  const unread = { markerKey: "ferritin", value: 20, labRangeLow: 30, labRangeHigh: 13 };
+  store.markerRows.push(stored({ ...unread, unit: "ng/mL" }));
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "g/dL", status: "risk" }),
+  );
+  for (const key of ["hemoglobin", "ferritin"]) {
+    expect(await (await read(`${path}/${key}`)).json()).toMatchObject({
+      scoredUnknown: key === "ferritin",
+      urgent: key === "hemoglobin",
+    });
+  }
+  store.markerRows[0] = stored({ ...unread, unit: "ng/mL", calibratedHigh: 300 });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({
+    scoredUnknown: false,
+    marker: { status: "unknown", calibratedRange: null, withheld: true },
+  });
+  store.markerRows[0] = stored({ ...unread, unit: "cups" });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  expect(await (await read(`/reports/${body.id}`, "hi")).json()).toMatchObject({
+    header: { formula: expect.stringContaining("20 अंक") },
+  });
+});
+
 test("the report shows both dimensions of an older scan in the stored unit", async () => {
   const id = await doneReport();
   const row = { key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };

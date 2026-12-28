@@ -22,13 +22,15 @@ export function nameInSentence(name: string) {
  * Writes the one sentence that says where the value sits for this person.
  *
  * @remarks
- * Without a catalog watch band the engine scored against the lab range, so a risk value is outside the lab range.
+ * Text rules and urgent limits can flag a result even when the lab supplied no range.
  */
 export function statusSentence(
   name: string,
   status: Status,
   deviation: number | null,
   hasWatch: boolean,
+  range: "available" | "urgent" | "missing" = "available",
+  scoredUnknown = false,
   withheld = false,
 ) {
   const t = markersMessages(getT());
@@ -40,9 +42,12 @@ export function statusSentence(
     case "watch":
       return t.sentence.watch(inSentence, side);
     case "risk":
-      return t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"]);
+      return range === "available"
+        ? t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"])
+        : t.sentence[range];
     case "unknown":
-      return withheld ? t.sentence.withheld : t.sentence.unknown;
+      if (withheld) return t.sentence.withheld;
+      return scoredUnknown ? t.sentence.scoredUnknown : t.sentence.unknown;
   }
 }
 

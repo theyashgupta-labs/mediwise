@@ -801,3 +801,19 @@ test("an old unchecked eosinophil count without bounds cannot report improvement
   const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
   expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "unknown" });
 });
+
+test("compare counts a risk to watch swing across the range as worsened", async () => {
+  const calcium = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+  };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...calcium, reportId: ids.first, status: "risk", value: 14 },
+    { ...calcium, reportId: ids.second, status: "watch", value: 8.5 },
+  );
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.summary).toMatchObject({ improved: 0, worsened: 1 });
+});

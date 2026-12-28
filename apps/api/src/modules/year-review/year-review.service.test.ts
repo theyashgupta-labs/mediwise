@@ -173,3 +173,23 @@ test("a worsening text result appears only once even with a numeric reading", as
     stillAtRisk: [],
   });
 });
+
+test("year review compares the first and last values across the range", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b", collectedAt: "2025-04-01" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const calcium = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+  };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...calcium, reportId: "a", value: 14, status: "risk" },
+    { ...calcium, reportId: "b", value: 6, status: "risk" },
+    { ...calcium, reportId: "c", value: 8.5, status: "watch" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([{ direction: "worsened" }]);
+});

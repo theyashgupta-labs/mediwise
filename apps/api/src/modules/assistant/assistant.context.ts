@@ -461,7 +461,12 @@ function render(
       (row) => row.markerKey === "free_t4" && isFlaggedOptimal(row),
     );
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en", withheld);
+      const { name, whatItSuggests, whatToDo } = patternText(
+        pattern,
+        "en",
+        engineMarkers,
+        withheld,
+      );
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);

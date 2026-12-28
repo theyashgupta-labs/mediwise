@@ -315,7 +315,7 @@ export function assessReport(input: EngineInput) {
       ({ entry, result }) =>
         result.status === "unknown" &&
         typeof result.value === "string" &&
-        reversedKeys.has(entry.key),
+        (countsInScore(entry) || reversedKeys.has(entry.key)),
     )
     .map(({ result }) => result);
   const additional = [...readings, ...bodyMass.results];
@@ -420,7 +420,7 @@ export {
 export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
-export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
+export { coverageCap, hindiScoreFormula, sameScoreScale, scoreFormula } from "./score.js";
 export {
   deviation,
   matchRange,
@@ -428,6 +428,7 @@ export {
   showExtraWhiteCell,
   storedDeviation,
   trendDirection,
+  urgentLimit,
   whiteCellRank,
 } from "./status.js";
 export type * from "./types.js";

@@ -673,6 +673,37 @@ test("trimming old optimal results keeps printed HbA1c history and study warning
   expect(text).not.toContain("Free T4 is still in range.");
 });
 
+test("a risk glucose reading changes the blood sugar pattern name in assistant facts", () => {
+  const data = snapshot();
+  data.markers.push({ ...marker(yearlyId, "glucose_fasting", 50, "risk"), unit: "mg/dL" });
+  expect(buildContext(data).refs.get("P:prediabetes")?.names).toEqual(["Blood sugar"]);
+});
+
+test("the assistant keeps both warnings when risk glucose and withheld free T4 occur together", () => {
+  const data = snapshot();
+  const patterns = data.reports[0]!.patterns!;
+  patterns.push({
+    ...patterns[0]!,
+    key: "subclinical_hypothyroidism",
+    name: "Subclinical hypothyroidism pattern",
+    whatItSuggests: "Free T4 is still in range.",
+  });
+  data.markers.push(
+    { ...marker(yearlyId, "glucose_fasting", 50, "risk"), unit: "mg/dL" },
+    {
+      ...marker(yearlyId, "free_t4", 1.2, null),
+      unit: "ng/dL",
+      calibratedLow: 0.9,
+      calibratedHigh: 1.7,
+    },
+  );
+  const { refs } = buildContext(data);
+  expect(refs.get("P:prediabetes")?.fact).toContain("Blood sugar");
+  expect(refs.get("P:subclinical_hypothyroidism")?.fact).toContain(
+    "MediWise could not check free T4.",
+  );
+});
+
 test("the assistant keeps scan values and omits only the reversed printed range", () => {
   const data = snapshot();
   const measurements = data.studies[0]!.measurements;

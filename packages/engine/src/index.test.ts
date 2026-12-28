@@ -958,7 +958,7 @@ describe("vitals and study measurements", () => {
     { first: acr, value: ">300", verdict: verdicts.unchecked },
     { first: egfr, value: "<60", verdict: verdicts.unchecked },
     { first: homa, value: 1.8, verdict: verdicts.clear },
-    { first: homa, value: "unknown", verdict: verdicts.clear },
+    { first: homa, value: "unknown", verdict: verdicts.unchecked },
   ])("$first.rawName with $value gives the expected verdict in both orders (case $#)", (row) => {
     const { first, verdict, ...repeat } = row;
     const second = { ...first, ...repeat };
@@ -1402,15 +1402,21 @@ describe("reports with unread ranges and repeats", () => {
     expect(verdict).toContain("Markers that we could not check: 1.");
   });
 
-  test("plain text repeats and blank repeats with a catalog range keep the all-clear", () => {
-    for (const repeat of [
-      { ...glucose, value: "High" },
-      { ...glucose, value: " ", ...reversed },
+  test.each(["High", "see note"])("unreadable text %s counts once in either order", (value) => {
+    const text = { ...glucose, value };
+    for (const values of [
+      [glucose, text, text],
+      [text, glucose],
     ]) {
-      expect(runEngine({ profile: male, values: [glucose, repeat] }).verdict).toContain(
-        "Nothing needs to move first",
+      expect(runEngine({ profile: male, values }).verdict).toBe(
+        "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
       );
     }
+  });
+
+  test("a blank repeat with a catalog range keeps the all-clear", () => {
+    const values = [glucose, { ...glucose, value: " ", ...reversed }];
+    expect(runEngine({ profile: male, values }).verdict).toContain("Nothing needs to move first");
   });
 
   test.each([

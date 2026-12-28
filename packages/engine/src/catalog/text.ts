@@ -1,4 +1,4 @@
-import type { Pattern, PatternMatch } from "../types.js";
+import type { MarkerStatus, Pattern, PatternMatch } from "../types.js";
 import { lifestyle } from "./advice.js";
 import { hindiLifestyleText, hindiMarkerText, hindiPatternText } from "./hi/index.js";
 import type { Lifestyle, Marker } from "./schema.js";
@@ -70,12 +70,38 @@ export function withFreeT4Warning<T extends PatternMatch>(match: T): T {
   return { ...match, ...uncheckedT4.en, askDoctor: match.askDoctor.map(freeT4Question) };
 }
 
+export const bloodSugarKeys: readonly string[] = ["hba1c", "glucose_fasting"];
+
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
 export function patternText(
-  pattern: PatternText & { key: string },
+  pattern: PatternText & { key: string; bloodSugarRisk?: boolean },
   locale: TextLocale,
+  rows: readonly { markerKey: string | null; status: MarkerStatus | null }[] = [],
   withheld = false,
 ): PatternText {
+  if (
+    pattern.key === "prediabetes" &&
+    (pattern.bloodSugarRisk ||
+      rows.some(
+        ({ markerKey, status }) =>
+          status === "risk" && markerKey !== null && bloodSugarKeys.includes(markerKey),
+      ))
+  ) {
+    const description =
+      locale === "hi"
+        ? "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।"
+        : "HbA1c or fasting glucose is at risk status.";
+    return {
+      name: locale === "hi" ? "ब्लड शुगर" : "Blood sugar",
+      description,
+      whatItSuggests:
+        locale === "hi"
+          ? "यह नतीजा उस रेंज से बाहर है जिसके बारे में यह पैटर्न बताता है।"
+          : "This result is outside the range that this pattern describes.",
+      whatToDo:
+        locale === "hi" ? "इस नतीजे के बारे में अपने डॉक्टर से पूछें।" : "Ask your doctor about this result.",
+    };
+  }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
   if (
     pattern.key === "subclinical_hypothyroidism" &&
@@ -84,8 +110,7 @@ export function patternText(
     const { name, whatToDo } = hindi ?? pattern;
     return { name, whatToDo, ...uncheckedT4[locale] };
   }
-  if (hindi) return hindi;
-  const { name, description, whatItSuggests, whatToDo } = pattern;
+  const { name, description, whatItSuggests, whatToDo } = hindi ?? pattern;
   return { name, description, whatItSuggests, whatToDo };
 }
 

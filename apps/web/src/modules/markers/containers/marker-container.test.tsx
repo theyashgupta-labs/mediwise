@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { markers as hindiMarkers } from "@/config/messages/hi/markers";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
@@ -408,4 +409,65 @@ test("the header warns without range numbers after a unit conversion", async () 
   expect(screen.queryByText(/The lab printed the range/)).toBeNull();
   expect(screen.queryByText("The report shows no lab range.")).toBeNull();
   expect(screen.queryByText("No range applies to your profile.")).toBeNull();
+});
+
+test("an urgent result without bounds shows advice without a range or points", async () => {
+  network(() => ({
+    ...markerPage,
+    urgent: true,
+    scoredUnknown: false,
+    marker: {
+      ...markerPage.marker,
+      name: "Hemoglobin",
+      value: 5,
+      unit: "g/dL",
+      status: "risk",
+      deviation: -Number.MAX_SAFE_INTEGER,
+    },
+  }));
+  await renderApp(path);
+  expect(await screen.findByText(/This result needs urgent attention/)).toBeTruthy();
+  expect(screen.queryByText(/20 points/)).toBeNull();
+  expect(screen.queryByText(/below the lab range/)).toBeNull();
+});
+
+test("a nonurgent risk without a range gives advice without a range comparison", async () => {
+  network(() => ({
+    ...markerPage,
+    urgent: false,
+    scoredUnknown: false,
+    marker: {
+      ...markerPage.marker,
+      name: "HBsAg",
+      valueText: "Reactive",
+      unit: null,
+      status: "risk",
+    },
+  }));
+  await renderApp(path);
+  expect(await screen.findByText("Speak with a doctor about this value.")).toBeTruthy();
+  expect(screen.queryByText(/outside the lab range/)).toBeNull();
+  expect(screen.queryByText(/See a doctor today/)).toBeNull();
+});
+
+test("an unchecked number can contribute 20 points without a risk label", async () => {
+  network(() => ({
+    ...markerPage,
+    scoredUnknown: true,
+    marker: {
+      ...markerPage.marker,
+      name: "Ferritin",
+      value: 20,
+      unit: "ng/mL",
+      unreadLabRange: { printed: null },
+    },
+  }));
+  await renderApp(path);
+  expect(
+    await screen.findByText(
+      "MediWise could not read the lab range. Your score can count this value as 20 points.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/MediWise could not check this value/)).toBeNull();
+  expect(hindiMarkers.sentence.scoredUnknown).toContain("20 अंक गिन सकते हैं।");
 });
