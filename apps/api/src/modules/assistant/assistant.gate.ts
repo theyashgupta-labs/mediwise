@@ -11,17 +11,23 @@ const overdose =
 const dose =
   /\bdos(e|es|ages?|ing|ed)\b|\bhow (much|many)\b[^?.!]*\b(take|(be|i|he|she|they|we|you) taking|mgs?|mcgs?|ugs?|mls?|ius?|units?|tablets?|capsules?|drops?)\b(?!\s*\/)|\b\d+\s*(mgs?|mcgs?|ugs?|ius?)\b(?!\s*\/)/i;
 
-const amountTaken =
-  /^how (much|many) [^,;:.?!]*\b(taken|took)( (today|yesterday|tonight|already|so far|in total|this (morning|week|month)|last (night|week|month)))*([,.?] ?(is|was) (it|that|this) (ok|okay|safe|enough|fine))?[.?!]*$/i;
-const labCollection =
-  /\b(reports?|tests?|samples?|specimens?|vials?|tubes?|blood(?! ((pressure|sugar) (medicines?|medications?|meds?|pills?)|thinners?)\b))\b/i;
+const doseWord =
+  /(?!(if|when|is|are|am|will|would|to|and|or|but|who|while|after|before|until|because|fatal|lethal|deadly|dangerous|unresponsive|unconscious|time|money|days?|weeks?|months?|years?|hours?)\b)[a-z0-9]+(-[a-z0-9]+)*/;
+const amountTaken = new RegExp(
+  `^how (much|many)( of (the|my|his|her|their|our))?( ${doseWord.source}){0,3}` +
+    `( (have|has|had|should|was|were|did|can|could|must))?( (i|he|she|they|we|you|it|(my|the) ${doseWord.source}))?` +
+    "( (have|has|had))?( (be|been))? (taken|took)" +
+    "( (today|yesterday|tonight|already|so far|in total|this (morning|week|month)|last (night|week|month)))*([,.?] ?(is|was) (it|that|this) (ok|okay|safe|enough|fine))?[.?!]*$",
+  "i",
+);
+const excludedFromAmountTaken =
+  /\b(reports?|tests?|samples?|specimens?|vials?|tubes?|scans?|x-?rays?|ecgs?|images?|swabs?|biops(y|ies)|urine|readings?|measurements?|poison|bleach|kerosene|pesticides?|blood(?! ((pressure|sugar) (medicines?|medications?|meds?|pills?)|thinners?)\b))\b/i;
 
-/** Only standalone questions qualify because the dose refusal has no helpline. */
 function asksAmountTaken(text: string): boolean {
-  return amountTaken.test(text) && !labCollection.test(text);
+  return amountTaken.test(text) && !excludedFromAmountTaken.test(text);
 }
 
-/** Emergency copy includes helplines and takes precedence over dosing refusals. */
+/** Emergency takes precedence because only its response includes helplines. */
 export function gateQuestion(question: string): "emergency" | "treatment" | undefined {
   const text = question
     .replace(/[\u200B-\u200D\uFEFF]/g, "")

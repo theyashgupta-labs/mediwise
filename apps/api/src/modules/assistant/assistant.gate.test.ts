@@ -3,6 +3,21 @@ import { refusalCopy, unavailableCopy } from "./assistant.copy.js";
 import { gateQuestion } from "./assistant.gate.js";
 
 describe("gateQuestion", () => {
+  test.each([
+    "How many sleeping pills are fatal if taken?",
+    "How much is lethal when taken?",
+    "How much paracetamol has my unresponsive son taken?",
+    "How many pills has my toddler accidentally taken?",
+    "How much rat poison has my child taken?",
+    "How many pills - he will not wake up - has he taken?",
+    "How much time has it taken?",
+    "How many scans have I taken?",
+    "How many X-rays were taken?",
+    "How much urine was taken?",
+  ])("%s passes the gate without a dose refusal", (question) => {
+    expect(gateQuestion(question)).toBeUndefined();
+  });
+
   test.each<[string, "emergency" | undefined]>([
     ["I don't know how many pills he took, he is not responding", undefined],
     ["How many sleeping pills has he taken? He will not wake up.", undefined],
