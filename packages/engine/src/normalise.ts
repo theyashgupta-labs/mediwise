@@ -150,6 +150,17 @@ export function isCountMarker(key: string) {
   );
 }
 
+export function heldCountKey({
+  markerKey,
+  unit,
+  value,
+  status,
+}: Pick<VisitMarker, "markerKey" | "unit" | "value" | "status">) {
+  if (value === null || status !== null) return;
+  if (isCountMarker(markerKey)) return markerKey;
+  if (isWhiteCell(markerKey) && unit !== "%") return markerKey.replace(/_pct$/, "_abs");
+}
+
 export function isPrintedCountUnit(unit?: string | null) {
   return /^[x×]10\^|\/cu\.mm$/.test(normaliseUnit(unit ?? ""));
 }

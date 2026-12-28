@@ -750,3 +750,32 @@ test("the assistant keeps scan values and omits only the reversed printed range"
   expect(text).not.toContain("120 - 90");
   expect(measurements[0]?.printedRange).toBe("120 - 90");
 });
+
+test("a later unchecked count keeps the assistant from reporting settlement", () => {
+  const data = snapshot();
+  data.reports[1]!.date = "2025-02-17";
+  data.studies = [];
+  data.links = [];
+  data.followUps = [];
+  const key = "neutrophils_abs";
+  const low = { ...marker(earlierId, key, 0.6, "risk"), unit: "10^3/µL" };
+  data.markers = [low, { ...low, reportId: laterId, value: 4, status: "optimal" }];
+  data.findings = [
+    {
+      ...data.findings[1]!,
+      reportId: earlierId,
+      severity: "risk",
+      title: "Low neutrophils",
+      citedKeys: [key],
+    },
+  ];
+  expect(buildContext(data).settled).toHaveLength(1);
+  data.markers.push({
+    ...low,
+    reportId: yearlyId,
+    status: null,
+    calibratedLow: null,
+    calibratedHigh: null,
+  });
+  expect(buildContext(data).settled).toEqual([]);
+});

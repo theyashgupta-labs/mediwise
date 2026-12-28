@@ -2,6 +2,7 @@ import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
   assessed,
+  heldCountKey,
   isCountMarker,
   isPrintedSpelling,
   isReversedRange,
@@ -306,6 +307,7 @@ export function rowTrendDirection(
   }
   const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
   if (direction !== "improving") return direction;
+  if (heldCountKey({ ...row, markerKey: entry.key, value: latest })) return "stable";
   if (isPrintedSpelling(entry, row.unit) && !assessed(row)) return "stable";
   if (!history) return direction;
   const { baseline, skipped } = history;

@@ -126,3 +126,68 @@ test("marker history puts flagged rows first and skips unbounded null statuses",
     { markerKey: "glucose_fasting", group: "risk" },
   ]);
 });
+
+test.each(["neutrophils_abs", "neutrophils_pct"])(
+  "Home keeps the low count and worsening pattern after an unbounded held %s",
+  async (markerKey) => {
+    const userId = randomUUID();
+    const base = {
+      ...dense[0]!.markers[0]!,
+      derived: false,
+      valueText: null,
+      labRangeLow: null,
+      labRangeHigh: null,
+      status: "risk" as const,
+    };
+    const low = {
+      ...base,
+      markerKey: "neutrophils_abs",
+      value: 0.6,
+      unit: "10^3/µL",
+      calibratedLow: 2,
+      calibratedHigh: 7,
+    };
+    const homocysteine = {
+      ...base,
+      markerKey: "homocysteine",
+      value: 18,
+      unit: "µmol/L",
+      calibratedLow: 5,
+      calibratedHigh: 10,
+    };
+    const b12 = {
+      ...base,
+      markerKey: "vitamin_b12",
+      value: 300,
+      unit: "pg/mL",
+      status: "watch" as const,
+      calibratedLow: 400,
+      calibratedHigh: 900,
+    };
+    const normal = { ...low, value: 4, status: "optimal" as const };
+    const held = {
+      ...base,
+      markerKey,
+      value: 4000,
+      unit: "/cu.mm",
+      calibratedLow: null,
+      calibratedHigh: null,
+      status: null,
+    };
+    const { profileId, reportIds } = await insertDenseHistory(userId, [
+      { ...dense[0]!, collectedAt: "2026-01-01", markers: [low, homocysteine, b12] },
+      { ...dense[1]!, collectedAt: "2026-01-07", markers: [normal, { ...homocysteine, value: 22 }] },
+      { ...dense[2]!, collectedAt: "2026-03-01", markers: [held] },
+    ]);
+    const history = await listMarkerHistory(userId, profileId);
+    expect(history.at(-1)).toMatchObject({ reportId: reportIds[2], markerKey, status: null });
+    const home = await getDashboard(userId, profileId);
+    expect(home.attention.find((item) => item.markerKey === low.markerKey)).toMatchObject({
+      reportId: reportIds[0],
+      value: low.value,
+      group: "risk",
+      direction: "stable",
+    });
+    expect(home.patterns.find(({ key }) => key === "b12_deficiency")?.change).toBe("worsening");
+  },
+);

@@ -3,6 +3,7 @@ import {
   alertHeadlineStart,
   daysBetween,
   type FindingDraft,
+  heldCountKey,
   type LaterVisit,
   maxDoctorQuestions,
   openQuestions,
@@ -73,7 +74,7 @@ export async function loadLaterVisits(
   date: string,
   reportLinks = repo.listLinks(reportId),
 ): Promise<{ later: LaterVisit[]; typicalGap: number | null }> {
-  const [links, soon, dates] = await Promise.all([
+  const [links, candidates, dates] = await Promise.all([
     reportLinks,
     repo.listReportsAfter(profileId, reportId, date, repeatMarkerDays),
     repo.listVisitDates(profileId),
@@ -81,10 +82,10 @@ export async function loadLaterVisits(
   const linked = new Set(
     links.filter((link) => link.earlierReportId === reportId).map((link) => link.laterReportId),
   );
-  const ids = [...new Set([...linked, ...soon.map(({ id }) => id)])];
+  const ids = [...new Set([...linked, ...candidates.map(({ id }) => id)])];
   const visits = await findVisits(ids);
   return {
-    later: orderedLaterVisits(ids, linked, visits),
+    later: orderedLaterVisits(ids, linked, visits, date),
     typicalGap: typicalGapDays([...dates, date]),
   };
 }
@@ -93,10 +94,16 @@ export function orderedLaterVisits(
   ids: string[],
   linked: Set<string>,
   visits: ReadonlyMap<string, { visit: Visit; createdAt: Date }>,
+  date: string,
 ) {
   const later = ids.flatMap((id) => {
     const found = visits.get(id);
-    return found ? [{ ...found, reportId: id, linked: linked.has(id) }] : [];
+    if (!found) return [];
+    const point = { ...found, reportId: id, linked: linked.has(id) };
+    if (point.linked || daysBetween(date, found.visit.date) <= repeatMarkerDays) return [point];
+    const markers = found.visit.markers.filter(heldCountKey);
+    if (!markers.length) return [];
+    return [{ ...point, visit: { ...found.visit, markers, studies: [] } }];
   });
   return later
     .toSorted(
@@ -119,6 +126,7 @@ export async function loadSequences(profileId: string, reportIds: string[]) {
   ]);
   const dates = new Map(reports.map(({ id, date }) => [id, date]));
   const typicalGap = typicalGapDays([...dates.values()]);
+  const unchecked = reports.filter((report) => report.uncheckedNumber);
   const byDay = new Map<number, string[]>();
   for (const { id, date } of reports) {
     const day = Date.parse(date);
@@ -143,6 +151,9 @@ export async function loadSequences(profileId: string, reportIds: string[]) {
         if (id !== reportId) ids.add(id);
       }
     }
+    for (const report of unchecked) {
+      if (report.date > date) ids.add(report.id);
+    }
     return [{ reportId, linked, ids: [...ids] }];
   });
   const visitIds = new Set(windows.flatMap(({ reportId, ids }) => [reportId, ...ids]));
@@ -150,7 +161,7 @@ export async function loadSequences(profileId: string, reportIds: string[]) {
   for (const { reportId, linked, ids } of windows) {
     const current = visits.get(reportId)?.visit;
     if (!current) continue;
-    const later = orderedLaterVisits(ids, linked, visits);
+    const later = orderedLaterVisits(ids, linked, visits, current.date);
     sequences.set(reportId, { current, later, typicalGap });
   }
   return sequences;

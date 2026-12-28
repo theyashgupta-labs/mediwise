@@ -2483,3 +2483,52 @@ describe("sample adequacy", () => {
     expect(state("Inadequate", "Right breast mass.")).toBe("confirmed");
   });
 });
+
+describe("held counts after a neutrophil repeat", () => {
+  const markerKey = "neutrophils_abs";
+  const finding = { kind: "risk" as const, citedKeys: [markerKey], citedStudyIds: [] };
+  const low = {
+    markerKey,
+    value: 0.6,
+    valueText: null,
+    unit: "10^3/µL",
+    calibratedLow: 2,
+    calibratedHigh: 7,
+    status: "risk" as const,
+  };
+  const current = { date: "2026-01-01", markers: [low], studies: [], labName: null };
+  const normal = {
+    ...current,
+    date: "2026-01-10",
+    reportId: "normal",
+    linked: false,
+    markers: [{ ...low, value: 4, status: "optimal" as const }],
+  };
+  const watch = { ...normal, markers: [{ ...low, value: 1.7, status: "watch" as const }] };
+  const held = { ...low, status: null, value: 4 };
+
+  test.each(["2026-01-10", "2026-01-11", "2026-03-01"])(
+    "a later unchecked count on %s prevents closure and demotion",
+    (date) => {
+      for (const row of [held, { ...held, markerKey: "neutrophils_pct", unit: "/cu.mm" }]) {
+        const last = { ...normal, reportId: "held", date, markers: [row] };
+        for (const repeat of [normal, watch]) {
+          expect(settleFinding(finding, current, [repeat, last])).toBeUndefined();
+        }
+        const older = { ...last, date: date === normal.date ? date : "2026-01-08" };
+        expect(settleFinding(finding, current, [older, normal])?.state).toBe("settled");
+      }
+    },
+  );
+
+  test("other cells, percentages and missing numbers cannot block a normal repeat", () => {
+    for (const row of [
+      { ...held, markerKey: "lymphocytes_abs" },
+      { ...held, markerKey: "neutrophils_pct", unit: "%" },
+      { ...held, value: null },
+    ]) {
+      const last = { ...normal, reportId: "last", date: "2026-01-11", markers: [row] };
+      expect(settleFinding(finding, current, [normal, last])?.state).toBe("settled");
+    }
+  });
+});

@@ -1,4 +1,5 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { heldCountKey, isFlaggedOptimal } from "@mediwise/engine";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import {
   canRetryReport,
@@ -132,16 +133,13 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string) 
       and(
         doneOfProfile(ownerUserId, profileId),
         isNotNull(reportMarkers.markerKey),
-        or(
-          isNotNull(reportMarkers.status),
-          isNotNull(reportMarkers.calibratedLow),
-          isNotNull(reportMarkers.calibratedHigh),
-        ),
         isNotNull(reportMarkers.value),
       ),
     )
     .orderBy(asc(reportDate), asc(reports.createdAt), sql`${reportMarkers.status} asc nulls first`);
-  return rows.flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []));
+  return rows
+    .flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []))
+    .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row));
 }
 
 /** Lists the study alert findings of a profile's done reports, oldest report first. */

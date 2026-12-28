@@ -14,7 +14,6 @@ import {
   patternText,
   rankReportFindings,
   reopenedAlert,
-  repeatMarkerDays,
   reportVerdict,
   restoreReportFindings,
   retestDueDate,
@@ -276,10 +275,9 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
     );
     const ids = new Set(linked);
     for (const { id, date } of ordered) {
-      const days = daysBetween(report.date, date);
-      if (id !== report.id && days >= 0 && days <= repeatMarkerDays) ids.add(id);
+      if (id !== report.id && date >= report.date) ids.add(id);
     }
-    const later = orderedLaterVisits([...ids], linked, visits);
+    const later = orderedLaterVisits([...ids], linked, visits, report.date);
     const current = visits.get(report.id)!.visit;
     const restored = restoreReportFindings(current, stored, [], later, gap);
     const { findings } = rankReportFindings(restored.findings, []);

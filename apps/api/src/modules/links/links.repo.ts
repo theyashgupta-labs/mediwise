@@ -3,7 +3,7 @@ import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { visitDate } from "../../db/fragments.js";
-import { profiles, reportLinks, reports } from "../../db/schema.js";
+import { profiles, reportLinks, reportMarkers, reports } from "../../db/schema.js";
 import { cipherForReport } from "../../db/user-keys.js";
 
 const linkColumns = {
@@ -49,6 +49,12 @@ export async function listNearReports(
     );
 }
 
+const uncheckedNumber = sql<boolean>`exists (
+  select 1 from ${reportMarkers} m
+  where m.report_id = ${reports}.${sql.identifier("id")}
+    and m.marker_key is not null and m.value is not null and m.status is null
+)`;
+
 export async function listReportsAfter(
   profileId: string,
   reportId: string,
@@ -63,14 +69,15 @@ export async function listReportsAfter(
         eq(reports.profileId, profileId),
         eq(reports.status, "done"),
         ne(reports.id, reportId),
-        sql`${visitDate}::date - ${date}::date between 0 and ${days}`,
+        sql`${visitDate}::date >= ${date}::date`,
+        or(sql`${visitDate}::date - ${date}::date <= ${days}`, uncheckedNumber),
       ),
     );
 }
 
 export async function listDatedReports(profileId: string) {
   return db
-    .select({ id: reports.id, date: visitDate })
+    .select({ id: reports.id, date: visitDate, uncheckedNumber })
     .from(reports)
     .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")));
 }

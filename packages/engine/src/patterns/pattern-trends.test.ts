@@ -691,3 +691,22 @@ describe("buildPatternTrends on the dense history", () => {
     ]);
   });
 });
+
+test("only worsening carries across reports made up entirely of held counts", () => {
+  const first = visit("a", "2026-01-01", [homocysteine(18), b12(300)]);
+  const worse = visit("b", "2026-01-02", [homocysteine(22)]);
+  const better = visit("b", "2026-01-02", [homocysteine(15)]);
+  const cleared = visit("b", "2026-01-02", [b12(520)]);
+  const count = row("wbc_count", 8, null, [4, 11], "10^3/µL");
+  const held = visit("c", "2026-01-03", [count]);
+  const extra = visit("d", "2026-01-04", [
+    row("neutrophils_pct", 4000, null, [null, null], "/cu.mm"),
+  ]);
+  const change = (...later: AttentionVisit[]) => trend([first, ...later], "b12_deficiency")?.change;
+  expect(change(worse, held, extra)).toBe("worsening");
+  expect(change(better, held)).toBe("stable");
+  expect(change(cleared, held)).toBeUndefined();
+  for (const markers of [[], [count, ferritin], [{ ...ferritin, status: null }]]) {
+    expect(change(worse, { ...held, markers })).toBe("stable");
+  }
+});

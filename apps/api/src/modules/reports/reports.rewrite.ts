@@ -101,10 +101,10 @@ export function rewriteHistory(
       return (
         other !== id &&
         (row.status === "done" || connected) &&
-        canBeLater(visit.date, row.visit.date, connected)
+        (connected || row.visit.date >= visit.date)
       );
     });
-    const later = orderedLaterVisits(laterIds, linked, history);
+    const later = orderedLaterVisits(laterIds, linked, history, visit.date);
     const gap = typicalGapDays([...dates, visit.date]);
     const built = buildFindings(visit, earlier, patterns, later, gap);
     const restored = restoreMissingRisks(visit, findings, built, {

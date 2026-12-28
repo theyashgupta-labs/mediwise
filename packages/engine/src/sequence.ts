@@ -1,5 +1,6 @@
 import { catalogWithStudiesByKey, isLabEcg, markers, studyMarkers } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
+import { heldCountKey } from "./normalise.js";
 import { linkOnlyNegation, negation } from "./patterns/negation.js";
 import {
   absent,
@@ -1387,6 +1388,15 @@ function settleMarker(
     .at(-1);
   if (!repeat) return undefined;
   const { visit, row } = repeat;
+  const lowersRisk = before.status === "risk" && row.status === "watch";
+  if (
+    (row.status === "optimal" || lowersRisk) &&
+    later
+      .slice(later.indexOf(visit) + 1)
+      .some(({ markers }) => markers.some((m) => heldCountKey(m) === key))
+  ) {
+    return undefined;
+  }
   if (
     row.status === "optimal" &&
     inWindow
