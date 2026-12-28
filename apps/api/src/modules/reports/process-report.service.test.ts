@@ -4503,6 +4503,23 @@ test("a single mapped result keeps the reversed bounds in the printed unit", asy
   expect(read.output.markers[0]?.labRange).toBeUndefined();
 });
 
+test("a single print without a unit keeps its reversed bounds without a unit change", async () => {
+  const read = await readLabRows([["Creatinine", 5, null, "104 - 59", 1]]);
+  expect(read.markerRows).toMatchObject([
+    {
+      markerKey: "creatinine",
+      value: 5,
+      printedValue: 5,
+      printedUnit: null,
+      labRangeLow: 104,
+      labRangeHigh: 59,
+    },
+  ]);
+  const row = read.markerRows[0]!;
+  expect(["", null]).toContain(row.unit);
+  expect(engine.labRangeUnitChanged(row)).toBe(false);
+});
+
 test("a zero repeat supplies the unit but keeps the first reversed bounds", async () => {
   const read = await readLabRows([
     ["Creatinine", 0, null, "104 - 59", 1],

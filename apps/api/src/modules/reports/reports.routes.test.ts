@@ -982,6 +982,7 @@ test.each([false, true])(
         markerKey: "ferritin",
         value: 5,
         printedValue: 5,
+        printedUnit: "ng/mL",
         unit: "ng/mL",
         status: "risk",
         calibratedLow: 30,
