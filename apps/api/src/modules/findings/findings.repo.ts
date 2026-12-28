@@ -52,6 +52,7 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
           valueText: reportMarkers.valueText,
           unit: reportMarkers.unit,
           status: reportMarkers.status,
+          derived: reportMarkers.derived,
           calibratedLow: reportMarkers.calibratedLow,
           calibratedHigh: reportMarkers.calibratedHigh,
         },

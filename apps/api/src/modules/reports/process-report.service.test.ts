@@ -4475,6 +4475,30 @@ test("a batch that would reach the 30-day limit runs one study at a time", async
   expect(overlaps.scan).toEqual([1, 1, 1, 1, 1]);
 });
 
+test("a page of dash placeholders keeps the same score as blank flags", async () => {
+  const rows = [
+    ["Fasting glucose", 90, "mg/dL", null, 1],
+    ["HbA1c", 5, "%", null, 1],
+  ];
+  const blank = await readLabRows(rows);
+  const dashed = await readLabRows(rows.map((row) => [...row, "-"]));
+  expect(dashed.output.score).toEqual(blank.output.score);
+  expect(dashed.output.markers).toEqual(blank.output.markers);
+});
+
+test("a flagged repeat withholds calculated globulin and the ratio that uses it", async () => {
+  const read = await readLabRows([
+    ["Total protein", 7, "g/dL", null, 1],
+    ["Albumin", 4, "g/dL", null, 1],
+    ["Total protein", 7, "g/dL", null, 1, "H"],
+  ]);
+  expect(read.derivedRows).toMatchObject([
+    { markerKey: "globulin", status: null, calibratedLow: 2 },
+    { markerKey: "albumin_globulin_ratio", status: null, calibratedLow: 1.1 },
+  ]);
+  expect(read.output.verdict).toContain("Markers that we could not check: 3.");
+});
+
 test("a high ANC flag without a range stores null and warns in the verdict", async () => {
   const read = await readLabRows([
     ["Ferritin", 65, "ng/mL", null, 1],

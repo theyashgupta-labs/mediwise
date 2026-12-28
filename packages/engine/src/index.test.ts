@@ -1232,6 +1232,96 @@ describe("printed flags", () => {
     expect(output.markers[1]).toMatchObject({ markerKey: "neutrophils_abs", status: "unknown" });
   });
 
+  test.each(["high", "low", "abnormal"] as const)("a %s flag preserves formula bounds", (flag) => {
+    const inputs = {
+      total_cholesterol: 160,
+      hdl_cholesterol: 60,
+      ldl_cholesterol: 80,
+      triglycerides: 90,
+      apolipoprotein_b: 75,
+      apolipoprotein_a1: 150,
+      ast: 20,
+      alt: 22,
+      bun: 13,
+      creatinine: 0.9,
+      blood_urea: 30,
+      iron: 90,
+      tibc: 300,
+      glucose_fasting: 90,
+      insulin_fasting: 6,
+      total_protein: 7,
+      albumin: 4,
+      hba1c: 5,
+      weight: 60,
+      height: 170,
+    };
+    const values = Object.entries(inputs).map(([markerKey, value]) => {
+      const entry = markers.find(({ key }) => key === markerKey)!;
+      return { markerKey, rawName: entry.name, unit: entry.unit, value };
+    });
+    const before = runEngine({ profile, values }).derived;
+    expect(before).toHaveLength(derived.length);
+    for (const result of before) expect(result.status).toBe("optimal");
+    for (const { markerKey } of values) {
+      const after = runEngine({
+        profile,
+        values: values.map((row) => (row.markerKey === markerKey ? { ...row, flag } : row)),
+      });
+      const affected = new Set([markerKey]);
+      for (const result of before) {
+        if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
+      }
+      expect(after.derived).toEqual(
+        before.map((result) =>
+          affected.has(result.markerKey) ? { ...result, status: "unknown" } : result,
+        ),
+      );
+    }
+  });
+
+  test.each([
+    [150, "watch"],
+    [210, "risk"],
+  ] as const)("TG/HDL keeps its warning at triglycerides of %i", (value, status) => {
+    const values = [
+      { rawName: "Triglycerides", value, unit: "mg/dL" },
+      { rawName: "HDL cholesterol", value: 60, unit: "mg/dL" },
+    ];
+    const before = runEngine({ profile, values }).derived;
+    expect(before).toMatchObject([{ markerKey: "tg_hdl_ratio", status }]);
+    const after = runEngine({ profile, values: [{ ...values[0]!, flag: "abnormal" }, values[1]!] });
+    expect(after.derived).toEqual(before);
+  });
+
+  test.each([
+    [60, 20.8, "unknown"],
+    [70, 24.2, "watch"],
+  ] as const)("a flag at %i kg gives BMI %s status %s", (value, bmi, status) => {
+    const weight = { rawName: "Weight", unit: "kg", value, flag: "low" } as const;
+    const calculated = runEngine({ profile, values: [height, weight] });
+    expect(calculated.derived).toMatchObject([{ markerKey: "bmi", status }]);
+    const printed = runEngine({
+      profile,
+      values: [{ rawName: "BMI", unit: "kg/m²", value: bmi, flag: "abnormal" }],
+    });
+    expect(printed.markers).toMatchObject([{ markerKey: "bmi", status }]);
+  });
+
+  test("a flagged height withholds a calculated BMI and keeps higher BMI warnings", () => {
+    const weight = { rawName: "Weight", unit: "kg" };
+    const { readings, output } = assessReport({
+      profile,
+      values: [glucose, { ...height, flag: "high" }],
+      measurements: [60, 70, 100].map((value) => ({ ...weight, value })),
+    });
+    expect(readings.filter(({ markerKey }) => markerKey === "bmi")).toMatchObject([
+      { status: "unknown", calibrated: { optimalLow: 18.5 } },
+      { status: "watch" },
+      { status: "risk" },
+    ]);
+    expect(output.verdict).toContain("Markers that we could not check: 2.");
+  });
+
   test("a flagged free T4 keeps the thyroid warning without claiming a normal value", () => {
     const output = runEngine({
       profile,
@@ -1250,18 +1340,52 @@ describe("printed flags", () => {
     );
   });
 
-  test("a flagged ferritin keeps the anaemia of inflammation pattern", () => {
+  test("a checked ferritin warning keeps the inflammation explanation", () => {
     const output = runEngine({
       profile,
       values: [
         { rawName: "Hemoglobin", value: 10, unit: "g/dL" },
         { rawName: "hs-CRP", value: 12, unit: "mg/L" },
-        { ...checked, value: 250, flag: "high" },
+        { ...checked, value: 420, flag: "abnormal" },
       ],
     });
-    expect(output.patterns.map(({ key }) => key)).toContain("anaemia_of_inflammation");
-    expect(output.markers[2]).toMatchObject({ markerKey: "ferritin", status: "unknown" });
+    expect(output.markers[2]?.status).toBe("watch");
+    const match = output.patterns.find(({ key }) => key === "anaemia_of_inflammation")!;
+    expect(match.description).toContain("ferritin is not low");
+    expect(patternText(match, "hi").description).toContain("Ferritin कम नहीं है");
   });
+
+  test.each([undefined, "high", "low", "abnormal"] as const)(
+    "the inflammation pattern keeps its questions with ferritin flag %s",
+    (flag) => {
+      const values = [
+        { rawName: "Hemoglobin", value: 10, unit: "g/dL" },
+        { rawName: "hs-CRP", value: 12, unit: "mg/L" },
+      ];
+      const read = (mark?: typeof flag) =>
+        runEngine({ profile, values: [...values, { ...checked, value: 250, flag: mark }] });
+      const baseline = read();
+      const output = read(flag);
+      const match = output.patterns.find(({ key }) => key === "anaemia_of_inflammation")!;
+      expect(match).toBeDefined();
+      expect(output.doctorQuestions).toEqual(baseline.doctorQuestions);
+      const original = baseline.patterns.find(({ key }) => key === match.key)!;
+      expect(match.askDoctor).toEqual(original.askDoctor);
+      if (flag)
+        expect(output.markers[2]).toMatchObject({ markerKey: "ferritin", status: "unknown" });
+      const hi = patternText(match, "hi");
+      if (flag === "low" || flag === "abnormal") {
+        for (const field of ["description", "whatItSuggests"] as const) {
+          expect(match[field]).toContain("MediWise could not check ferritin.");
+          expect(match[field]).not.toContain("ferritin is not low");
+          expect(hi[field]).toContain("MediWise Ferritin की जाँच नहीं कर सका।");
+        }
+      } else {
+        expect(match.description).toContain("ferritin is not low");
+        expect(hi.description).toContain("Ferritin कम नहीं है");
+      }
+    },
+  );
 
   test("a lab flag also withholds an optimal status from a study reading of the same key", () => {
     const qtc = { rawName: "QTc", markerKey: "qtc_interval", value: 410, unit: "ms" };

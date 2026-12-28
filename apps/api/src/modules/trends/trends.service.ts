@@ -197,13 +197,17 @@ function toSeries(
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
   const direction = () => {
     if (!last || !previous) return "stable" as const;
-    return readingDirection(entry, previous.value, last.value, last.row, {
+    const move = readingDirection(entry, previous.value, last.value, last.row, {
       baseline: previous.row,
       skipped: [
         ...previous.laterUploads,
         ...groups.slice(previous.index + 1, last.index).flat(),
       ].map(({ row }) => row),
     });
+    if (move === "improving" && (isFlaggedOptimal(previous.row) || isFlaggedOptimal(last.row))) {
+      return "stable" as const;
+    }
+    return move;
   };
   return {
     markerKey: entry.key,

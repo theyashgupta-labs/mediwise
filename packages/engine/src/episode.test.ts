@@ -119,6 +119,14 @@ describe("buildEpisode", () => {
 
   const hb = { rawName: "Hemoglobin", labLow: 13, labHigh: 17 };
 
+  test("a withheld repeat cannot show improvement in an episode", () => {
+    const glucose = { rawName: "Fasting glucose", unit: "mg/dL" };
+    const withheld = { ...glucose, value: 90, flag: "low" } as const;
+    const risk = { ...glucose, value: 130 };
+    expect(repeated(risk, withheld)[0]?.direction).toBe("stable");
+    expect(repeated(withheld, risk)[0]?.direction).toBe("worsening");
+  });
+
   test("hemoglobin worsens from the first blood result across a change to gm%", () => {
     const series = repeated(
       { ...hb, value: 14, unit: "g/dL" },

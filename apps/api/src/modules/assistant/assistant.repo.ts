@@ -96,6 +96,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
           labRangeLow: reportMarkers.labRangeLow,
           labRangeHigh: reportMarkers.labRangeHigh,
           status: reportMarkers.status,
+          derived: reportMarkers.derived,
           calibratedLow: reportMarkers.calibratedLow,
           calibratedHigh: reportMarkers.calibratedHigh,
         })

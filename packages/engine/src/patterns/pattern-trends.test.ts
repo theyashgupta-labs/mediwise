@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../../fixtures/dense-history.json";
 import type { AttentionVisit } from "../attention.js";
-import { runEngine } from "../index.js";
+import { patternText, runEngine } from "../index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "../types.js";
 import { buildPatternTrends } from "./pattern-trends.js";
 
@@ -409,8 +409,76 @@ describe("buildPatternTrends", () => {
   ] as const)("null ferritin status uses bounds %s and %s", (low, high, matches) => {
     const stored = row("ferritin", 80, null, [low, high], "ng/mL");
     const report = visit("a", "2026-01-05", [stored, lowHemoglobin, highCrp]);
-    expect(Boolean(trend([report], "anaemia_of_inflammation"))).toBe(matches);
+    const pattern = trend([report], "anaemia_of_inflammation");
+    expect(Boolean(pattern)).toBe(matches);
+    if (matches) expect(pattern?.description).toContain("MediWise could not check ferritin.");
     expect(stored.status).toBeNull();
+  });
+
+  test("an older match keeps the newest ferritin warning when CRP is also withheld", () => {
+    const hb = { ...lowHemoglobin, value: 10 };
+    const january = visit("a", "2026-01-05", [hb, highCrp, ferritin]);
+    const june = visit("b", "2026-06-05", [
+      hb,
+      { ...highCrp, value: 2, status: null },
+      { ...ferritin, status: null },
+    ]);
+    expect(trend([january, june], "anaemia_of_inflammation")?.description).toContain(
+      "MediWise could not check ferritin.",
+    );
+  });
+
+  test("range crossings keep both unchecked results in English and Hindi", () => {
+    const t4 = row("free_t4", 1.2, "optimal", [0.8, 1.8], "ng/dL");
+    const january = visit("a", "2026-01-05", [
+      lowHemoglobin,
+      highCrp,
+      ferritin,
+      row("tsh", 8, "watch", [0.4, 4], "µIU/mL"),
+      t4,
+    ]);
+    const june = visit("b", "2026-06-05", [
+      { ...lowHemoglobin, value: 19, status: "risk" },
+      { ...ferritin, status: null },
+      row("tsh", 0.2, "watch", [0.4, 4], "µIU/mL"),
+      { ...t4, status: null },
+    ]);
+    for (const [key, en, hi] of [
+      ["anaemia_of_inflammation", "ferritin", "Ferritin"],
+      ["subclinical_hypothyroidism", "free T4", "free T4"],
+    ] as const) {
+      const warning = trend([january, june], key)!;
+      expect(warning).toMatchObject({
+        change: "worsening",
+        description: `A value in this pattern moved to the other side of the range. MediWise could not check ${en}.`,
+        whatItSuggests: `MediWise could not check ${en}.`,
+        askDoctor: ["What should I do about this result?"],
+      });
+      expect(patternText(warning, "hi")).toMatchObject({
+        description: `इस पैटर्न में एक वैल्यू रेंज की दूसरी ओर चली गई। MediWise ${hi} की जाँच नहीं कर सका।`,
+        whatItSuggests: `MediWise ${hi} की जाँच नहीं कर सका।`,
+        askDoctor: ["इस नतीजे के बारे में मुझे क्या करना चाहिए?"],
+      });
+    }
+  });
+
+  test("a June ferritin flag leaves the cleared anaemia text unchanged in English and Hindi", () => {
+    const january = visit("a", "2026-01-05", [{ ...lowHemoglobin, value: 10 }, highCrp, ferritin]);
+    const june = (ferritinRow: VisitMarker) =>
+      visit("b", "2026-06-05", [
+        row("hemoglobin", 14, "optimal", [13, 17], "g/dL"),
+        row("crp", 1, "optimal", [0, 5], "mg/L"),
+        ferritinRow,
+      ]);
+    const key = "anaemia_of_inflammation";
+    const normal = trend([january, june(ferritin)], key)!;
+    const flagged = trend([january, june({ ...ferritin, status: null })], key)!;
+    expect(normal.change).toBe("cleared");
+    expect(flagged.change).toBe("cleared");
+    const locales = ["en", "hi"] as const;
+    expect(locales.map((locale) => patternText(flagged, locale))).toEqual(
+      locales.map((locale) => patternText(normal, locale)),
+    );
   });
 
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {

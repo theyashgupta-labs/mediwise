@@ -1,5 +1,6 @@
 import { computeDerived, countsInScore, derived, withFreeT4Warning } from "./catalog/index.js";
 import { adultAge } from "./catalog/range.js";
+import { withFerritinWarning } from "./catalog/text.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
 import { isCountMarker, type Normalised, normaliseValues, round } from "./normalise.js";
@@ -289,8 +290,18 @@ function assessLabs(input: EngineInput) {
   const { derivedResults, patterns } = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile, readings))
     : first;
+  const affected = new Set(flaggedKeys);
+  for (const result of derivedResults) {
+    if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
+    applyLabFlag(result, affected);
+  }
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
+  const uncheckedFerritin =
+    assessed.some(({ result }) => result.markerKey === "ferritin" && result.status === "unknown") &&
+    [...normalised, ...repeats].some(
+      ({ entry, flag }) => entry.key === "ferritin" && (flag === "low" || flag === "abnormal"),
+    );
   return {
     assessed,
     repeated,
@@ -301,7 +312,10 @@ function assessLabs(input: EngineInput) {
     repeats,
     unmapped,
     derivedResults,
-    patterns: flaggedKeys.has("free_t4") ? patterns.map(withFreeT4Warning) : patterns,
+    patterns: patterns.map((match) => {
+      const thyroid = flaggedKeys.has("free_t4") ? withFreeT4Warning(match) : match;
+      return uncheckedFerritin ? withFerritinWarning(thyroid) : thyroid;
+    }),
   };
 }
 
@@ -326,6 +340,13 @@ export function assessReport(input: EngineInput) {
   const measurements = [...studies.normalised, ...studies.repeats];
   const rows = [...normalised, ...repeats, ...measurements];
   const bodyMass = bmiReadings(rows, input.profile);
+  const flaggedBmi = rows.some(
+    ({ entry, flagged }) => flagged && ["height", "weight", "bmi"].includes(entry.key),
+  );
+  if (flaggedBmi) {
+    const affected = new Set(["bmi"]);
+    for (const result of [...bodyMass.results, ...derivedResults]) applyLabFlag(result, affected);
+  }
   const reversedKeys = new Set(
     rows.filter((item) => item.unreadableLabRange).map((item) => item.entry.key),
   );
@@ -363,7 +384,7 @@ export function assessReport(input: EngineInput) {
           "formula" in entry ||
           /\bratio\b/i.test(entry.name),
       ),
-      bodyMass.unchecked,
+      bodyMass,
       input.uncheckedStudyPages,
     ),
     moveFirst: moveFirst.map(toMoveFirst),
@@ -467,6 +488,7 @@ export {
   alertHeadline,
   alertHeadlineStart,
   buildFindings,
+  isExtraWatch,
   maxDoctorQuestions,
   rankReportFindings,
   openFindingFallback,

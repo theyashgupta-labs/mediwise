@@ -196,6 +196,16 @@ test("year review compares the first and last values across the range", async ()
   expect((await getYearReview("owner", "p")).moved).toMatchObject([{ direction: "worsened" }]);
 });
 
+test("a withheld latest ratio gives no improvement in the year review", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const ratio = { markerKey: "tg_hdl_ratio", unit: "ratio", calibratedHigh: 2 };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...ratio, reportId: "a", value: 3, status: "risk" },
+    { ...ratio, reportId: "b", value: 1.5, status: null },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toEqual([]);
+});
+
 test("year review keeps current risk visible after an unchecked printed reading", async () => {
   listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
   const hb = { markerKey: "hemoglobin", unit: "gm%", calibratedLow: null, calibratedHigh: null };

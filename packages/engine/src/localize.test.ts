@@ -247,3 +247,9 @@ test("repeat advice points to the findings and keeps both unchecked counts", () 
   expect(hindi).toContain("2 मार्कर");
   expect(hindi).toContain("1 पेज");
 });
+
+test("the extra watch title keeps the value and unit in Hindi", () => {
+  expect(localizeSharedText("Body mass index 24 kg/m² needs attention")).toBe(
+    "Body mass index 24 kg/m² पर ध्यान दें",
+  );
+});
