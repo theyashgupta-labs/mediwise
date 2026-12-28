@@ -56,7 +56,7 @@ export function ReportContainer() {
   const renaming = renamingId === reportId;
   const actionsRef = useRef<HTMLButtonElement>(null);
   const hash = useLocation({ select: (location) => location.hash });
-
+  if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.isError || timedOut) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
@@ -91,7 +91,7 @@ export function ReportContainer() {
   }
 
   function changeEditing(editing: boolean) {
-    if ((editing && !renaming) || saveTitle.isError) saveTitle.reset();
+    if (saveTitle.isError) saveTitle.reset();
     setRenamingId(editing ? reportId : undefined);
     if (!editing) actionsRef.current?.focus();
   }

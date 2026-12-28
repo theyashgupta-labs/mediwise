@@ -125,8 +125,7 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict:
-      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
@@ -453,6 +452,36 @@ test("Cancel clears the error and draft and returns focus to More actions", asyn
   expect(screen.queryByText(rename.saveError)).toBeNull();
 });
 
+test("a pending save that fails after Cancel and Rename shows the error in the form", async () => {
+  let fail = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    fail = () => resolve(problem(500));
+  });
+  await editTitle(() => pending);
+  await userEvent.click(screen.getByRole("button", { name: rename.save }));
+  await userEvent.click(screen.getByRole("button", { name: rename.cancel }));
+  const field = await openRename();
+  fail();
+  const alert = await screen.findByText(rename.saveError);
+  expect(field.form?.contains(alert)).toBe(true);
+});
+
+test("a failed title restore keeps the form open with an alert", async () => {
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({
+      ...report,
+      header: { ...report.header, titleEdited: true },
+    }),
+    [`PUT /reports/${report.id}/title`]: () => problem(500),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const field = await openRename();
+  await userEvent.click(screen.getByRole("button", { name: rename.restore }));
+  const alert = await screen.findByText(rename.saveError);
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(field.form?.contains(alert)).toBe(true);
+});
+
 test("Findings shows its first 2 cards in the sections list, and Show all reveals the rest", async () => {
   const finding = (index: number) => ({
     kind: "change",
@@ -579,7 +608,7 @@ test("an open title field closes when the reader moves to another report", async
     }),
     "GET /reports/siblings": () => ({ items: [] }),
   });
-  await renderApp(`/reports/${report.id}`);
+  const { navigate } = await renderApp(`/reports/${report.id}`);
   const text = messages.en.report;
 
   await userEvent.click(
@@ -595,6 +624,10 @@ test("an open title field closes when the reader moves to another report", async
   expect(
     await screen.findByRole("heading", { level: 1, name: "Second panel" }, { timeout: 10_000 }),
   ).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: text.rename.label })).toBeNull();
+
+  await navigate(`/reports/${report.id}`);
+  await screen.findByRole("heading", { level: 1, name: report.header.title });
   expect(screen.queryByRole("textbox", { name: text.rename.label })).toBeNull();
 });
 
