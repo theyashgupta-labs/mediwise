@@ -540,3 +540,19 @@ test.each([false, true])(
     expect(csv.includes("We could not check every page of this report.")).toBe(page);
   },
 );
+
+test("the CSV keeps scan values and leaves only the reversed printed range blank", async () => {
+  const { id } = await createMember();
+  const row = { ...report, valueText: null, unit: "mm", status: null };
+  const right = { ...row, key: "right_kidney_length", value: 105, printedRange: "120 - 90" };
+  store.exportRows.measurementRows = [
+    right,
+    { ...row, key: "left_kidney_length", value: 110, printedRange: "90 - 120" },
+  ];
+  const text = await (await call("GET", `/profiles/${id}/export.csv`)).text();
+  expect(text).toContain(",right_kidney_length,Right kidney length,105,mm,,,,visit-2025-02-14,r1");
+  expect(text).toContain(
+    ",left_kidney_length,Left kidney length,110,mm,,90 - 120,,visit-2025-02-14,r1",
+  );
+  expect(right.printedRange).toBe("120 - 90");
+});

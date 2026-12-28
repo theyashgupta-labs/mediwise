@@ -29,6 +29,7 @@ import { charsPerToken } from "../../config/constants.js";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
 import { orderedLaterVisits } from "../links/index.js";
 import { savedReportPages } from "../reports/index.js";
+import { shownRange } from "../studies/index.js";
 import { computeChange } from "../trends/index.js";
 
 type Status = "optimal" | "watch" | "risk";
@@ -589,10 +590,10 @@ function render(
         : "",
       study.measurements.length > 0
         ? `  Measurements: ${study.measurements
-            .map(
-              ({ key, value, valueText, unit, printedRange, status }) =>
-                `${nameOf(key, key)} ${value ?? valueText ?? "no value"}${unit ? ` ${unit}` : ""}${printedRange ? ` (printed range ${printedRange})` : ""}${status ? ` ${status}` : ""}`,
-            )
+            .map(({ key, value, valueText, unit, printedRange, status }) => {
+              const range = shownRange(printedRange);
+              return `${nameOf(key, key)} ${value ?? valueText ?? "no value"}${unit ? ` ${unit}` : ""}${range ? ` (printed range ${range})` : ""}${status ? ` ${status}` : ""}`;
+            })
             .join("; ")}`
         : "",
     ].filter(Boolean);
