@@ -65,7 +65,7 @@ export function EpisodeContainer() {
       <div className="space-y-8 lg:space-y-10">
         <EpisodeView episode={data} />
         <EpisodeSettings
-          key={`${data.name}:${data.note}`}
+          key={episodeId}
           name={data.name}
           note={data.note}
           ended={data.endedOn !== null}
