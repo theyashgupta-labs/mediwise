@@ -36,7 +36,7 @@ export function EpisodeContainer() {
   const episode = useEpisode(episodeId);
   const { update, remove } = useEpisodeMutations();
   useEntityProfile(episode.data?.profileId);
-  useCrumbLabel(`/episodes/${episodeId}`, episode.data?.name);
+  useCrumbLabel(`/episodes/${episodeId}`, episode.data === null ? null : episode.data?.name);
 
   if (episode.isPending) return <LoadingState variant="page" />;
   if (episode.isError && episode.data === undefined) {

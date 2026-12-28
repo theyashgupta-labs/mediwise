@@ -780,6 +780,53 @@ test("a missing report shows the not-found page without a retry button", async (
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
 });
 
+test.each([200, 500, "network", 401] as const)(
+  "a token swap retries the report once and keeps the draft unless refused (%s)",
+  async (status) => {
+    const path = `/reports/${report.id}`;
+    let refreshing = false;
+    let attempts = 0;
+    familyNetwork({
+      [`GET ${path}`]: () => {
+        if (!refreshing) return report;
+        attempts++;
+        if (attempts === 1 || status === 401) {
+          const key = "sb-localhost-auth-token";
+          const session = JSON.parse(localStorage.getItem(key) ?? "null");
+          const token = attempts === 1 ? "new" : "latest";
+          localStorage.setItem(key, JSON.stringify({ ...session, access_token: token }));
+          return problem(401);
+        }
+        if (status === "network") throw new TypeError("Failed to fetch");
+        return status === 200 ? report : problem(status);
+      },
+    });
+    await renderApp(path);
+    const name = messages.en.report.note.label;
+    await userEvent.click(await screen.findByRole("heading", { name }));
+    await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    refreshing = true;
+    const queryKey = ["reports", report.id];
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(attempts).toBe(2);
+    if (status === 401) {
+      await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+      expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+      expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
+      expect(screen.queryByText(report.header.title)).toBeNull();
+      return;
+    }
+    expect(queryClient.getQueryState(queryKey)?.status).toBe(status === 200 ? "success" : "error");
+    expect(screen.getByRole("heading", { name: report.header.title })).toBeTruthy();
+    expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
+  },
+);
+
 test("a failed refresh keeps the loaded report and visit note draft", async () => {
   let failed = false;
   familyNetwork({ [`GET /reports/${report.id}`]: () => (failed ? problem(500) : report) });
@@ -905,6 +952,31 @@ test("a 500 shows a page heading and a retry button", async () => {
     await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test("a failed retry after the 15 minute wait keeps the load error visible", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let failed = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () =>
+      failed ? problem(500) : { ...report, status: "processing" },
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  await act(async () => {
+    vi.advanceTimersByTime(15 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  const queryKey = ["reports", report.id];
+  await waitFor(() => expect(queryClient.isFetching({ queryKey, exact: true })).toBe(0));
+
+  failed = true;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
 });
 
 test.each(["queued", "processing"])("a %s report gets a fresh wait on retry", async (status) => {

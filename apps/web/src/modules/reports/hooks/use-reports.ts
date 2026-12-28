@@ -129,8 +129,9 @@ export function useReportDetail(id: string) {
   }, [id, waiting, timedOut]);
 
   function retryLoad() {
-    setExpiredId(undefined);
-    void report.refetch();
+    void report.refetch().then((result) => {
+      if (result.isSuccess) setExpiredId(undefined);
+    });
   }
 
   return { report, timedOut, retryLoad };

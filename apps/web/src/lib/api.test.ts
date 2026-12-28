@@ -74,14 +74,41 @@ test("a late 401 for a tokenless request preserves a session refreshed in flight
   expect(auth.signOut).not.toHaveBeenCalled();
 });
 
-test("a late 401 for an old token preserves the newer session", async () => {
+test.each([200, 401, 503])("a late 401 retries with the new token for %i", async (status) => {
   auth.session = { access_token: "old" };
+  const tokens: (string | null)[] = [];
+  const detail = "We cannot check your session. Try again later.";
   vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer old");
-    auth.session = { access_token: "new" };
-    return new Response(null, { status: 401 });
+    tokens.push(new Headers(init?.headers).get("Authorization"));
+    if (tokens.length === 1) {
+      auth.session = { access_token: "new" };
+      return new Response(null, { status: 401 });
+    }
+    if (status !== 503) return new Response(null, { status });
+    return Response.json({ code: "sign_in_unavailable", title: "Unavailable", detail }, { status });
   });
-  expect((await api.me.$get()).status).toBe(401);
+
+  const response = await api.me.$get();
+  expect(tokens).toEqual(["Bearer old", "Bearer new"]);
+  expect(response.status).toBe(status);
+  if (status === 401) expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  else expect(auth.signOut).not.toHaveBeenCalled();
+  expect(signInUnavailable.get()).toBe(status === 503 ? detail : undefined);
+});
+
+test("a second token swap stops retries and preserves the latest session", async () => {
+  auth.session = { access_token: "old" };
+  const tokens: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    tokens.push(new Headers(init?.headers).get("Authorization"));
+    auth.session = { access_token: tokens.length === 1 ? "new" : "latest" };
+    return new Response(String(tokens.length), { status: 401 });
+  });
+
+  const response = await api.me.$get();
+  expect(response.status).toBe(401);
+  expect(await response.text()).toBe("2");
+  expect(tokens).toEqual(["Bearer old", "Bearer new"]);
   expect(auth.signOut).not.toHaveBeenCalled();
 });
 

@@ -173,6 +173,51 @@ test("a missing episode has a page heading", async () => {
   ).toBeTruthy();
 });
 
+test.each([200, 500, "network", 401] as const)(
+  "a token swap retries the episode once and keeps the draft unless refused (%s)",
+  async (status) => {
+    let refreshing = false;
+    let attempts = 0;
+    familyNetwork({
+      [`GET ${path}`]: () => {
+        if (!refreshing) return episode;
+        attempts++;
+        if (attempts === 1 || status === 401) {
+          const key = "sb-localhost-auth-token";
+          const session = JSON.parse(localStorage.getItem(key) ?? "null");
+          const token = attempts === 1 ? "new" : "latest";
+          localStorage.setItem(key, JSON.stringify({ ...session, access_token: token }));
+          return problem(401);
+        }
+        if (status === "network") throw new TypeError("Failed to fetch");
+        return status === 200 ? episode : problem(status);
+      },
+    });
+    await renderApp(path);
+    const name = messages.en.episodes.fields.note;
+    await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    refreshing = true;
+    const queryKey = ["episodes", episode.id];
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(attempts).toBe(2);
+    if (status === 401) {
+      await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.loadError });
+      expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+      expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+      expect(screen.queryByText(episode.name)).toBeNull();
+      return;
+    }
+    expect(queryClient.getQueryState(queryKey)?.status).toBe(status === 200 ? "success" : "error");
+    expect(screen.getByRole("heading", { name: episode.name })).toBeTruthy();
+    expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
+  },
+);
+
 test("a failed refresh keeps the loaded episode and settings note draft", async () => {
   let failed = false;
   familyNetwork({ [`GET ${path}`]: () => (failed ? problem(500) : episode) });
@@ -190,16 +235,19 @@ test("a failed refresh keeps the loaded episode and settings note draft", async 
   expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
 });
 
-test("a 404 on refresh removes the episode draft and shows the not-found heading", async () => {
+test("a 404 on refresh removes the draft and the episode name from the breadcrumb", async () => {
   let deleted = false;
   familyNetwork({ [`GET ${path}`]: () => (deleted ? problem(404) : episode) });
   await renderApp(path);
   const name = messages.en.episodes.fields.note;
   await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
 
+  const breadcrumb = screen.getByRole("navigation", { name: messages.en.shell.breadcrumb });
+  expect(within(breadcrumb).getByText(episode.name)).toBeTruthy();
   deleted = true;
   await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
   await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.notFoundTitle });
+  expect(within(breadcrumb).queryByText(episode.name)).toBeNull();
   expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
 });
 

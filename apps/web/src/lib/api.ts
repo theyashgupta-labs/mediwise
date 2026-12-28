@@ -33,7 +33,11 @@ async function authHeaders(): Promise<Record<string, string>> {
  * @remarks
  * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
  */
-async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
+async function authFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  retried = false,
+): Promise<Response> {
   const clearsAtStart = signInUnavailable.clearCount();
   const res = await fetch(input, init).catch(requestFailed);
   if (res.ok) {
@@ -46,9 +50,17 @@ async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
       throw Object.assign(new Error(message), { status: 401 });
     }
     if (data.session) {
-      const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
-      const sent = new Headers(headers).get("Authorization");
-      if (sent !== `Bearer ${data.session.access_token}`) return res;
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      const sent = headers.get("Authorization");
+      const current = `Bearer ${data.session.access_token}`;
+      if (sent !== current) {
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (!sent || retried || method.toUpperCase() !== "GET") return res;
+        headers.set("Authorization", current);
+        return authFetch(input, { ...init, headers }, true);
+      }
     }
     await supabase.auth.signOut({ scope: "local" });
   } else if (res.status === 503) {
