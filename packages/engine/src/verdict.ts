@@ -89,7 +89,7 @@ export function writeVerdict(
     }
   }
   for (const ratio of ratios) {
-    if (typeof ratio.value === "number" && ratio.status === "unknown") {
+    if (ratio.status === "unknown" && /\d/.test(String(ratio.value))) {
       uncheckedKeys.add(ratio.markerKey);
     }
   }

@@ -342,18 +342,38 @@ describe("vitals and study measurements", () => {
   };
 
   const profile = { ageYears: 38, sex: "male", ancestry: "south_asian" } as const;
+  const homa = { rawName: "HOMA-IR", value: 1.5 };
+  const cholesterol = { rawName: "Total cholesterol to HDL ratio", value: 3 };
+  const acr = { rawName: "Urine albumin to creatinine ratio", value: 10, unit: "mg/g" };
+  const egfr = { rawName: "eGFR", value: 95, unit: "mL/min/1.73m²" };
 
   test.each([
-    { rawName: "HOMA-IR", value: 1.5, repeat: 4 },
-    { rawName: "TC/HDL ratio", value: 3, repeat: 6 },
-    { rawName: "Urine albumin to creatinine ratio", value: 10, repeat: 400, unit: "mg/g" },
-  ])("a $rawName repeat outside its range changes only the verdict", ({ repeat, ...first }) => {
+    { first: homa, value: 4, verdict: verdicts.outside },
+    { first: cholesterol, value: 6, verdict: verdicts.outside },
+    { first: acr, value: 400, verdict: verdicts.outside },
+    { first: homa, value: 2.5, verdict: verdicts.outside },
+    { first: homa, value: 4, unit: "ratio", verdict: verdicts.unchecked },
+    { first: acr, value: ">300", verdict: verdicts.unchecked },
+    { first: egfr, value: "<60", verdict: verdicts.unchecked },
+    { first: homa, value: 1.8, verdict: verdicts.clear },
+    { first: homa, value: "unknown", verdict: verdicts.clear },
+  ])("$first.rawName with $value gives the expected verdict in both orders (case $#)", (row) => {
+    const { first, verdict, ...repeat } = row;
+    const second = { ...first, ...repeat };
     const base = assessReport({ profile, values: [first] });
     expect(base.output.verdict).toBe(verdicts.clear);
-    const second = { ...first, value: repeat };
-    const expected = { ...base, output: { ...base.output, verdict: verdicts.outside } };
+    const expected = { ...base, output: { ...base.output, verdict } };
     expect(assessReport({ profile, values: [first, second] })).toEqual(expected);
     expect(assessReport({ profile, values: [first], measurements: [second] })).toEqual(expected);
+    const reversed =
+      verdict === verdicts.outside
+        ? `0 of 1 markers sit in your calibrated ranges. ${first.rawName} is the one to move first.`
+        : verdict;
+    expect(runEngine({ profile, values: [second, first] }).verdict).toBe(reversed);
+    const values = [{ rawName: "TSH", value: 2, unit: "µIU/mL" }];
+    for (const measurements of [[second], [first, second], [second, first]]) {
+      expect(runEngine({ profile, values, measurements }).verdict).toBe(verdict);
+    }
   });
 
   test("post-meal insulin after optimal fasting insulin keeps the all-clear", () => {
@@ -365,29 +385,6 @@ describe("vitals and study measurements", () => {
       ],
     });
     expect(output.verdict).toBe(verdicts.clear);
-  });
-
-  test("a numeric HOMA-IR with an unrecognized unit counts as unchecked in either order", () => {
-    const optimal = { rawName: "HOMA-IR", value: 1.5 };
-    const unknown = { rawName: "HOMA-IR", value: 4, unit: "ratio" };
-    expect(runEngine({ profile, values: [optimal, unknown] }).verdict).toBe(verdicts.unchecked);
-    expect(runEngine({ profile, values: [unknown, optimal] }).verdict).toBe(verdicts.unchecked);
-  });
-
-  test.each([1.8, "unknown"])("a repeated HOMA-IR of %s keeps the all-clear", (value) => {
-    const first = { rawName: "HOMA-IR", value: 1.5 };
-    expect(runEngine({ profile, values: [first, { ...first, value }] }).verdict).toBe(
-      verdicts.clear,
-    );
-  });
-
-  test("a risky HOMA-IR in measurements alone blocks the all-clear for an optimal lab", () => {
-    const output = runEngine({
-      profile,
-      values: [{ rawName: "TSH", value: 2, unit: "µIU/mL" }],
-      measurements: [{ rawName: "HOMA-IR", value: 4 }],
-    });
-    expect(output.verdict).toBe(verdicts.outside);
   });
 
   test("a computed HOMA-IR in the risk band blocks the all-clear with optimal inputs", () => {
