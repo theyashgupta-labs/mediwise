@@ -1024,6 +1024,12 @@ function valueText(row: VisitMarker & { value: number; status: FindingSeverity }
   return `${withUnit(row.value, row.unit ?? "")} with ${row.status} status`;
 }
 
+/**
+ * Checks the latest scored repeat of a marker.
+ *
+ * @remarks
+ * Stored rows do not say why a number was unchecked, so a newer unchecked number prevents settlement.
+ */
 function settleMarker(
   key: string,
   current: Visit,
@@ -1032,8 +1038,10 @@ function settleMarker(
 ): Settlement | undefined {
   const before = scored(current, key);
   if (!before) return undefined;
-  const repeat = later
-    .filter(({ date }) => repeatsMarker(daysBetween(current.date, date), before.status, typicalGap))
+  const inWindow = later.filter(({ date }) =>
+    repeatsMarker(daysBetween(current.date, date), before.status, typicalGap),
+  );
+  const repeat = inWindow
     .flatMap((visit) => {
       const row = scored(visit, key);
       return row ? [{ visit, row }] : [];
@@ -1041,6 +1049,16 @@ function settleMarker(
     .at(-1);
   if (!repeat) return undefined;
   const { visit, row } = repeat;
+  if (
+    row.status === "optimal" &&
+    inWindow
+      .slice(inWindow.indexOf(visit) + 1)
+      .some(({ markers }) =>
+        markers.some((m) => m.markerKey === key && m.value !== null && m.status === null),
+      )
+  ) {
+    return undefined;
+  }
   return {
     state: row.status === "optimal" ? "settled" : "confirmed",
     reportId: visit.reportId,

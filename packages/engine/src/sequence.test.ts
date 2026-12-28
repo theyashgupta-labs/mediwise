@@ -67,6 +67,57 @@ test("a settled derived marker keeps the stored Non-HDL cholesterol question", (
   expect(openQuestions([question], [result!])).toEqual([question]);
 });
 
+describe("repeat hemoglobin findings", () => {
+  const finding = { kind: "risk" as const, citedKeys: ["hemoglobin"], citedStudyIds: [] };
+  const row = {
+    markerKey: "hemoglobin",
+    unit: "g/dL",
+    value: 10,
+    valueText: null,
+    status: "risk" as const,
+    calibratedLow: 13,
+    calibratedHigh: 17,
+  };
+  const current: Visit = { date: "2026-01-01", labName: null, markers: [row], studies: [] };
+  const normal: LaterVisit = {
+    ...current,
+    reportId: "b",
+    date: "2026-01-10",
+    linked: false,
+    markers: [{ ...row, value: 14, status: "optimal" }],
+  };
+  const unchecked = { ...row, status: null, calibratedLow: null, calibratedHigh: null };
+  const newer = { ...normal, reportId: "c", date: "2026-01-31", markers: [unchecked] };
+
+  test("an unchecked number on day 30 keeps the finding open after an optimal repeat", () => {
+    expect(settleFinding(finding, current, [normal, newer])).toBeUndefined();
+  });
+
+  test("an unchecked number after an optimal repeat on the same day keeps the finding open", () => {
+    const sameDay = { ...newer, date: normal.date };
+    expect(settleFinding(finding, current, [normal, sameDay])).toBeUndefined();
+  });
+
+  test("an optimal repeat alone settles the finding", () => {
+    expect(settleFinding(finding, current, [normal])?.state).toBe("settled");
+  });
+
+  test("an unchecked number on day 31 leaves the finding settled", () => {
+    const outside = { ...newer, date: "2026-02-01" };
+    expect(settleFinding(finding, current, [normal, outside])?.state).toBe("settled");
+  });
+
+  test("an unchecked number after a risk repeat leaves the finding confirmed", () => {
+    const risk = { ...normal, markers: [row] };
+    expect(settleFinding(finding, current, [risk, newer])?.state).toBe("confirmed");
+  });
+
+  test("an unchecked text result after an optimal repeat leaves the finding settled", () => {
+    const text = { ...newer, markers: [{ ...unchecked, value: null, valueText: "not reported" }] };
+    expect(settleFinding(finding, current, [normal, text])?.state).toBe("settled");
+  });
+});
+
 describe("openQuestions", () => {
   test.each([
     ["HDL cholesterol", "Non-HDL cholesterol"],

@@ -1,7 +1,10 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
@@ -80,6 +83,45 @@ test("a marker page that returns 404 keeps the active profile", async () => {
 
   await waitFor(() => expect(switcherText()).toContain(selfProfile.name));
   expect(switcherText()).not.toContain(memberProfile.name);
+});
+
+test("a missing report marker stays out of the trends list after a 500", async () => {
+  const missingReportId = "00000000-0000-4000-8000-0000000000c2";
+  const missingPath = `/reports/${missingReportId}/markers/tsh`;
+  const list = {
+    reportCount: 2,
+    categories: [{ key: "thyroid", label: "Thyroid" }],
+    markers: [
+      {
+        ...markerPage.marker,
+        category: "thyroid",
+        points: [{ value: 2 }, { value: 3 }],
+        labCount: 1,
+        latestStatus: "optimal",
+        change: { absolute: 1, percent: 50 },
+        direction: "stable",
+      },
+    ],
+    attention: [],
+  };
+  let failed = false;
+  familyNetwork({
+    "GET /trends": () => (failed ? problem(500) : list),
+    [`GET ${missingPath}`]: () => problem(404),
+  });
+  const { navigate } = await renderApp("/trends");
+  expect((await screen.findByTestId("trend-row")).textContent).toContain(markerPage.marker.name);
+
+  await navigate(missingPath);
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+
+  failed = true;
+  await navigate("/trends");
+  expect(await screen.findByText(messages.en.trends.list.loadError)).toBeTruthy();
+  const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+  expect(trends?.error).toMatchObject({ status: 500 });
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(messages.en.trends.list.facts(1, 2))).toBeNull();
 });
 
 test("switching profile on a family member's marker page opens the new profile's reports", async () => {
@@ -205,4 +247,116 @@ test("a failed marker request has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "We could not load this marker." }),
   ).toBeTruthy();
+});
+
+async function loadMarker() {
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : markerPage;
+  };
+  network(reply);
+  await renderApp(path);
+  expect(await screen.findByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+
+  const queryKey = ["markers", reportId, "tsh"];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the marker stays visible when a background refresh fails", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(messages.en.markers.page.loadError)).toBeNull();
+  expect(screen.getByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+});
+
+test("a 404 refresh removes the report title and marker name from the breadcrumb", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c3";
+  const markerPath = `/reports/${id}/markers/tsh`;
+  const page = {
+    ...markerPage,
+    report: { ...markerPage.report, id },
+    marker: { ...markerPage.marker, shortName: null },
+  };
+  let missing = false;
+  familyNetwork({ [`GET ${markerPath}`]: () => (missing ? problem(404) : page) });
+  await renderApp(markerPath);
+  expect(await screen.findByRole("heading", { name: page.marker.name })).toBeTruthy();
+  const breadcrumb = () =>
+    within(screen.getByRole("navigation", { name: messages.en.shell.breadcrumb }));
+  expect(await breadcrumb().findByText(page.report.title)).toBeTruthy();
+  expect(await breadcrumb().findByText(page.marker.name)).toBeTruthy();
+
+  missing = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["markers", id, "tsh"], exact: true }));
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(breadcrumb().queryByText(page.report.title)).toBeNull();
+  expect(breadcrumb().queryByText(page.marker.name)).toBeNull();
+});
+
+test("the marker shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadMarker();
+  await refresh(404);
+
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+});
+
+test("a 401 during a sign-in outage hides the marker and shows the load error", async () => {
+  const refresh = await loadMarker();
+  const { supabase } = await vi.importActual<{
+    supabase: { auth: { getSession(): Promise<{ data: { session: null }; error: Error }> } };
+  }>("@/lib/supabase");
+  const session = vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+    data: { session: null },
+    error: Object.assign(new Error(), { name: "AuthRetryableFetchError" }),
+  });
+
+  try {
+    const queryKey = await refresh(401);
+    expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        data: undefined,
+        error: { status: 401 },
+        fetchStatus: "idle",
+      }),
+    );
+  } finally {
+    session.mockRestore();
+    signInUnavailable.set(undefined);
+  }
+});
+
+test("the marker stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
 });
