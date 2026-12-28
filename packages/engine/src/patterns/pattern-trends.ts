@@ -5,7 +5,7 @@ import {
   seriesOf,
 } from "../attention.js";
 import { bloodSugarKeys, catalogByKey } from "../catalog/index.js";
-import { round } from "../normalise.js";
+import { round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
   MarkerResult,
@@ -81,7 +81,7 @@ function comparisonOf({ markerKey, unit }: MatchedCondition, previous: Latest, l
   }
   const earlier = previous.get(markerKey)?.row;
   const row = latest.get(markerKey)?.row;
-  if (!earlier || !row || earlier.unit !== row.unit) return undefined;
+  if (!earlier || !row || !sameScale(entry, earlier.unit, row.unit)) return undefined;
   return { entry, from: earlier.value, to: row.value, row };
 }
 

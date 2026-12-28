@@ -1,6 +1,6 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, isWhiteCell, round, type Normalised } from "./normalise.js";
+import { isReversedRange, isWhiteCell, round, sameScale, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -14,6 +14,7 @@ import type {
 export type Assessed = {
   entry: Marker;
   result: MarkerResult;
+  printed?: boolean;
   flagged?: boolean;
   unreadableLabRange?: boolean;
 };
@@ -258,7 +259,7 @@ export function trendDirection(
   return after < before ? "improving" : "worsening";
 }
 
-/** A one-sided range can miss an urgent limit on the other side in the catalog unit. */
+/** A one-sided range can miss an urgent limit on the other side on the catalog scale. */
 export function rowTrendDirection(
   entry: Marker,
   previous: number,
@@ -266,7 +267,7 @@ export function rowTrendDirection(
   row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
 ): TrendDirection {
-  if (row.status === "risk" && row.unit === entry.unit) {
+  if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
     const limit = urgentLimits[entry.key];
     if (limit && !roundsToNoChange(previous, latest, entry.precision)) {
       const low = limit.below?.value ?? -Infinity;
@@ -320,7 +321,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    offset = deviation(value, calibrated);
+    if (item.printed && status === "optimal") {
+      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+        status = "unknown";
+        calibrated = null;
+      } else if (item.flagged) {
+        status = "unknown";
+      }
+    }
+    if (calibrated) offset = deviation(value, calibrated);
   } else if (item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
@@ -344,6 +353,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
+    ...(item.printed && { printed: true }),
     ...(unreadable && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,

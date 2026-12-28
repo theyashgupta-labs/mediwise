@@ -17,6 +17,7 @@ import {
 } from "./catalog/index.js";
 import { alertHeadlineStart, studyKindNames } from "./findings.js";
 import { localizeAlertText } from "./localize.js";
+import { isPrintedSpelling } from "./normalise.js";
 import { retestDueDate } from "./retest.js";
 import { doctorLine } from "./suggestion.js";
 import type { Suggestion } from "./types.js";
@@ -144,12 +145,12 @@ function alertHeadlineOf(storedTitle: string) {
  * Tells whether a marker's latest value is past its urgent limit, and returns the limit's source when it is.
  *
  * @remarks
- * Only a risk value in the catalog unit counts, so a value the lab printed in a unit the engine could not convert never
- * raises a doctor-now suggestion.
+ * Urgent limits use the catalog scale, so only risk values in that unit or an equivalent printed spelling count.
  */
 function urgentSource(item: AttentionMarker, entry: Marker): string | undefined {
   const limit = urgentLimits[item.markerKey];
-  if (!limit || item.status !== "risk" || item.unit !== entry.unit) return undefined;
+  if (!limit || item.status !== "risk") return undefined;
+  if (item.unit !== entry.unit && !isPrintedSpelling(entry, item.unit)) return undefined;
   if (limit.below && item.value < limit.below.value) return limit.below.source;
   if (limit.above && item.value > limit.above.value) return limit.above.source;
   return undefined;
