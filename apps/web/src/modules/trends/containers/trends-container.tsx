@@ -7,6 +7,7 @@ import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
+import { ProblemError } from "@/common/utils/problem-error";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
@@ -45,7 +46,10 @@ function Content({ ready, trends }: ContentProps) {
   );
 
   if (!ready || trends.isPending) return <LoadingState variant="list" />;
-  if (trends.isError && trends.data === undefined) {
+  if (
+    trends.data === undefined ||
+    (trends.error instanceof ProblemError && trends.error.status === 404)
+  ) {
     return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
   if (trends.data.reportCount < 2) {

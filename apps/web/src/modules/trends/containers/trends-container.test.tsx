@@ -199,3 +199,27 @@ test("the trends list stays visible when a background refresh fails", async () =
   expect(screen.queryByText(text.list.loadError)).toBeNull();
   expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
 });
+
+test("the trends list shows a load error and hides a removed profile's markers after a 404 refresh", async () => {
+  let requests = 0;
+  const list = {
+    reportCount: 2,
+    categories: [{ key: "kidney", label: "Kidney" }],
+    markers: [marker(2)],
+    attention: [],
+  };
+  familyNetwork({ "GET /trends": () => (++requests === 1 ? list : problem(404)) });
+  await renderApp("/trends");
+  expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
+  expect(requests).toBe(2);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+});
