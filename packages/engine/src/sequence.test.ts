@@ -923,6 +923,8 @@ describe("linked scans", () => {
       "Foci are also noted within bilateral kidneys. The left one measures 45 mm.",
       "Each kidney has a small round thin-walled anechoic focus. The left one measures 45 mm.",
       ...pairedFoci,
+      "Anechoic foci are seen in both kidneys. A 45 mm-sized one is seen, left one measures less and right one is normal.",
+      "The kidney shows a sized one, sized left one is seen in kidney measuring, left one measuring 45 mm.",
       "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
@@ -952,6 +954,12 @@ describe("linked scans", () => {
       "An anechoic focus measuring 45 mm is seen in the spleen.",
       "A 45 mm anechoic area is seen in the liver.",
       "One measures 30 mm.",
+      "An anechoic focus measuring approximately 45 mm is seen in the spleen.",
+      "An anechoic area measuring 3 to 4 cm is seen in the liver.",
+      "Anechoic areas measuring 45 mm are seen in the liver.",
+      "An anechoic area is seen in the liver measuring 45 mm.",
+      "The spleen shows 45 mm and 12 mm foci.",
+      "A 45 mm one is seen in the liver, the other one is tiny.",
     ])("a large finding keeps the alert open without naming a cyst in %j", (line) => {
       expect(cystSettlement(line)).toBeUndefined();
     });
@@ -972,6 +980,12 @@ describe("linked scans", () => {
       "No larger ones are seen. Liver measures 145 mm.",
       "Two probes were used. A 45 mm one gave clear views.",
       "Two calibration targets were checked. A 4 cm round one was visible.",
+      "Liver: 145 mm\nFocal area of fatty sparing is seen.",
+      "Both kidneys measure 98 mm, small area of scarring.",
+      "Right kidney is 98 mm, the left one is 102 mm.",
+      "Uterus is 75 x 40 x 35 mm, adnexal area is clear.",
+      "Liver is 145 mm in span, one small calcified granuloma.",
+      "Right kidney measures 98 mm. Cortical thickness is preserved. The left one measures 102 mm.",
     ])("a small finding or organ size leaves the cyst alert settled in %j", (line) => {
       expect(cystSettlement(line)?.state).toBe("settled");
     });
@@ -1029,8 +1043,15 @@ describe("linked scans", () => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
 
+    if (field === "impression") {
+      test("an intervening liver measurement keeps the split cyst size open", () => {
+        expect(cystSettlement("Liver cyst 45\nLiver measures 14 mm.\nmm")).toBeUndefined();
+      });
+    }
+
     if (field !== "findings") {
       test.each([
+        "No residual renal cyst is seen. Right kidney measures 98 mm.",
         "Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
         "Right renal cyst 12 mm, Bosniak 1.",
         "Right renal cyst 10 to 12 mm.",
@@ -1452,6 +1473,14 @@ describe("linked scans", () => {
     "arm leg knee shoulder ankle wrist hand 3cm one; ";
 
   test.each([
+    ...["findings", "impression"].flatMap((field) =>
+      [
+        "One measuring 29 mm. ",
+        "one measures 3cm: ",
+        "29 mm, thin, one; ",
+        "Right kidney measures 98 mm. The left one measures 29 mm. ",
+      ].map((shape) => [field, shape, "cyst"]),
+    ),
     ["impression", cleared + "One measuring 29 mm is seen in the spleen. Spleen length 95 mm. "],
     ["findings", cleared + overlappingSizes + " "],
     ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. 95 mm. "],
@@ -1500,8 +1529,9 @@ describe("linked scans", () => {
     ["findings", "cyst two point five "],
   ])(
     "20,000 characters of %s repeating %j take under 2000 ms on a CI runner with coverage",
-    (field, shape) => {
+    (field, shape, kind) => {
       const { current, visits } = timingCase(field, shape);
+      if (kind === "cyst") current.studies[0] = { ...current.studies[0]!, ...cystAlert };
       const start = Date.now();
       settleFinding(alert, current, visits);
       expect(Date.now() - start).toBeLessThan(2000);
