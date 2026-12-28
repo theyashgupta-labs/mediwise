@@ -141,11 +141,17 @@ export function normaliseValues(values: EngineValue[]): {
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);
-    } else if (item.canonical && !normalised[earlier]!.canonical) {
-      repeats.push(normalised[earlier]!);
-      normalised[earlier] = item;
     } else {
-      repeats.push(item);
+      const kept = normalised[earlier]!;
+      if (
+        (item.canonical && !kept.canonical) ||
+        (kept.unreadableLabRange && !kept.outsideLabRange && item.outsideLabRange)
+      ) {
+        repeats.push(kept);
+        normalised[earlier] = item;
+      } else {
+        repeats.push(item);
+      }
     }
   }
   return { normalised, unmapped, repeats };

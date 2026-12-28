@@ -168,6 +168,19 @@ describe("deviation", () => {
 describe("trendDirection", () => {
   const band = { low: 135, high: 145 };
 
+  test("a drop in HbA1c below reversed bounds is worsening", () => {
+    expect(trendDirection("high_is_bad", 5, 3.5, 1, { low: 6, high: 4 })).toBe("worsening");
+  });
+
+  test.each([
+    [20, 5, "worsening"],
+    [12, 5, "worsening"],
+    [5, 12, "stable"],
+    [50, 40, "stable"],
+  ] as const)("ferritin from %i to %i with reversed bounds is %s", (from, to, expected) => {
+    expect(trendDirection("both", from, to, 1, { low: 30, high: 13 })).toBe(expected);
+  });
+
   test("a marker that is bad both ways improves when it moves toward the optimal range", () => {
     expect(trendDirection("both", 130, 133, 0, band)).toBe("improving");
     expect(trendDirection("both", 150, 155, 0, band)).toBe("worsening");

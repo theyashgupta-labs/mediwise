@@ -180,8 +180,7 @@ export function trendDirection(
   optimal: { low: number | null; high: number | null },
 ): TrendDirection {
   if (previous.toFixed(precision) === latest.toFixed(precision)) return "stable";
-  const unbounded =
-    (optimal.low === null && optimal.high === null) || isReversedRange(optimal.low, optimal.high);
+  const unbounded = optimal.low === null && optimal.high === null;
   if (unbounded && direction === "high_is_bad")
     return latest < previous ? "improving" : "worsening";
   if (unbounded && direction === "low_is_bad") return latest > previous ? "improving" : "worsening";
@@ -189,6 +188,7 @@ export function trendDirection(
   const range = { optimalLow: optimal.low, optimalHigh: optimal.high };
   const before = Math.abs(roundedDistance(previous, range));
   const after = Math.abs(roundedDistance(latest, range));
+  if (isReversedRange(optimal.low, optimal.high)) return after > before ? "worsening" : "stable";
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }

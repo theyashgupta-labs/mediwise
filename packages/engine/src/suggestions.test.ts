@@ -42,15 +42,16 @@ describe("urgent limits with unreadable ranges", () => {
   const reversed = { labLow: 17, labHigh: 13 };
 
   function report(
-    value: number,
+    readings: number | number[],
     markerKey = "hemoglobin",
     profile: EngineProfile = adult,
     bounds = reversed,
   ) {
     const { name, unit } = catalogByKey.get(markerKey)!;
+    const values = Array.isArray(readings) ? readings : [readings];
     const output = runEngine({
       profile,
-      values: [{ markerKey, rawName: name, value, unit, ...bounds }],
+      values: values.map((value) => ({ markerKey, rawName: name, value, unit, ...bounds })),
     });
     const result = output.markers[0]!;
     const stored = row(
@@ -66,6 +67,22 @@ describe("urgent limits with unreadable ranges", () => {
   test.each([5, 50])("ferritin %i keeps only doctor-soon after storage", (value) => {
     const { suggestions } = report(value, "ferritin", adult, { labLow: 30, labHigh: 13 });
     expect(suggestions).toEqual(["doctor_soon:ferritin"]);
+  });
+
+  test.each([5, 50])("ferritin %i outside reversed bounds takes priority over 20", (value) => {
+    const { output, result, suggestions } = report([20, value], "ferritin", adult, {
+      labLow: 30,
+      labHigh: 13,
+    });
+    expect(result).toMatchObject({ markerKey: "ferritin", value, status: "risk" });
+    expect(output.moveFirst[0]?.reason).toBe(`Ferritin is ${value} ng/mL.`);
+    expect(output.followUps).toContainEqual(
+      expect.objectContaining({ markerKey: "ferritin", kind: "retest" }),
+    );
+    expect(suggestions).toEqual(["doctor_soon:ferritin"]);
+    expect(output.verdict.match(/Lab ranges that we could not read: \d+\./g)).toEqual([
+      "Lab ranges that we could not read: 1.",
+    ]);
   });
 
   test("an urgent reading between the printed ends still gives doctor-now", () => {
