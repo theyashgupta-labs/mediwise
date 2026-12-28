@@ -2,6 +2,7 @@ import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
 import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { watchAccount } from "@/common/utils/account-generation";
 import {
   isSignInOutage,
   problemError,
@@ -19,10 +20,13 @@ const senders = new Map<string, string>();
  * @remarks
  * The API writes catalog and report text in the `Accept-Language` locale, so the header carries the app choice, not the browser list.
  * It waits one task first, so the queries a new page starts in its commit run after the tab tap paints.
+ * A switch during session lookup could send the previous account's request with the new account's token.
  */
 async function authHeaders(): Promise<Record<string, string>> {
+  const accountChanged = watchAccount();
   await new Promise((resume) => setTimeout(resume));
   const { data } = await supabase.auth.getSession();
+  if (accountChanged()) requestFailed();
   const language = { "Accept-Language": getLocale() };
   if (!data.session) return language;
   const authorization = `Bearer ${data.session.access_token}`;
@@ -35,6 +39,7 @@ async function authHeaders(): Promise<Record<string, string>> {
  *
  * @remarks
  * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
+ * Account switches do not cancel mutations, so we buffer the full body before checking for a switch and dropping any late response that could write the previous account's data into the new account's cache.
  */
 async function authFetch(
   input: RequestInfo | URL,
@@ -42,7 +47,13 @@ async function authFetch(
   retried = false,
 ): Promise<Response> {
   const clearsAtStart = signInUnavailable.clearCount();
+  const accountChanged = watchAccount();
   const res = await fetch(input, init).catch(requestFailed);
+  await res
+    .clone()
+    .arrayBuffer()
+    .catch(() => undefined);
+  if (accountChanged()) requestFailed();
   if (res.ok) {
     signInUnavailable.set(undefined);
   } else if (res.status === 401) {

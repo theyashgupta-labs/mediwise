@@ -6,6 +6,7 @@ import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { adoptLangParam, clearLocaleSaveError, syncLocale } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { tryStorage } from "@/common/utils/try-storage";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -47,6 +48,7 @@ let lastUserId: string | undefined;
 let reloadTimer: number | undefined;
 
 function dropAccountData() {
+  startNewAccount();
   clearAskDraft();
   signInUnavailable.set(undefined);
   clearLocaleSaveError();

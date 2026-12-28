@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { toast } from "sonner";
 import { afterEach, expect, test, vi } from "vitest";
 import { getT } from "@/common/hooks/use-locale";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { reportsMessages } from "@/config/messages/reports";
 import { queryClient } from "@/config/query-client";
 import {
@@ -180,6 +181,21 @@ test("a 403 from confirmation deletes the draft and preserves the error", async 
     });
   });
   expect(requests()).toEqual(["POST /reports", confirm, remove]);
+});
+
+test("upload confirmation does not retry after an account switch", async () => {
+  let attempts = 0;
+  const requests = network(200, {
+    [confirm]: () => {
+      if (++attempts === 1) startNewAccount();
+      return { id, status: "queued" };
+    },
+  });
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toThrow(getT().common.requestFailed);
+  });
+  expect(requests()).toEqual(["POST /reports", confirm]);
 });
 
 test.each(["network", "server"])(

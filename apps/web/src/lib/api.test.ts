@@ -1,6 +1,9 @@
 import { AuthRetryableFetchError } from "@supabase/auth-js";
 import { afterEach, expect, test, vi } from "vitest";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { startNewAccount } from "@/common/utils/account-generation";
+import { messages } from "@/config/messages";
+import { supabase } from "@/lib/supabase";
 import { api, request, send } from "./api";
 
 const auth = vi.hoisted(() => ({
@@ -53,6 +56,47 @@ test("api client sends the access token of the current session", async () => {
   const calls = stubFetch(200);
   await api.me.$get();
   expect(calls[0]?.get("Authorization")).toBe("Bearer token-1");
+});
+
+test("a switch during session lookup prevents sending the request with the new token", async () => {
+  auth.session = { access_token: "token-1", user };
+  const calls = stubFetch(200);
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const getSession = supabase.auth.getSession.bind(supabase.auth);
+  const lookup = vi.spyOn(supabase.auth, "getSession").mockImplementationOnce(async () => {
+    await pending;
+    return getSession();
+  });
+  try {
+    const response = api.me.$get();
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    startNewAccount();
+    auth.session = { access_token: "token-2", user: { id: "user-two" } };
+    resume();
+    await expect(response).rejects.toThrow(messages.en.common.requestFailed);
+    expect(calls).toHaveLength(0);
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+test("a switch after the headers arrive drops the unfinished response body", async () => {
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        startNewAccount();
+        controller.enqueue(new TextEncoder().encode('{"userId":"A"}'));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  vi.stubGlobal("fetch", async () => new Response(body));
+
+  await expect(request(api.me.$get())).rejects.toThrow(messages.en.common.requestFailed);
 });
 
 test("a 401 answer signs the user out", async () => {
