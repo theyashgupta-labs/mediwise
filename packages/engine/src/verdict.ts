@@ -61,6 +61,10 @@ function outsideRange({ status }: MarkerResult) {
   return status === "watch" || status === "risk";
 }
 
+export function urgentWithoutRange({ status, calibrated, value }: MarkerResult) {
+  return status === "risk" && calibrated === null && typeof value === "number";
+}
+
 /** Writes the verdict from the assessed markers, derived results and top move-first marker. */
 export function writeVerdict(
   assessed: Assessed[],
@@ -90,18 +94,21 @@ export function writeVerdict(
       uncheckedKeys.add(entry.key);
     } else if (lab || statusOnly) {
       checked.set(entry.key, result);
+    } else if (urgentWithoutRange(result)) {
+      uncheckedKeys.add(entry.key);
     }
   }
   for (const result of [...readings, ...calculated]) {
     if (!String(result.value).trim()) continue;
-    if (result.status === "unknown") uncheckedKeys.add(result.markerKey);
-    else if (statusOnly && (outsideRange(result) || !checked.has(result.markerKey))) {
+    if (result.status === "unknown" || (!statusOnly && urgentWithoutRange(result))) {
+      uncheckedKeys.add(result.markerKey);
+    } else if (statusOnly && (outsideRange(result) || !checked.has(result.markerKey))) {
       checked.set(result.markerKey, result);
     }
   }
   for (const { entry, result, unreadableLabRange, flagged } of labAndRatioReadings) {
     if (unreadableLabRange) unreadableKeys.add(entry.key);
-    if (result.status !== "unknown") continue;
+    if (result.status !== "unknown" && !urgentWithoutRange(result)) continue;
     const printed = String(result.value).trim();
     const inReadings = !countsInScore(entry) && entry.ranges.length > 0 && printed.length > 0;
     if (!flagged && !inReadings && !/\d/.test(printed)) continue;

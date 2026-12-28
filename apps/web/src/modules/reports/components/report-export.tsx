@@ -4,7 +4,7 @@ import { Logo } from "@/common/components/brand/logo";
 import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
 import { ErrorState } from "@/common/components/error-state";
 import { Disclaimer } from "@/common/components/disclaimer";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
@@ -311,7 +311,7 @@ function ExportBody({
         </dl>
         {report.unchecked && (
           <p data-atom className="break-inside-avoid font-medium">
-            {text.unchecked}
+            {uncheckedMessage(text, report.uncheckedCause)}
           </p>
         )}
         {report.note && (

@@ -1,4 +1,11 @@
-import { alertHeadlineStart, hasUncheckedPages, withPageWarning } from "@mediwise/engine";
+import {
+  alertHeadlineStart,
+  hasUncheckedPages,
+  hasUnreadableLabRanges,
+  studyPageWarning,
+  verdictCaveats,
+  withPageWarning,
+} from "@mediwise/engine";
 import type { Narrative, PageClass } from "@mediwise/shared";
 import type { SavedPageFile } from "../../db/fragments.js";
 
@@ -52,7 +59,28 @@ export function savedReportPages({
       }),
     };
   }
-  return { unchecked, verdict: corrected, narrative };
+  const ranges = unchecked && hasUnreadableLabRanges(verdict ?? "");
+  const page =
+    count > 0 ||
+    (ranges && verdictCaveats(verdict ?? "").some((sentence) => studyPageWarning.test(sentence)));
+  return { unchecked, ...warningCause(ranges, page), verdict: corrected, narrative };
+}
+
+function warningCause(ranges: boolean, page: boolean): { uncheckedCause?: "range" | "both" } {
+  return ranges ? { uncheckedCause: page ? "both" : "range" } : {};
+}
+
+export function reportChecks(reports: readonly Parameters<typeof savedReportPages>[0][]) {
+  let ranges = false;
+  let page = false;
+  for (const report of reports) {
+    const { unchecked, uncheckedCause } = savedReportPages(report);
+    if (!unchecked) continue;
+    ranges ||= uncheckedCause !== undefined;
+    page ||= uncheckedCause !== "range";
+    if (ranges && page) break;
+  }
+  return { unchecked: ranges || page, ...warningCause(ranges, page) };
 }
 
 export function emptyResultFiles(

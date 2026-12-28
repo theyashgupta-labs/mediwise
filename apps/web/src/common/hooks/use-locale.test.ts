@@ -301,3 +301,11 @@ test.each(["session", "update"] as const)(
     expect(auth.updates).toEqual([{ data: { locale: "hi" } }]);
   },
 );
+
+test("only a range warning alone replaces the page warning", async () => {
+  const { store } = await load();
+  const text = { unchecked: "Page.", unreadRanges: "Range." };
+  expect(store.uncheckedMessage(text)).toBe("Page.");
+  expect(store.uncheckedMessage(text, "range")).toBe("Range.");
+  expect(store.uncheckedMessage(text, "both")).toBe("Range. Page.");
+});

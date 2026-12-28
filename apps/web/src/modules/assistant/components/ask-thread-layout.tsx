@@ -14,6 +14,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Mascot, type MascotState } from "@/modules/mascot";
+import { askDraft } from "../config/ask-draft";
 import { ChatMenu } from "./chat-menu";
 
 type AskThreadLayoutProps = {
@@ -88,7 +89,15 @@ export function AskThreadLayout({
             className="ml-auto size-11 px-0 sm:ml-0"
             aria-label={t.widget.fullPage}
           >
-            <Link to="/ask" search={{ report: reportId, q: draft || undefined }}>
+            <Link
+              to="/ask"
+              search={{ report: reportId }}
+              onClick={({ button, metaKey, ctrlKey, shiftKey, altKey }) => {
+                if (button === 0 && !metaKey && !ctrlKey && !shiftKey && !altKey) {
+                  askDraft.set(draft);
+                }
+              }}
+            >
               <Maximize2 aria-hidden />
             </Link>
           </GlassButton>

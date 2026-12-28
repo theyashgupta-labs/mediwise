@@ -15,10 +15,10 @@ import {
   typicalGapDays,
 } from "@mediwise/engine";
 import { AppError } from "../../common/errors.js";
-import { hasUncheckedReports, listAttention } from "../dashboard/index.js";
+import { listAttention } from "../dashboard/index.js";
 import { listLinkedPairs } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { preference, toRange } from "../reports/index.js";
+import { preference, reportChecks, toRange } from "../reports/index.js";
 import type { CompareQuery } from "./trends.schemas.js";
 import * as repo from "./trends.repo.js";
 
@@ -231,7 +231,7 @@ export async function listTrends(userId: string, profileId: string, locale: Text
   const present = new Set(series.map((item) => item.category));
   return {
     reportCount: reports.length,
-    unchecked: hasUncheckedReports(reports),
+    ...reportChecks(reports),
     categories: categories
       .filter(({ key }) => present.has(key))
       .map(({ key }) => ({ key, label: categoryLabel(key, locale) })),
@@ -359,9 +359,10 @@ export async function compareReports(
   const summary = { improved: 0, worsened: 0, same: 0, new: 0, gone: 0 };
   for (const row of compared) summary[row.verdictChange] += 1;
 
+  const checks = reportChecks(a && b ? [a, b] : []);
   return {
     profileId,
-    ...(a && b && hasUncheckedReports([a, b]) && { unchecked: true }),
+    ...(checks.unchecked && checks),
     reports: ordered.map(toHeader),
     a: a ? toHeader(a) : null,
     b: b ? toHeader(b) : null,

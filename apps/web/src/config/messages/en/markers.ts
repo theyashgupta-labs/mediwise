@@ -12,6 +12,10 @@ export const markers = {
   },
   header: {
     labRange: (range: string) => `Lab range: ${range}`,
+    unreadLabRange: (low: string, high: string) =>
+      `The lab printed the range ${low} to ${high}. The ends of this range are in the wrong order.`,
+    unreadLabRangeWithoutBounds:
+      "MediWise could not read the lab range. Its ends are in the wrong order.",
     noLabRange: "The report shows no lab range.",
   },
   knowledge: {

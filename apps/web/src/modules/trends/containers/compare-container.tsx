@@ -5,7 +5,7 @@ import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
@@ -102,7 +102,7 @@ function Content() {
               {changedOnly ? t.common.showAll(total) : trendsText.compare.changedOnly}
             </Button>
           </div>
-          {data.unchecked && <p>{trendsText.watch.unchecked}</p>}
+          {data.unchecked && <p>{uncheckedMessage(trendsText.watch, data.uncheckedCause)}</p>}
           {groups.length === 0 && !data.unchecked && (
             <p className="text-muted-foreground">{trendsText.compare.noChange}</p>
           )}

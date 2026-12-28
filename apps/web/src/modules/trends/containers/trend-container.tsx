@@ -84,6 +84,7 @@ export function TrendContainer() {
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-muted-foreground">{t.direction[direction]}</span>
             <ChangeLabel
+              stable={direction === "stable"}
               change={data.change}
               precision={data.precision}
               unit={data.unit}

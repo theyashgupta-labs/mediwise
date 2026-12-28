@@ -3346,6 +3346,7 @@ function readLabRows(
   rows: (string | number | null)[][],
   mappings: { index: number; markerKey: string }[] = [],
   facts?: Parameters<typeof readReport>[4],
+  sex: Parameters<typeof readReport>[2]["sex"] = "male",
 ) {
   edge.create.mockResolvedValueOnce({
     content: [
@@ -3363,7 +3364,7 @@ function readLabRows(
   return readReport(
     "r",
     (facts?.pageFiles ?? ["lab"]).map(() => ({ text: "Blood panel" })),
-    { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
+    { dateOfBirth: "1988-01-01", sex, ancestry: "unknown" },
     reportUsage(),
     facts,
   );
@@ -4503,4 +4504,32 @@ test.each([
   const merged = engine.mergeEcg(markers, [{ ...study, measurements }], "2025-03-14");
   expect(merged.duplicates).toHaveLength(1);
   expect(merged.markers).toMatchObject([{ markerKey: key, status: null }]);
+});
+
+test("a risk repeat keeps its readable range when the first range is reversed", async () => {
+  const read = await readLabRows(
+    [
+      ["Ferritin", 20, "ng/mL", "30 - 13", 1],
+      ["Ferritin", 5, "ng/mL", "15 - 100", 1],
+    ],
+    [],
+    undefined,
+    null,
+  );
+  expect(read.output.markers[0]).toMatchObject({
+    value: 5,
+    status: "risk",
+    labRange: { low: 15, high: 100 },
+  });
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "ferritin", value: 5, labRangeLow: 15, labRangeHigh: 100 },
+  ]);
+});
+
+test("a single mapped result keeps the reversed bounds in the printed unit", async () => {
+  const read = await readLabRows([["Creatinine", 88.4, "umol/L", "104 - 59", 1]]);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "creatinine", printedUnit: "umol/L", labRangeLow: 104, labRangeHigh: 59 },
+  ]);
+  expect(read.output.markers[0]?.labRange).toBeUndefined();
 });

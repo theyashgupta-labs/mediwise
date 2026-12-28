@@ -557,6 +557,38 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
       .getAllByTestId("attention-row")
       .map((row) => row.textContent);
 
+  test.each([undefined, "range", "both"])(
+    "the warning for %s stays visible when a filter hides all rows",
+    async (uncheckedCause) => {
+      network(me, {
+        ...dashboard,
+        attention: [1, 2, 3, 4].map(watchMarker),
+        latestUnchecked: true,
+        uncheckedCause,
+      });
+      await renderApp("/", { locale });
+      const list = await screen.findByRole("region", { name: new RegExp(text.title) });
+      const range = text.unreadRanges;
+      const warning =
+        uncheckedCause === "both"
+          ? `${range} ${text.unchecked}`
+          : uncheckedCause === "range"
+            ? range
+            : text.unchecked;
+      expect(within(list).getByText(warning)).toBeTruthy();
+      await userEvent.click(within(list).getByRole("button", { name: text.filters.risk }));
+      expect(within(list).queryAllByTestId("attention-row")).toHaveLength(0);
+      expect(within(list).getByText(warning)).toBeTruthy();
+    },
+  );
+
+  test("an empty list with unread ranges gives no all-clear", async () => {
+    network(me, { ...dashboard, attention: [], latestUnchecked: true, uncheckedCause: "range" });
+    await renderApp("/", { locale });
+    expect(await screen.findByText(text.unreadRanges)).toBeTruthy();
+    expect(screen.queryByText(text.none)).toBeNull();
+  });
+
   test("an empty list warns about unchecked pages instead of giving the all-clear", async () => {
     network(me, { ...dashboard, attention: [], latestUnchecked: true });
     await renderApp("/", { locale });

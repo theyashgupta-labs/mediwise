@@ -20,6 +20,7 @@ const store = vi.hoisted(() => {
     profileId: string;
     collectedAt: string;
     labName?: string | null;
+    verdict?: string;
     episodeName?: string | null;
     fileName?: string | null;
   };
@@ -746,4 +747,17 @@ test.each([true, false])("only an older flag affects verdict change (older=%s)",
     calibratedRange: older ? band : null,
     points: [{ calibratedRange: older ? null : band }, { calibratedRange: older ? band : null }],
   });
+});
+
+test("Trends and Compare combine page and range warnings across reports", async () => {
+  store.reports[0]!.verdict = "Lab ranges that we could not read: 1.";
+  const trends = `/trends?profileId=${ids.profile}`;
+  const compare = `/compare?a=${ids.first}&b=${ids.second}`;
+  for (const path of [trends, compare]) {
+    expect((await json(path)).body).toMatchObject({ unchecked: true, uncheckedCause: "range" });
+  }
+  store.reports[1]!.verdict = "We could not check 1 page.";
+  for (const path of [trends, compare]) {
+    expect((await json(path)).body).toMatchObject({ unchecked: true, uncheckedCause: "both" });
+  }
 });

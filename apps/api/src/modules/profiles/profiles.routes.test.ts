@@ -526,3 +526,17 @@ test("the CSV keeps only the printed range for a flagged marker", async () => {
   const text = await (await call("GET", `/profiles/${id}/export.csv`)).text();
   expect(text).toContain("80,ng/mL,,20 to 200,,visit-");
 });
+
+test.each([false, true])(
+  "the CSV warns once about unread ranges with page loss %s",
+  async (page) => {
+    const { id } = await createMember();
+    const verdict =
+      "Lab ranges that we could not read: 1." + (page ? " We could not check 1 page." : "");
+    store.exportRows.reportRows = [{ ...report, verdict, note: null }];
+    const csv = await (await call("GET", `/profiles/${id}/export.csv`)).text();
+    expect(csv.match(/^warning,/gm)).toHaveLength(1);
+    expect(csv).toContain("We could not read every lab range in this report.");
+    expect(csv.includes("We could not check every page of this report.")).toBe(page);
+  },
+);

@@ -323,6 +323,7 @@ export async function getReportDetail(
     verdict,
     narrative,
     unchecked: pagesUnchecked,
+    uncheckedCause,
   } = savedReportPages({
     verdict: report.verdict,
     pageFiles: done ? storedFiles : [],
@@ -356,6 +357,7 @@ export async function getReportDetail(
   const detail = {
     ...read,
     ...(done && pagesUnchecked && { unchecked: true as const }),
+    ...(done && uncheckedCause && { uncheckedCause }),
     verdict: verdict && reportVerdict(verdict, settled.findings, locale, unchecked),
     ...withClaudeText(settled, locale, insights?.translations, alone, reopenedQuestions, unchecked),
     studies: storedStudies.map((study) => toStudy(study, locale)),
@@ -551,6 +553,8 @@ function printedReading(row: StoredMarker) {
 }
 
 function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
+  const { labRangeLow: low, labRangeHigh: high } = row;
+  const printed = printedReading(row);
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -559,12 +563,21 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     value: row.value,
     valueText: row.valueText,
     unit: row.unit,
-    printed: printedReading(row),
+    printed,
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
     deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
-    labRange: toRange(row.labRangeLow, row.labRangeHigh),
+    labRange: toRange(low, high),
+    unreadLabRange:
+      low !== null && high !== null && isReversedRange(low, high)
+        ? {
+            printed:
+              row.printedValue === row.value && !printed
+                ? { low, high, unit: row.printedUnit ?? row.unit }
+                : null,
+          }
+        : null,
     calibratedRange: row.status ? toRange(row.calibratedLow, row.calibratedHigh) : null,
     labName: row.labName,
   };
