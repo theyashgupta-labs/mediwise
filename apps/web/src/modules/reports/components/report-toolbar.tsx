@@ -10,7 +10,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { useAfterMenuClose } from "@/common/hooks/use-after-menu-close";
 import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
@@ -34,7 +34,7 @@ type ReportToolbarProps = {
   assistantOn: boolean;
   title: ReactNode;
   share: ReactNode;
-  focusTitleRef: RefObject<boolean>;
+  actionsRef: RefObject<HTMLButtonElement | null>;
   onRename: () => void;
   onDelete: () => void;
 };
@@ -45,10 +45,11 @@ export function ReportToolbar({
   assistantOn,
   title,
   share,
-  focusTitleRef,
+  actionsRef,
   onRename,
   onDelete,
 }: ReportToolbarProps) {
+  const focusTitleRef = useRef(false);
   const t = useT();
   const reportText = reportMessages(t);
   const deleteReport = useAfterMenuClose(onDelete);
@@ -84,7 +85,7 @@ export function ReportToolbar({
       {status === "done" && share}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconAction label={t.shell.moreActions} data-testid="overflow-menu">
+          <IconAction ref={actionsRef} label={t.shell.moreActions} data-testid="overflow-menu">
             <EllipsisVertical aria-hidden />
           </IconAction>
         </DropdownMenuTrigger>

@@ -125,7 +125,8 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict:
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
@@ -378,19 +379,78 @@ test("a marker filter keeps each matching group mounted and opens it, so no grou
   expect(await group()).toBe(before);
 });
 
+const rename = messages.en.report.rename;
+const moreActions = { name: messages.en.shell.moreActions };
+
+async function openRename() {
+  const button = await screen.findByRole("button", moreActions, { timeout: 10_000 });
+  await userEvent.click(button);
+  await userEvent.click(await screen.findByRole("menuitem", { name: rename.open }));
+  return (await screen.findByRole("textbox", { name: rename.label })) as HTMLInputElement;
+}
+
 test("Rename sits in the more actions menu and opens the title field", async () => {
   network(me);
   await renderApp(`/reports/${report.id}`);
-  const text = messages.en.report;
-
-  await userEvent.click(
-    await screen.findByRole("button", { name: messages.en.shell.moreActions }, { timeout: 10_000 }),
-  );
-  await userEvent.click(await screen.findByRole("menuitem", { name: text.rename.open }));
-
-  const field = await screen.findByRole("textbox", { name: text.rename.label });
-  expect((field as HTMLInputElement).value).toBe("Blood panel");
+  const field = await openRename();
+  expect(field.value).toBe("Blood panel");
   await waitFor(() => expect(document.activeElement).toBe(field));
+});
+
+async function editTitle(save: () => object) {
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => report,
+    [`PUT /reports/${report.id}/title`]: save,
+  });
+  await renderApp(`/reports/${report.id}`);
+  const field = await openRename();
+  await userEvent.clear(field);
+  await userEvent.type(field, "August panel");
+}
+
+test("a failed rename keeps the draft and shows an alert in the form until retry", async () => {
+  let first = true;
+  await editTitle(() => {
+    if (!first) return { title: "August panel", titleEdited: true };
+    first = false;
+    return problem(500);
+  });
+  await userEvent.click(screen.getByRole("button", { name: rename.save }));
+  const alert = await screen.findByText(rename.saveError);
+  const field = screen.getByRole("textbox", { name: rename.label }) as HTMLInputElement;
+  expect(field.value).toBe("August panel");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(field.form?.contains(alert)).toBe(true);
+
+  await userEvent.click(screen.getByRole("button", { name: rename.save }));
+  await screen.findByRole("heading", { level: 1, name: "August panel" });
+  expect(screen.queryByText(rename.saveError)).toBeNull();
+});
+
+test("the title stays open until save succeeds and focus returns to More actions", async () => {
+  let finish = () => {};
+  const pending = new Promise<object>((resolve) => {
+    finish = () => resolve({ title: "August panel", titleEdited: true });
+  });
+  await editTitle(() => pending);
+  await userEvent.click(screen.getByRole("button", { name: rename.save }));
+  expect(screen.getByDisplayValue("August panel")).toBeTruthy();
+  finish();
+  await screen.findByRole("heading", { level: 1, name: "August panel" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: rename.label })).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", moreActions));
+});
+
+test("Cancel clears the error and draft and returns focus to More actions", async () => {
+  await editTitle(() => problem(500));
+  await userEvent.click(screen.getByRole("button", { name: rename.save }));
+  await screen.findByText(rename.saveError);
+  await userEvent.click(screen.getByRole("button", { name: rename.cancel }));
+  expect(screen.queryByRole("textbox", { name: rename.label })).toBeNull();
+  expect(screen.queryByText(rename.saveError)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", moreActions));
+  expect((await openRename()).value).toBe(report.header.title);
+  expect(screen.queryByText(rename.saveError)).toBeNull();
 });
 
 test("Findings shows its first 2 cards in the sections list, and Show all reveals the rest", async () => {

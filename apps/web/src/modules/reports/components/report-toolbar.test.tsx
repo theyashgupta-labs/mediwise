@@ -66,7 +66,7 @@ const detail: ReportDetail = {
 
 function ReportToolbarHarness() {
   const [open, setOpen] = useState(false);
-  const focusTitleRef = useRef(false);
+  const actionsRef = useRef<HTMLButtonElement>(null);
   return (
     <TooltipProvider>
       <ReportToolbar
@@ -75,7 +75,7 @@ function ReportToolbarHarness() {
         assistantOn={false}
         title={<input id="report-title" defaultValue={detail.header.title ?? ""} />}
         share={null}
-        focusTitleRef={focusTitleRef}
+        actionsRef={actionsRef}
         onRename={vi.fn()}
         onDelete={() => setOpen(true)}
       />
