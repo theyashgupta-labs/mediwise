@@ -35,7 +35,7 @@ test("the watch list shows Worsening only when the marker precision shows a chan
   });
   await renderApp("/trends");
 
-  expect(await screen.findByText("Stable, +0.4%")).toBeTruthy();
+  expect(await screen.findByText("Stable, No change")).toBeTruthy();
   expect(screen.getByText(/· No change since/)).toBeTruthy();
   expect(screen.getByText(/Worsening, \+0\.4 since/)).toBeTruthy();
 });

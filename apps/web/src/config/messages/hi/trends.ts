@@ -9,6 +9,7 @@ export const trends: Messages["trends"] = {
     worsening: review("बिगड़ रहा है"),
     stable: review("स्थिर"),
   },
+  changedBy: (change: string) => review(`${change} का बदलाव`),
   verdict: {
     improved: review("सुधरा"),
     worsened: review("बिगड़ा"),

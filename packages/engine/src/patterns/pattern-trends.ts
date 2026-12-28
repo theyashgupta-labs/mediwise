@@ -1,7 +1,14 @@
 import { type AttentionVisit, seriesOf } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
-import { storedDeviation, trendDirection } from "../status.js";
-import type { MarkerResult, PatternMatch, TrendDirection, VisitMarker } from "../types.js";
+import { round } from "../normalise.js";
+import { roundsToNoChange, storedDeviation, trendDirection } from "../status.js";
+import type {
+  MarkerResult,
+  MatchedCondition,
+  PatternMatch,
+  TrendDirection,
+  VisitMarker,
+} from "../types.js";
 import { runPatterns } from "./run-patterns.js";
 
 export type PatternChange = "new" | TrendDirection | "cleared";
@@ -35,31 +42,53 @@ function evaluate(latest: Latest) {
   return runPatterns({ markers: results, derived: [] });
 }
 
-/**
- * Compares a pattern that matches in both evaluations through the moves of its matched conditions.
- *
- * @remarks
- * More matched conditions is worse and fewer is better. With the same count, a condition that worsens while none
- * improves is worse, and the other way round. A ratio condition compares the ratio itself, where higher is worse.
- */
-function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest) {
-  if (now.matched.length !== before.matched.length)
-    return now.matched.length > before.matched.length ? "worsening" : "improving";
-  const moves = new Set<TrendDirection>(
-    now.matched.map(({ markerKey, name, value, unit }) => {
-      const earlier = before.matched.find((condition) => condition.name === name);
-      const entry = catalogByKey.get(markerKey);
-      const row = latest.get(markerKey)?.row;
-      if (!earlier || !entry || !row || unit !== earlier.unit) return "stable";
-      if (typeof value !== "number" || typeof earlier.value !== "number") return "stable";
-      if (unit === "ratio")
-        return trendDirection("high_is_bad", earlier.value, value, 2, { low: null, high: null });
-      return trendDirection(entry.direction, earlier.value, value, entry.precision, {
-        low: row.calibratedLow,
-        high: row.calibratedHigh,
-      });
-    }),
-  );
+function ratio(points: Latest, precision: number) {
+  const tg = points.get("triglycerides")?.row;
+  const hdl = points.get("hdl_cholesterol")?.row;
+  if (tg?.unit !== "mg/dL" || hdl?.unit !== "mg/dL" || !hdl.value) return undefined;
+  return round(tg.value / hdl.value, precision);
+}
+
+function comparisonOf({ markerKey, unit }: MatchedCondition, previous: Latest, latest: Latest) {
+  const entry = catalogByKey.get(unit === "ratio" ? "tg_hdl_ratio" : markerKey);
+  if (!entry) return undefined;
+  if (unit === "ratio") {
+    const from = ratio(previous, entry.precision);
+    const to = ratio(latest, entry.precision);
+    if (from === undefined || to === undefined) return undefined;
+    return { entry, from, to, optimal: { low: null, high: null } };
+  }
+  const earlier = previous.get(markerKey)?.row;
+  const row = latest.get(markerKey)?.row;
+  if (!earlier || !row || earlier.unit !== row.unit) return undefined;
+  const optimal = { low: row.calibratedLow, high: row.calibratedHigh };
+  return { entry, from: earlier.value, to: row.value, optimal };
+}
+
+/** Excludes changes that round to zero from both counts before comparing shared conditions. */
+function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previous: Latest) {
+  const moves = new Set<TrendDirection>();
+  const left = new Map(before.matched.map((condition) => [condition.name, condition]));
+  const entered: MatchedCondition[] = [];
+  for (const condition of now.matched) {
+    if (left.delete(condition.name)) {
+      const comparison = comparisonOf(condition, previous, latest);
+      if (!comparison) continue;
+      const { entry, from, to, optimal } = comparison;
+      moves.add(trendDirection(entry.direction, from, to, entry.precision, optimal));
+    } else {
+      entered.push(condition);
+    }
+  }
+  const counts = (condition: MatchedCondition) => {
+    const comparison = comparisonOf(condition, previous, latest);
+    if (!comparison) return true;
+    const { from, to, entry } = comparison;
+    return !roundsToNoChange(from, to, entry.precision);
+  };
+  const added = entered.filter(counts).length;
+  const removed = [...left.values()].filter(counts).length;
+  if (added !== removed) return added > removed ? "worsening" : "improving";
   if (moves.has("worsening") && !moves.has("improving")) return "worsening";
   if (moves.has("improving") && !moves.has("worsening")) return "improving";
   return "stable";
@@ -94,7 +123,11 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const nowKeys = new Set(now.map(({ key }) => key));
   const current = now.map((match): PatternTrend => {
     const earlier = before.get(match.key);
-    const change = !hasPrevious ? null : earlier ? changeOf(match, earlier, latest) : "new";
+    const change = !hasPrevious
+      ? null
+      : earlier
+        ? changeOf(match, earlier, latest, previous)
+        : "new";
     return { ...withReports(match, latest), change };
   });
   const cleared = [...before.values()]

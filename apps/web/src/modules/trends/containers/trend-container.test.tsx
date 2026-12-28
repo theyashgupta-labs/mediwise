@@ -276,6 +276,41 @@ test("a change that rounds to zero shows Stable and a neutral change label", asy
   );
   await renderApp("/trends/tsh");
 
-  expect(await screen.findByText("Stable")).toBeTruthy();
+  const word = await screen.findByText("Stable");
+  expect(word.closest("p")?.querySelector("svg")).toBeNull();
   expect(screen.getByText("No change").classList.contains("text-muted-foreground")).toBe(true);
+});
+
+test("a stable fall in the detail header has no signs or arrow", async () => {
+  network(
+    () => ({
+      ...trend,
+      change: { absolute: -0.25, percent: -12.5 },
+      points: [point("r1", "2026-02-03", 2), point("r2", "2026-08-04", 1.75)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  const header = (await screen.findByText("Stable")).closest("p");
+  expect.soft(header?.textContent).toContain("Changed by 0.25 µIU/mL (12.5%)");
+  expect.soft(header?.querySelector("svg")).toBeNull();
+});
+
+test("the header shows No change without an arrow at marker precision", async () => {
+  network(
+    () => ({
+      ...trend,
+      precision: 1,
+      direction: "improving",
+      change: { absolute: -0.01, percent: -0.4 },
+      points: [point("r1", "2026-02-03", 2.51), point("r2", "2026-08-04", 2.5)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  const header = (await screen.findByText("Stable")).closest("p");
+  expect.soft(header?.textContent).toContain("No change");
+  expect.soft(header?.querySelector("svg")).toBeNull();
 });
