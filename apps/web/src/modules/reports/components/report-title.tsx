@@ -1,5 +1,5 @@
 import { maxReportTitleLength } from "@mediwise/shared";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FormError } from "@/common/components/form-error";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
@@ -11,7 +11,7 @@ type ReportTitleProps = {
   edited: boolean;
   saving: boolean;
   failed: boolean;
-  onSave: (title: string) => void;
+  onSave: (title: string, onSuccess: () => void) => void;
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
 };
@@ -26,8 +26,15 @@ export function ReportTitle({
   onEditingChange,
 }: ReportTitleProps) {
   const t = reportMessages(useT());
+  const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(title);
   const error = failed && <FormError message={t.rename.saveError} />;
+
+  function save(next: string) {
+    onSave(next, () => {
+      if (form.current) onEditingChange(false);
+    });
+  }
 
   if (!editing) {
     return (
@@ -40,12 +47,14 @@ export function ReportTitle({
 
   return (
     <form
+      ref={form}
       className="w-full max-w-md space-y-2"
       onSubmit={(event) => {
         event.preventDefault();
         const next = draft.trim();
-        if (next && next !== title) onSave(next);
-        onEditingChange(false);
+        if (!next || saving) return;
+        if (next === title) onEditingChange(false);
+        else save(next);
       }}
     >
       <h1 className="sr-only">{title}</h1>
@@ -82,15 +91,13 @@ export function ReportTitle({
             variant="outline"
             size="sm"
             disabled={saving}
-            onClick={() => {
-              onSave("");
-              onEditingChange(false);
-            }}
+            onClick={() => save("")}
           >
             {t.rename.restore}
           </Button>
         )}
       </div>
+      {error}
     </form>
   );
 }

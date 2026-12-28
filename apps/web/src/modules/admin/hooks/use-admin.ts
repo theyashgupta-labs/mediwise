@@ -35,7 +35,9 @@ export function useFailedReports() {
  * Any other failure is left to the page, which shows its error state with a retry.
  */
 export async function requireAdmin() {
-  const failed = await queryClient.fetchQuery(failedReportsQuery).catch(() => undefined);
+  const failed = await queryClient
+    .fetchQuery({ ...failedReportsQuery, retry: false })
+    .catch(() => undefined);
   if (failed === null) throw notFound();
 }
 
