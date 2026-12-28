@@ -7,6 +7,7 @@ export type Normalised = {
   value: number | string;
   unit: string;
   canonical: boolean;
+  requiresLabRange?: boolean;
   labRange?: LabRange;
   doubtfulRange?: boolean;
   whiteCell?: { index: number; moved: boolean; qualified: boolean };
@@ -32,13 +33,7 @@ export function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-/**
- * Folds a unit's spelling so "gm/dl", "μIU/ml" and "g/dL" compare by meaning.
- *
- * @remarks
- * Only spelling is folded. Two units with different meanings never become equal, so a wrong conversion is impossible.
- */
-export function normaliseUnit(unit: string): string {
+function baseUnit(unit: string): string {
   return unit
     .toLowerCase()
     .replace(/[µμ]/g, "u")
@@ -47,11 +42,25 @@ export function normaliseUnit(unit: string): string {
     .replace(/³/g, "^3")
     .replace(/²|\^2/g, "2")
     .replace(/\s+/g, "")
-    .replace(/\/lt$/, "/l")
+    .replace(/\/lt$/, "/l");
+}
+
+function foldPrintedUnit(unit: string): string {
+  return unit
     .replace(/\/cu\.mm$/, "/cumm")
     .replace(/^[x×](?=10\^)/, "")
     .replace(/^g(?:ms?)?%$/, "g/dl")
     .replace(/^mm\/(?:h|hour|1sthr|1sthour)$/, "mm/hr");
+}
+
+/**
+ * Folds a unit's spelling so "gm/dl", "μIU/ml" and "g/dL" compare by meaning.
+ *
+ * @remarks
+ * Only spelling is folded. Two units with different meanings never become equal, so a wrong conversion is impossible.
+ */
+export function normaliseUnit(unit: string): string {
+  return foldPrintedUnit(baseUnit(unit));
 }
 
 /**
@@ -74,16 +83,21 @@ function convert(entry: Marker, value: number, unit: string | undefined, rounded
   return rounded ? round(converted, entry.precision) : converted;
 }
 
+function isBloodSample(rawName: string, panel?: string) {
+  const nonBlood =
+    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
+  for (const label of [panel ?? "", rawName]) {
+    if (specimen(label) !== "blood" || nonBlood.test(label)) return false;
+  }
+  return true;
+}
+
 /** Labs can print the same white cell name for a percentage and an absolute blood count. */
 export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
   if (!unit) return entry;
   const match = whiteCellKey.exec(entry.key);
   if (!match || qualifiedCell.test(rawName)) return entry;
-  const nonBlood =
-    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
-  for (const label of [panel ?? "", rawName]) {
-    if (specimen(label) !== "blood" || nonBlood.test(label)) return entry;
-  }
+  if (!isBloodSample(rawName, panel)) return entry;
   const [, cell, kind] = match;
   if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
     const count = catalogWithStudiesByKey.get(`${cell}_abs`);
@@ -162,8 +176,11 @@ export function normaliseValues(values: EngineValue[]): {
       whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
+    const unit = baseUnit(input.unit ?? "");
+    const requiresLabRange = foldPrintedUnit(unit) !== unit;
     const value =
-      typeof input.value === "number"
+      typeof input.value === "number" &&
+      (!requiresLabRange || isBloodSample(input.rawName, input.panel))
         ? toCanonical(conversion, input.value, input.unit)
         : undefined;
     const earlier = seen.get(entry.key);
@@ -186,6 +203,7 @@ export function normaliseValues(values: EngineValue[]): {
             value,
             unit: entry.unit,
             canonical: true,
+            ...(requiresLabRange && { requiresLabRange }),
             ...(hasLabRange && {
               labRange: {
                 low: convertLabBound(conversion, input.labLow, input.unit),

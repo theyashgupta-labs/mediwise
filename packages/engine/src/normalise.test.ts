@@ -92,7 +92,10 @@ describe("printed units", () => {
     const entry = findMarker(rawName)!;
     for (const [value, expected] of cases) {
       const status = (unit: string) =>
-        runEngine({ profile, values: [{ rawName, value, unit }] }).markers[0]?.status;
+        runEngine({
+          profile,
+          values: [{ rawName, value, unit, labLow: value / 2, labHigh: value * 2 }],
+        }).markers[0]?.status;
       expect(toCanonical(entry, value, unit)).toBe(toCanonical(entry, value, twin));
       expect(status(twin)).toBe(expected);
       expect(status(unit)).toBe(expected);
@@ -131,6 +134,7 @@ describe("printed units", () => {
   });
 
   test.each([
+    ["Bronchoalveolar lavage", "WBC", 14000, "cells/cu.mm"],
     ["Ascitic Fluid Analysis", "WBC", 6500, "/cu.mm"],
     ["CSF Examination", "WBC", 6.5, "x10^3/µL"],
     ["CSF Examination", "RBC", 5, "mill/cu.mm"],
@@ -161,13 +165,78 @@ describe("printed units", () => {
     (rawName, value, unit, markerKey, expected, canonicalUnit) => {
       const { markers } = runEngine({
         profile,
-        values: [{ panel: "Complete Blood Count", rawName, value, unit }],
+        values: [
+          {
+            panel: "Complete Blood Count",
+            rawName,
+            value,
+            unit,
+            labLow: value / 2,
+            labHigh: value * 2,
+          },
+        ],
       });
       expect(markers).toMatchObject([
         { markerKey, value: expected, unit: canonicalUnit, status: "optimal" },
       ]);
     },
   );
+
+  test.each([
+    ["no printed range", 35, {}],
+    ["a reversed range", 35, { labLow: 16, labHigh: 12 }],
+    ["only a lab range for a child", 4, { labLow: 12, labHigh: 16 }],
+    ["a doubtful range", 35, { labLow: 12, labHigh: 16, doubtfulRange: true }],
+  ] as const)("hemoglobin in gm% stays unchecked with %s", (_, ageYears, range) => {
+    const { markers, verdict } = runEngine({
+      profile: { ...profile, ageYears },
+      values: [{ rawName: "Hemoglobin", value: 14, unit: "gm%", ...range }],
+    });
+    expect(markers).toMatchObject([
+      { value: 14, unit: "g/dL", status: "unknown", calibrated: null, deviation: 0 },
+    ]);
+    expect(verdict).not.toContain("Nothing needs to move first.");
+  });
+
+  test.each([
+    [12, "watch"],
+    [10, "risk"],
+  ] as const)(
+    "hemoglobin of %d keeps its %s status with or without a low flag",
+    (value, status) => {
+      for (const range of [{}, { labLow: 13, labHigh: 16 }]) {
+        const { markers } = runEngine({
+          profile,
+          values: [{ rawName: "Hemoglobin", value, unit: "gm%", ...range }],
+        });
+        expect(markers[0]?.status).toBe(status);
+      }
+    },
+  );
+
+  test("a specimen in the printed name prevents conversion even with a stored blood key", () => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ markerKey: "wbc_count", rawName: "CSF WBC", value: 14000, unit: "/cu.mm" }],
+    });
+    expect(markers).toMatchObject([{ value: 14000, unit: "/cu.mm", status: "unknown" }]);
+  });
+
+  test("a single printed upper bound can confirm an optimal ESR", () => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ rawName: "ESR", value: 10, unit: "mm/h", labHigh: 15 }],
+    });
+    expect(markers[0]?.status).toBe("optimal");
+  });
+
+  test("a WBC count in /cumm stays optimal without a printed range", () => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ rawName: "WBC", value: 6500, unit: "/cumm" }],
+    });
+    expect(markers).toMatchObject([{ value: 6.5, unit: "10^3/µL", status: "optimal" }]);
+  });
 
   test.each([
     ["Glucose fasting", "mg%"],

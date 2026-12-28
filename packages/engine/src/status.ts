@@ -279,7 +279,16 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    offset = deviation(value, calibrated);
+    if (
+      status === "optimal" &&
+      item.requiresLabRange &&
+      (calibrated.source === "lab" || !labRange || item.doubtfulRange)
+    ) {
+      status = "unknown";
+      calibrated = null;
+    } else {
+      offset = deviation(value, calibrated);
+    }
   } else if (unreadable && item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
