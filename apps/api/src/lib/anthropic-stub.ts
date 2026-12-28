@@ -70,6 +70,17 @@ function toolInput(tool: string, text: string): unknown {
       return { labName: golden.labName, ageYears: golden.ageYears, studies: golden.studies };
     }
     case "record_extraction": {
+      if (text.includes("CBC/2031")) {
+        const rows = [
+          ["Neutrophils", 0.8, "10^3/uL", null, 1],
+          ["Absolute neutrophil count", 12, "10^3/uL", null, 1],
+        ];
+        return {
+          labName: "Made-up Labs",
+          collectedAt: collectedAt(text),
+          panels: [{ name: null, rows }],
+        };
+      }
       const { labName, markers } = goldenFor(text);
       const rows = markers.map((m) => [m.rawName, m.value ?? m.valueText, m.unit, null, 1]);
       return { labName, collectedAt: collectedAt(text), panels: [{ name: null, rows }] };

@@ -19,9 +19,11 @@ import {
   sameScoreScale,
   type Settlement,
   settleFinding,
+  showExtraWhiteCell,
   toCanonical,
   typicalGapDays,
   type Visit,
+  whiteCellRank,
 } from "@mediwise/engine";
 import type { AssistantCite } from "@mediwise/shared";
 import { charsPerToken } from "../../config/constants.js";
@@ -366,20 +368,28 @@ function render(
     });
   }
 
-  const values = new Map<string, { marker: SnapshotMarker; report: SnapshotReport }[]>();
+  type Reading = { marker: SnapshotMarker; report: SnapshotReport; repeats: SnapshotMarker[] };
+  const values = new Map<string, Reading[]>();
   const scoredFirst = snapshot.markers.toSorted(
     (a, b) =>
+      whiteCellRank(b.markerKey, b) - whiteCellRank(a.markerKey, a) ||
       Number(a.status === null) - Number(b.status === null) ||
       (a.value ?? 0) - (b.value ?? 0) ||
       (a.valueText ?? "").localeCompare(b.valueText ?? ""),
   );
   for (const report of ordered) {
-    const seen = new Set<string>();
+    const seen = new Map<string, Reading>();
     for (const marker of scoredFirst) {
-      if (marker.reportId !== report.id || !marker.markerKey || seen.has(marker.markerKey))
+      const key = marker.markerKey;
+      if (marker.reportId !== report.id || !key) continue;
+      const kept = seen.get(key);
+      if (kept) {
+        if (showExtraWhiteCell(marker)) kept.repeats.push(marker);
         continue;
-      seen.add(marker.markerKey);
-      values.set(marker.markerKey, [...(values.get(marker.markerKey) ?? []), { marker, report }]);
+      }
+      const reading = { marker, report, repeats: [] };
+      seen.set(key, reading);
+      values.set(key, [...(values.get(key) ?? []), reading]);
     }
   }
   const keys = [...values.keys()].toSorted();
@@ -484,12 +494,15 @@ function render(
           ? computeChange(before, after).absolute
           : computeChange(previous.value, newest.value).absolute;
     }
-    for (const [index, { marker, report }] of rows.entries()) {
+    for (const [index, { marker, report, repeats }] of rows.entries()) {
       const ref = valueRef(report.id, key);
-      const lab = range(marker.labRangeLow, marker.labRangeHigh);
-      const shown = marker.value ?? marker.valueText ?? "no value";
-      const line = `  ${ref} ${shown}${marker.unit ? ` ${marker.unit}` : ""} ${marker.status ?? "no status"}${lab ? `, lab range ${lab}` : ""}, ${day(report.date)}, ${report.labName ?? "lab not printed"}`;
-      lines.push(line);
+      const readings = [marker, ...repeats];
+      const printed = readings.map((row) => {
+        const lab = range(row.labRangeLow, row.labRangeHigh);
+        const shown = row.value ?? row.valueText ?? "no value";
+        return `${ref} ${shown}${row.unit ? ` ${row.unit}` : ""} ${row.status ?? "no status"}${lab ? `, lab range ${lab}` : ""}, ${day(report.date)}, ${report.labName ?? "lab not printed"}`;
+      });
+      lines.push(...printed.map((line) => `  ${line}`));
       const isLast = index === rows.length - 1;
       const due =
         isLast && marker.status ? retestDueDate(key, marker.status, report.date) : undefined;
@@ -501,14 +514,16 @@ function render(
       ].filter(Boolean);
       add(ref, {
         cite: { kind: "value", reportId: report.id, target: key },
-        fact: `${header} ${line.trim()}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
+        fact: `${header} ${printed.join(". ")}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
         names: [nameOf(key, marker.rawName)],
         dates: [report.date, ...(due ? [due] : [])],
         numbers: [
+          ...readings.flatMap((row) =>
+            isReversedRange(row.labRangeLow, row.labRangeHigh)
+              ? present(row.value)
+              : present(row.value, row.labRangeLow, row.labRangeHigh),
+          ),
           ...present(
-            marker.value,
-            lab ? marker.labRangeLow : null,
-            lab ? marker.labRangeHigh : null,
             optimal ? newest.calibratedLow : null,
             optimal ? newest.calibratedHigh : null,
             isLast ? change : undefined,

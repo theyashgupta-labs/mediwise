@@ -41,9 +41,9 @@ export function NewSinceStrip({ since, reports }: NewSinceStripProps) {
                   {formatPlainDate(report.date, { day: "numeric", month: "short" })}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
-                  {report.markers.map((marker) => (
+                  {report.markers.map((marker, index) => (
                     <span
-                      key={`${marker.markerKey}-${marker.name}`}
+                      key={`${marker.markerKey}-${index}`}
                       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
                     >
                       <span className="truncate text-sm font-medium">{marker.name}</span>

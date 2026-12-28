@@ -1,4 +1,5 @@
 import { catalogWithStudiesByKey, findMarker, fitsName, type Marker } from "./catalog/index.js";
+import { specimen } from "./printed-sections.js";
 import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
 
 export type Normalised = {
@@ -7,6 +8,8 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   labRange?: LabRange;
+  doubtfulRange?: boolean;
+  whiteCell?: { index: number; moved: boolean; qualified: boolean };
   unreadableLabRange?: boolean;
   outsideLabRange?: { low: number; high: number; value: number };
 };
@@ -16,6 +19,13 @@ export function isReversedRange(low?: number | null, high?: number | null) {
 }
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
+const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
+const qualifiedCell =
+  /\b(?:atypical|reactive|bands?|immature|variant|abnormal|large|plasmacytoid)\b/i;
+
+export function isWhiteCell(key: string) {
+  return whiteCellKey.test(key);
+}
 
 export function round(value: number, digits: number): number {
   const factor = 10 ** digits;
@@ -64,6 +74,28 @@ function convert(entry: Marker, value: number, unit: string | undefined, rounded
   return rounded ? round(converted, entry.precision) : converted;
 }
 
+/** Labs can print the same white cell name for a percentage and an absolute blood count. */
+export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
+  if (!unit) return entry;
+  const match = whiteCellKey.exec(entry.key);
+  if (!match || qualifiedCell.test(rawName)) return entry;
+  const nonBlood =
+    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
+  for (const label of [panel ?? "", rawName]) {
+    if (specimen(label) !== "blood" || nonBlood.test(label)) return entry;
+  }
+  const [, cell, kind] = match;
+  if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
+    const count = catalogWithStudiesByKey.get(`${cell}_abs`);
+    if (count && toCanonical(count, 1, unit) !== undefined) return count;
+  }
+  if (kind === "abs" && unit === "%" && !/abs/i.test(rawName)) {
+    const percent = findMarker(rawName.replace(/\bcount\s*(?:\(%\)|%)?\s*$/i, ""));
+    if (percent?.key === `${cell}_pct`) return percent;
+  }
+  return entry;
+}
+
 function convertLabBound(entry: Marker, bound: number | undefined, unit?: string): number | null {
   return bound === undefined ? null : (toCanonical(entry, bound, unit) ?? null);
 }
@@ -94,23 +126,46 @@ export function normaliseValues(values: EngineValue[]): {
   normalised: Normalised[];
   unmapped: UnmappedValue[];
   repeats: Normalised[];
+  doubtfulUnmapped: boolean;
 } {
   const normalised: Normalised[] = [];
   const repeats: Normalised[] = [];
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
-  for (const input of values) {
-    const entry =
+  let doubtfulUnmapped = false;
+  for (const [index, input] of values.entries()) {
+    const doubtfulRange =
+      input.doubtfulRange === true ||
+      (typeof input.value === "number" &&
+        ((input.labLow !== undefined && input.value < input.labLow) ||
+          (input.labHigh !== undefined && input.value > input.labHigh)));
+    const resolved =
       (input.markerKey &&
         fitsName(input.markerKey, input.rawName) &&
         catalogWithStudiesByKey.get(input.markerKey)) ||
       findMarker(input.rawName, input.panel, input.value);
-    if (!entry) {
+    if (!resolved) {
+      doubtfulUnmapped ||= doubtfulRange;
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
       continue;
     }
+    let entry = fitUnit(resolved, input.rawName, input.unit, input.panel);
+    const cell = whiteCellKey.exec(entry.key);
+    let whiteCell: Normalised["whiteCell"];
+    if (cell) {
+      const named = input.markerKey
+        ? findMarker(input.rawName, input.panel, input.value)
+        : resolved;
+      const qualified = qualifiedCell.test(input.rawName);
+      const sibling = `${cell[1]}_${cell[2] === "pct" ? "abs" : "pct"}`;
+      if (qualified && named?.key === sibling) entry = named;
+      whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
+    }
+    const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
     const value =
-      typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
+      typeof input.value === "number"
+        ? toCanonical(conversion, input.value, input.unit)
+        : undefined;
     const earlier = seen.get(entry.key);
     const { labLow, labHigh } = input;
     const unreadableLabRange = isReversedRange(labLow, labHigh);
@@ -133,14 +188,16 @@ export function normaliseValues(values: EngineValue[]): {
             canonical: true,
             ...(hasLabRange && {
               labRange: {
-                low: convertLabBound(entry, input.labLow, input.unit),
-                high: convertLabBound(entry, input.labHigh, input.unit),
+                low: convertLabBound(conversion, input.labLow, input.unit),
+                high: convertLabBound(conversion, input.labHigh, input.unit),
               },
             }),
           };
+    item.doubtfulRange = doubtfulRange;
+    if (whiteCell) item.whiteCell = whiteCell;
     if (unreadableLabRange) {
       item.unreadableLabRange = true;
-      if (value !== undefined) item.outsideLabRange = outsideReading(entry, input, value);
+      if (value !== undefined) item.outsideLabRange = outsideReading(conversion, input, value);
     }
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
@@ -152,5 +209,5 @@ export function normaliseValues(values: EngineValue[]): {
       repeats.push(item);
     }
   }
-  return { normalised, unmapped, repeats };
+  return { normalised, unmapped, repeats, doubtfulUnmapped };
 }

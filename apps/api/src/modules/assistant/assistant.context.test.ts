@@ -181,6 +181,32 @@ function snapshot(): Snapshot {
 }
 
 describe("buildContext", () => {
+  test("a repeat outside its printed range stays in the report citation", () => {
+    const data = snapshot();
+    const count = { ...marker(yearlyId, "neutrophils_abs", 5, "optimal"), unit: "10^3/µL" };
+    data.markers = [count, { ...count, value: 4.2, status: null, labRangeHigh: 4 }];
+    const { refs } = buildContext(data);
+    expect(refs.get("R3:neutrophils_abs")?.numbers).toEqual(expect.arrayContaining([5, 4.2]));
+  });
+
+  test("two flagged counts share a report citation and do not imply a change over time", () => {
+    const data = snapshot();
+    const count = {
+      ...marker(yearlyId, "neutrophils_abs", 0.8, "risk"),
+      unit: "10^3/µL",
+      calibratedLow: 2,
+      calibratedHigh: 7,
+    };
+    data.markers = [count, { ...count, value: 12 }];
+    const { text, refs } = buildContext(data);
+    expect(text).toContain("0.8 10^3/µL risk");
+    expect(text).toContain("12 10^3/µL risk");
+    expect(text).not.toContain("Change between the last two values");
+    expect(refs.get("R3:neutrophils_abs")?.numbers).toEqual(expect.arrayContaining([0.8, 12]));
+    data.markers.push({ ...count, reportId: earlierId, value: 5, status: "optimal" });
+    expect(buildContext(data).text).toContain("Change between the last two values: +7 10^3/µL");
+  });
+
   test("reversed bounds cannot appear in assistant facts or support a numeric citation", () => {
     const data = snapshot();
     data.markers.push({

@@ -84,6 +84,24 @@ const withMarkers: ExportReport = {
   ],
 };
 
+test("the export shows both risk values for the same white cell marker", () => {
+  const markers = [0.8, 12].map((value) => ({
+    ...marker("neutrophils_abs", "Absolute neutrophil count", value),
+    status: "risk" as const,
+    unit: "10^3/µL",
+    precision: 2,
+  }));
+  const html = render({ ...report, categories: [{ ...withMarkers.categories[0]!, markers }] });
+  const page = new DOMParser().parseFromString(html, "text/html");
+  for (const id of ["report-export", "export-source"]) {
+    const rows = page.querySelectorAll<HTMLTableRowElement>(`[data-testid="${id}"] tbody tr`);
+    const counts = Array.from(rows)
+      .filter((row) => row.cells[0]?.textContent === "Absolute neutrophil count")
+      .map((row) => Number(row.cells[1]?.textContent).toFixed(2));
+    expect(counts).toEqual(["0.80", "12.00"]);
+  }
+});
+
 const rowOf = (html: string, name: string) => {
   const start = html.indexOf(`>${name}</th>`);
   return html.slice(start, html.indexOf("</tr>", start));

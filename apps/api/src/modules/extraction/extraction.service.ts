@@ -5,6 +5,7 @@ import {
   findMarker,
   fitsName,
   fitsPanel,
+  fitUnit,
   markers,
   toCanonical,
 } from "@mediwise/engine";
@@ -391,6 +392,17 @@ export function printedRange(range: string | null | undefined) {
   return low ? { referenceLow: Number(low[1]) } : {};
 }
 
+export function doubtfulRange(value: number | string | null, referenceText?: string | null) {
+  if (!referenceText || !/\d/.test(referenceText)) return false;
+  const { referenceLow, referenceHigh } = printedRange(referenceText);
+  if (referenceLow === undefined && referenceHigh === undefined) return true;
+  return (
+    typeof value === "number" &&
+    ((referenceLow !== undefined && value < referenceLow) ||
+      (referenceHigh !== undefined && value > referenceHigh))
+  );
+}
+
 const flaggedNumber = /^(-?\d+(?:\.\d+)?)\s*(?:HH?|LL?|A|\*{1,3}|\u2191|\u2193)?$/u;
 
 /** Haiku 5.5 can return numeric strings with flags such as "115 H" despite the prompt. */
@@ -486,9 +498,10 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
 }
 
 export function markerAliases(extracted: ExtractedMarker[]) {
-  const byAlias = extracted.map(
-    (marker) => findMarker(marker.rawName, marker.panel, marker.value)?.key ?? null,
-  );
+  const byAlias = extracted.map(({ rawName, panel, value, unit }) => {
+    const entry = findMarker(rawName, panel, value);
+    return entry ? fitUnit(entry, rawName, unit, panel).key : null;
+  });
   return { byAlias, needsMapping: byAlias.includes(null) };
 }
 
