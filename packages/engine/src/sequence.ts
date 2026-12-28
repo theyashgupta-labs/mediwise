@@ -1,5 +1,6 @@
 import { catalogWithStudiesByKey, isLabEcg, markers, studyMarkers } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
+import { linkOnlyNegation, negation } from "./patterns/negation.js";
 import {
   absent,
   alertKeys,
@@ -255,6 +256,7 @@ const sizedKeys = new Set(
 );
 const measuredOvarianCyst = /\d\s*(?:mm|cm) cysts? in (?:the )?(?:right|left) ovary$/i;
 const measurementStart = /^[-–•*(~\s]*(?:\d|approx|largest|(?:it )?(?:measur|size|dimension))/i;
+const digitSize = /\d[\s-]*(?:[mc]m|(?:milli|centi)met(?:re|er))s?\b/i;
 const wordSize =
   /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half)[\s-]+(?:mm|cms?|(?:milli|centi)met(?:re|er)s?)\b/i;
 const organSize = new RegExp(
@@ -353,7 +355,8 @@ const cystMeasurement = String.raw`${dimensions} ?[mc]m`;
 const listedSize = String.raw`${dimensions}(?: ?[mc]m)?`;
 const adjectives = String.raw`(?:,? (?!(?:and|with|shows?|no|an?)\b)[a-z-]{1,24}){0,8}`;
 const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
-const cystLocation = "(?: is (?:seen|noted|identified) in(?: the)?(?: [a-z-]{1,24}){1,4})?";
+const cystLocation =
+  "(?: is (?:seen|noted|identified|visuali[sz]ed) in(?: the)?(?: [a-z-]{1,24}){1,4})?";
 const measurement = cystLocation + ",? measur(?:ing|es|ed)";
 const measuredOne = new RegExp(String.raw`\bone(?=${measurement}\b)`, "gi");
 const unpairedOne = new RegExp(
@@ -362,6 +365,7 @@ const unpairedOne = new RegExp(
 );
 const pairedOrgan =
   /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
+const locatedFinding = /\b(?:seen|noted|identified|visuali[sz]ed) (?:in|within|at|on|near)\b/i;
 const relatedFocus = "(?:similar|identical|smaller|larger) (?:focus|foci|lesions?|areas?)";
 const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
 const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
@@ -394,13 +398,20 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
   let needsNext = false;
   let hasEquipment = false;
   let hasPairedOrgan = false;
+  let hasFinding = false;
   for (const raw of normalized.split(/(?<=\.)\s+|;\s*/)) {
     const sentence = raw.replace(/\s+/g, " ");
     const previousEquipment = hasEquipment;
     const previousPairedOrgan = hasPairedOrgan;
+    const earlierFinding = hasFinding;
     if (pattern === describedCystReference) {
       hasEquipment = equipment.test(sentence);
       hasPairedOrgan = pairedOrgan.test(sentence) && !says.test(sentence);
+      hasFinding ||=
+        /\b(?:focus|foci|lesions?|areas?)\b/i.test(sentence) &&
+        !negation.test(sentence) &&
+        !linkOnlyNegation.test(sentence) &&
+        !/\bnormal\b/i.test(sentence);
     }
     if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
     let start = 0;
@@ -431,7 +442,8 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
         continue;
       }
       const paired = hasPairedOrgan || (previousPairedOrgan && !says.test(sentence));
-      const one = paired ? unpairedOne : measuredOne;
+      const organOnly = paired && !earlierFinding && !locatedFinding.test(rest);
+      const one = organOnly ? unpairedOne : measuredOne;
       const words = rest.replace(one, "ones").replace(sizedOne, "$&s");
       for (const [phrase, unit] of writtenSizesToDigits(words).matchAll(pattern)) {
         const sizes = unit
@@ -757,7 +769,7 @@ function settleAlert(
 
   function conflicts(match: VisitStudy) {
     const summaries = [match.impression, match.result].filter(
-      (text): text is string => !!text && wordSize.test(text),
+      (text): text is string => !!text && (wordSize.test(text) || digitSize.test(text)),
     );
     if (!match.findings && !summaries.length) return false;
     if (match.findings && match.findings.length > maxFindingsLength) return true;

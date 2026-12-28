@@ -643,7 +643,7 @@ describe("linked scans", () => {
     return sideStudies(region, findings, kidneyAlert);
   }
 
-  function afterNormalScan(field: "impression" | "result", text: string) {
+  function afterNormalScan(field: "findings" | "impression" | "result", text: string) {
     const { current, visit } = kidneyStudies("Right kidney", "");
     const study = { ...visit.studies[0]!, id: "follow-up", findings: null, impression: null };
     const followUp = laterWith({
@@ -764,6 +764,69 @@ describe("linked scans", () => {
   const smallCyst = "Right renal cyst 12 mm.";
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
+
+  const measuredReferences = [
+    "The left one measuring 45 mm is seen in the left kidney.",
+    "Anechoic foci are seen in both kidneys. The left one measures 45 mm.",
+    "One measuring 45 mm is seen in the spleen.",
+  ];
+
+  describe.each(["findings", "impression", "result"] as const)("follow-up %s", (field) => {
+    function cystSettlement(text: string) {
+      const { current, visits } = afterNormalScan(field, text);
+      const study = { ...current.studies[0]!, impression: "Right renal cyst 45 mm." };
+      return settleFinding(alert, { ...current, studies: [study] }, visits);
+    }
+
+    test.each([
+      ...measuredReferences.flatMap((line) =>
+        ["45 mm", "four cm", "4.5 x 2 cm"].map((size) => line.replace("45 mm", size)),
+      ),
+      "A larger anechoic one measuring 45 mm is seen in the liver.",
+      "One measuring 45 mm is seen in the liver.",
+      "A 45 mm-sized one is seen in the liver.",
+      "The liver shows 45 mm and 12 mm ones.",
+      "The liver shows 45 and 12 mm ones.",
+      "The liver shows a 45 mm, thin walled, similar focus.",
+      "The right one measuring four cm is noted in the right kidney.",
+      "The lt. one measuring 45 mm is identified in the left kidney.",
+      "The rt. one measuring four cm is visualised in the right kidney.",
+      "The right one is visualised in the right kidney measuring 45 mm.",
+      "The other one measuring four cm is seen in the left kidney.",
+      "An anechoic area is present in each kidney. The right one measures four cm.",
+      "A focus is seen in each kidney. The lt. one measures 45 mm.",
+    ])("a large measured finding keeps the cyst alert open in %j", (line) => {
+      expect(cystSettlement(cleared + line)).toBeUndefined();
+    });
+
+    test("a size on the line after the cyst keeps the alert open", () => {
+      expect(cystSettlement("Right renal cyst.\nIt measures 45 mm.")).toBeUndefined();
+    });
+
+    test.each(measuredReferences)("a small or unrelated reference settles in %j", (line) => {
+      expect(cystSettlement(cleared + line.replace("45", "29"))?.state).toBe("settled");
+      expect(cystSettlement(line)?.state).toBe("settled");
+    });
+
+    test.each([
+      "Of the probes, one measuring 45 mm is seen.",
+      "Two probes were available. One measuring 45 mm was used.",
+      "A 45 mm-sized one was selected from the gel pads.",
+      "The markers were checked. A 4 cm-sized one was used.",
+      "Calibration used a 45 mm-sized one.",
+      "Uterine fibroid measures 45 mm.",
+      "Two uterine fibroids, the largest 45 mm.",
+      "Liver measures 145 mm.",
+      "Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Both ovaries are normal, the right one measures 32 x 20 mm.",
+      "Both kidneys are normal. The lt. one measures 101 mm.",
+      "Both kidneys are normal. The rt. one measures 98 mm.",
+      "No foci are seen in either kidney. The left one measures 101 mm.",
+      "The areas in both kidneys are normal. The right one measures 98 mm.",
+    ])("the cyst alert stays settled for %j", (line) => {
+      expect(cystSettlement(cleared + line)?.state).toBe("settled");
+    });
+  });
 
   test.each(["impression", "result"] as const)(
     "a measured reference in the follow-up %s keeps the alert open",
@@ -1154,7 +1217,7 @@ describe("linked scans", () => {
 
   function timingCase(field: string, shape: string) {
     const text = "".padEnd(20_000, shape);
-    if (field === "impression") return afterNormalScan(field, text);
+    if (field === "impression" || field === "result") return afterNormalScan(field, text);
     const { current, visit } = kidneyStudies("Left kidney", text);
     if (field === "all") {
       visit.studies[1] = { ...visit.studies[1]!, impression: text, result: text };
@@ -1169,6 +1232,9 @@ describe("linked scans", () => {
     "arm leg knee shoulder ankle wrist hand 3cm one; ";
 
   test.each([
+    ["impression", cleared + "One measuring 29 mm is seen in the spleen. "],
+    ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. "],
+    ["findings", cleared + "The right one measuring 29 mm is seen in the right kidney. "],
     ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
     ["findings", "No renal cyst\n"],
     ["findings", "Rt. renal cyst.\nNo calculus\n"],
