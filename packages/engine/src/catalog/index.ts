@@ -158,5 +158,6 @@ export {
   type PatternText,
   textLocales,
   type TextLocale,
+  withFerritinWarning,
   withFreeT4Warning,
 } from "./text.js";

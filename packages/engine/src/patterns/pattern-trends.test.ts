@@ -415,6 +415,19 @@ describe("buildPatternTrends", () => {
     expect(stored.status).toBeNull();
   });
 
+  test("an older match keeps the newest ferritin warning when CRP is also withheld", () => {
+    const hb = { ...lowHemoglobin, value: 10 };
+    const january = visit("a", "2026-01-05", [hb, highCrp, ferritin]);
+    const june = visit("b", "2026-06-05", [
+      hb,
+      { ...highCrp, value: 2, status: null },
+      { ...ferritin, status: null },
+    ]);
+    expect(trend([january, june], "anaemia_of_inflammation")?.description).toContain(
+      "MediWise could not check ferritin.",
+    );
+  });
+
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
     const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
     const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);

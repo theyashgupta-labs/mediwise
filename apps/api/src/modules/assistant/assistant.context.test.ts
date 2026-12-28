@@ -666,6 +666,17 @@ test("the assistant avoids a stored reassurance about a withheld free T4", () =>
   expect(text).not.toContain("Free T4 is still in range.");
 });
 
+test("the assistant avoids a stored reassurance about withheld ferritin", () => {
+  const data = snapshot();
+  data.markers = [marker(yearlyId, "ferritin", 80, null)];
+  const pattern = data.reports[0]!.patterns![0]!;
+  pattern.key = "anaemia_of_inflammation";
+  pattern.whatItSuggests = "Ferritin is not low.";
+  const { text } = buildContext(data);
+  expect(text).toContain("MediWise could not check ferritin.");
+  expect(text).not.toContain("Ferritin is not low.");
+});
+
 test.each([false, true])("trimming keeps history and warnings with derived=%s", (derived) => {
   const data = snapshot();
   const full = data.reports[0]!;

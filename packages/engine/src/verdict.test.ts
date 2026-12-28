@@ -160,8 +160,21 @@ test("a flagged printed BMI alone asks the doctor to read the full report", () =
     profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
     values: [{ rawName: "BMI", value: 22, unit: "kg/m²", flag: "high" }],
   });
+  expect(hasUncheckedPages(verdict)).toBe(true);
   expect(verdict).toBe(`${uncheckedVerdict()} Ask your doctor to read the full report.`);
   expect(localizeVerdict(verdict, "hi")).toContain("अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।");
+});
+
+test("a weight without height keeps the advice for a flagged printed BMI", () => {
+  const { verdict } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [
+      { rawName: "BMI", value: 22, unit: "kg/m²", flag: "high" },
+      { rawName: "Weight", value: 64, unit: "kg" },
+    ],
+  });
+  expect(verdict).toBe(`${uncheckedVerdict()} Ask your doctor to read the full report.`);
+  expect(hasUncheckedPages(verdict)).toBe(true);
 });
 
 test("a flagged printed BMI and its repeat keep the unchecked report warning", () => {
@@ -183,7 +196,7 @@ test("a withheld BMI keeps the request for a doctor to read the report", () => {
     ],
   });
   expect(verdict).toContain("We could not check any marker");
-  expect(hasUncheckedPages(verdict)).toBe(false);
+  expect(hasUncheckedPages(verdict)).toBe(true);
   expect(hasUncheckedPages(`${verdict} We could not check 1 page.`)).toBe(true);
   expect(hasUncheckedPages(`${verdict} Lab ranges that we could not read: 1.`)).toBe(true);
   expect(hasUncheckedPages(uncheckedVerdict())).toBe(true);

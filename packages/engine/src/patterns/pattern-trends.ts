@@ -182,8 +182,7 @@ function matchesOf(history: ReturnType<typeof seriesOf>, newest: string) {
 }
 
 function withReports(match: PatternMatch, latest: Latest) {
-  const thyroid = latest.get("free_t4")?.flagged ? withFreeT4Warning(match) : match;
-  const pattern = latest.get("ferritin")?.flagged ? withFerritinWarning(thyroid) : thyroid;
+  const pattern = latest.get("free_t4")?.flagged ? withFreeT4Warning(match) : match;
   return {
     ...pattern,
     matched: match.matched.map((condition) => ({
@@ -339,5 +338,6 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   }
   const active = [...current.values()];
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
+  const trends = [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
+  return full.latest.get("ferritin")?.flagged ? trends.map(withFerritinWarning) : trends;
 }

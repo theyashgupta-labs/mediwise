@@ -47,10 +47,9 @@ export function verdictCaveats(verdict: string): string[] {
 }
 
 export function hasUncheckedPages(verdict: string) {
-  const caveats = verdictCaveats(verdict);
-  return caveats.some(
+  return verdictCaveats(verdict).some(
     (sentence) =>
-      (sentence === noneChecked && !caveats.includes(fullReportAdvice)) ||
+      sentence === noneChecked ||
       unreadableRangeWarning.test(sentence) ||
       studyPageWarning.test(sentence),
   );
@@ -134,10 +133,9 @@ export function writeVerdict(
       (result) => result.markerKey === "bmi" && result.status === "unknown" && result.calibrated,
     );
     const printedBmi =
-      assessed.length === 1 &&
+      uncheckedKeys.size === 1 &&
       !readings.length &&
-      assessed[0]?.entry.key === "bmi" &&
-      assessed[0].flagged;
+      assessed.some(({ entry, flagged }) => entry.key === "bmi" && flagged);
     const advice = statusOnly && (withheldBmi || printedBmi) ? ` ${fullReportAdvice}` : "";
     return uncheckedVerdict(0, outside) + advice + warnings;
   }
