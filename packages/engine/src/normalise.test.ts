@@ -99,6 +99,76 @@ describe("printed units", () => {
     }
   });
 
+  describe.each([
+    ["WBC", "/cu.mm", 6500, 4000, 6000, 7000, 10000],
+    ["WBC", "x10^3/µL", 6.5, 4, 6, 7, 10],
+    ["Platelet count", "lakhs/cu.mm", 2.5, 1.5, 2.4, 2.6, 4],
+    ["Hemoglobin", "gm%", 14, 12, 13.5, 14.5, 17],
+    ["Hemoglobin", "g%", 14, 12, 13.5, 14.5, 17],
+    ["ESR", "mm/1st hr", 10, 0, 8, 12, 20],
+    ["ESR", "mm/h", 10, 0, 8, 12, 20],
+  ] as const)("%s in %s", (rawName, unit, value, low, lowerHigh, higherLow, high) => {
+    test.each([
+      ["below", higherLow, high],
+      ["above", low, lowerHigh],
+    ] as const)("a value %s the printed range prevents an all-clear", (_, labLow, labHigh) => {
+      const { markers, verdict } = runEngine({
+        profile,
+        values: [{ rawName, unit, value, labLow, labHigh }],
+      });
+      expect(markers).toHaveLength(1);
+      expect.soft(markers[0]!.status).not.toBe("optimal");
+      expect(verdict).not.toContain("Nothing needs to move first.");
+    });
+
+    test("the same value inside the printed range stays optimal", () => {
+      const { markers } = runEngine({
+        profile,
+        values: [{ rawName, unit, value, labLow: low, labHigh: high }],
+      });
+      expect(markers[0]?.status).toBe("optimal");
+    });
+  });
+
+  test.each([
+    ["Ascitic Fluid Analysis", "WBC", 6500, "/cu.mm"],
+    ["CSF Examination", "WBC", 6.5, "x10^3/µL"],
+    ["CSF Examination", "RBC", 5, "mill/cu.mm"],
+    ["Pleural Fluid", "Platelet count", 2.5, "lakhs/cu.mm"],
+    ["Urine Routine", "WBC", 6500, "/cu.mm"],
+    ["Urine Routine", "RBC", 5, "mill/cu.mm"],
+    ["Urine Routine", "Platelet count", 2.5, "lakhs/cu.mm"],
+  ] as const)("%s keeps %s as printed without a blood status", (panel, rawName, value, unit) => {
+    const { markers, unmapped } = runEngine({
+      profile,
+      values: [{ panel, rawName, value, unit }],
+    });
+    if (panel === "Urine Routine" && rawName === "Platelet count") {
+      expect(markers).toEqual([]);
+      expect(unmapped).toEqual([{ rawName, value, unit }]);
+    } else {
+      expect(markers).toMatchObject([{ status: "unknown", value, unit }]);
+    }
+  });
+
+  test.each([
+    ["WBC", 6500, "/cu.mm", "wbc_count", 6.5, "10^3/µL"],
+    ["WBC", 6.5, "x10^3/µL", "wbc_count", 6.5, "10^3/µL"],
+    ["RBC", 5, "mill/cu.mm", "rbc_count", 5, "10^6/µL"],
+    ["Platelet count", 2.5, "lakhs/cu.mm", "platelet_count", 250, "10^3/µL"],
+  ] as const)(
+    "%s at %d %s gets a blood status in a complete blood count",
+    (rawName, value, unit, markerKey, expected, canonicalUnit) => {
+      const { markers } = runEngine({
+        profile,
+        values: [{ panel: "Complete Blood Count", rawName, value, unit }],
+      });
+      expect(markers).toMatchObject([
+        { markerKey, value: expected, unit: canonicalUnit, status: "optimal" },
+      ]);
+    },
+  );
+
   test.each([
     ["Glucose fasting", "mg%"],
     ["Hemoglobin", "mg%"],
