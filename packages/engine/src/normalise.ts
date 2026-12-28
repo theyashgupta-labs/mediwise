@@ -13,6 +13,7 @@ export type Normalised = {
   labRange?: LabRange;
   flagged?: boolean;
   doubtfulRange?: boolean;
+  outsidePrintedRange?: boolean;
   whiteCell?: { index: number; moved: boolean; qualified: boolean };
   unreadableLabRange?: boolean;
   outsideLabRange?: { low: number; high: number; value: number };
@@ -313,6 +314,7 @@ function normaliseValue(
   if (keepUnit) item.printedIndex = index;
   if (input.flag) item.flagged = true;
   item.doubtfulRange = doubtfulRange;
+  if (input.outsidePrintedRange) item.outsidePrintedRange = true;
   if (whiteCell) item.whiteCell = whiteCell;
   if (unreadableLabRange) {
     item.unreadableLabRange = true;

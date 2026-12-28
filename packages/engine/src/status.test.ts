@@ -89,6 +89,19 @@ describe("assess", () => {
     expect(status("ldl", 140, southAsian).status).toBe("risk");
   });
 
+  test("a value outside its printed range loses only an optimal assessment", () => {
+    const reading = (value: number, outsidePrintedRange = true, profile = adult) => {
+      const { normalised } = normaliseValues([
+        { rawName: "LDL cholesterol", value, unit: ldl.unit, outsidePrintedRange },
+      ]);
+      return assess(normalised[0]!, profile).result;
+    };
+    expect(reading(90)).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
+    expect(reading(90, false).status).toBe("optimal");
+    expect(reading(140)).toEqual(reading(140, false));
+    expect(reading(140, true, southAsian)).toEqual(reading(140, false, southAsian));
+  });
+
   test("a value with no calibrated range uses the lab range", () => {
     const lab = { optimalLow: 0, optimalHigh: 130, watchLow: 0, watchHigh: 130, source: "lab" };
     const child = { ...adult, ageYears: 10 };
@@ -208,6 +221,20 @@ test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () =>
   expect(buildAttention(visits)).toMatchObject([
     { unit: "gm%", direction: "worsening", previous: { value: 6 } },
   ]);
+});
+
+test("unassessed ESR can improve without bounds", () => {
+  const row = { status: null, unit: "mm/hr", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(findMarker("esr")!, 60, 10, row)).toBe("improving");
+});
+
+test("unassessed pressure needs bounds to show improvement", () => {
+  const entry = findMarker("systolic")!;
+  const row = { status: null, unit: "mmHg", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 118, 88, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 88, { ...row, status: "unknown" })).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 130, row)).toBe("worsening");
+  expect(rowTrendDirection(entry, 130, 118, row, { low: null, high: 119 })).toBe("improving");
 });
 
 test.each([

@@ -2,11 +2,13 @@ import { expect, test, vi } from "vitest";
 import { stepUsage } from "../extraction/index.js";
 import {
   doubtfulStudyRange,
+  outsidePrintedRange,
   rangeInUnit,
   readStudies,
   shownRange,
   sizeInUnit,
   type StudyPage,
+  studyRangeFields,
   studyRequest,
 } from "./studies.service.js";
 
@@ -415,6 +417,10 @@ test.each([
   ["spleen_length", 10, "cm", "80-120", null],
   ["portal_vein_diameter", 10, "mm", "< 31", null],
   ["cbd_diameter", 5, "mm", "< 0.6", null],
+  ["portal_vein_diameter", 11, "mm", "< 1,3", null],
+  ["cbd_diameter", 6, "mm", "< 1,3", null],
+  ["portal_vein_diameter", 1.4, "mm", "< 1,3", "< 1,3"],
+  ["portal_vein_diameter", 11, "mm", "< 1,3 mm", "< 1,3 mm"],
   ["portal_vein_diameter", 11, "mm", "< 1.3", null],
   ["portal_vein_diameter", 1.4, "mm", "< 1.3", "< 1.3"],
   ["portal_vein_diameter", 11, "mm", "0.7-1.3", null],
@@ -440,6 +446,74 @@ test.each([
   },
 );
 
+test("implausible milliseconds count as outside and keep their printed unit", () => {
+  const measurement = {
+    key: "qtc_interval",
+    value: 0.48,
+    unit: "msec",
+    printedRange: "< 0.45 s",
+    valueText: null,
+  };
+  expect(studyRangeFields(measurement)).toEqual({
+    unit: "msec",
+    outsidePrintedRange: true,
+    doubtfulRange: true,
+  });
+});
+
+test.each([
+  ["liver_length", "cm", 15.5, 13, "10 cm - 15 cm"],
+  ["liver_length", "cm", 15.5, 13, "10~15 cm"],
+  ["liver_length", "cm", 15.5, 13, "less than 15 cm"],
+  ["liver_length", "cm", 15.5, 13, "below 15 cm"],
+  ["liver_length", "cm", 13, 15.5, "above 15 cm"],
+  ["qtc_interval", "ms", 445, 400, "350 ms - 440 ms"],
+  ["qtc_interval", "ms", 445, 400, "below 440 ms"],
+  ["qtc_interval", "ms", 445, 400, "350-440 ms (0.35-0.44 s)"],
+  ["pulse", "bpm", 75, 65, "60~70"],
+  ["pulse", "bpm", 95, 65, "60\u201070"],
+  ["pulse", "bpm", 75, 65, "60\u201170"],
+  ["pulse", "bpm", 75, 65, "60\u201270"],
+  ["pulse", "bpm", 75, 65, "60\u221270"],
+  ["pulse", "bpm", 75, 65, "60\u201470"],
+  ["pulse", "bpm", 95, 75, "60 beats per minute - 90 beats per minute"],
+  ["pulse", "bpm", 95, 75, "less than 90 beats per minute"],
+  ["pulse", "bpm", 95, 75, "60 beats/minute - 90 beats/minute"],
+  ["systolic_bp", "mmHg", 88, 110, "90 mmHg - 120 mmHg"],
+  ["systolic_bp", "mmHg", 88, 110, "90 mm Hg - 120 mm Hg"],
+  ["systolic_bp", "mmHg", 88, 110, "90~120 mm Hg"],
+  ["systolic_bp", "mmHg", 88, 110, "above 90 mm Hg"],
+  ["bmi", "kg/m2", 24, 21, "18.5 kg/m2 - 22.9 kg/m2"],
+  ["bmi", "kg/m2", 24, 21, "18.5~22.9 kg/m²"],
+  ["bmi", "kg/m2", 24, 21, "less than 23 kg/m2"],
+  ["liver_length", "mm", 155, 130, "10,5-15,0 cm"],
+  ["liver_length", "cm", 15.5, 13, "10,5-15,125"],
+  ["qtc_interval", "ms", 1250, 1100, "900-1,200"],
+] as const)("%s in %s compares %s and %s with %s", (key, unit, outside, inside, printedRange) => {
+  const row = { key, unit, printedRange, valueText: null };
+  expect(outsidePrintedRange({ ...row, value: outside })).toBe(true);
+  expect(outsidePrintedRange({ ...row, value: inside })).toBe(false);
+});
+
+test.each([
+  ["pulse", 75, "bpm", "100-60", false],
+  ["pulse", 75, "bpm", "70", false],
+  ["qtc_interval", 400, "ms", "0,35-0,44", false],
+  ["liver_length", 130, "mm", "10,5-15,5", false],
+  ["liver_length", 13, "cm", "100-120 mm", true],
+  ["liver_length", 13, "cm", "130-150 mm", false],
+  ["liver_length", 13, "cm", "100-130 mm", false],
+  ["liver_length", 13, "cm", "90-120", false],
+  ["qtc_interval", 400, "ms", "440-520 (50 mm/s)", true],
+  ["qtc_interval", 400, "ms", "350-450 or 460-500", false],
+  ["qtc_interval", null, "ms", "440-520", false],
+] as const)(
+  "%s compares %s %s only with clean bounds in %s",
+  (key, value, unit, printedRange, expected) => {
+    expect(outsidePrintedRange({ key, value, unit, printedRange, valueText: null })).toBe(expected);
+  },
+);
+
 test.each([
   ["qtc_interval", null, "ms", null, false],
   ["qtc_interval", null, "ms", "< 0.45 s", false],
@@ -447,6 +521,10 @@ test.each([
   ["qtc_interval", 480, "ms", "0.35 - 0.45 s", true],
   ["qtc_interval", 410, "ms", "0.35 - 0.45", true],
   ["qtc_interval", 0.48, "ms", "< 0.45 s", true],
+  ["pr_interval", 90, "ms", "> 0.12 s", true],
+  ["qtc_interval", 0.4, "ms", "0.35-0.45 (25 mm/s)", true],
+  ["qtc_interval", 400, "ms", "350-450 (25 mm/s)", false],
+  ["qtc_interval", 400, "ms", "0.35-0.45 s (50 mm/s)", false],
   ["pr_interval", 100, "s", "> 120 ms", true],
   ["qtc_interval", 0.41, "s", "350-450 ms", false],
   ["portal_vein_diameter", 11, "mm", "< 1.3 cm", true],
@@ -464,10 +542,21 @@ test.each([
   ["120~90 deg", null],
   ["120~90 degrees", null],
   ["0.45~0.35 sec", null],
-  ["< 13 mm ~ 1.3", "< 13 mm ~ 1.3"],
-  ["< 450 ms ~ 0.45", "< 450 ms ~ 0.45"],
+  ["< 13 mm ~ 1.3", null],
+  ["< 450 ms ~ 0.45", null],
+  ["< 12 cm ~ 9", null],
+  ["< 450 ~ 350 msec", null],
+  ["< 120 degrees ~ 90", null],
+  ["< 100 ~ 60 bpm", null],
+  ["< 100~60 /min", null],
+  ["< 100~60 beats/min", null],
+  ["< 60 bpm ~ 100", "< 60 bpm ~ 100"],
   ["120~90\u00b0", null],
   ["< 120~90", null],
+  ["< 120~90 mm", null],
+  ["< 120~90 deg", null],
+  ["< 90~120 mm", "< 90~120 mm"],
+  ["< 90~120 deg", "< 90~120 deg"],
   ["< 35 ~ 3.5 mV", "< 35 ~ 3.5 mV"],
   ["< 450 ~ 0.45 s", "< 450 ~ 0.45 s"],
   ["< 455 ms ~ 0.45 s", "< 455 ms ~ 0.45 s"],

@@ -292,7 +292,9 @@ export function rowTrendDirection(
   entry: Marker,
   previous: number,
   latest: number,
-  row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
+  row: Pick<VisitMarker, "unit" | "calibratedLow" | "calibratedHigh"> & {
+    status: MarkerStatus | null;
+  },
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
   history?: { baseline: typeof row; skipped: (typeof row)[] },
 ): TrendDirection {
@@ -307,7 +309,18 @@ export function rowTrendDirection(
   }
   const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
   if (direction !== "improving") return direction;
-  if (heldCountKey({ ...row, markerKey: entry.key, value: latest })) return "stable";
+  const status = row.status === "unknown" ? null : row.status;
+  if (heldCountKey({ ...row, status, markerKey: entry.key, value: latest })) return "stable";
+  if (
+    entry.category === "vitals" &&
+    (row.status === null || row.status === "unknown") &&
+    row.calibratedLow === null &&
+    row.calibratedHigh === null &&
+    optimal.low === null &&
+    optimal.high === null &&
+    entry.ranges.length > 0
+  )
+    return "stable";
   if (isPrintedSpelling(entry, row.unit) && !assessed(row)) return "stable";
   if (!history) return direction;
   const { baseline, skipped } = history;
@@ -369,7 +382,10 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    if (item.printed && status === "optimal") {
+    if (item.outsidePrintedRange && status === "optimal") {
+      status = "unknown";
+      calibrated = null;
+    } else if (item.printed && status === "optimal") {
       const count = isCountMarker(entry.key);
       if (
         !labRange ||
