@@ -1,4 +1,11 @@
-import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
+import {
+  rankReportFindings,
+  reopenedAlert,
+  restoreReportFindings,
+  settleFinding,
+  storedFindingQuestion,
+  type Visit,
+} from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
@@ -175,199 +182,6 @@ const storedAlert = {
 const question =
   'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
 
-const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
-
-test.each([
-  { name: "settleStored", settle: settleStored, state: "confirmed" },
-  { name: "settleReport", settle: settleReport, state: "confirmed" },
-  { name: "settleStored", settle: settleStored, state: "absent" },
-  { name: "settleReport", settle: settleReport, state: "absent" },
-])("$name keeps the scan question when the uric acid repeat is $state", ({ settle, state }) => {
-  const impression = "Uric acid calculus in the left kidney.";
-  const study = { ...originalStudy, bodyRegion: "Abdomen", impression };
-  const urate = {
-    ...risk.markers[0]!,
-    markerKey: "uric_acid",
-    value: 9.5,
-    unit: "mg/dL",
-    calibratedHigh: 7,
-  };
-  const current = { ...risk, studies: [study], markers: [urate] };
-  const repeats = [
-    { ...optimal, studies: [], markers: [{ ...urate, value: 5, status: "optimal" as const }] },
-    { ...newerRisk, studies: [], markers: [urate] },
-  ];
-  const findings = [
-    {
-      ...storedAlert,
-      title: `Your ultrasound report says: "${impression}"`,
-      body: "Ask your doctor about this line of the report.",
-    },
-    {
-      ...storedRisk.findings[0]!,
-      title: "Uric acid 9.5 mg/dL has risk status",
-      citedKeys: [urate.markerKey],
-    },
-  ];
-  const studyQuestion = `My ultrasound report says: "${impression}" What does this line mean for me?`;
-  const markerQuestion = "My Uric acid is 9.5 mg/dL. Should we retest or investigate?";
-  const result = settle(
-    earlierId,
-    { current, later: state === "absent" ? [] : repeats, typicalGap: null },
-    { findings, doctorQuestions: [studyQuestion, ...sixQuestions], narrative: null },
-  );
-  expect(result.doctorQuestions).toEqual([
-    studyQuestion,
-    ...sixQuestions.slice(0, 5),
-    markerQuestion,
-  ]);
-});
-
-test.each([
-  { name: "settleStored", settle: settleStored },
-  { name: "settleReport", settle: settleReport },
-])("$name keeps the scan question without a stored uric acid finding", ({ settle }) => {
-  const impression = "Uric acid calculus in the left kidney.";
-  const study = { ...originalStudy, bodyRegion: "Abdomen", impression };
-  const urate = {
-    ...risk.markers[0]!,
-    markerKey: "uric_acid",
-    value: 7.5,
-    unit: "mg/dL",
-    status: "watch" as const,
-    calibratedHigh: 7,
-  };
-  const current = { ...risk, studies: [study], markers: [...risk.markers, urate] };
-  const alert = {
-    ...storedAlert,
-    title: `Your ultrasound report says: "${impression}"`,
-    body: "Ask your doctor about this line of the report.",
-  };
-  const studyQuestion = `My ultrasound report says: "${impression}" What does this line mean for me?`;
-  const result = settle(
-    earlierId,
-    { current, later: [], typicalGap: null },
-    {
-      findings: [alert, ...storedRisk.findings],
-      doctorQuestions: [studyQuestion, ...sixQuestions],
-      narrative: null,
-    },
-  );
-  expect(result.doctorQuestions).toEqual([
-    studyQuestion,
-    ...sixQuestions.slice(0, 5),
-    riskQuestion,
-  ]);
-});
-
-describe("stored X-ray and CT alerts with the same impression", () => {
-  const xray = {
-    ...originalStudy,
-    kind: "xray",
-    bodyRegion: "Chest",
-    impression: "Mass seen.",
-  };
-  const ct = { ...xray, id: "ct", kind: "ct" };
-  const normalXray = {
-    ...later,
-    reportId: laterId,
-    linked: true,
-    studies: [{ ...repeat, kind: "xray", bodyRegion: "Chest", impression: "Normal study." }],
-  };
-  const body = "Ask your doctor about this line of the report.";
-  const findings = [
-    { ...storedAlert, body, title: 'Your X-ray report says: "Mass seen."' },
-    {
-      ...storedAlert,
-      body,
-      title: 'Your CT scan report says: "Mass seen."',
-      citedStudyIds: [ct.id],
-    },
-  ];
-  const xrayQuestion = 'My X-ray report says: "Mass seen." What does this line mean for me?';
-  const ctQuestion = 'My CT scan report says: "Mass seen." What does this line mean for me?';
-  const current = { ...earlier, studies: [xray, ct] };
-
-  test.each([
-    {
-      name: "settleStored",
-      settle: settleStored,
-      dismissed: false,
-      count: 6,
-      markers: [],
-      extra: [],
-    },
-    {
-      name: "settleReport",
-      settle: settleReport,
-      dismissed: false,
-      count: 5,
-      markers: risk.markers,
-      extra: [riskQuestion],
-    },
-    {
-      name: "settleStored",
-      settle: settleStored,
-      dismissed: true,
-      count: 6,
-      markers: [],
-      extra: [xrayQuestion],
-    },
-    {
-      name: "settleReport",
-      settle: settleReport,
-      dismissed: true,
-      count: 5,
-      markers: risk.markers,
-      extra: [riskQuestion, xrayQuestion],
-    },
-  ])(
-    "$name keeps all six questions alongside the CT question when dismissed is $dismissed",
-    ({ settle, dismissed, count, markers, extra }) => {
-      const doctorQuestions = sixQuestions.slice(0, count);
-      const later = dismissed ? [] : [normalXray];
-      const result = settle(
-        earlierId,
-        { current: { ...current, markers }, later, typicalGap: null },
-        {
-          findings: dismissed
-            ? [{ ...findings[0]!, body: storedAlert.body }, findings[1]!]
-            : findings,
-          doctorQuestions: dismissed ? [ctQuestion, ...doctorQuestions] : doctorQuestions,
-          narrative: null,
-        },
-      );
-      expect(result.doctorQuestions).toEqual([...extra, ctQuestion, ...doctorQuestions]);
-      if (settle === settleReport) expect(result).not.toHaveProperty("sharedLineQuestions");
-    },
-  );
-
-  test.each([
-    { action: "keeps", doctorQuestions: [xrayQuestion, ctQuestion] },
-    { action: "restores", doctorQuestions: [] },
-  ])("a normal chest X-ray $action the CT question", ({ doctorQuestions }) => {
-    const result = settleStored(
-      earlierId,
-      { current, later: [normalXray], typicalGap: null },
-      { findings, doctorQuestions, narrative: null },
-    );
-    expect(result.settled).toMatchObject([{ title: findings[0]!.title, state: "settled" }]);
-    expect(result.findings).toMatchObject([{ citedStudyIds: [ct.id] }]);
-    expect(result.doctorQuestions).toEqual([ctQuestion]);
-  });
-
-  test("without a later study missing questions for different lines stay absent", () => {
-    const studies = [xray, { ...ct, impression: "Nodule seen." }];
-    const other = { ...findings[1]!, title: 'Your CT scan report says: "Nodule seen."' };
-    const result = settleStored(
-      earlierId,
-      { current: { ...current, studies }, later: [], typicalGap: null },
-      { findings: [findings[0]!, other], doctorQuestions: [], narrative: null },
-    );
-    expect(result.doctorQuestions).toEqual([]);
-  });
-});
-
 const reopenedChange = {
   ...storedRisk.findings[0]!,
   kind: "change" as const,
@@ -389,6 +203,134 @@ test("restored marker questions follow open questions without moving their findi
     ...doctorQuestions,
     "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?",
   ]);
+});
+
+const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+
+describe("open study questions after report settlement", () => {
+  const xray = { ...originalStudy, kind: "xray", bodyRegion: "Chest", impression: "Mass seen." };
+  const ct = { ...xray, kind: "ct", id: "ct" };
+  const current = { ...earlier, studies: [xray, ct] };
+  const normalXray = {
+    ...later,
+    linked: true,
+    reportId: laterId,
+    studies: [{ ...repeat, kind: "xray", bodyRegion: "Chest", impression: "Normal study." }],
+  };
+  const normalCt = {
+    ...normalXray,
+    date: "2025-02-12",
+    reportId: "repeat-ct",
+    studies: [{ ...normalXray.studies[0]!, kind: "ct", id: "ct2", performedAt: "2025-02-12" }],
+  };
+  const xrayQuestion = 'My X-ray report says: "Mass seen." What does this line mean for me?';
+  const ctQuestion = 'My CT scan report says: "Mass seen." What does this line mean for me?';
+  const { findings } = restoreReportFindings(current, [], [], [], null);
+  const sequence = { current, later: [normalXray], typicalGap: null };
+
+  test("a normal chest X-ray leaves only the CT question for the same impression", () => {
+    const result = settleReport(earlierId, sequence, {
+      findings,
+      doctorQuestions: [xrayQuestion, ctQuestion],
+      narrative: null,
+    });
+    expect(result.doctorQuestions).toEqual([ctQuestion]);
+    expect(result.reopenedQuestions).toEqual([]);
+  });
+
+  test("a missing CT question returns until a normal chest CT settles it", () => {
+    const stored = { findings, doctorQuestions: [xrayQuestion], narrative: null };
+    const result = settleReport(earlierId, sequence, stored);
+    expect(result.doctorQuestions).toEqual([ctQuestion]);
+    expect(result.reopenedQuestions).toEqual([ctQuestion]);
+    const both = { ...sequence, later: [normalXray, normalCt] };
+    expect(settleReport(earlierId, both, stored).doctorQuestions).toEqual([]);
+  });
+
+  test("the CT question precedes all six stored questions", () => {
+    const result = settleReport(earlierId, sequence, {
+      findings,
+      doctorQuestions: sixQuestions,
+      narrative: null,
+    });
+    expect(result.doctorQuestions).toEqual([ctQuestion, ...sixQuestions]);
+  });
+
+  function* reportCases() {
+    const pelvis = { ...xray, id: "pelvis", bodyRegion: "Pelvis" };
+    const kidney = {
+      ...ct,
+      id: "kidney",
+      bodyRegion: "Abdomen",
+      impression: "Uric acid calculus in the left kidney.",
+    };
+    const urate = { ...risk.markers[0]!, markerKey: "uric_acid", value: 11, unit: "mg/dL" };
+    const clear = {
+      ...optimal,
+      studies: [],
+      markers: [{ ...urate, status: "optimal" as const, value: 5 }],
+    };
+    const confirmed = { ...newerRisk, studies: [], markers: [urate] };
+    const repeats = [
+      [],
+      [normalXray],
+      [normalCt],
+      [normalXray, normalCt],
+      [clear],
+      [clear, confirmed],
+    ];
+    const pool = [xrayQuestion, ctQuestion, ...sixQuestions];
+    for (const studies of [[xray, ct], [xray, ct, pelvis], [kidney], [xray, ct, pelvis, kidney]]) {
+      const visit = { ...current, studies, markers: [urate] };
+      const initial = restoreReportFindings(visit, [], [], [], null);
+      for (const staleStudies of [false, true]) {
+        for (const staleMarker of [false, true]) {
+          const saved = initial.findings.map((row) => {
+            const stale = row.kind === "study_alert" ? staleStudies : staleMarker;
+            return stale ? { ...row, body: storedRisk.findings[0]!.body } : row;
+          });
+          for (let count = 0; count <= pool.length; count++) {
+            const questions = pool.slice(0, count);
+            for (const later of repeats) {
+              yield { visit, later, saved, questions };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  test("only missing open study questions precede the ranked questions", () => {
+    let withExtra = 0;
+    for (const { visit, later, saved, questions } of reportCases()) {
+      const input = { current: visit, later, typicalGap: null };
+      const restored = restoreReportFindings(visit, saved, questions, later, null);
+      const settled = settleStored(earlierId, input, { ...restored, narrative: null });
+      const ranked = rankReportFindings(
+        settled.findings,
+        settled.doctorQuestions,
+        restored.restoredQuestions,
+      );
+      const result = settleReport(earlierId, input, {
+        findings: saved,
+        doctorQuestions: questions,
+        narrative: null,
+      });
+      const start = result.doctorQuestions.length - ranked.doctorQuestions.length;
+      expect(result.doctorQuestions.slice(start)).toEqual(ranked.doctorQuestions);
+      const extra = result.doctorQuestions.slice(0, start);
+      const open = ranked.findings
+        .filter((row) => row.kind === "study_alert")
+        .map((row) => storedFindingQuestion(row, visit));
+      expect(new Set(extra).size).toBe(extra.length);
+      for (const text of extra) {
+        expect(open).toContain(text);
+        expect(ranked.doctorQuestions).not.toContain(text);
+      }
+      if (extra.length) withExtra++;
+    }
+    expect(withExtra).toBeGreaterThan(0);
+  });
 });
 
 const changeQuestion =

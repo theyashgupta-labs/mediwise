@@ -116,60 +116,6 @@ function laterWith(changes: Partial<LaterVisit>, impression?: string): LaterVisi
   return { ...later, studies, ...changes };
 }
 
-describe("studies with the same impression", () => {
-  const xray = {
-    ...earlierStudy!,
-    kind: "xray",
-    bodyRegion: "Chest",
-    impression: "Mass seen.",
-  };
-  const ct = { ...xray, id: "ct", kind: "ct" };
-  const current = { ...earlier, markers: [], studies: [xray, ct] };
-  const normalXray = laterWith({
-    markers: [],
-    studies: [{ ...xray, id: "repeat-xray", impression: "Normal study." }],
-  });
-  const xrayQuestion = 'My X-ray report says: "Mass seen." What does this line mean for me?';
-  const ctQuestion = 'My CT scan report says: "Mass seen." What does this line mean for me?';
-
-  test("a normal chest X-ray leaves the chest CT question open", () => {
-    const { findings, doctorQuestions } = buildFindings(current, [], [], [normalXray]);
-    expect(findings).toMatchObject([
-      { citedStudyIds: [ct.id], askDoctor: ctQuestion },
-      { citedStudyIds: [xray.id], settlement: { state: "settled" } },
-    ]);
-    expect(findings[0]?.settlement).toBeUndefined();
-    expect(doctorQuestions).toEqual([ctQuestion]);
-    expect(doctorQuestions).not.toContain(xrayQuestion);
-  });
-
-  test("a normal chest X-ray and a normal chest CT settle both alerts and questions", () => {
-    const normalCt = laterWith({
-      reportId: "repeat-ct-report",
-      date: "2025-03-25",
-      markers: [],
-      studies: [{ ...ct, id: "repeat-ct", impression: "Normal study." }],
-    });
-    const { findings, doctorQuestions } = buildFindings(current, [], [], [normalXray, normalCt]);
-    expect(findings).toMatchObject([
-      { citedStudyIds: [xray.id], settlement: { state: "settled" } },
-      { citedStudyIds: [ct.id], settlement: { state: "settled" } },
-    ]);
-    expect(doctorQuestions).toEqual([]);
-  });
-
-  test("a normal chest X-ray leaves the identical pelvic X-ray question open", () => {
-    const pelvis = { ...xray, id: "pelvis", bodyRegion: "Pelvis" };
-    const report = { ...current, studies: [xray, pelvis] };
-    const { findings, doctorQuestions } = buildFindings(report, [], [], [normalXray]);
-    expect(findings).toMatchObject([
-      { citedStudyIds: [pelvis.id], askDoctor: xrayQuestion },
-      { citedStudyIds: [xray.id], settlement: { state: "settled" } },
-    ]);
-    expect(doctorQuestions).toEqual([xrayQuestion]);
-  });
-});
-
 describe("repeatsMarker", () => {
   test("in a weekly history only a recheck of a watch or risk value within 30 days is a repeat", () => {
     expect(repeatsMarker(7, "optimal", 7)).toBe(false);

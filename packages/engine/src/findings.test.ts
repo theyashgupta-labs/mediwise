@@ -812,54 +812,6 @@ describe("study alerts", () => {
   });
 });
 
-test.each(["buildFindings", "restoreMissingRisks"])(
-  "%s keeps all six questions when a CT and a settled X-ray share a line",
-  (step) => {
-    const labs = visit("2025-02-10", [
-      marker("tsh", 10, "µIU/mL", "risk"),
-      marker("vitamin_d", 9, "ng/mL", "risk"),
-      marker("vitamin_b12", 110, "pg/mL", "risk"),
-      marker("hba1c", 9, "%", "risk"),
-      marker("creatinine", 3, "mg/dL", "risk"),
-      marker("uric_acid", 11, "mg/dL", "risk"),
-    ]);
-    const xray = {
-      id: "xray",
-      kind: "xray",
-      bodyRegion: "Chest",
-      impression: "Mass seen.",
-      measurements: [],
-    };
-    const ct = { ...xray, id: "ct", kind: "ct" };
-    const later = {
-      ...visit("2025-02-11", []),
-      reportId: "repeat",
-      linked: true,
-      studies: [{ ...xray, id: "repeat", impression: "Normal study." }],
-    };
-    const report = { ...labs, studies: [xray, ct] };
-    const rebuilt = buildFindings(report, [], [], [later]);
-    const baseline = buildFindings(labs, [], []);
-    expect(baseline.doctorQuestions).toHaveLength(6);
-    const pressure = marker("systolic_bp", 165, "mmHg", "risk");
-    const current = { ...report, markers: [...labs.markers, pressure] };
-    const previous = [{ kind: "risk" as const, citedKeys: ["systolic_bp"] }];
-    const restore = (built: typeof rebuilt) => restoreMissingRisks(current, previous, built);
-    const question = 'My CT scan report says: "Mass seen." What does this line mean for me?';
-    if (step === "buildFindings") {
-      expect(rebuilt.doctorQuestions).toEqual([question, ...baseline.doctorQuestions]);
-    } else {
-      const expected = restore(baseline).doctorQuestions;
-      expect(expected[0]).toContain("165 mmHg");
-      expect(restore(rebuilt).doctorQuestions).toEqual([
-        expected[0],
-        question,
-        ...expected.slice(1),
-      ]);
-    }
-  },
-);
-
 test("only omitted risk changes with a current risk marker get a standalone risk", () => {
   const current = visit("2025-02-10", [
     marker("systolic_bp", 165, "mmHg", "risk"),

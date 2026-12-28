@@ -12,13 +12,7 @@ import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
-import {
-  clearStudy,
-  cystGone,
-  droppedStudyQuestions,
-  openQuestions,
-  settleFinding,
-} from "./sequence.js";
+import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
 import { deviation, trendDirection } from "./status.js";
 import type {
   FindingDraft,
@@ -724,10 +718,8 @@ export function rankReportFindings<T extends ReportFinding>(
   findings: T[],
   questions: string[],
   restored: string[] = [],
-  onTop: string[] = [],
 ) {
-  const counted = questions.filter((question) => !onTop.includes(question));
-  const available = Math.max(0, maxDoctorQuestions - counted.length);
+  const available = Math.max(0, maxDoctorQuestions - questions.length);
   const extra = [...new Set(restored)].filter((question) => !questions.includes(question));
   return {
     findings: findings.toSorted((a, b) => priority(a) - priority(b)),
@@ -835,7 +827,7 @@ export function restoreMissingRisks(
     ],
     doctorQuestions: [...new Set([...questions, ...rebuilt.doctorQuestions])].slice(
       0,
-      Math.max(maxDoctorQuestions, questions.length) + (rebuilt.sharedLineQuestions?.length ?? 0),
+      Math.max(maxDoctorQuestions, questions.length),
     ),
   };
 }
@@ -938,15 +930,9 @@ export function buildFindings(
   const settled = findings.flatMap(({ settlement }) =>
     settlement?.state === "settled" ? [settlement] : [],
   );
-  const list = openQuestions([...questions], settled).slice(0, maxDoctorQuestions);
-  const asked = findings.flatMap(({ kind, askDoctor }) =>
-    kind === "study_alert" && askDoctor ? [askDoctor] : [],
-  );
-  const sharedLineQuestions = droppedStudyQuestions(asked, list, settled);
   return {
     findings,
-    doctorQuestions: [...sharedLineQuestions, ...list],
-    ...(sharedLineQuestions.length > 0 && { sharedLineQuestions }),
+    doctorQuestions: openQuestions([...questions], settled).slice(0, maxDoctorQuestions),
     headline: alertHeadline(current, findings),
   };
 }

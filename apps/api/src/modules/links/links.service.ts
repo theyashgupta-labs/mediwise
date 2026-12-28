@@ -1,9 +1,7 @@
 import {
   alertHeadline,
   alertHeadlineStart,
-  catalogWithStudiesByKey,
   daysBetween,
-  droppedStudyQuestions,
   type FindingDraft,
   type LaterVisit,
   maxDoctorQuestions,
@@ -211,35 +209,9 @@ export function settleStored(
     (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
-  const settlements = settled.map(({ settlement }) => settlement);
-  const markerKeys = new Set([
-    ...current.markers.map(({ markerKey }) => markerKey),
-    ...stored.findings.flatMap(({ kind, citedKeys }) =>
-      kind === "risk" || kind === "change" ? citedKeys : [],
-    ),
-  ]);
-  const markerSubjects = [...markerKeys].flatMap((key) => {
-    const subject = catalogWithStudiesByKey.get(key)?.name;
-    return subject ? [{ subject }] : [];
-  });
-  const quotes = states.flatMap(({ finding }) => {
-    if (finding.kind !== "study_alert") return [];
-    const id = finding.citedStudyIds[0];
-    const subject = / report says: "(.+)"$/.exec(finding.title)?.[1];
-    return id && subject ? [{ id, subject }] : [];
-  });
-  const onTop = new Set<string>();
-  for (const { finding, reopened } of open) {
-    if (finding.kind !== "study_alert") continue;
-    const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
-    if (!question) continue;
-    const others = quotes.filter(({ id }) => id !== finding.citedStudyIds[0]);
-    const subjects = [...settlements, ...others, ...markerSubjects];
-    if (droppedStudyQuestions([question], [], subjects).length) onTop.add(question);
-  }
   let doctorQuestions = openQuestions(
-    stored.doctorQuestions.filter((question) => !retired.has(question) && !onTop.has(question)),
-    settlements,
+    stored.doctorQuestions.filter((question) => !retired.has(question)),
+    settled.map(({ settlement }) => settlement),
   );
   if (alerts.length || markers.length) {
     const openAlerts = new Set<string>();
@@ -266,10 +238,9 @@ export function settleStored(
       ...available,
       ...markers,
     ]);
-    const keep = new Set([...priority].filter((q) => !onTop.has(q)).slice(0, maxDoctorQuestions));
+    const keep = new Set([...priority].slice(0, maxDoctorQuestions));
     doctorQuestions = wanted.filter((question) => keep.has(question));
   }
-  const sharedLineQuestions = [...onTop];
   return {
     findings: open
       .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
@@ -284,12 +255,14 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions: [...sharedLineQuestions, ...doctorQuestions],
-    sharedLineQuestions,
+    doctorQuestions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }
 
+/**
+ * Add missing study questions after ranking so they cannot displace a ranked question.
+ */
 export function settleReport(
   reportId: string,
   sequence: Sequence,
@@ -303,21 +276,25 @@ export function settleReport(
     later,
     typicalGap,
   );
-  const { sharedLineQuestions, ...settled } = settleStored(reportId, sequence, {
-    ...restored,
-    narrative: stored.narrative,
-  });
-  return {
+  const settled = settleStored(reportId, sequence, { ...restored, narrative: stored.narrative });
+  const result = {
     ...settled,
     reopenedQuestions: settled.doctorQuestions.filter(
       (question) => !restored.doctorQuestions.includes(question),
     ),
-    ...rankReportFindings(
-      settled.findings,
-      settled.doctorQuestions,
-      restored.restoredQuestions,
-      sharedLineQuestions,
-    ),
+    ...rankReportFindings(settled.findings, settled.doctorQuestions, restored.restoredQuestions),
+  };
+  const asked = result.findings.flatMap((finding) =>
+    finding.kind === "study_alert" ? (storedFindingQuestion(finding, current) ?? []) : [],
+  );
+  const extra = [...new Set(asked)].filter((text) => !result.doctorQuestions.includes(text));
+  return {
+    ...result,
+    doctorQuestions: [...extra, ...result.doctorQuestions],
+    reopenedQuestions: [
+      ...result.reopenedQuestions,
+      ...extra.filter((question) => !restored.doctorQuestions.includes(question)),
+    ],
   };
 }
 

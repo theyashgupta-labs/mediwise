@@ -187,7 +187,6 @@ export {
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {
   daysBetween,
-  droppedStudyQuestions,
   openQuestions,
   repeatMarkerDays,
   repeatStudyDays,

@@ -926,15 +926,3 @@ export function openQuestions(questions: string[], settled: Pick<Settlement, "su
   }
   return [...open, ...partial];
 }
-
-/** A shared impression must not cost another question its place at the display limit. */
-export function droppedStudyQuestions(
-  asked: string[],
-  kept: string[],
-  settled: Pick<Settlement, "subject">[],
-) {
-  return [...new Set(asked)].filter(
-    (question) =>
-      !kept.includes(question) && settled.some(({ subject }) => question.includes(subject)),
-  );
-}
