@@ -167,15 +167,16 @@ export function normaliseValues(values: EngineValue[]): {
   unmapped: UnmappedValue[];
   repeats: Normalised[];
   doubtfulUnmapped: boolean;
+  flaggedUnmapped: boolean;
 } {
   const normalised: Normalised[] = [];
   const repeats: Normalised[] = [];
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
   let doubtfulUnmapped = false;
+  let flaggedUnmapped = false;
   for (const [index, input] of values.entries()) {
     const doubtfulRange =
-      !!input.flag ||
       input.doubtfulRange === true ||
       (typeof input.value === "number" &&
         ((input.labLow !== undefined && input.value < input.labLow) ||
@@ -187,6 +188,7 @@ export function normaliseValues(values: EngineValue[]): {
       findMarker(input.rawName, input.panel, input.value);
     if (!resolved) {
       doubtfulUnmapped ||= doubtfulRange;
+      flaggedUnmapped ||= !!input.flag;
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
       continue;
     }
@@ -258,5 +260,5 @@ export function normaliseValues(values: EngineValue[]): {
       repeats.push(item);
     }
   }
-  return { normalised, unmapped, repeats, doubtfulUnmapped };
+  return { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped };
 }

@@ -34,6 +34,16 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  test("the thyroid trend identifies a withheld free T4 in the restored history", () => {
+    const report = visit("a", "2026-01-01", [
+      row("tsh", 6, "watch", [0.45, 4.12], "µIU/mL"),
+      row("free_t4", 1.2, null, [0.9, 1.7], "ng/dL"),
+    ]);
+    expect(trend([report], "subclinical_hypothyroidism")?.description).toContain(
+      "MediWise could not check free T4.",
+    );
+  });
+
   const watchA1c = row("hba1c", 6.2, "watch", [null, 5.6], "%");
   const riskA1c = row("hba1c", 7, "risk", [null, 5.6], "%");
   const watchGlucose = row("glucose_fasting", 110, "watch", [70, 99], "mg/dL");

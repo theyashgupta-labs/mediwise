@@ -250,6 +250,10 @@ const hindiQuestions = new Map([
     "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?",
     "मेरा TSH ज़्यादा है लेकिन मेरा free T4 रेंज में है। क्या हमें 8 से 12 हफ़्ते में दोबारा टेस्ट करना चाहिए?",
   ],
+  [
+    "My TSH is high. Should we retest in 8 to 12 weeks?",
+    "मेरा TSH ज़्यादा है। क्या हमें 8 से 12 हफ़्ते में दोबारा टेस्ट करना चाहिए?",
+  ],
   ["Should I have an anti-TPO antibody test?", "क्या मुझे anti-TPO एंटीबॉडी टेस्ट कराना चाहिए?"],
   [
     "Could my TSH and free T4 values point to an underactive thyroid?",

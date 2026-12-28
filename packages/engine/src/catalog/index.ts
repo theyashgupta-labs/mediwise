@@ -146,6 +146,7 @@ export { studyMarkers } from "./studies.js";
 export {
   devanagariWordCount,
   type FollowUpText,
+  freeT4Question,
   hindiCopyProblems,
   hindiSentences,
   lifestyleText,
@@ -156,4 +157,5 @@ export {
   type PatternText,
   textLocales,
   type TextLocale,
+  withFreeT4Warning,
 } from "./text.js";

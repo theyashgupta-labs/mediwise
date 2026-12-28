@@ -749,6 +749,17 @@ test.each([true, false])("only an older flag affects verdict change (older=%s)",
   });
 });
 
+test("a withheld white cell count keeps the warning for a rising unbounded trend", async () => {
+  const base = { markerKey: "eosinophils_abs", unit: "10^3/µL", calibratedHigh: 0.5 };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 0.2, status: "optimal" },
+    { ...base, reportId: ids.second, value: 0.3, status: null },
+  );
+  const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "worsening", latestStatus: "unknown" });
+});
+
 test("Trends and Compare combine page and range warnings across reports", async () => {
   store.reports[0]!.verdict = "Lab ranges that we could not read: 1.";
   const trends = `/trends?profileId=${ids.profile}`;
@@ -760,4 +771,33 @@ test("Trends and Compare combine page and range warnings across reports", async 
   for (const path of [trends, compare]) {
     expect((await json(path)).body).toMatchObject({ unchecked: true, uncheckedCause: "both" });
   }
+});
+
+test.each([
+  ["Negative", null, "Positive", "risk", "worsened"],
+  ["Inconclusive", null, "Positive", "risk", "same"],
+  ["Positive", "risk", "Negative", null, "same"],
+] as const)(
+  "Compare reads %s with status %s followed by %s with status %s as %s",
+  async (valueA, statusA, valueB, statusB, verdictChange) => {
+    const base = { markerKey: "hbsag", value: null, unit: null };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...base, reportId: ids.first, valueText: valueA, status: statusA },
+      { ...base, reportId: ids.second, valueText: valueB, status: statusB },
+    );
+    const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+    expect(body.groups).toMatchObject([{ rows: [{ valueA, valueB, verdictChange }] }]);
+  },
+);
+
+test("an old unchecked eosinophil count without bounds cannot report improvement", async () => {
+  const base = { markerKey: "eosinophils_abs", unit: "10^3/µL" };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...base, reportId: ids.first, value: 0.4, status: "optimal", calibratedHigh: 0.5 },
+    { ...base, reportId: ids.second, value: 0.3, status: null },
+  );
+  const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
+  expect(trend.body).toMatchObject({ direction: "stable", latestStatus: "unknown" });
 });

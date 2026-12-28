@@ -29,6 +29,7 @@ export function statusSentence(
   status: Status,
   deviation: number | null,
   hasWatch: boolean,
+  withheld = false,
 ) {
   const t = markersMessages(getT());
   const side = t.side[!deviation ? "outside" : deviation > 0 ? "above" : "below"];
@@ -41,7 +42,7 @@ export function statusSentence(
     case "risk":
       return t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"]);
     case "unknown":
-      return t.sentence.unknown;
+      return withheld ? t.sentence.withheld : t.sentence.unknown;
   }
 }
 

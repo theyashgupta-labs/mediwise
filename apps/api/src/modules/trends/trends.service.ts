@@ -5,6 +5,7 @@ import {
   derived,
   fitsSeries,
   isFlaggedOptimal,
+  isWhiteCell,
   type Marker,
   markers,
   repeatsMarker,
@@ -71,6 +72,10 @@ function statusOf(row: StoredRow): Status {
   return row.status ?? "unknown";
 }
 
+function textRank(row: StoredRow) {
+  return isFlaggedOptimal(row) ? 0.5 : statusRank[statusOf(row)];
+}
+
 /** The engine converts only toward catalog units, so return null for incompatible comparisons. */
 function valueInUnit(entry: Marker, row: StoredRow, unit: string | null) {
   if (row.value === null) return row.valueText;
@@ -116,10 +121,19 @@ function toSeries(
   const typicalGap = typicalGapDays(ordered.map(visitDate));
   type Found = { report: StoredReport; row: StoredRow; value: number };
   const byDate = new Map<string, Found[]>();
+  const texts = new Map<string, { report: StoredReport; row: StoredRow; value: string }>();
   for (const report of ordered) {
     const row = picked.get(report.id)?.get(entry.key);
-    if (!row || row.value === null) continue;
+    if (!row) continue;
     const date = visitDate(report);
+    if (row.value === null) {
+      if (!entry.textRules || !row.valueText) continue;
+      const prior = texts.get(date);
+      if (!prior || textRank(row) >= textRank(prior.row)) {
+        texts.set(date, { report, row, value: row.valueText });
+      }
+      continue;
+    }
     byDate.set(date, [...(byDate.get(date) ?? []), { report, row, value: row.value }]);
   }
   const groups = [...byDate.values()];
@@ -142,6 +156,16 @@ function toSeries(
     );
   });
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
+  const direction = () => {
+    if (!last || !previous) return "stable" as const;
+    const move = (bounds: typeof optimal) =>
+      rowTrendDirection(entry, previous.value, last.value, last.row, bounds);
+    const calibrated = move(optimal);
+    if (!isWhiteCell(entry.key) || last.row.status !== null) return calibrated;
+    const unbounded = move({ low: null, high: null });
+    if (unbounded === "worsening" || calibrated === "worsening") return "worsening" as const;
+    return "stable" as const;
+  };
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -149,6 +173,15 @@ function toSeries(
     category: entry.category,
     unit: latest?.unit ?? null,
     precision: entry.precision,
+    ...(texts.size > 0 && {
+      textPoints: [...texts].map(([date, { report, row, value }]) => ({
+        reportId: report.id,
+        date,
+        value,
+        status: statusOf(row),
+        flagged: isFlaggedOptimal(row),
+      })),
+    }),
     points: days.map(({ report, row, value, sameDay }, index) => ({
       reportId: report.id,
       labName: row.labName,
@@ -172,8 +205,7 @@ function toSeries(
     labCount: new Set(days.map(({ row }) => labKey(row.labName)).filter(Boolean)).size,
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
-    direction:
-      last && previous ? rowTrendDirection(entry, previous.value, last.value, last.row) : "stable",
+    direction: direction(),
     calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
@@ -218,7 +250,9 @@ function withSuggestion<T extends Series>(series: T, locale: TextLocale) {
     delete visible.flagged;
     return visible;
   });
-  return { ...series, points, suggestion };
+  const visible = { ...series, points, suggestion };
+  delete visible.textPoints;
+  return visible;
 }
 
 /** Home attention can include a single at-risk result even when no trend exists. */

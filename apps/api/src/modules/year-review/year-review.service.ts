@@ -67,7 +67,27 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
   const moved = [];
   const stillAtRisk = [];
   const measuredOnce = [];
-  for (const { markerKey, name, unit, precision, points: all } of series) {
+  for (const { markerKey, name, unit, precision, points: all, textPoints = [] } of series) {
+    const texts = textPoints.filter((point) => ids.has(point.reportId));
+    const start = texts[0];
+    const end = texts.at(-1);
+    if (
+      start?.flagged &&
+      end &&
+      start.date !== end.date &&
+      verdictChange("optimal", end.status) === "worsened"
+    ) {
+      moved.push({
+        markerKey,
+        name,
+        unit: null,
+        precision,
+        direction: "worsened" as const,
+        from: { value: start.value, date: start.date, status: start.status },
+        to: { value: end.value, date: end.date, status: end.status },
+      });
+      continue;
+    }
     const points = all.filter((point) => ids.has(point.reportId));
     const first = points[0];
     const latest = points.at(-1);
@@ -192,8 +212,11 @@ function introTool(keys: string[]): Anthropic.Tool {
 }
 
 function reviewFacts(review: YearReview) {
-  const value = (reading: { value: number; status: string }, unit: string | null) =>
-    `${reading.value}${unit ? ` ${unit}` : ""} (${reading.status === "unknown" ? "no status" : reading.status})`;
+  const value = (reading: { value: number | string; status: string }, unit: string | null) => {
+    const status = reading.status === "unknown" ? "no status" : reading.status;
+    if (typeof reading.value === "string") return status;
+    return `${reading.value}${unit ? ` ${unit}` : ""} (${status})`;
+  };
   const lines = [
     `Review window: ${review.from} to ${review.to}. Reports: ${review.reportCount}. Labs: ${review.labCount}.`,
     `Score: ${review.score.from ?? "none"} at the start, ${review.score.to ?? "none"} at the end.`,

@@ -1945,6 +1945,51 @@ test.each([
   });
 });
 
+test("a withheld ferritin reading shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ferritin = { markerKey: "ferritin", unit: "ng/mL", value: 80, status: null };
+  store.markerRows.push(stored({ ...ferritin, calibratedHigh: 300 }));
+  store.historyRows.push({
+    ...ferritin,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/ferritin`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 80, status: "unknown" }],
+    watchRange: null,
+  });
+});
+
+test("stored thyroid copy reflects a withheld free T4 in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "free_t4", value: 1.2, calibratedLow: 0.9 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "subclinical_hypothyroidism",
+        whatItSuggests: "Free T4 is still in range.",
+        matched: [],
+      },
+    ],
+    doctorQuestions: [
+      "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?",
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check free T4.") }],
+    doctorQuestions: ["My TSH is high. Should we retest in 8 to 12 weeks?"],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise free T4 की जाँच नहीं कर सका।") }],
+  });
+});
+
 test("the report shows both dimensions of an older scan in the stored unit", async () => {
   const id = await doneReport();
   const row = { key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };

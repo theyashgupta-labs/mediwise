@@ -35,8 +35,8 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <MarkerValue
-        value={reading.value}
-        valueText={null}
+        value={typeof reading.value === "number" ? reading.value : null}
+        valueText={typeof reading.value === "string" ? reading.value : null}
         unit={marker.unit}
         precision={marker.precision}
         className="text-sm whitespace-nowrap"
@@ -49,6 +49,7 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
 type MarkerNameProps = { marker: MarkerInfo };
 
 function MarkerName({ marker }: MarkerNameProps) {
+  if ("from" in marker && typeof marker.from.value === "string") return <span>{marker.name}</span>;
   return (
     <Link
       to="/trends/$markerKey"
