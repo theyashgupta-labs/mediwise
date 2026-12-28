@@ -316,6 +316,11 @@ div:has(> [data-slot="select-content"][data-align-trigger="true"]) {
   backdrop-filter: none;
 }
 
+[data-testid="ask-panel"]:has(~ :is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"])) {
+  background-color: var(--card);
+  backdrop-filter: none;
+}
+
 [data-theme="light"] {
   color-scheme: light;
 }

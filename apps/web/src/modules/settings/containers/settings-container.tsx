@@ -121,7 +121,7 @@ export function SettingsContainer() {
                   />
                 </SettingPanel>
               )}
-              <SettingValueRow label={copy.nameForm.email} value={me.data.email} />
+              <SettingValueRow label={copy.nameForm.email} value={me.data.email} wrap />
             </>
           )}
         </SettingsGroup>
