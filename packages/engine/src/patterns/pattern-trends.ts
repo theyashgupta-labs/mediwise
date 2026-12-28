@@ -148,7 +148,11 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const current = [...now.values()].map(({ match, latest, fallback }): PatternTrend => {
     const prior = before.get(match.key);
     const earlier = fallback || !prior?.fallback ? prior?.match : undefined;
-    const change = !hasPrevious ? null : earlier ? changeOf(match, earlier, latest, prior!.latest) : "new";
+    const change = !hasPrevious
+      ? null
+      : earlier
+        ? changeOf(match, earlier, latest, prior!.latest)
+        : "new";
     return { ...withReports(match, latest), change };
   });
   current.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
