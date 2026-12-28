@@ -261,7 +261,7 @@ test("a review submitted after account deletion cannot restore a grade", async (
   await db.insert(assistantQuestions).values({ id, userId, question: "What changed?" });
   await deleteAllByOwner(userId, { userIdHash: hashUserId(userId) });
 
-  await upsertReview(id, "minor");
+  await expect(upsertReview(id, "minor")).resolves.toBe(false);
 
   expect(await gradeCount(id)).toBe(0);
 });
