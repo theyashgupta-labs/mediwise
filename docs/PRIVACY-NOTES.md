@@ -130,6 +130,8 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 
 `GET /me/export` includes every profile the account owns. It includes episodes, reports, file details, markers, studies, measurements, findings and follow-ups. A link between reports appears only if the account owns both reports.
 
+The account export shows the same report text as the report page. Finding rows have blank titles and bodies if the page hides them or the report is not done. A settled row has a title and a blank body.
+
 The download includes questions and answers the user has kept. The `charged` field shows whether a question counted toward the quota. For assistant questions, the download omits `rules`, `model`, `usage` and `costCents`. It also omits the consent record `id`.
 
 The download also includes consent records, credit history, payment orders, report shares and the times people opened them. The credit history omits the operator note. The download omits storage paths, file hashes and share token hashes.

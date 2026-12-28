@@ -275,6 +275,39 @@ test("the download maps only the current English text to what the Hindi page sho
   expect(download.reports[0]?.translations).toEqual({ hi: { status: "done", text: shown } });
 });
 
+test("the download translates the narrative and settled title as the Hindi page does", async () => {
+  const { ownerUserId, reportId, finding } = await repeatedRisk("optimal");
+  const cipher = await cipherFor(ownerUserId);
+  const sentence = "The report includes a Ferritin result.";
+  const sentences = [{ text: sentence, markerKeys: ["ferritin"] }];
+  const text = {
+    [sentence]: "रिपोर्ट में फेरिटिन का नतीजा है।",
+    [finding.title]: "फेरिटिन 5 ng/mL जोखिम की श्रेणी में है।",
+    [finding.body]: "पुराना विवरण",
+  };
+  await db
+    .update(reports)
+    .set({
+      narrative: cipher.encryptJson({ sections: [{ heading: "What stands out", sentences }] }),
+      translations: cipher.encryptJson({ hi: { status: "done", text } }),
+    })
+    .where(eq(reports.id, reportId));
+  const en = await getReportDetail(ownerUserId, reportId, "en");
+  const hi = await getReportDetail(ownerUserId, reportId, "hi");
+  const english = en.narrative!.sections[0]!.sentences[0]!.text;
+  const hindi = hi.narrative!.sections[0]!.sentences[0]!.text;
+  expect(hindi).toBe(text[sentence]);
+  expect(hi.settled[0]!.title).toBe(text[finding.title]);
+  const download = await exportMe(ownerUserId);
+  const report = download.reports.find(({ id }) => id === reportId);
+  expect(report?.translations).toEqual({
+    hi: {
+      status: "done",
+      text: { [english]: hindi, [en.settled[0]!.title]: hi.settled[0]!.title },
+    },
+  });
+});
+
 test("the download blanks a stored alert when the quoted study now reads as clear", async () => {
   const { ownerUserId, reportId, reportFileId } = await savedReport();
   const studyId = randomUUID();
@@ -289,23 +322,25 @@ test("the download blanks a stored alert when the quoted study now reads as clea
     resultText: quote,
   });
   const cipher = await cipherFor(ownerUserId);
-  const id = randomUUID();
-  await db.insert(findings).values({
-    id,
+  const finding = {
+    id: randomUUID(),
     reportId,
-    kind: "study_alert",
-    severity: "risk",
-    title: cipher.encrypt(`Your ultrasound report says: "${quote}"`),
-    body: cipher.encrypt(quote),
+    kind: "study_alert" as const,
+    severity: "risk" as const,
     citedKeys: [],
     citedStudyIds: [studyId],
     rank: 0,
+  };
+  await db.insert(findings).values({
+    ...finding,
+    title: cipher.encrypt(`Your ultrasound report says: "${quote}"`),
+    body: cipher.encrypt(quote),
   });
   const detail = await getReportDetail(ownerUserId, reportId);
   expect(detail.findings).toEqual([]);
   expect(detail.settled).toEqual([]);
   const download = await exportMe(ownerUserId);
-  expect(download.findings).toMatchObject([{ id, reportId, title: "", body: "" }]);
+  expect(download.findings).toEqual([{ ...finding, title: "", body: "" }]);
 });
 
 test("the download includes a risk the report page restores without a stored row", async () => {
@@ -325,6 +360,7 @@ test("the download includes a risk the report page restores without a stored row
 test("the download hides saved text while a report is queued", async () => {
   const { ownerUserId, reportId, finding } = await savedRisk();
   const cipher = await cipherFor(ownerUserId);
+  const verdict = "Ask your doctor about each other value outside its calibrated range.";
   const question = "Should I repeat Ferritin?";
   const sentences = [{ text: finding.body, markerKeys: ["ferritin"] }];
   const text = { [question]: "क्या मुझे फेरिटिन की दोबारा जाँच करानी चाहिए?" };
@@ -332,6 +368,8 @@ test("the download hides saved text while a report is queued", async () => {
     .update(reports)
     .set({
       status: "queued",
+      verdict,
+      patterns: [{ ...engine.patterns[0]!, matched: [] }],
       doctorQuestions: cipher.encryptJson([question]),
       narrative: cipher.encryptJson({ sections: [{ heading: "The headline", sentences }] }),
       translations: cipher.encryptJson({ hi: { status: "done", text } }),
@@ -339,9 +377,17 @@ test("the download hides saved text while a report is queued", async () => {
     .where(eq(reports.id, reportId));
   const detail = await getReportDetail(ownerUserId, reportId);
   expect(detail.findings).toEqual([]);
+  expect(detail.verdict).not.toBe(verdict);
   const download = await exportMe(ownerUserId);
   expect(download.reports).toMatchObject([
-    { id: reportId, narrative: null, doctorQuestions: null, translations: null },
+    {
+      id: reportId,
+      verdict: detail.verdict,
+      patterns: null,
+      narrative: null,
+      doctorQuestions: null,
+      translations: null,
+    },
   ]);
   expect(download.findings).toEqual([{ ...finding, title: "", body: "" }]);
 });

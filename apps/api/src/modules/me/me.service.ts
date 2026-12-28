@@ -121,6 +121,8 @@ async function updateReportText(data: ExportData) {
   const byProfile = new Map<string, typeof data.reports>();
   for (const report of data.reports ?? []) {
     if (report.status !== "done") {
+      report.verdict = report.verdict && reportVerdict(report.verdict, [], "en");
+      report.patterns = null;
       report.doctorQuestions = null;
       report.narrative = null;
       report.translations = null;
@@ -154,7 +156,7 @@ async function updateReportText(data: ExportData) {
     for (const report of reports) {
       const reportId = report.id;
       const sequence = sequences.get(reportId);
-      if (!sequence) throw new Error("Missing report sequence");
+      if (!sequence) throw new AppError(409, "The report changed. Try again.");
       const findings = (byReport.get(reportId) ?? []).sort((a, b) => a.rank - b.rank);
       const { verdict, narrative } = savedReportPages({
         ...report,
@@ -206,7 +208,7 @@ async function updateReportText(data: ExportData) {
         const index = candidates.findIndex(
           (finding) => finding.kind === kind && finding.title === title,
         );
-        if (index < 0) throw new Error("Missing settled finding");
+        if (index < 0) throw new AppError(409, "The report changed. Try again.");
         const [finding] = candidates.splice(index, 1);
         show({ ...finding!, body: "" }, steps);
       }

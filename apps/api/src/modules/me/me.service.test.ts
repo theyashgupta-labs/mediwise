@@ -137,6 +137,18 @@ test("a failed sequence read stops the export even when a done report has no fin
   }
 });
 
+test("a missing sequence asks the user to retry the export", async () => {
+  const report = { id: "r1", profileId: "p1", status: "done", verdict: null };
+  edge.snapshot.mockResolvedValueOnce({
+    data: { profiles: [], episodes: [], reports: [report], findings: [] },
+  });
+  edge.loadSequences.mockResolvedValueOnce(new Map());
+  await expect(exportMe("owner")).rejects.toMatchObject({
+    status: 409,
+    message: "The report changed. Try again.",
+  });
+});
+
 const original = {
   id: "f1",
   reportId: "r1",
