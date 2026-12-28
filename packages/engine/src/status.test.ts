@@ -124,6 +124,14 @@ describe("deviation", () => {
     expect(deviation(135, closed)).toBe(0.5);
   });
 
+  test("a value just below the optimal bound keeps a negative deviation", () => {
+    expect(deviation(29.99, closed)).toBe(-0.001);
+  });
+
+  test("a value just above the optimal bound keeps a positive deviation", () => {
+    expect(deviation(100.01, closed)).toBe(0.001);
+  });
+
   test("a one-sided range measures against the bound itself", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });

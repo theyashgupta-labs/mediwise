@@ -97,6 +97,8 @@ function within(value: number, low: number | null, high: number | null): boolean
  *
  * @remarks
  * A one-sided range has no width, so the distance is a fraction of the bound itself, or of 1 when that bound is 0.
+ * An out-of-range result has a magnitude of at least 0.001 because callers use its sign
+ * to identify the side of the range and rounding could otherwise turn a tiny distance into zero.
  */
 export function deviation(
   value: number,
@@ -104,8 +106,8 @@ export function deviation(
 ): number {
   const { optimalLow: low, optimalHigh: high } = calibrated;
   const width = low !== null && high !== null ? high - low : Math.abs(low ?? high ?? 0) || 1;
-  if (low !== null && value < low) return round((value - low) / width, 3);
-  if (high !== null && value > high) return round((value - high) / width, 3);
+  if (low !== null && value < low) return Math.min(-0.001, round((value - low) / width, 3));
+  if (high !== null && value > high) return Math.max(0.001, round((value - high) / width, 3));
   return 0;
 }
 
