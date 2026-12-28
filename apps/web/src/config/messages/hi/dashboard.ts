@@ -87,6 +87,7 @@ export const dashboard: Messages["dashboard"] = {
     noneInFilter: review("इस समूह में कुछ नहीं है।"),
     change: (delta: string, date: string) => review(`${date} से ${delta}`),
     worsening: (change: string) => review(`बिगड़ रहा है, ${change}`),
+    stable: (change: string) => review(`स्थिर, ${change}`),
     study: review("स्टडी रिपोर्ट"),
     source: review("आपकी सभी रिपोर्ट में हर मार्कर की सबसे नई वैल्यू से।"),
   },

@@ -72,6 +72,7 @@ export const dashboard = {
     noneInFilter: "No item in this group.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
     worsening: (change: string) => `Worsening, ${change}`,
+    stable: (change: string) => `Stable, ${change}`,
     study: "Study report",
     source: "From the latest value of each marker in all your reports.",
   },

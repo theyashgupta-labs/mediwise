@@ -24,6 +24,10 @@ export function clearCrumbLabels() {
  */
 export function useCrumbLabel(path: string, label: string | null | undefined) {
   useEffect(() => {
+    if (label === null) {
+      if (labels.delete(path)) publish();
+      return;
+    }
     if (!label || labels.get(path) === label) return;
     labels.set(path, label);
     publish();

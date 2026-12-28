@@ -10,7 +10,12 @@ import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue, markerLink, studiesLink } from "@/modules/reports";
-import { type AttentionFilter, attentionFilters, matchesFilter } from "../config/attention-filter";
+import {
+  type AttentionFilter,
+  attentionFilters,
+  matchesFilter,
+  showsNoChange,
+} from "../config/attention-filter";
 import type { AttentionItem } from "../types";
 import { TrendsLink } from "./trends-link";
 
@@ -23,16 +28,18 @@ type AttentionListProps = {
 function AttentionRow({ item }: { item: AttentionItem }) {
   const text = dashboardMessages(useT()).attention;
   const date = formatShortPlainDate(item.date);
-  const change =
-    item.kind === "marker" && item.previous
-      ? text.change(
-          formatDelta(item.value, item.previous.value, item.precision),
-          formatShortPlainDate(item.previous.date),
-        )
-      : undefined;
-  const worsening = item.kind === "marker" && item.direction === "worsening";
-  const detail =
-    item.kind === "alert" ? text.study : worsening && change ? text.worsening(change) : change;
+  let detail = item.kind === "alert" ? text.study : undefined;
+  if (item.kind === "marker" && item.previous) {
+    const change = text.change(
+      formatDelta(item.value, item.previous.value, item.precision),
+      formatShortPlainDate(item.previous.date),
+    );
+    detail = showsNoChange(item)
+      ? text.stable(change)
+      : item.direction === "worsening"
+        ? text.worsening(change)
+        : change;
+  }
   return (
     <Link
       {...(item.kind === "marker"

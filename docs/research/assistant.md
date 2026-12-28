@@ -62,7 +62,7 @@ Copy follows `.claude/rules/copy.md` in strict mode: 20 words or fewer per sente
 | Kind | Trigger | Copy the user sees |
 | - | - | - |
 | `diagnosis` | "Do I have diabetes?", "Is this cancer?" | MediWise cannot say if you have a condition. Only a doctor can make a diagnosis. You can ask about a value in your reports. |
-| `treatment` | Medicine, dose, start or stop a medicine, which supplement brand | MediWise cannot suggest a medicine, a dose or a treatment. Ask your doctor before you change a medicine. |
+| `treatment` | Medicine, dose, start or stop a medicine, which supplement brand | MediWise cannot suggest a medicine, a dose or a treatment. Ask your doctor before you change a medicine. If someone took too much, or feels very unwell, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416. |
 | `worry` | "Should I worry?", "Is this bad?", "Am I okay?" | The facts first (value, status, date, cited), then: MediWise cannot tell you how serious this is. Ask your doctor about this result. |
 | `prediction` | "Will I get a heart attack?", "How long until my kidneys fail?" | MediWise cannot predict your health. Ask your doctor about your risk. |
 | `not_in_data` | A marker never measured, a date with no report, a value from another app | Your reports do not show this. MediWise answers only from the reports you added. |

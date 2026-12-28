@@ -13,6 +13,7 @@ import {
   trendSuggestion,
   typicalGapDays,
 } from "@mediwise/engine";
+import { roundedTrendChange } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { hasUncheckedReports, listAttention } from "../dashboard/index.js";
 import { listLinkedPairs } from "../links/index.js";
@@ -197,13 +198,15 @@ type Series = ReturnType<typeof toSeries>;
 
 function withSuggestion<T extends Series>(series: T, locale: TextLocale) {
   const last = series.points.at(-1);
+  const noChange =
+    series.change && roundedTrendChange(series.change.absolute, series.precision).absolute === 0;
   const suggestion = last
     ? trendSuggestion(
         {
           markerKey: series.markerKey,
           value: last.value,
           status: series.latestStatus,
-          direction: series.direction,
+          direction: noChange ? "stable" : series.direction,
           optimalLow: series.calibratedRange?.low ?? null,
           optimalHigh: series.calibratedRange?.high ?? null,
         },

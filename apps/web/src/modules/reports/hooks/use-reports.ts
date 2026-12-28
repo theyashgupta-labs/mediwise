@@ -4,6 +4,7 @@ import {
   queryOptions,
   useInfiniteQuery,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { dropRefused, ensureLoaderQuery } from "@/config/query-client";
@@ -111,6 +112,7 @@ export function useReport(id: string) {
 const reportWaitMs = 15 * 60_000;
 
 export function useReportDetail(id: string) {
+  const client = useQueryClient();
   const [expiredId, setExpiredId] = useState<string>();
   const options = reportQuery(id);
   const report = useQuery({
@@ -129,8 +131,10 @@ export function useReportDetail(id: string) {
   }, [id, waiting, timedOut]);
 
   function retryLoad() {
-    setExpiredId(undefined);
-    void report.refetch();
+    const updatedAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
+    void report.refetch().then((result) => {
+      if (result.isSuccess && result.dataUpdatedAt > updatedAt) setExpiredId(undefined);
+    });
   }
 
   return { report, timedOut, retryLoad };

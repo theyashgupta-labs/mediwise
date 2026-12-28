@@ -1,3 +1,4 @@
+import { roundedTrendChange } from "@mediwise/shared";
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
@@ -35,8 +36,7 @@ export function displayUnit(unit: string | null) {
 }
 
 export function roundedChange(change: Change, precision: number) {
-  const digits = Math.max(precision, 2);
-  return { digits, absolute: change ? Number(change.absolute.toFixed(digits)) : 0 };
+  return roundedTrendChange(change?.absolute ?? 0, precision);
 }
 
 export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {

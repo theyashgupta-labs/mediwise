@@ -45,6 +45,7 @@ export function ReportContainer() {
   const { report, timedOut, retryLoad } = useReportDetail(reportId);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
+  const retryMatches = retry.variables === reportId;
   const remove = useDeleteReport();
   const saveNote = useUpdateReportNote();
   const saveTitle = useUpdateReportTitle();
@@ -122,8 +123,8 @@ export function ReportContainer() {
       {status === "failed" && (
         <ReportFailed
           message={report.data.error ?? t.readError}
-          retrying={retry.isPending}
-          retryError={retry.error?.message}
+          retrying={retryMatches && retry.isPending}
+          retryError={retryMatches ? retry.error?.message : undefined}
           onRetry={report.data.canRetry ? () => retry.mutate(reportId) : undefined}
         />
       )}

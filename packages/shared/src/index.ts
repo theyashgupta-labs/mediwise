@@ -2,6 +2,11 @@ import { z } from "zod";
 
 export type { NativeBridge } from "./native-bridge.js";
 
+export function roundedTrendChange(absolute: number, precision: number) {
+  const digits = Math.max(precision, 2);
+  return { digits, absolute: Number(absolute.toFixed(digits)) };
+}
+
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
   time: z.iso.datetime(),
