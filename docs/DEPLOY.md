@@ -719,7 +719,10 @@ where c.user_id is not null
   and not exists (select 1 from auth.users u where u.id::text = c.user_id);
 ```
 
-A count above 0 can indicate accounts deleted before the deletion log existed or accounts whose log entries expired. Repeating step 3 cannot clear those account IDs. The maintainer decides whether to clear them by hand. In `credits_ledger`, set `user_id` and `note` to null in the same statement.
+A count above 0 can indicate accounts deleted before the deletion log existed or accounts whose log entries expired. Repeating step 3 cannot clear those account IDs. The maintainer decides whether to clear them by hand.
+For manual cleanup in `credits_ledger`, set `user_id` to null and update `note` in the same statement.
+For a refund on a payment order with no purchase row, set `note` to `split_part(note, ':', 1)`.
+Set `note` to null for all other rows you clear.
 
 ### Read usage (0036)
 
@@ -975,6 +978,7 @@ Keep new orders off until all worker instances support `reconcile_payment`. Depl
 Set `RUN_WORKER=true` and keep `CASHFREE_STUB` off. Use one Cashfree environment per database.
 Verify payment and refund reads, webhook delivery and the three scheduled checks in the sandbox.
 Confirm capacity for three checks per order and review the private worker alerts daily.
+Run [count-unbacked-debits.sql](runbooks/count-unbacked-debits.sql) in the Supabase SQL editor. If `orders` is above 0, tell Yash before you enable payments.
 
 Do the steps in this order. Do not set a flag to `true` before step 6 is complete.
 

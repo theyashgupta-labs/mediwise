@@ -84,6 +84,24 @@ test.each([
   });
 });
 
+test.each([
+  { stored: '{"P2":19900}', deltas: [-5] },
+  { stored: null, deltas: [-5, -3] },
+])("a purchase with $stored and cleared refunds of $deltas reports doubt", ({ stored, deltas }) => {
+  const rows = [
+    { ...purchase, note: stored },
+    ...deltas.map((delta, i) => ({ ...refund, paymentRef: `R${i}`, note: null, delta })),
+  ];
+  expect(paymentRule(order, rows)).toMatchObject({
+    status: "refunded",
+    statusWrites: [],
+    partialRefund: false,
+    refundUnclear: true,
+    debit: 0,
+    adjustments: [],
+  });
+});
+
 test("a partial refund of the purchase takes priority over an unconfirmed payment", () => {
   const rows = [
     purchase,

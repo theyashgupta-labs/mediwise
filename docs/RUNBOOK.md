@@ -323,8 +323,7 @@ Check for `webhook event=`. `orderPaise=none` shows an unknown order.
 Another `orderPaise` value shows a wrong payment amount.
 If this message appears, give the order ID to the owner privately.
 Check for `payment credited`, `refund debited` or `refund restored`.
-For `payment credited`, `credits` shows the net change. A full refund before purchase gives `credits=0`.
-Before payments go live, run [count-unbacked-debits.sql](runbooks/count-unbacked-debits.sql) to count orders with a net debit and no purchase.
+For `payment credited`, `credits` shows the net change. A full refund of that payment before purchase gives `credits=0`.
 
 Do not grant credits manually for a Cashfree order.
 Checks run after 15 minutes, 60 minutes and 24 hours, or when the API next wakes.
@@ -344,6 +343,7 @@ A check also adds the purchase when each refund names a payment and a successful
    Copy the exact payment ID as text from Cashfree. In `apps/api`, run `pnpm payments:record-purchase <orderId> <paymentId>`.
    The command verifies the payment again and skips the refund check.
    It can add a purchase or restore credits on an existing purchase.
+   Account deletion removes the payment ID from a stored refund that waits for its purchase.
    When the command adds a purchase, it also removes the credits of a stored refund that names no payment. A refund of a different payment removes no credits.
 5. Check for `source=operator` and verify the ledger. If the command fails, investigate the original reference. Never substitute another ID.
 

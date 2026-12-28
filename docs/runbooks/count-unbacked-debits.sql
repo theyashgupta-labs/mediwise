@@ -1,5 +1,5 @@
--- Read only. Safe to run in the Supabase SQL editor.
--- Run before payments go live.
+/* Read only. Safe to run in the Supabase SQL editor.
+   Run before payments go live. */
 SELECT
   count(*) AS orders,
   coalesce(sum(-net_credits), 0) AS credits_taken,

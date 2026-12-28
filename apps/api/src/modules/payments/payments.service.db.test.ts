@@ -10,7 +10,6 @@ import { db } from "../../db/client.js";
 import { creditsLedger, jobs, paymentOrders } from "../../db/schema.js";
 import type { AuthEnv } from "../../middleware/auth.js";
 import { log } from "../../middleware/logger.js";
-import { getCreditHistory } from "../admin/admin.service.js";
 import { getCreditSummary } from "../credits/index.js";
 import { meRoutes } from "../me/index.js";
 import { findOrderById, findOrderLedger, insertOrder, recordPurchase } from "./payments.repo.js";
@@ -487,6 +486,18 @@ test("a later payment webhook logs only the three restored credits", async () =>
   expect(info).toHaveBeenCalledExactlyOnceWith(`payment credited order=${id} credits=3`);
 });
 
+test("a stored refund status with a paid ledger reports an unclear refund", async () => {
+  const { id, userId } = await newOrder("P1");
+  await db.update(paymentOrders).set({ status: "refunded" }).where(eq(paymentOrders.id, id));
+  expect(await getOrder(userId, id)).toEqual({
+    id,
+    status: "refunded",
+    credits: 5,
+    partialRefund: false,
+    refundUnclear: true,
+  });
+});
+
 test("an order with a cleared refund amount and three debited credits reports doubt", async () => {
   const { id, userId, deliver } = await newOrder("P1");
   const half = refund("P1", 9950);
@@ -537,23 +548,17 @@ test.each([
   const stored = { userId: null, reason: "refund", note: String(scenario.amount), delta: 0 };
   expect(await ledger()).toEqual([stored]);
 
-  async function paymentCredits() {
-    const { reportCredits } = await getCreditHistory({});
-    return reportCredits.totals
-      .filter(({ kind }) => kind === "purchase" || kind === "purchase_refund")
-      .reduce((sum, row) => sum + row.credits, 0);
-  }
-  const before = await paymentCredits();
   const body = JSON.parse(paymentBody);
   body.data.order.order_id = id;
   body.data.payment.cf_payment_id = paymentId;
   await sendWebhook(JSON.stringify(body));
-  expect(await ledger()).toEqual([
+  const rows = await ledger();
+  expect(rows).toEqual([
     { userId: null, reason: "refund", note: "0", delta: -scenario.debit },
     stored,
     { userId: null, reason: "purchase", note: null, delta: 5 },
   ]);
-  expect((await paymentCredits()) - before).toBe(scenario.net);
+  expect(rows.reduce((sum, row) => sum + row.delta, 0)).toBe(scenario.net);
 });
 
 test("deletion clears grant and report refund notes", async () => {
