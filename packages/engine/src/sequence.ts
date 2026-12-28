@@ -499,11 +499,8 @@ const kidneySentences = [
 ];
 const measuredFocus = new RegExp(
   `^(?:a )?${smallFocus}focus of (${dimension}) mm in (?:the )?(?:right|left) kidney` +
-    `(?:, (ivc|(?:mesenteric )?lymph node) (${dimension}) mm)?$`,
+    `(?:, ivc (${dimension}) mm)?$`,
 );
-const reportedNodes =
-  /^(?:multiple|several|a few) (?:mesenteric )?lymph nodes are (?:also )?(?:seen|noted)$/;
-const nodeSize = new RegExp(`^the largest measures ${dimension} mm$`);
 const standaloneSize = new RegExp(String.raw`^${cystMeasurement}(?:,|$| in (?:span|length)\b)`);
 const sizeAtLineEnd = new RegExp(
   String.raw`(: ${qualifier}${cystMeasurement}s?)\n(?![x×*]|by\b)`,
@@ -528,13 +525,10 @@ function harmlessReport(study: VisitStudy) {
   if (/\d/.test(study.bodyRegion ?? "")) return false;
   return [study.findings, study.impression, study.result].every((field) => {
     const lines = sentencesOf([field]).map((line) => line.toLowerCase().replace(/\.$/, ""));
-    return lines.every((line, index) => {
-      if (normalStatements.has(line) || negativeScan.test(line) || reportedNodes.test(line)) {
-        return true;
-      }
-      if (nodeSize.test(line)) return index > 0 && reportedNodes.test(lines[index - 1]!);
+    return lines.every((line) => {
+      if (normalStatements.has(line) || negativeScan.test(line)) return true;
       const focus = measuredFocus.exec(line);
-      if (focus) return Number(focus[1]) < 10 && (focus[2] !== "ivc" || Number(focus[3]) <= 35);
+      if (focus) return Number(focus[1]) < 10 && (!focus[2] || Number(focus[2]) <= 35);
       return kidneySentences.some((pattern) => {
         const match = pattern.exec(line);
         return match && isKidneySize(match[1]!) && (!match[2] || isKidneySize(match[2]));
