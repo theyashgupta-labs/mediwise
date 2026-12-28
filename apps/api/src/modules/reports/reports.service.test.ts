@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { policyVersion, reportStatuses } from "@mediwise/shared";
 import { setImmediate } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -9,6 +10,7 @@ import { jobQueued } from "../../lib/job-wake.js";
 import * as storage from "../../lib/storage.js";
 import { log } from "../../middleware/logger.js";
 import { assertCanRetryReport } from "../credits/index.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
 import { atClaudeFailureLimit, pendingSave, recordClaudeFailure } from "../spend/index.js";
 import * as repo from "./reports.repo.js";
 import {
@@ -178,7 +180,10 @@ vi.mock("../spend/spend.repo.js", () => ({
     { usage: null, inputTokens: 0, outputTokens: userId === "owner" ? edge.monthCents * 1000 : 0 },
   ],
   listUserQuestionsLast30Days: async () => [],
-  insertLostUsage: edge.insertLostUsage,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return edge.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
   listJobsThisMonth: async () => [...edge.jobs],
   listQuestionsThisMonth: async () => [],
 }));
@@ -465,6 +470,50 @@ function mockHindiDraft() {
     usage: { input_tokens: 400, output_tokens: 80 },
   });
 }
+
+test.each(["success", "another 503"])(
+  "a Hindi translation counts both calls after a 503 followed by %s",
+  async (outcome) => {
+    const user = `hindi-503-${outcome}`;
+    for (let i = 0; i < 4; i++) recordClaudeFailure(user);
+    edge.create.mockReset();
+    edge.create.mockRejectedValueOnce(new Anthropic.APIError(503, {}, "Busy", new Headers()));
+    edge.insertLostUsage.mockClear();
+    edge.saveTranslation.mockClear();
+    onTestFinished(() => {
+      edge.create.mockReset();
+    });
+    const failed = outcome === "another 503";
+    const last = new Anthropic.APIError(503, {}, "Still busy", new Headers());
+    if (failed) {
+      edge.findReportById.mockResolvedValue({ status: "done" });
+      edge.create.mockRejectedValueOnce(last);
+    } else {
+      mockHindiDraft();
+    }
+
+    const result = translateReport(user, "old");
+    if (failed) {
+      await expect(result).rejects.toBe(last);
+      expect(edge.saveTranslation).not.toHaveBeenCalled();
+    } else {
+      await expect(result).resolves.toEqual({ status: "done" });
+      expect(edge.translations.get("old")?.hi).toEqual({ status: "done", text: hindi });
+    }
+    expect(edge.create).toHaveBeenCalledTimes(2);
+    expect(edge.create.mock.calls[1]).toEqual(edge.create.mock.calls[0]);
+    const translate = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
+    addUnrecordedCall(translate, edge.create.mock.calls[0]![0]);
+    if (failed) addUnrecordedCall(translate, edge.create.mock.calls[1]![0]);
+    else Object.assign(translate, { inputTokens: 400, outputTokens: 80 });
+    expect(edge.insertLostUsage).toHaveBeenCalledExactlyOnceWith(
+      user,
+      expect.objectContaining({ usage: expect.objectContaining({ translate }) }),
+      "old",
+    );
+    expect(atClaudeFailureLimit(user)).toBe(failed);
+  },
+);
 
 test("five failed translations pause new calls for one user but keep stored Hindi", async ({
   onTestFinished,
@@ -855,7 +904,7 @@ test("an incomplete upload does not wake the worker", async () => {
 
 const pageMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
 const monthMessage =
-  "You reached your limit for reading reports in the last 30 days. Try again later.";
+  "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.";
 
 async function expectReportLimit(result: Promise<unknown>, status: number, message: string) {
   await expect(result).rejects.toBeInstanceOf(AppError);

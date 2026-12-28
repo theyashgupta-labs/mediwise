@@ -20,6 +20,8 @@ vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
 vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows: async () => [] }));
 vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
 vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async () => [],
   listUserQuestionsLast30Days: async () => [],
   countDraftsLastDay: async () => 0,

@@ -3,6 +3,7 @@ import { env } from "../../config/env.js";
 import { errorMessage, log } from "../../middleware/logger.js";
 import {
   type ReportUsage,
+  reportUsage,
   type StepUsage,
   usageDifference,
   usageTotals,
@@ -145,6 +146,30 @@ export async function isDraftLimited(userId: string) {
     (await isOverBudget()) ||
     (await isAtMonthlyCostLimit(userId))
   );
+}
+
+export async function saveUsageEstimate(ownerUserId: string | null, step: StepUsage) {
+  const id = randomUUID();
+  const usage = reportUsage();
+  usage.narrative = step;
+  try {
+    await repo.insertLostUsage(ownerUserId, { id, usage, ...usageTotals(usage), estimate: true });
+    return id;
+  } catch {
+    log.warn("spend step=save_estimate failed");
+    return undefined;
+  }
+}
+
+export async function deleteUsageEstimate(id: string) {
+  try {
+    await retryAfterPause(
+      () => repo.deleteUsageEstimate(id),
+      () => log.warn("spend step=delete_estimate retry"),
+    );
+  } catch {
+    log.error("spend step=delete_estimate failed");
+  }
 }
 
 export async function recordUsage(

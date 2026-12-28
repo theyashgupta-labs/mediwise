@@ -103,6 +103,7 @@ vi.mock("../episodes/episodes.repo.js", () => ({
   saveSummary: store.saveSummary,
 }));
 vi.mock("../spend/spend.repo.js", () => ({
+  deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async (userId: string) =>
     userId === "month-limit" || store.atMonthlyLimit
       ? [{ usage: null, inputTokens: 0, outputTokens: 400_000 }]

@@ -30,7 +30,9 @@ vi.mock("../spend/spend.repo.js", () => ({
   listUserJobsLast30Days: async (owner: string) => jobs.filter((job) => job.userId === owner),
   listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: async () => [],
-  insertLostUsage: async (userId: string, tokens: { outputTokens: number }) => {
+  deleteUsageEstimate: vi.fn(),
+  insertLostUsage: async (userId: string, tokens: { outputTokens: number; estimate?: true }) => {
+    if (tokens.estimate) return;
     jobs.push(structuredClone({ userId, ...tokens }));
   },
 }));
