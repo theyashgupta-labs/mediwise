@@ -97,12 +97,14 @@ export function fitsPanel(markerKey: string, panel?: string): boolean {
   return !isUrinePanel(panel) || markerKey.startsWith("urine_");
 }
 
+/** A suffix can name a sample time outside the scope of the catalog range. */
 export function fitsName(markerKey: string, rawName: string): boolean {
+  if (markerKey !== "insulin_fasting" && markerKey !== "cortisol") return true;
+  const name = normalizeName(rawName.replace(/[()]/g, " "));
   if (markerKey === "insulin_fasting") {
-    return !/\b(pp|post ?prandial)\b/.test(normalizeName(rawName));
+    return !/\b((?:2hr)?p ?p|post ?prandial)\b/.test(name);
   }
-  if (markerKey === "cortisol") return !/\b\d*p ?m\b/.test(normalizeName(rawName));
-  return true;
+  return !/\b\d*p ?m\b/.test(name) || /\b(\d*a ?m|morning)\b/.test(name);
 }
 
 /**
