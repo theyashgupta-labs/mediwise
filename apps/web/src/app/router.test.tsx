@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { policyVersion } from "@mediwise/shared";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -204,6 +205,95 @@ test.each(["sign-out", "account language adopted", "successful save", "failure a
     expect(result.current).toBeUndefined();
   },
 );
+
+function delayedMutation(response: object) {
+  let release!: () => void;
+  const pending = new Promise<object>((resolve) => {
+    release = () => resolve(response);
+  });
+  const handler = vi.fn(() => pending);
+  return {
+    handler,
+    async waitForRequest() {
+      await waitFor(() => expect(handler).toHaveBeenCalledOnce());
+      const mutation = queryClient.getMutationCache().find({ status: "pending" });
+      if (!mutation) throw new Error("Expected a pending mutation");
+      return async () => {
+        release();
+        await vi.waitFor(() => expect(mutation.state.status).not.toBe("pending"));
+      };
+    },
+  };
+}
+
+async function loadUploadSession(id: string) {
+  await screen.findByRole("heading", { name: testMessages.en.reports.upload.title });
+  act(() => auth.enter(id, "INITIAL_SESSION"));
+}
+
+test.each(["sign-out", "direct switch", "same account"])(
+  "a delayed consent answer applies only to the account that agreed (%s)",
+  async (scenario) => {
+    auth.enter("A");
+    const post = delayedMutation({ policyVersion, consents: [], missing: [] });
+    let missing = ["health_data"];
+    familyNetwork({
+      "GET /me/consents": () => ({ policyVersion, consents: [], missing }),
+      "POST /me/consents": post.handler,
+    });
+    const { navigate } = await renderApp("/reports/upload", { signedIn: false });
+    await loadUploadSession("A");
+    await userEvent.click(await screen.findByTestId("consent-health_data"));
+    await userEvent.click(screen.getByTestId("consent-submit"));
+    const answer = await post.waitForRequest();
+
+    if (scenario === "same account") {
+      await act(answer);
+      expect(await screen.findByTestId("upload-input")).toBeTruthy();
+      return;
+    }
+    missing = ["terms", "health_data"];
+    if (scenario === "sign-out") {
+      act(() => auth.enter(null));
+      await screen.findByTestId("auth-password");
+      act(() => auth.enter("B"));
+    } else {
+      await navigate("/reports");
+      await screen.findByText(testMessages.en.reports.list.emptyTitle);
+      const reload = vi.fn();
+      const originalLocation = location;
+      vi.stubGlobal("location", { ...location, reload });
+      act(() => auth.enter("B"));
+      expect(reload).toHaveBeenCalledOnce();
+      vi.stubGlobal("location", originalLocation);
+    }
+    await act(answer);
+    await navigate("/reports/upload");
+    await loadUploadSession("B");
+    expect(await screen.findByTestId("consent-terms")).toBeTruthy();
+    expect(screen.queryByTestId("upload-input")).toBeNull();
+  },
+  15_000,
+);
+
+test("a data export that arrives after another account signs in does not download", async () => {
+  auth.enter("A");
+  const createObjectURL = vi.fn(() => "blob:export");
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL }));
+  const download = delayedMutation({ me, files: [] });
+  familyNetwork({ "GET /me/export": download.handler });
+  await renderApp("/settings", { signedIn: false });
+  const data = messages.en.settings.data;
+  await userEvent.click(
+    await screen.findByRole("button", { name: data.download, description: data.downloadHint }),
+  );
+  const answer = await download.waitForRequest();
+  act(() => auth.enter(null));
+  await screen.findByTestId("auth-password");
+  act(() => auth.enter("B"));
+  await act(answer);
+  expect(createObjectURL).not.toHaveBeenCalled();
+}, 15_000);
 
 function shareStorage() {
   const forms = new Map<string, FormData>();

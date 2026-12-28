@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
+import { watchAccount } from "@/common/utils/account-generation";
 import { reportsMessages } from "@/config/messages/reports";
 import { ProblemError } from "@/common/utils/problem-error";
 import {
@@ -115,12 +116,14 @@ export function useUploadReport() {
       return confirmUpload(id);
 
       async function confirmUpload(id: string, target?: string) {
+        const accountChanged = watchAccount();
         setProgress(files.map(() => 1));
         const confirm = () => markReportUploaded(id, target, stopped);
         try {
           try {
             await confirm();
           } catch (error) {
+            if (accountChanged()) throw error;
             if (error instanceof ProblemError && error.status < 500) throw error;
             await confirm();
           }
