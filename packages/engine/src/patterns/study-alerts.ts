@@ -222,7 +222,7 @@ export function rangeAlertLine(texts: (string | null | undefined)[]) {
   return sentencesOf(texts).find((sentence) => {
     const digits = writtenSizesToDigits(sentence);
     const joined = digits.replace(
-      /(?<!\d|\w[/.-])(?<!\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) )(\d{1,3}(?:\.\d+)?) (?:to|or) (?=\d)/g,
+      /(?<![\d.]|\w[/-])(?<!\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) )(\d{1,3}(?:\.\d+)?) (?:to|or) (?=\d)/g,
       "$1x",
     );
     return joined !== digits && !alertLine([sentence]) && alertLine([joined]);
