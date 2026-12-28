@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { findMarker, markers } from "./catalog/index.js";
+import { runEngine } from "./index.js";
 import { normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
 
 const glucose = findMarker("glucose fasting")!;
@@ -32,6 +33,86 @@ describe("toCanonical", () => {
   test("a missing unit is canonical only for a unitless marker", () => {
     expect(toCanonical(glucose, 92)).toBeUndefined();
     expect(toCanonical(ratio, 2.4)).toBe(2.4);
+  });
+});
+
+describe("printed units", () => {
+  const profile = { ageYears: 35, sex: "male", ancestry: "unknown" } as const;
+  const counts = [
+    [3500, "watch"],
+    [6500, "optimal"],
+    [14000, "risk"],
+  ] as const;
+  const wbc = [
+    [3.5, "watch"],
+    [6.5, "optimal"],
+    [14, "risk"],
+  ] as const;
+  const platelets = [
+    [1.2, "watch"],
+    [2.5, "optimal"],
+    [5, "risk"],
+  ] as const;
+  const rbc = [
+    [4.2, "watch"],
+    [5, "optimal"],
+    [6.3, "risk"],
+  ] as const;
+  const hemoglobin = [
+    [12, "watch"],
+    [14, "optimal"],
+    [19, "risk"],
+  ] as const;
+  const esr = [
+    [1, "optimal"],
+    [10, "optimal"],
+    [35, "risk"],
+  ] as const;
+
+  test.each([
+    ["WBC", "/cu.mm", "/cumm", counts],
+    ["WBC", "cells/cu.mm", "cells/cumm", counts],
+    ["WBC", "x10^3/µL", "10^3/µL", wbc],
+    ["WBC", "x10³/µL", "10^3/µL", wbc],
+    ["WBC", "×10^3/µL", "10^3/µL", wbc],
+    ["WBC", "x 10^3/uL", "10^3/µL", wbc],
+    ["WBC", "x10^9/L", "10^9/L", wbc],
+    ["Platelet count", "lakhs/cu.mm", "lakhs/cumm", platelets],
+    ["RBC count", "mill/cu.mm", "mill/cumm", rbc],
+    ["RBC count", "x10^6/µL", "10^6/µL", rbc],
+    ["RBC count", "x10^12/L", "10^12/L", rbc],
+    ["Hemoglobin", "gm%", "g/dL", hemoglobin],
+    ["Hemoglobin", "g%", "g/dL", hemoglobin],
+    ["Hemoglobin", "gms%", "g/dL", hemoglobin],
+    ["ESR", "mm/1st hr", "mm/hr", esr],
+    ["ESR", "mm/h", "mm/hr", esr],
+    ["ESR", "mm/1st hour", "mm/hr", esr],
+    ["ESR", "mm/hour", "mm/hr", esr],
+  ] as const)("%s in %s gives the same value and status as %s", (rawName, unit, twin, cases) => {
+    const entry = findMarker(rawName)!;
+    for (const [value, expected] of cases) {
+      const status = (unit: string) =>
+        runEngine({ profile, values: [{ rawName, value, unit }] }).markers[0]?.status;
+      expect(toCanonical(entry, value, unit)).toBe(toCanonical(entry, value, twin));
+      expect(status(twin)).toBe(expected);
+      expect(status(unit)).toBe(expected);
+    }
+  });
+
+  test.each([
+    ["Glucose fasting", "mg%"],
+    ["Hemoglobin", "mg%"],
+    ["Hematocrit", "g%"],
+    ["ESR", "mm/min"],
+    ["ESR", "mm/2nd hr"],
+    ["RBC count", "x10^3/µL"],
+    ["Hemoglobin", "x10^3"],
+    ["WBC", "x10^3/mL"],
+    ["WBC", "x10^12/L"],
+    ["WBC", "cu.mm"],
+    ["WBC", "cells/cuXmm"],
+  ])("%s does not convert %s", (name, unit) => {
+    expect(toCanonical(findMarker(name)!, 5, unit)).toBeUndefined();
   });
 });
 

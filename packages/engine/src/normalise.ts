@@ -31,7 +31,11 @@ export function normaliseUnit(unit: string): string {
     .replace(/³/g, "^3")
     .replace(/²|\^2/g, "2")
     .replace(/\s+/g, "")
-    .replace(/\/lt$/, "/l");
+    .replace(/\/lt$/, "/l")
+    .replace(/\/cu\.mm$/, "/cumm")
+    .replace(/^[x×](?=10\^)/, "")
+    .replace(/^g(?:ms?)?%$/, "g/dl")
+    .replace(/^mm\/(?:h|hour|1sthr|1sthour)$/, "mm/hr");
 }
 
 /**
