@@ -23,6 +23,7 @@ import { ensureSelfProfile } from "../profiles/index.js";
 import { savedReportPages, withClaudeText } from "../reports/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
+import { sizeInUnit } from "../studies/index.js";
 import { currentYearReviewIntroHash } from "../year-review/index.js";
 import * as repo from "./me.repo.js";
 
@@ -257,6 +258,10 @@ export async function exportMe(userId: string, withFiles = false) {
   return {
     exportedAt: new Date().toISOString(),
     ...data,
+    studyMeasurements: (data.studyMeasurements ?? []).map((row) => ({
+      ...row,
+      valueText: sizeInUnit(row.key, row.valueText, row.value),
+    })),
     markers,
     findings,
     ...(files && { files }),

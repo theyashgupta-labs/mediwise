@@ -1944,3 +1944,14 @@ test.each([
     },
   });
 });
+
+test("the report shows both dimensions of an older scan in the stored unit", async () => {
+  const id = await doneReport();
+  const row = { key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };
+  const study = { id: "s1", kind: "ultrasound", pageIndex: 0, measurements: [row] };
+  store.studyRows.push(study);
+  expect(await readJson(`/reports/${id}`)).toMatchObject({
+    studies: [{ measurements: [{ ...row, valueText: "13 x 5" }] }],
+  });
+  expect(row.valueText).toBe("130 x 50");
+});

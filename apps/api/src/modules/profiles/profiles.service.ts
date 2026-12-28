@@ -9,7 +9,7 @@ import {
 } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { savedReportPages } from "../reports/index.js";
-import { isVital } from "../studies/index.js";
+import { isVital, shownRange } from "../studies/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./profiles.repo.js";
@@ -225,7 +225,7 @@ export async function exportProfileCsv(userId: string, id: string) {
       value: row.value ?? row.valueText,
       unit: row.unit,
       status: row.status,
-      printedRange: row.printedRange,
+      printedRange: shownRange(row.printedRange),
       calibratedRange: null,
     })),
   ].sort(
