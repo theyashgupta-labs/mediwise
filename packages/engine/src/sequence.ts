@@ -500,7 +500,7 @@ function settleAlert(
 ): Settlement | undefined {
   const texts = [study.result, study.impression];
   const alerts = sentencesOf(texts).filter((sentence) => alertLine([sentence]));
-  const [line] = alerts;
+  const line = alertLine(texts);
   if (!line) return undefined;
   const keys = alertKeys(texts);
   const rules = [...keys];

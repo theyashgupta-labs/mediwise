@@ -116,6 +116,44 @@ export function largestMm(sentence: string) {
   return largest;
 }
 
+const small = (
+  "one two three four five six seven eight nine ten eleven twelve " +
+  "thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+).split(" ");
+const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const ones = small.slice(0, 9).join("|");
+const numberWords = new RegExp(
+  `\\b(?:(${tens.join("|")})(?:[ -](${ones}))?|zero|nought|${small.join("|")})\\b`,
+  "g",
+);
+
+function writtenSizesToDigits(sentence: string) {
+  return sentence
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[\u2010-\u2013]/g, "-")
+    .replace(numberWords, (word, ten, digit) => {
+      if (word === "zero" || word === "nought") return "0";
+      if (ten) return String((tens.indexOf(ten) + 2) * 10 + small.indexOf(digit) + 1);
+      return String(small.indexOf(word) + 1);
+    })
+    .replace(/\b(?:(?:(\d)|a) )?hundred(?: (?:and )?(\d{1,2}))?\b/g, (_, count = 1, rest = 0) =>
+      String(count * 100 + Number(rest)),
+    )
+    .replace(
+      /\b(?:(\d+) )?point (\d(?: \d)*)\b/g,
+      (_, whole = "0", digits) => whole + "." + digits.replaceAll(" ", ""),
+    )
+    .replace(
+      /(\d) and (?:(?:a|1)[ -])?(half|quarter)\b/g,
+      (_, digit, part) => digit + (part === "half" ? ".5" : ".25"),
+    )
+    .replace(/\bhalf a\b/g, "0.5")
+    .replace(/\b(\d+) \(\1\)/g, "$1")
+    .replace(/-?\b(?:by|into)\b-?/g, "x")
+    .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
+}
+
 /**
  * Tells whether a rule matches a sentence as a positive statement.
  *
@@ -123,10 +161,16 @@ export function largestMm(sentence: string) {
  * A negation word earlier in the same clause cancels the match, so "No focal mass lesion" and "Negative for
  * Intraepithelial Lesion" never count. A phrase that holds its own negation, such as "could not be seen separate", still counts.
  */
-function saysPositive(rule: AlertRule, sentence: string) {
+function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
   if (!rule.says.test(sentence)) return false;
   if (resolved.test(sentence.replace(/\s+/g, " "))) return false;
-  if (rule.minSizeMm && largestMm(sentence) < rule.minSizeMm) return false;
+  if (
+    rule.minSizeMm &&
+    largestMm(sentence) < rule.minSizeMm &&
+    (!readWords || largestMm(writtenSizesToDigits(sentence)) < rule.minSizeMm)
+  ) {
+    return false;
+  }
   return sentence.split(clauseBreak).some((clause) => {
     const match = rule.says.exec(clause);
     return match && !negation.test(clause.slice(0, match.index));
@@ -137,14 +181,17 @@ function saysPositive(rule: AlertRule, sentence: string) {
  * Finds the first printed sentence that marks a study as one to ask the doctor about, or undefined.
  *
  * @remarks
- * Each line and each sentence of a line is checked alone against the sourced rule table.
+ * Each sentence is checked alone, sizes in digits first, so a size in words never replaces a quoted line.
  * ponytail: a negation in the same clause hides a later positive phrase ("No hydronephrosis, 6 mm calculus"). Add a
  * scoped negation window if real reports print that shape.
  */
 export function alertLine(texts: (string | null | undefined)[]) {
-  return sentencesOf(texts).find((sentence) =>
-    studyAlertRules.some((rule) => saysPositive(rule, sentence)),
-  );
+  const sentences = sentencesOf(texts);
+  const firstAlert = (readWords: boolean) =>
+    sentences.find((sentence) =>
+      studyAlertRules.some((rule) => saysPositive(rule, sentence, readWords)),
+    );
+  return firstAlert(false) ?? firstAlert(true);
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;
