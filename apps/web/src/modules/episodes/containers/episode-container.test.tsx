@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
@@ -166,6 +167,23 @@ test("a missing episode has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "We could not find this episode" }),
   ).toBeTruthy();
+});
+
+test("a failed refresh keeps the loaded episode and settings note draft", async () => {
+  let failed = false;
+  familyNetwork({ [`GET ${path}`]: () => (failed ? problem(500) : episode) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  failed = true;
+  const queryKey = ["episodes", episode.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
 });
 
 test("a failed episode request has a page heading", async () => {

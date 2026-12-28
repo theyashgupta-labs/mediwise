@@ -125,7 +125,8 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict:
+      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
@@ -774,6 +775,24 @@ test("a missing report shows the not-found page without a retry button", async (
   await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
   expect(screen.getByRole("link", { name: messages.en.shell.notFound.home })).toBeTruthy();
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
+});
+
+test("a failed refresh keeps the loaded report and visit note draft", async () => {
+  let failed = false;
+  familyNetwork({ [`GET /reports/${report.id}`]: () => (failed ? problem(500) : report) });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  failed = true;
+  const queryKey = ["reports", report.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
 });
 
 test("a 404 on refetch replaces the cached report with the not-found page", async () => {
