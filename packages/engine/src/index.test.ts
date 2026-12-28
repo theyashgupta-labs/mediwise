@@ -17,6 +17,7 @@ import {
   localizeVerdict,
   patternText,
   markers,
+  restoreReportFindings,
   runEngine,
   storedDeviation,
   trendDirection,
@@ -671,6 +672,13 @@ describe("white cell percentages and counts", () => {
       status: "unknown",
       calibrated: null,
     });
+  });
+
+  test("a displaced white cell stays in the printed rows without a duplicate reading", () => {
+    const { output, whiteCells, readings } = assessReport({ profile, values: [low, high] });
+    expect(output.markers).toMatchObject([{ value: 12, status: "risk" }]);
+    expect(whiteCells.get(0)).toMatchObject({ value: 0.8, status: "risk" });
+    expect(readings).toEqual([]);
   });
 
   test("both risk counts keep their own status in either order", () => {
@@ -1605,6 +1613,191 @@ test("a child's identical white cell percentage with valid bounds keeps the unre
   expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
 });
 
+describe("urgent repeats", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const normal = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+  const urgent = { rawName: "Hb", value: 5, unit: "g/dL" };
+
+  test.each([urgent, { ...normal, value: 5 }, { ...urgent, value: 50, unit: "g/L" }])(
+    "only matching names allow takeover for $value $unit (case $#)",
+    (critical) => {
+      const middle = [
+        { rawName: "Unknown sample", value: 1 },
+        { rawName: "Weight", value: 60, unit: "kg" },
+      ];
+      for (const values of [
+        [normal, ...middle, critical],
+        [critical, ...middle, normal],
+      ]) {
+        const { output, promotedPrints } = assessReport({ profile, values });
+        const takeover = values[0] === normal && critical.rawName === normal.rawName;
+        expect([...promotedPrints]).toEqual(takeover ? [["hemoglobin", 3]] : []);
+        const shown = takeover || values[0] === critical;
+        expect(output.markers[0]).toMatchObject({
+          value: shown ? 5 : 14,
+          unit: "g/dL",
+          status: shown ? "risk" : "optimal",
+        });
+        expect(output.moveFirst[0]?.markerKey).toBe(shown ? "hemoglobin" : undefined);
+      }
+    },
+  );
+
+  test.each(["gm%", "g/dL"])("a printed urgent repeat replaces hemoglobin 14 in %s", (unit) => {
+    const values = [
+      { rawName: "Hemoglobin", value: 14, unit },
+      { rawName: "Hemoglobin", value: 5, unit: "gm%" },
+    ];
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(promotedPrints.get("hemoglobin")).toBe(1);
+    expect(output.markers[0]).toMatchObject({ value: 5, unit: "gm%", status: "risk" });
+    expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+  });
+
+  test("distance past the urgent limit only breaks ties within the same name", () => {
+    const other = { ...urgent, value: 6 };
+    const shown = (values: EngineInput["values"]) =>
+      runEngine({ profile, values }).markers[0]?.value;
+    expect(shown([normal, other, urgent])).toBe(14);
+    expect(shown([urgent, other])).toBe(5);
+    expect(shown([other, { ...normal, value: 5 }])).toBe(6);
+    expect(shown([other, urgent])).toBe(5);
+  });
+
+  test.each([
+    { rawName: "Hb", panel: "CBC" },
+    { rawName: "Hemoglobin", panel: "Arterial Blood Gas" },
+    { rawName: "Hemoglobin", panel: "Pleural Fluid" },
+  ])("a blocked printed repeat of $rawName in $panel stays unchecked", (labels) => {
+    const values = [normal, { ...urgent, ...labels, unit: "gm%" }];
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(promotedPrints.size).toBe(0);
+    expect(output.markers[0]?.value).toBe(14);
+    expect(output.verdict).toBe(
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    );
+  });
+
+  test.each([
+    { rawName: "Hb", expected: 5 },
+    { rawName: "Hemoglobin", expected: 10 },
+  ])("$rawName compares with the row chosen after range recovery", ({ rawName, expected }) => {
+    const values = [
+      { ...normal, labLow: 17, labHigh: 13 },
+      { ...normal, rawName: "Hb", value: 10 },
+      { ...urgent, rawName, unit: "gm%" },
+    ];
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(output.markers[0]?.value).toBe(expected);
+    expect(promotedPrints.get("hemoglobin")).toBe(expected === 5 ? 2 : undefined);
+  });
+
+  test("printed names ignore case and repeated whitespace", () => {
+    const values = [
+      { rawName: "Fasting glucose", value: 90, unit: "mg/dL" },
+      { rawName: " FASTING   Glucose ", value: 30, unit: "mg/dL", panel: "Blood Sugar" },
+    ];
+    expect(assessReport({ profile, values }).promotedPrints.get("glucose_fasting")).toBe(1);
+  });
+
+  test("an unrecognized unit cannot trigger a takeover", () => {
+    const values = [normal, { ...urgent, unit: "cups" }];
+    expect(runEngine({ profile, values }).markers[0]?.value).toBe(14);
+  });
+
+  test("a reactive Anti-HCV repeat warns without replacing the first text result", () => {
+    const first = { rawName: "Anti-HCV", value: "Non-reactive" };
+    const values = [first, { ...first, value: "Reactive" }];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([{ value: first.value, status: "optimal" }]);
+    expect(output.verdict).toContain("Ask your doctor");
+    expect(output.verdict).not.toContain("could not check");
+  });
+});
+
+test("an urgent high repeat keeps the pattern from the first low hemoglobin", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const values = [
+    { rawName: "Hemoglobin", value: 10, unit: "g/dL" },
+    { rawName: "Ferritin", value: 5, unit: "ng/mL" },
+    { rawName: "MCV", value: 65, unit: "fL" },
+    { rawName: "Hemoglobin", value: 22, unit: "g/dL" },
+  ];
+  const output = runEngine({ profile, values });
+  expect(output.markers[0]?.value).toBe(22);
+  expect(output.patterns.map(({ key }) => key)).toContain("iron_deficiency_anaemia");
+});
+
+test("an urgent low glucose repeat keeps the initial HOMA-IR risk", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const values = [
+    { rawName: "Fasting glucose", value: 100, unit: "mg/dL" },
+    { rawName: "Fasting insulin", value: 20, unit: "µIU/mL" },
+    { rawName: "Fasting glucose", value: 30, unit: "mg/dL" },
+  ];
+  const output = runEngine({ profile, values });
+  expect(output.markers[0]?.value).toBe(30);
+  expect(output.derived).toContainEqual(
+    expect.objectContaining({ markerKey: "homa_ir", status: "risk" }),
+  );
+});
+
+test("a watch vital remains visible when a critical repeat has its own range", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const hb = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+  const pressure = { rawName: "Systolic blood pressure", value: 135, unit: "mmHg" };
+  const { readings } = assessReport({ profile, values: [hb, pressure, { ...hb, value: 5 }] });
+  expect(readings).toContainEqual(
+    expect.objectContaining({ markerKey: "systolic_bp", status: "watch" }),
+  );
+});
+
+test.each([
+  { rawName: "Fasting glucose", first: 300, second: 50, unit: "mg/dL" },
+  { rawName: "Platelet count", first: 5, second: 950, unit: "10^3/µL" },
+])("the displaced $rawName remains available for findings", ({ rawName, first, second, unit }) => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const values = [first, second].map((value) => ({ rawName, value, unit }));
+  const { readings, output } = assessReport({ profile, values });
+  expect(output.markers[0]).toMatchObject({ value: second, status: "risk" });
+  expect(readings).toContainEqual(expect.objectContaining({ value: first, status: "risk" }));
+  expect(output.verdict).toContain("move first. Ask your doctor about each other value");
+  const primary = output.markers[0]!;
+  const visit = {
+    date: "2026-01-01",
+    labName: null,
+    studies: [],
+    markers: [
+      {
+        markerKey: primary.markerKey,
+        unit,
+        value: second,
+        valueText: null,
+        status: "risk" as const,
+        calibratedLow: primary.calibrated?.optimalLow ?? null,
+        calibratedHigh: primary.calibrated?.optimalHigh ?? null,
+      },
+    ],
+  };
+  const restored = restoreReportFindings(visit, [], [], [], null, readings);
+  expect(restored.findings).toContainEqual(
+    expect.objectContaining({ title: `${rawName} ${first} ${unit} has risk status` }),
+  );
+  expect(restored.restoredQuestions).toContain(
+    `My ${rawName} is ${first} ${unit}. Should we retest or investigate?`,
+  );
+});
+
+test("the lower risk-band eGFR survives creatinine promotion", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const first = { rawName: "Creatinine", value: 2, unit: "mg/dL" };
+  const second = { ...first, value: 8 };
+  const egfr = (values: EngineInput["values"]) =>
+    runEngine({ profile, values }).derived.find(({ markerKey }) => markerKey === "egfr");
+  expect(egfr([second])).toMatchObject({ status: "risk" });
+  expect(egfr([first, second])).toEqual(egfr([second]));
+});
+
 test("an unreadable first hemoglobin cannot hide a critical blood repeat", () => {
   const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
   const first = { rawName: "Hb", value: 14, unit: "g/dL", labLow: 17, labHigh: 13 };
@@ -1626,4 +1819,23 @@ test("conflicting printed hemoglobin repeats remove lab-only bounds from the pri
     status: "unknown",
     calibrated: { optimalLow: 13, optimalHigh: 17, source: "lab" },
   });
+});
+
+test("a critical printed repeat preserves the abnormal reading after an unreadable range", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const rawName = "Hemoglobin";
+  const values = [
+    { rawName, value: 5, unit: "gm%" },
+    { rawName, value: 14, unit: "g/dL", labLow: 17, labHigh: 13 },
+    { rawName, value: 10, unit: "g/dL", labLow: 13, labHigh: 17 },
+  ];
+  const { output, readings } = assessReport({ profile, values });
+  expect(output.markers[0]).toMatchObject({ value: 5, status: "risk" });
+  expect(output.verdict).toContain(
+    "Ask your doctor about each other value outside its calibrated range.",
+  );
+  expect(output.verdict).toContain("We could not check every value on this report.");
+  expect(readings).toContainEqual(
+    expect.objectContaining({ markerKey: "hemoglobin", value: 10, status: "risk" }),
+  );
 });

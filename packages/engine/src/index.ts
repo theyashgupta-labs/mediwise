@@ -3,11 +3,17 @@ import { adultAge } from "./catalog/range.js";
 import { withFerritinWarning } from "./catalog/text.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
-import { isCountMarker, type Normalised, normaliseValues, round } from "./normalise.js";
+import {
+  isBloodSample,
+  isCountMarker,
+  type Normalised,
+  normaliseValues,
+  round,
+} from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
-import { assess, type Assessed, whiteCellRank } from "./status.js";
+import { assess, type Assessed, urgentLimit, whiteCellRank } from "./status.js";
 import type {
   EngineInput,
   EngineOutput,
@@ -103,6 +109,11 @@ function sameReading(a: MarkerResult, b: MarkerResult) {
   return typeof a.value === "number" && a.value === b.value && a.unit === b.unit;
 }
 
+function urgentDistance({ entry, result }: Assessed) {
+  const limit = urgentLimit(result, entry);
+  return limit && typeof result.value === "number" ? Math.abs(result.value - limit.value) : 0;
+}
+
 const severity = { unknown: 0, optimal: 1, watch: 2, risk: 3 };
 
 function calculate(rows: Assessed[], profile: EngineProfile, readings: MarkerResult[]) {
@@ -123,11 +134,18 @@ function calculate(rows: Assessed[], profile: EngineProfile, readings: MarkerRes
 function mergeCalculations(
   first: ReturnType<typeof calculate>,
   listed: ReturnType<typeof calculate>,
+  afterTakeover = false,
 ) {
   const results = new Map(first.derivedResults.map((result) => [result.markerKey, result]));
   for (const result of listed.derivedResults) {
     const previous = results.get(result.markerKey);
-    if (!previous || severity[result.status] > severity[previous.status]) {
+    if (
+      !previous ||
+      severity[result.status] > severity[previous.status] ||
+      (afterTakeover &&
+        severity[result.status] === severity[previous.status] &&
+        Math.abs(result.deviation) > Math.abs(previous.deviation))
+    ) {
       results.set(result.markerKey, result);
     }
   }
@@ -139,6 +157,67 @@ function mergeCalculations(
     derivedResults: [...results.values()],
     patterns: [...matches.values()].sort((a, b) => severity[b.severity] - severity[a.severity]),
   };
+}
+
+const repeatPanels = new Set([
+  "biochemistry",
+  "clinical chemistry",
+  "clinical biochemistry",
+  "chemistry",
+  "serum chemistry",
+  "special chemistry",
+  "immunochemistry",
+  "immunoassays",
+  "haematology",
+  "hematology",
+  "complete blood count",
+  "cbc",
+  "blood count",
+  "haemogram",
+  "hemogram",
+  "differential count",
+  "differential",
+  "red cell indices",
+  "lipid profile",
+  "iron studies",
+  "liver function test",
+  "liver function tests",
+  "liver enzymes",
+  "hepatic enzymes",
+  "renal profile",
+  "renal panel",
+  "renal function",
+  "renal function test",
+  "kidney function test",
+  "mineral profile",
+  "minerals",
+  "vitamin profile",
+  "electrolytes",
+  "serum electrolytes",
+  "metabolic panel",
+  "basic metabolic panel",
+  "thyroid profile",
+  "hormones",
+  "sugar tests",
+  "blood sugar",
+  "blood",
+  "serum",
+  "cardiac markers",
+  "glycaemic markers",
+  "bone health",
+]);
+
+function canTakeOver(current: EngineValue, repeat: EngineValue) {
+  const name = (row: EngineValue) => row.rawName.trim().toLowerCase().replace(/\s+/g, " ");
+  if (name(current) !== name(repeat) || !isBloodSample(repeat.rawName, repeat.panel)) return false;
+  const panel = repeat.panel?.trim();
+  if (!panel) return true;
+  const heading = panel
+    .toLowerCase()
+    .replace(/\([^()]*\)$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return repeatPanels.has(heading);
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
@@ -178,7 +257,9 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
+  const printedRisks = new Map<MarkerResult, MarkerResult>();
   for (const { entry, printed, result } of repeated) {
+    if (printed && urgentLimit(result, entry)) printedRisks.set(result, { ...result });
     if (printed && isCountMarker(entry.key)) uncheck(result);
     const primary = assessed[positions.get(entry.key)!]!;
     if (result.status === "optimal" && (!printed || sameReading(primary.result, result))) continue;
@@ -261,14 +342,10 @@ function assessLabs(input: EngineInput) {
       promote(position, index);
     }
   }
-  const readings = all.map(({ result }) => result);
-  const first = calculate(assessed, input.profile, readings);
-  let promoted = false;
-  for (const [i, kept] of assessed.entries()) {
-    if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
+  function bestRepeat(kept: Assessed, includePrinted = true) {
     let best = -1;
     for (const [j, repeat] of repeated.entries()) {
-      if (repeat.entry.key !== kept.entry.key) continue;
+      if (repeat.entry.key !== kept.entry.key || (!includePrinted && repeat.printed)) continue;
       const { status } = repeat.result;
       if (status === "unknown" || (repeat.printed && status !== "risk")) continue;
       if (
@@ -280,18 +357,59 @@ function assessLabs(input: EngineInput) {
       if (best < 0 || severity[status] > severity[repeated[best]!.result.status]) best = j;
       if (status === "risk") break;
     }
+    return best;
+  }
+  const readings = all.map(({ result }) => result);
+  const first = calculate(assessed, input.profile, readings);
+  let promoted = false;
+  const promotedUrgent = new Set<MarkerResult>();
+  const displaced: MarkerResult[] = [];
+  for (const [i, kept] of assessed.entries()) {
+    if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
+    const best = bestRepeat(kept);
     if (best < 0) continue;
+    const selected = repeated[best]!;
+    if (selected.printed && urgentLimit(selected.result, selected.entry)) {
+      promotedUrgent.add(selected.result);
+      if (countsInScore(kept.entry)) {
+        const other = repeated[bestRepeat(kept, false)];
+        if (other && abnormal(other.result)) displaced.push(other.result);
+      }
+    }
     promote(i, best);
     promoted = true;
   }
   for (const { printed, result } of repeated) {
     if (printed && !isCountMarker(result.markerKey)) uncheck(result);
   }
-  const { derivedResults, patterns } = promoted
+  let calculations = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile, readings))
     : first;
+  for (const [index, row] of repeated.entries()) {
+    if (row.whiteCell) continue;
+    const position = positions.get(row.entry.key)!;
+    const kept = assessed[position]!;
+    const risk = printedRisks.get(row.result);
+    if (!risk && !urgentLimit(row.result, row.entry)) continue;
+    const candidate = repeats[index]!.index;
+    const current = normalised[position]!.index;
+    if (!canTakeOver(input.values[current]!, input.values[candidate]!)) continue;
+    if (risk) Object.assign(row.result, risk);
+    if (urgentDistance(row) <= urgentDistance(kept)) continue;
+    promotedPrints.set(row.entry.key, candidate);
+    if (countsInScore(kept.entry) && abnormal(kept.result)) displaced.push(kept.result);
+    promote(position, index);
+    promotedUrgent.add(row.result);
+  }
+  if (promotedUrgent.size) {
+    calculations = mergeCalculations(
+      calculations,
+      calculate(assessed, input.profile, readings),
+      true,
+    );
+  }
   const affected = new Set(flaggedKeys);
-  for (const result of derivedResults) {
+  for (const result of calculations.derivedResults) {
     if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
     applyLabFlag(result, affected);
   }
@@ -303,6 +421,9 @@ function assessLabs(input: EngineInput) {
       ({ entry, flag }) => entry.key === "ferritin" && (flag === "low" || flag === "abnormal"),
     );
   return {
+    ...calculations,
+    promotedUrgent,
+    displaced,
     assessed,
     repeated,
     whiteCells,
@@ -311,8 +432,7 @@ function assessLabs(input: EngineInput) {
     normalised,
     repeats,
     unmapped,
-    derivedResults,
-    patterns: patterns.map((match) => {
+    patterns: calculations.patterns.map((match) => {
       const thyroid = flaggedKeys.has("free_t4") ? withFreeT4Warning(match) : match;
       return uncheckedFerritin ? withFerritinWarning(thyroid) : thyroid;
     }),
@@ -331,6 +451,8 @@ export function assessReport(input: EngineInput) {
     unmapped,
     derivedResults,
     patterns,
+    promotedUrgent,
+    displaced,
   } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
@@ -384,8 +506,10 @@ export function assessReport(input: EngineInput) {
           "formula" in entry ||
           /\bratio\b/i.test(entry.name),
       ),
+      promotedUrgent,
       bodyMass,
       input.uncheckedStudyPages,
+      repeated.some((row) => row.printed && urgentLimit(row.result, row.entry)),
     ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
@@ -397,11 +521,16 @@ export function assessReport(input: EngineInput) {
     patterns,
     doctorQuestions: buildDoctorQuestions(results, patterns),
   };
-  if (output.verdict.includes(doctorAdvice) || results.some(urgentWithoutRange)) {
+  if (
+    output.verdict.includes(doctorAdvice) ||
+    results.some(urgentWithoutRange) ||
+    promotedUrgent.size
+  ) {
     for (const { entry, result } of assessed) {
       if (!countsInScore(entry) && result.status === "watch") additional.push(result);
     }
   }
+  additional.push(...displaced);
   const derivedBmi = derivedResults.find(({ markerKey }) => markerKey === "bmi");
   return {
     output,
@@ -454,6 +583,7 @@ export {
 export {
   hasUncheckedPages,
   hasUnreadableLabRanges,
+  partialCheckWarning,
   studyPageWarning,
   uncheckedVerdict,
   verdictCaveats,

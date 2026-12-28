@@ -556,3 +556,183 @@ test("a held-only report keeps suggestions from unrelated markers", () => {
   expect(before.length).toBeGreaterThan(0);
   expect(buildSuggestions([first, held])).toEqual(before);
 });
+
+const creatinine = { rawName: "Creatinine", value: 0.9, unit: "mg/dL" };
+
+test.each([
+  ...[
+    "Kidney Profile",
+    "CBC Urine",
+    "ACR",
+    "UACR",
+    "A/C Ratio",
+    "A:C Ratio",
+    "UPCR",
+    "Albumin to Creatinine Ratio",
+    "Albumin:Creatinine Ratio",
+    "Albumin Creatinine Ratio",
+    "Protein/Creatinine Ratio",
+    "Albumin/Creat Ratio",
+    "Alb/Creat Ratio",
+    "Microalb/Creat Ratio",
+    "Protein/Creat Ratio",
+    "Micro Alb",
+    "Microalb",
+    "Micro Albumin",
+    "Micro-albumin",
+    "Microalbuminuria",
+    "Microalbumin Creatinine Ratio",
+    "Spot Sample",
+    "24 Hour Collection",
+    "24 hr",
+  ].map((panel) => ({ panel, rawName: "Creatinine", takeover: false })),
+  { panel: undefined, rawName: "Creatinine (Spot)", takeover: false },
+  ...[
+    undefined,
+    "CBC",
+    "Renal Function Test",
+    "  RENAL-Function Test (Serum) ",
+    "Biochemistry",
+    "Haematology",
+    "Serum",
+  ].map((panel) => ({ panel, rawName: "Creatinine", takeover: true })),
+])("$rawName under $panel has takeover $takeover", ({ panel, rawName, takeover }) => {
+  const repeat = { rawName, value: 112.5, unit: "mg/dL", ...(panel && { panel }) };
+  const { markers } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [creatinine, repeat],
+  });
+  expect(markers[0]).toMatchObject({
+    markerKey: "creatinine",
+    value: takeover ? repeat.value : creatinine.value,
+    unit: "mg/dL",
+  });
+  const stored = markers.map((result) =>
+    row(
+      result.markerKey,
+      Number(result.value),
+      result.status === "unknown" ? null : result.status,
+      [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+      result.unit,
+    ),
+  );
+  const suggestions = buildSuggestions([visit("2026-01-01", stored)]);
+  expect(suggestions.some(({ kind }) => kind === "doctor_now")).toBe(takeover);
+});
+
+test.each([
+  {
+    first: { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 },
+    second: { value: 1, unit: "g/dL" },
+    panel: "Pleural Fluid",
+  },
+  {
+    first: { rawName: "WBC", value: 7, unit: "10^3/µL" },
+    second: { value: 3, unit: "cells/cumm" },
+    panel: "CSF",
+  },
+  ...[
+    "Albumin Creatinine Ratio (Spot)",
+    "Albumin Creatinine Ratio",
+    "Protein Creatinine Ratio",
+    "Microalbumin",
+  ].map((panel) => ({ first: creatinine, second: { value: 112.5, unit: "mg/dL" }, panel })),
+])(
+  "$panel keeps the blood value and gives no doctor-now suggestion",
+  ({ first, second, panel }) => {
+    const { markers, verdict } = runEngine({
+      profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+      values: [first, { rawName: first.rawName, ...second, panel }],
+    });
+    expect(markers[0]).toMatchObject({ value: first.value, unit: first.unit });
+    expect(verdict).toContain(
+      "Ask your doctor about each other value outside its calibrated range.",
+    );
+    const stored = markers.map((result) =>
+      row(
+        result.markerKey,
+        Number(result.value),
+        result.status === "unknown" ? null : result.status,
+        [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+        result.unit,
+      ),
+    );
+    expect(kinds([visit("2026-01-01", stored)])).not.toContainEqual(
+      expect.stringMatching(/^doctor_now:/),
+    );
+  },
+);
+
+test("an urgent reading gives a doctor warning only when shown", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const normal = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+  const urgent = { rawName: "Hb", value: 5, unit: "g/dL" };
+  for (const values of [
+    [normal, urgent],
+    [urgent, normal],
+    [normal, { ...normal, value: 5 }],
+  ]) {
+    const result = runEngine({ profile, values }).markers[0]!;
+    const stored = row(
+      result.markerKey,
+      Number(result.value),
+      result.status === "unknown" ? null : result.status,
+      [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+      result.unit,
+    );
+    if (values[0] === normal && values[1] === urgent) {
+      expect(result).toMatchObject({ value: 14, status: "optimal" });
+      expect(kinds([visit("2026-01-01", [stored])])).not.toContain("doctor_now:hemoglobin");
+      continue;
+    }
+    expect(result.status).toBe("risk");
+    expect(buildSuggestions([visit("2026-01-01", [stored])])).toMatchObject([
+      {
+        kind: "doctor_now",
+        markerKeys: ["hemoglobin"],
+        title: "See a doctor today about your Hemoglobin",
+      },
+    ]);
+  }
+});
+
+const calcium = { rawName: "Calcium", value: 9.2, unit: "mg/dL" };
+
+test.each([
+  {
+    first: { ...calcium, labLow: 8.6, labHigh: 10.2 },
+    repeat: {
+      rawName: "Ca++",
+      value: 1.15,
+      unit: "mmol/L",
+      labLow: 1.12,
+      labHigh: 1.32,
+      panel: "Arterial Blood Gas",
+    },
+  },
+  { first: calcium, repeat: { ...calcium, rawName: "Calcium (Ionic)", value: 4.8 } },
+  {
+    first: { rawName: "Potassium", value: 4.2, unit: "mmol/L" },
+    repeat: { rawName: "Potassium (U)", value: 40, unit: "mmol/L" },
+  },
+])("$repeat.rawName keeps the first reading and the original advice", ({ first, repeat }) => {
+  const { markers, verdict } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [first, repeat],
+  });
+  expect(markers).toMatchObject([{ value: first.value, status: "optimal" }]);
+  expect(verdict).toBe(
+    "1 of 1 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+  );
+  const marker = markers[0]!;
+  const stored = row(
+    marker.markerKey,
+    Number(marker.value),
+    marker.status === "unknown" ? null : marker.status,
+    [marker.calibrated?.optimalLow ?? null, marker.calibrated?.optimalHigh ?? null],
+    marker.unit,
+  );
+  expect(kinds([visit("2026-01-01", [stored])])).not.toContainEqual(
+    expect.stringMatching(/^doctor_now:/),
+  );
+});

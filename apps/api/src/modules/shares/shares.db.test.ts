@@ -1538,3 +1538,15 @@ test("a shared report keeps the range warning from the report detail", async () 
   expect(await getReportDetail(owner, reportId)).toMatchObject(warning);
   expect((await getSharedExport(token)).report).toMatchObject(warning);
 });
+
+test("a shared report keeps the unchecked value cause", async () => {
+  const { reportId, token } = await sharePanel([], "Normal.");
+  await db
+    .update(reports)
+    .set({ verdict: "We could not check every value on this report." })
+    .where(eq(reports.id, reportId));
+  expect((await getSharedExport(token)).report).toMatchObject({
+    unchecked: true,
+    uncheckedCause: "value",
+  });
+});

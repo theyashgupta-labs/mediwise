@@ -8,7 +8,7 @@ import {
   type ProfileUpdate,
 } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
-import { savedReportPages } from "../reports/index.js";
+import { savedReportPages, uncheckedReportMessage } from "../reports/index.js";
 import { isVital, shownRange } from "../studies/index.js";
 import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
@@ -184,13 +184,7 @@ export async function exportProfileCsv(userId: string, id: string) {
       const lines = [];
       const { unchecked, uncheckedCause } = savedReportPages(row);
       if (unchecked) {
-        const page = "We could not check every page of this report.";
-        const range = "We could not read every lab range in this report.";
-        lines.push({
-          ...cells,
-          type: "warning",
-          value: uncheckedCause === "both" ? `${range} ${page}` : uncheckedCause ? range : page,
-        });
+        lines.push({ ...cells, type: "warning", value: uncheckedReportMessage(uncheckedCause) });
       }
       if (row.note !== null) lines.push({ ...cells, type: "note", value: row.note });
       return lines;

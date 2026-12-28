@@ -162,3 +162,16 @@ test("startup, guards, loaders and search validators cannot import lazy messages
   }
   expect(forbidden.map((path) => paths.get(path)).filter(Boolean)).toEqual([]);
 });
+
+test("unchecked values use singular report and plural history wording", () => {
+  expect(full.en.reports.export.unreadValues).toBe(
+    "We could not check every value on this report.",
+  );
+  expect(full.hi.reports.export.unreadValues).toBe("हम इस रिपोर्ट का हर मान नहीं जाँच सके।");
+  for (const text of [full.en.dashboard.attention, full.en.trends.watch]) {
+    expect(text.unreadValues).toBe("We could not check every value on your reports.");
+  }
+  for (const text of [full.hi.dashboard.attention, full.hi.trends.watch]) {
+    expect(text.unreadValues).toBe("हम आपकी रिपोर्टों का हर मान नहीं जाँच सके।");
+  }
+});

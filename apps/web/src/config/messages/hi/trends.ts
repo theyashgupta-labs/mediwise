@@ -57,6 +57,7 @@ export const trends: Messages["trends"] = {
     title: review("इन पर नज़र रखें"),
     description: review("ताज़ा मान में जोखिम या ध्यान दें वाले मार्कर, या पिछले मान से बिगड़े मार्कर।"),
     none: review("कोई मार्कर जोखिम में, ध्यान दें में या पहले से बिगड़ा हुआ नहीं है।"),
+    unreadValues: review("हम आपकी रिपोर्टों का हर मान नहीं जाँच सके।"),
     unreadRanges: review("हम आपकी रिपोर्टों की हर लैब रेंज नहीं पढ़ सके।"),
     unchecked: review("हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।"),
     change: (delta: string, date: string) => `${date} से ${delta}`,

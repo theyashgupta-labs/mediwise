@@ -12,7 +12,12 @@ import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.
 import { isPrintedSpelling } from "./normalise.js";
 import { links, patterns } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
-import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
+import {
+  doctorAdvice,
+  partialCheckWarning,
+  studyPageWarning,
+  unreadableRangeWarning,
+} from "./verdict.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
   metabolic: "ब्लड शुगर",
@@ -95,6 +100,16 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
 export function localizeVerdict(verdict: string, locale: TextLocale): string {
   if (locale !== "hi") return verdict;
   const sentences = hindiSentences(verdict);
+  const partial = sentences.indexOf(partialCheckWarning);
+  if (partial >= 0) {
+    return [
+      localizeVerdict(sentences.slice(0, partial).join(" "), locale),
+      "हम इस रिपोर्ट का हर मान नहीं जाँच सके।",
+      localizeVerdict(sentences.slice(partial + 1).join(" "), locale),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const last = sentences.at(-1) ?? "";
   if (last === "Ask your doctor to read the full report." && noMarkersChecked(verdict)) {
     const base = sentences.slice(0, -1).join(" ");

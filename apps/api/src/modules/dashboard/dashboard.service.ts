@@ -284,7 +284,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     findings.findingsFor,
   );
   const { unchecked: latestUnchecked, ...warning } = reportChecks(allDone);
-  if (warning.uncheckedCause) {
+  if (warning.uncheckedCause === "range" || warning.uncheckedCause === "both") {
     overview.patterns = overview.patterns
       .filter(({ change }) => change !== "cleared")
       .map((pattern) => (pattern.change === "improving" ? { ...pattern, change: null } : pattern));

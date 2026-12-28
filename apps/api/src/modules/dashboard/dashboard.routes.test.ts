@@ -703,6 +703,9 @@ test("an unreadable lab range on an older report hides only cleared patterns", a
     expect.objectContaining({ key: "b12_deficiency", change: "worsening" }),
   );
 
+  older.verdict = "We could not check every value on this report.";
+  expect(await body()).toMatchObject({ latestUnchecked: true, uncheckedCause: "value", patterns });
+
   older.verdict =
     "Markers that we could not check: 1. Lab ranges that we could not read: 1. We could not check 1 page.";
   expect(await body()).toMatchObject({ latestUnchecked: true, uncheckedCause: "both" });
