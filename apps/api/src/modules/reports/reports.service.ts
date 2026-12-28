@@ -570,7 +570,12 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     labRange: toRange(low, high),
     unreadLabRange:
       low !== null && high !== null && isReversedRange(low, high)
-        ? { low, high, unit: row.printedUnit ?? row.unit }
+        ? {
+            printed:
+              row.printedValue === row.value
+                ? { low, high, unit: row.printedUnit ?? row.unit }
+                : null,
+          }
         : null,
     calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
     labName: row.labName,

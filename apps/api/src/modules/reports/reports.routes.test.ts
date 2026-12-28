@@ -981,6 +981,7 @@ test.each([false, true])(
       stored({
         markerKey: "ferritin",
         value: 5,
+        printedValue: 5,
         unit: "ng/mL",
         status: "risk",
         calibratedLow: 30,
@@ -994,7 +995,7 @@ test.each([false, true])(
       status: "risk",
       deviation: -1.471,
       labRange: null,
-      unreadLabRange: legacy ? { low: 30, high: 13, unit: "ng/mL" } : null,
+      unreadLabRange: legacy ? { printed: { low: 30, high: 13, unit: "ng/mL" } } : null,
       calibratedRange: null,
     };
     expect(detail).toMatchObject({
@@ -1860,7 +1861,7 @@ test("a page limit failure requires a new upload in either language", async () =
   });
 });
 
-test("the marker page gives the printed unit for reversed bounds", async () => {
+test("the marker page hides reversed bounds when the lab value was converted", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
   if (report) report.status = "done";
@@ -1871,8 +1872,8 @@ test("the marker page gives the printed unit for reversed bounds", async () => {
       unit: "mg/dL",
       printedValue: 88.4,
       printedUnit: "umol/L",
-      labRangeLow: 104,
-      labRangeHigh: 59,
+      labRangeLow: 1.18,
+      labRangeHigh: 0.67,
     }),
   );
   const res = await call("GET", `/reports/${body.id}/markers/creatinine`);
@@ -1880,7 +1881,7 @@ test("the marker page gives the printed unit for reversed bounds", async () => {
     marker: {
       status: "unknown",
       labRange: null,
-      unreadLabRange: { low: 104, high: 59, unit: "umol/L" },
+      unreadLabRange: { printed: null },
     },
   });
 });

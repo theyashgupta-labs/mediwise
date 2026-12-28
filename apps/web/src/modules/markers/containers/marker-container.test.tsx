@@ -371,7 +371,7 @@ test.each([
     marker: {
       ...markerPage.marker,
       value,
-      unreadLabRange: { low: 1.00009, high: 1.00001, unit },
+      unreadLabRange: { printed: { low: 1.00009, high: 1.00001, unit } },
     },
   }));
   await renderApp(path);
@@ -380,6 +380,25 @@ test.each([
       `The lab printed the range 1.00009 to 1.00001${suffix}. The ends of this range are in the wrong order.`,
     ),
   ).toBeTruthy();
+  expect(screen.queryByText("The report shows no lab range.")).toBeNull();
+  expect(screen.queryByText("No range applies to your profile.")).toBeNull();
+});
+
+test("the header warns without range numbers after a unit conversion", async () => {
+  network(() => ({
+    ...markerPage,
+    marker: {
+      ...markerPage.marker,
+      value: 1,
+      unreadLabRange: { printed: null },
+    },
+  }));
+  await renderApp(path);
+  const warning = await screen.findByText(
+    "MediWise could not read the lab range. Its ends are in the wrong order.",
+  );
+  expect(warning.textContent).not.toMatch(/\d/);
+  expect(screen.queryByText(/The lab printed the range/)).toBeNull();
   expect(screen.queryByText("The report shows no lab range.")).toBeNull();
   expect(screen.queryByText("No range applies to your profile.")).toBeNull();
 });

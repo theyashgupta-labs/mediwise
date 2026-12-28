@@ -786,7 +786,8 @@ export async function readReport(
     const numeric = typeof marker.value === "number" ? marker.value : null;
     const result = cell ?? (markerKey ? results.get(markerKey) : undefined);
     if (markerKey && result) results.delete(markerKey);
-    const usePrinted = !result || isReversedRange(marker.referenceLow, marker.referenceHigh);
+    const usePrinted =
+      !result || (!result.labRange && isReversedRange(marker.referenceLow, marker.referenceHigh));
     const converted =
       typeof result?.value === "number" ? { value: result.value, unit: result.unit } : undefined;
     return {

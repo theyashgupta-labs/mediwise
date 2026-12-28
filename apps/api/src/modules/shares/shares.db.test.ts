@@ -1513,6 +1513,7 @@ test("a shared report keeps the range warning from the report detail", async () 
       markerKey: "ferritin",
       rawName: "Ferritin",
       value: 5,
+      printedValue: 5,
       unit: "ng/mL",
       status: "risk",
       labRangeLow: 30,
@@ -1526,7 +1527,7 @@ test("a shared report keeps the range warning from the report detail", async () 
   const marker = {
     status: "risk",
     labRange: null,
-    unreadLabRange: { low: 30, high: 13, unit: "ng/mL" },
+    unreadLabRange: { printed: { low: 30, high: 13, unit: "ng/mL" } },
   };
   const warning = {
     unchecked: true,

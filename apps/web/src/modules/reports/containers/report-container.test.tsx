@@ -1297,7 +1297,7 @@ test.each(["unknown", "risk"] as const)(
                 precision: 1,
                 labRange: null,
                 calibratedRange: null,
-                unreadLabRange: { low: 30, high: 13, unit: "ng/mL" },
+                unreadLabRange: { printed: null },
               },
             ],
           },
