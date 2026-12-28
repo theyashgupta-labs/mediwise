@@ -459,6 +459,12 @@ describe("linked scans", () => {
     "Abdominal cyst 12 mm.\nLiver measures 45 mm.",
     "Cyst in liver 12 mm.\nNo free fluid.\nRight renal cyst 12 mm.\nLiver measures 45 mm.",
     "Right renal cyst 12 mm.\nLiver measures 45 mm.\nNo free fluid.\nHepatic cyst.",
+    "Right renal cyst 12 mm.\nNo calculus\nCyst noted.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm.\nNo hydronephrosis\nLeft renal cyst.\nUterus measures 80 mm.",
+    "Right renal cyst 12 mm and a myometrial cyst.\nUterus measures 45 mm.",
+    "Right renal cyst\nCommon bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst, common bile duct 5 mm.\nUterus measures 80 x 40 mm.",
+    "Right renal cyst 12 mm.\nPolycystic liver.\nLiver measures 45 mm.",
   ])("a possible large cyst keeps the alert open despite an organ size in %j", (findings) => {
     const { current, visit } = kidneyStudies("Right kidney", findings);
     expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");

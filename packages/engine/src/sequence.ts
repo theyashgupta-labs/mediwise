@@ -268,24 +268,32 @@ function cystSentences(units: string[], says: RegExp, limit: number) {
     const start = end;
     end = i + 1;
     const sentence = units.slice(start, end);
-    const first = sentence.findIndex((part) => says.test(part));
-    if (first < 0) continue;
     const text = sentence.join(" ");
+    if (!/cyst/i.test(text)) continue;
+    const first = sentence.findIndex((part) => says.test(part));
     const named = sitesOf(text, sides(text));
-    mentions.set(start + first, named);
+    if (first >= 0) mentions.set(start + first, named);
+    if (sentence.length > 1) allowed = false;
+    if (!allowed) continue;
     const value = statement(text);
-    if (!allowed || absent.test(value) || resolved.test(value)) continue;
+    if (absent.test(value) || resolved.test(value)) continue;
     const size = largestMm(text);
     allowed =
+      first >= 0 &&
+      text.match(/cyst/gi)?.length === 1 &&
+      knownAlert(value) &&
       named.length > 0 &&
       named.every(({ site }) => !["abdomen", "pelvis", "kub"].includes(site)) &&
       size > 0 &&
-      size < limit &&
-      !/\d/.test(withoutSizes(text)) &&
-      !wordSize.test(text);
+      size < limit;
     for (const { site } of named) organs.add(site);
   }
-  return { mentions, organs: allowed && organs.size ? organs : undefined };
+  return { mentions, organs: allowed ? organs : undefined };
+}
+
+function withoutOtherOrganSize(unit: string, organs: Set<string>) {
+  const organ = organSize.exec(unit)?.[1]?.toLowerCase();
+  return organ && !organs.has(organ) ? "" : unit;
 }
 
 function clearUnit(unit: string, previous?: string) {
@@ -327,10 +335,7 @@ function wideCandidates(
   prior?: string[],
 ) {
   if (prior && prior.length === run.length && run.every((unit, i) => unit === prior[i])) return [];
-  const measured = run.map((unit) => {
-    const organ = organSize.exec(unit)?.[1]?.toLowerCase();
-    return organ && !organs.has(organ) ? "" : unit.replace(/X/g, "x");
-  });
+  const measured = run.map((unit) => withoutOtherOrganSize(unit, organs).replace(/X/g, "x"));
   const text = measured.join(" ");
   if (
     largestMm(text) < limit &&
@@ -393,8 +398,7 @@ function findingCandidates(text: string) {
               .slice(first)
               .map((part, index, parts) => {
                 if (!organs || !parts[index - 1]?.endsWith(".")) return part;
-                const organ = organSize.exec(part)?.[1]?.toLowerCase();
-                return organ && !organs.has(organ) ? "" : part;
+                return withoutOtherOrganSize(part, organs);
               })
               .join(" ");
             if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
