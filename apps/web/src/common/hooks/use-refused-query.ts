@@ -2,15 +2,25 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { ProblemError } from "@/common/utils/problem-error";
 
-export function useRefusedQuery({ data, error }: { data: unknown; error: unknown }) {
+type RefusedQuery = {
+  data: unknown;
+  error: unknown;
+  failureReason?: unknown;
+};
+
+export function useRefusedQuery({ data, error, failureReason }: RefusedQuery) {
   const queryClient = useQueryClient();
-  const refused = error instanceof ProblemError && error.status < 500 && error.status !== 408;
+  const reason = failureReason ?? error;
+  const refused = reason instanceof ProblemError && reason.status < 500 && reason.status !== 408;
 
   useEffect(() => {
     if (refused && data !== undefined) {
-      void queryClient.resetQueries({ predicate: (query) => query.state.error === error });
+      void queryClient.resetQueries({
+        predicate: (query) =>
+          query.state.fetchFailureReason === reason || query.state.error === reason,
+      });
     }
-  }, [data, error, queryClient, refused]);
+  }, [data, reason, queryClient, refused]);
 
   return refused;
 }

@@ -2,6 +2,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
@@ -248,6 +249,33 @@ test("the marker shows the not-found state after a 404 refresh", async () => {
 
   expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+});
+
+test("a 401 during a sign-in outage hides the marker and shows the load error", async () => {
+  const refresh = await loadMarker();
+  const { supabase } = await vi.importActual<{
+    supabase: { auth: { getSession(): Promise<{ data: { session: null }; error: Error }> } };
+  }>("@/lib/supabase");
+  const session = vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+    data: { session: null },
+    error: Object.assign(new Error(), { name: "AuthRetryableFetchError" }),
+  });
+
+  try {
+    const queryKey = await refresh(401);
+    expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        data: undefined,
+        error: { status: 401 },
+        fetchStatus: "idle",
+      }),
+    );
+  } finally {
+    session.mockRestore();
+    signInUnavailable.set(undefined);
+  }
 });
 
 test("the marker stays hidden when a 500 follows a 403", async () => {

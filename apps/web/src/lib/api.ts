@@ -3,6 +3,7 @@ import { type ClientResponse, hc } from "hono/client";
 import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import {
+  ProblemError,
   isSignInOutage,
   problemError,
   requestFailed,
@@ -43,7 +44,7 @@ async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
     if (isSignInOutage(error)) {
       const message = getT().common.signInUnavailable;
       if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
-      throw new Error(message);
+      throw new ProblemError(message, 401);
     }
     if (data.session) {
       const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);
