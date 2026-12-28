@@ -461,6 +461,30 @@ const organMeasurement = new RegExp(
     String.raw`${qualifier}${cystMeasurement}\b(?: in ${axis} and ${cystMeasurement} in ${axis}\b)?`,
   "gi",
 );
+const nextSize = new RegExp(
+  String.raw`^(?:it measures|size|measuring):? ?${qualifier}(${cystMeasurement})\b`,
+);
+const nodesOnly =
+  /^(?:(?:multiple|several|a few|a) )?(?:mesenteric )?lymph nodes? (?:are|is) (?:also )?(?:seen|noted|identified)\.?$/;
+const largestNode = new RegExp(String.raw`^(?:the )?largest measures ${cystMeasurement}\.?$`);
+const smallFocus = "(?:small|tiny) (?:echogenic )?(?:focus|foci)";
+const kidneyDimensions = String.raw`(${dimension}) ?[x×*] ?(${dimension}) ?([mc]m)\b`;
+const kidneyPair = new RegExp(`^${kidneyDimensions}$`);
+const kidneyWithFocus = new RegExp(
+  String.raw`^(?:right |left )?kidney: ${kidneyDimensions}(?=, ${smallFocus}(?: in the (?:upper|lower|mid) pole)?\.?$)`,
+);
+const otherKidney = new RegExp(
+  String.raw`\b${smallFocus} in the (?:upper|lower) pole while left kidney measures ${kidneyDimensions}(?=\.?$)`,
+);
+const normalKidney = new RegExp(
+  String.raw`^(?:right |left )?kidney is normal in size, shape, position and echotexture, measures ${kidneyDimensions}(?= (?:and shows|with) )`,
+);
+const separateMeasurement = new RegExp(
+  String.raw`(?:, | and )(?:the )?(ivc|inferior vena cava|aorta|portal vein|(?:mesenteric )?lymph nodes?)` +
+    String.raw`(?: measures?|:)? ${cystMeasurement}(?=\.?$|, | and )`,
+  "g",
+);
+
 const standaloneSize = new RegExp(String.raw`^${cystMeasurement}(?:,|$| in (?:span|length)\b)`);
 const sizeAtLineEnd = new RegExp(
   String.raw`(: ${qualifier}${cystMeasurement}s?)\n(?![x×*]|by\b)`,
@@ -469,6 +493,26 @@ const sizeAtLineEnd = new RegExp(
 
 const equipment =
   /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\b(?:tumou?r|soft) )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
+
+function omitKidneySize(match: string, first: string, second: string, unit: string) {
+  const factor = unit === "cm" ? 10 : 1;
+  const a = Number(first) * factor;
+  const b = Number(second) * factor;
+  const long = Math.max(a, b);
+  const short = Math.min(a, b);
+  return long >= 80 && long <= 140 && short > 0 && short < 80 ? " " : match;
+}
+
+function findingSizes(text: string) {
+  const sizes = text
+    .replace(kidneyWithFocus, omitKidneySize)
+    .replace(otherKidney, omitKidneySize)
+    .replace(normalKidney, omitKidneySize);
+  if (/\b(?:near|between|adjacent to)\b/.test(sizes)) return sizes;
+  return sizes.replace(separateMeasurement, (match, subject: string) =>
+    subject.includes("lymph") || largestMm(match) <= 35 ? " " : match,
+  );
+}
 
 function sizedSummary(text: string, cystAlert: boolean) {
   if (wordSize.test(text)) return true;
@@ -1016,6 +1060,7 @@ function settleAlert(
   function hasLargeFinding(text: string, relevant: boolean) {
     let context: Sites = [];
     let previousOrganSize = false;
+    let previous: "unsized" | "nodes" | undefined;
     let finding = false;
     const normalized = text
       .replace(/\b(rt|lt|approx)\./gi, "$1")
@@ -1044,7 +1089,21 @@ function settleAlert(
         return " ";
       });
       previousOrganSize = sizes !== digits;
-      if (context.length ? !overlapsAlert(context) : !relevant) continue;
+      if (context.length ? !overlapsAlert(context) : !relevant) {
+        previous = undefined;
+        continue;
+      }
+      const prior = previous;
+      previous = nodesOnly.test(digits) ? "nodes" : undefined;
+      if (prior === "unsized") {
+        const size = nextSize.exec(digits)?.[1];
+        if (size) {
+          const kidney = context.length > 0 && context.every(({ site }) => site === "kidney");
+          const measured = kidney ? size.replace(kidneyPair, omitKidneySize) : size;
+          if (largestMm(measured) >= cystLimit) return true;
+        }
+      }
+      if (prior === "nodes" && largestNode.test(digits)) continue;
       if (normalOrgans.test(digits) && !digits.includes("in size")) finding = false;
       const clauses = digits.split(/[,;]|\b(?:but|however|although|though)\b/);
       const positive = clauses.some((part) => {
@@ -1059,7 +1118,9 @@ function settleAlert(
       if (positive) finding = true;
       else if (!finding || !/\b(?:largest|larger|ones?|other|more)\b/i.test(sentence)) continue;
       else if (equipment.test(digits) || cystFinding.test(digits)) continue;
-      if (largestMm(sizes) >= cystLimit) return true;
+      const largest = largestMm(findingSizes(sizes));
+      if (largest >= cystLimit) return true;
+      if (positive && !previousOrganSize && largest === 0) previous = "unsized";
     }
     return false;
   }
