@@ -451,7 +451,7 @@ const priorCystReference = describedPattern(
 const organBeforeSize = new RegExp(`${sites.source} (?:is|are|measures?|span) ${qualifier}$`, "i");
 const organLabel = new RegExp(`${sites.source}: ${qualifier}$`, "i");
 const cystFinding = new RegExp(String.raw`\b(?:cysts?|${findingNoun})\b`);
-const findingAfterSize = String.raw`(?:(?!with |and |shows? )[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
+const findingAfterSize = String.raw`(?:(?!with |shows? |and (?:an?|small|tiny|shows?) )[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
 const axis = "(?:length|width|height|depth)";
 const organMeasurement = new RegExp(
   String.raw`(?<!\b(?:in|on) (?:the )?(?:${side} )?)` +
