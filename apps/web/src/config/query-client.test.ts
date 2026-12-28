@@ -55,6 +55,16 @@ test.each([
   expect(calls).toBe(attempts);
 });
 
+test("a loader makes one request on a 500 when the query disables retries", async () => {
+  queryClient.setDefaultOptions({ queries: {} });
+  const error = Object.assign(new Error("Request failed"), { status: 500 });
+  const queryFn = vi.fn().mockRejectedValue(error);
+  const options = { queryKey: ["loader"], queryFn, retry: false, retryDelay: 0 };
+
+  await expect(ensureLoaderQuery(options)).rejects.toBe(error);
+  expect(queryFn).toHaveBeenCalledTimes(1);
+});
+
 test.each([
   { request: "first loader", refetch: true },
   { request: "loader after a failure", refetch: true },
