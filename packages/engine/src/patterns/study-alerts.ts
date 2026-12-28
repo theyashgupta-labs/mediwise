@@ -181,21 +181,15 @@ export function writtenSizesToDigits(sentence: string) {
  * A negation word earlier in the same clause cancels the match, so "No focal mass lesion" and "Negative for
  * Intraepithelial Lesion" never count. A phrase that holds its own negation, such as "could not be seen separate", still counts.
  */
-function saysPositive(
-  rule: AlertRule,
-  sentence: string,
-  reading: "printed" | "words" | "ranges" = "ranges",
-) {
+function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
   if (!rule.says.test(sentence)) return false;
   if (resolved.test(sentence.replace(/\s+/g, " "))) return false;
-  if (rule.minSizeMm && largestMm(sentence) < rule.minSizeMm) {
-    if (reading === "printed") return false;
-    const digits = writtenSizesToDigits(sentence);
-    if (largestMm(digits) < rule.minSizeMm) {
-      if (reading === "words") return false;
-      const ranges = digits.replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
-      if (ranges === digits || largestMm(ranges) < rule.minSizeMm) return false;
-    }
+  if (
+    rule.minSizeMm &&
+    largestMm(sentence) < rule.minSizeMm &&
+    (!readWords || largestMm(writtenSizesToDigits(sentence)) < rule.minSizeMm)
+  ) {
+    return false;
   }
   return sentence.split(clauseBreak).some((clause) => {
     const match = rule.says.exec(clause);
@@ -204,7 +198,7 @@ function saysPositive(
 }
 
 export function alertsAsPrinted(sentence: string) {
-  return studyAlertRules.some((rule) => saysPositive(rule, sentence, "printed"));
+  return studyAlertRules.some((rule) => saysPositive(rule, sentence, false));
 }
 
 /**
@@ -219,11 +213,17 @@ export function alertLine(texts: (string | null | undefined)[]) {
   const sentences = sentencesOf(texts);
   return (
     sentences.find(alertsAsPrinted) ??
-    sentences.find((sentence) =>
-      studyAlertRules.some((rule) => saysPositive(rule, sentence, "words")),
-    ) ??
     sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
   );
+}
+
+/** A range can raise a missed alert without changing the evidence used to settle one. */
+export function rangeAlertLine(texts: (string | null | undefined)[]) {
+  return sentencesOf(texts).find((sentence) => {
+    const digits = writtenSizesToDigits(sentence);
+    const joined = digits.replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
+    return joined !== digits && !alertLine([sentence]) && alertLine([joined]);
+  });
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;
@@ -249,20 +249,12 @@ export function sentencesOf(texts: (string | null | undefined)[]) {
   });
 }
 
-function keysFor(sentences: string[], reading: "words" | "ranges") {
-  return new Set(
-    studyAlertRules
-      .filter((rule) => sentences.some((sentence) => saysPositive(rule, sentence, reading)))
-      .map(({ key }) => key),
-  );
-}
-
-/** A range may add a confirmation only when the original readings give no matching quotes. */
-export function alertKeysWithoutRanges(texts: string[]) {
-  return keysFor(sentencesOf(texts), "words");
-}
-
 /** Lists the keys of every alert rule that the texts state as positive, so two studies can be compared rule by rule. */
 export function alertKeys(texts: (string | null | undefined)[]) {
-  return keysFor(sentencesOf(texts), "ranges");
+  const sentences = sentencesOf(texts);
+  return new Set(
+    studyAlertRules
+      .filter((rule) => sentences.some((sentence) => saysPositive(rule, sentence)))
+      .map(({ key }) => key),
+  );
 }

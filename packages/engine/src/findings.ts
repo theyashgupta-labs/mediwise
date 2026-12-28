@@ -9,7 +9,7 @@ import {
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
-import { alertLine, resolved } from "./patterns/study-alerts.js";
+import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
 import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
@@ -251,7 +251,8 @@ function alertText(name: string, line: string) {
 function alertFindings(current: Visit) {
   return current.studies.flatMap((study) => {
     if (study.kind === "examination" || cystGone(study)) return [];
-    const line = alertLine([study.result, study.impression]);
+    const texts = [study.result, study.impression];
+    const line = alertLine(texts) ?? rangeAlertLine(texts);
     if (!line) return [];
     const name = studyKindNames[study.kind] ?? "test";
     return [

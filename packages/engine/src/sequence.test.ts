@@ -5,6 +5,7 @@ import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
+import { buildEpisode } from "./episode.js";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
 import { alertKeys, alertLine, sentencesOf } from "./patterns/study-alerts.js";
 import {
@@ -422,50 +423,97 @@ describe("a cyst size in words or with the unit in full in a first report", () =
   });
 
   const range = "Left ovarian cyst reduced from 4 to 2 cm.";
-  const words = "Left ovarian cyst reduced from four to two cm.";
   const right = "Right ovarian cyst of 4 cm.";
   const written = "Right ovarian cyst of four cm.";
   const repeat = "Right ovarian cyst of 5 cm.";
   const mass = "Solid mass in the right ovary.";
-  const rising = "Left ovarian cyst of 2 to 4 cm.";
-  const alternative = "Left ovarian cyst of four or two cm.";
+  const mixed = `${mass} ${range}`;
+  const scan = (impression: string, bodyRegion = "Pelvis", findings = "") => ({
+    ...laterStudy!,
+    impression,
+    bodyRegion,
+    findings,
+  });
+  const firstRepeat = {
+    reportId: later.reportId,
+    date: later.date,
+    earlierDate: earlier.date,
+    earlierLabName: earlier.labName,
+    labName: later.labName,
+  };
+  const settledMass = {
+    ...firstRepeat,
+    state: "settled",
+    earlier: mass,
+    subject: mass,
+    alertKeys: ["mass"],
+  };
 
   test.each([
-    [`${range} ${written}`, written, written],
-    [`${written} ${range}`, written, written],
-    [`${range} ${repeat}`, repeat, repeat],
-    [`${repeat} ${range}`, repeat, repeat],
-    [`${words} ${right}`, right, right],
-    [`${right} ${words}`, right, right],
-    [`${words} ${written}`, written, written],
-    [`${written} ${words}`, written, written],
-    [`${range} ${written} ${repeat}`, repeat, written],
-    [`${range} ${mass}`, mass, mass],
-    [rising, rising, rising],
-    [range, range, range],
-    [words, words, words],
-    [alternative, alternative, alternative],
-  ])("a range adds alerts and never changes an existing quote in %j", (report, line, laterLine) => {
-    expect(alertLine([report])).toBe(line);
-    expect(alertKeys([report]).has("cyst")).toBe(true);
-    expect(twoReports(report, report)).toMatchObject({
-      state: "confirmed",
-      subject: line,
-      earlier: line,
-    });
-    const first = line === mass ? `${right} ${mass}` : right;
-    expect(twoReports(first, report)).toMatchObject({
-      state: "confirmed",
-      later: laterLine,
-    });
+    ...[range, "Cyst of four to two cm.", "Cyst of 4 or 2 cm.", "Cyst of four or two cm."].map(
+      (line) => ({ report: line, line, scans: [scan(right)] }),
+    ),
+    { report: `${range} ${written}`, line: written, scans: [] },
+    { report: `${range} ${mass}`, line: mass, scans: [] },
+    {
+      report: "Mass in the liver. Left renal cyst reduced from 4 to 2 cm.",
+      region: "Right kidney",
+      line: "Mass in the liver.",
+      scans: [
+        scan("Normal study.", "Abdomen and both kidneys"),
+        scan("", "Right kidney", "6 mm calculus is seen."),
+      ],
+      expected: undefined,
+    },
+    {
+      report: right,
+      line: right,
+      scans: [scan(repeat), scan("Right ovarian cyst reduced from 4 to 2 cm.")],
+      expected: {
+        ...firstRepeat,
+        state: "confirmed",
+        earlier: right,
+        later: repeat,
+        subject: right,
+        alertKeys: ["cyst"],
+      },
+    },
+    {
+      report: mixed,
+      line: mass,
+      scans: [scan("No cyst is seen. No mass is seen. Normal study.")],
+      expected: { ...settledMass, later: "No mass is seen." },
+    },
+    {
+      report: mixed,
+      line: mass,
+      scans: [scan("No ovarian mass is seen.")],
+      expected: { ...settledMass, later: "No ovarian mass is seen." },
+    },
+  ])("a range preserves the alert quote and settlement for $report (case $#)", (row) => {
+    const bodyRegion = "region" in row ? (row.region ?? "Pelvis") : "Pelvis";
+    const study = { ...earlierStudy!, impression: row.report, bodyRegion };
+    const current = { ...earlier, studies: [study] };
+    const { findings } = buildFindings(current, [], []);
+    const finding = findings.find(({ kind }) => kind === "study_alert");
+    expect(finding?.facts[0]).toBe(`The ultrasound report prints this line: ${row.line}`);
+    const episode = buildEpisode([{ ...current, reportId: "first" }]);
+    expect(episode.outstanding.studies[0]?.line).toBe(row.line);
+    const visits = row.scans.map((match, index) =>
+      laterWith({
+        studies: [match],
+        date: index ? "2025-04-01" : later.date,
+        reportId: index ? "last" : later.reportId,
+      }),
+    );
+    const expected = "expected" in row ? row.expected : undefined;
+    expect(settleFinding(alert, current, visits)).toEqual(expected);
   });
 
   test.each(["4 cm", "four cm", "4 to 2 cm"])("a clear study suppresses a cyst of %s", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
     const study = { ...earlierStudy!, result: null, impression: line };
     expect(cystGone(study)).toBe(true);
-    expect(alertLine([line])).toBe(line);
-    expect(alertKeys([line])).toEqual(new Set(["cyst"]));
   });
 
   test("a later normal study still settles a stored alert for a resolved cyst", () => {

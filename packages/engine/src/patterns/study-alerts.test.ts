@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { alertKeys, alertLine, goneCyst, writtenSizesToDigits } from "./study-alerts.js";
+import {
+  alertKeys,
+  alertLine,
+  goneCyst,
+  rangeAlertLine,
+  writtenSizesToDigits,
+} from "./study-alerts.js";
 
 test("a sized resolution stays specific to cysts", () => {
   const line = "The mass of 4 cm has resolved.";
@@ -9,7 +15,9 @@ test("a sized resolution stays specific to cysts", () => {
 
 test("a range does not take the quote from a printed mass", () => {
   const mass = "Solid mass in the right ovary.";
-  expect(alertLine([`Left ovarian cyst reduced from 4 to 2 cm. ${mass}`])).toBe(mass);
+  const texts = [`Left ovarian cyst reduced from 4 to 2 cm. ${mass}`];
+  expect(alertLine(texts)).toBe(mass);
+  expect(alertKeys(texts)).toEqual(new Set(["mass"]));
 });
 
 test.each(["maximum point five cm", "two decimal five cm"])(
@@ -27,7 +35,7 @@ test.each([
   ["range digits", "9".repeat(20_000) + " to 2 cm"],
 ])("the %s path handles 20,000 characters in under 2 seconds", (path, text) => {
   const start = Date.now();
-  if (path.startsWith("range")) alertLine(["Cyst of " + text]);
+  if (path.startsWith("range")) rangeAlertLine(["Cyst of " + text]);
   else goneCyst.test(writtenSizesToDigits(text));
   expect(Date.now() - start).toBeLessThan(2000);
 });

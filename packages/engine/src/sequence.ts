@@ -3,7 +3,7 @@ import { mergeEcg } from "./ecg.js";
 import {
   absent,
   alertKeys,
-  alertKeysWithoutRanges,
+  alertLine,
   alertsAsPrinted,
   goneCyst,
   knownAlert,
@@ -574,13 +574,7 @@ function settleAlert(
 ): Settlement | undefined {
   const texts = [study.result, study.impression];
   const sentences = sentencesOf(texts);
-  const alerts: string[] = [];
-  const ranges: string[] = [];
-  for (const sentence of sentences) {
-    if (alertKeysWithoutRanges([sentence]).size) alerts.push(sentence);
-    else if (alertKeys([sentence]).size) ranges.push(sentence);
-  }
-  alerts.push(...ranges);
+  const alerts = sentences.filter((sentence) => alertLine([sentence]));
   const printed = alerts.filter((sentence) => sentencesOf([sentence]).some(alertsAsPrinted));
   const quotable =
     printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
@@ -775,27 +769,25 @@ function settleAlert(
       const stated = alertKeys(sentences);
       const repeats = rules.some((key) => stated.has(key));
       if (stated.size && !conflict && !overlaps && !repeats) continue;
+      const found = cystGone(match) ? new Set<string>() : stated;
       const day: ScanDay = days.get(date) ?? {};
-      if (overlaps && repeats && !cystGone(match)) {
-        for (const read of [alertKeysWithoutRanges, alertKeys]) {
-          const found = read(sentences);
-          const earlier = quotable.find(
-            (sentence) =>
-              !mixed.test(sentence) &&
-              (type === "ecg" ||
-                sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
-              [...read([sentence])].some((key) => found.has(key)),
-          );
-          if (!earlier) continue;
-          const earlierKeys = read([earlier]);
-          const quote = sentences.find((sentence) =>
-            [...read([sentence])].some((key) => earlierKeys.has(key)),
-          )!;
-          day.confirmed = { visit, match, earlier, later: quote };
-          break;
-        }
-      }
-      if (stated.size || conflict) {
+      const earlier =
+        overlaps &&
+        repeats &&
+        quotable.find(
+          (sentence) =>
+            !mixed.test(sentence) &&
+            (type === "ecg" ||
+              sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
+            [...alertKeys([sentence])].some((key) => found.has(key)),
+        );
+      if (earlier) {
+        const earlierKeys = alertKeys([earlier]);
+        const quote = sentences.find((sentence) =>
+          [...alertKeys([sentence])].some((key) => earlierKeys.has(key)),
+        )!;
+        day.confirmed = { visit, match, earlier, later: quote };
+      } else if (stated.size || conflict) {
         day.blocksSettlement = true;
       } else if (saysClear(match, sentences)) {
         day.normal = { visit, match };
