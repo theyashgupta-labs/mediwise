@@ -16,15 +16,8 @@ function hasStatus(error: unknown, ...statuses: number[]) {
   return error instanceof ProblemError && statuses.includes(error.status);
 }
 
-function timed<T>(request: Promise<T>) {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(reject, 10_000);
-    void request.then(resolve, reject).then(() => clearTimeout(timer));
-  });
-}
-
 function deleteDraft(id: string) {
-  return timed(cleanupDraft(id)).then(
+  return cleanupDraft(id).then(
     () => {
       pendingDeletes.delete(id);
     },
@@ -38,7 +31,7 @@ async function stop(id: string, required = false) {
   const messages = reportsMessages(getT()).upload;
   pendingStops.delete(id);
   try {
-    const result = await timed(stopUpload(id));
+    const result = await stopUpload(id);
     if (result === "stopped") stopped.add(id);
     return result;
   } catch (error) {

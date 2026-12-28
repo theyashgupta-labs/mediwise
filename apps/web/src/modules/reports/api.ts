@@ -16,16 +16,31 @@ export async function deleteReport(id: string) {
   return send(api.reports[":id"].$delete({ param: { id } }));
 }
 
+function timed<T>(request: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(reject, 10_000);
+    void request.then(resolve, reject).then(() => clearTimeout(timer));
+  });
+}
+
 function cleanupStatus(error: unknown) {
   if (error instanceof ProblemError && [404, 409].includes(error.status)) return error.status;
   throw error;
 }
 
 export function cleanupDraft(id: string) {
+  return timed(removeDraft(id));
+}
+
+function removeDraft(id: string) {
   return deleteReport(id).catch(cleanupStatus);
 }
 
-export async function stopUpload(id: string) {
+export function stopUpload(id: string) {
+  return timed(requestStop(id));
+}
+
+async function requestStop(id: string) {
   try {
     await send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
     return "stopped";
@@ -36,7 +51,7 @@ export async function stopUpload(id: string) {
   const report = await getReport(id).catch(cleanupStatus);
   if (typeof report === "number") return;
   if (report.status === "done") return "kept";
-  if ((await cleanupDraft(id)) === 409) return "kept";
+  if ((await removeDraft(id)) === 409) return "kept";
 }
 
 export async function endShare({ reportId, shareId }: { reportId: string; shareId: string }) {
