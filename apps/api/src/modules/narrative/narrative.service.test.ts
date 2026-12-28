@@ -429,3 +429,15 @@ describe("writeNarrative", () => {
     expect(usage.rejections).toEqual(["long_sentence", "invalid_call"]);
   });
 });
+
+test("the narrative prompt hides the calibrated range for a flagged result", async () => {
+  const report = runEngine({
+    profile,
+    values: [{ rawName: "Ferritin", value: 80, unit: "ng/mL", flag: "high" }],
+  });
+  edge.create.mockResolvedValue(toolUse(valid));
+  await writeNarrative(report, profile, stepUsage("stub"));
+  expect(request(0).messages[0]!.content[0]!.text).toContain(
+    "ferritin | Ferritin | 80 ng/mL | no status | no range",
+  );
+});

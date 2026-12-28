@@ -80,6 +80,16 @@ function uncheck(result: MarkerResult) {
   result.deviation = 0;
 }
 
+/**
+ * Withholds an optimal status when the lab flagged the marker.
+ *
+ * @remarks
+ * Changing only the status preserves the stored bounds and the direction of the trend.
+ */
+function applyLabFlag(result: MarkerResult, flaggedKeys: Set<string>) {
+  if (result.status === "optimal" && flaggedKeys.has(result.markerKey)) result.status = "unknown";
+}
+
 function abnormal(result: MarkerResult) {
   return result.status === "watch" || result.status === "risk";
 }
@@ -129,11 +139,16 @@ function mergeCalculations(
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
+  const flaggedKeys = new Set<string>();
   const evaluate = (
     item: Normalised,
     primary?: { whiteCell: Normalised["whiteCell"]; result: MarkerResult },
   ) => {
     const row = assess(item, input.profile);
+    if (item.flagged) {
+      flaggedKeys.add(item.entry.key);
+      row.flagged = true;
+    }
     const qualifiedRepeat = item.whiteCell?.qualified && primary?.whiteCell?.qualified === false;
     const canPromote =
       item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
@@ -166,9 +181,10 @@ function assessLabs(input: EngineInput) {
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
   for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
+    const guardOptimal = result.status === "optimal" && !flaggedKeys.has(result.markerKey);
     const first = firstUnmoved.get(result.markerKey);
     if (
-      result.status === "optimal" &&
+      guardOptimal &&
       first?.result.status === "unknown" &&
       (whiteCell.qualified || !first.unreadableLabRange || !sameReading(first.result, result))
     ) {
@@ -182,7 +198,7 @@ function assessLabs(input: EngineInput) {
     }
     if (
       whiteCell.moved &&
-      result.status === "optimal" &&
+      guardOptimal &&
       (flagged || !result.labRange || result.calibrated?.source === "lab")
     ) {
       uncheck(result);
@@ -233,10 +249,13 @@ function assessLabs(input: EngineInput) {
   const { derivedResults, patterns } = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile))
     : first;
+  for (const { result } of all) applyLabFlag(result, flaggedKeys);
+  for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
   return {
     assessed,
     repeated,
     whiteCells,
+    flaggedKeys,
     normalised,
     repeats,
     unmapped,
@@ -250,6 +269,7 @@ export function assessReport(input: EngineInput) {
     assessed,
     repeated,
     whiteCells,
+    flaggedKeys,
     normalised,
     repeats,
     unmapped,
@@ -268,6 +288,7 @@ export function assessReport(input: EngineInput) {
     rows.filter((item) => item.unreadableLabRange).map((item) => item.entry.key),
   );
   const extra = [...repeated, ...measurements.map((item) => assess(item, input.profile))];
+  for (const { result } of extra) applyLabFlag(result, flaggedKeys);
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map(({ result }) => result);
@@ -292,7 +313,8 @@ export function assessReport(input: EngineInput) {
       unmapped.length,
       [...additional, ...uncheckedText],
       extra.filter(
-        ({ entry, result, unreadableLabRange }) =>
+        ({ entry, result, unreadableLabRange, flagged }) =>
+          flagged ||
           abnormal(result) ||
           unreadableLabRange ||
           countsInScore(entry) ||
@@ -321,6 +343,7 @@ export function assessReport(input: EngineInput) {
   return {
     output,
     whiteCells,
+    flaggedKeys,
     readings: additional.filter(
       (result) =>
         result.markerKey !== "bmi" ||
@@ -372,6 +395,7 @@ export {
   type AttentionMarker,
   type AttentionVisit,
   buildAttention,
+  isFlaggedOptimal,
 } from "./attention.js";
 export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";

@@ -655,6 +655,22 @@ describe("white cell percentages and counts", () => {
     },
   );
 
+  test("a flagged differential still stores a qualified repeat as unchecked", () => {
+    const { whiteCells } = assessReport({
+      profile,
+      values: [
+        { rawName: "Lymphocytes", value: 30, unit: "%", flag: "high" },
+        { rawName: "Lymphocytes (Reactive)", value: 3, unit: "%" },
+      ],
+    });
+    expect(whiteCells.get(1)).toMatchObject({
+      markerKey: "lymphocytes_pct",
+      value: 3,
+      status: "unknown",
+      calibrated: null,
+    });
+  });
+
   test("both risk counts keep their own status in either order", () => {
     for (const values of [
       [low, high],
@@ -1105,6 +1121,144 @@ test.each([
   for (const result of [read(normal, high), read(high, normal)]) {
     expect.soft(result.verdict).toBe(same.verdict);
   }
+});
+
+describe("printed flags", () => {
+  const profile = full.profile;
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
+  const anc = { rawName: "Absolute neutrophil count", value: 6.8, unit: "10^3/uL" };
+  const moved = { ...anc, rawName: "Neutrophils", labLow: 2, labHigh: 7 };
+  const percent = { rawName: "Neutrophils", value: 60, unit: "%" };
+  const height = { rawName: "Height", value: 170, unit: "cm" };
+  const unmapped = { rawName: "Made-up test", value: 1 };
+  const checked = { rawName: "Ferritin", value: 65, unit: "ng/mL" };
+
+  test.each([
+    { name: "ANC without a range", rows: [anc] },
+    { name: "scored optimal", rows: [glucose] },
+    { name: "watch", rows: [{ ...glucose, value: 110 }], keep: "watch" },
+    { name: "risk", rows: [{ ...glucose, value: 160 }], keep: "risk" },
+    { name: "first print", rows: [glucose, glucose] },
+    { name: "second print", rows: [glucose, glucose], index: 1 },
+    { name: "white cell pair", rows: [percent, moved], count: 2 },
+    { name: "unscored without a range", rows: [height] },
+    { name: "unscored repeat", rows: [height, height], index: 1 },
+    { name: "text", rows: [{ rawName: "HBsAg", value: "Negative" }] },
+    { name: "unmapped", rows: [unmapped, moved], count: 2 },
+    { name: "converted", rows: [{ ...glucose, value: 5, unit: "mmol/L" }] },
+  ])("a flag cannot improve $name", ({ rows, index = 0, keep, count = 1 }) => {
+    const values = [checked, ...rows];
+    const before = runEngine({ profile, values });
+    const after = runEngine({
+      profile,
+      values: values.map((row, i) => (i === index + 1 ? { ...row, flag: "high" } : row)),
+    });
+    expect(after.markers[0]).toEqual(before.markers[0]);
+    expect(after.markers[0]?.status).toBe("optimal");
+    expect(after.unmapped).toEqual(before.unmapped);
+    expect(after.unmapped).toHaveLength(rows[0] === unmapped ? 1 : 0);
+    expect(after.markers).toHaveLength(count + 1 - after.unmapped.length);
+    for (const [i, result] of after.markers.entries()) {
+      if (!i) continue;
+      expect(before.markers[i]?.status).toBe(keep ?? (rows[0] === height ? "unknown" : "optimal"));
+      if (keep) {
+        expect(result.status).toBe(keep);
+        expect(result).toEqual(before.markers[i]);
+      } else {
+        expect(result.status).toBe("unknown");
+        if (result.markerKey !== "neutrophils_abs" || rows[0] === anc) {
+          expect(result).toEqual({ ...before.markers[i], status: "unknown" });
+        }
+      }
+    }
+    expect(after.verdict).not.toContain("Nothing needs to move first");
+    if (!keep) expect(after.verdict).toContain(`Markers that we could not check: ${count}.`);
+    expect(after.score.overall).toBeLessThanOrEqual(before.score.overall);
+  });
+
+  test("a flagged moved eosinophil count keeps its calibrated bound", () => {
+    const { whiteCells } = assessReport({
+      profile,
+      values: [
+        {
+          rawName: "Eosinophils",
+          unit: "10^3/uL",
+          value: 0.3,
+          labLow: 0.02,
+          labHigh: 0.5,
+          flag: "high",
+        },
+      ],
+    });
+    expect(whiteCells.get(0)).toMatchObject({
+      markerKey: "eosinophils_abs",
+      status: "unknown",
+      calibrated: { optimalHigh: 0.5 },
+    });
+  });
+
+  test("a lab-only optimal repeat still guards a moved neutrophil count", () => {
+    const hb = { rawName: "Hemoglobin", unit: "g/dL", labLow: 12, labHigh: 17 };
+    const output = runEngine({
+      profile: { ...profile, sex: "other", ageYears: 40 },
+      values: [{ ...hb, value: 19, flag: "high" }, { ...hb, value: 14 }, moved],
+    });
+    expect(output.markers[1]).toMatchObject({ markerKey: "neutrophils_abs", status: "unknown" });
+  });
+
+  test("a flagged ferritin keeps the anaemia of inflammation pattern", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Hemoglobin", value: 10, unit: "g/dL" },
+        { rawName: "hs-CRP", value: 12, unit: "mg/L" },
+        { ...checked, value: 250, flag: "high" },
+      ],
+    });
+    expect(output.patterns.map(({ key }) => key)).toContain("anaemia_of_inflammation");
+    expect(output.markers[2]).toMatchObject({ markerKey: "ferritin", status: "unknown" });
+  });
+
+  test("a lab flag also withholds an optimal status from a study reading of the same key", () => {
+    const qtc = { rawName: "QTc", markerKey: "qtc_interval", value: 410, unit: "ms" };
+    const { readings } = assessReport({
+      profile,
+      values: [{ ...qtc, flag: "high" }],
+      measurements: [qtc, { ...qtc, value: 520 }],
+    });
+    expect(readings).toMatchObject([
+      { markerKey: "qtc_interval", status: "unknown" },
+      { markerKey: "qtc_interval", status: "risk" },
+    ]);
+  });
+
+  test("a flagged optimal reading contributes no points", () => {
+    const before = runEngine({ profile, values: [glucose] });
+    const after = runEngine({ profile, values: [{ ...glucose, flag: "abnormal" }] });
+    expect(before.score.overall).toBeGreaterThan(0);
+    expect(after.markers[0]).toEqual({ ...before.markers[0], status: "unknown" });
+    expect(after.markers[0]?.calibrated).not.toBeNull();
+    expect(after.moveFirst).toEqual([]);
+    expect(after.score.overall).toBe(0);
+    expect(after.verdict).toContain("We could not check any marker");
+  });
+
+  test.each([0, 1])("a flag at index %i hides optimal status after promotion", (index) => {
+    const values = [
+      { ...anc, rawName: "Neutrophils" },
+      { ...anc, rawName: "ANC" },
+    ];
+    const { whiteCells, output } = assessReport({
+      profile,
+      values: values.map((row, i) => (i === index ? { ...row, flag: "low" } : row)),
+    });
+    expect(output.markers[0]).toEqual(whiteCells.get(1));
+    expect(whiteCells.get(0)?.status).toBe("unknown");
+    expect(whiteCells.get(1)).toMatchObject({
+      status: "unknown",
+      calibrated: { optimalLow: 2, optimalHigh: 7 },
+    });
+  });
 });
 
 describe("reports with unread ranges and repeats", () => {
