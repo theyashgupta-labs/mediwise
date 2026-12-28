@@ -58,6 +58,16 @@ describe("proposeEpisode", () => {
 describe("buildEpisode", () => {
   const episode = buildEpisode(visits.toReversed());
 
+  test("a resolved cyst stays outstanding when findings are unclear", () => {
+    const visit = visits[1]!;
+    const result = "The cyst of 4 cm is no longer seen.";
+    const study = { ...visit.studies[0]!, result, impression: null, measurements: [] };
+    const outstanding = (findings: string) =>
+      buildEpisode([{ ...visit, studies: [{ ...study, findings }] }]).outstanding.studies;
+    expect(outstanding("No cyst.")).toEqual([]);
+    expect(outstanding("A 5 cm one is seen now.")).toMatchObject([{ line: result }]);
+  });
+
   test("the timeline lists every report in date order with its counts and studies", () => {
     expect(episode.timeline.map(({ date }) => date)).toEqual([
       "2025-02-03",
