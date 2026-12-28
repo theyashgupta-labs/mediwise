@@ -33,6 +33,11 @@ export function displayUnit(unit: string | null) {
   return unit && unit !== "ratio" ? unit : undefined;
 }
 
+export function roundedChange(change: Change, precision: number) {
+  const digits = Math.max(precision, 2);
+  return { digits, absolute: change ? Number(change.absolute.toFixed(digits)) : 0 };
+}
+
 /**
  * Formats a change with an explicit sign, the unit and the percent when it is known.
  *
@@ -40,11 +45,11 @@ export function displayUnit(unit: string | null) {
  * The change keeps at least 2 decimals, so 41.1 to 47.3 reads +6.2 even when the marker shows whole numbers.
  */
 export function formatChange(change: Change, precision: number, unit: string | null) {
-  const digits = Math.max(precision, 2);
-  if (!change || Number(change.absolute.toFixed(digits)) === 0) {
+  const { digits, absolute: rounded } = roundedChange(change, precision);
+  if (!change || rounded === 0) {
     return markersMessages(getT()).noChange;
   }
-  const sign = change.absolute > 0 ? "+" : "−";
+  const sign = rounded > 0 ? "+" : "−";
   const shown = displayUnit(unit);
   const absolute = `${sign}${formatValue(Math.abs(change.absolute), digits)}${shown ? ` ${shown}` : ""}`;
   return change.percent === null
