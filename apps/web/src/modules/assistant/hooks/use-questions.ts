@@ -66,6 +66,7 @@ export function useClearQuestions(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => clearQuestions(profileId),
+    networkMode: "always",
     onMutate: () =>
       [...pendingIds].filter(([key]) => key.startsWith(`${profileId}:`) && !inFlight.has(key)),
     onSuccess: (_, __, attempts) => {

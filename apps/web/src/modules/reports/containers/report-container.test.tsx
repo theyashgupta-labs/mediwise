@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
@@ -169,6 +169,34 @@ test("a processing report skips the list of reports to link", async () => {
   await screen.findByText(messages.en.report.reading, {}, { timeout: 10_000 });
   expect(requests.some(({ path }) => path.split("?")[0] === "/reports")).toBe(false);
   expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
+});
+
+test("deleting a report offline shows an alert and does not retry on reconnect", async () => {
+  const text = messages.en;
+  const requests = familyNetwork({
+    [`GET /reports/${report.id}`]: () => report,
+    [`DELETE /reports/${report.id}`]: () => Promise.reject(new TypeError("Failed to fetch")),
+  });
+  const { onlineManager } = await renderApp(`/reports/${report.id}`);
+  await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: text.report.deleteDialog.title }),
+  );
+
+  onlineManager.setOnline(false);
+  try {
+    await userEvent.click(dialog.getByRole("button", { name: text.report.deleteDialog.confirm }));
+
+    expect((await dialog.findByRole("alert")).textContent).toBe(text.common.requestFailed);
+    const cancel = dialog.getByRole("button", { name: text.report.deleteDialog.cancel });
+    expect(cancel).toHaveProperty("disabled", false);
+    await userEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  } finally {
+    await act(async () => onlineManager.setOnline(true));
+  }
+  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
 });
 
 test("the delete dialog shows the conflict when a read is still active", async () => {

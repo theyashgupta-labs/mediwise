@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { localeNames } from "@/config/messages";
@@ -389,6 +389,30 @@ describe("delete account", () => {
     } finally {
       storage.mockRestore();
     }
+  });
+
+  test("deleting an account offline shows an alert and does not retry on reconnect", async () => {
+    const requests = fakeNetwork({
+      "GET /me": () => me,
+      "GET /profiles": () => [selfProfile],
+      "DELETE /me": () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    const { onlineManager } = await renderApp("/settings");
+    await within(region(t.settings.identity.title)).findByText(me.email);
+
+    onlineManager.setOnline(false);
+    try {
+      const dialog = within(await confirmDelete());
+
+      expect((await dialog.findByRole("alert")).textContent).toBe(t.common.requestFailed);
+      const cancel = dialog.getByRole("button", { name: t.settings.deleteDialog.cancel });
+      expect(cancel).toHaveProperty("disabled", false);
+      await userEvent.click(cancel);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
   });
 
   test("a failed delete keeps the dialog open with the API message and keeps the session", async () => {

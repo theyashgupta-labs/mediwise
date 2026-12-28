@@ -34,7 +34,11 @@ export function useProfileMutations() {
       mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => updateProfile(id, input),
       onSuccess,
     }),
-    remove: useMutation({ mutationFn: (id: string) => deleteProfile(id), onSuccess }),
+    remove: useMutation({
+      mutationFn: (id: string) => deleteProfile(id),
+      networkMode: "always",
+      onSuccess,
+    }),
   };
 }
 

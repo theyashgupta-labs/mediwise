@@ -11,6 +11,7 @@ export function useDeleteReport() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deleteReport,
+    networkMode: "always",
     onSuccess: (_data, id) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
       return Promise.all([

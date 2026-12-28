@@ -36,6 +36,6 @@ export function useMeMutations() {
           `mediwise-export-${new Date().toISOString().slice(0, 10)}.json`,
         ),
     }),
-    remove: useMutation({ mutationFn: deleteMe }),
+    remove: useMutation({ mutationFn: deleteMe, networkMode: "always" }),
   };
 }
