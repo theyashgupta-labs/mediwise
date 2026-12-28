@@ -3,7 +3,7 @@ import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
 import { formatValue, roundedDelta } from "@/modules/markers";
-import { formatReportDate } from "@/modules/reports";
+import { uniqueLabels } from "@/modules/reports";
 import type {
   Change,
   Comparison,
@@ -139,28 +139,6 @@ export function matchesTrend(item: TrendItem, { category, direction, status }: T
   );
 }
 
-/**
- * Labels each report by its title, or its date when it has none, keyed by report id.
- *
- * @remarks
- * Two reports with one title add the name of their first file, so the picker never shows one text twice.
- */
 export function reportLabels(reports: ReportHeader[]) {
-  const base = new Map(
-    reports.map((report) => [
-      report.id,
-      report.title ?? formatReportDate(report.collectedAt, report.createdAt),
-    ]),
-  );
-  const counts = new Map<string, number>();
-  for (const label of base.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return new Map(
-    reports.map((report) => {
-      const label = base.get(report.id)!;
-      return [
-        report.id,
-        counts.get(label)! > 1 && report.fileName ? `${label}, ${report.fileName}` : label,
-      ];
-    }),
-  );
+  return uniqueLabels(reports, "compare");
 }

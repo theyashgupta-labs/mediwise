@@ -1,4 +1,10 @@
-export { conditionValue, formatReportDate, markerLink, studiesLink } from "./config/report";
+export {
+  conditionValue,
+  formatReportDate,
+  markerLink,
+  studiesLink,
+  uniqueLabels,
+} from "./config/report";
 export { validateReportSearch } from "./config/search";
 export { MarkerChip } from "./components/marker-chip";
 export { clearExpiredShare, clearSharedFiles, validateUploadSearch } from "./config/shared-files";

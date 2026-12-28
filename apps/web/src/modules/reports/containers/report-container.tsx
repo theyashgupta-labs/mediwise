@@ -23,7 +23,7 @@ import { ReportLinks } from "../components/report-links";
 import { ReportNote } from "../components/report-note";
 import { ReportSummary } from "../components/report-summary";
 import { ReportTitle } from "../components/report-title";
-import { formatReportDate } from "../config/report";
+import { uniqueLabels } from "../config/report";
 import { useReportLinks } from "../hooks/use-report-links";
 import { useReportTranslation } from "../hooks/use-report-translation";
 import { useDeleteReport } from "../hooks/use-delete-report";
@@ -68,9 +68,10 @@ export function ReportContainer() {
   const detail = report.data;
   const { header, status } = detail;
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
-  const linkCandidates = (peers.data ?? [])
-    .filter((item) => item.status === "done" && !excluded.has(item.id))
-    .map((r) => ({ id: r.id, label: r.title ?? formatReportDate(r.collectedAt, r.createdAt) }));
+  const done = (peers.data ?? []).filter((item) => item.status === "done");
+  const linkCandidates = Array.from(uniqueLabels(done, "link"))
+    .filter(([id]) => !excluded.has(id))
+    .map(([id, label]) => ({ id, label }));
   const latestLink = links.link.submittedAt > links.update.submittedAt ? links.link : links.update;
   function setFilter(next: MarkerFilter) {
     void navigate({
