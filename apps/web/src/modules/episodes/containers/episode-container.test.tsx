@@ -2,6 +2,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
@@ -52,7 +53,10 @@ function network(self = selfProfile) {
   });
 }
 
-afterEach(resetApp);
+afterEach(() => {
+  resetApp();
+  signInUnavailable.set(undefined);
+});
 
 test.each(["en", "hi"] as const)(
   "an episode warns in %s instead of ruling out watch or risk results",
@@ -196,6 +200,63 @@ test("a 404 on refresh removes the episode draft and shows the not-found heading
   deleted = true;
   await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
   await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.notFoundTitle });
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+});
+
+test("a 401 during a sign-in outage clears the episode and draft", async () => {
+  let refused = false;
+  familyNetwork({
+    [`GET ${path}`]: () => {
+      if (!refused) return episode;
+      const key = "sb-localhost-auth-token";
+      const session = JSON.parse(localStorage.getItem(key) ?? "null");
+      const expired = { ...session, refresh_token: "episode-refresh", expires_at: 1 };
+      localStorage.setItem(key, JSON.stringify(expired));
+      signInUnavailable.set(undefined);
+      return problem(401);
+    },
+    "POST /auth/v1/token": () => problem(429),
+  });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  refused = true;
+  const queryKey = ["episodes", episode.id];
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
+      status: 401,
+      message: messages.en.common.signInUnavailable,
+    });
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+    expect(screen.queryByText(episode.name)).toBeNull();
+    expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+  });
+});
+
+test("a 403 removes the episode and draft and a later 500 cannot restore them", async () => {
+  let status = 200;
+  familyNetwork({ [`GET ${path}`]: () => (status === 200 ? episode : problem(status)) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  const queryKey = ["episodes", episode.id];
+  status = 403;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.loadError });
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+  expect(screen.queryByRole("heading", { name: episode.name })).toBeNull();
+
+  status = 500;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.queryByText(episode.name)).toBeNull();
   expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
 });
 

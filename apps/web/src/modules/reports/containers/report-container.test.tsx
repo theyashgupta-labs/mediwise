@@ -2,6 +2,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import {
@@ -85,7 +86,10 @@ function network(assistantMe: object) {
   });
 }
 
-afterEach(resetApp);
+afterEach(() => {
+  resetApp();
+  signInUnavailable.set(undefined);
+});
 
 test("a report without a score shows its verdict without score details", async () => {
   const verdict =
@@ -794,7 +798,7 @@ test("a failed refresh keeps the loaded report and visit note draft", async () =
   expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
 });
 
-test("a 404 removes the report draft and a later 500 keeps the not-found page", async () => {
+test("a 404 removes the report and draft and a later 500 cannot restore them", async () => {
   let status = 200;
   familyNetwork({
     [`GET /reports/${report.id}`]: () => (status === 200 ? report : problem(status)),
@@ -819,8 +823,42 @@ test("a 404 removes the report draft and a later 500 keeps the not-found page", 
     await new Promise((resolve) => setTimeout(resolve));
   });
   expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
-  expect(screen.getByRole("heading", { name: messages.en.shell.notFound.title })).toBeTruthy();
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
   expect(screen.queryByTestId("report-done")).toBeNull();
+});
+
+test("a 401 during a sign-in outage clears the report and draft", async () => {
+  let refused = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => {
+      if (!refused) return report;
+      const key = "sb-localhost-auth-token";
+      const session = JSON.parse(localStorage.getItem(key) ?? "null");
+      const expired = { ...session, refresh_token: "report-refresh", expires_at: 1 };
+      localStorage.setItem(key, JSON.stringify(expired));
+      signInUnavailable.set(undefined);
+      return problem(401);
+    },
+    "POST /auth/v1/token": () => problem(429),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  refused = true;
+  const queryKey = ["reports", report.id];
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await waitFor(() => {
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
+      status: 401,
+      message: messages.en.common.signInUnavailable,
+    });
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+    expect(screen.queryByText(report.header.title)).toBeNull();
+    expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
+  });
 });
 
 test("a 403 on refresh replaces the cached report with the load error", async () => {
@@ -832,6 +870,32 @@ test("a 403 on refresh replaces the cached report with the load error", async ()
   await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
   await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
   expect(screen.queryByTestId("report-done")).toBeNull();
+});
+
+test("a refused report stays hidden after a 500 and a return to the page", async () => {
+  let status = 200;
+  const path = `/reports/${report.id}`;
+  familyNetwork({ [`GET ${path}`]: () => (status === 200 ? report : problem(status)) });
+  const { navigate } = await renderApp(path);
+  await screen.findByRole("heading", { level: 1, name: report.header.title });
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  const queryKey = ["reports", report.id];
+  status = 403;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  status = 500;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+
+  await navigate("/reports");
+  await screen.findByRole("heading", { level: 1, name: messages.en.reports.list.title });
+  await navigate(path);
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  expect(screen.queryByText(report.header.title)).toBeNull();
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
 });
 
 test("a 500 shows a page heading and a retry button", async () => {

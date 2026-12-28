@@ -43,7 +43,7 @@ async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
     if (isSignInOutage(error)) {
       const message = getT().common.signInUnavailable;
       if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
-      throw new Error(message);
+      throw Object.assign(new Error(message), { status: 401 });
     }
     if (data.session) {
       const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined);

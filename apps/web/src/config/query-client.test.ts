@@ -1,12 +1,48 @@
+/** @vitest-environment jsdom */
 import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ensureLoaderQuery, queryClient } from "./query-client";
+import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
 
 afterEach(() => {
+  cleanup();
+  clearCrumbLabels();
+  signInUnavailable.set(undefined);
   queryClient.clear();
   queryClient.setDefaultOptions(defaults);
+});
+
+test.each([
+  { failure: "network", keep: true },
+  { failure: 408, keep: true },
+  { failure: 500, keep: true },
+  { failure: 503, keep: true },
+  { failure: 401, keep: false },
+  { failure: 403, keep: false },
+  { failure: 404, keep: false },
+  { failure: 429, keep: false },
+  { failure: "sign-in outage", keep: false },
+])("the query and breadcrumb follow the cache rule for $failure", async ({ failure, keep }) => {
+  const queryKey = ["reports", "one"];
+  const relatedKey = [...queryKey, "files"];
+  const report = { title: "Sample panel" };
+  queryClient.setQueryData(relatedKey, ["sample.pdf"]);
+  queryClient.setQueryData(queryKey, report);
+  const path = "/reports/one";
+  renderHook(() => useCrumbLabel(path, report.title)).unmount();
+  if (failure === "sign-in outage") signInUnavailable.set("Unavailable");
+  const error = new Error("Request failed");
+  if (typeof failure === "number") Object.assign(error, { status: failure });
+
+  await expect(dropRefused(queryClient, queryKey, Promise.reject(error))).rejects.toBe(error);
+  expect(queryClient.getQueryData(queryKey)).toEqual(keep ? report : undefined);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe(keep ? "success" : "pending");
+  expect(queryClient.getQueryData(relatedKey)).toEqual(["sample.pdf"]);
+  expect(renderHook(useCrumbLabels).result.current.has(path)).toBe(keep);
 });
 
 describe.each(["fetchQuery", "ensureLoaderQuery"])("%s", (method) => {
