@@ -98,7 +98,7 @@ function assessLabs(input: EngineInput) {
     return {
       ...row,
       whiteCell: item.whiteCell,
-      hiddenFlag: qualifiedRepeat || hiddenFlag,
+      hiddenFlag: item.whiteCell?.qualified || hiddenFlag,
       qualifiedRepeat,
     };
   };
