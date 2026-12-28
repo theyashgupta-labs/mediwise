@@ -82,7 +82,10 @@ export function normaliseValues(values: EngineValue[]): {
     const value =
       typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
     const earlier = seen.get(entry.key);
-    const hasLabRange = input.labLow !== undefined || input.labHigh !== undefined;
+    const { labLow, labHigh } = input;
+    const hasLabRange =
+      (labLow !== undefined || labHigh !== undefined) &&
+      !(labLow !== undefined && labHigh !== undefined && labLow > labHigh);
     const item: Normalised =
       value === undefined
         ? {

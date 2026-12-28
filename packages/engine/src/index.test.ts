@@ -113,6 +113,72 @@ describe("fixtures", () => {
   });
 });
 
+describe("printed ferritin ranges", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const ferritin = { rawName: "Ferritin", value: 50, unit: "ng/mL" };
+  const reversed = { labLow: 30, labHigh: 13 };
+
+  test.each([5, 20, 50])("a reversed range leaves ferritin %d unchecked", (value) => {
+    const reading = { ...ferritin, value };
+    const baseline = runEngine({ profile, values: [reading] });
+    expect(baseline.markers[0]!.calibrated).toBeNull();
+
+    const output = runEngine({ profile, values: [{ ...reading, ...reversed }] });
+    expect(output.markers[0]).toMatchObject({
+      markerKey: "ferritin",
+      status: "unknown",
+      calibrated: null,
+      deviation: 0,
+    });
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+    expect(output.followUps.every(({ kind }) => kind === "measure")).toBe(true);
+    expect(output.verdict).toBe(baseline.verdict);
+  });
+
+  test("a reversed range leaves the catalog assessment unchanged", () => {
+    const adult = { ...profile, sex: "female" } as const;
+    const baseline = runEngine({ profile: adult, values: [ferritin] });
+    expect(baseline.markers[0]!.calibrated).not.toBeNull();
+    expect(runEngine({ profile: adult, values: [{ ...ferritin, ...reversed }] })).toStrictEqual(
+      baseline,
+    );
+  });
+
+  test.each([
+    { unit: "µg/L", expectedUnit: "ng/mL" },
+    { unit: "furlongs", expectedUnit: "furlongs" },
+  ])("a reversed range in $unit is dropped before rounding", ({ unit, expectedUnit }) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit, labLow: 30.2, labHigh: 30.1 }],
+    });
+    expect(output.markers[0]!.unit).toBe(expectedUnit);
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+  });
+
+  test.each([
+    { bounds: { labLow: 30 }, low: 30, high: null, status: "optimal" },
+    { bounds: { labHigh: 30 }, low: null, high: 30, status: "risk" },
+  ])("a one-sided range $bounds keeps its printed bound", ({ bounds, low, high, status }) => {
+    const output = runEngine({ profile, values: [{ ...ferritin, ...bounds }] });
+    expect(output.markers[0]).toMatchObject({ status, labRange: { low, high } });
+  });
+
+  test.each([
+    { value: 20, status: "risk", deviation: -Infinity, kinds: ["supplement", "retest"] },
+    { value: 30, status: "optimal", deviation: 0, kinds: [] },
+    { value: 50, status: "risk", deviation: Infinity, kinds: ["retest"] },
+  ])("equal bounds keep ferritin $value at $status", ({ value, status, deviation, kinds }) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, value, labLow: 30, labHigh: 30 }],
+    });
+    expect(output.markers[0]).toMatchObject({ status, labRange: { low: 30, high: 30 }, deviation });
+    const followUps = output.followUps.filter((item) => item.markerKey === "ferritin");
+    expect(followUps.map((item) => item.kind)).toEqual(kinds);
+  });
+});
+
 describe("runEngine", () => {
   test("moving one value from optimal to risk changes the score, verdict and ranking", () => {
     const before = runEngine(full);
