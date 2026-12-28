@@ -218,6 +218,13 @@ function sameScale(a: Scale, b: Scale) {
   return a.factor === b.factor && (a.offset ?? 0) === (b.offset ?? 0);
 }
 
+function studyUnit(unit: string) {
+  const name = normaliseUnit(unit).replace(/\.$/, "");
+  if (name === "msec" || name === "msecs") return "ms";
+  if (name === "beatsperminute") return "bpm";
+  return name.replace(/^(mm|cm|ms|s)s$/, "$1");
+}
+
 export function rangeInUnit(
   key: string,
   range: string | null,
@@ -226,19 +233,19 @@ export function rangeInUnit(
 ) {
   if (!range) return range;
   const entry = catalogWithStudiesByKey.get(key);
-  const printed = normaliseUnit(printedUnit ?? "");
-  const stored = normaliseUnit(unit ?? "");
+  const printed = studyUnit(printedUnit ?? "");
+  const stored = studyUnit(unit ?? "");
   if (!entry) return printed === stored ? range : null;
 
   const scales = new Map<string, Scale>([[normaliseUnit(entry.unit), { factor: 1 }]]);
   for (const conversion of entry.conversions)
     scales.set(normaliseUnit(conversion.from), conversion);
   const scaleOf = (word: string) => {
-    const name = normaliseUnit(word);
+    const name = studyUnit(word);
     return scales.get(name) ?? scales.get(name.replace(/s$/, ""));
   };
   const target = scaleOf(stored);
-  const pair = /^([^()]+)\(([^()]+)\)$/.exec(range.trim());
+  const pair = /^([^()]+)\(([^()]+)\)\.?$/.exec(range.trim());
   if (pair && target) {
     const [outer, inner] = pair.slice(1).map((part) => {
       const match = rangeForm.exec(rangeBody(part));
@@ -256,7 +263,7 @@ export function rangeInUnit(
   }
 
   let named: Scale | undefined;
-  const words = range.match(/[a-z\u00b0/]+/gi) ?? [];
+  const words = range.match(/beats\s+per\s+minute|[a-z\u00b0/]+/gi) ?? [];
   for (const word of words.flatMap((word) => (scaleOf(word) ? [word] : word.split("/")))) {
     const scale = scaleOf(word);
     if (!scale) continue;
@@ -264,7 +271,7 @@ export function rangeInUnit(
     named = scale;
   }
   if (printed === stored && !target) {
-    return !named || sameScale(named, { factor: 1 }) ? range : null;
+    return !named || (!stored && sameScale(named, { factor: 1 })) ? range : null;
   }
   const source = named ?? scaleOf(printed);
   if (!source || !target || !unit) return null;
@@ -274,7 +281,7 @@ export function rangeInUnit(
   if (!match || match.slice(1).some((word) => word && !scaleOf(word))) return null;
   let valid = true;
   const converted = range.replace(/\d+(?:\.\d+)?|[a-z\u00b0/]+/gi, (part) => {
-    if (scaleOf(part)) return unit;
+    if (scaleOf(part)) return unit.replace(/\.$/, "");
     if (!/^\d/.test(part)) return part;
     const canonical = Number(part) * source.factor + (source.offset ?? 0);
     const result = (canonical - (target.offset ?? 0)) / target.factor;
@@ -284,18 +291,33 @@ export function rangeInUnit(
   return valid ? converted : null;
 }
 
+function boundFactor(first: string, second: string) {
+  const from = studyUnit(second);
+  const to = studyUnit(first);
+  if (from === "cm" && to === "mm") return 10;
+  if (from === "mm" && to === "cm") return 0.1;
+  if (from === "s" && to === "ms") return 1000;
+  if (from === "ms" && to === "s") return 0.001;
+  return 1;
+}
+
 export function shownRange(range: string | null) {
   if (!range) return range;
+  let factor = 1;
   const bounds = rangeBody(range)
     .replace(/[\u2212\u2014]/g, "-")
     .replace(/^\u2013\s*(?=\d)/, "-")
     .replace(
-      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:-|\u2013|\bto)\s*(-?\d+(?:[.,]\d+)?)\s*([a-z\u00b0/]+)?/i,
-      (pair, digit: string, first: string, high: string, second?: string) =>
-        second && normaliseUnit(first) !== normaliseUnit(second) ? pair : `${digit} - ${high}`,
+      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:-|\u2013|\bto)\s*(-?\d+(?:[.,]\d+)*)\s*([a-z\u00b0/]+)?/i,
+      (_, digit: string, first: string, high: string, second?: string) => {
+        if (second) factor = boundFactor(first, second);
+        return `${digit} - ${high}`;
+      },
     );
   const { referenceLow, referenceHigh } = printedRange(bounds);
-  return isReversedRange(referenceLow, referenceHigh) ? null : range;
+  if (referenceHigh === undefined) return range;
+  const high = factor === 1 ? referenceHigh : Number((referenceHigh * factor).toPrecision(15));
+  return isReversedRange(referenceLow, high) ? null : range;
 }
 
 const blank = (text: string | null) => (text?.trim() ? text.trim() : null);
