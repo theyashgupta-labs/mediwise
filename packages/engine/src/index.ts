@@ -2,7 +2,7 @@ import { computeDerived, countsInScore, derived } from "./catalog/index.js";
 import { adultAge } from "./catalog/range.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
-import { type Normalised, normaliseValues, round } from "./normalise.js";
+import { isCountMarker, type Normalised, normaliseValues, round } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
@@ -175,7 +175,9 @@ function assessLabs(input: EngineInput) {
   for (const { entry, result } of repeated) {
     if (result.status === "optimal") continue;
     const primary = assessed[positions.get(entry.key)!]!;
-    if (primary.printed && primary.result.status === "optimal") uncheck(primary.result);
+    if (!primary.printed || primary.result.status !== "optimal") continue;
+    if (isCountMarker(entry.key)) primary.result.status = "unknown";
+    else uncheck(primary.result);
   }
   const firstUnmoved = new Map<string, Assessed>();
   for (const row of all) {
@@ -383,6 +385,7 @@ export {
   countTwin,
   fitsSeries,
   fitUnit,
+  isCountMarker,
   isReversedRange,
   isWhiteCell,
   labRangeUnitChanged,

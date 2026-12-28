@@ -535,9 +535,11 @@ export async function extractReport(pages: ReportPage[], usage: StepUsage, call 
 }
 
 export function markerAliases(extracted: ExtractedMarker[]) {
-  const byAlias = extracted.map(({ rawName, panel, value, unit }) => {
+  const byAlias = extracted.map(({ rawName, panel, value, unit, referenceLow, referenceHigh }) => {
     const entry = findMarker(rawName, panel, value);
-    return entry ? fitUnit(entry, rawName, unit, panel).key : null;
+    if (!entry) return null;
+    return fitUnit(entry, rawName, unit, panel, { labLow: referenceLow, labHigh: referenceHigh })
+      .key;
   });
   return { byAlias, needsMapping: byAlias.includes(null) };
 }

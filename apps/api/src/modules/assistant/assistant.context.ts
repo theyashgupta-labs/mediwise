@@ -4,6 +4,7 @@ import {
   daysBetween,
   type FindingKind,
   type FindingSeverity,
+  isCountMarker,
   isReversedRange,
   type Marker,
   markerText,
@@ -181,12 +182,13 @@ function present(...values: (number | null | undefined)[]) {
 
 function markerChange(entry: Marker | undefined, previous: SnapshotMarker, latest: SnapshotMarker) {
   if (previous.value === null || latest.value === null) return;
-  if (entry) {
+  if (entry && isCountMarker(entry.key) && previous.unit !== latest.unit) {
     const convert = (value: number, unit: string | null) =>
       toCanonical(entry, value, countTwin(entry, unit) ?? unit ?? undefined);
     const before = convert(previous.value, previous.unit);
     const after = convert(latest.value, latest.unit);
     if (before !== undefined && after !== undefined) return computeChange(before, after).absolute;
+    if (before !== undefined || after !== undefined) return;
   }
   return computeChange(previous.value, latest.value).absolute;
 }

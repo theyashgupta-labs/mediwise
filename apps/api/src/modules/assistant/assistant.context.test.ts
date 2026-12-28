@@ -183,11 +183,16 @@ function snapshot(): Snapshot {
 describe("buildContext", () => {
   test.each([
     ["wbc_count", 6000, "/cu.mm", 6.5, "10^3/µL", 0.5],
-    ["wbc_count", 6000, "/cu.mm", 6500, "/cu.mm", 0.5],
+    ["wbc_count", 6000, "/cu.mm", 6500, "/cu.mm", 500],
+    ["wbc_count", 6000, null, 6.5, "10^3/µL", null],
+    ["wbc_count", 6.5, "10^3/µL", 6000, null, null],
+    ["wbc_count", 0.005, "/cumm", 0.014, "/cumm", 0.009],
+    ["wbc_count", 6, null, 8, "unknown", 2],
     ["urine_pus_cells", 2, "cells/hpf", 8, "cells/hpf", 6],
     ["hemoglobin", 13, null, 14, null, 1],
+    ["hemoglobin", 13, "g/dL", 140, "g/L", 127],
   ] as const)(
-    "%s from %s %s to %s %s uses the catalog scale only when both readings convert",
+    "%s from %s %s to %s %s converts only counts with different compatible units",
     (key, before, firstUnit, after, lastUnit, change) => {
       const data = snapshot();
       data.markers = [
@@ -195,8 +200,13 @@ describe("buildContext", () => {
         { ...marker(yearlyId, key, after, null), unit: lastUnit },
       ];
       const { text, refs } = buildContext(data);
-      expect(text).toContain(`Change between the last two values: +${change} `);
       const latest = refs.get(`R3:${key}`);
+      if (change === null) {
+        expect(text).not.toContain("Change between the last two values");
+        expect(latest?.fact).not.toContain("change between the last two values");
+        return;
+      }
+      expect(text).toContain(`Change between the last two values: +${change} `);
       expect(latest?.fact).toContain(`change between the last two values ${change}`);
       expect(latest?.numbers).toContain(change);
     },
