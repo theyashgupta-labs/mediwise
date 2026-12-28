@@ -1,5 +1,5 @@
 import { maxReportNoteLength } from "@mediwise/shared";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Textarea } from "@/common/components/controls/textarea";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
@@ -17,8 +17,29 @@ type ReportNoteProps = {
 export function ReportNote({ note, saving, saved, failed, onSave }: ReportNoteProps) {
   const t = reportMessages(useT());
   const [draft, setDraft] = useState(note ?? "");
-  const changed = changedNote(draft, note) !== undefined;
+  const edited = useRef(false);
+  const pendingBlur = useRef(false);
+  const lastSent = useRef<string | undefined>(undefined);
+  const next = changedNote(draft, note);
+  const changed = next !== undefined;
   const status = noteStatus({ saving, failed, saved, changed });
+
+  useEffect(() => {
+    if (saving || !pendingBlur.current) return;
+    pendingBlur.current = false;
+    if (next === undefined || (failed && next === lastSent.current)) return;
+    lastSent.current = next;
+    onSave(next);
+  }, [saving, next, failed, onSave]);
+
+  const flushPendingBlur = useEffectEvent(() => {
+    if (!pendingBlur.current) return;
+    pendingBlur.current = false;
+    const pending = changedNote(draft, lastSent.current ?? note);
+    if (pending !== undefined) onSave(pending);
+  });
+
+  useEffect(() => () => flushPendingBlur(), []);
 
   return (
     <section className="max-w-measure space-y-2">
@@ -35,10 +56,20 @@ export function ReportNote({ note, saving, saved, failed, onSave }: ReportNotePr
         rows={3}
         placeholder={t.note.placeholder}
         aria-describedby="report-note-help report-note-status"
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          edited.current = true;
+          setDraft(event.target.value);
+        }}
+        onFocus={() => {
+          pendingBlur.current = false;
+        }}
         onBlur={() => {
-          const next = changedNote(draft, note);
-          if (next !== undefined && !saving) onSave(next);
+          if (saving) {
+            pendingBlur.current = edited.current;
+          } else if (next !== undefined) {
+            lastSent.current = next;
+            onSave(next);
+          }
         }}
         className="min-h-20"
       />
