@@ -327,3 +327,27 @@ describe("trendDirection", () => {
     expect(trendDirection("both", 5.41, 5.46, 1, tsh)).toBe("worsening");
   });
 });
+
+test("lab-only ESR retains bounds only for a usable blood range", () => {
+  const read = (panel: string, doubtfulRange = false) =>
+    runEngine({
+      profile: { ...adult, sex: "other" },
+      values: [
+        { rawName: "ESR", unit: "mm/h", value: 10, labLow: 0, labHigh: 15, panel, doubtfulRange },
+      ],
+    }).markers[0];
+  expect(read("Blood")).toMatchObject({
+    status: "unknown",
+    calibrated: { optimalLow: 0, optimalHigh: 15, source: "lab" },
+  });
+  expect(read("Blood", true)).toMatchObject({ status: "unknown", calibrated: null });
+  expect(read("Pleural Fluid")).toMatchObject({ status: "unknown", calibrated: null });
+});
+
+test("an unchecked latest printed ESR cannot show improvement", () => {
+  const entry = findMarker("ESR")!;
+  const row = { unit: "mm/h", status: null, calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 25, 5, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 5, 25, row)).toBe("worsening");
+  expect(rowTrendDirection(entry, 25, 5, { ...row, unit: "mm/hr" })).toBe("improving");
+});

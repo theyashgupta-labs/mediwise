@@ -1,6 +1,7 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
+  assessed,
   isCountMarker,
   isPrintedSpelling,
   isReversedRange,
@@ -294,6 +295,7 @@ export function rowTrendDirection(
     status: MarkerStatus | null;
   },
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
+  history?: { baseline: typeof row; skipped: (typeof row)[] },
 ): TrendDirection {
   if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
     const limit = urgentLimits[entry.key];
@@ -305,9 +307,9 @@ export function rowTrendDirection(
     }
   }
   const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  if (direction !== "improving") return direction;
   if (
     entry.category === "vitals" &&
-    direction === "improving" &&
     (row.status === null || row.status === "unknown") &&
     row.calibratedLow === null &&
     row.calibratedHigh === null &&
@@ -316,6 +318,22 @@ export function rowTrendDirection(
     entry.ranges.length > 0
   )
     return "stable";
+  if (isPrintedSpelling(entry, row.unit) && !assessed(row)) return "stable";
+  if (!history) return direction;
+  const { baseline, skipped } = history;
+  if (isPrintedSpelling(entry, baseline.unit) && !assessed(baseline) && assessed(row)) {
+    return "stable";
+  }
+  if (
+    skipped.some(
+      (point) =>
+        !assessed(point) &&
+        sameScale(entry, point.unit, row.unit) &&
+        (isPrintedSpelling(entry, point.unit) || isPrintedSpelling(entry, row.unit)),
+    )
+  ) {
+    return "stable";
+  }
   return direction;
 }
 
@@ -365,10 +383,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
       status = "unknown";
       calibrated = null;
     } else if (item.printed && status === "optimal") {
-      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+      const count = isCountMarker(entry.key);
+      if (
+        !labRange ||
+        (count && calibrated.source === "lab") ||
+        (item.doubtfulRange && !item.flagged)
+      ) {
         status = "unknown";
-        if (calibrated.source === "lab" || !isCountMarker(entry.key)) calibrated = null;
-      } else if (item.flagged) {
+        if (calibrated.source === "lab" || !count) calibrated = null;
+      } else if (item.flagged || calibrated.source === "lab") {
         status = "unknown";
       }
     }

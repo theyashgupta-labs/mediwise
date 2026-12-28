@@ -91,12 +91,10 @@ function collectPoints(visits: EpisodeVisit[]) {
 function repeatedMarker(key: string, all: Point[]) {
   const entry = catalogWithStudiesByKey.get(key)!;
   const lastRow = all.at(-1)!;
-  const points = all.flatMap((row) => {
-    const { reportId, date, value, status } = row;
-    return value !== null && fitsSeries(entry, row, lastRow)
-      ? [{ reportId, date, value, status }]
-      : [];
-  });
+  const points = all.filter(
+    (row): row is Point & { value: number } =>
+      row.value !== null && fitsSeries(entry, row, lastRow),
+  );
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last || points.length < 2) return [];
@@ -106,8 +104,22 @@ function repeatedMarker(key: string, all: Point[]) {
       name: entry.name,
       unit: lastRow.unit,
       precision: entry.precision,
-      points,
-      direction: rowTrendDirection(entry, first.value, last.value, lastRow),
+      points: points.map(({ reportId, date, value, status }) => ({
+        reportId,
+        date,
+        value,
+        status,
+      })),
+      direction: rowTrendDirection(entry, first.value, last.value, lastRow, undefined, {
+        baseline: first,
+        skipped: all.filter(
+          (row) =>
+            row.date > first.date &&
+            row.date < last.date &&
+            row.value !== null &&
+            !fitsSeries(entry, row, lastRow),
+        ),
+      }),
     },
   ];
 }
