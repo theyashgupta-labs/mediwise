@@ -92,6 +92,20 @@ function within(value: number, low: number | null, high: number | null): boolean
   return (low === null || value >= low) && (high === null || value <= high);
 }
 
+/** Rounds the signed distance to three decimals, applying a magnitude floor only when requested. */
+function roundedDistance(
+  value: number,
+  calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
+  minMagnitude = 0,
+): number {
+  const { optimalLow: low, optimalHigh: high } = calibrated;
+  const width = Math.abs(low !== null && high !== null ? high - low : (low ?? high ?? 0)) || 1;
+  if (low !== null && value < low) return Math.min(-minMagnitude, round((value - low) / width, 3));
+  if (high !== null && value > high)
+    return Math.max(minMagnitude, round((value - high) / width, 3));
+  return 0;
+}
+
 /**
  * Signed distance from the nearest optimal bound as a fraction of the optimal width.
  *
@@ -104,11 +118,7 @@ export function deviation(
   value: number,
   calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
 ): number {
-  const { optimalLow: low, optimalHigh: high } = calibrated;
-  const width = low !== null && high !== null ? high - low : Math.abs(low ?? high ?? 0) || 1;
-  if (low !== null && value < low) return Math.min(-0.001, round((value - low) / width, 3));
-  if (high !== null && value > high) return Math.max(0.001, round((value - high) / width, 3));
-  return 0;
+  return roundedDistance(value, calibrated, 0.001);
 }
 
 /**
@@ -130,8 +140,8 @@ export function trendDirection(
     return latest < previous ? "improving" : "worsening";
   if (unbounded && direction === "low_is_bad") return latest > previous ? "improving" : "worsening";
   const range = { optimalLow: optimal.low, optimalHigh: optimal.high };
-  const before = Math.abs(deviation(previous, range));
-  const after = Math.abs(deviation(latest, range));
+  const before = Math.abs(roundedDistance(previous, range));
+  const after = Math.abs(roundedDistance(latest, range));
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }

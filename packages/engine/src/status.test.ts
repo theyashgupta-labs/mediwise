@@ -135,6 +135,14 @@ describe("deviation", () => {
   test("a one-sided range measures against the bound itself", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
+
+  test("reversed bounds preserve the distance above the high bound", () => {
+    expect(deviation(50, { optimalLow: 30, optimalHigh: 13 })).toBe(2.176);
+  });
+
+  test("equal bounds give a deviation equal to the signed distance", () => {
+    expect(deviation(0.5, { optimalLow: 0, optimalHigh: 0 })).toBe(0.5);
+  });
 });
 
 describe("trendDirection", () => {
@@ -144,6 +152,10 @@ describe("trendDirection", () => {
     expect(trendDirection("both", 130, 133, 0, band)).toBe("improving");
     expect(trendDirection("both", 150, 155, 0, band)).toBe("worsening");
     expect(trendDirection("both", 138, 142, 0, band)).toBe("stable");
+  });
+
+  test("urine creatinine worsens when it falls from 19.9 to 19.7", () => {
+    expect(trendDirection("both", 19.9, 19.7, 1, { low: 20, high: 300 })).toBe("worsening");
   });
 
   test("a move that stays inside the optimal range is stable, whatever the direction", () => {
