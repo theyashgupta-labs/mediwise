@@ -1,10 +1,11 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
 import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
 import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import type { Snapshot } from "./assistant.context.js";
 import { refusalCopy, unavailableCopy } from "./assistant.copy.js";
@@ -150,7 +151,13 @@ const store = vi.hoisted(() => {
 vi.mock("./assistant.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../credits/credits.repo.js", () => store.creditsRepo);
-vi.mock("../spend/spend.repo.js", () => store.spendRepo);
+vi.mock("../spend/spend.repo.js", () => ({
+  ...store.spendRepo,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return store.spendRepo.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
+}));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: store.create } },
@@ -456,6 +463,65 @@ describe("assistant routes", () => {
     expect(tail.indexOf("Question: Two?")).toBeGreaterThan(-1);
     expect(tail.indexOf("Question: Two?")).toBeLessThan(tail.indexOf("Question: Four?"));
     expect(tail).toContain("Answer: Your HbA1c was 5.9 % on 4 Aug 2026.");
+  });
+
+  test.each(["first", "corrected"])(
+    "a 503 on the %s draft costs one question when the retry answers",
+    async (draft) => {
+      const corrected = draft === "corrected";
+      if (corrected) store.create.mockResolvedValueOnce(toolUse(invented));
+      store.create
+        .mockRejectedValueOnce(new Anthropic.APIError(503, {}, "Unavailable", new Headers()))
+        .mockResolvedValueOnce(toolUse(good));
+
+      const response = await ask({ question: "What was my HbA1c?" });
+
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        refusalKind: null,
+        copy: null,
+        sentences: [{ text: good.sentences[0]!.text }],
+      });
+      const failedIndex = corrected ? 1 : 0;
+      expect(store.create).toHaveBeenCalledTimes(failedIndex + 2);
+      const request = store.create.mock.calls[failedIndex]![0];
+      expect(store.create.mock.calls[failedIndex + 1]![0]).toEqual(request);
+      const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
+      addUnrecordedCall(usage, request);
+      const returnedDrafts = corrected ? 2 : 1;
+      expect(store.rows).toMatchObject([
+        {
+          charged: true,
+          refusalKind: null,
+          answer: { sentences: [{ text: good.sentences[0]!.text }] },
+          usage: {
+            ...usage,
+            inputTokens: 500 * returnedDrafts,
+            cacheWriteTokens: 2_000 * returnedDrafts,
+            outputTokens: 100 * returnedDrafts,
+          },
+        },
+      ]);
+    },
+  );
+
+  test("two 503s store one uncharged fallback and count both attempts", async () => {
+    store.create.mockRejectedValue(new Anthropic.APIError(503, {}, "Unavailable", new Headers()));
+
+    const response = await ask({ question: "What was my HbA1c?" });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      refusalKind: "fallback",
+      copy: refusalCopy.fallback,
+      sentences: [],
+    });
+    expect(store.create).toHaveBeenCalledTimes(2);
+    const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
+    for (const [request] of store.create.mock.calls) addUnrecordedCall(usage, request);
+    expect(store.rows).toMatchObject([
+      { charged: false, refusalKind: "fallback", answer: { sentences: [] }, usage },
+    ]);
   });
 
   test("a rejected first answer gets one retry with the problems, and the retry is stored", async () => {

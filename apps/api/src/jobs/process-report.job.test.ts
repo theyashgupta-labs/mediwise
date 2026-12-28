@@ -137,7 +137,9 @@ vi.mock("../lib/anthropic.js", async (importOriginal) => ({
 }));
 vi.mock("../modules/spend/spend.repo.js", () => ({
   hasParkedJobs: async () => false,
-  insertLostUsage: async (_owner: string, tokens: { outputTokens: number }) => {
+  deleteUsageEstimate: vi.fn(),
+  insertLostUsage: async (_owner: string, tokens: { outputTokens: number; estimate?: true }) => {
+    if (tokens.estimate) return;
     edge.lostUsage.push(tokens.outputTokens);
   },
   listUserJobsLastDay: async () => [],

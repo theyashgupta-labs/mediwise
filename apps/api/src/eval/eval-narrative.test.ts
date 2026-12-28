@@ -19,7 +19,10 @@ vi.mock("../lib/poppler.js", async (original) => ({
   pdfPageTexts: async () => ["Sample A"],
   renderPdfHeader: async () => Buffer.from("header"),
 }));
-vi.mock("../modules/spend/spend.repo.js", () => ({}));
+vi.mock("../modules/spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
 
 test("the eval stops before the next sample when the last draft exceeds the cap", async (context) => {
   const argv = process.argv;

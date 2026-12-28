@@ -12,7 +12,7 @@ export const pdfTrimFailureMessage =
 
 export const pageLimitMessage = "This report has more than 100 pages. Upload 100 pages or fewer.";
 export const monthLimitMessage =
-  "You reached your limit for reading reports in the last 30 days. Try again later.";
+  "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.";
 
 const hindi = {
   "Not Found": review("नहीं मिला"),
@@ -96,6 +96,9 @@ const hindi = {
   ),
   [pageLimitMessage]: review("इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।"),
   [monthLimitMessage]: review(
+    "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।",
+  ),
+  "You reached your limit for reading reports in the last 30 days. Try again later.": review(
     "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। बाद में फिर कोशिश करें।",
   ),
   "You reached your limit for reading reports today. After the limit resets, upload the report again.":

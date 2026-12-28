@@ -11,10 +11,12 @@ import { episodesRoutes, profileEpisodesRoutes } from "../episodes/index.js";
 import { reportUsage, stepUsage } from "../extraction/index.js";
 import { countDraftsLastDay, insertLostUsage } from "./spend.repo.js";
 import {
+  getSpendSummary,
   isAtDailyCostLimit,
   isDraftLimited,
   isOverBudget,
   recordUsage,
+  userCostCentsLast30Days,
   userCostCentsLastDay,
 } from "./spend.service.js";
 
@@ -43,6 +45,61 @@ test("saving usage twice with the same id stores one row", async () => {
 
   const rows = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.userId, userId));
   expect(rows).toEqual([{ id: tokens.id }]);
+});
+
+function estimateTokens() {
+  const usage = reportUsage();
+  usage.narrative = {
+    ...stepUsage("claude-sonnet-5-5"),
+    unrecordedCalls: 1,
+    unrecordedInputTokens: 5_000,
+    unrecordedOutputTokens: 16_000,
+  };
+  return { id: randomUUID(), usage, inputTokens: 0, outputTokens: 0 };
+}
+
+test("a userless estimate keeps its marker and stays out of current spend", async () => {
+  const tokens = { ...estimateTokens(), estimate: true as const };
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.id, tokens.id));
+  });
+  const before = await getSpendSummary();
+  await insertLostUsage(null, tokens);
+  const [row] = await db.select().from(jobs).where(eq(jobs.id, tokens.id));
+  expect(row).toMatchObject({ kind: "lost_usage", userId: null, payload: { estimate: true } });
+  expect((await getSpendSummary()).costCents).toBe(before.costCents);
+});
+
+test("a stranded estimate enters all three spend totals at nine minutes", async () => {
+  const { userId } = jobFor();
+  const tokens = estimateTokens();
+  const before = await getSpendSummary();
+  const recent = sql`now() - interval '8 minutes 50 seconds'`;
+  await db.insert(jobs).values({
+    ...tokens,
+    userId,
+    kind: "lost_usage",
+    status: "failed",
+    payload: { userId, estimate: true },
+    createdAt: recent,
+    updatedAt: recent,
+  });
+
+  expect.soft(await userCostCentsLastDay(userId)).toBe(0);
+  expect.soft(await userCostCentsLast30Days(userId)).toBe(0);
+  expect.soft((await getSpendSummary()).costCents).toBe(before.costCents);
+
+  const stale = sql`now() - interval '9 minutes'`;
+  const [row] = await db
+    .update(jobs)
+    .set({ createdAt: stale, updatedAt: stale })
+    .where(eq(jobs.id, tokens.id))
+    .returning({ thisMonth: sql<boolean>`${jobs.updatedAt} >= date_trunc('month', now())` });
+
+  expect(await userCostCentsLastDay(userId)).toBe(17);
+  expect(await userCostCentsLast30Days(userId)).toBe(17);
+  const after = await getSpendSummary();
+  expect(after.costCents - before.costCents).toBeCloseTo(row!.thisMonth ? 17 : 0);
 });
 
 test("a user with no jobs has no cost in the last day", async () => {
