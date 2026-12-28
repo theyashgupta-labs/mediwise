@@ -564,9 +564,18 @@ function sizedSummary(text: string, cystAlert: boolean) {
 const measuredFinding = /\b(?:collections?|sols?|structures?|(?<!body )mass(?:es)?|lesions?)\b/g;
 const unsizedFinding = new RegExp(`${cystFinding.source}|${measuredFinding.source}`, "g");
 const anatomicalStructure =
-  /\b(?:vascular|hilar|pelvicalyceal|bony|adjacent|surrounding|midline) $/;
-const findingBreak = /;|\b(?:but|however|although|though)\b|,(?= ?(?:an?\b|\d))|\band (?=an?\b)|$/g;
-const organName = new RegExp(sites.source);
+  /\b(?:vascular|hilar|pelvicalyceal|bony|adjacent|surrounding|midline|sinus) $/;
+const findingBreak =
+  /;|\b(?:but|however|although|though)\b|,(?= ?(?:(?:an?|there is|shows)\b|\d|[^,;]*\d ?[mc]m\b))|\band (?=an?\b)|$/g;
+const organSubject = new RegExp(
+  `^(?:the )?(?:visuali[sz]ed )?(?:normal )?(?:${side} )?${sites.source}` +
+    String.raw`(?! (?:outline|margin|contour|wall|capsule)s?\b)`,
+);
+const sizeEnd = new RegExp(String.raw`\bwhile\b|${sites.source}`);
+const followingKidneySize = new RegExp(
+  String.raw`(?:[,;] |\b(?:and|while) )(?:the )?(?:${side} )?kidney measures (${cystMeasurement})\b`,
+  "g",
+);
 const separateOrganSize = new RegExp(
   String.raw`(?:^|[,;] |\b(?:and|while) )(?:the )?(?:${side} )?${organMeasurement.source}` +
     String.raw`(?=, ?\d|[;)]|,? (?:and|with|shows?|in size|in length)\b)`,
@@ -575,32 +584,33 @@ const separateOrganSize = new RegExp(
 const findingSize = new RegExp(
   String.raw`^(?:[-•] ?)?(?:it measures|they measure|measures|(?:it is )?measuring|` +
     String.raw`its size is|size(?: is)?|the largest(?: 1)? measures):? ?` +
-    String.raw`(?:appx |${qualifier})(${cystMeasurement})\b`,
+    String.raw`(?:appx |${qualifier})(?:[-~] ?)?(?=\d)`,
 );
 const printedSize = /\d ?[mc]m\b/;
 const persistentFinding =
   /\b(?:no (?:significant |interval )?change|(?:not|partially) resolved)\b/g;
 const absentFinding =
-  /^(?:: ?| (?:(?:is|are|has|have|appears?) )?)(?:nil|absent|(?:completely )?resolved|no longer|not (?:seen|present|identified|detected)|normal|clear|unremarkable|free)\b/;
+  /^(?:(?:: ?| (?:(?:is|are) )?)(?:nil|absent|not (?:seen|present|identified|detected))| (?:is|are|appears?) (?:normal|clear|unremarkable|free|preserved|within normal limits))\b/;
+const resolvedFinding =
+  /^ (?:(?:in|at|of|within) (?:(?!(?:not|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
 
 /** A finding can have several sentences of description before its dimensions. */
 function hasLargeReportedFinding(text: string) {
   let pending = false;
   let allowLargest = false;
-  const normalized = text
-    .replace(/\b(approx|appx|rt|lt|meas|max|dia|diam)\./gi, "$1")
-    .replace(/\r?\n[ \t]*(?=[a-z\d])/g, " ");
+  const normalized = text.replace(/\b(approx|appx|rt|lt|meas|max|dia|diam)\./gi, "$1");
+  const joined = normalized.replace(/\r?\n[ \t]*(?=[a-z\d])/g, " ");
+  if (joined !== normalized && hasLargeReportedFinding(joined)) return true;
   for (const sentence of sentencesOf([normalized])) {
     const digits = writtenSizesToDigits(sentence).replace(sharedUnit, "$1$2");
     const sized = printedSize.test(digits);
     if (pending) {
       const size = findingSize.exec(digits);
       if (size && (allowLargest || !size[0].includes("the largest"))) {
-        if (largestMm(size[1]!) >= cystLimit) return true;
+        if (largestMm(digits.split(sizeEnd, 1)[0]!) >= cystLimit) return true;
       }
-      const normal = organName.test(digits) && /\b(?:normal|unremarkable|clear)\b/.test(digits);
       const detail = /\b(?:walls?|septum|septa)\b/.test(digits);
-      pending = !normal && !otherClear.test(digits) && (!sized || detail);
+      pending = !organSubject.test(digits) && !otherClear.test(digits) && (!sized || detail);
     }
 
     let start = 0;
@@ -609,10 +619,11 @@ function hasLargeReportedFinding(text: string) {
       const part = digits.slice(start, separator.index);
       for (const noun of part.matchAll(sized ? measuredFinding : unsizedFinding)) {
         const before = part.slice(0, noun.index);
-        if (noun[0].startsWith("structure") && anatomicalStructure.test(before)) continue;
+        if (noun[0] === "structures" && anatomicalStructure.test(before)) continue;
         const prefix = before.replace(persistentFinding, "");
         if (negation.test(prefix) || linkOnlyNegation.test(prefix)) continue;
-        if (absentFinding.test(part.slice(noun.index + noun[0].length))) continue;
+        const after = part.slice(noun.index + noun[0].length);
+        if (absentFinding.test(after) || resolvedFinding.test(after)) continue;
         if (!sized) allowLargest = !!noun[0].match(measuredFinding);
         finding = start + noun.index;
         break;
@@ -624,7 +635,10 @@ function hasLargeReportedFinding(text: string) {
     if (!sized) pending = true;
     else {
       const before = digits.slice(0, finding).replace(separateOrganSize, " ");
-      if (largestMm(before + digits.slice(finding)) >= cystLimit) return true;
+      const after = digits
+        .slice(finding)
+        .replace(followingKidneySize, (match, size) => (isKidneySize(size) ? " " : match));
+      if (largestMm(before + after) >= cystLimit) return true;
     }
   }
   return false;

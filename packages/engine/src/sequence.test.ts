@@ -871,6 +871,15 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
+    "Right kidney is not enlarged, shows a 45 mm collection.",
+    "No calculus is seen\n45 mm collection in the right kidney",
+    "No hydronephrosis\ncollection measuring 45 mm in the right kidney",
+    "Two collections are seen in the right kidney. They measure 22 mm and 45 mm.",
+    collectionSeen + "Size - 45 x 32 mm.",
+    "A 45 mm collection free of internal echoes is seen in the right kidney.",
+    collectionSeen + "Rest of the renal parenchyma is normal. It measures 45 mm.",
+    "A 45 mm vascular structure is seen in the right kidney.",
     "A collection measuring approx. 45 mm is seen.",
     "SOL in rt. kidney measuring 45 mm.",
     "A collection measuring\n45 x 30 mm is seen in the right kidney.",
@@ -964,6 +973,10 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "Few echogenic foci are seen in the right kidney. Spleen is not enlarged. It measures 95 mm.",
+    "The 45 mm collection in the right kidney has resolved.",
+    "A 12 mm collection is seen in the lower pole, right kidney measures 102 x 44 mm.",
+    kidneySize + ", renal sinus structures are preserved.",
     kidneySize + ", no calculus, hydronephrosis or collection is seen.",
     "No calculus, mass or collection is seen. It measures 102 x 44 mm.",
     kidneySize + ", vascular structures are preserved.",
