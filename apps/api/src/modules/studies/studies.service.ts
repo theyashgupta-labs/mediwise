@@ -287,6 +287,7 @@ function strictRangeInUnit(
       source.factor === 1 &&
       value !== null &&
       value !== undefined &&
+      value >= 2 &&
       Math.max(low, high) < 2
     ) {
       const bounds = separator ? `${low}-${high}` : range.replace(/less\s+than|below/i, "<");
@@ -466,7 +467,8 @@ export function shownRange(range: string | null) {
   const match = strictRange(range.replace(/\u00b0/g, "deg"), true);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;
-  if (match.prefix && first && !second) return originalShownRange(range);
+  if (match.prefix && studyUnit(first ?? "") !== studyUnit(second ?? ""))
+    return originalShownRange(range);
   const singleUnit = first ?? second;
   if (
     singleUnit &&
