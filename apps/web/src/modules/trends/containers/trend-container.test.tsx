@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { compile } from "tailwindcss";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
@@ -180,4 +181,22 @@ test("a failed profile request offers a retry on /trends/tsh", async () => {
     await screen.findByRole("heading", { level: 1, name: messages.en.profiles.page.loadError }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test("the trend stays visible when a background refresh fails", async () => {
+  let requests = 0;
+  network(() => (++requests === 1 ? trend : problem(500)), missing);
+  await renderApp("/trends/tsh");
+  expect(await screen.findByRole("heading", { name: trend.name })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id, "tsh"];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
+  expect(requests).toBe(2);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(text.loadError)).toBeNull();
+  expect(screen.getByRole("heading", { name: trend.name })).toBeTruthy();
 });

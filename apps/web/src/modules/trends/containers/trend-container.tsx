@@ -55,7 +55,7 @@ export function TrendContainer() {
 
   if (profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
-  if (trend.isError) {
+  if (trend.isError && trend.data === undefined) {
     return <ErrorState level={1} message={t.detail.loadError} onRetry={() => trend.refetch()} />;
   }
   if (!trend.data) {

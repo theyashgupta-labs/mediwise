@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
@@ -205,4 +207,22 @@ test("a failed marker request has a page heading", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "We could not load this marker." }),
   ).toBeTruthy();
+});
+
+test("the marker stays visible when a background refresh fails", async () => {
+  let requests = 0;
+  network(() => (++requests === 1 ? markerPage : problem(500)));
+  await renderApp(path);
+  expect(await screen.findByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+
+  const queryKey = ["markers", reportId, "tsh"];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
+  expect(requests).toBe(2);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(messages.en.markers.page.loadError)).toBeNull();
+  expect(screen.getByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
 });

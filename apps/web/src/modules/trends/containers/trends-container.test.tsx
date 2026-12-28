@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -173,4 +174,28 @@ test("a failed profile request offers a retry on /trends", async () => {
   const heading = screen.getByRole("heading", { level: 1 });
   expect(heading.textContent).toBe(messages.en.trends.list.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test("the trends list stays visible when a background refresh fails", async () => {
+  let requests = 0;
+  const list = {
+    reportCount: 2,
+    categories: [{ key: "kidney", label: "Kidney" }],
+    markers: [marker(2)],
+    attention: [],
+  };
+  familyNetwork({ "GET /trends": () => (++requests === 1 ? list : problem(500)) });
+  await renderApp("/trends");
+  expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id];
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
+  expect(requests).toBe(2);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(text.list.loadError)).toBeNull();
+  expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
 });
