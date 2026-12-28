@@ -88,7 +88,7 @@ export function AskThreadLayout({
             className="ml-auto size-11 px-0 sm:ml-0"
             aria-label={t.widget.fullPage}
           >
-            <Link to="/ask" search={{ report: reportId, q: draft || undefined }}>
+            <Link to="/ask" search={{ report: reportId }} state={{ askDraft: draft }}>
               <Maximize2 aria-hidden />
             </Link>
           </GlassButton>

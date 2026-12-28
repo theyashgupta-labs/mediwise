@@ -689,6 +689,37 @@ test("a suggested question from the address fills the input and sends nothing", 
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
 });
 
+test.each(["address", "panel"])("Back forgets the question from the %s", async (source) => {
+  const t = messages.en;
+  const draft = "SampleQuestion";
+  network([], { "GET /reports": () => ({ items: [], nextCursor: null }) });
+  if (source === "address") {
+    await renderApp(`/ask?report=${reportId}&q=${draft}`);
+  } else {
+    await renderApp("/reports");
+    await screen.findByText(t.reports.list.emptyTitle);
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    expect(link.getAttribute("href")).toBe("/ask");
+    await userEvent.click(link);
+  }
+
+  const search = source === "address" ? `?report=${reportId}` : "";
+  await waitFor(() => {
+    expect(location.href).toBe(`${location.origin}/ask${search}`);
+    expect(JSON.stringify(history.state)).not.toContain(draft);
+  });
+  expect(await screen.findByDisplayValue(draft)).toBeTruthy();
+
+  const tabs = within(screen.getByTestId("mobile-tab-bar"));
+  await userEvent.click(tabs.getByRole("link", { name: t.shell.tabs.reports }));
+  await screen.findByText(t.reports.list.emptyTitle);
+  history.back();
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
+});
+
 test("switching profile drops the open report and the draft, and shows the other profile's chat", async () => {
   const requests = network([answered], { "GET /profiles": () => [selfProfile, member] });
   await renderApp(`/ask?report=${reportId}`);

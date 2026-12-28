@@ -96,12 +96,14 @@ export async function dropRefused<T>(
   client: QueryClient,
   queryKey: QueryKey,
   load: Promise<T>,
+  options?: { keepOnRateLimit?: boolean },
 ): Promise<T> {
   const query = client.getQueryCache().find({ queryKey, exact: true });
   const count = query && serverResults.get(query);
   try {
     return await load;
   } catch (error) {
+    if (options?.keepOnRateLimit && errorStatus(error) === 429) throw error;
     if (hasRefusalStatus(error) && client.getQueryData(queryKey) !== undefined) {
       refusedErrors.add(error);
       if (errorStatus(error) !== 429 && query && serverResults.get(query) === count) {

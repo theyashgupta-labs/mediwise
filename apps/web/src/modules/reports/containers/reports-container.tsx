@@ -29,6 +29,7 @@ export function ReportsContainer() {
   const { profile, profileError } = useActiveProfile();
   const reports = useReports(profile?.id);
   const items = reports.data?.pages.flatMap((page) => page.items) ?? [];
+  const olderFailed = reports.isFetchNextPageError && items.length > 0;
 
   return (
     <>
@@ -38,7 +39,7 @@ export function ReportsContainer() {
       />
       {profileError && <ErrorState {...profileError} />}
       {!profileError && reports.isPending && <LoadingState variant="list" />}
-      {reports.isError && (
+      {reports.isError && !olderFailed && (
         <ErrorState message={reportsText.list.loadError} onRetry={() => reports.refetch()} />
       )}
       {reports.isSuccess && items.length === 0 && (
@@ -52,7 +53,13 @@ export function ReportsContainer() {
       {items.length > 0 && (
         <div className="space-y-6">
           <ReportList reports={items} />
-          {reports.hasNextPage && (
+          {olderFailed && (
+            <ErrorState
+              message={reportsText.list.loadError}
+              onRetry={() => reports.fetchNextPage()}
+            />
+          )}
+          {reports.hasNextPage && !olderFailed && (
             <Button
               variant="outline"
               onClick={() => reports.fetchNextPage()}
