@@ -1,6 +1,6 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, isWhiteCell, round, type Normalised } from "./normalise.js";
+import { isReversedRange, isWhiteCell, round, sameScale, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -14,6 +14,7 @@ import type {
 export type Assessed = {
   entry: Marker;
   result: MarkerResult;
+  printed?: boolean;
   flagged?: boolean;
   unreadableLabRange?: boolean;
 };
@@ -256,7 +257,7 @@ export function trendDirection(
  *
  * @remarks
  * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
- * Urgent limits apply only in the catalog unit.
+ * Urgent limits apply only on the catalog scale.
  */
 export function rowTrendDirection(
   entry: Marker,
@@ -267,7 +268,7 @@ export function rowTrendDirection(
 ): TrendDirection {
   if (
     row.status === "risk" &&
-    row.unit === entry.unit &&
+    sameScale(entry, row.unit, entry.unit) &&
     row.calibratedLow === null &&
     row.calibratedHigh === null
   ) {
@@ -324,7 +325,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    offset = deviation(value, calibrated);
+    if (item.printed && status === "optimal") {
+      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+        status = "unknown";
+        calibrated = null;
+      } else if (item.flagged) {
+        status = "unknown";
+      }
+    }
+    if (calibrated) offset = deviation(value, calibrated);
   } else if (item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
@@ -348,6 +357,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   }
   return {
     entry,
+    ...(item.printed && { printed: true }),
     ...(unreadable && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,

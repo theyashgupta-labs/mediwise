@@ -1,12 +1,13 @@
 import { catalogWithStudiesByKey, findMarker, fitsName, type Marker } from "./catalog/index.js";
 import { specimen } from "./printed-sections.js";
-import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
+import type { EngineValue, LabRange, MarkerStatus, UnmappedValue, VisitMarker } from "./types.js";
 
 export type Normalised = {
   entry: Marker;
   value: number | string;
   unit: string;
   canonical: boolean;
+  printed?: boolean;
   labRange?: LabRange;
   flagged?: boolean;
   doubtfulRange?: boolean;
@@ -20,6 +21,10 @@ export function isReversedRange(low?: number | null, high?: number | null) {
 }
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
+const printedUnits = new Map([
+  ["hemoglobin", /^g(?:ms?)?%$/],
+  ["esr", /^mm\/(?:h|hour|1sthr|1sthour)$/],
+]);
 const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
 const qualifiedCell =
   /\b(?:atypical|reactive|bands?|immature|variant|abnormal|large|plasmacytoid)\b/i;
@@ -70,6 +75,30 @@ export function toCanonical(entry: Marker, value: number, unit?: string): number
   return convert(entry, value, unit, true);
 }
 
+export function isPrintedSpelling(entry: Marker, unit?: string | null): boolean {
+  return printedUnits.get(entry.key)?.test(normaliseUnit(unit ?? "")) ?? false;
+}
+
+export function sameScale(entry: Marker | undefined, a: string | null, b: string | null) {
+  const scale = (unit: string | null) =>
+    entry && isPrintedSpelling(entry, unit) ? entry.unit : unit;
+  return scale(a) === scale(b);
+}
+
+type SeriesRow = Pick<VisitMarker, "unit" | "calibratedLow" | "calibratedHigh"> & {
+  status: MarkerStatus | null;
+};
+
+/** An unchecked spelling can belong to another specimen, such as pleural fluid. */
+export function fitsSeries(entry: Marker, row: SeriesRow, latest: SeriesRow) {
+  if (row.unit === latest.unit) return true;
+  const assessed = (point: SeriesRow) =>
+    (point.status != null && point.status !== "unknown") ||
+    point.calibratedLow != null ||
+    point.calibratedHigh != null;
+  return assessed(row) && assessed(latest) && sameScale(entry, row.unit, latest.unit);
+}
+
 function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
   const key = normaliseUnit(unit);
@@ -80,16 +109,21 @@ function convert(entry: Marker, value: number, unit: string | undefined, rounded
   return rounded ? round(converted, entry.precision) : converted;
 }
 
+function isBloodSample(rawName: string, panel?: string) {
+  const nonBlood =
+    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
+  for (const label of [panel ?? "", rawName]) {
+    if (specimen(label) !== "blood" || nonBlood.test(label)) return false;
+  }
+  return true;
+}
+
 /** Labs can print the same white cell name for a percentage and an absolute blood count. */
 export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
   if (!unit) return entry;
   const match = whiteCellKey.exec(entry.key);
   if (!match || qualifiedCell.test(rawName)) return entry;
-  const nonBlood =
-    /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
-  for (const label of [panel ?? "", rawName]) {
-    if (specimen(label) !== "blood" || nonBlood.test(label)) return entry;
-  }
+  if (!isBloodSample(rawName, panel)) return entry;
   const [, cell, kind] = match;
   if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
     const count = catalogWithStudiesByKey.get(`${cell}_abs`);
@@ -169,10 +203,10 @@ export function normaliseValues(values: EngineValue[]): {
       whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
+    const printed = isPrintedSpelling(entry, input.unit);
+    const unit = printed && isBloodSample(input.rawName, input.panel) ? entry.unit : input.unit;
     const value =
-      typeof input.value === "number"
-        ? toCanonical(conversion, input.value, input.unit)
-        : undefined;
+      typeof input.value === "number" ? toCanonical(conversion, input.value, unit) : undefined;
     const earlier = seen.get(entry.key);
     const { labLow, labHigh } = input;
     const unreadableLabRange = isReversedRange(labLow, labHigh);
@@ -191,26 +225,33 @@ export function normaliseValues(values: EngineValue[]): {
         : {
             entry,
             value,
-            unit: entry.unit,
+            unit: printed ? input.unit! : entry.unit,
             canonical: true,
             ...(hasLabRange && {
               labRange: {
-                low: convertLabBound(conversion, input.labLow, input.unit),
-                high: convertLabBound(conversion, input.labHigh, input.unit),
+                low: convertLabBound(conversion, input.labLow, unit),
+                high: convertLabBound(conversion, input.labHigh, unit),
               },
             }),
           };
+    if (printed) item.printed = true;
     if (input.flag) item.flagged = true;
     item.doubtfulRange = doubtfulRange;
     if (whiteCell) item.whiteCell = whiteCell;
     if (unreadableLabRange) {
       item.unreadableLabRange = true;
-      if (value !== undefined) item.outsideLabRange = outsideReading(conversion, input, value);
+      if (value !== undefined) {
+        item.outsideLabRange = outsideReading(conversion, { ...input, unit }, value);
+      }
     }
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);
-    } else if (item.canonical && !normalised[earlier]!.canonical) {
+    } else if (
+      item.canonical &&
+      !printed &&
+      (!normalised[earlier]!.canonical || normalised[earlier]!.printed)
+    ) {
       repeats.push(normalised[earlier]!);
       normalised[earlier] = item;
     } else {

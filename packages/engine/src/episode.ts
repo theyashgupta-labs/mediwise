@@ -1,4 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
+import { fitsSeries } from "./normalise.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
 import { cystGone, daysBetween, sameStudy } from "./sequence.js";
 import { rowTrendDirection, whiteCellRank } from "./status.js";
@@ -89,19 +90,21 @@ function collectPoints(visits: EpisodeVisit[]) {
 
 function repeatedMarker(key: string, all: Point[]) {
   const entry = catalogWithStudiesByKey.get(key)!;
-  const unit = all.at(-1)?.unit ?? null;
-  const points = all.flatMap(({ reportId, date, value, unit: pointUnit, status }) =>
-    value !== null && pointUnit === unit ? [{ reportId, date, value, status }] : [],
-  );
+  const lastRow = all.at(-1)!;
+  const points = all.flatMap((row) => {
+    const { reportId, date, value, status } = row;
+    return value !== null && fitsSeries(entry, row, lastRow)
+      ? [{ reportId, date, value, status }]
+      : [];
+  });
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last || points.length < 2) return [];
-  const lastRow = all.at(-1)!;
   return [
     {
       markerKey: key,
       name: entry.name,
-      unit,
+      unit: lastRow.unit,
       precision: entry.precision,
       points,
       direction: rowTrendDirection(entry, first.value, last.value, lastRow),
@@ -114,7 +117,7 @@ function repeatedMarker(key: string, all: Point[]) {
  *
  * @remarks
  * Pure ordering and grouping of stored statuses and study alert lines: no new medical rule. A repeated marker keeps only
- * the points in the unit of its latest point, the same rule as the trend pages.
+ * the points comparable with its latest point, the same rule as the trend pages.
  */
 export function buildEpisode(visits: EpisodeVisit[]) {
   const ordered = visits.toSorted((a, b) => a.date.localeCompare(b.date));

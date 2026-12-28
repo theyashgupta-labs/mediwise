@@ -2,6 +2,7 @@ import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/i
 import type { Category, Marker } from "./catalog/schema.js";
 import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
 import { alertHeadlineStart, openFindingFallback } from "./findings.js";
+import { isPrintedSpelling } from "./normalise.js";
 import { links } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
 import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
@@ -61,9 +62,9 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
       `${checked} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। ${hindiDoctorAdvice}${hindiUnchecked(unknown)}`,
   ],
   [
-    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.(?: Markers that we could not check: (\d+)\.)?$/,
-    (optimal, scored, name, unknown) =>
-      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${hindiUnchecked(unknown)}`,
+    /^(\d+) of (\d+) markers sit in your calibrated ranges\. (.+) is the one to move first\.( Ask your doctor about each other value outside its calibrated range\.)?(?: Markers that we could not check: (\d+)\.)?$/,
+    (optimal, scored, name, advice, unknown) =>
+      `${scored} में से ${optimal} मार्कर आपकी कैलिब्रेटेड रेंज में हैं। सबसे पहले ${name} पर काम करें।${advice ? " " + hindiDoctorAdvice : ""}${hindiUnchecked(unknown)}`,
   ],
   [
     /^(\d+) of (\d+) markers sit in your calibrated ranges\.(?: Markers that we could not check: (\d+)\.)?$/,
@@ -335,11 +336,13 @@ export function localizeSharedText(text: string): string {
   }
   const alert = localizeAlertText(text, "hi");
   if (alert !== text) return alert;
-  const reading = /^(.+?) is (-?\d+(?:\.\d+)?) (\S+)\.$/.exec(text);
+  const reading = /^(.+?) is (-?\d+(?:\.\d+)?) (.+)\.$/.exec(text);
   if (reading) {
     const [, name, value, unit] = reading;
     for (const entry of catalogWithStudiesByKey.values()) {
-      if (entry.name === name && entry.unit === unit) return `${name} का नतीजा ${value} ${unit} है।`;
+      if (entry.name === name && (entry.unit === unit || isPrintedSpelling(entry, unit))) {
+        return `${name} का नतीजा ${value} ${unit} है।`;
+      }
     }
   }
   const status = /^(.+) has (risk|watch) status$/s.exec(text);

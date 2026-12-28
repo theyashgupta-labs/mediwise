@@ -38,6 +38,33 @@ describe("buildPatternTrends", () => {
   const riskA1c = row("hba1c", 7, "risk", [null, 5.6], "%");
   const watchGlucose = row("glucose_fasting", 110, "watch", [70, 99], "mg/dL");
 
+  test("iron deficiency worsens when haemoglobin falls across printed spellings", () => {
+    const readings = [
+      { ...lowHemoglobin, value: 12.5 },
+      { ...lowHemoglobin, value: 12.2, unit: "gm%" },
+      lowHemoglobin,
+    ];
+    const visits = readings.map((reading, index) =>
+      visit(String(index), `2026-0${index + 1}-05`, [
+        reading,
+        row("ferritin", 12, "risk", [45, 200], "ng/mL"),
+        row("mcv", 75, "watch", [83, 101], "fL"),
+      ]),
+    );
+    expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("worsening");
+  });
+
+  test("rising ESR offsets falling CRP when the ESR spelling changes", () => {
+    const visits = [
+      visit("a", "2026-01-05", [row("esr", 25, "watch", [0, 15], "mm/1st hr"), highCrp]),
+      visit("b", "2026-03-05", [
+        row("esr", 90, "risk", [0, 15], "mm/hr"),
+        { ...highCrp, value: 11 },
+      ]),
+    ];
+    expect(trend(visits, "inflammation_signal")?.change).toBe("stable");
+  });
+
   test("iron deficiency clears when ferritin crosses high and haemoglobin and MCV recover", () => {
     const visits = [
       visit("a", "2026-01-05", [
