@@ -25,7 +25,7 @@ test.each([
   { failure: 403, keep: false },
   { failure: 404, keep: false },
   { failure: 429, keep: false },
-  { failure: "sign-in outage", keep: false },
+  { failure: "503 during a sign-in outage", keep: true },
 ])("the query and breadcrumb follow the cache rule for $failure", async ({ failure, keep }) => {
   const queryKey = ["reports", "one"];
   const relatedKey = [...queryKey, "files"];
@@ -34,15 +34,60 @@ test.each([
   queryClient.setQueryData(queryKey, report);
   const path = "/reports/one";
   renderHook(() => useCrumbLabel(path, report.title)).unmount();
-  if (failure === "sign-in outage") signInUnavailable.set("Unavailable");
+  const outage = failure === "503 during a sign-in outage";
+  if (outage) signInUnavailable.set("Unavailable");
   const error = new Error("Request failed");
-  if (typeof failure === "number") Object.assign(error, { status: failure });
+  const status = outage ? 503 : failure;
+  if (typeof status === "number") Object.assign(error, { status });
 
-  await expect(dropRefused(queryClient, queryKey, Promise.reject(error))).rejects.toBe(error);
+  const pending = queryClient.fetchQuery({
+    queryKey,
+    queryFn: () => dropRefused(queryClient, queryKey, Promise.reject(error)),
+    staleTime: 0,
+    retryDelay: 0,
+  });
+  await expect(pending).rejects.toBe(error);
   expect(queryClient.getQueryData(queryKey)).toEqual(keep ? report : undefined);
-  expect(queryClient.getQueryState(queryKey)?.status).toBe(keep ? "success" : "pending");
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
   expect(queryClient.getQueryData(relatedKey)).toEqual(["sample.pdf"]);
   expect(renderHook(useCrumbLabels).result.current.has(path)).toBe(keep);
+});
+
+test.each([
+  { load: "refresh", attempts: 1 },
+  { load: "first load", attempts: 4 },
+])("a 401 on $load takes $attempts attempts", async ({ load, attempts }) => {
+  const queryKey = ["page"];
+  if (load === "refresh") queryClient.setQueryData(queryKey, "old");
+  const error = Object.assign(new Error("Unauthorized"), { status: 401 });
+  const queryFn = vi.fn(() => dropRefused(queryClient, queryKey, Promise.reject(error)));
+  const pending = queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0, retryDelay: 0 });
+
+  await expect(pending).rejects.toBe(error);
+  expect(queryFn).toHaveBeenCalledTimes(attempts);
+});
+
+test("a late 401 from a cancelled refresh leaves the newer result intact", async () => {
+  const queryKey = ["page"];
+  queryClient.setQueryData(queryKey, "old");
+  let refuse!: (error: Error) => void;
+  const held = new Promise<string>((_, reject) => {
+    refuse = reject;
+  });
+  const load = vi.fn(async () => "new").mockReturnValueOnce(held);
+  const queryFn = vi.fn(() => dropRefused(queryClient, queryKey, load()));
+  const first = queryClient
+    .fetchQuery({ queryKey, queryFn, staleTime: 0, retryDelay: 0 })
+    .catch((error: unknown) => error);
+  await queryClient.refetchQueries({ queryKey, exact: true });
+  expect(queryClient.getQueryData(queryKey)).toBe("new");
+
+  const error = Object.assign(new Error("Unauthorized"), { status: 401 });
+  refuse(error);
+  await expect(queryFn.mock.results[0]?.value).rejects.toBe(error);
+  await first;
+  expect(queryClient.getQueryData(queryKey)).toBe("new");
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("success");
 });
 
 describe.each(["fetchQuery", "ensureLoaderQuery"])("%s", (method) => {
