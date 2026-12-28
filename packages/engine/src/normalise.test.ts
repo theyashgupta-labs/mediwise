@@ -100,6 +100,15 @@ describe("international units", () => {
 });
 
 describe("normaliseValues", () => {
+  test.each([
+    ["Insulin (PP)", "insulin_fasting"],
+    ["Cortisol (PM)", "cortisol"],
+  ])("%s stays unmapped even with the stored key %s", (rawName, markerKey) => {
+    const result = normaliseValues([{ rawName, markerKey, value: 15 }]);
+    expect(result.normalised).toEqual([]);
+    expect(result.unmapped).toEqual([{ rawName, value: 15, unit: "" }]);
+  });
+
   test("a name the catalog does not know is unmapped", () => {
     const { normalised, unmapped } = normaliseValues([{ rawName: "Mystery factor", value: 3 }]);
     expect(normalised).toEqual([]);

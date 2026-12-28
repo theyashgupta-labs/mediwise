@@ -1,4 +1,4 @@
-import { catalogWithStudiesByKey, findMarker, type Marker } from "./catalog/index.js";
+import { catalogWithStudiesByKey, findMarker, fitsName, type Marker } from "./catalog/index.js";
 import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
 
 export type Normalised = {
@@ -71,7 +71,9 @@ export function normaliseValues(values: EngineValue[]): {
   const seen = new Map<string, number>();
   for (const input of values) {
     const entry =
-      (input.markerKey && catalogWithStudiesByKey.get(input.markerKey)) ||
+      (input.markerKey &&
+        fitsName(input.markerKey, input.rawName) &&
+        catalogWithStudiesByKey.get(input.markerKey)) ||
       findMarker(input.rawName, input.panel, input.value);
     if (!entry) {
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
