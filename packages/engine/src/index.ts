@@ -304,6 +304,7 @@ export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
 export {
   deviation,
   matchRange,
+  rowTrendDirection,
   showExtraWhiteCell,
   storedDeviation,
   trendDirection,

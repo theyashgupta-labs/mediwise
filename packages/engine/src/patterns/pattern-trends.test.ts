@@ -34,6 +34,80 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  const watchA1c = row("hba1c", 6.2, "watch", [null, 5.6], "%");
+  const riskA1c = row("hba1c", 7, "risk", [null, 5.6], "%");
+  const watchGlucose = row("glucose_fasting", 110, "watch", [70, 99], "mg/dL");
+
+  test("HbA1c leaving the watch band upward worsens prediabetes while glucose stays high", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [riskA1c]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+  });
+
+  test("a worse calcium exit outweighs an improving ALP exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        highPth,
+        row("calcium", 8.3, "watch", [8.6, 10.2], "mg/dL"),
+        row("alp", 420, "risk", [null, 400], "U/L"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("calcium", 14, "risk", [8.6, 10.2], "mg/dL"),
+        row("alp", 350, "optimal", [null, 400], "U/L"),
+      ]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test.each([
+    { glucose: "absent", before: [], after: [] },
+    {
+      glucose: "improving",
+      before: [watchGlucose],
+      after: [row("glucose_fasting", 90, "optimal", [70, 99], "mg/dL")],
+    },
+  ])("only worsening HbA1c is linked when glucose is $glucose", ({ before, after }) => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, ...before]),
+      visit("b", "2026-03-05", [riskA1c, ...after]),
+    ];
+    expect(trend(visits, "prediabetes")).toMatchObject({
+      change: "worsening",
+      matched: [{ markerKey: "hba1c", value: 7, reportId: "b" }],
+    });
+  });
+
+  test("worsening homocysteine still holds its condition when B12 clears the pattern", () => {
+    const visits = [
+      visit("a", "2026-01-05", [homocysteine(18), b12(300)]),
+      visit("b", "2026-03-05", [homocysteine(22), b12(520)]),
+    ];
+    expect(trend(visits, "b12_deficiency")?.change).toBe("cleared");
+  });
+
+  test("a wider ALP range leaves the bone pattern stable with PTH and cleared without it", () => {
+    const alp = row("alp", 420, "risk", [null, 400], "U/L");
+    const later = visit("b", "2026-03-05", [row("alp", 430, "optimal", [null, 500], "U/L")]);
+    const before = (...extra: VisitMarker[]) =>
+      visit("a", "2026-01-05", [lowVitaminD, alp, ...extra]);
+    expect(trend([before(highPth), later], "vitamin_d_bone")?.change).toBe("stable");
+    expect(trend([before(), later], "vitamin_d_bone")).toMatchObject({
+      change: "cleared",
+      matched: [{ markerKey: "vitamin_d" }, { markerKey: "alp", value: 420, reportId: "a" }],
+    });
+  });
+
+  test("an exit in a different unit does not count as improvement", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [row("glucose_fasting", 5, "optimal", [4, 6], "mmol/L")]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
     const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
     const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);
@@ -147,6 +221,15 @@ describe("buildPatternTrends", () => {
         row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL"),
       ]),
       visit("b", "2026-03-05", [row("calcium", 5.5, "risk", [null, null], "mg/dL")]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test("a further fall in critical calcium worsens a retained low calcium match", () => {
+    const calcium = (value: number) => row("calcium", value, "risk", [null, null], "mg/dL");
+    const visits = [
+      visit("a", "2026-01-05", [lowVitaminD, calcium(5.5)]),
+      visit("b", "2026-03-05", [calcium(5)]),
     ];
     expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
   });

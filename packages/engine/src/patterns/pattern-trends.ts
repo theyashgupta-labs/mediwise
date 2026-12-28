@@ -1,7 +1,7 @@
 import { type AttentionVisit, seriesOf } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
 import { round } from "../normalise.js";
-import { roundsToNoChange, storedDeviation, trendDirection } from "../status.js";
+import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
   MarkerResult,
   MatchedCondition,
@@ -9,7 +9,7 @@ import type {
   TrendDirection,
   VisitMarker,
 } from "../types.js";
-import { runPatterns } from "./run-patterns.js";
+import { evaluatePatterns } from "./run-patterns.js";
 
 export type PatternChange = "new" | TrendDirection | "cleared";
 
@@ -39,7 +39,7 @@ function evaluate(latest: Latest) {
     calibrated: null,
     deviation: storedDeviation(row, row.value),
   }));
-  return runPatterns({ markers: results, derived: [] });
+  return evaluatePatterns({ markers: results, derived: [] });
 }
 
 function ratio(points: Latest, precision: number) {
@@ -56,26 +56,31 @@ function comparisonOf({ markerKey, unit }: MatchedCondition, previous: Latest, l
     const from = ratio(previous, entry.precision);
     const to = ratio(latest, entry.precision);
     if (from === undefined || to === undefined) return undefined;
-    return { entry, from, to, optimal: { low: null, high: null } };
+    return { entry, from, to, row: undefined };
   }
   const earlier = previous.get(markerKey)?.row;
   const row = latest.get(markerKey)?.row;
   if (!earlier || !row || earlier.unit !== row.unit) return undefined;
-  const optimal = { low: row.calibratedLow, high: row.calibratedHigh };
-  return { entry, from: earlier.value, to: row.value, optimal };
+  return { entry, from: earlier.value, to: row.value, row };
 }
 
-/** Excludes changes that round to zero from both counts before comparing shared conditions. */
+function directionOf(condition: MatchedCondition, previous: Latest, latest: Latest) {
+  const comparison = comparisonOf(condition, previous, latest);
+  if (!comparison) return undefined;
+  const { entry, from, to, row } = comparison;
+  return row
+    ? rowTrendDirection(entry, from, to, row)
+    : trendDirection(entry.direction, from, to, entry.precision, { low: null, high: null });
+}
+
 function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previous: Latest) {
   const moves = new Set<TrendDirection>();
   const left = new Map(before.matched.map((condition) => [condition.name, condition]));
   const entered: MatchedCondition[] = [];
   for (const condition of now.matched) {
     if (left.delete(condition.name)) {
-      const comparison = comparisonOf(condition, previous, latest);
-      if (!comparison) continue;
-      const { entry, from, to, optimal } = comparison;
-      moves.add(trendDirection(entry.direction, from, to, entry.precision, optimal));
+      const move = directionOf(condition, previous, latest);
+      if (move) moves.add(move);
     } else {
       entered.push(condition);
     }
@@ -87,7 +92,12 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
     return !roundsToNoChange(from, to, entry.precision);
   };
   const added = entered.filter(counts).length;
-  const removed = [...left.values()].filter(counts).length;
+  let removed = 0;
+  for (const condition of left.values()) {
+    const move = directionOf(condition, previous, latest);
+    if (move === "worsening") return "worsening";
+    if (move === "improving") removed++;
+  }
   if (added !== removed) return added > removed ? "worsening" : "improving";
   if (moves.has("worsening") && !moves.has("improving")) return "worsening";
   if (moves.has("improving") && !moves.has("worsening")) return "improving";
@@ -105,12 +115,12 @@ function withReports(match: PatternMatch, latest: Latest) {
 }
 
 /**
- * Checks the catalog patterns on the latest value of each marker across every visit, against the evaluation before the
- * newest visit date.
+ * Compares the latest marker values with those before the newest visit date.
  *
  * @remarks
- * `visits` must be oldest first, as the attention list needs. With one visit date there is no previous evaluation, so
- * `change` is null. A pattern that matched before and not now comes last as `cleared`.
+ * Visits must be oldest first, and a single visit date gives a null change.
+ * A pattern that stopped matching comes last as `cleared` unless a condition left on the worse side.
+ * In that case the pattern reads `worsening`.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const series = seriesOf(visits);
@@ -118,11 +128,11 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const hasPrevious = visits.some(({ date }) => date < newest);
   const latest = latestOf(series);
   const previous = latestOf(series, newest);
-  const before = new Map(evaluate(previous).map((match) => [match.key, match]));
-  const now = evaluate(latest);
-  const nowKeys = new Set(now.map(({ key }) => key));
+  const before = new Map(evaluate(previous).matches.map((match) => [match.key, match]));
+  const { matches: now, partial } = evaluate(latest);
   const current = now.map((match): PatternTrend => {
     const earlier = before.get(match.key);
+    before.delete(match.key);
     const change = !hasPrevious
       ? null
       : earlier
@@ -130,8 +140,17 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
         : "new";
     return { ...withReports(match, latest), change };
   });
-  const cleared = [...before.values()]
-    .filter(({ key }) => !nowKeys.has(key))
-    .map((match): PatternTrend => ({ ...withReports(match, previous), change: "cleared" }));
+  const cleared: PatternTrend[] = [];
+  for (const match of before.values()) {
+    const held = new Set(partial.get(match.key)?.map(({ name }) => name));
+    const matched = match.matched
+      .filter((item) => !held.has(item.name) && directionOf(item, previous, latest) === "worsening")
+      .map((item) => ({ ...item, value: latest.get(item.markerKey)!.row.value }));
+    if (matched.length) {
+      current.push({ ...withReports({ ...match, matched }, latest), change: "worsening" });
+    } else {
+      cleared.push({ ...withReports(match, previous), change: "cleared" });
+    }
+  }
   return [...current, ...cleared];
 }
