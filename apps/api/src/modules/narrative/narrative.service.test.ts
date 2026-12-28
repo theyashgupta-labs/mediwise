@@ -194,6 +194,23 @@ describe("validateNarrative", () => {
 });
 
 describe("writeNarrative", () => {
+  test("the narrative prompt keeps the risk status without citing reversed bounds", async () => {
+    const ferritin = {
+      markerKey: "ferritin",
+      value: 5,
+      unit: "ng/mL",
+      status: "risk" as const,
+      deviation: -1.471,
+      calibrated: { optimalLow: 30, optimalHigh: 13, watchLow: 30, watchHigh: 13, source: "lab" },
+    };
+    edge.create.mockResolvedValueOnce(toolUse(valid));
+    const report = { ...output, markers: [...output.markers, ferritin] };
+    await writeNarrative(report, profile, stepUsage("stub"));
+    const facts = request(0).messages[0]!.content[0]!.text;
+    expect(facts).toContain("ferritin | Ferritin | 5 ng/mL | risk | no range");
+    expect(facts).not.toContain("30 to 13");
+  });
+
   test("a headline outside the verdict triggers one full rewrite", async () => {
     const report = runEngine({
       profile,

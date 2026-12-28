@@ -148,7 +148,7 @@ describe("misprinted units", () => {
     ]);
   });
 
-  test("a later repeat never replaces a first value that converts", () => {
+  test("a first value that converts stays first when the range is missing", () => {
     const { normalised } = normaliseValues([
       { rawName: "TSH", value: 5.41, unit: "µIU/mL" },
       { rawName: "TSH", value: 6, unit: "mIU/L" },

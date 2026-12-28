@@ -1,6 +1,7 @@
 import {
   hedgeStoredFinding,
   hedgeStoredQuestion,
+  isReversedRange,
   noMarkersChecked,
   reportVerdict,
   restoreReportFindings,
@@ -220,6 +221,12 @@ async function updateReportText(data: ExportData) {
 export async function exportMe(userId: string, withFiles = false) {
   const { data, files: rows } = await repo.exportByOwner(userId, withFiles);
   const findings = await updateReportText(data);
+  for (const row of data.markers ?? []) {
+    if (isReversedRange(row.calibratedLow, row.calibratedHigh)) {
+      row.calibratedLow = null;
+      row.calibratedHigh = null;
+    }
+  }
   for (const episode of data.episodes) {
     const { id, summary } = episode;
     if (!summary?.sentences || summary.hash !== (await currentEpisodeSummaryHash(userId, id))) {

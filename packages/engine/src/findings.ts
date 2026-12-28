@@ -13,7 +13,7 @@ import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js"
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
 import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
-import { deviation, trendDirection } from "./status.js";
+import { storedDeviation, trendDirection } from "./status.js";
 import type {
   FindingDraft,
   FindingKind,
@@ -173,14 +173,13 @@ function changeFinding(
 }
 
 function toResult({ entry, row, value }: Picked): MarkerResult {
-  const optimal = { optimalLow: row.calibratedLow, optimalHigh: row.calibratedHigh };
   return {
     markerKey: entry.key,
     value: value ?? row.value ?? row.valueText ?? "",
     unit: value === undefined ? printedUnit(row.unit) : entry.unit,
     status: row.status ?? "unknown",
     calibrated: null,
-    deviation: value === undefined || !row.status ? 0 : deviation(value, optimal),
+    deviation: value === undefined || !row.status ? 0 : storedDeviation(row, value),
   };
 }
 

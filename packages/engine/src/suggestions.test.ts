@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { AttentionAlert, AttentionVisit } from "./attention.js";
+import { catalogByKey, urgentLimits } from "./catalog/index.js";
+import { hasUncheckedPages, localizeSharedText, runEngine } from "./index.js";
 import { buildSuggestions } from "./suggestions.js";
-import type { VisitMarker } from "./types.js";
+import type { EngineProfile, VisitMarker } from "./types.js";
 
 const disclaimer = "MediWise is for information. Ask your doctor before you act on this.";
 const headline = "Ask your doctor about a line in your ultrasound report.";
@@ -27,6 +29,155 @@ const kinds = (visits: AttentionVisit[], alerts: AttentionAlert[] = []) =>
 test("a lab QTc at risk contributes to the doctor suggestion", () => {
   const report = visit("2026-02-01", [row("qtc_interval", 520, "risk", [null, 449], "ms")]);
   expect(kinds([report])).toEqual(["doctor_soon:qtc_interval"]);
+});
+
+test.each([5, 50])("stored ferritin %i with reversed bounds gives only doctor-soon", (value) => {
+  const ferritin = row("ferritin", value, "risk", [30, 13], "ng/mL");
+  expect(kinds([visit("2026-01-01", [ferritin])])).toEqual(["doctor_soon:ferritin"]);
+});
+
+describe("urgent limits with unreadable ranges", () => {
+  const adult = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const child = { ageYears: 3, sex: "female", ancestry: "unknown" } as const;
+  const reversed = { labLow: 17, labHigh: 13 };
+
+  function report(
+    readings: number | number[],
+    markerKey = "hemoglobin",
+    profile: EngineProfile = adult,
+    bounds = reversed,
+  ) {
+    const { name, unit } = catalogByKey.get(markerKey)!;
+    const values = Array.isArray(readings) ? readings : [readings];
+    const output = runEngine({
+      profile,
+      values: values.map((value) => ({ markerKey, rawName: name, value, unit, ...bounds })),
+    });
+    const result = output.markers[0]!;
+    const stored = row(
+      result.markerKey,
+      Number(result.value),
+      result.status === "unknown" ? null : result.status,
+      [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+      result.unit,
+    );
+    return { output, result, suggestions: kinds([visit("2026-01-01", [stored])]) };
+  }
+
+  test.each([5, 50])("ferritin %i keeps only doctor-soon after storage", (value) => {
+    const { suggestions } = report(value, "ferritin", adult, { labLow: 30, labHigh: 13 });
+    expect(suggestions).toEqual(["doctor_soon:ferritin"]);
+  });
+
+  test("a repeat leaves the adult male ferritin risk and retest in place", () => {
+    const { output, result, suggestions } = report(
+      [14, 50],
+      "ferritin",
+      { ...adult, sex: "male" },
+      { labLow: 30, labHigh: 13 },
+    );
+    expect(result).toMatchObject({ value: 14, status: "risk" });
+    expect(output.followUps).toContainEqual(
+      expect.objectContaining({ markerKey: "ferritin", kind: "retest" }),
+    );
+    expect(suggestions).toContain("doctor_soon:ferritin");
+  });
+
+  test("a repeat preserves a child's urgent hemoglobin warning", () => {
+    const { result, suggestions } = report([6, 9], "hemoglobin", child, { labLow: 8, labHigh: 4 });
+    expect(result).toMatchObject({ value: 6, status: "risk" });
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+  });
+
+  test.each([5, 50])("ferritin %i outside reversed bounds takes priority over 20", (value) => {
+    const { output, result, suggestions } = report([20, value], "ferritin", adult, {
+      labLow: 30,
+      labHigh: 13,
+    });
+    expect(result).toMatchObject({ markerKey: "ferritin", value, status: "risk" });
+    expect(output.moveFirst[0]?.reason).toBe(`Ferritin is ${value} ng/mL.`);
+    expect(output.followUps).toContainEqual(
+      expect.objectContaining({ markerKey: "ferritin", kind: "retest" }),
+    );
+    expect(suggestions).toEqual(["doctor_soon:ferritin"]);
+    expect(output.verdict.match(/Lab ranges that we could not read: \d+\./g)).toEqual([
+      "Lab ranges that we could not read: 1.",
+    ]);
+  });
+
+  test("an urgent reading between the printed ends still gives doctor-now", () => {
+    const bounds = { labLow: 8, labHigh: 4 };
+    const { output, result, suggestions } = report(6, "hemoglobin", adult, bounds);
+    expect(result).toMatchObject({
+      status: "risk",
+      calibrated: null,
+      deviation: -Number.MAX_SAFE_INTEGER,
+    });
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+  });
+
+  test("an unreadable HbA1c range keeps the retest and doctor warning without a habit", () => {
+    const { suggestions } = report(8, "hba1c", child, { labLow: 6, labHigh: 4 });
+    expect(suggestions).toContain("doctor_soon:hba1c");
+    expect(suggestions).toContain("retest:hba1c");
+    expect(suggestions).not.toContain("habit:hba1c");
+  });
+
+  test.each([6, 21])("hemoglobin %i keeps the urgent warning without a range", (value) => {
+    const { output, result, suggestions } = report(value);
+    expect(result).toMatchObject({ status: "risk", calibrated: null });
+    expect(result).not.toHaveProperty("labRange");
+    expect(result.deviation).toBe((value === 6 ? -1 : 1) * Number.MAX_SAFE_INTEGER);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+    const reason = output.moveFirst[0]!.reason;
+    expect(reason).toBe(`Hemoglobin is ${value} g/dL.`);
+    expect(localizeSharedText(reason)).toBe(`Hemoglobin का नतीजा ${value} g/dL है।`);
+  });
+
+  const cases = Object.entries(urgentLimits).flatMap(([markerKey, limit]) =>
+    [adult, child].flatMap((profile) =>
+      (["below", "above"] as const).flatMap((side) => {
+        const bound = limit[side];
+        if (!bound) return [];
+        const value = bound.value + (side === "below" ? -1 : 1);
+        return [{ markerKey, profile, side, value }];
+      }),
+    ),
+  );
+
+  test.each(cases)(
+    "$markerKey $side its urgent limit at age $profile.ageYears gives doctor-now",
+    ({ markerKey, profile, value }) => {
+      expect(report(value, markerKey, profile).suggestions).toContain(`doctor_now:${markerKey}`);
+    },
+  );
+
+  test.each([6.6, 10, 19.9])("hemoglobin %s outside both ends keeps doctor-soon", (value) => {
+    const { output, result, suggestions } = report(value);
+    expect(result).toMatchObject({
+      status: "risk",
+      calibrated: { optimalLow: 17, optimalHigh: 13 },
+    });
+    expect(suggestions).toContain("doctor_soon:hemoglobin");
+    expect(suggestions).not.toContain("doctor_now:hemoglobin");
+    expect(output.followUps.some(({ kind }) => kind === "supplement")).toBe(false);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Markers that we could not check:");
+    expect(hasUncheckedPages(output.verdict)).toBe(true);
+  });
+
+  test("a missing range or an unknown unit cannot trigger the urgent fallback", () => {
+    const reading = { rawName: "Hemoglobin", value: 6 };
+    for (const item of [
+      { ...reading, unit: "g/dL" },
+      { ...reading, unit: "cups", ...reversed },
+    ]) {
+      expect(runEngine({ profile: adult, values: [item] }).markers[0]!.status).toBe("unknown");
+    }
+  });
 });
 
 describe("doctor-now", () => {

@@ -217,6 +217,34 @@ test("trends list the markers to keep an eye on, worsening before watch, and a s
   }
 });
 
+test("a stored reversed range is absent from the trend and its latest point", async () => {
+  store.rows.push({
+    reportId: ids.first,
+    markerKey: "ferritin",
+    value: 70,
+    unit: "ng/mL",
+    status: "optimal",
+  });
+  const latest = store.rows.find(
+    (row) => row.markerKey === "ferritin" && row.reportId === ids.second,
+  )!;
+  Object.assign(latest, {
+    value: 5,
+    status: "risk",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    calibratedLow: 30,
+    calibratedHigh: 13,
+  });
+  const { body } = await json(`/trends/ferritin?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    latestStatus: "risk",
+    calibratedRange: null,
+    points: [expect.anything(), { value: 5, labRange: null, calibratedRange: null }],
+    suggestion: expect.stringMatching(/^Retest Ferritin /),
+  });
+});
+
 test("a marker trend in Hindi carries the Hindi suggestion", async () => {
   const res = await app.request(`/trends/hdl_cholesterol?profileId=${ids.profile}`, {
     headers: { "x-user": "alice", "accept-language": "hi" },

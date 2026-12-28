@@ -480,6 +480,27 @@ test("a visit note is one note row before the values of its report, quoted and g
   expect(lines[2]).toMatch(/^marker,2025-02-14,/);
 });
 
+test("the profile CSV keeps the risk value and leaves both reversed ranges blank", async () => {
+  const { id } = await createMember();
+  store.exportRows.markerRows = [
+    {
+      ...report,
+      markerKey: "ferritin",
+      rawName: "Ferritin",
+      value: 5,
+      valueText: null,
+      unit: "ng/mL",
+      status: "risk",
+      labRangeLow: 30,
+      labRangeHigh: 13,
+      calibratedLow: 30,
+      calibratedHigh: 13,
+    },
+  ];
+  const csv = await (await call("GET", `/profiles/${id}/export.csv`)).text();
+  expect(csv).toContain(",ferritin,Ferritin,5,ng/mL,risk,,,visit-2025-02-14,r1");
+});
+
 test("another user's profile export returns 404", async () => {
   const { id } = await createMember("alice");
   expect((await call("GET", `/profiles/${id}/export.csv`, "bob")).status).toBe(404);

@@ -4,7 +4,7 @@ import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.j
 import { alertHeadlineStart, openFindingFallback } from "./findings.js";
 import { links } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
-import { doctorAdvice, studyPageWarning } from "./verdict.js";
+import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
   metabolic: "ब्लड शुगर",
@@ -87,10 +87,14 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
 export function localizeVerdict(verdict: string, locale: TextLocale): string {
   if (locale !== "hi") return verdict;
   const sentences = hindiSentences(verdict);
-  const pages = studyPageWarning.exec(sentences.at(-1) ?? "")?.[1];
-  if (pages) {
+  const last = sentences.at(-1) ?? "";
+  const pages = studyPageWarning.exec(last)?.[1];
+  const ranges = unreadableRangeWarning.exec(last)?.[1];
+  if (pages || ranges) {
     const base = sentences.slice(0, -1).join(" ");
-    const warning = `हम रिपोर्ट ${pages === "1" ? "का" : "के"} ${pages} पेज नहीं जाँच सके।`;
+    const warning = pages
+      ? `हम रिपोर्ट ${pages === "1" ? "का" : "के"} ${pages} पेज नहीं जाँच सके।`
+      : `हम लैब की ${ranges} रेंज नहीं पढ़ सके।`;
     return base ? `${localizeVerdict(base, locale)} ${warning}` : warning;
   }
   for (const [pattern, write] of hindiVerdicts) {
@@ -331,6 +335,13 @@ export function localizeSharedText(text: string): string {
   }
   const alert = localizeAlertText(text, "hi");
   if (alert !== text) return alert;
+  const reading = /^(.+?) is (-?\d+(?:\.\d+)?) (\S+)\.$/.exec(text);
+  if (reading) {
+    const [, name, value, unit] = reading;
+    for (const entry of catalogWithStudiesByKey.values()) {
+      if (entry.name === name && entry.unit === unit) return `${name} का नतीजा ${value} ${unit} है।`;
+    }
+  }
   const status = /^(.+) has (risk|watch) status$/s.exec(text);
   if (status) {
     return status[2] === "risk" ? `${status[1]} जोखिम की श्रेणी में है` : `${status[1]} पर ध्यान दें`;

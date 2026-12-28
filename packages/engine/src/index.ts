@@ -108,12 +108,20 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
+  const firstUnmoved = new Map<string, MarkerResult["status"]>();
+  for (const { whiteCell, result } of all) {
+    if (!whiteCell || whiteCell.moved || firstUnmoved.has(result.markerKey)) continue;
+    firstUnmoved.set(result.markerKey, result.status);
+  }
   const flagged =
     doubtfulUnmapped ||
     all.some(({ hiddenFlag }) => hiddenFlag) ||
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
   for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
+    if (result.status === "optimal" && firstUnmoved.get(result.markerKey) === "unknown") {
+      uncheck(result);
+    }
     if (qualifiedRepeat) {
       const stored = { ...result };
       uncheck(stored);
@@ -129,6 +137,15 @@ function assessLabs(input: EngineInput) {
     }
     whiteCells.set(whiteCell.index, result);
   }
+  function promote(position: number, index: number) {
+    const candidate = repeated[index]!;
+    repeated[index] = assessed[position]!;
+    assessed[position] = candidate;
+    const original = normalised[position]!;
+    normalised[position] = repeats[index]!;
+    repeats[index] = original;
+    if (candidate.whiteCell) whiteCells.set(candidate.whiteCell.index, candidate.result);
+  }
   for (const [index, row] of repeated.entries()) {
     if (!row.whiteCell || row.whiteCell.qualified) continue;
     const key = row.entry.key;
@@ -136,20 +153,50 @@ function assessLabs(input: EngineInput) {
     const kept = assessed[position]!;
     if (kept.whiteCell?.qualified) continue;
     if (whiteCellRank(key, row.result) > whiteCellRank(key, kept.result)) {
-      assessed[position] = row;
-      repeated[index] = kept;
+      promote(position, index);
     }
   }
-  return { assessed, repeated, whiteCells, normalised, repeats, unmapped };
+  /** Keep derived values and patterns based on the readings selected before risk promotion. */
+  const derivedResults = deriveMarkers(assessed, input.profile);
+  const patterns = runPatterns({
+    markers: assessed.map(({ result }) => result),
+    derived: derivedResults,
+  });
+  for (const [i, kept] of assessed.entries()) {
+    if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
+    for (const [j, repeat] of repeated.entries()) {
+      if (repeat.entry.key !== kept.entry.key || repeat.result.status !== "risk") continue;
+      promote(i, j);
+      break;
+    }
+  }
+  return {
+    assessed,
+    repeated,
+    whiteCells,
+    normalised,
+    repeats,
+    unmapped,
+    derivedResults,
+    patterns,
+  };
 }
 
 export function assessReport(input: EngineInput) {
-  const { assessed, repeated, whiteCells, normalised, repeats, unmapped } = assessLabs(input);
+  const {
+    assessed,
+    repeated,
+    whiteCells,
+    normalised,
+    repeats,
+    unmapped,
+    derivedResults,
+    patterns,
+  } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
-  const derivedResults = deriveMarkers(assessed, input.profile);
   const studies = normaliseValues(input.measurements ?? []);
   const measurements = [...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...repeats, ...measurements], input.profile);
@@ -158,7 +205,6 @@ export function assessReport(input: EngineInput) {
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map(({ result }) => result);
   const additional = [...readings, ...bodyMass.results];
-  const patterns = runPatterns({ markers: results, derived: derivedResults });
   const output: EngineOutput = {
     markers: results,
     derived: derivedResults,
@@ -170,12 +216,13 @@ export function assessReport(input: EngineInput) {
       moveFirst[0],
       unmapped.length,
       additional,
-      extra
-        .filter(
-          ({ entry }) =>
-            countsInScore(entry) || "formula" in entry || /\bratio\b/i.test(entry.name),
-        )
-        .map(({ result }) => result),
+      extra.filter(
+        ({ entry, unreadableLabRange }) =>
+          unreadableLabRange ||
+          countsInScore(entry) ||
+          "formula" in entry ||
+          /\bratio\b/i.test(entry.name),
+      ),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
@@ -225,8 +272,21 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { fitUnit, isWhiteCell, normaliseUnit, round, toCanonical } from "./normalise.js";
-export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
+export {
+  fitUnit,
+  isReversedRange,
+  isWhiteCell,
+  normaliseUnit,
+  round,
+  toCanonical,
+} from "./normalise.js";
+export {
+  hasUncheckedPages,
+  hasUnreadableLabRanges,
+  uncheckedVerdict,
+  verdictCaveats,
+  withPageWarning,
+} from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,
@@ -244,6 +304,7 @@ export {
   deviation,
   matchRange,
   showExtraWhiteCell,
+  storedDeviation,
   trendDirection,
   whiteCellRank,
 } from "./status.js";

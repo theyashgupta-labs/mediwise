@@ -7542,6 +7542,13 @@ The engine builds these sentences from a template. The counts, the marker name a
 **Verdict**
 
 - EN:
+  - Lab ranges that we could not read: 1.
+- HI:
+  - हम लैब की 1 रेंज नहीं पढ़ सके।
+
+**Verdict**
+
+- EN:
   - 1 of 3 markers sit in your calibrated ranges.
   - LDL cholesterol is the one to move first.
   - Markers that we could not check: 2.
@@ -7569,6 +7576,17 @@ The engine builds these sentences from a template. The counts, the marker name a
   - 2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
   - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
   - हम 3 मार्कर नहीं जाँच सके।
+
+### Move first
+
+- [ ] Move-first reason
+
+**Reason**
+
+- EN:
+  - Hemoglobin is 6 g/dL.
+- HI:
+  - Hemoglobin का नतीजा 6 g/dL है।
 
 ### Follow-ups
 

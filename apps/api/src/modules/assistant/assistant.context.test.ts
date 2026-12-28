@@ -207,6 +207,26 @@ describe("buildContext", () => {
     expect(buildContext(data).text).toContain("Change between the last two values: +7 10^3/µL");
   });
 
+  test("reversed bounds cannot appear in assistant facts or support a numeric citation", () => {
+    const data = snapshot();
+    data.markers.push({
+      ...marker(yearlyId, "ferritin", 5, "risk"),
+      unit: "ng/mL",
+      labRangeLow: 30,
+      labRangeHigh: 13,
+      calibratedLow: 30,
+      calibratedHigh: 13,
+    });
+    const { text, refs } = buildContext(data);
+    const ref = refs.get("R3:ferritin")!;
+    expect(text).not.toContain("30 to 13");
+    expect(ref.fact).toContain("5 ng/mL risk");
+    expect(ref.fact).not.toContain("30 to 13");
+    expect(ref.numbers).toContain(5);
+    expect(ref.numbers).not.toContain(30);
+    expect(ref.numbers).not.toContain(13);
+  });
+
   test("reports are numbered oldest first and every reference kind maps to its source", () => {
     const { text, refs } = buildContext(snapshot());
     expect(text).toContain("R1: 10 Feb 2025, Lakeview Imaging.");

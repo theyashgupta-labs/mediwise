@@ -3,6 +3,7 @@ import {
   daysBetween,
   type FindingKind,
   type FindingSeverity,
+  isReversedRange,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -175,6 +176,7 @@ function present(...values: (number | null | undefined)[]) {
 }
 
 function range(low: number | null, high: number | null) {
+  if (isReversedRange(low, high)) return undefined;
   if (low !== null && high !== null) return `${low} to ${high}`;
   if (high !== null) return `up to ${high}`;
   if (low !== null) return `${low} or more`;
@@ -510,16 +512,17 @@ function render(
         names: [nameOf(key, marker.rawName)],
         dates: [report.date, ...(due ? [due] : [])],
         numbers: [
+          ...readings.flatMap((row) =>
+            isReversedRange(row.labRangeLow, row.labRangeHigh)
+              ? present(row.value)
+              : present(row.value, row.labRangeLow, row.labRangeHigh),
+          ),
           ...present(
-            marker.value,
-            marker.labRangeLow,
-            marker.labRangeHigh,
-            newest.calibratedLow,
-            newest.calibratedHigh,
+            optimal ? newest.calibratedLow : null,
+            optimal ? newest.calibratedHigh : null,
             isLast ? change : undefined,
           ),
           ...numbersIn(`${marker.valueText ?? ""} ${marker.unit ?? ""} ${unit}`),
-          ...repeats.flatMap((row) => present(row.value, row.labRangeLow, row.labRangeHigh)),
         ],
       });
     }

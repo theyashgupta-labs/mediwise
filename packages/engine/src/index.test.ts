@@ -17,6 +17,7 @@ import {
   localizeVerdict,
   markers,
   runEngine,
+  storedDeviation,
   verdictCaveats,
   type EngineInput,
 } from "./index.js";
@@ -110,6 +111,230 @@ describe("fixtures", () => {
       "Serum Zonulin",
       "Lab Remark Index",
     ]);
+  });
+});
+
+test.each([6, 21])("critical hemoglobin %i ranks ahead of six other risks", (value) => {
+  const output = runEngine({
+    profile: { ageYears: 30, sex: "other", ancestry: "unknown" },
+    values: [
+      { rawName: "Fasting glucose", value: 160, unit: "mg/dL" },
+      { rawName: "HbA1c", value: 8, unit: "%" },
+      { rawName: "Sodium", value: 130, unit: "mmol/L" },
+      { rawName: "Potassium", value: 5.9, unit: "mmol/L" },
+      { rawName: "Chloride", value: 115, unit: "mmol/L" },
+      { rawName: "Calcium", value: 11, unit: "mg/dL" },
+      { rawName: "Hemoglobin", value, unit: "g/dL", labLow: 17, labHigh: 13 },
+    ],
+  });
+  expect(output.markers.filter(({ status }) => status === "risk")).toHaveLength(7);
+  expect(output.moveFirst).toHaveLength(5);
+  expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+  expect(output.verdict).toContain("Hemoglobin is the one to move first.");
+});
+
+describe("printed weight and height ranges", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
+  const weight = { rawName: "Weight", value: 73, unit: "kg" };
+  const reversed = { ...weight, labLow: 80, labHigh: 60 };
+  const height = { rawName: "Height", value: 166, unit: "cm" };
+
+  test.each([
+    { order: "weight alone", rows: [reversed] },
+    { order: "weight first", rows: [reversed, weight] },
+    { order: "weight second", rows: [weight, reversed] },
+    { order: "unitless weight first", rows: [{ ...reversed, unit: undefined }, weight] },
+    { order: "height second", rows: [height, { ...height, labLow: 180, labHigh: 150 }] },
+  ])("a reversed range on $order prevents an all-clear", ({ rows }) => {
+    const { verdict } = runEngine({ profile, values: [glucose, ...rows] });
+    expect(verdict).toContain("Markers that we could not check: 1.");
+    expect(verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each([
+    { order: "single", rows: [weight] },
+    { order: "repeated", rows: [weight, weight] },
+  ])("a $order weight without a range keeps the all-clear", ({ rows }) => {
+    expect(runEngine({ profile, values: [glucose, ...rows] }).verdict).toBe(
+      "All 1 markers sit in your calibrated ranges. Nothing needs to move first.",
+    );
+  });
+});
+
+test("the TG/HDL ratio keeps the first HDL reading when a risk repeat replaces it", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const hdl = { rawName: "HDL cholesterol", unit: "mg/dL", labLow: 60, labHigh: 35 };
+  const values = [
+    { rawName: "Triglycerides", value: 120, unit: "mg/dL" },
+    { ...hdl, value: 38 },
+  ];
+  const baseline = runEngine({ profile, values });
+  const output = runEngine({ profile, values: [...values, { ...hdl, value: 75 }] });
+  const ratio = baseline.derived.find(({ markerKey }) => markerKey === "tg_hdl_ratio");
+  expect(ratio?.status).toBe("risk");
+  expect(output.derived).toContainEqual(ratio);
+  expect(output.markers).toContainEqual(
+    expect.objectContaining({ markerKey: "hdl_cholesterol", value: 75, status: "risk" }),
+  );
+});
+
+test("the B12 deficiency pattern keeps the first B12 reading when a risk repeat replaces it", () => {
+  const b12 = { rawName: "Vitamin B12", unit: "pg/mL", labLow: 900, labHigh: 200 };
+  const output = runEngine({
+    profile: { ageYears: 12, sex: "other", ancestry: "unknown" },
+    values: [
+      { rawName: "Homocysteine", value: 20, unit: "µmol/L", labLow: 5, labHigh: 15 },
+      { ...b12, value: 350 },
+      { ...b12, value: 1000 },
+    ],
+  });
+  expect(output.patterns.map(({ key }) => key)).toContain("b12_deficiency");
+  expect(output.markers).toContainEqual(
+    expect.objectContaining({ markerKey: "vitamin_b12", value: 1000, status: "risk" }),
+  );
+});
+
+describe("printed ferritin ranges", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const ferritin = { rawName: "Ferritin", value: 50, unit: "ng/mL" };
+  const reversed = { labLow: 30, labHigh: 13 };
+
+  test.each([13, 20, 30])("a reversed range leaves ferritin %d unchecked", (value) => {
+    const reading = { ...ferritin, value };
+    const baseline = runEngine({ profile, values: [reading] });
+    expect(baseline.markers[0]!.calibrated).toBeNull();
+
+    const output = runEngine({ profile, values: [{ ...reading, ...reversed }] });
+    expect(output.markers[0]).toMatchObject({
+      markerKey: "ferritin",
+      status: "unknown",
+      calibrated: null,
+      deviation: 0,
+    });
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+    expect(output.followUps.every(({ kind }) => kind === "measure")).toBe(true);
+    expect(output.verdict).toBe(`${baseline.verdict} Lab ranges that we could not read: 1.`);
+  });
+
+  test.each([
+    [5, -1],
+    [50, 1],
+  ])("ferritin %d outside both printed ends keeps its risk warning", (value, sign) => {
+    const output = runEngine({ profile, values: [{ ...ferritin, value, ...reversed }] });
+    const result = output.markers[0]!;
+    expect(result.status).toBe("risk");
+    expect(result.calibrated).toEqual({
+      optimalLow: 30,
+      optimalHigh: 13,
+      watchLow: 30,
+      watchHigh: 13,
+      source: "lab",
+    });
+    expect(result).not.toHaveProperty("labRange");
+    expect(result.deviation * sign).toBeGreaterThanOrEqual(0.001);
+    expect(output.moveFirst[0]?.reason).toBe(`Ferritin is ${value} ng/mL.`);
+    const followUps = output.followUps.filter(({ markerKey }) => markerKey === "ferritin");
+    expect(followUps.map(({ kind }) => kind)).toEqual(["retest"]);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Markers that we could not check:");
+  });
+
+  test.each([
+    [12.9, 13, -1],
+    [30.1, 30, 1],
+  ])("ferritin %s µg/L stays outside after rounding to %i ng/mL", (value, rounded, sign) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, ...reversed }],
+    });
+    const result = output.markers[0]!;
+    expect(result).toMatchObject({ status: "risk", value: rounded, unit: "ng/mL" });
+    expect(result.deviation * sign).toBeGreaterThanOrEqual(0.001);
+    const stored = {
+      markerKey: result.markerKey,
+      status: "risk" as const,
+      calibratedLow: result.calibrated!.optimalLow,
+      calibratedHigh: result.calibrated!.optimalHigh,
+    };
+    expect(storedDeviation(stored, rounded) * sign).toBeGreaterThanOrEqual(0.001);
+  });
+
+  test("a converted iron result retains the reversed bounds in the catalog unit", () => {
+    const output = runEngine({
+      profile,
+      values: [{ rawName: "Iron", value: 10, unit: "µmol/L", ...reversed }],
+    });
+    expect(output.markers[0]).toMatchObject({
+      value: 56,
+      unit: "µg/dL",
+      status: "risk",
+      calibrated: { optimalLow: 168, optimalHigh: 73, watchLow: 168, watchHigh: 73, source: "lab" },
+    });
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+  });
+
+  test.each([30, 30.3])("ferritin %s stays at risk when both bounds round to 30", (value) => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, labLow: 30.2, labHigh: 30.1 }],
+    });
+    const result = markers[0]!;
+    expect(result.status).toBe("risk");
+    expect(result.calibrated!.optimalLow).toBeGreaterThan(result.calibrated!.optimalHigh!);
+    expect(Math.sign(result.deviation)).toBe(value === 30 ? -1 : 1);
+  });
+
+  test.each([13.1, 29.9])("rounding ferritin %s onto an end cannot create risk", (value) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, ...reversed }],
+    });
+    expect(output.markers[0]).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
+  });
+
+  test("a reversed range leaves the catalog assessment unchanged", () => {
+    const adult = { ...profile, sex: "female" } as const;
+    const baseline = runEngine({ profile: adult, values: [ferritin] });
+    expect(baseline.markers[0]!.calibrated).not.toBeNull();
+    expect(runEngine({ profile: adult, values: [{ ...ferritin, ...reversed }] })).toStrictEqual(
+      baseline,
+    );
+  });
+
+  test.each([
+    { unit: "µg/L", expectedUnit: "ng/mL" },
+    { unit: "furlongs", expectedUnit: "furlongs" },
+  ])("a reversed range in $unit is dropped before rounding", ({ unit, expectedUnit }) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit, labLow: 30.2, labHigh: 30.1 }],
+    });
+    expect(output.markers[0]!.unit).toBe(expectedUnit);
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+  });
+
+  test.each([
+    { bounds: { labLow: 30 }, low: 30, high: null, status: "optimal" },
+    { bounds: { labHigh: 30 }, low: null, high: 30, status: "risk" },
+  ])("a one-sided range $bounds keeps its printed bound", ({ bounds, low, high, status }) => {
+    const output = runEngine({ profile, values: [{ ...ferritin, ...bounds }] });
+    expect(output.markers[0]).toMatchObject({ status, labRange: { low, high } });
+  });
+
+  test.each([
+    { value: 20, status: "risk", deviation: -Infinity, kinds: ["supplement", "retest"] },
+    { value: 30, status: "optimal", deviation: 0, kinds: [] },
+    { value: 50, status: "risk", deviation: Infinity, kinds: ["retest"] },
+  ])("equal bounds keep ferritin $value at $status", ({ value, status, deviation, kinds }) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, value, labLow: 30, labHigh: 30 }],
+    });
+    expect(output.markers[0]).toMatchObject({ status, labRange: { low: 30, high: 30 }, deviation });
+    const followUps = output.followUps.filter((item) => item.markerKey === "ferritin");
+    expect(followUps.map((item) => item.kind)).toEqual(kinds);
   });
 });
 
@@ -280,6 +505,29 @@ describe("white cell percentages and counts", () => {
   const percent = { rawName: "Neutrophils", value: 60, unit: "%" };
   const high = { ...count, rawName: "Absolute neutrophil count", value: 12 };
   const low = { ...count, value: 0.8 };
+
+  test("an unchecked first percentage keeps a child's optimal repeat unchecked", () => {
+    const values = [
+      { ...percent, value: 55, labLow: 70, labHigh: 40 },
+      { ...percent, labLow: 40, labHigh: 70 },
+    ];
+    const { output, whiteCells } = assessReport({ profile: { ...profile, ageYears: 8 }, values });
+    expect(output.markers).toMatchObject([{ value: 55, status: "unknown" }]);
+    expect(whiteCells.get(0)).toMatchObject({ value: 55, status: "unknown" });
+    expect(whiteCells.get(1)).toMatchObject({ value: 60, status: "unknown", calibrated: null });
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+  });
+
+  test.each([
+    { ...count, value: 5, labLow: 2, labHigh: 7 },
+    { ...count, rawName: "ANC", value: 5 },
+  ])("an unchecked moved count still allows an optimal $rawName repeat", (repeat) => {
+    const values = [{ ...count, value: 6.8 }, repeat];
+    const { output, whiteCells } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ value: 5, status: "optimal" }]);
+    expect(whiteCells.get(0)?.status).toBe("unknown");
+    expect(whiteCells.get(1)?.status).toBe("optimal");
+  });
 
   const hemoglobin = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
 

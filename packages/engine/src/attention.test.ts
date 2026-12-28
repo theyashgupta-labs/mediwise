@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/dense-history.json";
 import { type AttentionVisit, buildAttention } from "./attention.js";
-import { runEngine } from "./index.js";
+import { assessReport, runEngine } from "./index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "./types.js";
 
 const profile = fixture.profile as EngineProfile;
@@ -33,11 +33,73 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+describe("white cell results with reversed lab ranges", () => {
+  const count = { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 7 };
+  const child = { ...profile, ageYears: 8 };
+
+  test("a reversed range cannot clear a moved adult count", () => {
+    const values = [{ ...count, labLow: 7, labHigh: 2 }];
+    const { output, whiteCells } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", status: "unknown" }]);
+    expect(whiteCells.get(0)).not.toHaveProperty("labRange");
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test("a child's count outside both reversed bounds keeps its risk and precision", () => {
+    const values = [
+      { rawName: "Eosinophils", value: 504, unit: "cells/cumm", labLow: 503, labHigh: 101 },
+      count,
+    ];
+    const { output, whiteCells } = assessReport({ profile: child, values });
+    expect(output.markers).toMatchObject([
+      {
+        markerKey: "eosinophils_abs",
+        status: "risk",
+        value: 0.504,
+        calibrated: { optimalLow: 0.503, optimalHigh: 0.101 },
+      },
+      { markerKey: "neutrophils_abs", status: "unknown" },
+    ]);
+    expect(whiteCells.get(0)?.status).toBe("risk");
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each(["Lymphocytes", "Lymphocytes (Reactive)"])(
+    "a risk repeat named %s replaces an unchecked reading and retains its stored status",
+    (rawName) => {
+      const values = [
+        { rawName: "Lymphocytes", value: 30, unit: "%", labLow: 40, labHigh: 20 },
+        { rawName, value: 60, unit: "%", labLow: 20, labHigh: 40 },
+      ];
+      const { output, whiteCells } = assessReport({ profile: child, values });
+      expect(output.markers).toMatchObject([
+        { markerKey: "lymphocytes_pct", value: 60, status: "risk" },
+      ]);
+      expect(whiteCells.get(0)).toMatchObject({ value: 30, status: "unknown" });
+      expect(whiteCells.get(1)).toEqual(output.markers[0]);
+      expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    },
+  );
+});
+
 test("attention keeps the more distant risk when one report has two counts", () => {
   const counts = [12, 0.8].map((value) => row("neutrophils_abs", value, "risk", [2, 7]));
   expect(buildAttention([visit("one", "2026-02-01", counts)])).toMatchObject([
     { markerKey: "neutrophils_abs", value: 12, previous: null },
   ]);
+});
+
+test("attention puts critical hemoglobin without a range first among risks", () => {
+  const report = visit("a", "2026-02-01", [
+    row("glucose_fasting", 160, "risk", [70, 99], "mg/dL"),
+    row("hemoglobin", 6, "risk", [null, null], "g/dL"),
+  ]);
+  expect(buildAttention([report])[0]).toMatchObject({
+    markerKey: "hemoglobin",
+    group: "risk",
+    deviation: -Number.MAX_SAFE_INTEGER,
+  });
 });
 
 test("attention uses the ECG direction and precision for lab QTc readings", () => {

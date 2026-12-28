@@ -4,6 +4,7 @@ import {
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
+  isReversedRange,
   verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
@@ -100,6 +101,7 @@ Content rules:
 14. Keep the medical names the report uses, for example HbA1c or LDL.
 15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
 - Markers that we could not check: N.
+- Lab ranges that we could not read: N.
 - We could not check 1 page.
 - We could not check N pages.
 - Ask your doctor about each other value outside its calibrated range.
@@ -209,6 +211,7 @@ function toNarrative(sentences: DraftSentence[]): Narrative {
 }
 
 function range(low: number | null | undefined, high: number | null | undefined) {
+  if (isReversedRange(low, high)) return "no range";
   if (low == null && high == null) return "no range";
   if (low == null) return `${high} or less`;
   if (high == null) return `${low} or more`;
