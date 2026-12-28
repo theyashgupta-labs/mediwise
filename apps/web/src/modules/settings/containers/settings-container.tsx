@@ -79,7 +79,7 @@ export function SettingsContainer() {
     remove.mutate(undefined, {
       onSuccess: () => {
         setDeleting(false);
-        toast.success(copy.accountDeleted);
+        toast.success(copy.accountDeleted, { id: "account-deleted" });
         signOut.mutate();
       },
     });

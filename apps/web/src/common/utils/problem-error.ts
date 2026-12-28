@@ -1,4 +1,10 @@
+import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
+import { AccountChangedError } from "./account-generation";
+
+export function toastError(error: Error) {
+  if (!(error instanceof AccountChangedError)) toast.error(error.message);
+}
 
 type ProblemResponse = { status: number; json(): Promise<unknown> };
 

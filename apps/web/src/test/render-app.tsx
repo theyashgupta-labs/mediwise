@@ -15,6 +15,7 @@ import { vi } from "vitest";
 import { Providers } from "@/app/providers";
 import { router } from "@/app/router";
 import { setLocale } from "@/common/hooks/use-locale";
+import { startNewAccount } from "@/common/utils/account-generation";
 import type { Locale } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import type { api } from "@/lib/api";
@@ -236,6 +237,7 @@ export async function renderInApp(ui: ReactNode, { locale = "en" }: { locale?: L
 export function resetApp() {
   toast.getToasts().forEach(({ id }) => toast.dismiss(id));
   cleanup();
+  startNewAccount();
   queryClient.clear();
   if (vi.isFakeTimers()) {
     try {
