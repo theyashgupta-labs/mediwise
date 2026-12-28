@@ -502,33 +502,113 @@ test("DELETE /me answers a problem when Supabase keeps the sign-in", async () =>
   deleteUser.mockRestore();
 });
 
-test("the account export keeps the printed range and clears reversed calibrated bounds", async () => {
-  store.state.markers.push({
-    reportId: "r1",
-    markerKey: "ferritin",
-    value: 5,
-    unit: "ng/mL",
-    status: "risk",
+const convertedCreatinine = {
+  markerKey: "creatinine",
+  value: 1,
+  unit: "mg/dL",
+  printedValue: 88.4,
+  printedUnit: "umol/L",
+};
+
+test.each([
+  {
+    scenario: "converted creatinine with reversed bounds",
+    reading: convertedCreatinine,
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "converted creatinine with readable bounds",
+    reading: convertedCreatinine,
+    labRangeLow: 59,
+    labRangeHigh: 104,
+    keep: true,
+  },
+  {
+    scenario: "a converted zero",
+    reading: { ...convertedCreatinine, value: 0, printedValue: 0 },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "a text result with different units",
+    reading: { ...convertedCreatinine, value: null, printedValue: null, valueText: "<59" },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "identical units",
+    reading: { ...convertedCreatinine, printedValue: 1, printedUnit: "mg/dL" },
+    labRangeLow: 0.67,
+    labRangeHigh: 1.18,
+    keep: true,
+  },
+  {
+    scenario: "units that differ only in case",
+    reading: { ...convertedCreatinine, printedValue: 1, printedUnit: "mg/dl" },
+    labRangeLow: 0.67,
+    labRangeHigh: 1.18,
+    keep: true,
+  },
+  {
+    scenario: "a different printed value without a printed unit",
+    reading: { ...convertedCreatinine, printedUnit: null },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "a text result with a numeric repeat and no printed unit",
+    reading: { ...convertedCreatinine, printedUnit: null, printedValue: null, valueText: "<90" },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
+    scenario: "an old row with reversed bounds and no printed reading",
+    reading: {
+      markerKey: "ferritin",
+      value: 5,
+      unit: "ng/mL",
+      printedValue: null,
+      printedUnit: null,
+      valueText: null,
+    },
     labRangeLow: 30,
     labRangeHigh: 13,
-    calibratedLow: 30,
-    calibratedHigh: 13,
-  });
-  const res = await call("GET", "/me/export");
-  expect(await res.json()).toMatchObject({
-    markers: [
-      {
-        markerKey: "ferritin",
-        value: 5,
-        status: "risk",
-        labRangeLow: 30,
-        labRangeHigh: 13,
-        calibratedLow: null,
-        calibratedHigh: null,
-      },
-    ],
-  });
-});
+    keep: true,
+  },
+])(
+  "the account export handles lab bounds for $scenario and clears reversed calibrated bounds",
+  async ({ reading, labRangeLow, labRangeHigh, keep }) => {
+    const row = {
+      reportId: "r1",
+      ...reading,
+      status: "risk",
+      labRangeLow,
+      labRangeHigh,
+      calibratedLow: 30,
+      calibratedHigh: 13,
+    };
+    store.state.markers.push({ ...row });
+    const res = await call("GET", "/me/export");
+    expect(await res.json()).toMatchObject({
+      markers: [
+        {
+          ...row,
+          labRangeLow: keep ? labRangeLow : null,
+          labRangeHigh: keep ? labRangeHigh : null,
+          calibratedLow: null,
+          calibratedHigh: null,
+        },
+      ],
+    });
+    expect(store.state.markers).toEqual([row]);
+  },
+);
 
 test("GET /me/export answers a JSON attachment with the user's data", async () => {
   await call("PATCH", "/me", { name: "Alice" });

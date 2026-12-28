@@ -13,6 +13,7 @@ import {
   resetApp,
   selfProfile,
 } from "@/test/render-app";
+import { askDraft } from "../config/ask-draft";
 import type { Question } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -687,6 +688,102 @@ test("a suggested question from the address fills the input and sends nothing", 
   const input = await screen.findByRole("textbox", { name: messages.en.assistant.inputLabel });
   await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe("How has my LDL changed?"));
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
+});
+
+test.each([
+  "meta click on full page",
+  "a navigation elsewhere before /ask mounts",
+  "sign-out before /ask mounts",
+  "sign-out without a login navigation event",
+])("a later visit to Ask has an empty input after %s", async (event) => {
+  const t = messages.en;
+  const draft = "Sample question";
+  network([], {
+    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "POST /auth/v1/logout": () => new Response(null, { status: 204 }),
+  });
+  const { navigate } = await renderApp("/reports");
+  await screen.findByText(t.reports.list.emptyTitle);
+  if (event === "meta click on full page") {
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    document.addEventListener("click", (click) => click.preventDefault(), { once: true });
+    fireEvent.click(link, { metaKey: true });
+    expect(location.pathname).toBe("/reports");
+  } else {
+    askDraft.set(draft);
+    if (event === "sign-out without a login navigation event") {
+      const router = window.__TSR_ROUTER__;
+      if (!router) throw new Error("Missing app router");
+      const login = vi.spyOn(router, "navigate").mockResolvedValue(undefined);
+      try {
+        const key = "sb-localhost-auth-token";
+        fireEvent(window, new StorageEvent("storage", { key, newValue: null }));
+        expect(login).toHaveBeenCalledWith({ to: "/login" });
+        expect(askDraft.get()).toBeUndefined();
+      } finally {
+        login.mockRestore();
+      }
+    } else if (event === "sign-out before /ask mounts") {
+      const key = "sb-localhost-auth-token";
+      const session = localStorage.getItem(key);
+      if (!session) throw new Error("Missing test session");
+      await userEvent.click(await screen.findByTestId("profile-menu"));
+      await userEvent.click(await screen.findByTestId("sign-out"));
+      await screen.findByTestId("auth-password");
+      localStorage.setItem(key, session);
+    } else {
+      await navigate("/profiles");
+    }
+  }
+
+  await navigate("/ask");
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
+});
+
+test.each(["address", "panel"])("Back forgets the question from the %s", async (source) => {
+  const t = messages.en;
+  const draft = "SampleQuestion";
+  network([], { "GET /reports": () => ({ items: [], nextCursor: null }) });
+  if (source === "address") {
+    await renderApp(`/ask?report=${reportId}&q=${draft}`);
+  } else {
+    await renderApp("/reports");
+    await screen.findByText(t.reports.list.emptyTitle);
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    expect(link.getAttribute("href")).toBe("/ask");
+    const push = vi.spyOn(history, "pushState");
+    const replace = vi.spyOn(history, "replaceState");
+    try {
+      await userEvent.click(link);
+      expect(JSON.stringify(history.state)).not.toContain(draft);
+      await waitFor(() => expect(push).toHaveBeenCalled());
+      for (const [state] of [...push.mock.calls, ...replace.mock.calls]) {
+        expect(JSON.stringify(state)).not.toContain(draft);
+      }
+    } finally {
+      push.mockRestore();
+      replace.mockRestore();
+    }
+  }
+
+  const search = source === "address" ? `?report=${reportId}` : "";
+  await waitFor(() => {
+    expect(location.href).toBe(`${location.origin}/ask${search}`);
+    expect(JSON.stringify(history.state)).not.toContain(draft);
+  });
+  expect(await screen.findByDisplayValue(draft)).toBeTruthy();
+
+  const tabs = within(screen.getByTestId("mobile-tab-bar"));
+  await userEvent.click(tabs.getByRole("link", { name: t.shell.tabs.reports }));
+  await screen.findByText(t.reports.list.emptyTitle);
+  history.back();
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
 });
 
 test("switching profile drops the open report and the draft, and shows the other profile's chat", async () => {

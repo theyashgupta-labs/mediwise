@@ -16,6 +16,7 @@ type WhereYouSitProps = {
   watch: Bounds | null;
   lab: Bounds | null;
   calibrated: boolean;
+  unreadLabRange?: boolean;
 };
 
 type Kind = Exclude<BandSegment["kind"], "none">;
@@ -58,6 +59,7 @@ export function WhereYouSit({
   watch,
   lab,
   calibrated,
+  unreadLabRange,
 }: WhereYouSitProps) {
   const clipId = useId();
   const t = useT();
@@ -197,7 +199,7 @@ export function WhereYouSit({
           ))}
         </dl>
       )}
-      {!calibrated && (
+      {!calibrated && (optimal || !unreadLabRange) && (
         <p className="text-sm text-muted-foreground">
           {optimal ? markersText.sit.noCalibrated : markersText.sit.noRange}
         </p>

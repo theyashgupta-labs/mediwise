@@ -174,8 +174,9 @@ export function showExtraWhiteCell(row: {
   labRangeHigh: number | null;
 }) {
   if (!row.markerKey || !isWhiteCell(row.markerKey) || typeof row.value !== "number") return false;
+  if (row.status !== "optimal") return true;
+  if (isReversedRange(row.labRangeLow, row.labRangeHigh)) return false;
   return (
-    row.status !== "optimal" ||
     (row.labRangeLow != null && row.value < row.labRangeLow) ||
     (row.labRangeHigh != null && row.value > row.labRangeHigh)
   );

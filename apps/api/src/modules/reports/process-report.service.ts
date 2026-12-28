@@ -8,6 +8,7 @@ import {
   type EngineProfile,
   type EngineValue,
   isPopulationRow,
+  isReversedRange,
   isWhiteCell,
   joinWrappedNames,
   rankReportFindings,
@@ -785,6 +786,8 @@ export async function readReport(
     const numeric = typeof marker.value === "number" ? marker.value : null;
     const result = cell ?? (markerKey ? results.get(markerKey) : undefined);
     if (markerKey && result) results.delete(markerKey);
+    const usePrinted =
+      !result || (!result.labRange && isReversedRange(marker.referenceLow, marker.referenceHigh));
     const converted =
       typeof result?.value === "number" ? { value: result.value, unit: result.unit } : undefined;
     return {
@@ -798,8 +801,8 @@ export async function readReport(
       unit: converted?.unit ?? marker.unit ?? null,
       printedValue: numeric,
       printedUnit: marker.unit ?? null,
-      labRangeLow: result ? (result.labRange?.low ?? null) : (marker.referenceLow ?? null),
-      labRangeHigh: result ? (result.labRange?.high ?? null) : (marker.referenceHigh ?? null),
+      labRangeLow: (usePrinted ? marker.referenceLow : result.labRange?.low) ?? null,
+      labRangeHigh: (usePrinted ? marker.referenceHigh : result.labRange?.high) ?? null,
       status: result && result.status !== "unknown" ? result.status : null,
       calibratedLow: result?.calibrated?.optimalLow ?? null,
       calibratedHigh: result?.calibrated?.optimalHigh ?? null,
