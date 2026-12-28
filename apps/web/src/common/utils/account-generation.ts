@@ -16,6 +16,10 @@ export class AccountChangedError extends Error {
 }
 
 export function startNewAccount(id?: string | null, paused = false) {
+  if (id === null && !accountOwner && !paused && !account.signal.aborted) {
+    accountOwner = null;
+    return;
+  }
   const previous = account;
   account = new AbortController();
   accountOwner = id;

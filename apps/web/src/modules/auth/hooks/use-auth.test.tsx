@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { router } from "@/app/router";
 import { startNewAccount } from "@/common/utils/account-generation";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
@@ -157,14 +158,15 @@ test("sign-out clears the local session while the browser is offline", async () 
       window.dispatchEvent(new Event("online"));
       await vi.advanceTimersByTimeAsync(0);
       await pending;
+      await router.load();
     });
   }
 });
 
-test("sign-up does not submit consents after an account change", async () => {
+function signUpDuring(change: () => void) {
   const requests = fakeNetwork({
     "POST /auth/v1/signup": () => {
-      startNewAccount();
+      change();
       return {
         access_token: "sample",
         refresh_token: "refresh",
@@ -176,6 +178,17 @@ test("sign-up does not submit consents after an account change", async () => {
   });
   const { result } = renderHook(useSignUp, { wrapper: Providers });
   const signup = result.current.mutateAsync({ email, password: "example-password" });
+  return { requests, signup };
+}
+
+test("a sign-out with no account during sign-up still allows consent submission", async () => {
+  const { requests, signup } = signUpDuring(() => startNewAccount(null));
+  await signup;
+  expect(requests.some(({ path }) => path === "/me/consents")).toBe(true);
+});
+
+test("sign-up does not submit consents after an account change", async () => {
+  const { requests, signup } = signUpDuring(() => startNewAccount());
   await expect(signup).rejects.toMatchObject({ name: "AccountChangedError" });
   expect(requests.some(({ path }) => path === "/me/consents")).toBe(false);
 });

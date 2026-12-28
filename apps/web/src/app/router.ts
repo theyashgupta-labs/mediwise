@@ -38,7 +38,11 @@ router.subscribe("onBeforeNavigate", ({ toLocation }) => {
 
 router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
   if (document.documentElement.style.opacity === "0" && toLocation.pathname !== "/login") return;
-  if (watchAccount().signal.aborted && fromLocation?.pathname !== toLocation.pathname) {
+  if (
+    watchAccount().signal.aborted &&
+    (toLocation.pathname === "/login" || fromLocation?.pathname !== toLocation.pathname)
+  ) {
+    dismissAccountToasts();
     startNewAccount(accountOwner);
     if (toLocation.pathname !== "/login") void queryClient.resetQueries();
   }
@@ -58,14 +62,20 @@ export function showStartupLoading(app: typeof router) {
 supabase.auth.onRefreshOutage(() => void router.invalidate());
 
 let reloadTimer: number | undefined;
+let leaving: symbol | undefined;
 
-function dropAccountData(id?: string) {
-  startNewAccount(id ?? null, Boolean(id));
+function dismissAccountToasts() {
   const dismissed = toast
     .getToasts()
     .map((item) => item.id)
     .filter((toastId) => toastId !== "account-deleted");
   for (const toastId of dismissed) toast.dismiss(toastId);
+  return dismissed;
+}
+
+function dropAccountData(id?: string) {
+  startNewAccount(id ?? null, Boolean(id));
+  const dismissed = dismissAccountToasts();
   clearAskDraft();
   signInUnavailable.set(undefined);
   clearLocaleSaveError();
@@ -122,8 +132,8 @@ function showSignIn(dismissed: (string | number)[]) {
 }
 
 function changeAccount(id: string) {
-  if (accountOwner === id) return;
-  if (!accountOwner) return identifyAccount(id);
+  if (accountOwner === id && (!leaving || watchAccount().signal.aborted)) return;
+  if (!leaving && !accountOwner) return identifyAccount(id);
   reloadAccount(id);
 }
 
@@ -138,11 +148,15 @@ function reloadAccount(id: string) {
 }
 
 function signedOut() {
+  const departure = Symbol();
+  leaving = departure;
   const dismissed = dropAccountData();
   waitForSignIn(dismissed);
   void router.navigate({ to: "/login" }).then(() => {
-    if (accountOwner) void queryClient.resetQueries();
-    else queryClient.clear();
+    if (leaving !== departure) return;
+    leaving = undefined;
+    dismissAccountToasts();
+    if (!accountOwner) queryClient.clear();
     clearCrumbLabels();
   });
 }
@@ -187,9 +201,11 @@ window.addEventListener("pageshow", ({ persisted }) => {
   if (!persisted) return;
   const stored = tryStorage(() => localStorage.getItem(supabase.auth.sessionStorageKey), null);
   const id = storedUserId(stored);
-  if (!cachedUserId) return showPage();
-  if (id === cachedUserId && id === accountOwner && !watchAccount().signal.aborted) {
-    return showPage();
+  if (!leaving) {
+    if (!cachedUserId) return showPage();
+    if (id === cachedUserId && id === accountOwner && !watchAccount().signal.aborted) {
+      return showPage();
+    }
   }
   if (id && (id !== cachedUserId || accountOwner)) return reloadAccount(id);
   signedOut();
