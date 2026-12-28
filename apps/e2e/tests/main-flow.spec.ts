@@ -291,6 +291,7 @@ test("the profile CSV holds every value of the report", async ({ page }) => {
     unit ?? "",
     reportId,
   ]);
+  expected.push(["", "We could not check every page of this report.", "", markers[0]!.reportId]);
   expect(values.toSorted()).toEqual(expected.toSorted());
   expect(csv.split("\n").find((row) => row.includes(",vitamin_d,"))).toContain(",13,");
 });
