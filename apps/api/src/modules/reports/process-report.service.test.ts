@@ -4694,3 +4694,43 @@ test.each([
     ]);
   },
 );
+
+test("a promoted critical hemoglobin keeps its own printed value, unit and range", async () => {
+  const read = await readLabRows(
+    [
+      ["Hb", 14, "g/dL", "17 - 13", 1],
+      ["Hemoglobin", 5, "gm%", null, 1],
+    ],
+    [],
+    undefined,
+    null,
+  );
+  expect(read.markerRows).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      rawName: "Hemoglobin",
+      value: 5,
+      unit: "gm%",
+      printedValue: 5,
+      printedUnit: "gm%",
+      labRangeLow: null,
+      labRangeHigh: null,
+      status: "risk",
+      note: "14 g/dL",
+    },
+  ]);
+});
+
+test("a suggested fluid name cannot displace a later blood hemoglobin at risk", async () => {
+  const read = await readLabRows(
+    [
+      ["Pleural Fluid Hemoglobin", 1, "gm%", null, 1],
+      ["Hemoglobin", 8, "gm%", "13 - 17", 1],
+    ],
+    [{ index: 0, markerKey: "hemoglobin" }],
+  );
+  expect(read.markerRows).toMatchObject([
+    { markerKey: null, value: 1, status: null },
+    { markerKey: "hemoglobin", value: 8, status: "risk" },
+  ]);
+});

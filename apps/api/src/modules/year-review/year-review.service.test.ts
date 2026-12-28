@@ -1,6 +1,8 @@
+import { runEngine } from "@mediwise/engine";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
+import { listSeries } from "../trends/index.js";
 import {
   currentYearReviewIntroHash,
   getYearReview,
@@ -126,4 +128,60 @@ test("year review compares the first and last values across the range", async ()
     { ...calcium, reportId: "c", value: 8.5, status: "watch" },
   ]);
   expect((await getYearReview("owner", "p")).moved).toMatchObject([{ direction: "worsened" }]);
+});
+
+test("year review keeps current risk visible after an unchecked printed reading", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const hb = { markerKey: "hemoglobin", unit: "gm%", calibratedLow: null, calibratedHigh: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...hb, reportId: "a", value: 1, status: null },
+    { ...hb, reportId: "b", value: 5, status: "risk" },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [],
+    stillAtRisk: [{ markerKey: "hemoglobin", to: { value: 5, status: "risk" } }],
+    measuredOnce: [],
+  });
+});
+
+test("two lab-only ESR readings stay stable and count twice when sex is unset", async () => {
+  const reports = [first, { ...first, id: "b", collectedAt: "2025-05-01" }];
+  const rows = reports.map(({ id }, index) => {
+    const result = runEngine({
+      profile: { ageYears: 35, sex: "other", ancestry: "unknown" },
+      values: [
+        {
+          rawName: "ESR",
+          unit: "mm/h",
+          value: index === 0 ? 10 : 5,
+          labLow: 0,
+          labHigh: 15,
+          flag: index === 0 ? undefined : "low",
+        },
+      ],
+    }).markers[0]!;
+    expect(result).toMatchObject({
+      status: "unknown",
+      calibrated: { optimalLow: 0, optimalHigh: 15, source: "lab" },
+    });
+    return {
+      reportId: id,
+      markerKey: result.markerKey,
+      unit: result.unit,
+      value: result.value,
+      status: null,
+      calibratedLow: result.calibrated?.optimalLow,
+      calibratedHigh: result.calibrated?.optimalHigh,
+    };
+  });
+  listDoneReports.mockResolvedValueOnce(reports).mockResolvedValueOnce(reports);
+  listMarkerRows.mockResolvedValueOnce(rows).mockResolvedValueOnce(rows);
+  expect((await listSeries("owner", "p")).series).toMatchObject([
+    { direction: "stable", points: [{ value: 10 }, { value: 5 }] },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [],
+    stillAtRisk: [],
+    measuredOnce: [],
+  });
 });

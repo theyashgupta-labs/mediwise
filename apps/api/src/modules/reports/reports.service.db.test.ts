@@ -669,3 +669,32 @@ test.each([
     refund ? [{ reason: "refund", delta: 1 }] : [],
   );
 });
+
+test("hemoglobin history adds assessed printed spellings and skips unchecked fluid in gm%", async () => {
+  const owner = randomUUID();
+  const readings = [
+    { value: 1, unit: "gm%", status: null },
+    { value: 14, unit: "gm%", status: "optimal" },
+    { value: 12, unit: "g/dL", status: "watch" },
+  ] as const;
+  const history = readings.map((reading, index) => ({
+    ...dense[index]!,
+    collectedAt: `2026-0${index + 1}-01`,
+    markers: [
+      {
+        ...reading,
+        markerKey: "hemoglobin",
+        rawName: "Hemoglobin",
+        valueText: null,
+        labRangeLow: null,
+        labRangeHigh: null,
+        calibratedLow: reading.status ? 13 : null,
+        calibratedHigh: reading.status ? 17 : null,
+        derived: false,
+      },
+    ],
+  }));
+  const { reportIds } = await insertDenseHistory(owner, history);
+  const detail = await getMarkerDetail(owner, reportIds[2]!, "hemoglobin");
+  expect(detail.history.map(({ value }) => value)).toEqual([14, 12]);
+});

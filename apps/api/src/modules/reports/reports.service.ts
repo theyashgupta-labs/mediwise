@@ -8,6 +8,7 @@ import {
   countsInScore,
   coverageCap,
   derived,
+  fitsSeries,
   hedgeStoredQuestion,
   hindiScoreFormula,
   isLabEcg,
@@ -771,9 +772,13 @@ export async function getMarkerDetail(
           },
         )
       : undefined;
+  const selected = merged.markers
+    .filter((row) => row.markerKey === markerKey)
+    .toSorted((a, b) => preference(a) - preference(b))[0];
   const history = new Map<string, { point: HistoryPoint; rank: number }>();
   for (const row of await repo.listMarkerHistory(userId, profile.id, markerKey)) {
-    if (row.value === null || row.unit !== marker.unit) continue;
+    if (row.value === null) continue;
+    if (row.unit !== marker.unit && (!selected || !fitsSeries(entry, row, selected))) continue;
     const { reportId, collectedAt, createdAt, value } = row;
     const date = collectedAt ?? createdAt.toISOString().slice(0, 10);
     const kept = history.get(date);

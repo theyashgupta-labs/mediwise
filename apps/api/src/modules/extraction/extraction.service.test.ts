@@ -980,3 +980,50 @@ test.each([
     values.map((value) => [value, flag]),
   );
 });
+
+test("suggested names accept only the printed spellings for that marker", async () => {
+  const mappings = ["hemoglobin", "hemoglobin", "esr"].map((markerKey, index) => ({
+    index,
+    markerKey,
+  }));
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const row = { rawName: "Sample A", unit: "gm%", value: 12, pageIndex: 0 };
+  expect(
+    await mapMarkers(
+      [row, { ...row, unit: "mm/h" }, { ...row, rawName: "Sample B", unit: "mm/h" }],
+      reportUsage().map,
+    ),
+  ).toEqual([
+    { markerKey: "hemoglobin", suggested: true },
+    { markerKey: null, suggested: false },
+    { markerKey: "esr", suggested: true },
+  ]);
+});
+
+test("a printed unit cannot validate a suggested blood marker from a fluid sample", async () => {
+  const mappings = [0, 1, 2, 3].map((index) => ({ index, markerKey: "hemoglobin" }));
+  edge.create.mockResolvedValueOnce({
+    content: [{ type: "tool_use", name: "map_markers", input: { mappings } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const row = { rawName: "Sample A", value: 1, unit: "gm%", pageIndex: 0 };
+  expect(
+    await mapMarkers(
+      [
+        { ...row, rawName: "Pleural Fluid Hemoglobin" },
+        { ...row, panel: "CSF" },
+        { ...row, panel: "Pleural Fluid", value: "<1" },
+        row,
+      ],
+      reportUsage().map,
+    ),
+  ).toEqual([
+    { markerKey: null, suggested: false },
+    { markerKey: null, suggested: false },
+    { markerKey: null, suggested: false },
+    { markerKey: "hemoglobin", suggested: true },
+  ]);
+});

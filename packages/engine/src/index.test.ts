@@ -1436,3 +1436,26 @@ test("a child's identical white cell percentage with valid bounds keeps the unre
   expect(output.verdict).toContain("Markers that we could not check: 1.");
   expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
 });
+
+test("an unreadable first hemoglobin cannot hide a critical blood repeat", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const first = { rawName: "Hb", value: 14, unit: "g/dL", labLow: 17, labHigh: 13 };
+  const repeat = { rawName: "Hb", value: 5, unit: "gm%" };
+  const read = (panel: string) =>
+    runEngine({ profile, values: [first, { ...repeat, panel }] }).markers[0];
+  expect(read("Blood")).toMatchObject({ value: 5, status: "risk", unit: "gm%" });
+  expect(read("Pleural Fluid")).toMatchObject({ value: 14, status: "unknown" });
+});
+
+test("conflicting printed hemoglobin repeats remove lab-only bounds from the primary", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const first = { rawName: "Hb", unit: "gm%", value: 14, labLow: 13, labHigh: 17 };
+  const read = (value: number) =>
+    runEngine({ profile, values: [first, { ...first, value }] }).markers[0];
+  expect(read(9)).toMatchObject({ value: 14, status: "unknown", calibrated: null });
+  expect(read(14)).toMatchObject({
+    value: 14,
+    status: "unknown",
+    calibrated: { optimalLow: 13, optimalHigh: 17, source: "lab" },
+  });
+});

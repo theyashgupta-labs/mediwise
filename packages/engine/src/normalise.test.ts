@@ -212,6 +212,28 @@ describe("printed hemoglobin and ESR units", () => {
     }
   });
 
+  test("a flagged lab-only baseline retains bounds without displaying optimal", () => {
+    const row = { rawName: "Hb", value: 14, unit: "gm%", labLow: 13, labHigh: 17 };
+    const read = (panel: string) =>
+      runEngine({
+        profile: { ...profile, sex: "other" },
+        values: [{ ...row, panel, flag: "high" }],
+      }).markers[0];
+    expect(read("Blood")).toMatchObject({
+      status: "unknown",
+      calibrated: { optimalLow: 13, optimalHigh: 17, source: "lab" },
+    });
+    expect(read("Pleural Fluid")).toMatchObject({ status: "unknown", calibrated: null });
+  });
+
+  test("an identical clean printed repeat leaves the primary blood reading checked", () => {
+    const hb = { rawName: "Hb", value: 14, unit: "gm%", labLow: 13, labHigh: 17 };
+    const { markers, verdict } = runEngine({ profile, values: [hb, hb] });
+    expect(markers).toMatchObject([{ value: 14, status: "optimal" }]);
+    expect(verdict).toContain("Markers that we could not check: 1.");
+    expect(results(hb, { ...hb, panel: "Pleural Fluid" })).toMatchObject([{ status: "unknown" }]);
+  });
+
   test("flagged hemoglobin keeps a moved white cell count unchecked", () => {
     const rows = results(
       { rawName: "Hemoglobin", value: 8, unit: "gm%", labLow: 13, labHigh: 17 },

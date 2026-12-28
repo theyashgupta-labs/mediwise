@@ -6,6 +6,8 @@ import {
   fitsName,
   fitsPanel,
   fitUnit,
+  isBloodSample,
+  isPrintedSpelling,
   markers,
   toCanonical,
 } from "@mediwise/engine";
@@ -570,10 +572,11 @@ export async function mapMarkers(
     if (aliasKey) return { markerKey: aliasKey, suggested: false };
     const entry = catalogByKey.get(answers.get(i) ?? "");
     const unitMismatch =
-      typeof marker.value === "number" &&
       marker.unit !== undefined &&
       entry !== undefined &&
-      toCanonical(entry, 1, marker.unit) === undefined;
+      (isPrintedSpelling(entry, marker.unit)
+        ? !isBloodSample(marker.rawName, marker.panel)
+        : typeof marker.value === "number" && toCanonical(entry, 1, marker.unit) === undefined);
     return entry &&
       !unitMismatch &&
       fitsPanel(entry.key, marker.panel) &&
