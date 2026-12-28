@@ -339,7 +339,7 @@ function wideCandidates(
 }
 
 const cystReference =
-  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:one|two|three|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)? ?(?:mm|cm) )?one)\b/i;
+  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)* ?(?:mm|cm) )?one)\b/i;
 
 function referencedCystCandidates(text: string, says: RegExp, limit: number) {
   if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
@@ -365,7 +365,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
         .replace(/\bmyometrium\b/gi, "uterus")
         .replace(/\blower pole\b/gi, "kidney"),
     );
-    if (needsNext) {
+    if (needsNext && named.length) {
       for (const { site } of named) organs.add(site);
       needsNext = false;
     }
@@ -373,14 +373,27 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
     const reference = cystReference.exec(rest);
     const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
     let sizeText = context.some((site) => organs.has(site)) ? sentence : "";
+    let extended = "";
     if (reference) {
       for (const site of context) organs.add(site);
       needsNext = !named.length;
-      const prefix = rest.slice(0, reference.index).toLowerCase();
-      const and = prefix.lastIndexOf(" and ");
-      sizeText ||= rest.slice(Math.max(prefix.lastIndexOf(",") + 1, and < 0 ? 0 : and + 5));
+      if (!sizeText) {
+        const prefix = rest.slice(0, reference.index);
+        let part = 0;
+        let afterOrgan = 0;
+        for (const separator of prefix.matchAll(/,| and /gi)) {
+          const next = separator.index + separator[0].length;
+          if (sitesOf(prefix.slice(part, separator.index)).length) afterOrgan = next;
+          part = next;
+        }
+        sizeText = rest.slice(part);
+        if (afterOrgan < part) extended = rest.slice(afterOrgan);
+      }
     }
-    if (sizeText && largestMm(writtenSizesToDigits(sizeText)) >= limit) {
+    if (
+      (sizeText && largestMm(writtenSizesToDigits(sizeText)) >= limit) ||
+      (extended && largestMm(writtenSizesToDigits(extended)) >= limit)
+    ) {
       const found = new Set(["cyst"]);
       candidates.push({ sentence, found });
       for (const site of context) candidates.push({ sentence: site, found });

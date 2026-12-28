@@ -765,6 +765,36 @@ describe("linked scans", () => {
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
 
+  const delayedSite = "Another is seen. It is thin walled. It is in the liver.";
+  test.each([
+    "A larger 45 x 30 mm one is seen in the liver.",
+    "A smaller 2 x 3 cm one is seen in the liver.",
+    "An identical 2.5x3.1x2 cm one is seen in the liver.",
+    "2 more are seen in the liver." + liverSize,
+    "Four more are seen in the liver. No free fluid. Liver measures 30 mm.",
+    "A 45 mm, thin walled, similar one.",
+    "A 45 mm, thin walled, similar one in the liver.",
+    "A four and a half cm, thin walled and similar one in the liver.",
+    delayedSite + liverSize,
+  ])("a large second cyst keeps the alert open in %j", (description) => {
+    expect(kidneySettlement(cleared + description)).toBeUndefined();
+    expect(kidneySettlement(description)?.state).toBe("settled");
+  });
+
+  test.each([
+    "A larger 29 x 20 mm one is seen in the liver.",
+    "A smaller 2 x 1 cm one in the liver. Spleen measures 45 mm.",
+    "2 more are seen in the liver. Liver measures 29 mm.",
+    "Four more are seen in the liver. Spleen measures 45 mm.",
+    "A 29 mm, thin walled, similar one in the liver.",
+    "Spleen measures 45 mm, a 12 mm, thin walled, similar one in the liver.",
+    "Liver measures 45 mm and a thin walled, similar one is seen.",
+    delayedSite + " Liver measures 29 mm.",
+    delayedSite + " Spleen measures 45 mm.",
+  ])("the alert settles without a large size for the second cyst in %j", (description) => {
+    expect(kidneySettlement(cleared + description)?.state).toBe("settled");
+  });
+
   test.each([
     "Similar is seen in",
     "Similar findings in",
@@ -887,6 +917,12 @@ describe("linked scans", () => {
     ["findings", "Renal cyst.\nNo free fluid.\n"],
     ["findings", "Renal cyst 12 mm. Another in liver. No free fluid. Liver measures 29 mm."],
     ["findings", "Cyst. Another. Liver. Four cm. Similar. Kidney. 45 mm. "],
+    [
+      "findings",
+      "Cyst 12 mm. A 29 mm," +
+        " thin,".repeat(500) +
+        " similar one. A larger 2 x 1 cm one. Four more. It is simple. Liver measures 29 mm. ",
+    ],
     ["findings", "Right renal cyst.\nRight kidney is normal.\n"],
     ["findings", "cyst\n"],
     ["findings", "four cm\n"],
