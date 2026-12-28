@@ -622,3 +622,18 @@ test("a flagged reading supplies no optimal range or calibrated citation numbers
   expect(older.numbers).not.toContain(45);
   expect(older.numbers).not.toContain(300);
 });
+
+test("the assistant keeps scan values and omits only the reversed printed range", () => {
+  const data = snapshot();
+  const measurements = data.studies[0]!.measurements;
+  const row = { valueText: null, unit: "mm", status: null };
+  measurements.push(
+    { ...row, key: "right_kidney_length", value: 105, printedRange: "120 - 90" },
+    { ...row, key: "left_kidney_length", value: 110, printedRange: "90 - 120" },
+  );
+  const { text } = buildContext(data);
+  expect(text).toContain("Right kidney length 105 mm");
+  expect(text).toContain("Left kidney length 110 mm (printed range 90 - 120)");
+  expect(text).not.toContain("120 - 90");
+  expect(measurements[0]?.printedRange).toBe("120 - 90");
+});

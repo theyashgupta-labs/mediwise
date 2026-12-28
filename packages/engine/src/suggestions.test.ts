@@ -269,7 +269,7 @@ describe("doctor-now", () => {
     ]);
     expect(suggestions[0]).toMatchObject({
       title: "See a doctor today about your Potassium",
-      why: "Your latest Potassium is far outside the usual range.",
+      why: "Your Potassium result in this report is far outside the usual range.",
       next: "See a doctor today and take this report with you. If you feel unwell, go to an emergency department now.",
       sources: [expect.objectContaining({ id: "kost1990" })],
     });
@@ -522,6 +522,16 @@ describe("order, rank and text", () => {
       expect(text).toBe("MediWise सिर्फ़ जानकारी के लिए है। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।");
     }
   });
+});
+
+test("a single urgent value refers to the report that contains it", () => {
+  const visits = [visit("2026-01-01", [row("hemoglobin", 5, "risk", [null, null], "g/dL")])];
+  expect(buildSuggestions(visits)[0]?.why).toBe(
+    "Your Hemoglobin result in this report is far outside the usual range.",
+  );
+  expect(buildSuggestions(visits, [], "hi")[0]?.why).toBe(
+    "इस रिपोर्ट में आपका Hemoglobin सामान्य रेंज से बहुत बाहर है।",
+  );
 });
 
 test("a later unchecked result leaves the urgent warning on the original report", () => {

@@ -424,6 +424,25 @@ test("an urgent result without bounds shows advice without a range or points", a
   expect(screen.queryByText(/below the lab range/)).toBeNull();
 });
 
+test("a nonurgent risk without a range gives advice without a range comparison", async () => {
+  network(() => ({
+    ...markerPage,
+    urgent: false,
+    scoredUnknown: false,
+    marker: {
+      ...markerPage.marker,
+      name: "HBsAg",
+      valueText: "Reactive",
+      unit: null,
+      status: "risk",
+    },
+  }));
+  await renderApp(path);
+  expect(await screen.findByText("Speak with a doctor about this value.")).toBeTruthy();
+  expect(screen.queryByText(/outside the lab range/)).toBeNull();
+  expect(screen.queryByText(/See a doctor today/)).toBeNull();
+});
+
 test("an unchecked number can contribute 20 points without a risk label", async () => {
   network(() => ({
     ...markerPage,
@@ -442,6 +461,6 @@ test("an unchecked number can contribute 20 points without a risk label", async 
       "MediWise could not read the lab range. Your score can count this value as 20 points.",
     ),
   ).toBeTruthy();
-  expect(screen.queryByText(/did not score/)).toBeNull();
+  expect(screen.queryByText(/MediWise could not check this value/)).toBeNull();
   expect(hindiMarkers.sentence.scoredUnknown).toContain("20 अंक गिन सकते हैं।");
 });

@@ -40,11 +40,9 @@ function shortList(names: string[], and: string, more: string) {
 const copy = {
   en: {
     disclaimer: `MediWise is for information. ${doctorLine.en}`,
-    urgent: (name: string, later: boolean): Copy => ({
+    urgent: (name: string): Copy => ({
       title: `See a doctor today about your ${name}`,
-      why: later
-        ? `Your ${name} result in this report is far outside the usual range.`
-        : `Your latest ${name} is far outside the usual range.`,
+      why: `Your ${name} result in this report is far outside the usual range.`,
       next: "See a doctor today and take this report with you. If you feel unwell, go to an emergency department now.",
     }),
     alert: (headline: string): Copy => ({
@@ -84,11 +82,9 @@ const copy = {
   },
   hi: {
     disclaimer: `MediWise सिर्फ़ जानकारी के लिए है। ${doctorLine.hi}`,
-    urgent: (name: string, later: boolean): Copy => ({
+    urgent: (name: string): Copy => ({
       title: `अपने ${name} के बारे में आज ही डॉक्टर से मिलें`,
-      why: later
-        ? `इस रिपोर्ट में आपका ${name} सामान्य रेंज से बहुत बाहर है।`
-        : `आपका सबसे नया ${name} सामान्य रेंज से बहुत बाहर है।`,
+      why: `इस रिपोर्ट में आपका ${name} सामान्य रेंज से बहुत बाहर है।`,
       next: "आज ही डॉक्टर से मिलें और यह रिपोर्ट साथ ले जाएँ। अगर आपकी तबीयत ठीक नहीं है, तो अभी इमरजेंसी विभाग जाएँ।",
     }),
     alert: (headline: string): Copy => ({
@@ -190,16 +186,11 @@ export function buildSuggestions(
     const at = { markerKeys: [item.markerKey], reportId: item.reportId, date: item.date };
     const urgent = urgentLimit(item, entry);
     if (urgent) {
-      const later = visits.some(
-        ({ date, markers }) =>
-          date > item.date &&
-          markers.some((row) => row.markerKey === item.markerKey && row.value !== null),
-      );
       doctorNow.push({
         kind: "doctor_now",
         ...at,
         sources: sourcesOf(urgent.source),
-        ...text.urgent(entry.name, later),
+        ...text.urgent(entry.name),
       });
       urgentBlocks.add(lifestyle[item.markerKey]);
       continue;

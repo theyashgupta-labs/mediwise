@@ -12,7 +12,7 @@ export const markers = {
     missing: "Speak with a doctor about this value.",
     scoredUnknown:
       "MediWise could not read the lab range. Your score can count this value as 20 points.",
-    unknown: "MediWise did not score this value. No calibrated range applies to your profile.",
+    unknown: "MediWise could not check this value. No calibrated range applies to your profile.",
   },
   header: {
     labRange: (range: string) => `Lab range: ${range}`,

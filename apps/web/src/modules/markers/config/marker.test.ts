@@ -18,7 +18,9 @@ test("each status gets one sentence, with the side taken from the deviation", ()
   expect(statusSentence("Vitamin D", "risk", -0.5, false)).toMatch(
     /below the lab range\. Speak with a doctor about this value\.$/,
   );
-  expect(statusSentence("X", "unknown", null, false)).toMatch(/did not score/);
+  expect(statusSentence("X", "unknown", null, false)).toBe(
+    "MediWise could not check this value. No calibrated range applies to your profile.",
+  );
 });
 
 test("a marker name loses only a plain capital first letter in a sentence", () => {
