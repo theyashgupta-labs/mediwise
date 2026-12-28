@@ -12,7 +12,7 @@ import { wrapLabel } from "@/common/utils/wrap-label";
 type EpisodeProposalProps = {
   proposal: Proposal;
   busy: boolean;
-  failed: boolean;
+  failed: "save" | "dismiss" | null;
   onSave: (fields: { name: string; note: string }) => void;
   onDismiss: () => void;
 };
@@ -24,7 +24,7 @@ export function EpisodeProposal({
   onSave,
   onDismiss,
 }: EpisodeProposalProps) {
-  const t = episodesMessages(useT()).proposal;
+  const { proposal: t, settings } = episodesMessages(useT());
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   return (
@@ -79,7 +79,7 @@ export function EpisodeProposal({
           {t.dismiss}
         </Button>
       </div>
-      {failed && <FormError message={t.failed} />}
+      {failed && <FormError message={failed === "save" ? t.failed : settings.failed} />}
     </form>
   );
 }

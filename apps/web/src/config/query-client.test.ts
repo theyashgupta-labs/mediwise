@@ -1,12 +1,134 @@
-import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
+/** @vitest-environment jsdom */
+import { isCancelledError, QueryClient, QueryObserver, queryOptions } from "@tanstack/react-query";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ensureLoaderQuery, queryClient } from "./query-client";
+import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { ProblemError } from "@/common/utils/problem-error";
+import { dropRefused, dropTrendsList, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
 
 afterEach(() => {
+  cleanup();
+  clearCrumbLabels();
+  signInUnavailable.set(undefined);
   queryClient.clear();
   queryClient.setDefaultOptions(defaults);
+});
+
+test.each([
+  ["missing marker", null, true],
+  ["401", new ProblemError("Unauthorized", 401), true],
+  ["outage 401", Object.assign(new Error("Unavailable"), { status: 401 }), true],
+  ["403", new ProblemError("Forbidden", 403), true],
+  ["404", new ProblemError("Not found", 404), true],
+  ["loaded marker", { value: 3 }, false],
+  ["500", new ProblemError("Server error", 500), false],
+  ["408", new ProblemError("Timeout", 408), false],
+  ["network error", new Error("Offline"), false],
+] as const)(
+  "%s preserves the result and clears lists only on refusal",
+  async (_, outcome, remove) => {
+    const client = new QueryClient();
+    const listKeys = [
+      ["trends", "p1"],
+      ["trends", "p2"],
+    ];
+    const otherKeys = [
+      ["trends", "p1", "tsh"],
+      ["trends", "compare", { profileId: "p1" }],
+      ["trends", "earlier", "r1"],
+      ["markers", "r1"],
+    ];
+    for (const key of [...listKeys, ...otherKeys]) client.setQueryData(key, [3]);
+
+    if (outcome instanceof Error) {
+      await expect(dropTrendsList(client, Promise.reject(outcome))).rejects.toBe(outcome);
+    } else {
+      await expect(dropTrendsList(client, Promise.resolve(outcome))).resolves.toBe(outcome);
+    }
+
+    for (const key of listKeys) {
+      if (remove) expect(client.getQueryState(key)).toBeUndefined();
+      else expect(client.getQueryData(key)).toEqual([3]);
+    }
+    for (const key of otherKeys) expect(client.getQueryData(key)).toEqual([3]);
+  },
+);
+
+test.each([
+  { failure: "network", keep: true },
+  { failure: 408, keep: true },
+  { failure: 500, keep: true },
+  { failure: 503, keep: true },
+  { failure: 401, keep: false },
+  { failure: 403, keep: false },
+  { failure: 404, keep: false },
+  { failure: 429, keep: false },
+  { failure: "503 during a sign-in outage", keep: true },
+])("the query and breadcrumb follow the cache rule for $failure", async ({ failure, keep }) => {
+  const queryKey = ["reports", "one"];
+  const relatedKey = [...queryKey, "files"];
+  const report = { title: "Sample panel" };
+  queryClient.setQueryData(relatedKey, ["sample.pdf"]);
+  queryClient.setQueryData(queryKey, report);
+  const path = "/reports/one";
+  renderHook(() => useCrumbLabel(path, report.title)).unmount();
+  const outage = failure === "503 during a sign-in outage";
+  if (outage) signInUnavailable.set("Unavailable");
+  const error = new Error("Request failed");
+  const status = outage ? 503 : failure;
+  if (typeof status === "number") Object.assign(error, { status });
+
+  const pending = queryClient.fetchQuery({
+    queryKey,
+    queryFn: () => dropRefused(queryClient, queryKey, Promise.reject(error)),
+    staleTime: 0,
+    retryDelay: 0,
+  });
+  await expect(pending).rejects.toBe(error);
+  expect(queryClient.getQueryData(queryKey)).toEqual(keep ? report : undefined);
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(queryClient.getQueryData(relatedKey)).toEqual(["sample.pdf"]);
+  expect(renderHook(useCrumbLabels).result.current.has(path)).toBe(keep);
+});
+
+test.each([
+  { load: "refresh", attempts: 1 },
+  { load: "first load", attempts: 4 },
+])("a 401 on $load takes $attempts attempts", async ({ load, attempts }) => {
+  const queryKey = ["page"];
+  if (load === "refresh") queryClient.setQueryData(queryKey, "old");
+  const error = Object.assign(new Error("Unauthorized"), { status: 401 });
+  const queryFn = vi.fn(() => dropRefused(queryClient, queryKey, Promise.reject(error)));
+  const pending = queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0, retryDelay: 0 });
+
+  await expect(pending).rejects.toBe(error);
+  expect(queryFn).toHaveBeenCalledTimes(attempts);
+});
+
+test("a late 401 from a cancelled refresh leaves the newer result intact", async () => {
+  const queryKey = ["page"];
+  queryClient.setQueryData(queryKey, "old");
+  let refuse!: (error: Error) => void;
+  const held = new Promise<string>((_, reject) => {
+    refuse = reject;
+  });
+  const load = vi.fn(async () => "new").mockReturnValueOnce(held);
+  const queryFn = vi.fn(() => dropRefused(queryClient, queryKey, load()));
+  const first = queryClient
+    .fetchQuery({ queryKey, queryFn, staleTime: 0, retryDelay: 0 })
+    .catch((error: unknown) => error);
+  await queryClient.refetchQueries({ queryKey, exact: true });
+  expect(queryClient.getQueryData(queryKey)).toBe("new");
+
+  const error = Object.assign(new Error("Unauthorized"), { status: 401 });
+  refuse(error);
+  await expect(queryFn.mock.results[0]?.value).rejects.toBe(error);
+  await first;
+  expect(queryClient.getQueryData(queryKey)).toBe("new");
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("success");
 });
 
 describe.each(["fetchQuery", "ensureLoaderQuery"])("%s", (method) => {

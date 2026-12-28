@@ -104,7 +104,7 @@ export function ProfilesContainer() {
         profile={editing === "new" ? undefined : editing}
         submitting={saving.isPending}
         error={saving.error?.message}
-        onOpenChange={(open) => !open && setEditing(undefined)}
+        onOpenChange={(open) => !open && !saving.isPending && setEditing(undefined)}
         onSubmit={save}
       />
       <RemoveProfileDialog

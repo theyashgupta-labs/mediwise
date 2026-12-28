@@ -28,9 +28,18 @@ export function ReportEpisodeContainer({ reportId, profileId, bare }: ReportEpis
       episodes={episodes.data.episodes}
       busy={create.isPending || setReport.isPending}
       failed={create.isError || setReport.isError}
-      onAdd={(episodeId) => setReport.mutate({ reportId, episodeId })}
-      onCreate={(name) => create.mutate({ profileId, name, reportIds: [reportId] })}
-      onRemove={() => setReport.mutate({ reportId, episodeId: null })}
+      onAdd={(episodeId) => {
+        create.reset();
+        setReport.mutate({ reportId, episodeId });
+      }}
+      onCreate={(name) => {
+        setReport.reset();
+        create.mutate({ profileId, name, reportIds: [reportId] });
+      }}
+      onRemove={() => {
+        create.reset();
+        setReport.mutate({ reportId, episodeId: null });
+      }}
     />
   );
 }

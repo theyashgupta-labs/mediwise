@@ -6,7 +6,6 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
-import { useRefusedQuery } from "@/common/hooks/use-refused-query";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
@@ -23,14 +22,13 @@ function Content() {
   const navigate = useNavigate();
   const { profile, profileError } = useActiveProfile();
   const comparison = useComparison({ a, b, profileId: b ? undefined : profile?.id });
-  const refused = useRefusedQuery(comparison);
   const [changedOnly, setChangedOnly] = useState(true);
   const t = useT();
   const trendsText = trendsMessages(t);
 
   if (!b && profileError) return <ErrorState {...profileError} />;
   if (comparison.isPending) return <LoadingState variant="list" />;
-  if (comparison.data === undefined || refused) {
+  if (comparison.isError && comparison.data === undefined) {
     return (
       <ErrorState message={trendsText.compare.loadError} onRetry={() => comparison.refetch()} />
     );

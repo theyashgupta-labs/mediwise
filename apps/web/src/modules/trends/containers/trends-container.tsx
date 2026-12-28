@@ -7,7 +7,6 @@ import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
-import { useRefusedQuery } from "@/common/hooks/use-refused-query";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
@@ -23,11 +22,10 @@ const route = getRouteApi("/_app/trends/");
 
 type ContentProps = {
   ready: boolean;
-  refused: boolean;
   trends: ReturnType<typeof useTrends>;
 };
 
-function Content({ ready, refused, trends }: ContentProps) {
+function Content({ ready, trends }: ContentProps) {
   const wide = useMediaQuery("(width >= 48rem)");
   const search = route.useSearch();
   const listSearch = useDeferredValue(search);
@@ -47,7 +45,7 @@ function Content({ ready, refused, trends }: ContentProps) {
   );
 
   if (!ready || trends.isPending) return <LoadingState variant="list" />;
-  if (!trends.data || refused) {
+  if (!trends.data) {
     return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
   if (trends.data.reportCount < 2) {
@@ -128,8 +126,7 @@ export function TrendsContainer() {
   const t = trendsMessages(useT());
   const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
-  const refused = useRefusedQuery(trends);
-  const data = refused ? undefined : trends.data;
+  const data = trends.data;
   return (
     <>
       <PageHeader
@@ -151,7 +148,7 @@ export function TrendsContainer() {
       {profileError ? (
         <ErrorState {...profileError} />
       ) : (
-        <Content ready={!!profile} refused={refused} trends={trends} />
+        <Content ready={!!profile} trends={trends} />
       )}
     </>
   );

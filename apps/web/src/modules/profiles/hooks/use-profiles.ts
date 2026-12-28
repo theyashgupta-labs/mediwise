@@ -1,5 +1,6 @@
 import type { ProfileInput, ProfileUpdate } from "@mediwise/shared";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatLocalDate } from "@/common/utils/date";
 import { downloadFile } from "@/common/utils/download";
 import { requestFailed } from "@/common/utils/problem-error";
 import { ensureLoaderQuery } from "@/config/query-client";
@@ -30,9 +31,20 @@ export function useProfileMutations() {
       queryClient.invalidateQueries({ queryKey: ["me"] }),
     ]);
   return {
-    create: useMutation({ mutationFn: (input: ProfileInput) => createProfile(input), onSuccess }),
+    create: useMutation({
+      mutationFn: (input: ProfileInput) => {
+        if (navigator.onLine === false) requestFailed();
+        return createProfile(input);
+      },
+      networkMode: "always",
+      onSuccess,
+    }),
     update: useMutation({
-      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => updateProfile(id, input),
+      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => {
+        if (navigator.onLine === false) requestFailed();
+        return updateProfile(id, input);
+      },
+      networkMode: "always",
       onSuccess,
     }),
     remove: useMutation({
@@ -51,10 +63,7 @@ export function useProfileCsv() {
   return useMutation({
     mutationFn: (profile: Pick<Profile, "id" | "name">) => exportProfileCsv(profile.id),
     onSuccess: (blob, profile) =>
-      downloadFile(
-        blob,
-        `mediwise-${profile.name}-values-${new Date().toISOString().slice(0, 10)}.csv`,
-      ),
+      downloadFile(blob, `mediwise-${profile.name}-values-${formatLocalDate(new Date())}.csv`),
   });
 }
 

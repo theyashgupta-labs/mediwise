@@ -6,7 +6,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ensureLoaderQuery } from "@/config/query-client";
+import { dropRefused, ensureLoaderQuery } from "@/config/query-client";
 import { getReport, getReports, getReportSiblings } from "../api";
 import { inProgress, reportPollMs } from "../config/status";
 import type { ReportSummary } from "../types";
@@ -81,7 +81,7 @@ function reportQuery(id: string) {
   return queryOptions({
     queryKey: ["reports", id],
     queryFn: async ({ client, queryKey }) => {
-      const report = await getReport(id);
+      const report = await dropRefused(client, queryKey, getReport(id));
       const cached = client.getQueryData<typeof report>(queryKey);
       if (cached && inProgress(cached.status) && !inProgress(report.status)) {
         await client.invalidateQueries({ refetchType: "none" });

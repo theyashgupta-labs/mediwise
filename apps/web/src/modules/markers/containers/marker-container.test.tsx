@@ -282,6 +282,30 @@ test("the marker stays visible when a background refresh fails", async () => {
   expect(screen.getByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
 });
 
+test("a 404 refresh removes the report title and marker name from the breadcrumb", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c3";
+  const markerPath = `/reports/${id}/markers/tsh`;
+  const page = {
+    ...markerPage,
+    report: { ...markerPage.report, id },
+    marker: { ...markerPage.marker, shortName: null },
+  };
+  let missing = false;
+  familyNetwork({ [`GET ${markerPath}`]: () => (missing ? problem(404) : page) });
+  await renderApp(markerPath);
+  expect(await screen.findByRole("heading", { name: page.marker.name })).toBeTruthy();
+  const breadcrumb = () =>
+    within(screen.getByRole("navigation", { name: messages.en.shell.breadcrumb }));
+  expect(await breadcrumb().findByText(page.report.title)).toBeTruthy();
+  expect(await breadcrumb().findByText(page.marker.name)).toBeTruthy();
+
+  missing = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["markers", id, "tsh"], exact: true }));
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(breadcrumb().queryByText(page.report.title)).toBeNull();
+  expect(breadcrumb().queryByText(page.marker.name)).toBeNull();
+});
+
 test("the marker shows the not-found state after a 404 refresh", async () => {
   const refresh = await loadMarker();
   await refresh(404);

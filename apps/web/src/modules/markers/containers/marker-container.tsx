@@ -6,7 +6,6 @@ import { reportMessages } from "@/config/messages/report";
 import { profilesMessages } from "@/config/messages/profiles";
 import { markersMessages } from "@/config/messages/markers";
 import { EmptyState } from "@/common/components/empty-state";
-import { useRefusedQuery } from "@/common/hooks/use-refused-query";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { Section } from "@/common/components/section";
@@ -39,10 +38,8 @@ export function MarkerContainer() {
     query.data && (query.data.marker.shortName ?? query.data.marker.name),
   );
 
-  const refused = useRefusedQuery(query);
-
   if (query.isPending) return <LoadingState variant="page" />;
-  if (query.data === undefined || refused) {
+  if (query.isError && query.data === undefined) {
     return (
       <ErrorState level={1} message={markersText.page.loadError} onRetry={() => query.refetch()} />
     );

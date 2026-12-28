@@ -6,6 +6,7 @@ import {
   QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 
 function markQueriesStale(meta: MutationMeta | undefined) {
   void queryClient.invalidateQueries({ refetchType: "none" });
@@ -15,11 +16,26 @@ function markQueriesStale(meta: MutationMeta | undefined) {
 }
 
 const nonRetryableStatuses = new Set([400, 403, 404, 409, 422, 429]);
+const refusedErrors = new WeakSet<object>();
+
+function errorStatus(error: unknown) {
+  if (typeof error !== "object" || error === null || !("status" in error)) return;
+  return typeof error.status === "number" ? error.status : undefined;
+}
+
+function hasRefusalStatus(error: unknown): error is object {
+  const status = errorStatus(error);
+  return status !== undefined && status < 500 && status !== 408;
+}
+
+function isRefused(error: unknown) {
+  return typeof error === "object" && error !== null && refusedErrors.has(error);
+}
 
 function shouldRetryQuery(failureCount: number, error: unknown) {
-  if (failureCount >= 3) return false;
-  if (typeof error !== "object" || error === null || !("status" in error)) return true;
-  return typeof error.status !== "number" || !nonRetryableStatuses.has(error.status);
+  if (failureCount >= 3 || isRefused(error)) return false;
+  const status = errorStatus(error);
+  return status === undefined || !nonRetryableStatuses.has(status);
 }
 
 export const queryClient = new QueryClient({
@@ -33,8 +49,13 @@ export const queryClient = new QueryClient({
 const loaderQueries = new WeakSet<Query>();
 
 queryClient.getQueryCache().subscribe((event) => {
-  if (event.type !== "updated" || event.action.type !== "invalidate") return;
+  if (event.type !== "updated") return;
   const { query } = event;
+  if (event.action.type === "error" && isRefused(event.action.error)) {
+    query.setState({ data: undefined });
+    clearCrumbLabels();
+  }
+  if (event.action.type !== "invalidate") return;
   if (
     loaderQueries.has(query) &&
     query.getObserversCount() === 0 &&
@@ -59,4 +80,39 @@ export function ensureLoaderQuery<TData, TKey extends QueryKey>(
   const query = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
   if (query) loaderQueries.add(query);
   return pending;
+}
+
+export async function dropRefused<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  load: Promise<T>,
+): Promise<T> {
+  try {
+    return await load;
+  } catch (error) {
+    if (hasRefusalStatus(error) && client.getQueryData(queryKey) !== undefined) {
+      refusedErrors.add(error);
+    }
+    throw error;
+  }
+}
+
+export async function dropTrendsList<T>(client: QueryClient, load: Promise<T>) {
+  const removeLists = () =>
+    client.removeQueries({
+      queryKey: ["trends"],
+      predicate: (query) => query.queryKey.length === 2,
+    });
+
+  try {
+    const value = await load;
+    if (value === null) {
+      removeLists();
+      clearCrumbLabels();
+    }
+    return value;
+  } catch (error) {
+    if (hasRefusalStatus(error)) removeLists();
+    throw error;
+  }
 }

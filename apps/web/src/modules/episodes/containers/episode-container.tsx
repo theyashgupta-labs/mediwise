@@ -39,7 +39,7 @@ export function EpisodeContainer() {
   useCrumbLabel(`/episodes/${episodeId}`, episode.data?.name);
 
   if (episode.isPending) return <LoadingState variant="page" />;
-  if (episode.isError) {
+  if (episode.isError && episode.data === undefined) {
     return <ErrorState level={1} message={text.page.loadError} onRetry={() => episode.refetch()} />;
   }
   const data = episode.data;
