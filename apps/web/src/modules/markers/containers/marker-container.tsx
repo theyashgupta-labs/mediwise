@@ -92,6 +92,7 @@ export function MarkerContainer() {
                 lab={marker.labRange}
                 unreadLabRange={Boolean(marker.unreadLabRange)}
                 calibrated={query.data.calibratedSource !== null}
+                withheld={marker.withheld}
               />
             </Section>
           )}
@@ -125,6 +126,7 @@ export function MarkerContainer() {
                     ? "urgent"
                     : "missing",
                 query.data.scoredUnknown,
+                marker.withheld,
               )}
             </p>
             {query.data.followUps.length > 0 && (

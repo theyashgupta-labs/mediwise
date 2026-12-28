@@ -790,3 +790,13 @@ describe("misprinted units", () => {
     expect(normalised.map(({ value }) => value)).toEqual([5.41]);
   });
 });
+
+test("a printed flag stays separate from an out-of-range value even for an unmapped row", () => {
+  const { normalised, doubtfulUnmapped, flaggedUnmapped } = normaliseValues([
+    { rawName: "Fasting glucose", value: 90, unit: "mg/dL", flag: "high" },
+    { rawName: "Made-up test", value: 5, flag: "abnormal" },
+  ]);
+  expect(normalised).toMatchObject([{ flagged: true, doubtfulRange: false }]);
+  expect(doubtfulUnmapped).toBe(false);
+  expect(flaggedUnmapped).toBe(true);
+});

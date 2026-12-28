@@ -1,4 +1,4 @@
-import { computeDerived, countsInScore, derived } from "./catalog/index.js";
+import { computeDerived, countsInScore, derived, withFreeT4Warning } from "./catalog/index.js";
 import { adultAge } from "./catalog/range.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
@@ -142,7 +142,7 @@ function mergeCalculations(
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
-  const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseForProfile(
+  const { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped } = normaliseForProfile(
     input.values,
     input.profile,
   );
@@ -193,6 +193,12 @@ function assessLabs(input: EngineInput) {
     if (!whiteCell || whiteCell.moved || firstUnmoved.has(result.markerKey)) continue;
     firstUnmoved.set(result.markerKey, row);
   }
+  const printedFlag =
+    flaggedUnmapped ||
+    all.some(
+      ({ flagged, printed, result }) =>
+        flagged && (printed || !abnormal(result) || urgentWithoutRange(result)),
+    );
   const flagged =
     doubtfulUnmapped ||
     all.some(({ hiddenFlag }) => hiddenFlag) ||
@@ -220,6 +226,8 @@ function assessLabs(input: EngineInput) {
       (flagged || !result.labRange || result.calibrated?.source === "lab")
     ) {
       uncheck(result);
+    } else if (whiteCell.moved && printedFlag && guardOptimal) {
+      result.status = "unknown";
     }
     whiteCells.set(whiteCell.index, result);
   }
@@ -278,7 +286,7 @@ function assessLabs(input: EngineInput) {
     repeats,
     unmapped,
     derivedResults,
-    patterns,
+    patterns: flaggedKeys.has("free_t4") ? patterns.map(withFreeT4Warning) : patterns,
   };
 }
 

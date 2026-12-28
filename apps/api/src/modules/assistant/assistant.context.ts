@@ -4,6 +4,7 @@ import {
   type FindingKind,
   type FindingSeverity,
   isCountMarker,
+  isFlaggedOptimal,
   isReversedRange,
   type Marker,
   markerText,
@@ -464,8 +465,16 @@ function render(
       .filter(({ kind, markerKey }) => kind === "measure" && markerKey)
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
+    const withheld = engineMarkers.some(
+      (row) => row.markerKey === "free_t4" && isFlaggedOptimal(row),
+    );
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en", engineMarkers);
+      const { name, whatItSuggests, whatToDo } = patternText(
+        pattern,
+        "en",
+        engineMarkers,
+        withheld,
+      );
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);
