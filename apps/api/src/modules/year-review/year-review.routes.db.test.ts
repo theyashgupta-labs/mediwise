@@ -299,3 +299,27 @@ test("a queued intro returns 404 when only one visit remains on that profile", a
   expect(await findIntro(profileId)).toBeNull();
   expect(await db.$count(jobs, eq(jobs.userId, userId))).toBe(0);
 });
+
+test("unchecked visits bypass a cached intro and keep both warning causes", async () => {
+  const userId = account();
+  const { first, last, profileId, read, write } = await visits(userId);
+  const checked = await success(write());
+  expect(checked).toMatchObject({ intro: paid });
+  expect(checked).not.toHaveProperty("unchecked");
+  expect(checked).not.toHaveProperty("uncheckedCause");
+
+  const intro = fallback.slice(0, 2);
+  const page = "We could not check 1 page.";
+  const range = "Lab ranges that we could not read: 1.";
+  await db.update(reports).set({ verdict: page }).where(eq(reports.id, first));
+  const pages = await success(read());
+  expect(pages).toMatchObject({ unchecked: true, intro });
+  expect(pages).not.toHaveProperty("uncheckedCause");
+
+  await db.update(reports).set({ verdict: range }).where(eq(reports.id, first));
+  expect(await success(read())).toMatchObject({ unchecked: true, uncheckedCause: "range", intro });
+  expect(await currentYearReviewIntroHash(userId, profileId)).toBeNull();
+  await db.update(reports).set({ verdict: page }).where(eq(reports.id, last));
+  expect(await success(write())).toMatchObject({ unchecked: true, uncheckedCause: "both", intro });
+  expect(create).toHaveBeenCalledOnce();
+});

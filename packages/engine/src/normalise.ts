@@ -23,6 +23,15 @@ const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)
 const qualifiedCell =
   /\b(?:atypical|reactive|bands?|immature|variant|abnormal|large|plasmacytoid)\b/i;
 
+export function labRangeUnitChanged(row: {
+  printedUnit: string | null;
+  printedValue: number | null;
+  unit: string | null;
+}) {
+  if (row.printedUnit) return normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "");
+  return row.printedValue != null && !!row.unit && !unitlessUnits.has(row.unit);
+}
+
 export function isWhiteCell(key: string) {
   return whiteCellKey.test(key);
 }

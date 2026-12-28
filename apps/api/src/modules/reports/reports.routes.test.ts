@@ -1863,6 +1863,17 @@ test("a page limit failure requires a new upload in either language", async () =
 
 test.each([
   {
+    scenario: "a zero repeat that supplies the missing unit",
+    markerKey: "creatinine",
+    value: 0,
+    printedValue: 0,
+    unit: "mg/dL",
+    printedUnit: null,
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    expected: null,
+  },
+  {
     scenario: "a zero value with converted units",
     markerKey: "basophils_abs",
     value: 0,

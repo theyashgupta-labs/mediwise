@@ -7,8 +7,7 @@ import { db } from "../../db/client.js";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import * as schema from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
-import { hasUncheckedReports } from "../dashboard/index.js";
-import { getReportDetail } from "../reports/index.js";
+import { getReportDetail, reportChecks } from "../reports/index.js";
 import { buildContext } from "./assistant.context.js";
 import * as repo from "./assistant.repo.js";
 import { askQuestionSchema } from "./assistant.schemas.js";
@@ -252,7 +251,7 @@ test("an examination with a checked pulse and no verdict keeps the page warning"
 
   const snapshot = (await repo.findSnapshot(profile))!;
   expect(snapshot.markers).toMatchObject([{ markerKey: "pulse", status: "optimal" }]);
-  expect(hasUncheckedReports(snapshot.reports)).toBe(true);
+  expect(reportChecks(snapshot.reports).unchecked).toBe(true);
   expect((await getReportDetail(owner, reportId)).verdict).toBeNull();
   const { text } = buildContext({
     ...snapshot,

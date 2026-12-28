@@ -15,12 +15,11 @@ import { maxEpisodePromptTokens } from "../../config/constants.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { estimateTokens } from "../assistant/index.js";
-import { hasUncheckedReports } from "../dashboard/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { findVisit } from "../findings/index.js";
 import { type NarrativeRule, validateNarrative } from "../narrative/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { preference } from "../reports/index.js";
+import { preference, reportChecks } from "../reports/index.js";
 import {
   isDraftLimited,
   pendingRequest,
@@ -432,12 +431,13 @@ async function episodeWithVisits(
     title: byId.get(row.reportId)?.title ?? null,
     markerCount: byId.get(row.reportId)?.markerCount ?? 0,
   }));
+  const checks = reportChecks(rows);
   const { summary, ...fields } = stored;
   const page = {
     ...fields,
     ...episode,
     timeline,
-    ...(hasUncheckedReports(rows) && { unchecked: true }),
+    ...(checks.unchecked && checks),
   };
   return { page, summary, visits };
 }

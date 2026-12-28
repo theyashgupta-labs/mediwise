@@ -58,9 +58,18 @@ afterEach(() => {
   signInUnavailable.set(undefined);
 });
 
-test.each(["en", "hi"] as const)(
-  "an episode warns in %s instead of ruling out watch or risk results",
-  async (locale) => {
+for (const locale of ["en", "hi"] as const) {
+  const t = messages[locale];
+  const { unchecked, unreadRanges } = t.trends.watch;
+  test.each([
+    { checks: {}, warning: "" },
+    { checks: { unchecked: true }, warning: unchecked },
+    { checks: { unchecked: true, uncheckedCause: "range" }, warning: unreadRanges },
+    {
+      checks: { unchecked: true, uncheckedCause: "both" },
+      warning: `${unreadRanges} ${unchecked}`,
+    },
+  ])(`an episode shows the warning in ${locale} for $checks`, async ({ checks, warning }) => {
     const visit = {
       reportId: "00000000-0000-4000-8000-0000000000a1",
       date: episode.from,
@@ -70,15 +79,18 @@ test.each(["en", "hi"] as const)(
       studies: [],
     };
     familyNetwork({
-      [`GET ${path}`]: () => ({ ...episode, timeline: [visit], unchecked: true }),
+      [`GET ${path}`]: () => ({ ...episode, timeline: [visit], ...checks }),
     });
     await renderApp(path, { locale });
     await screen.findByText(visit.title);
-    const t = messages[locale];
-    expect(screen.queryByText(t.episodes.page.outstanding.empty)).toBeNull();
-    expect(screen.getByText(t.trends.watch.unchecked)).toBeTruthy();
-  },
-);
+    if (warning) {
+      expect(screen.queryByText(t.episodes.page.outstanding.empty)).toBeNull();
+      expect(screen.getByText(warning)).toBeTruthy();
+    }
+    expect(document.body.textContent?.includes(unchecked)).toBe(warning.includes(unchecked));
+    expect(document.body.textContent?.includes(unreadRanges)).toBe(warning.includes(unreadRanges));
+  });
+}
 
 test("a failed delete shows an alert inside the episode delete dialog", async () => {
   familyNetwork({

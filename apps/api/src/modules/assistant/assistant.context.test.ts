@@ -577,3 +577,23 @@ test("a settled chest X-ray leaves the CT mass open in the assistant context", (
     expect.objectContaining({ rule: "settled_as_current" }),
   );
 });
+
+test("each report fact warns only about the pages and lab ranges it could not check", () => {
+  const data = snapshot();
+  const report = data.reports[2]!;
+  const page = "We could not check 1 page.";
+  const range = "Lab ranges that we could not read: 1.";
+  const pageText = "We could not check every page of this report.";
+  const rangeText = "We could not read every lab range in this report.";
+  const fact = () => buildContext(data).refs.get("R1")?.fact;
+  const checked = fact();
+  expect(checked).toBeTruthy();
+  expect(checked).not.toContain(pageText);
+  expect(checked).not.toContain(rangeText);
+  report.verdict = page;
+  expect(fact()).toBe(`${checked} ${pageText}`);
+  report.verdict = range;
+  expect(fact()).toBe(`${checked} ${rangeText}`);
+  report.verdict = `${range} ${page}`;
+  expect(fact()).toBe(`${checked} ${rangeText} ${pageText}`);
+});

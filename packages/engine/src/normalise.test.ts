@@ -1,9 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { findMarker, markers } from "./catalog/index.js";
-import { normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
+import { labRangeUnitChanged, normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
 
 const glucose = findMarker("glucose fasting")!;
 const ratio = findMarker("tg hdl ratio")!;
+
+test("a missing printed unit matches only an empty or unitless result unit", () => {
+  const print = { printedValue: 0, printedUnit: null };
+  expect(labRangeUnitChanged({ ...print, unit: "mg/dL" })).toBe(true);
+  for (const unit of ["", null, "ratio", "grade", "pH", "index"]) {
+    expect(labRangeUnitChanged({ ...print, unit })).toBe(false);
+  }
+});
 
 describe("toCanonical", () => {
   test("a canonical unit in any spelling keeps the value", () => {

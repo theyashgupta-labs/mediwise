@@ -4502,3 +4502,87 @@ test("a single mapped result keeps the reversed bounds in the printed unit", asy
   ]);
   expect(read.output.markers[0]?.labRange).toBeUndefined();
 });
+
+test("a zero repeat supplies the unit but keeps the first reversed bounds", async () => {
+  const read = await readLabRows([
+    ["Creatinine", 0, null, "104 - 59", 1],
+    ["Creatinine", 0, "umol/L", null, 1],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    {
+      markerKey: "creatinine",
+      value: 0,
+      unit: "mg/dL",
+      printedValue: 0,
+      printedUnit: null,
+      labRangeLow: 104,
+      labRangeHigh: 59,
+    },
+  ]);
+  expect(engine.labRangeUnitChanged(read.markerRows[0]!)).toBe(true);
+});
+
+test("a converted scan drops the printed range but still flags a doubtful reading", async () => {
+  const input = studyResult(1);
+  input.studies[0]!.measurements = [["liver_length", 130, "mm", "100-120"]];
+  await labWithoutBirthDate(true, 34, input, [
+    ["Neutrophils", 4.2, "10^3/uL", "2-7", 1],
+    ["Ferritin", 65, "ng/mL", null, 1],
+  ]);
+  await processReport("r", reportUsage());
+  const [, report, markers, , , studies] = files.saveResult.mock.calls[0]!;
+  expect(studies).toMatchObject([
+    { measurements: [{ value: 13, unit: "cm", printedRange: null, status: "optimal" }] },
+  ]);
+  expect(markers[0]).toMatchObject({ value: 4.2, status: null });
+  expect(report.verdict).toContain("Markers that we could not check: 1.");
+  expect(report.verdict).not.toContain("Nothing needs to move first");
+});
+
+test.each([
+  { unit: "cm", saved: "cm" },
+  { unit: "CM", saved: "cm" },
+  { unit: "other", saved: "other" },
+  { unit: null, saved: "" },
+])("a scan drops only the converted range beside a $unit result", async ({ unit, saved }) => {
+  const input = studyResult(1);
+  input.studies[0]!.measurements = [
+    ["liver_length", 13, unit, "10-15"],
+    ["spleen_length", 100, "mm", "80-120"],
+  ];
+  await labWithoutBirthDate(true, 34, input);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+    {
+      measurements: [
+        { value: 13, unit: saved, printedRange: "10-15" },
+        { value: 10, unit: "cm", printedRange: null },
+      ],
+    },
+  ]);
+});
+
+test("study ranges survive ECG unit aliases but clear when zero changes scale", async () => {
+  const input = studyResult(1);
+  const scan = input.studies[0]!;
+  scan.measurements = [["liver_length", 0, "mm", "100-150"]];
+  input.studies.push({
+    ...scan,
+    kind: "ecg",
+    measurements: [
+      ["p_axis", 45, "deg", "10-60"],
+      ["heart_rate", 75, "beats/min", "60-100"],
+    ],
+  });
+  await labWithoutBirthDate(true, 34, input);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+    { measurements: [{ value: 0, unit: "cm", printedRange: null }] },
+    {
+      measurements: [
+        { value: 45, unit: "°", printedRange: "10-60" },
+        { value: 75, unit: "bpm", printedRange: "60-100" },
+      ],
+    },
+  ]);
+});
