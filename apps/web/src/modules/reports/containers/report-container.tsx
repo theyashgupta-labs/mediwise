@@ -61,7 +61,7 @@ export function ReportContainer() {
   if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.error instanceof ProblemError && report.error.status === 404) return <RouteNotFound />;
-  if (report.isError || timedOut) {
+  if ((report.isError && report.data === undefined) || timedOut) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
   const detail = report.data;
