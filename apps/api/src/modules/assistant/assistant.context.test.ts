@@ -623,10 +623,85 @@ test("a flagged reading supplies no optimal range or calibrated citation numbers
   expect(older.numbers).not.toContain(300);
 });
 
+test("the assistant avoids a stored reassurance about a withheld free T4", () => {
+  const data = snapshot();
+  data.markers = [marker(yearlyId, "free_t4", 1.2, null)];
+  const pattern = data.reports[0]!.patterns![0]!;
+  pattern.key = "subclinical_hypothyroidism";
+  pattern.whatItSuggests = "Free T4 is still in range.";
+  const { text } = buildContext(data);
+  expect(text).toContain("MediWise could not check free T4.");
+  expect(text).not.toContain("Free T4 is still in range.");
+});
+
+test("trimming old optimal results keeps printed HbA1c history and study warnings", () => {
+  const data = snapshot();
+  const full = data.reports[0]!;
+  full.date = "2020-01-01";
+  data.reports[1]!.date = "2024-03-01";
+  data.reports[2]!.date = "2024-02-01";
+  const pattern = full.patterns![0]!;
+  pattern.key = "subclinical_hypothyroidism";
+  pattern.whatItSuggests = "Free T4 is still in range.";
+  data.reports.push(
+    ...Array.from({ length: 30 }, (_, day) => ({
+      ...full,
+      id: `old-${day}`,
+      date: new Date(Date.UTC(2021, 1, day + 1)).toISOString().slice(0, 10),
+      score: null,
+      patterns: null,
+    })),
+  );
+  data.markers = data.reports.flatMap(({ id }) =>
+    Array.from({ length: 100 }, (_, i) =>
+      i === 0 ? marker(id, "free_t4", 1.2, null) : marker(id, `marker_${i}`, 5, "optimal"),
+    ),
+  );
+  data.markers.push(
+    marker(yearlyId, "hba1c", 9, "risk"),
+    marker("old-0", "hba1c", 5.6, null),
+    marker(laterId, "hba1c", 6, "watch"),
+  );
+  data.studies[0]!.findingsText = "Repeat this scan.";
+  const { text, refs, cuts } = buildContext(data);
+  expect(estimateTokens(text)).toBeLessThanOrEqual(maxContextTokens);
+  expect(cuts).toEqual([`Older optimal values: ${31 * 99}.`]);
+  expect(text).toContain("Change between the last two values: +0.4 %.");
+  expect(refs.get("R1:hba1c")?.fact).toContain("9 % risk");
+  expect(text).toContain("Repeat this scan.");
+  expect(text).toContain("MediWise could not check free T4.");
+  expect(text).not.toContain("Free T4 is still in range.");
+});
+
 test("a risk glucose reading changes the blood sugar pattern name in assistant facts", () => {
   const data = snapshot();
   data.markers.push({ ...marker(yearlyId, "glucose_fasting", 50, "risk"), unit: "mg/dL" });
   expect(buildContext(data).refs.get("P:prediabetes")?.names).toEqual(["Blood sugar"]);
+});
+
+test("the assistant keeps both warnings when risk glucose and withheld free T4 occur together", () => {
+  const data = snapshot();
+  const patterns = data.reports[0]!.patterns!;
+  patterns.push({
+    ...patterns[0]!,
+    key: "subclinical_hypothyroidism",
+    name: "Subclinical hypothyroidism pattern",
+    whatItSuggests: "Free T4 is still in range.",
+  });
+  data.markers.push(
+    { ...marker(yearlyId, "glucose_fasting", 50, "risk"), unit: "mg/dL" },
+    {
+      ...marker(yearlyId, "free_t4", 1.2, null),
+      unit: "ng/dL",
+      calibratedLow: 0.9,
+      calibratedHigh: 1.7,
+    },
+  );
+  const { refs } = buildContext(data);
+  expect(refs.get("P:prediabetes")?.fact).toContain("Blood sugar");
+  expect(refs.get("P:subclinical_hypothyroidism")?.fact).toContain(
+    "MediWise could not check free T4.",
+  );
 });
 
 test("the assistant keeps scan values and omits only the reversed printed range", () => {

@@ -466,3 +466,34 @@ test("the download corrects an ultrasound alert even when a later scan settles i
   expect(title).not.toBe(oldTitle);
   expect(body).not.toContain(oldBody);
 });
+
+test("the download and report page give the same warning for a withheld free T4", async () => {
+  const { ownerUserId, reportId, reportFileId } = await savedReport();
+  const thyroid = patterns.find(({ key }) => key === "subclinical_hypothyroidism")!;
+  const cipher = await cipherFor(ownerUserId);
+  await db.insert(reportMarkers).values({
+    reportId,
+    reportFileId,
+    markerKey: "free_t4",
+    rawName: "Free T4",
+    value: 1.2,
+    unit: "ng/dL",
+    status: null,
+    calibratedLow: 0.9,
+    calibratedHigh: 1.7,
+  });
+  await db
+    .update(reports)
+    .set({
+      patterns: [{ ...thyroid, matched: [] }],
+      doctorQuestions: cipher.encryptJson(thyroid.askDoctor),
+    })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  const download = await exportMe(ownerUserId);
+  expect(download.reports[0]?.patterns).toEqual(detail.patterns);
+  expect(download.reports[0]?.doctorQuestions).toEqual(detail.doctorQuestions);
+  expect(download.reports[0]?.patterns?.[0]?.whatItSuggests).toContain(
+    "MediWise could not check free T4.",
+  );
+});

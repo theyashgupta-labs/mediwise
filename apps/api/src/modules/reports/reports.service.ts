@@ -8,8 +8,10 @@ import {
   countsInScore,
   coverageCap,
   derived,
+  freeT4Question,
   hedgeStoredQuestion,
   hindiScoreFormula,
+  isFlaggedOptimal,
   isLabEcg,
   isReversedRange,
   labRangeUnitChanged,
@@ -334,12 +336,16 @@ export async function getReportDetail(
     narrative: insights?.narrative,
   });
   const merged = mergeEcg(rows, storedStudies, row.date);
+  const withheld = rows.some(
+    (marker) => marker.markerKey === "free_t4" && isFlaggedOptimal(marker),
+  );
   const read = buildReportDetail(
     report,
     merged.markers,
     followUps,
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
+    withheld,
   );
   const { reopenedQuestions, ...settled } = sequence
     ? settleReport(id, sequence, {
@@ -357,6 +363,7 @@ export async function getReportDetail(
         doctorQuestions: single?.doctorQuestions ?? read.doctorQuestions,
         narrative: read.narrative,
       };
+  if (withheld) settled.doctorQuestions = settled.doctorQuestions.map(freeT4Question);
   const unchecked = noMarkersChecked(verdict);
   const detail = {
     ...read,
@@ -566,6 +573,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
+    ...(isFlaggedOptimal(row) && { withheld: true }),
     deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
     labRange: toRange(low, high),
     unreadLabRange:
@@ -598,6 +606,7 @@ function buildReportDetail(
   storedFollowUps: StoredFollowUp[],
   insights?: StoredInsights,
   locale: TextLocale = "en",
+  withheldFreeT4 = false,
 ) {
   const seen = new Set<string>();
   const mapped: { row: MarkerRow; entry: Marker; order: number }[] = [];
@@ -697,7 +706,14 @@ function buildReportDetail(
         : [];
     }),
     patterns: (insights?.patterns ?? []).map((match) => {
-      const pattern = { ...match, ...patternText(match, locale, rows) };
+      const pattern = {
+        ...match,
+        ...patternText(match, locale, rows, withheldFreeT4),
+        ...(withheldFreeT4 &&
+          match.askDoctor && {
+            askDoctor: match.askDoctor.map(freeT4Question),
+          }),
+      };
       if (match.key !== "prediabetes") return pattern;
       const matched = new Map(match.matched.map((item) => [item.markerKey, item]));
       for (const row of rows) {

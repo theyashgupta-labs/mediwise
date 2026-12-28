@@ -15,9 +15,11 @@ import {
   derived,
   findMarker,
   localizeVerdict,
+  patternText,
   markers,
   runEngine,
   storedDeviation,
+  trendDirection,
   verdictCaveats,
   type EngineInput,
 } from "./index.js";
@@ -1176,6 +1178,30 @@ describe("printed flags", () => {
     expect(after.score.overall).toBeLessThanOrEqual(before.score.overall);
   });
 
+  test("a flag on another row cannot make a stable eosinophil count look improving", () => {
+    const count = {
+      rawName: "Eosinophils",
+      value: 0.3,
+      unit: "10^3/uL",
+      labLow: 0.02,
+      labHigh: 0.5,
+    };
+    const hemoglobin = { rawName: "Hemoglobin", unit: "gm%", value: 19 };
+    for (const other of [glucose, unmapped, hemoglobin]) {
+      for (const flag of [undefined, "high"] as const) {
+        const { whiteCells } = assessReport({ profile, values: [{ ...other, flag }, count] });
+        const result = whiteCells.get(1)!;
+        expect(result.status).toBe(flag ? "unknown" : "optimal");
+        expect(
+          trendDirection("high_is_bad", 0.4, Number(result.value), 2, {
+            low: result.calibrated?.optimalLow ?? null,
+            high: result.calibrated?.optimalHigh ?? null,
+          }),
+        ).toBe("stable");
+      }
+    }
+  });
+
   test("a flagged moved eosinophil count keeps its calibrated bound", () => {
     const { whiteCells } = assessReport({
       profile,
@@ -1204,6 +1230,24 @@ describe("printed flags", () => {
       values: [{ ...hb, value: 19, flag: "high" }, { ...hb, value: 14 }, moved],
     });
     expect(output.markers[1]).toMatchObject({ markerKey: "neutrophils_abs", status: "unknown" });
+  });
+
+  test("a flagged free T4 keeps the thyroid warning without claiming a normal value", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "TSH", value: 6, unit: "µIU/mL" },
+        { rawName: "Free T4", value: 1.2, unit: "ng/dL", flag: "high" },
+      ],
+    });
+    const match = output.patterns[0]!;
+    expect(match.key).toBe("subclinical_hypothyroidism");
+    expect(match.whatItSuggests).toContain("MediWise could not check free T4.");
+    expect(match.description).not.toContain("optimal");
+    expect(output.doctorQuestions.join(" ")).not.toContain("in range");
+    expect(patternText(match, "hi").whatItSuggests).toContain(
+      "MediWise free T4 की जाँच नहीं कर सका।",
+    );
   });
 
   test("a flagged ferritin keeps the anaemia of inflammation pattern", () => {

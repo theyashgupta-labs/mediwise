@@ -31,6 +31,7 @@ export function statusSentence(
   hasWatch: boolean,
   range: "available" | "urgent" | "missing" = "available",
   scoredUnknown = false,
+  withheld = false,
 ) {
   const t = markersMessages(getT());
   const side = t.side[!deviation ? "outside" : deviation > 0 ? "above" : "below"];
@@ -45,6 +46,7 @@ export function statusSentence(
         ? t.sentence.risk(inSentence, side, t.rangeName[hasWatch ? "watch" : "lab"])
         : t.sentence[range];
     case "unknown":
+      if (withheld) return t.sentence.withheld;
       return scoredUnknown ? t.sentence.scoredUnknown : t.sentence.unknown;
   }
 }

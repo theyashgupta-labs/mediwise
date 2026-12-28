@@ -16,6 +16,7 @@ type WhereYouSitProps = {
   watch: Bounds | null;
   lab: Bounds | null;
   calibrated: boolean;
+  withheld?: boolean;
   unreadLabRange?: boolean;
 };
 
@@ -59,6 +60,7 @@ export function WhereYouSit({
   watch,
   lab,
   calibrated,
+  withheld,
   unreadLabRange,
 }: WhereYouSitProps) {
   const clipId = useId();
@@ -199,7 +201,7 @@ export function WhereYouSit({
           ))}
         </dl>
       )}
-      {!calibrated && (optimal || !unreadLabRange) && (
+      {!withheld && !calibrated && (optimal || !unreadLabRange) && (
         <p className="text-sm text-muted-foreground">
           {optimal ? markersText.sit.noCalibrated : markersText.sit.noRange}
         </p>

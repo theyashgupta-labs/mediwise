@@ -1,12 +1,15 @@
 import {
+  freeT4Question,
   hedgeStoredFinding,
   hedgeStoredQuestion,
+  isFlaggedOptimal,
   isReversedRange,
   labRangeUnitChanged,
   noMarkersChecked,
   reportVerdict,
   restoreReportFindings,
   reviewStoredAlert,
+  withFreeT4Warning,
 } from "@mediwise/engine";
 import type { UpdateMeInput } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
@@ -136,6 +139,11 @@ async function updateReportText(data: ExportData) {
     byProfile.set(report.profileId, reports);
   }
   const markers = data.markers ?? [];
+  const withheldFreeT4 = new Set(
+    markers
+      .filter((row) => row.markerKey === "free_t4" && isFlaggedOptimal(row))
+      .map((row) => row.reportId),
+  );
   const markerFiles = new Set(markers.map((row) => row.reportFileId));
   const studyFiles = new Set(data.studies?.map((row) => row.reportFileId));
   const noted = new Set(markers.filter((row) => row.note !== null).map((row) => row.reportId));
@@ -170,6 +178,10 @@ async function updateReportText(data: ExportData) {
         doctorQuestions: (report.doctorQuestions ?? []).map(hedgeStoredQuestion),
         narrative,
       });
+      if (withheldFreeT4.has(reportId)) {
+        report.patterns = report.patterns?.map(withFreeT4Warning) ?? null;
+        settled.doctorQuestions = settled.doctorQuestions.map(freeT4Question);
+      }
       const unchecked = noMarkersChecked(verdict);
       const { translations } = report;
       const page = (locale: "en" | "hi") =>

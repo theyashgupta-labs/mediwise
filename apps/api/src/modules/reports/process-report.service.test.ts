@@ -4534,6 +4534,19 @@ test("a single mapped result keeps the reversed bounds in the printed unit", asy
   expect(read.output.markers[0]?.labRange).toBeUndefined();
 });
 
+test("a negative screen keeps its status unless the lab flags the result or its repeat", async () => {
+  const negative = ["HBsAg", "Negative", null, null, 1];
+  const normal = await readLabRows([negative, negative]);
+  expect(normal.markerRows).toMatchObject([{ markerKey: "hbsag", status: "optimal" }]);
+  const flagged = await readLabRows([
+    [...negative, null],
+    [...negative, "H"],
+  ]);
+  expect(flagged.markerRows).toMatchObject([
+    { markerKey: "hbsag", value: null, valueText: "Negative", status: null },
+  ]);
+});
+
 test("a single print without a unit keeps its reversed bounds without a unit change", async () => {
   const read = await readLabRows([["Creatinine", 5, null, "104 - 59", 1]]);
   expect(read.markerRows).toMatchObject([
