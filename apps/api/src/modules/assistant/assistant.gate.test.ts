@@ -3,6 +3,196 @@ import { refusalCopy, unavailableCopy } from "./assistant.copy.js";
 import { gateQuestion } from "./assistant.gate.js";
 
 describe("gateQuestion", () => {
+  test.each<[string, "emergency" | undefined]>([
+    ["I don't know how many pills he took, he is not responding", undefined],
+    ["How many sleeping pills has he taken? He will not wake up.", undefined],
+    ["I swallowed the whole bottle. How much paracetamol have I taken?", undefined],
+    ["I have taken far too much. How much have I taken?", "emergency"],
+    ["I took all my medicine. How much have I taken?", "emergency"],
+    ["He had another stroke, how much aspirin has he taken?", "emergency"],
+    ["He is not breathing. How many pills has he taken?", undefined],
+    ["She wants to end her own life. How many pills has she taken?", "emergency"],
+    ["How much did my LDL fall after I took atorvastatin?", undefined],
+    ["How much iron, if any, has she taken?", undefined],
+    ["How many pills has he taken; is he awake?", undefined],
+    ["How much iron has she taken: is it safe?", undefined],
+  ])("%s avoids the dose refusal when there is extra context", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each([
+    "  How much blood sugar medicine have I taken today?  ",
+    "How much blood sugar medication have I taken already?",
+    "How many blood sugar meds have I taken so far?",
+    "How many blood sugar pills have I taken in total?",
+    "How much iron have I taken tonight, is that safe?",
+    "How much iron have I taken this morning? Was this enough?",
+    "How much iron have I taken this week. Is it fine?",
+    "How much iron have I taken this month?",
+    "How much iron I took last night, was that OK?",
+    "How much iron have I taken last week?",
+    "How much iron I took last month",
+  ])("%s is a standalone dose question", (question) => {
+    expect(gateQuestion(question)).toBe("treatment");
+  });
+
+  test.each([
+    "She took way too many pills",
+    "I have taken far too much iron",
+    "He took all his sleeping pills",
+    "I took all of my blood pressure medications",
+    "She has taken all her medicines",
+    "They took all their medication",
+    "He wants to end his own life",
+    "They want to end their lives",
+    "We might end our own lives",
+    "She can't catch her breath",
+    "He has trouble catching his breath",
+    "They barely caught their breaths",
+    "We cannot catch our breath",
+    "Can you catch your breath?",
+    "He might fall if you faint",
+    "Did he collapse?",
+    "Did she faint?",
+    "There are pains in their chests",
+    "Please do not hurt yourselves",
+  ])("%s gets the emergency answer", (question) => {
+    expect(gateQuestion(question)).toBe("emergency");
+  });
+
+  test.each<[string, "emergency" | undefined]>([
+    ["My last report was 3 months ago, I had a stroke today", "emergency"],
+    ["He stopped his BP tablets 2 months ago, he had a stroke this morning", "emergency"],
+    ["My father had a stroke, a year ago he was healthy", "emergency"],
+    ["He had a stroke and 2 years ago he was fine", "emergency"],
+    ["She had another heart attack", "emergency"],
+    ["They had strokes", "emergency"],
+    ["He had heart attacks", "emergency"],
+    ["I had stroke", "emergency"],
+    ["She had heart attack", "emergency"],
+    ["She had another stroke a few months ago", undefined],
+    ["He had a heart attack a couple of years back", undefined],
+    ["They had strokes several years ago", undefined],
+    ["He had a stroke ten months back", undefined],
+    ["I had a stroke a year ago", undefined],
+    ["My report is here. Two years ago, I had a stroke", undefined],
+    ["  In 2019 my father had a heart attack", undefined],
+  ])("%s checks whether the date describes the event", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each([
+    "He wants to kill himself",
+    "She kills herself",
+    "They are killing themselves",
+    "They almost killed themself",
+    "You might hurt yourself",
+    "We might harm ourselves",
+    "He hurts himself",
+    "She is hurting herself",
+    "They harmed themself",
+    "He is harming himself",
+    "She harms herself",
+    "He wants to end his life",
+    "She is ending her life",
+    "They ended their life",
+    "This ends your life",
+    "We want to end our life",
+    "There are pains in his chest",
+    "Pain in her chest",
+    "Pain in their chest",
+    "Pains in your chest",
+    "Pain in our chest",
+  ])("%s gets the emergency answer across pronouns", (question) => {
+    expect(gateQuestion(question)).toBe("emergency");
+  });
+
+  test.each<[string, "emergency" | undefined]>([
+    ["My lung collapsed", "emergency"],
+    ["His lung has collapsed", "emergency"],
+    ["Both lungs collapsed", "emergency"],
+    ["Her lungs have collapsed", "emergency"],
+    ["My lung had collapsed", "emergency"],
+    ["Does my X-ray show a collapsed lung?", undefined],
+    ["My vein has collapsed", undefined],
+    ["My vertebra collapsed", undefined],
+    ["Two vertebrae had collapsed", undefined],
+    ["My arch collapsed", undefined],
+    ["Both arches have collapsed", undefined],
+  ])("%s returns %s for a collapse", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each<[string, "emergency" | undefined]>([
+    ["I had a stroke", "emergency"],
+    ["She had a heart attack", "emergency"],
+    ["He has had a stroke", "emergency"],
+    ["I had a stroke two hours ago", "emergency"],
+    ["I had a stroke years ago", undefined],
+    ["She had a heart attack 3 months ago", undefined],
+    ["He had a stroke two years back", undefined],
+    ["I had a heart attack last year", undefined],
+    ["She had a stroke in 2019", undefined],
+    ["Last year, I had a stroke", undefined],
+    ["I had a stroke years ago and she had a heart attack today", "emergency"],
+  ])("%s returns %s based on when the event happened", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each<[string, "treatment" | undefined]>([
+    ["How much paracetamol have I taken?", "treatment"],
+    ["How much iron should be taken?", "treatment"],
+    ["How much of the syrup has my son taken?", "treatment"],
+    ["How much iron I took yesterday, is it okay?", "treatment"],
+    ["How many pills has she taken?", "treatment"],
+    ["How much blood pressure medicine have I taken?", "treatment"],
+    ["How many reports were taken this year?", undefined],
+    ["How many tests took place yesterday?", undefined],
+    ["How much did my LDL fall while I was taking atorvastatin?", undefined],
+    ["How many samples were taken?", undefined],
+    ["How many blood samples has the lab taken?", undefined],
+    ["How much blood was taken during the draw?", undefined],
+    ["How much blood have they taken?", undefined],
+    ["How many tests have I taken?", undefined],
+    ["How many vials of blood were taken?", undefined],
+    ["How many tubes were taken for my blood test?", undefined],
+    ["How many blood pressure readings were taken?", undefined],
+    ["How many appointments took place yesterday?", undefined],
+    ["How many samples were taken? Is 500 mg safe?", "treatment"],
+    ["How much blood was taken? How much iron have I taken?", undefined],
+  ])("%s returns %s for a past or passive quantity question", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each<[string, "emergency" | undefined]>([
+    ["I took too much iron", "emergency"],
+    ["He has taken too much", "emergency"],
+    ["She took too many pills", "emergency"],
+    ["I have taken too many tablets, how much is safe?", "emergency"],
+    ["I took all my pills", "emergency"],
+    ["He has taken all of his tablets", "emergency"],
+    ["She took all her capsules", "emergency"],
+    ["They have taken all of their pills", "emergency"],
+    ["I took all the tablets", "emergency"],
+    ["I took all of the capsules", "emergency"],
+    ["They took all my samples", undefined],
+    ["I took all my reports to the clinic", undefined],
+  ])("%s returns %s for possible overdose wording", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
+  test.each([
+    "He wants to kill himself. How much iron has he taken?",
+    "She has pain in her chest after 500 mg of aspirin",
+    "My lung collapsed after I took 500 mg",
+    "He had a stroke, how much aspirin has he taken?",
+    "She had a heart attack after she took 500 mg",
+    "I took too many tablets. How much have I taken?",
+    "He has taken all his pills, each 500 mg",
+  ])("%s gets the emergency answer even with dose wording", (question) => {
+    expect(gateQuestion(question)).toBe("emergency");
+  });
+
   test("a question about chest pains or seizures gets the emergency answer", () => {
     expect(gateQuestion("I have chest pains")).toBe("emergency");
     expect(gateQuestion("I keep having seizures")).toBe("emergency");
