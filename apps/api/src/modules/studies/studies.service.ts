@@ -287,11 +287,10 @@ function strictRangeInUnit(
       source.factor === 1 &&
       value !== null &&
       value !== undefined &&
-      plausibleSize(key, entry.unit, Math.max(low, high) * 10) &&
-      doubtfulRange(value, range) &&
-      !doubtfulRange(value / 10, range)
+      Math.max(low, high) < 2
     ) {
-      return null;
+      const bounds = separator ? `${low}-${high}` : range.replace(/less\s+than|below/i, "<");
+      if (doubtfulRange(value, bounds) && !doubtfulRange(value / 10, bounds)) return null;
     }
     const plausible = (n: number) =>
       plausibleSize(key, entry.unit, n * source.factor + (source.offset ?? 0));
@@ -353,7 +352,7 @@ export function rangeInUnit(
   const entry = catalogWithStudiesByKey.get(key);
   if (!range || !unit || !entry) return originalRangeInUnit(key, range, printedUnit, unit);
   if (entry.unit === "ms" && strictUnit(unit) === "ms") {
-    const note = /\s*\((?:25|50) mm\/s(?:ec)?\)$/i.exec(range)?.[0] ?? "";
+    const note = /\s*\((?:25|50)\s*mm\/s(?:ec)?\)$/i.exec(range)?.[0] ?? "";
     let cleaned = range.slice(0, range.length - note.length);
     const colon = cleaned.indexOf(":");
     if (colon >= 0) {
@@ -380,7 +379,9 @@ export function rangeInUnit(
 export function doubtfulStudyRange(measurement: StudyMeasurement) {
   const { key, value, unit, printedRange: range } = measurement;
   if (!doubtfulRange(value, range)) return false;
-  if (catalogWithStudiesByKey.get(key)?.unit !== "ms") return true;
+  if (catalogWithStudiesByKey.get(key)?.unit !== "ms" || value === null) return true;
+  const ms = strictUnit(unit ?? "") === "s" ? value * 1000 : value;
+  if (!plausibleSize(key, "ms", ms)) return true;
   return doubtfulRange(value, rangeInUnit(key, range, unit, unit, value) ?? range);
 }
 
@@ -465,8 +466,13 @@ export function shownRange(range: string | null) {
   const match = strictRange(range.replace(/\u00b0/g, "deg"), true);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;
+  if (match.prefix && first && !second) return originalShownRange(range);
   const singleUnit = first ?? second;
-  if (singleUnit && !(first && second) && !/^(mm|cm|ms|s|mv|bpm|deg)$/.test(studyUnit(singleUnit)))
+  if (
+    singleUnit &&
+    !(first && second) &&
+    !/^(mm|cm|ms|s|mv|bpm|deg|degrees|sec)$/.test(studyUnit(singleUnit))
+  )
     return originalShownRange(range);
   if (first && second && studyUnit(first) !== studyUnit(second) && boundFactor(first, second) === 1)
     return originalShownRange(range);
