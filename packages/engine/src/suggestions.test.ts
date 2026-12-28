@@ -523,3 +523,18 @@ describe("order, rank and text", () => {
     }
   });
 });
+
+test("a later unchecked result leaves the urgent warning on the original report", () => {
+  const visits = [
+    visit("2026-01-01", [row("hemoglobin", 5, "risk", [null, null], "g/dL")]),
+    visit("2026-02-01", [row("hemoglobin", 14, null, [null, null], "g/dL")]),
+  ];
+  expect(buildSuggestions(visits)[0]).toMatchObject({
+    kind: "doctor_now",
+    reportId: "report-2026-01-01",
+    why: "Your Hemoglobin result in this report is far outside the usual range.",
+  });
+  expect(buildSuggestions(visits, [], "hi")[0]?.why).toBe(
+    "इस रिपोर्ट में आपका Hemoglobin सामान्य रेंज से बहुत बाहर है।",
+  );
+});

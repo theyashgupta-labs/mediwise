@@ -1944,3 +1944,32 @@ test.each([
     },
   });
 });
+
+test("the marker page explains the unreadable range penalty only in a scored mean", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  const path = `/reports/${body.id}/markers`;
+  const unread = { markerKey: "ferritin", value: 20, labRangeLow: 30, labRangeHigh: 13 };
+  store.markerRows.push(stored({ ...unread, unit: "ng/mL" }));
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 5, unit: "g/dL", status: "risk" }),
+  );
+  for (const key of ["hemoglobin", "ferritin"]) {
+    expect(await (await read(`${path}/${key}`)).json()).toMatchObject({
+      scoredUnknown: key === "ferritin",
+      urgent: key === "hemoglobin",
+    });
+  }
+  store.markerRows[0] = stored({ ...unread, unit: "ng/mL", calibratedHigh: 300 });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({
+    scoredUnknown: false,
+    marker: { status: "unknown", calibratedRange: null },
+  });
+  store.markerRows[0] = stored({ ...unread, unit: "cups" });
+  expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });
+  expect(await (await read(`/reports/${body.id}`, "hi")).json()).toMatchObject({
+    header: { formula: expect.stringContaining("20 अंक") },
+  });
+});

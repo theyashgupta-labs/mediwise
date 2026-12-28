@@ -144,6 +144,23 @@ export function deviation(
   return distance;
 }
 
+/**
+ * Returns the urgent limit that a marker value crosses.
+ *
+ * @remarks
+ * Only numeric risks in the catalog unit qualify, so an unconverted value cannot trigger urgent advice.
+ */
+export function urgentLimit(
+  item: { value: number | string | null; unit: string | null; status: MarkerStatus },
+  entry: Marker,
+) {
+  const { value, unit, status } = item;
+  if (typeof value !== "number" || status !== "risk" || unit !== entry.unit) return;
+  const limit = urgentLimits[entry.key];
+  if (limit?.below && value < limit.below.value) return limit.below;
+  if (limit?.above && value > limit.above.value) return limit.above;
+}
+
 /** Urgent values without a range must rank first. A finite magnitude survives JSON serialization. */
 function urgentDeviation(markerKey: string, value: number): number {
   const limit = urgentLimits[markerKey];

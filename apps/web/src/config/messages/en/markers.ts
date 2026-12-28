@@ -8,6 +8,10 @@ export const markers = {
       `Your ${name} is ${side} the optimal range, but in the watch range.`,
     risk: (name: string, side: string, range: string) =>
       `Your ${name} is ${side} the ${range} range. Speak with a doctor about this value.`,
+    urgent: "This result needs urgent attention. See a doctor today.",
+    missing: "Speak with a doctor about this value.",
+    scoredUnknown:
+      "MediWise could not read the lab range. Your score can count this value as 20 points.",
     unknown: "MediWise did not score this value. No calibrated range applies to your profile.",
   },
   header: {
