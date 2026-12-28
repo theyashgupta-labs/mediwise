@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { requestFailed } from "@/common/utils/problem-error";
 import { deleteReport } from "../api";
 
 /**
@@ -10,7 +11,10 @@ import { deleteReport } from "../api";
 export function useDeleteReport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: deleteReport,
+    mutationFn: (id: string) => {
+      if (navigator.onLine === false) requestFailed();
+      return deleteReport(id);
+    },
     networkMode: "always",
     onSuccess: (_data, id) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });

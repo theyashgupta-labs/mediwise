@@ -1,6 +1,7 @@
 import type { ProfileInput, ProfileUpdate } from "@mediwise/shared";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downloadFile } from "@/common/utils/download";
+import { requestFailed } from "@/common/utils/problem-error";
 import { ensureLoaderQuery } from "@/config/query-client";
 import { createProfile, deleteProfile, exportProfileCsv, getProfiles, updateProfile } from "../api";
 import type { Profile } from "../types";
@@ -35,7 +36,10 @@ export function useProfileMutations() {
       onSuccess,
     }),
     remove: useMutation({
-      mutationFn: (id: string) => deleteProfile(id),
+      mutationFn: (id: string) => {
+        if (navigator.onLine === false) requestFailed();
+        return deleteProfile(id);
+      },
       networkMode: "always",
       onSuccess,
     }),

@@ -391,28 +391,30 @@ describe("delete account", () => {
     }
   });
 
-  test("deleting an account offline shows an alert and does not retry on reconnect", async () => {
+  test("deleting an account offline sends no DELETE, even after reconnect", async () => {
     const requests = fakeNetwork({
       "GET /me": () => me,
       "GET /profiles": () => [selfProfile],
-      "DELETE /me": () => Promise.reject(new TypeError("Failed to fetch")),
     });
     const { onlineManager } = await renderApp("/settings");
     await within(region(t.settings.identity.title)).findByText(me.email);
 
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     onlineManager.setOnline(false);
     try {
       const dialog = within(await confirmDelete());
 
       expect((await dialog.findByRole("alert")).textContent).toBe(t.common.requestFailed);
+      expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
       const cancel = dialog.getByRole("button", { name: t.settings.deleteDialog.cancel });
       expect(cancel).toHaveProperty("disabled", false);
       await userEvent.click(cancel);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     } finally {
+      onLine.mockRestore();
       await act(async () => onlineManager.setOnline(true));
     }
-    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
   });
 
   test("a failed delete keeps the dialog open with the API message and keeps the session", async () => {

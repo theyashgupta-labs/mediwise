@@ -171,11 +171,10 @@ test("a processing report skips the list of reports to link", async () => {
   expect(requests.some(({ path }) => path.startsWith("/reports/siblings"))).toBe(false);
 });
 
-test("deleting a report offline shows an alert and does not retry on reconnect", async () => {
+test("deleting a report offline sends no DELETE, even after reconnect", async () => {
   const text = messages.en;
   const requests = familyNetwork({
     [`GET /reports/${report.id}`]: () => report,
-    [`DELETE /reports/${report.id}`]: () => Promise.reject(new TypeError("Failed to fetch")),
   });
   const { onlineManager } = await renderApp(`/reports/${report.id}`);
   await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
@@ -184,19 +183,22 @@ test("deleting a report offline shows an alert and does not retry on reconnect",
     await screen.findByRole("dialog", { name: text.report.deleteDialog.title }),
   );
 
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   onlineManager.setOnline(false);
   try {
     await userEvent.click(dialog.getByRole("button", { name: text.report.deleteDialog.confirm }));
 
     expect((await dialog.findByRole("alert")).textContent).toBe(text.common.requestFailed);
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
     const cancel = dialog.getByRole("button", { name: text.report.deleteDialog.cancel });
     expect(cancel).toHaveProperty("disabled", false);
     await userEvent.click(cancel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   } finally {
+    onLine.mockRestore();
     await act(async () => onlineManager.setOnline(true));
   }
-  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
 });
 
 test("the delete dialog shows the conflict when a read is still active", async () => {

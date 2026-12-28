@@ -470,31 +470,31 @@ test("a pack confirmed by me after a lost response gets a new purchase id once s
   expect(ids[1]).not.toBe(ids[0]);
 });
 
-test("clearing chat offline shows an alert and does not retry on reconnect", async () => {
+test("clearing chat offline sends no DELETE, even after reconnect", async () => {
   const t = messages.en.assistant;
-  const requests = network([answered], {
-    [`DELETE /profiles/${selfProfile.id}/questions`]: () =>
-      Promise.reject(new TypeError("Failed to fetch")),
-  });
+  const requests = network([answered]);
   const { onlineManager } = await renderApp("/ask");
   await screen.findByText(answered.question);
   await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
   await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
   const dialog = within(await screen.findByRole("dialog", { name: t.clearDialog.title }));
 
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   onlineManager.setOnline(false);
   try {
     await userEvent.click(dialog.getByRole("button", { name: t.clearDialog.confirm }));
 
     expect((await dialog.findByRole("alert")).textContent).toBe(messages.en.common.requestFailed);
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
     const cancel = dialog.getByRole("button", { name: t.clearDialog.cancel });
     expect(cancel).toHaveProperty("disabled", false);
     await userEvent.click(cancel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   } finally {
+    onLine.mockRestore();
     await act(async () => onlineManager.setOnline(true));
   }
-  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
 });
 
 test("an answer cleared while waiting leaves the thread empty and resets the draft", async () => {

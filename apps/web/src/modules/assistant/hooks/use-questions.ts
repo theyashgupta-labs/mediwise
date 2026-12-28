@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { requestFailed } from "@/common/utils/problem-error";
 import { askQuestion, clearQuestions, flagQuestion, listQuestions } from "../api";
 import type { Question } from "../types";
 
@@ -65,7 +66,10 @@ export function useFlagQuestion(profileId: string) {
 export function useClearQuestions(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => clearQuestions(profileId),
+    mutationFn: () => {
+      if (navigator.onLine === false) requestFailed();
+      return clearQuestions(profileId);
+    },
     networkMode: "always",
     onMutate: () =>
       [...pendingIds].filter(([key]) => key.startsWith(`${profileId}:`) && !inFlight.has(key)),
