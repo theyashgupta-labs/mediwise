@@ -776,6 +776,21 @@ describe("linked scans", () => {
     "A 45 mm, thin walled, similar one in the liver.",
     "A four and a half cm, thin walled and similar one in the liver.",
     delayedSite + liverSize,
+    "A larger 45 mm x 30 mm one is seen in the liver.",
+    "A larger 45 by 30 mm one is seen in the liver.",
+    "A larger 45-mm one is seen in the liver.",
+    "A larger, 45 x 30 mm one is seen in the liver.",
+    "A larger (45 x 30 mm) one is seen in the liver.",
+    "Many more are seen in the liver. The largest measures 45 mm.",
+    "A couple more are seen in the liver, largest 45 mm.",
+    "A 45 mm in the liver, thin walled, similar one.",
+    "A 45 mm, in the liver, similar one.",
+    "Another is seen. Spleen is bulky. It is in the liver. Liver measures 45 mm.",
+    "Another is seen, away from the kidney. It is in the liver and measures 45 mm.",
+    "Seven more are seen in the liver. Liver measures 45 mm.",
+    "2 more views of the liver were obtained. A thin walled one is seen. It measures 45 mm.",
+    "The other kidney is normal. A 45 mm one is seen.",
+    "Other solid organs are normal. A 45 mm one is seen in the liver.",
   ])("a large second cyst keeps the alert open in %j", (description) => {
     expect(kidneySettlement(cleared + description)).toBeUndefined();
     expect(kidneySettlement(description)?.state).toBe("settled");
@@ -917,6 +932,7 @@ describe("linked scans", () => {
     ["findings", "Renal cyst.\nNo free fluid.\n"],
     ["findings", "Renal cyst 12 mm. Another in liver. No free fluid. Liver measures 29 mm."],
     ["findings", "Cyst. Another. Liver. Four cm. Similar. Kidney. 45 mm. "],
+    ["findings", "Cyst 12 mm. " + ",".repeat(19_900) + " similar one."],
     [
       "findings",
       "Cyst 12 mm. A 29 mm," +

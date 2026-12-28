@@ -339,7 +339,7 @@ function wideCandidates(
 }
 
 const cystReference =
-  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)* ?(?:mm|cm) )?one)\b/i;
+  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|few|several|a number|many|multiple|numerous|some|couple|dozen) more|one (?:is )?also|(?:smaller|larger|identical),? (?:\(?\d+(?:\.\d+)?(?:(?:[ -]?(?:mm|cm))? ?(?:[x×*]|by) ?\d+(?:\.\d+)?)*[ -]?(?:mm|cm)\)? )?one)\b/i;
 
 function referencedCystCandidates(text: string, says: RegExp, limit: number) {
   if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
@@ -365,7 +365,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
         .replace(/\bmyometrium\b/gi, "uterus")
         .replace(/\blower pole\b/gi, "kidney"),
     );
-    if (needsNext && named.length) {
+    if (named.length && (needsNext || (organs.size && /^ ?(?:it|they|these)\b/i.test(sentence)))) {
       for (const { site } of named) organs.add(site);
       needsNext = false;
     }
@@ -383,7 +383,10 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
         let afterOrgan = 0;
         for (const separator of prefix.matchAll(/,| and /gi)) {
           const next = separator.index + separator[0].length;
-          if (sitesOf(prefix.slice(part, separator.index)).length) afterOrgan = next;
+          const segment = prefix.slice(part, separator.index);
+          if (sitesOf(segment).length && !/^\s*(?:an?|in|within)\b/i.test(segment)) {
+            afterOrgan = next;
+          }
           part = next;
         }
         sizeText = rest.slice(part);
