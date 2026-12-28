@@ -420,9 +420,45 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
   });
 
-  test.each(["4 cm", "four cm"])("a cyst of %s stated as gone still raises the alert", (size) => {
+  test.each(["4 cm", "four cm"])("a cyst of %s stated as gone raises no alert", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
-    expect(alertLine([line])).toBe(line);
+    expect(alertLine([line])).toBeUndefined();
+  });
+
+  test.each(["The cyst of 4 cm is no longer seen.", "cyst of four cm has resolved"])(
+    "%j neither confirms nor settles an earlier alert",
+    (line) => {
+      expect(twoReports("4 cm cyst.", line)).toBeUndefined();
+      expect(twoReports(line, "4 cm cyst.")).toBeUndefined();
+    },
+  );
+
+  test("a second cyst in either section preserves the earlier and later alerts", () => {
+    const result = "The cyst of 4 cm is no longer seen.";
+    const other = "A second cyst remains.";
+    for (const detail of [{ impression: other }, { findings: other }]) {
+      const study = { ...earlierStudy!, result, impression: null, ...detail };
+      const current = { ...earlier, studies: [study] };
+      const visit = laterWith({ studies: [study] });
+      expect(settleFinding(alert, current, [visit])).toMatchObject({
+        state: "confirmed",
+        earlier: result,
+        later: result,
+      });
+    }
+  });
+
+  test("a sized resolution after a normal scan cannot leave a new settlement", () => {
+    const study = { ...earlierStudy!, impression: "4 cm cyst." };
+    const current = { ...earlier, studies: [study] };
+    const normal = laterWith({
+      date: "2025-03-01",
+      studies: [{ ...study, impression: "Normal." }],
+    });
+    const impression = "The cyst of 4 cm has resolved.";
+    const repeat = laterWith({ studies: [{ ...study, impression }] });
+    expect(settleFinding(alert, current, [normal])?.state).toBe("settled");
+    expect(settleFinding(alert, current, [normal, repeat])).toBeUndefined();
   });
 
   test.each(["four ", "four and a half ", "four-", "4 by ", "1".repeat(50) + " "])(

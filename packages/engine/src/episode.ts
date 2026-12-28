@@ -138,7 +138,7 @@ export function buildEpisode(visits: EpisodeVisit[]) {
     ];
   });
   const outstandingStudies = studies.flatMap(({ visit, study }) => {
-    const line = alertLine([study.result, study.impression]) ?? null;
+    const line = alertLine([study.result, study.impression], study.findings) ?? null;
     const once = studies.filter((other) => sameStudy(other.study, study)).length <= 1;
     const watched = line !== null || study.measurements.some(({ status }) => flagged(status));
     if (!watched || !once) return [];

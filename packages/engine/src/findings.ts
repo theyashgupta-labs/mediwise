@@ -251,7 +251,9 @@ function alertText(name: string, line: string) {
 function alertFindings(current: Visit) {
   return current.studies.flatMap((study) => {
     const line =
-      study.kind === "examination" ? undefined : alertLine([study.result, study.impression]);
+      study.kind === "examination"
+        ? undefined
+        : alertLine([study.result, study.impression], study.findings);
     if (!line) return [];
     const name = studyKindNames[study.kind] ?? "test";
     return [

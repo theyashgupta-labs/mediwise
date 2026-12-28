@@ -708,6 +708,16 @@ describe("study alerts", () => {
     expect(findings[0]?.kind).toBe("study_alert");
   });
 
+  test("a resolved cyst gives a study alert only when findings suggest another cyst", () => {
+    const impression = "The cyst of 4 cm is no longer seen.";
+    const clear = withStudy({ impression, findings: "No free fluid." });
+    const other = withStudy({ impression, findings: "Another is seen in the liver." });
+    expect(buildFindings(clear, [], []).findings.some((row) => row.kind === "study_alert")).toBe(
+      false,
+    );
+    expect(buildFindings(other, [], []).findings[0]?.kind).toBe("study_alert");
+  });
+
   test("a pathology result line is checked with its impression", () => {
     const { findings } = buildFindings(
       withStudy({
