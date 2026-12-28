@@ -81,11 +81,17 @@ export async function getOrder(userId: string, id: string) {
   const order = await repo.findUserOrder(userId, id);
   if (!order) throw new AppError(404, "We could not find this order");
   const { status, credits } = order;
-  const { partialRefund, refundUnclear } =
-    status === "refunded"
-      ? paymentRule(order, await repo.findOrderLedger(userId, id))
-      : { partialRefund: false, refundUnclear: false };
-  return { id: order.id, status, credits, partialRefund, refundUnclear };
+  if (status !== "refunded") {
+    return { id: order.id, status, credits, partialRefund: false, refundUnclear: false };
+  }
+  const rule = paymentRule(order, await repo.findOrderLedger(userId, id));
+  return {
+    id: order.id,
+    status,
+    credits,
+    partialRefund: rule.partialRefund,
+    refundUnclear: rule.status === "paid" || rule.refundUnclear,
+  };
 }
 
 /** Acknowledge unrelated events to stop provider retries. */
@@ -109,8 +115,9 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
     );
   }
   if (event.kind === "paid") {
-    if (await repo.recordPurchase(order, event.paymentId)) {
-      log.info(`payment credited order=${order.id} credits=${order.credits}`);
+    const credited = await repo.recordPurchase(order, event.paymentId);
+    if (credited) {
+      log.info(`payment credited order=${order.id} credits=${credited.credits}`);
     }
     return;
   }
@@ -122,7 +129,10 @@ export async function handleWebhook(rawBody: string, header: (name: string) => s
       Math.min(order.credits, Math.round((order.credits * totalPaise) / order.amount)),
     event.paymentId,
   );
-  if (credits !== undefined) {
+  if (credits === undefined) return;
+  if (credits < 0) {
+    log.info(`refund restored order=${order.id} credits=${-credits}`);
+  } else {
     log.info(`refund debited order=${order.id} credits=${credits}`);
   }
 }

@@ -117,6 +117,20 @@ test("a matching payment records the purchase without an error", async () => {
   expect(log.error).not.toHaveBeenCalled();
 });
 
+test.each([
+  { debit: -3, action: "restored", credits: 3 },
+  { debit: 0, action: "debited", credits: 0 },
+  { debit: 5, action: "debited", credits: 5 },
+])("a debit of $debit logs $credits credits as $action", async ({ debit, action, credits }) => {
+  repo.findOrderById.mockResolvedValueOnce({ id: orderId, amount: 19900, credits: 5 });
+  repo.recordRefund.mockResolvedValueOnce(debit);
+  const info = vi.spyOn(log, "info");
+  await sendWebhook(refundBody);
+  expect(info).toHaveBeenCalledExactlyOnceWith(
+    `refund ${action} order=${orderId} credits=${credits}`,
+  );
+});
+
 test("a partial refund records one refund without errors or warnings", async () => {
   repo.findOrderById.mockResolvedValueOnce({ id: orderId, amount: 39800, credits: 10 });
   await sendWebhook(refundBody);

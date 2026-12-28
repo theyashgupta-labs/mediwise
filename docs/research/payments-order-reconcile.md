@@ -141,12 +141,15 @@ Investigate any false result manually. Never substitute another ID. The command 
 
 ### Deletion and export
 
-Deletion locks the account, clears order owners, then clears ledger owners and notes. It records deletion before removing sign-in.
-See `A/modules/me/me.service.ts:42-47`, `A/modules/me/me.repo.ts:92-102,122-127,143-154` and `A/db/migrations/0035_unlink_deleted_accounts.sql:1-12`.
-Keep order-only jobs. Both ledger methods use the owner from the locked row (`P/payments.repo.ts:35-53,70-81`).
+Deletion locks the account, clears order owners, then clears ledger owners. It records deletion before removing sign-in.
+If an order has a refund but no purchase, the refund note keeps only the amount in paise.
+The row has no account ID and the note has no payment ID. A later purchase applies that amount.
+Deletion clears all other ledger notes.
+See `A/modules/me/me.service.ts:42-47`, `A/modules/me/me.repo.ts:93-124,144-149,165-176` and `A/db/migrations/0035_unlink_deleted_accounts.sql:1-12`.
+Keep order-only jobs. Both ledger methods use the owner from the locked row (`P/payments.repo.ts:130-195,198-228`).
 If deletion wins, record the financial event with null owner. If the writer wins, deletion clears its link.
 Never restore the owner. Refer any payment for a deleted account to Yash for private review.
-The owner export includes even unsuccessful local attempts. Keep its fields unchanged and exclude jobs and sessions (`A/modules/me/me.routes.ts:30-32`, `A/modules/me/me.repo.ts:231-257,334-343`).
+The owner export includes even unsuccessful local attempts. Keep its fields unchanged and exclude jobs and sessions (`A/modules/me/me.routes.ts:30-32`, `A/modules/me/me.repo.ts:253-280,356-370`).
 
 ## Migration SQL | NEEDS APPROVAL OF YASH
 

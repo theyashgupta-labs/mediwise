@@ -91,7 +91,9 @@ async function purchaseForCheck(order: Order, ids: string[], refunded: Set<strin
     return ids.find((id) => !refunded.has(id));
   });
   if (inserted) {
-    log.info(`payment credited order=${order.id} source=reconcile_payment`);
+    log.info(
+      `payment credited order=${order.id} source=reconcile_payment credits=${inserted.credits}`,
+    );
   }
   const purchase = await repo.findPurchase(order.id);
   if (!inserted && !purchase) {
@@ -153,7 +155,11 @@ export async function reconcilePayment(orderId: string, runAfter: Date) {
       return recorded ? paymentId : undefined;
     });
     if (credited === undefined) needsReview = true;
-    if (credited) log.info(`payment credited order=${orderId} source=reconcile_payment`);
+    if (credited) {
+      log.info(
+        `payment credited order=${orderId} source=reconcile_payment credits=${credited.credits}`,
+      );
+    }
   }
   if (needsReview) alert(orderId, "refund");
 }
@@ -182,8 +188,9 @@ export async function recordReviewedPurchase(orderId: string, paymentId: string)
   if (!matches(payment, order) || !matchesDashboardId(payment.cf_payment_id, paymentId)) {
     throw new PaymentFailure("mismatch");
   }
-  if (!(await repo.recordPurchase(order, paymentId))) {
+  const credited = await repo.recordPurchase(order, paymentId);
+  if (!credited) {
     throw new PaymentFailure("ledger");
   }
-  log.info(`payment credited order=${orderId} source=operator`);
+  log.info(`payment credited order=${orderId} source=operator credits=${credited.credits}`);
 }
