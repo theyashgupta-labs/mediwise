@@ -764,6 +764,8 @@ describe("linked scans", () => {
   const smallCyst = "Right renal cyst 12 mm.";
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
+  const overlappingSizes =
+    "A 12 mm-sized one, the left one measuring 45 mm is seen in the left kidney.";
 
   const measuredReferences = [
     "The left one measuring 45 mm is seen in the left kidney.",
@@ -795,6 +797,18 @@ describe("linked scans", () => {
       "The other one measuring four cm is seen in the left kidney.",
       "An anechoic area is present in each kidney. The right one measures four cm.",
       "A focus is seen in each kidney. The lt. one measures 45 mm.",
+      overlappingSizes,
+      "Anechoic foci are seen in both kidneys. The right kidney shows a 12 mm-sized one, the left one measuring 45 mm.",
+      "Anechoic foci are seen in both kidneys. The left one measures 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "One is visualised in the liver measuring 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "A smaller focus is visualised in the liver measuring 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "A 12 mm-sized one, the upper one measuring 45 mm is seen in the liver.",
+      "The left one, measuring 45 mm, is seen in the left kidney.",
+      "Anechoic foci in both kidneys with no internal vascularity. The left one measures 45 mm.",
+      "Anechoic foci are seen in both kidneys, the left one measures 45 mm.",
+      "The liver shows 4.5 and 1.2 cm ones.",
+      "The liver shows 45, 20 and 12 mm ones.",
+      "One measuring 4 to 2 cm is seen in the liver.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
     });
@@ -823,9 +837,23 @@ describe("linked scans", () => {
       "Both kidneys are normal. The rt. one measures 98 mm.",
       "No foci are seen in either kidney. The left one measures 101 mm.",
       "The areas in both kidneys are normal. The right one measures 98 mm.",
+      "Both kidneys are seen in normal position, the left one measures 101 mm.",
+      "Both ovaries are identified in the pelvis, the right one measures 32 x 20 mm.",
+      "Both kidneys are seen within the renal fossae, the rt. one measures 98 mm.",
+      "Focal area of fatty sparing is seen in the liver. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Visualised areas of the pancreas are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
     ])("the cyst alert stays settled for %j", (line) => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
+
+    if (field !== "findings") {
+      test.each([
+        "Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
+        "Right renal cyst 12 mm, Bosniak 1.",
+      ])("unrelated numbers leave the alert settled in %j", (text) => {
+        expect(cystSettlement(text)?.state).toBe("settled");
+      });
+    }
   });
 
   test.each(["impression", "result"] as const)(
@@ -1233,6 +1261,7 @@ describe("linked scans", () => {
 
   test.each([
     ["impression", cleared + "One measuring 29 mm is seen in the spleen. "],
+    ["findings", cleared + overlappingSizes + " "],
     ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. "],
     ["findings", cleared + "The right one measuring 29 mm is seen in the right kidney. "],
     ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
@@ -1286,6 +1315,12 @@ describe("linked scans", () => {
       expect(Date.now() - start).toBeLessThan(2000);
     },
   );
+
+  test("a digit size beyond 20,000 impression characters keeps the alert open", () => {
+    const text = repeatedFindings("Normal study.\n", 20_000) + "\nOne measuring 45 mm.";
+    const { current, visits } = afterNormalScan("impression", text);
+    expect(settleFinding(alert, current, visits)).toBeUndefined();
+  });
 
   test("a cyst size in words beyond 20,000 impression characters keeps the alert open", () => {
     const text = repeatedFindings("Normal study.\n", 20_000) + "\nRight renal cyst of four cm.";
