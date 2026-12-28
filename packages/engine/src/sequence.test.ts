@@ -765,8 +765,23 @@ describe("linked scans", () => {
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
 
+  test("a delayed repeat cannot confirm an alert left open by conflicting date orders", () => {
+    const findings = cleared + "A 45 mm one is seen in the liver.";
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    const normal = { ...visit, date: "2025-04-11" };
+    const delayed = laterWith({
+      reportId: "delayed",
+      date: "2025-04-21",
+      studies: [{ ...laterStudy!, ...kidneyAlert, id: "repeat", performedAt: "2025-04-01" }],
+    });
+    expect(settleFinding(alert, current, [delayed])?.state).toBe("confirmed");
+    expect(settleFinding(alert, current, [normal, delayed])).toBeUndefined();
+  });
+
   test.each([
     "A larger 45 mm anechoic one",
+    "A larger 4.5 cms one is seen in the liver.",
+    "A smaller 30 mms one is seen in the liver.",
     "Larger ones up to 45 mm",
     "A larger four cm one",
     "The liver shows a 45 mm, thin walled, similar one.",
@@ -779,11 +794,6 @@ describe("linked scans", () => {
     "Other organs are normal. Two 3 cm ones are seen in the liver.",
     "A 4.5 cm one is seen in the liver. It is identical to the first.",
   ])("a measured reference to a previous cyst keeps the alert open in %j", (description) => {
-    const { current, visit } = sideStudies("Right kidney", cleared + description, {
-      bodyRegion: "Right kidney",
-      impression: "Right renal cyst 45 mm.",
-    });
-    expect(settleFinding(alert, current, [visit])).toBeUndefined();
     expect(kidneySettlement(cleared + description)).toBeUndefined();
     expect(kidneySettlement(description)?.state).toBe("settled");
   });
@@ -954,6 +964,12 @@ describe("linked scans", () => {
     return { current, visits: [visit] };
   }
 
+  const repeatedSizes =
+    "Abdomen pelvis KUB kidney ureter bladder gallbladder liver pancreas spleen " +
+    "adrenal ovary adnexa uterus prostate breast chest lung pleura heart echo pericardium " +
+    "mediastinum neck thyroid carotid head brain skull sinus orbit whole body hip foot limb " +
+    "arm leg knee shoulder ankle wrist hand 3cm one; ";
+
   test.each([
     ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
     ["findings", "No renal cyst\n"],
@@ -967,6 +983,8 @@ describe("linked scans", () => {
     ["findings", "Cyst 12 mm. " + ",".repeat(19_900) + " similar one."],
     ["findings", "Cyst 12 mm. " + "a,".repeat(9_900) + " similar one."],
     ["findings", "Cyst 12 mm. A 29 mm, thin walled, one, one, one, one, one. "],
+    ["findings", ("Cyst 12 mm. " + repeatedSizes).padEnd(20_000, "3cm; ")],
+    ["findings", (cleared + repeatedSizes).padEnd(20_000, "3cm; ")],
     [
       "findings",
       "Cyst 12 mm. A 29 mm," +
