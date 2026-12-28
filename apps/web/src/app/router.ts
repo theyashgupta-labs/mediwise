@@ -41,6 +41,7 @@ supabase.auth.onRefreshOutage(() => void router.invalidate());
 let lastUserId: string | undefined;
 
 function dropAccountData() {
+  clearAskDraft();
   signInUnavailable.set(undefined);
   clearLocaleSaveError();
   void clearSharedFiles();

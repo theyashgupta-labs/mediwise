@@ -694,6 +694,7 @@ test.each([
   "meta click on full page",
   "a navigation elsewhere before /ask mounts",
   "sign-out before /ask mounts",
+  "sign-out without a login navigation event",
 ])("a later visit to Ask has an empty input after %s", async (event) => {
   const t = messages.en;
   const draft = "Sample question";
@@ -712,7 +713,19 @@ test.each([
     expect(location.pathname).toBe("/reports");
   } else {
     askDraft.set(draft);
-    if (event === "sign-out before /ask mounts") {
+    if (event === "sign-out without a login navigation event") {
+      const router = window.__TSR_ROUTER__;
+      if (!router) throw new Error("Missing app router");
+      const login = vi.spyOn(router, "navigate").mockResolvedValue(undefined);
+      try {
+        const key = "sb-localhost-auth-token";
+        fireEvent(window, new StorageEvent("storage", { key, newValue: null }));
+        expect(login).toHaveBeenCalledWith({ to: "/login" });
+        expect(askDraft.get()).toBeUndefined();
+      } finally {
+        login.mockRestore();
+      }
+    } else if (event === "sign-out before /ask mounts") {
       const key = "sb-localhost-auth-token";
       const session = localStorage.getItem(key);
       if (!session) throw new Error("Missing test session");
