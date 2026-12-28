@@ -1,5 +1,5 @@
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
+import { Outlet, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
 import { useOnline } from "@/common/hooks/use-online";
@@ -13,7 +13,7 @@ import { AppBreadcrumb } from "./app-breadcrumb";
 import { AppHeader } from "./app-header";
 import { AppTopBar } from "./app-top-bar";
 import { MobileTabBar } from "./mobile-tab-bar";
-import { isTypingTarget, resolveShortcut } from "./nav";
+import { isTypingTarget, pageTrail, resolveShortcut } from "./nav";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { SiteFooter } from "./site-footer";
 import { UpdateLine } from "./update-line";
@@ -75,6 +75,20 @@ function ShellContent() {
   const [pageKey, setPageKey] = useState(0);
   useEffect(() => onRefreshOutage(() => setPageKey((key) => key + 1)), []);
   const t = useT();
+  const pageName = useMatches({
+    select: (matches) => {
+      if (matches.some((match) => match.status === "notFound" || match._notFound)) return;
+      const match = matches.at(-1);
+      return match && pageTrail(match.routeId).at(-1)?.page.name;
+    },
+  });
+  const title = pageName ? `${t.shell.pages[pageName]} · MediWise` : "MediWise";
+  useEffect(() => {
+    document.title = title;
+    return () => {
+      document.title = "MediWise";
+    };
+  }, [title]);
   useShellShortcuts(setShowShortcuts);
   useRecheckOnReconnect();
   const online = useOnline();

@@ -4,6 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { router } from "@/app/router";
+import { setLocale } from "@/common/hooks/use-locale";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import { formatCount } from "@/config/messages/locales";
@@ -38,6 +39,85 @@ vi.setConfig({ testTimeout: 15_000 });
 afterEach(() => {
   vi.restoreAllMocks();
   resetApp();
+});
+
+test("the tab title follows navigation from Home to Reports", async () => {
+  familyNetwork();
+  const { navigate } = await renderApp("/");
+  await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+  await navigate("/reports");
+  await waitFor(() => expect(document.title).toBe("Reports · MediWise"));
+});
+
+test("switching to Hindi translates the tab title without navigation", async () => {
+  familyNetwork({
+    "PUT /auth/v1/user": (request) => ({ id: me.userId, user_metadata: request.body }),
+  });
+  await renderApp("/");
+  await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+  await act(async () => {
+    await setLocale("hi");
+  });
+  expect(location.pathname).toBe("/");
+  expect(document.title).toBe("होम · MediWise");
+});
+
+test("report and marker tab titles omit private names and route parameters", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c1";
+  const path = `/reports/${id}`;
+  const title = "Winter panel";
+  const name = "Sample hormone";
+  familyNetwork({
+    [`GET ${path}`]: () => ({
+      id,
+      profileId: selfProfile.id,
+      status: "failed",
+      header: { title },
+      labs: [],
+      files: { otherDocuments: [], images: [], duplicates: [], identityRemoved: false },
+    }),
+    [`GET ${path}/markers/tsh`]: () => ({
+      report: { id, title },
+      profile: selfProfile,
+      marker: { markerKey: "tsh", name, value: null, status: "unknown" },
+      watchRange: null,
+      calibratedSource: null,
+      history: [],
+      knowledge: { whatItIs: "Sample.", whyItMatters: "Sample.", whatMovesIt: "Sample." },
+      sources: [],
+      followUps: [],
+      previous: null,
+      next: null,
+    }),
+  });
+  const { navigate } = await renderApp(path);
+  await screen.findAllByTitle(title);
+  expect(document.title).toBe("Report · MediWise");
+  await navigate(`${path}/markers/tsh`);
+  await screen.findAllByTitle(name);
+  expect(document.title).toBe("Marker · MediWise");
+});
+
+test.each(["/unknown-page", "/admin", "/settings/foo"])(
+  "a 404 at %s restores the plain tab title",
+  async (path) => {
+    familyNetwork({ "GET /admin/failed-reports": () => problem(404, "Not Found") });
+    const { navigate } = await renderApp("/");
+    await waitFor(() => expect(document.title).toBe("Home · MediWise"));
+    await navigate(path);
+    await screen.findByRole("heading", { name: "We could not find this page" });
+    expect(document.title).toBe("MediWise");
+  },
+);
+
+test("signing out restores the plain tab title on login", async () => {
+  familyNetwork({ "POST /auth/v1/logout": () => new Response(null, { status: 204 }) });
+  await renderApp("/settings");
+  await waitFor(() => expect(document.title).toBe("Settings · MediWise"));
+  await userEvent.click(await screen.findByTestId("profile-menu"));
+  await userEvent.click(await screen.findByTestId("sign-out"));
+  await screen.findByTestId("auth-password");
+  expect(document.title).toBe("MediWise");
 });
 
 describe.each(["en", "hi"] as const)("the shell in %s", (locale) => {
