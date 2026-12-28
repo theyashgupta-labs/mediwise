@@ -105,6 +105,7 @@ test("the privacy policy states retention, rights, transfers, breach notice, reg
   for (const fact of [
     "until you delete them or you delete your account",
     "tax law requires them",
+    "we keep its amount without your account ID",
     "older than 1 hour",
     "as a JSON file",
     "within 30 days",
