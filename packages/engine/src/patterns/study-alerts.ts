@@ -136,7 +136,7 @@ const decimal = new RegExp(
 const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
 const bracket = new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g");
 
-function writtenSizesToDigits(sentence: string) {
+export function writtenSizesToDigits(sentence: string) {
   const values = (text: string) => text.split(/[x×*]/).map(Number).join("x");
   return sentence
     .toLowerCase()

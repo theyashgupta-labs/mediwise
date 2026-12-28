@@ -13,6 +13,7 @@ import {
   sentencesOf,
   studyAlertRules,
   withoutSizes,
+  writtenSizesToDigits,
 } from "./patterns/study-alerts.js";
 import { covers, side, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
@@ -336,6 +337,58 @@ function wideCandidates(
   return candidates;
 }
 
+const cystReference =
+  /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:one|two|three|few|several|a number) more|one (?:is )?also|(?:smaller|larger|identical) (?:\d+(?:\.\d+)? ?(?:mm|cm) )?one)\b/i;
+
+function referencedCystCandidates(text: string, says: RegExp, limit: number) {
+  if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
+  const normalized = text.replace(/\b(seg|max|dia|diam)\./gi, "$1");
+  const organs = new Set<string>();
+  const candidates = [];
+  let seenCyst = false;
+  let previous: string[] = [];
+  let needsNext = false;
+  for (const raw of normalized.split(/(?<=\.)\s+|;\s*/)) {
+    const sentence = raw.replace(/\s+/g, " ");
+    if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
+    let start = 0;
+    if (!seenCyst) {
+      const cyst = says.exec(sentence);
+      if (!cyst) continue;
+      start = cyst.index + cyst[0].length;
+      seenCyst = true;
+    }
+    const named = sitesOf(
+      sentence
+        .replace(/\b(?:(?:right|left|caudate) lobe|seg(?:ment)? (?:[ivx]+|\d)[ab]?)\b/gi, "liver")
+        .replace(/\bmyometrium\b/gi, "uterus")
+        .replace(/\blower pole\b/gi, "kidney"),
+    );
+    if (needsNext) {
+      for (const { site } of named) organs.add(site);
+      needsNext = false;
+    }
+    const rest = sentence.slice(start);
+    const reference = cystReference.exec(rest);
+    const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
+    let sizeText = context.some((site) => organs.has(site)) ? sentence : "";
+    if (reference) {
+      for (const site of context) organs.add(site);
+      needsNext = !named.length;
+      const prefix = rest.slice(0, reference.index).toLowerCase();
+      const and = prefix.lastIndexOf(" and ");
+      sizeText ||= rest.slice(Math.max(prefix.lastIndexOf(",") + 1, and < 0 ? 0 : and + 5));
+    }
+    if (sizeText && largestMm(writtenSizesToDigits(sizeText)) >= limit) {
+      const found = new Set(["cyst"]);
+      candidates.push({ sentence, found });
+      for (const site of context) candidates.push({ sentence: site, found });
+    }
+    previous = context;
+  }
+  return candidates;
+}
+
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
 function findingCandidates(text: string) {
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
@@ -369,6 +422,9 @@ function findingCandidates(text: string) {
       .filter(Boolean);
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
+      if (key === "cyst" && variant === normalized) {
+        candidates.push(...referencedCystCandidates(variant, says, minSizeMm));
+      }
       const emitted = new Map<number, string[]>();
       const run: string[] = [];
       let first: number | undefined;
