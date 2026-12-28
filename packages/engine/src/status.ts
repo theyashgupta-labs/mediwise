@@ -251,6 +251,37 @@ export function trendDirection(
   return after < before ? "improving" : "worsening";
 }
 
+/**
+ * Checks for visible worsening beyond urgent limits on a risk row with no stored range.
+ *
+ * @remarks
+ * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
+ * Urgent limits apply only in the catalog unit.
+ */
+export function rowTrendDirection(
+  entry: Marker,
+  previous: number,
+  latest: number,
+  row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
+  optimal = { low: row.calibratedLow, high: row.calibratedHigh },
+): TrendDirection {
+  if (
+    row.status === "risk" &&
+    row.unit === entry.unit &&
+    row.calibratedLow === null &&
+    row.calibratedHigh === null
+  ) {
+    const limit = urgentLimits[entry.key];
+    if (limit && !roundsToNoChange(previous, latest, entry.precision)) {
+      const low = limit.below?.value ?? -Infinity;
+      const high = limit.above?.value ?? Infinity;
+      if ((latest < low && latest < previous) || (latest > high && latest > previous))
+        return "worsening";
+    }
+  }
+  return trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+}
+
 /** Finds the first catalog text rule that matches a printed text result. */
 export function findTextRule(entry: Marker, text: string): TextRule | undefined {
   return entry.textRules?.find(({ pattern }) => new RegExp(pattern, "i").test(text.trim()));

@@ -1,9 +1,17 @@
 /** @vitest-environment jsdom */
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { messages } from "@/test/messages";
-import { fakeNetwork, me, renderApp, resetApp, selfProfile } from "@/test/render-app";
+import {
+  fakeNetwork,
+  me,
+  memberProfile,
+  renderApp,
+  resetApp,
+  selfProfile,
+  switchProfile,
+} from "@/test/render-app";
 
 afterEach(resetApp);
 
@@ -35,3 +43,25 @@ test("editing the page draft keeps the input and thread mounted", async () => {
   expect(screen.getByRole("log")).toBe(thread);
   expect(screen.getByText(t.left(5))).toBeTruthy();
 }, 15000);
+
+test("the full-page link keeps a typed question out of another profile", async () => {
+  const t = messages.en.assistant;
+  fakeNetwork({
+    "GET /me": () => ({ ...me, questionsLeft: 5, assistant: { ...me.assistant, enabled: true } }),
+    "GET /profiles": () => [selfProfile, memberProfile],
+    "GET /reports": () => ({ items: [], nextCursor: null }),
+    [`GET /profiles/${selfProfile.id}/questions`]: () => [],
+    [`GET /profiles/${memberProfile.id}/questions`]: () => [],
+  });
+  await renderApp("/reports");
+  await userEvent.click(await screen.findByTestId("ask-launcher"));
+  await screen.findByText(t.titleFor(selfProfile.name));
+  await userEvent.type(screen.getByTestId("assistant-input"), "Panel question");
+  const link = screen.getByRole("link", { name: t.widget.fullPage });
+  localStorage.setItem("activeProfileId", memberProfile.id);
+  fireEvent.click(link);
+  await screen.findByRole("heading", { name: t.titleFor(memberProfile.name) });
+  expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
+  await switchProfile(/Asha Rao/);
+  expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
+}, 15_000);

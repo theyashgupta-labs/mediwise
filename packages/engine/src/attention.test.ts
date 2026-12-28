@@ -33,6 +33,16 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+test("attention shows worsening for critical calcium without a stored range", () => {
+  const visits = [
+    visit("a", "2026-01-05", [row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL")]),
+    visit("b", "2026-03-05", [row("calcium", 5.5, "risk", [null, null], "mg/dL")]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "calcium", group: "risk", direction: "worsening" },
+  ]);
+});
+
 describe("white cell results with reversed lab ranges", () => {
   const count = { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 7 };
   const child = { ...profile, ageYears: 8 };
@@ -329,7 +339,7 @@ test.each([
 ])("a flagged reading ($name) cannot hide a warning", (scenario) => {
   if (scenario.visits) {
     expect(buildPatternTrends(scenario.visits)).toMatchObject([
-      { key: "vitamin_d_bone", change: "new" },
+      { key: "vitamin_d_bone", change: "worsening" },
     ]);
     return;
   }

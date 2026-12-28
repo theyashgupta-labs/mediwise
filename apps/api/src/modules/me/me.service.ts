@@ -2,8 +2,8 @@ import {
   hedgeStoredFinding,
   hedgeStoredQuestion,
   isReversedRange,
+  labRangeUnitChanged,
   noMarkersChecked,
-  normaliseUnit,
   reportVerdict,
   restoreReportFindings,
   reviewStoredAlert,
@@ -224,11 +224,14 @@ export async function exportMe(userId: string, withFiles = false) {
   const findings = await updateReportText(data);
   const markers = (data.markers ?? []).map((marker) => {
     const row = { ...marker };
-    const converted = row.printedUnit
-      ? normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "")
-      : (row.printedValue != null && row.printedValue !== row.value) ||
-        (row.valueText != null && typeof row.value === "number");
-    if (isReversedRange(row.labRangeLow, row.labRangeHigh) && converted) {
+    const replaced =
+      !row.printedUnit &&
+      ((row.printedValue != null && row.printedValue !== row.value) ||
+        (row.valueText != null && typeof row.value === "number"));
+    if (
+      isReversedRange(row.labRangeLow, row.labRangeHigh) &&
+      (replaced || labRangeUnitChanged(row))
+    ) {
       row.labRangeLow = null;
       row.labRangeHigh = null;
     }

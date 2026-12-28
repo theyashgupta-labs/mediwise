@@ -13,7 +13,7 @@ import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js"
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
 import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
-import { storedDeviation, trendDirection } from "./status.js";
+import { rowTrendDirection, storedDeviation } from "./status.js";
 import type {
   FindingDraft,
   FindingKind,
@@ -138,13 +138,7 @@ function changeFinding(
     low: now.row.calibratedLow ?? before.row.calibratedLow,
     high: now.row.calibratedHigh ?? before.row.calibratedHigh,
   };
-  const direction = trendDirection(
-    entry.direction,
-    before.value,
-    now.value,
-    entry.precision,
-    optimal,
-  );
+  const direction = rowTrendDirection(entry, before.value, now.value, now.row, optimal);
   const [was, is] = [before.row.status, now.row.status];
   const moved = was !== null && is !== null && was !== is;
   const outside = [was, is].some((status) => status === "watch" || status === "risk");

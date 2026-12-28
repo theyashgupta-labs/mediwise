@@ -43,6 +43,8 @@ export function AskWidgetContainer({ children }: AskWidgetContainerProps) {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const opener = useRef<HTMLElement | null>(null);
   const [opened, setOpened] = useState<(AskPrefill & { path: string }) | null>(null);
+  if (opened && opened.path !== path) setOpened(null);
+
   /**
    * Opens the widget on the current page.
    *

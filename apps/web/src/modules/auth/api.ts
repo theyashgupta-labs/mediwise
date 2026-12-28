@@ -43,7 +43,13 @@ export async function requireSession({ location }: { location: ParsedLocation })
       void queryClient.resetQueries();
       return;
     }
-    throw redirect({ to: "/login", search: location.href === "/" ? {} : { next: location.href } });
+    const url = new URL(location.href, window.location.origin);
+    let next = location.href;
+    if (url.searchParams.has("q")) {
+      url.searchParams.delete("q");
+      next = url.pathname + url.search + url.hash;
+    }
+    throw redirect({ to: "/login", search: next === "/" ? {} : { next }, replace: true });
   }
   if (data.session) await waitForAccountLocale();
 }

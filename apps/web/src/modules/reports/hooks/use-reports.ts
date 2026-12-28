@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { dropRefused, ensureLoaderQuery } from "@/config/query-client";
+import { dropRefused, ensureLoaderQuery, errorStatus } from "@/config/query-client";
 import { getReport, getReports, getReportSiblings } from "../api";
 import { inProgress, reportPollMs } from "../config/status";
 import type { ReportSummary } from "../types";
@@ -30,7 +30,7 @@ async function invalidateIfReportFinished(
  * Pages through one profile's reports, newest first.
  *
  * @remarks
- * Refetches every 10 seconds while a loaded report is still being read, so its row turns into a score.
+ * Refetches every 10 seconds while a loaded report is still being read, so its row turns into a score. A rate limit slows this to 60 seconds.
  */
 export function useReports(profileId: string | undefined) {
   return useInfiniteQuery({
@@ -50,10 +50,11 @@ export function useReports(profileId: string | undefined) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: Boolean(profileId),
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) => page.items.some((r) => inProgress(r.status)))
-        ? 10_000
-        : false,
+    refetchInterval: ({ state }) => {
+      const pending = state.data?.pages.some((p) => p.items.some((r) => inProgress(r.status)));
+      if (!pending) return false;
+      return errorStatus(state.error) === 429 ? 60_000 : 10_000;
+    },
   });
 }
 

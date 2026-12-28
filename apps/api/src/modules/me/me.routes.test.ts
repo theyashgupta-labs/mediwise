@@ -526,6 +526,13 @@ test.each([
     keep: true,
   },
   {
+    scenario: "a zero repeat that supplies the missing unit",
+    reading: { ...convertedCreatinine, printedUnit: null, value: 0, printedValue: 0 },
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    keep: false,
+  },
+  {
     scenario: "a converted zero",
     reading: { ...convertedCreatinine, value: 0, printedValue: 0 },
     labRangeLow: 104,

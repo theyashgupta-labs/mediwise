@@ -10,6 +10,7 @@ import {
   hedgeStoredQuestion,
   isLabEcg,
   isReversedRange,
+  labRangeUnitChanged,
   localizeAlertText,
   localizeFollowUp,
   localizeSharedText,
@@ -20,7 +21,6 @@ import {
   matchRange,
   mergeEcg,
   noMarkersChecked,
-  normaliseUnit,
   patternText,
   rankMoveFirst,
   rankReportFindings,
@@ -544,17 +544,9 @@ export function egfrEquation(rawName: string) {
   return egfrEquations.find(([, pattern]) => pattern.test(rawName))?.[0] ?? null;
 }
 
-function printedReading(row: StoredMarker) {
-  const { printedValue, printedUnit, unit } = row;
-  if (printedValue === null || !printedUnit) return null;
-  return normaliseUnit(printedUnit) === normaliseUnit(unit ?? "")
-    ? null
-    : { value: printedValue, unit: printedUnit };
-}
-
 function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
   const { labRangeLow: low, labRangeHigh: high } = row;
-  const printed = printedReading(row);
+  const changedUnit = labRangeUnitChanged(row);
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -563,7 +555,10 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     value: row.value,
     valueText: row.valueText,
     unit: row.unit,
-    printed,
+    printed:
+      changedUnit && row.printedValue !== null && row.printedUnit
+        ? { value: row.printedValue, unit: row.printedUnit }
+        : null,
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
@@ -573,7 +568,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
       low !== null && high !== null && isReversedRange(low, high)
         ? {
             printed:
-              row.printedValue === row.value && !printed
+              row.printedValue === row.value && !changedUnit
                 ? { low, high, unit: row.printedUnit ?? row.unit }
                 : null,
           }

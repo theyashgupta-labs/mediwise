@@ -9,12 +9,13 @@ import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   familyNetwork,
+  problem,
   refuseAfterTokenChange,
   renderApp,
   resetApp,
   selfProfile,
 } from "@/test/render-app";
-import { loadReport, useReport, useSiblings } from "./use-reports";
+import { loadReport, useReport, useReports, useSiblings } from "./use-reports";
 
 afterEach(resetApp);
 
@@ -318,3 +319,48 @@ test("a 401 clears the sibling picker and offers retry", async () => {
   expect(result.current.data).toBeUndefined();
   expect(queryClient.getQueryData(["reports", "list", selfProfile.id, "siblings"])).toBeUndefined();
 });
+
+test.each(["poll", "show older"])(
+  "a 429 from %s delays the next list poll for a minute, then success restores ten seconds",
+  async (source) => {
+    vi.useFakeTimers();
+    try {
+      const page = { items: [{ id: "sample", status: "processing" }], nextCursor: "older" };
+      let limited = false;
+      const requests = fakeNetwork({ "GET /reports": () => (limited ? problem(429) : page) });
+      const { result } = renderHook(() => useReports(selfProfile.id), {
+        wrapper: ({ children }) =>
+          createElement(QueryClientProvider, { client: queryClient }, children),
+      });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      await advance(100);
+      expect(result.current.data?.pages).toEqual([page]);
+      expect(result.current.error).toBeNull();
+      limited = true;
+      if (source === "poll") await advance(10_000);
+      else {
+        await act(async () => {
+          const next = result.current.fetchNextPage();
+          await vi.advanceTimersByTimeAsync(100);
+          await next;
+        });
+      }
+      limited = false;
+      await advance(59_800);
+      expect(requests).toHaveLength(2);
+      expect(result.current.error).toMatchObject({ status: 429 });
+      expect(result.current.data?.pages).toEqual([page]);
+      await advance(300);
+      expect(requests).toHaveLength(3);
+      expect(result.current.error).toBeNull();
+      await advance(10_000);
+      expect(requests).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

@@ -4,13 +4,14 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { episodes, profiles } from "../../db/schema.js";
+import { episodes, profiles, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
 import { insertEpisode } from "./episodes.repo.js";
 import { createEpisodeSchema, reportEpisodeSchema } from "./episodes.schemas.js";
 import {
   createEpisode,
+  currentEpisodeSummaryHash,
   deleteEpisode,
   getEpisode,
   listEpisodes,
@@ -62,6 +63,8 @@ test("an episode skips generation at the cap and still returns cached prose", as
   env.CLAUDE_MONTHLY_CAP_CENTS = 0;
   const paused = await getEpisode(userId, id);
   expect(create).not.toHaveBeenCalled();
+  expect(paused).not.toHaveProperty("unchecked");
+  expect(paused).not.toHaveProperty("uncheckedCause");
   expect(paused.summary[0]).toBe("This episode has 1 report from one day.");
   const [stored] = await db.select().from(episodes).where(eq(episodes.id, id));
   expect(stored!.summary).toBeNull();
@@ -72,6 +75,23 @@ test("an episode skips generation at the cap and still returns cached prose", as
 
   env.CLAUDE_MONTHLY_CAP_CENTS = 0;
   expect((await getEpisode(userId, id)).summary).toEqual([prose]);
+  expect(create).toHaveBeenCalledOnce();
+
+  const range = "Lab ranges that we could not read: 1.";
+  const page = "We could not check 1 page.";
+  for (const [verdict, cause] of [
+    [page, undefined],
+    [range, "range"],
+    [`${range} ${page}`, "both"],
+  ] as const) {
+    await db.update(reports).set({ verdict }).where(eq(reports.id, reportIds[0]!));
+    const result = await getEpisode(userId, id);
+    expect(result.unchecked).toBe(true);
+    if (cause) expect(result.uncheckedCause).toBe(cause);
+    else expect(result).not.toHaveProperty("uncheckedCause");
+    expect(result.summary).toEqual(paused.summary);
+    expect(await currentEpisodeSummaryHash(userId, id)).toBeNull();
+  }
   expect(create).toHaveBeenCalledOnce();
 });
 

@@ -7,10 +7,10 @@ import {
   type Marker,
   markers,
   repeatsMarker,
+  rowTrendDirection,
   studyMarkers,
   type TextLocale,
   toCanonical,
-  trendDirection,
   trendSuggestion,
   typicalGapDays,
 } from "@mediwise/engine";
@@ -171,9 +171,7 @@ function toSeries(
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
     direction:
-      last && previous
-        ? trendDirection(entry.direction, previous.value, last.value, entry.precision, optimal)
-        : "stable",
+      last && previous ? rowTrendDirection(entry, previous.value, last.value, last.row) : "stable",
     calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }

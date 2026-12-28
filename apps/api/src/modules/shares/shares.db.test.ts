@@ -1514,6 +1514,7 @@ test("a shared report keeps the range warning from the report detail", async () 
       rawName: "Ferritin",
       value: 5,
       printedValue: 5,
+      printedUnit: "ng/mL",
       unit: "ng/mL",
       status: "risk",
       labRangeLow: 30,
