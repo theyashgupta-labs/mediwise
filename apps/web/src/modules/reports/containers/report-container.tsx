@@ -5,11 +5,11 @@ import { toast } from "sonner";
 import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
+import { useLoadFailure } from "@/common/hooks/use-load-failure";
 import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { RouteNotFound } from "@/common/components/route-error";
-import { ProblemError } from "@/common/utils/problem-error";
 import { ReportEpisodeContainer } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
 import { useEntityProfile } from "@/modules/profiles";
@@ -36,13 +36,13 @@ import { SharedLinksContainer } from "./shared-links-container";
 import { ShareReportContainer } from "./share-report-container";
 
 const route = getRouteApi("/_app/reports/$reportId");
-
 export function ReportContainer() {
   const { reportId } = route.useParams();
   const { show } = route.useSearch();
   const navigate = useNavigate();
   const t = reportMessages(useT());
   const { report, timedOut, retryLoad } = useReportDetail(reportId);
+  const failure = useLoadFailure(reportId, report);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
   const remove = useDeleteReport();
@@ -60,8 +60,8 @@ export function ReportContainer() {
   const hash = useLocation({ select: (location) => location.hash });
   if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
-  if (report.error instanceof ProblemError && report.error.status === 404) return <RouteNotFound />;
-  if ((report.isError && report.data === undefined) || timedOut) {
+  if (failure === "notFound") return <RouteNotFound />;
+  if (failure || timedOut || report.data === undefined) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
   const detail = report.data;

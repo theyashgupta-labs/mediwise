@@ -186,6 +186,19 @@ test("a failed refresh keeps the loaded episode and settings note draft", async 
   expect(screen.getByDisplayValue("Spring visits")).toBeTruthy();
 });
 
+test("a 404 on refresh removes the episode draft and shows the not-found heading", async () => {
+  let deleted = false;
+  familyNetwork({ [`GET ${path}`]: () => (deleted ? problem(404) : episode) });
+  await renderApp(path);
+  const name = messages.en.episodes.fields.note;
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Spring visits");
+
+  deleted = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["episodes", episode.id], exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.episodes.page.notFoundTitle });
+  expect(screen.queryByDisplayValue("Spring visits")).toBeNull();
+});
+
 test("a failed episode request has a page heading", async () => {
   familyNetwork({ [`GET ${path}`]: () => problem(500) });
   await renderApp(path);

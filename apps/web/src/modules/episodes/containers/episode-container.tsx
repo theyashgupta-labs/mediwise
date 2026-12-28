@@ -2,6 +2,7 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
+import { useLoadFailure } from "@/common/hooks/use-load-failure";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -34,16 +35,17 @@ export function EpisodeContainer() {
   const navigate = useNavigate();
   const text = episodesMessages(useT());
   const episode = useEpisode(episodeId);
+  const failure = useLoadFailure(episodeId, episode);
   const { update, remove } = useEpisodeMutations();
   useEntityProfile(episode.data?.profileId);
   useCrumbLabel(`/episodes/${episodeId}`, episode.data?.name);
 
   if (episode.isPending) return <LoadingState variant="page" />;
-  if (episode.isError && episode.data === undefined) {
+  if (failure === "error") {
     return <ErrorState level={1} message={text.page.loadError} onRetry={() => episode.refetch()} />;
   }
   const data = episode.data;
-  if (!data) {
+  if (!data || failure === "notFound") {
     return (
       <EmptyState
         level={1}

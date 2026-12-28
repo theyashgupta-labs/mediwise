@@ -125,8 +125,7 @@ test.each([
   {
     source: "unreadable pages",
     images: [],
-    verdict:
-      "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
+    verdict: "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम रिपोर्ट के 2 पेज नहीं जाँच सके।",
   },
 ])("$source shows the verdict without a score", async ({ images, verdict }) => {
   const files = { ...report.files, images };
@@ -795,17 +794,44 @@ test("a failed refresh keeps the loaded report and visit note draft", async () =
   expect(screen.getByDisplayValue("Bring the earlier panel")).toBeTruthy();
 });
 
-test("a 404 on refetch replaces the cached report with the not-found page", async () => {
-  let deleted = false;
-  familyNetwork({ [`GET /reports/${report.id}`]: () => (deleted ? problem(404) : report) });
+test("a 404 removes the report draft and a later 500 keeps the not-found page", async () => {
+  let status = 200;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => (status === 200 ? report : problem(status)),
+  });
   await renderApp(`/reports/${report.id}`);
-  await screen.findByTestId("report-done");
-  deleted = true;
-  await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
+  const name = messages.en.report.note.label;
+  await userEvent.click(await screen.findByRole("heading", { name }));
+  await userEvent.type(await screen.findByRole("textbox", { name }), "Bring the earlier panel");
+
+  const queryKey = ["reports", report.id];
+  status = 404;
+  await act(() => queryClient.refetchQueries({ queryKey, exact: true }));
   await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.queryByDisplayValue("Bring the earlier panel")).toBeNull();
   expect(screen.getByRole("link", { name: messages.en.shell.notFound.home })).toBeTruthy();
   expect(screen.queryByTestId("report-done")).toBeNull();
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
+
+  status = 500;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey, exact: true });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByRole("heading", { name: messages.en.shell.notFound.title })).toBeTruthy();
+  expect(screen.queryByTestId("report-done")).toBeNull();
+});
+
+test("a 403 on refresh replaces the cached report with the load error", async () => {
+  let forbidden = false;
+  familyNetwork({ [`GET /reports/${report.id}`]: () => (forbidden ? problem(403) : report) });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByTestId("report-done");
+  forbidden = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
+  await screen.findByRole("heading", { level: 1, name: messages.en.report.loadError });
+  expect(screen.queryByTestId("report-done")).toBeNull();
 });
 
 test("a 500 shows a page heading and a retry button", async () => {
