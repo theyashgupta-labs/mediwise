@@ -206,22 +206,53 @@ describe("stored X-ray and CT alerts with the same impression", () => {
   const current = { ...earlier, studies: [xray, ct] };
 
   test.each([
-    { name: "settleStored", settle: settleStored, count: 6, markers: [], extra: [] },
+    {
+      name: "settleStored",
+      settle: settleStored,
+      dismissed: false,
+      count: 6,
+      markers: [],
+      extra: [],
+    },
     {
       name: "settleReport",
       settle: settleReport,
+      dismissed: false,
       count: 5,
       markers: risk.markers,
       extra: [riskQuestion],
     },
+    {
+      name: "settleStored",
+      settle: settleStored,
+      dismissed: true,
+      count: 6,
+      markers: [],
+      extra: [xrayQuestion],
+    },
+    {
+      name: "settleReport",
+      settle: settleReport,
+      dismissed: true,
+      count: 5,
+      markers: risk.markers,
+      extra: [riskQuestion, xrayQuestion],
+    },
   ])(
-    "$name keeps all six questions alongside the CT question",
-    ({ settle, count, markers, extra }) => {
+    "$name keeps all six questions alongside the CT question when dismissed is $dismissed",
+    ({ settle, dismissed, count, markers, extra }) => {
       const doctorQuestions = sixQuestions.slice(0, count);
+      const later = dismissed ? [] : [normalXray];
       const result = settle(
         earlierId,
-        { current: { ...current, markers }, later: [normalXray], typicalGap: null },
-        { findings, doctorQuestions, narrative: null },
+        { current: { ...current, markers }, later, typicalGap: null },
+        {
+          findings: dismissed
+            ? [{ ...findings[0]!, body: storedAlert.body }, findings[1]!]
+            : findings,
+          doctorQuestions: dismissed ? [ctQuestion, ...doctorQuestions] : doctorQuestions,
+          narrative: null,
+        },
       );
       expect(result.doctorQuestions).toEqual([...extra, ctQuestion, ...doctorQuestions]);
       if (settle === settleReport) expect(result).not.toHaveProperty("sharedLineQuestions");
@@ -242,11 +273,13 @@ describe("stored X-ray and CT alerts with the same impression", () => {
     expect(result.doctorQuestions).toEqual([ctQuestion]);
   });
 
-  test("without a later study the missing questions stay absent", () => {
+  test("without a later study missing questions for different lines stay absent", () => {
+    const studies = [xray, { ...ct, impression: "Nodule seen." }];
+    const other = { ...findings[1]!, title: 'Your CT scan report says: "Nodule seen."' };
     const result = settleStored(
       earlierId,
-      { current, later: [], typicalGap: null },
-      { findings, doctorQuestions: [], narrative: null },
+      { current: { ...current, studies }, later: [], typicalGap: null },
+      { findings: [findings[0]!, other], doctorQuestions: [], narrative: null },
     );
     expect(result.doctorQuestions).toEqual([]);
   });

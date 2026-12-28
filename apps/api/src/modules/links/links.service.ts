@@ -211,8 +211,23 @@ export function settleStored(
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   const settlements = settled.map(({ settlement }) => settlement);
+  const quotes = states.flatMap(({ finding }) => {
+    if (finding.kind !== "study_alert") return [];
+    const id = finding.citedStudyIds[0];
+    const subject = / report says: "(.+)"$/.exec(finding.title)?.[1];
+    return id && subject ? [{ id, subject }] : [];
+  });
+  const onTop = new Set<string>();
+  for (const { finding, reopened } of open) {
+    if (finding.kind !== "study_alert") continue;
+    const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
+    if (!question) continue;
+    const others = quotes.filter(({ id }) => id !== finding.citedStudyIds[0]);
+    const subjects = [...settlements, ...others];
+    if (droppedStudyQuestions([question], [], subjects).length) onTop.add(question);
+  }
   let doctorQuestions = openQuestions(
-    stored.doctorQuestions.filter((question) => !retired.has(question)),
+    stored.doctorQuestions.filter((question) => !retired.has(question) && !onTop.has(question)),
     settlements,
   );
   if (alerts.length || markers.length) {
@@ -240,15 +255,10 @@ export function settleStored(
       ...available,
       ...markers,
     ]);
-    const keep = new Set([...priority].slice(0, maxDoctorQuestions));
+    const keep = new Set([...priority].filter((q) => !onTop.has(q)).slice(0, maxDoctorQuestions));
     doctorQuestions = wanted.filter((question) => keep.has(question));
   }
-  const asked = open.flatMap(({ finding, reopened }) =>
-    finding.kind === "study_alert"
-      ? (reopened?.askDoctor ?? storedFindingQuestion(finding, current) ?? [])
-      : [],
-  );
-  const sharedLineQuestions = droppedStudyQuestions(asked, doctorQuestions, settlements);
+  const sharedLineQuestions = [...onTop];
   return {
     findings: open
       .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
