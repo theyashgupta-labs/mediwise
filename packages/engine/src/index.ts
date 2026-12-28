@@ -191,7 +191,6 @@ export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-lin
 export {
   daysBetween,
   modality,
-  modalityWords,
   openQuestions,
   repeatMarkerDays,
   repeatStudyDays,
@@ -216,6 +215,7 @@ export {
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
 export { alertKeys } from "./patterns/study-alerts.js";
+export { side, sites } from "./patterns/study-sites.js";
 export {
   categoryLabel,
   localizeAlertText,

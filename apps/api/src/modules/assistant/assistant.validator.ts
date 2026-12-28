@@ -1,4 +1,4 @@
-import { alertKeys, modality, modalityWords, sameStudy } from "@mediwise/engine";
+import { alertKeys, modality, sameStudy, side, sites } from "@mediwise/engine";
 import { assistantRefusalKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { absentMarkerNames, statesSettledAsCurrent } from "../findings/index.js";
@@ -199,12 +199,22 @@ export function shownSentences(input: AnswerInput) {
   return input.refuseKind && refusalsWithFacts.has(input.refuseKind) ? input.sentences : [];
 }
 
-const excludedProof =
-  /\?|\b(no|not|nil|none|neither|without|absent|negative|free|resolved|resolving|resolution|disappeared|removed|excised|treated|gone|cleared|ruled|exclude[ds]?|unlikely|likely|possible|possibly|probable|suspected|may|might|could|query|previous|previously|prior|earlier|history|comparison|old|known|follow|effect)\b/;
-const studyObject =
-  /^(?:an? )?((?:[a-z]+ )*(?:mass|lesion|nodule|cyst|stone|gallstone|calculus|effusion|consolidation|hydronephrosis|cardiomegaly))$/;
+const studyNoun =
+  /(?:mass|lesion|nodule|cyst|stone|gallstone|calculus|effusion|consolidation|hydronephrosis|cardiomegaly)/;
+const studyObject = new RegExp(`^(?:an? )?((?:[a-z]+ )*${studyNoun.source})$`);
+const size = /\d+(?:\.\d+)?(?: ?x ?\d+(?:\.\d+)?)* ?(?:mm|cm)/;
+const place = `(?:${side}|${sites.source}|lobe|upper|lower|middle)`;
+const printedObject = new RegExp(
+  `^(?:an? )?(?:${size.source} )?(?<head>(?:${place} )*${studyNoun.source})(?: in (?:the )?${place}(?: ${place})*)?$`,
+);
 const studyDate = String.raw`(?: of \d{1,2} (?:${monthNames.join("|")}) \d{4})?`;
 
+/**
+ * Match the claim against a complete printed impression or result.
+ *
+ * @remarks
+ * A fragment can omit a negation or attach a body site to the wrong finding.
+ */
 function proven(text: string, refs: (ContextRef | undefined)[]) {
   const study = refs[0]?.studies?.[0];
   if (!study) return;
@@ -226,17 +236,17 @@ function proven(text: string, refs: (ContextRef | undefined)[]) {
   const object = studyObject.exec(claim)?.[1];
   if (!quote && !object) return;
 
-  const sentences = [study.impression, study.result].flatMap((line) =>
-    sentencesOf((line ?? "").replace(/\s+/g, " ")),
-  );
-  const sentence = sentences.find((line) => {
-    if (excludedProof.test(line)) return false;
-    const words = line.replace(/[-‐‑]/g, " ");
-    if (modalityWords.some(([name, pattern]) => name !== kind && pattern.test(words))) return false;
-    if (quote) return normalize(quote) === line;
-    return ` ${line.replace(/[^a-z]+/g, " ")} `.includes(` ${object} `);
-  });
-  if (sentence) return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
+  for (const printed of [study.impression, study.result]) {
+    if (!printed) continue;
+    const sentence = normalize(printed);
+    if (quote) {
+      if (normalize(quote) !== sentence) continue;
+    } else {
+      const head = printedObject.exec(sentence)?.groups?.head;
+      if (!head || (head !== object && !head.endsWith(` ${object}`))) continue;
+    }
+    return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
+  }
 }
 
 type Proof = NonNullable<ReturnType<typeof proven>>;
