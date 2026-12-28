@@ -23,6 +23,41 @@ async function glucose(owner = userId, profile = profileId) {
   return getTrend(owner, profile, "glucose_fasting");
 }
 
+test("getTrend asks if worsening continues only for a visible change", async () => {
+  async function trend(latest: number) {
+    const owner = randomUUID();
+    const visits = dense.slice(0, 2).map((report, index) => ({
+      ...report,
+      markers: [
+        {
+          markerKey: "creatinine",
+          rawName: "Creatinine",
+          value: index === 0 ? 2.344 : latest,
+          valueText: null,
+          unit: "mg/dL",
+          labRangeLow: null,
+          labRangeHigh: null,
+          calibratedLow: 0.6,
+          calibratedHigh: 1.2,
+          status: "watch" as const,
+          derived: false,
+        },
+      ],
+    }));
+    const seeded = await insertDenseHistory(owner, visits);
+    return getTrend(owner, seeded.profileId, "creatinine");
+  }
+
+  const hidden = await trend(2.346);
+  expect(hidden.direction).toBe("worsening");
+  expect(hidden.suggestion).toContain("Retest");
+  expect(hidden.suggestion).not.toContain("continues");
+
+  const visible = await trend(2.356);
+  expect(visible.direction).toBe("worsening");
+  expect(visible.suggestion).toContain("continues");
+});
+
 async function earlierByKey(reportId: string) {
   return new Map((await listEarlierValues(userId, reportId)).map((item) => [item.markerKey, item]));
 }
