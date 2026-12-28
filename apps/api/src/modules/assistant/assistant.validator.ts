@@ -201,11 +201,12 @@ export function shownSentences(input: AnswerInput) {
 
 const studyNoun =
   /(?:mass|lesion|nodule|cyst|stone|gallstone|calculus|effusion|consolidation|hydronephrosis|cardiomegaly)/;
-const studyObject = new RegExp(`^(?:an? )?((?:[a-z]+ )*${studyNoun.source})$`);
+const studyObject = new RegExp(`^(?:an? )?(${studyNoun.source})$`);
+const otherScan = /\b(cxr|tvs|tas|transvaginal|mammo\w*|echo\w*)\b/;
 const size = /\d+(?:\.\d+)?(?: ?x ?\d+(?:\.\d+)?)* ?(?:mm|cm)/;
 const place = `(?:${side}|${sites.source}|lobe|upper|lower|middle)`;
 const printedObject = new RegExp(
-  `^(?:an? )?(?:${size.source} )?(?<head>(?:${place} )*${studyNoun.source})(?: in (?:the )?${place}(?: ${place})*)?$`,
+  `^(?:an? )?(?:${size.source} )?(?:${place} )*(?<noun>${studyNoun.source})(?: in (?:the )?${place}(?: ${place})*)?$`,
 );
 const studyDate = String.raw`(?: of \d{1,2} (?:${monthNames.join("|")}) \d{4})?`;
 
@@ -236,17 +237,20 @@ function proven(text: string, refs: (ContextRef | undefined)[]) {
   const object = studyObject.exec(claim)?.[1];
   if (!quote && !object) return;
 
+  let sentence: string | undefined;
   for (const printed of [study.impression, study.result]) {
-    if (!printed) continue;
-    const sentence = normalize(printed);
+    if (!printed?.trim()) continue;
+    const line = normalize(printed);
     if (quote) {
-      if (normalize(quote) !== sentence) continue;
+      if (normalize(quote) !== line) continue;
     } else {
-      const head = printedObject.exec(sentence)?.groups?.head;
-      if (!head || (head !== object && !head.endsWith(` ${object}`))) continue;
+      const noun = printedObject.exec(line)?.groups?.noun;
+      if (!noun) return;
+      if (noun !== object) continue;
     }
-    return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
+    if (!otherScan.test(line)) sentence ??= line;
   }
+  if (sentence) return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
 }
 
 type Proof = NonNullable<ReturnType<typeof proven>>;
