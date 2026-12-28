@@ -274,12 +274,24 @@ export function settleReport(
     typicalGap,
   );
   const settled = settleStored(reportId, sequence, { ...restored, narrative: stored.narrative });
-  return {
+  const result = {
     ...settled,
     reopenedQuestions: settled.doctorQuestions.filter(
       (question) => !restored.doctorQuestions.includes(question),
     ),
     ...rankReportFindings(settled.findings, settled.doctorQuestions, restored.restoredQuestions),
+  };
+  const asked = result.findings.flatMap((finding) =>
+    finding.kind === "study_alert" ? (storedFindingQuestion(finding, current) ?? []) : [],
+  );
+  const extra = [...new Set(asked)].filter((text) => !result.doctorQuestions.includes(text));
+  return {
+    ...result,
+    doctorQuestions: [...extra, ...result.doctorQuestions],
+    reopenedQuestions: [
+      ...result.reopenedQuestions,
+      ...extra.filter((question) => !restored.doctorQuestions.includes(question)),
+    ],
   };
 }
 

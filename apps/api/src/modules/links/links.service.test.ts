@@ -1,5 +1,12 @@
-import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
-import { beforeEach, expect, test, vi } from "vitest";
+import {
+  rankReportFindings,
+  reopenedAlert,
+  restoreReportFindings,
+  settleFinding,
+  storedFindingQuestion,
+  type Visit,
+} from "@mediwise/engine";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
 import {
@@ -199,6 +206,136 @@ test("restored marker questions follow open questions without moving their findi
 });
 
 const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+
+describe("open study questions after report settlement", () => {
+  const xray = { ...originalStudy, kind: "xray", bodyRegion: "Chest", impression: "Mass seen." };
+  const ct = { ...xray, kind: "ct", id: "ct" };
+  const current = { ...earlier, studies: [xray, ct] };
+  const normalXray = {
+    ...later,
+    linked: true,
+    reportId: laterId,
+    studies: [{ ...repeat, kind: "xray", bodyRegion: "Chest", impression: "Normal study." }],
+  };
+  const normalCt = {
+    ...normalXray,
+    date: "2025-02-12",
+    reportId: "repeat-ct",
+    studies: [{ ...normalXray.studies[0]!, kind: "ct", id: "ct2", performedAt: "2025-02-12" }],
+  };
+  const xrayQuestion = 'My X-ray report says: "Mass seen." What does this line mean for me?';
+  const ctQuestion = 'My CT scan report says: "Mass seen." What does this line mean for me?';
+  const { findings } = restoreReportFindings(current, [], [], [], null);
+  const sequence = { current, later: [normalXray], typicalGap: null };
+
+  test("a normal chest X-ray leaves only the CT question for the same impression", () => {
+    const result = settleReport(earlierId, sequence, {
+      findings,
+      doctorQuestions: [xrayQuestion, ctQuestion],
+      narrative: null,
+    });
+    expect(result.doctorQuestions).toEqual([ctQuestion]);
+    expect(result.reopenedQuestions).toEqual([]);
+  });
+
+  test("a missing CT question returns until a normal chest CT settles it", () => {
+    const stored = { findings, doctorQuestions: [xrayQuestion], narrative: null };
+    const result = settleReport(earlierId, sequence, stored);
+    expect(result.doctorQuestions).toEqual([ctQuestion]);
+    expect(result.reopenedQuestions).toEqual([ctQuestion]);
+    const both = { ...sequence, later: [normalXray, normalCt] };
+    expect(settleReport(earlierId, both, stored).doctorQuestions).toEqual([]);
+  });
+
+  test("the CT question precedes all six stored questions", () => {
+    const result = settleReport(earlierId, sequence, {
+      findings,
+      doctorQuestions: sixQuestions,
+      narrative: null,
+    });
+    expect(result.doctorQuestions).toEqual([ctQuestion, ...sixQuestions]);
+  });
+
+  function* reportCases() {
+    const pelvis = { ...xray, id: "pelvis", bodyRegion: "Pelvis" };
+    const kidney = {
+      ...ct,
+      id: "kidney",
+      bodyRegion: "Abdomen",
+      impression: "Uric acid calculus in the left kidney.",
+    };
+    const urate = { ...risk.markers[0]!, markerKey: "uric_acid", value: 11, unit: "mg/dL" };
+    const clear = {
+      ...optimal,
+      studies: [],
+      markers: [{ ...urate, status: "optimal" as const, value: 5 }],
+    };
+    const confirmed = { ...newerRisk, studies: [], markers: [urate] };
+    const repeats = [
+      [],
+      [normalXray],
+      [normalCt],
+      [normalXray, normalCt],
+      [clear],
+      [clear, confirmed],
+    ];
+    const pool = [xrayQuestion, ctQuestion, ...sixQuestions];
+    for (const studies of [[xray, ct], [xray, ct, pelvis], [kidney], [xray, ct, pelvis, kidney]]) {
+      const visit = { ...current, studies, markers: [urate] };
+      const initial = restoreReportFindings(visit, [], [], [], null);
+      for (const staleStudies of [false, true]) {
+        for (const staleMarker of [false, true]) {
+          const saved = initial.findings.map((row) => {
+            const stale = row.kind === "study_alert" ? staleStudies : staleMarker;
+            return stale ? { ...row, body: storedRisk.findings[0]!.body } : row;
+          });
+          for (let count = 0; count <= pool.length; count++) {
+            const questions = pool.slice(0, count);
+            for (const later of repeats) {
+              yield { visit, later, saved, questions };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  test("only missing open study questions precede the ranked questions", () => {
+    let withExtra = 0;
+    for (const { visit, later, saved, questions } of reportCases()) {
+      const input = { current: visit, later, typicalGap: null };
+      const restored = restoreReportFindings(visit, saved, questions, later, null);
+      const settled = settleStored(earlierId, input, { ...restored, narrative: null });
+      const ranked = rankReportFindings(
+        settled.findings,
+        settled.doctorQuestions,
+        restored.restoredQuestions,
+      );
+      const result = settleReport(earlierId, input, {
+        findings: saved,
+        doctorQuestions: questions,
+        narrative: null,
+      });
+      const start = result.doctorQuestions.length - ranked.doctorQuestions.length;
+      expect(result.doctorQuestions.slice(start)).toEqual(ranked.doctorQuestions);
+      const extra = result.doctorQuestions.slice(0, start);
+      const open = ranked.findings
+        .filter((row) => row.kind === "study_alert")
+        .map((row) => storedFindingQuestion(row, visit));
+      for (const text of open) {
+        if (text !== undefined) expect(result.doctorQuestions).toContain(text);
+      }
+      expect(new Set(extra).size).toBe(extra.length);
+      for (const text of extra) {
+        expect(open).toContain(text);
+        expect(ranked.doctorQuestions).not.toContain(text);
+      }
+      if (extra.length) withExtra++;
+    }
+    expect(withExtra).toBeGreaterThan(0);
+  });
+});
+
 const changeQuestion =
   "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?";
 

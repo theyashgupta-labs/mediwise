@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downloadFile } from "@/common/utils/download";
+import { requestFailed } from "@/common/utils/problem-error";
 import { deleteMe, exportMe, getMe, updateMe } from "../api";
 
 export const meQuery = queryOptions({ queryKey: ["me"], queryFn: getMe });
@@ -36,6 +37,12 @@ export function useMeMutations() {
           `mediwise-export-${new Date().toISOString().slice(0, 10)}.json`,
         ),
     }),
-    remove: useMutation({ mutationFn: deleteMe }),
+    remove: useMutation({
+      mutationFn: () => {
+        if (navigator.onLine === false) requestFailed();
+        return deleteMe();
+      },
+      networkMode: "always",
+    }),
   };
 }

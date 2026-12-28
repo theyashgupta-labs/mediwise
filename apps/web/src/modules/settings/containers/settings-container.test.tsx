@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { localeNames } from "@/config/messages";
@@ -389,6 +389,32 @@ describe("delete account", () => {
     } finally {
       storage.mockRestore();
     }
+  });
+
+  test("deleting an account offline sends no DELETE, even after reconnect", async () => {
+    const requests = fakeNetwork({
+      "GET /me": () => me,
+      "GET /profiles": () => [selfProfile],
+    });
+    const { onlineManager } = await renderApp("/settings");
+    await within(region(t.settings.identity.title)).findByText(me.email);
+
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onlineManager.setOnline(false);
+    try {
+      const dialog = within(await confirmDelete());
+
+      expect((await dialog.findByRole("alert")).textContent).toBe(t.common.requestFailed);
+      expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
+      const cancel = dialog.getByRole("button", { name: t.settings.deleteDialog.cancel });
+      expect(cancel).toHaveProperty("disabled", false);
+      await userEvent.click(cancel);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    } finally {
+      onLine.mockRestore();
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
   });
 
   test("a failed delete keeps the dialog open with the API message and keeps the session", async () => {
