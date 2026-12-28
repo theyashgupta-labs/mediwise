@@ -554,6 +554,7 @@ function printedReading(row: StoredMarker) {
 
 function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
   const { labRangeLow: low, labRangeHigh: high } = row;
+  const printed = printedReading(row);
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -562,7 +563,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     value: row.value,
     valueText: row.valueText,
     unit: row.unit,
-    printed: printedReading(row),
+    printed,
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
@@ -572,7 +573,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
       low !== null && high !== null && isReversedRange(low, high)
         ? {
             printed:
-              row.printedValue === row.value
+              row.printedValue === row.value && !printed
                 ? { low, high, unit: row.printedUnit ?? row.unit }
                 : null,
           }

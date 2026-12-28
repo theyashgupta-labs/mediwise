@@ -1861,27 +1861,62 @@ test("a page limit failure requires a new upload in either language", async () =
   });
 });
 
-test("the marker page hides reversed bounds when the lab value was converted", async () => {
+test.each([
+  {
+    scenario: "a zero value with converted units",
+    markerKey: "basophils_abs",
+    value: 0,
+    printedValue: 0,
+    unit: "10^3/µL",
+    printedUnit: "cells/µL",
+    labRangeLow: 0.1,
+    labRangeHigh: 0,
+    expected: null,
+  },
+  {
+    scenario: "a converted creatinine value",
+    markerKey: "creatinine",
+    value: 1,
+    printedValue: 88.4,
+    unit: "mg/dL",
+    printedUnit: "umol/L",
+    labRangeLow: 1.18,
+    labRangeHigh: 0.67,
+    expected: null,
+  },
+  {
+    scenario: "a matching value and unit",
+    markerKey: "ferritin",
+    value: 20,
+    printedValue: 20,
+    unit: "ng/mL",
+    printedUnit: "ng/mL",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    expected: { low: 30, high: 13, unit: "ng/mL" },
+  },
+  {
+    scenario: "a repeat with a different value in the same unit",
+    markerKey: "ferritin",
+    value: 5,
+    printedValue: 20,
+    unit: "ng/mL",
+    printedUnit: "ng/mL",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    expected: null,
+  },
+])("the marker page reports reversed bounds for $scenario", async ({ expected, ...row }) => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
   if (report) report.status = "done";
-  store.markerRows.push(
-    stored({
-      markerKey: "creatinine",
-      value: 1,
-      unit: "mg/dL",
-      printedValue: 88.4,
-      printedUnit: "umol/L",
-      labRangeLow: 1.18,
-      labRangeHigh: 0.67,
-    }),
-  );
-  const res = await call("GET", `/reports/${body.id}/markers/creatinine`);
+  store.markerRows.push(stored(row));
+  const res = await call("GET", `/reports/${body.id}/markers/${row.markerKey}`);
   expect(await res.json()).toMatchObject({
     marker: {
       status: "unknown",
       labRange: null,
-      unreadLabRange: { printed: null },
+      unreadLabRange: { printed: expected },
     },
   });
 });
