@@ -17,6 +17,7 @@ import {
   selfProfile,
 } from "@/test/render-app";
 import { useDeleteReport } from "./use-delete-report";
+import { useReports } from "./use-reports";
 
 afterEach(resetApp);
 
@@ -135,4 +136,117 @@ test("deleting a refunded report refreshes the active credit balance", async () 
     ]),
   );
   await waitFor(() => expect(result.current.account.data?.credits).toBe(me.credits + 1));
+});
+
+const listKey = ["reports", "list", selfProfile.id];
+
+test("deletion removes a report from inactive pages and preserves cursors and siblings", async () => {
+  const kept = { id: "kept", status: "done" };
+  const removed = { id: "removed", status: "done" };
+  const first = { items: [kept], nextCursor: "more" };
+  const last = { items: [removed, kept], nextCursor: null };
+  const pageParams = [undefined, "more"];
+  queryClient.setQueryData(listKey, { pages: [first, last], pageParams });
+  const siblings = { items: [removed] };
+  queryClient.setQueryData([...listKey, "siblings"], siblings);
+  fakeNetwork({ "DELETE /reports/removed": () => new Response(null, { status: 204 }) });
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  await act(async () => {
+    await result.current.mutateAsync(removed.id);
+  });
+  expect(queryClient.getQueryData(listKey)).toEqual({
+    pages: [first, { ...last, items: [kept] }],
+    pageParams,
+  });
+  expect(queryClient.getQueryData([...listKey, "siblings"])).toEqual(siblings);
+});
+
+test.each([false, true])(
+  "a 429 after deleting the only row leaves an empty list with a pending poll=%s",
+  async (pending) => {
+    const item = { id: "sample", status: "processing", title: "Sample panel", fileNames: [] };
+    const page = { items: [item], nextCursor: null };
+    let deleted = false;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    familyNetwork({
+      "GET /reports": async () => {
+        reads++;
+        if (deleted) return problem(429);
+        if (reads > 1) await held;
+        return page;
+      },
+      "DELETE /reports/sample": () => {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    await renderApp("/reports");
+    await screen.findByText(item.title);
+    const { result } = renderHook(useDeleteReport, {
+      wrapper: ({ children }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+    const poll = pending
+      ? queryClient.refetchQueries({ queryKey: listKey, exact: true })
+      : undefined;
+    try {
+      if (pending) await waitFor(() => expect(reads).toBe(2));
+      await act(async () => {
+        await result.current.mutateAsync(item.id);
+      });
+    } finally {
+      release();
+      await poll;
+    }
+    await screen.findByText(messages.en.reports.list.loadError);
+    expect(screen.queryByText(item.title)).toBeNull();
+    expect(queryClient.getQueryState(listKey)?.error).toMatchObject({ status: 429 });
+    expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
+  },
+  15_000,
+);
+
+test("an inactive list cannot restore a deleted row from a late response", async () => {
+  const page = { items: [{ id: "sample", status: "done" }], nextCursor: null };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  fakeNetwork({
+    "GET /reports": async () => {
+      if (++reads > 1) await held;
+      return page;
+    },
+    "DELETE /reports/sample": () => new Response(null, { status: 204 }),
+  });
+  const list = renderHook(() => useReports(selfProfile.id), {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  await waitFor(() => expect(list.result.current.data?.pages).toEqual([page]));
+  list.unmount();
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  const refresh = queryClient.refetchQueries({ queryKey: listKey, exact: true, type: "inactive" });
+  try {
+    await waitFor(() => expect(reads).toBe(2));
+    await act(async () => {
+      await result.current.mutateAsync("sample");
+    });
+    expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
+  } finally {
+    release();
+    await refresh;
+  }
+  expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
 });

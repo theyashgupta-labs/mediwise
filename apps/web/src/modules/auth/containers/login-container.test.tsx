@@ -144,3 +144,14 @@ test("an unreadable Google settings response shows the sign-in error", async () 
   );
   expect(await screen.findByText(messages.en.auth.errorFallback)).toBeTruthy();
 });
+
+test("the login address and history forget the Ask question but keep its report", async () => {
+  const report = "00000000-0000-4000-8000-0000000000c1";
+  fakeNetwork({ "GET /health": () => ({}) });
+  await renderApp(`/ask?q=SampleText+PrivateWord&report=${report}`, { signedIn: false });
+  await screen.findByTestId("auth-password");
+  expect(location.pathname).toBe("/login");
+  expect(location.href).not.toMatch(/SampleText|PrivateWord/);
+  expect(JSON.stringify(history.state)).not.toMatch(/SampleText|PrivateWord/);
+  expect(new URLSearchParams(location.search).get("next")).toBe(`/ask?report=${report}`);
+}, 15_000);

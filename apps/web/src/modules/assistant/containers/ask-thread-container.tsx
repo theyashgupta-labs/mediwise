@@ -13,6 +13,7 @@ import { AskThreadLayout } from "../components/ask-thread-layout";
 import { ClearChatDialog } from "../components/clear-chat-dialog";
 import { OutOfQuestions } from "../components/out-of-questions";
 import { ReviewConsent } from "../components/review-consent";
+import { useAskDraft } from "../hooks/use-ask-draft";
 import { useQuestionPack } from "../hooks/use-question-pack";
 import { useReviewConsent } from "../hooks/use-review-consent";
 import {
@@ -31,6 +32,7 @@ type AskThreadContainerProps = {
   variant: "page" | "panel";
   reportId?: string;
   prefill?: string;
+  restorePanel?: boolean;
   onProfileSwitch: () => void;
 };
 
@@ -49,12 +51,7 @@ export function AskThreadContainer(props: AskThreadContainerProps) {
   const locale = useLocale();
   const [clearing, setClearing] = useState(false);
   const wide = useMediaQuery("(width >= 80rem)") && variant === "page";
-  const [draft, setDraft] = useState(prefill ?? "");
-  const [shownPrefill, setShownPrefill] = useState(prefill);
-  if (prefill !== shownPrefill) {
-    setShownPrefill(prefill);
-    if (prefill) setDraft(prefill);
-  }
+  const { draft, setDraft } = useAskDraft(profile?.id, prefill, props.restorePanel);
   const [fact, setFact] = useState<FactTarget | null>(null);
   const [talking, setTalking] = useState(false);
   const shownProfile = useRef(profile?.id);
@@ -66,7 +63,6 @@ export function AskThreadContainer(props: AskThreadContainerProps) {
     shownProfile.current = profile.id;
     if (first) return;
     setFact(null);
-    setDraft("");
     ask.reset();
     onProfileSwitch();
   }, [profile, ask, onProfileSwitch]);
@@ -179,6 +175,7 @@ export function AskThreadContainer(props: AskThreadContainerProps) {
       left={left}
       mascot={mascot}
       reportId={reportId}
+      profileId={profile?.id}
       draft={draft}
       canClear={items.length > 0}
       onClear={() => setClearing(true)}

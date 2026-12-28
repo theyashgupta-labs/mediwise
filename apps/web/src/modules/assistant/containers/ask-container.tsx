@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { getRouteApi } from "@tanstack/react-router";
-import { askDraft, clearAskDraft } from "../config/ask-draft";
+import { clearAskDraft } from "../config/ask-draft";
 import { AskThreadContainer } from "./ask-thread-container";
 
 const route = getRouteApi("/_app/ask");
@@ -8,7 +8,6 @@ const route = getRouteApi("/_app/ask");
 export function AskContainer() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const [draft] = useState(() => ("q" in search ? undefined : askDraft.get()));
 
   useEffect(clearAskDraft, []);
   useEffect(() => {
@@ -21,7 +20,8 @@ export function AskContainer() {
     <AskThreadContainer
       variant="page"
       reportId={search.report}
-      prefill={search.q ?? draft}
+      prefill={search.q}
+      restorePanel={!("q" in search)}
       onProfileSwitch={() => {
         if (search.report) void navigate({ search: {}, replace: true });
       }}

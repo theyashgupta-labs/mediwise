@@ -134,3 +134,12 @@ test.each([
     unmount();
   },
 );
+
+test("sign-in removes every question and keeps the report, other parameters and fragment", async () => {
+  const report = "00000000-0000-4000-8000-0000000000c1";
+  const href = `/ask?q=First&report=${report}&%71=Second&tab=latest#details`;
+  expect(await redirectOf(requireSession(at(href)))).toMatchObject({
+    to: "/login",
+    search: { next: `/ask?report=${report}&tab=latest#details` },
+  });
+});

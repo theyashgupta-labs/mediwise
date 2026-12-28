@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
@@ -60,4 +61,16 @@ test("a chat history error does not hide a failed send", async () => {
   await screen.findByText(messages.en.assistant.loadError);
   await userEvent.type(screen.getByTestId("assistant-input"), "Which report?{Enter}");
   expect(await screen.findByText("Please wait before you ask another question.")).toBeTruthy();
+});
+
+test("a typed question is hidden while the active profile is unknown", async () => {
+  familyNetwork({ "GET /me": enabled, [`GET ${path}`]: () => [] });
+  await renderApp("/ask");
+  await screen.findByRole("heading", { name: messages.en.assistant.titleFor(selfProfile.name) });
+  await userEvent.type(screen.getByTestId("assistant-input"), "Sample question");
+  act(() => {
+    queryClient.setQueryData(["profiles"], []);
+  });
+  await screen.findByText(messages.en.profiles.page.loadError);
+  expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
 });

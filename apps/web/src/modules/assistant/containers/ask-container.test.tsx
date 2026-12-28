@@ -12,6 +12,7 @@ import {
   renderApp,
   resetApp,
   selfProfile,
+  switchProfile,
 } from "@/test/render-app";
 import { askDraft } from "../config/ask-draft";
 import type { Question } from "../types";
@@ -712,7 +713,7 @@ test.each([
     fireEvent.click(link, { metaKey: true });
     expect(location.pathname).toBe("/reports");
   } else {
-    askDraft.set(draft);
+    askDraft.set(draft, selfProfile.id);
     if (event === "sign-out without a login navigation event") {
       const router = window.__TSR_ROUTER__;
       if (!router) throw new Error("Missing app router");
@@ -1141,3 +1142,27 @@ test("the pack alert shows the paused purchase message", async () => {
   await userEvent.click(await screen.findByTestId("assistant-use-credit"));
   expect(await screen.findByText(title)).toBeTruthy();
 });
+
+test.each([true, false])(
+  "a panel draft waits for its profile and is forgotten after a switch (match=%s)",
+  async (match) => {
+    let resolve!: (profiles: (typeof selfProfile)[]) => void;
+    const pending = new Promise<(typeof selfProfile)[]>((done) => {
+      resolve = done;
+    });
+    network([], { "GET /profiles": () => pending });
+    const { navigate } = await renderApp("/profiles");
+    const draft = "Sample panel question";
+    askDraft.set(draft, match ? selfProfile.id : member.id);
+    await navigate("/ask");
+    const input = await screen.findByTestId("assistant-input");
+    expect(input).toHaveProperty("value", "");
+    await act(async () => resolve([selfProfile, member]));
+    await screen.findByRole("heading", { name: messages.en.assistant.titleFor(selfProfile.name) });
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", match ? draft : "");
+    await switchProfile(/Ravi Rao/);
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
+    await switchProfile(/Asha Rao/);
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
+  },
+);
