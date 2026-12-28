@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lte, not, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, not, or, type SQL, sql } from "drizzle-orm";
 import { lockActiveAccount, type Tx } from "./deleted-accounts.js";
 import {
   assistantQuestions,
@@ -158,6 +158,10 @@ export async function prepareReportStatus(
   };
 }
 
+export const estimateMarker = sql`${jobs.payload} @> '{"estimate": true}'::jsonb`;
+export const inFlightEstimate = sql`(
+  ${estimateMarker} and ${jobs.createdAt} > now() - interval '9 minutes'
+)`;
 const unfinishedJob = inArray(jobs.status, ["queued", "running", "paused_budget"]);
 
 /** Preserve completed and failed jobs because both count toward monthly spend. */
@@ -167,8 +171,13 @@ export const unfinishedJobsOf = (reportIds: string[]) =>
 /** Replace job IDs to invalidate late claims while keeping recorded spend in its original month. */
 export async function retireJobs(tx: Tx, match: SQL | undefined, userId: string | null) {
   if (!match) return;
-  const unused = and(isNull(jobs.usage), isNull(jobs.inputTokens), isNull(jobs.outputTokens));
-  await tx.delete(jobs).where(and(match, unused));
+  const unused = and(
+    not(estimateMarker),
+    isNull(jobs.usage),
+    isNull(jobs.inputTokens),
+    isNull(jobs.outputTokens),
+  );
+  await tx.delete(jobs).where(and(match, or(unused, inFlightEstimate)));
   await tx
     .update(jobs)
     .set({ usage: sql`${jobs.usage} #- '{translate,rejections}'` })

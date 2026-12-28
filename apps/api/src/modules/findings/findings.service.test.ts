@@ -13,6 +13,10 @@ import {
 } from "./findings.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
+vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
   anthropic: { messages: { create: edge.create } },

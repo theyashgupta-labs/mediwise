@@ -3,12 +3,26 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import { AppError } from "./errors.js";
-import { pdfTrimFailureMessage, problemText, trimFailureMessage } from "./problem-copy.js";
+import {
+  monthLimitMessage,
+  pdfTrimFailureMessage,
+  problemText,
+  trimFailureMessage,
+} from "./problem-copy.js";
 
 test("AppError rejects messages without a translation at compile time", () => {
   // @ts-expect-error the sentence has no translation
   const error = new AppError(404, "Not in the catalog");
   expect(problemText(error.message, "hi")).toBe(error.message);
+});
+
+test("the 30-day limit tells the user when to upload the report again", () => {
+  expect(monthLimitMessage).toBe(
+    "You reached your limit for reading reports in the last 30 days. After the limit resets, upload the report again.",
+  );
+  expect(problemText(monthLimitMessage, "hi")).toBe(
+    "पिछले 30 दिनों में आपकी रिपोर्ट पढ़ने की सीमा पूरी हो गई है। सीमा रीसेट होने के बाद रिपोर्ट फिर से अपलोड करें।",
+  );
 });
 
 test("the trim failure explains that every file of the report was deleted", () => {

@@ -333,6 +333,8 @@ vi.mock("./reports.repo.js", () => ({
 }));
 
 vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async () => [
     { usage: null, inputTokens: 0, outputTokens: (files.spentCents + files.earlierCents) * 1000 },
   ],

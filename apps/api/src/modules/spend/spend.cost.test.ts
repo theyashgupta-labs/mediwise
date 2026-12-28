@@ -84,7 +84,10 @@ vi.mock("../../lib/anthropic.js", () => ({
   anthropic: { messages: { create } },
   isClaudeConnectionError: () => false,
 }));
-vi.mock("./spend.repo.js", () => ({}));
+vi.mock("./spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
 
 const haiku = "claude-haiku-5-5";
 
