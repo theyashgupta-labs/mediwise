@@ -9,6 +9,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { AccountChangedError } from "@/common/utils/account-generation";
 
 function markQueriesStale(meta: MutationMeta | undefined) {
   void queryClient.invalidateQueries({ refetchType: "none" });
@@ -37,7 +38,7 @@ function isRefused(error: unknown) {
 }
 
 function shouldRetryQuery(failureCount: number, error: unknown) {
-  if (failureCount >= 3 || isRefused(error)) return false;
+  if (failureCount >= 3 || error instanceof AccountChangedError || isRefused(error)) return false;
   const status = errorStatus(error);
   return status === undefined || !nonRetryableStatuses.has(status);
 }
@@ -46,7 +47,9 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetryQuery } },
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _result, mutation) => markQueriesStale(mutation.meta),
-    onError: (_error, _variables, _result, mutation) => markQueriesStale(mutation.meta),
+    onError: (error, _variables, _result, mutation) => {
+      if (!(error instanceof AccountChangedError)) markQueriesStale(mutation.meta);
+    },
   }),
 });
 

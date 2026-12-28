@@ -2,7 +2,7 @@ import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
 import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { watchAccount } from "@/common/utils/account-generation";
+import { accountOwner, watchAccount } from "@/common/utils/account-generation";
 import {
   isSignInOutage,
   problemError,
@@ -13,6 +13,7 @@ import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 
 const senders = new Map<string, string>();
+const signOutResponses = new WeakMap<object, AbortSignal>();
 
 /**
  * Builds the headers of every API call: the session token and the language the user picked.
@@ -22,10 +23,10 @@ const senders = new Map<string, string>();
  * It waits one task first, so the queries a new page starts in its commit run after the tab tap paints.
  */
 async function authHeaders(): Promise<Record<string, string>> {
-  const accountChanged = watchAccount();
+  const { check } = watchAccount();
   await new Promise((resume) => setTimeout(resume));
   const { data } = await supabase.auth.getSession();
-  if (accountChanged()) requestFailed();
+  check(data.session?.user.id);
   const language = { "Accept-Language": getLocale() };
   if (!data.session) return language;
   const authorization = `Bearer ${data.session.access_token}`;
@@ -45,17 +46,21 @@ async function authFetch(
   retried = false,
 ): Promise<Response> {
   const clearsAtStart = signInUnavailable.clearCount();
-  const accountChanged = watchAccount();
-  const res = await fetch(input, init).catch(requestFailed);
+  const { check } = watchAccount();
+  const res = await fetch(input, init).catch(() => {
+    check();
+    requestFailed();
+  });
   await res
     .clone()
     .arrayBuffer()
     .catch(() => undefined);
-  if (accountChanged()) requestFailed();
+  check();
   if (res.ok) {
     signInUnavailable.set(undefined);
   } else if (res.status === 401) {
     const { data, error } = await supabase.auth.getSession();
+    check();
     if (isSignInOutage(error)) {
       const message = getT().common.signInUnavailable;
       if (clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(message);
@@ -77,8 +82,10 @@ async function authFetch(
       }
     }
     await supabase.auth.signOut({ scope: "local" });
+    signOutResponses.set(res, watchAccount().signal);
   } else if (res.status === 503) {
     const detail = await signInUnavailableDetail(res.clone());
+    check();
     if (detail && clearsAtStart === signInUnavailable.clearCount()) signInUnavailable.set(detail);
   }
   return res;
@@ -90,13 +97,24 @@ type SuccessJson<T extends ClientResponse<unknown>> = Awaited<
   ReturnType<Exclude<T, { ok: false }>["json"]>
 >;
 
-export async function request<T extends ClientResponse<unknown>>(response: T | Promise<T>) {
+async function readResponse<T extends ClientResponse<unknown>>(response: T | Promise<T>) {
+  const { check } = watchAccount();
   const res = await response;
-  if (!res.ok) throw await problemError(res);
-  return res.json().catch(requestFailed) as Promise<SuccessJson<T>>;
+  if (!res.ok) {
+    const error = await problemError(res);
+    if (accountOwner || signOutResponses.get(res) !== watchAccount().signal) check();
+    throw error;
+  }
+  check();
+  return res;
+}
+
+export async function request<T extends ClientResponse<unknown>>(response: T | Promise<T>) {
+  const { check } = watchAccount();
+  const res = await readResponse(response);
+  return res.json().catch(requestFailed).finally(check) as Promise<SuccessJson<T>>;
 }
 
 export async function send(response: ClientResponse<unknown> | Promise<ClientResponse<unknown>>) {
-  const res = await response;
-  if (!res.ok) throw await problemError(res);
+  await readResponse(response);
 }

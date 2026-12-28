@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -13,6 +14,7 @@ import {
   useSendResetLink,
   useSignOut,
   useSignUp,
+  useUpdatePassword,
 } from "./use-auth";
 
 function Providers({ children }: { children: ReactNode }) {
@@ -157,4 +159,65 @@ test("sign-out clears the local session while the browser is offline", async () 
       await pending;
     });
   }
+});
+
+test("sign-up does not submit consents after an account change", async () => {
+  const requests = fakeNetwork({
+    "POST /auth/v1/signup": () => {
+      startNewAccount();
+      return {
+        access_token: "sample",
+        refresh_token: "refresh",
+        expires_in: 3600,
+        user: { id: "sample", user_metadata: { locale: "en" } },
+      };
+    },
+    "POST /me/consents": () => ({}),
+  });
+  const { result } = renderHook(useSignUp, { wrapper: Providers });
+  const signup = result.current.mutateAsync({ email, password: "example-password" });
+  await expect(signup).rejects.toMatchObject({ name: "AccountChangedError" });
+  expect(requests.some(({ path }) => path === "/me/consents")).toBe(false);
+});
+
+test("a password change refuses another tab's session before the storage event", async () => {
+  const session = {
+    access_token: "first",
+    refresh_token: "refresh",
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: "first", user_metadata: { locale: "en" } },
+  };
+  const requests = fakeNetwork({
+    "POST /auth/v1/token": () => session,
+    "PUT /auth/v1/user": () => session.user,
+  });
+  await supabase.auth.signInWithPassword({ email, password: "example-password" });
+  localStorage.setItem(
+    supabase.auth.sessionStorageKey,
+    JSON.stringify({ ...session, access_token: "other", user: { id: "other" } }),
+  );
+  const { result } = renderHook(useUpdatePassword, { wrapper: Providers });
+  await expect(result.current.mutateAsync("new-password")).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests.some(({ method }) => method === "PUT")).toBe(false);
+});
+
+test("a switch while reading the app ID cancels native Google sign-in", async () => {
+  vi.stubEnv("MODE", "native");
+  fakeNetwork({ "GET /auth/v1/settings": () => ({ external: { google: true } }) });
+  const openBrowser = vi.fn();
+  window.mediwiseNative = {
+    platform: "android",
+    getAppId: async () => {
+      startNewAccount();
+      return "example.app";
+    },
+    openBrowser,
+  };
+  const { result } = renderHook(() => useGoogleSignIn(), { wrapper: Providers });
+  await expect(result.current.mutateAsync()).rejects.toMatchObject({ name: "AccountChangedError" });
+  expect(openBrowser).not.toHaveBeenCalled();
 });

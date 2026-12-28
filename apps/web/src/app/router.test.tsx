@@ -19,11 +19,13 @@ import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { meQuery } from "@/modules/me";
 import { messages as testMessages } from "@/test/messages";
 import {
   fakeNetwork,
   familyNetwork,
   me,
+  memberProfile,
   never,
   problem,
   renderApp,
@@ -129,8 +131,11 @@ const auth = vi.hoisted(() => {
       session = null;
       error = null;
     },
-    enter(id: string | null, event = id ? "SIGNED_IN" : "SIGNED_OUT") {
+    store(id: string | null) {
       session = id ? { user: { id, user_metadata: { locale: "en" } } } : null;
+    },
+    enter(id: string | null, event = id ? "SIGNED_IN" : "SIGNED_OUT") {
+      this.store(id);
       for (const listener of listeners) listener(event, session);
     },
   };
@@ -358,7 +363,9 @@ test.each(["SIGNED_IN", "INITIAL_SESSION", "TOKEN_REFRESHED", "USER_UPDATED", "s
       expect(signInUnavailable.get()).toBe("Try later.");
       expect(renderHook(useCrumbLabels).result.current.get("/reports/a")).toBe("Sample panel");
       fakeReloadClock();
+      toast.success("Private name");
       act(() => enter("B"));
+      expect(toast.getToasts()).toEqual([]);
       expect(reload).toHaveBeenCalledOnce();
       expect(observer.getCurrentResult().data).toBeUndefined();
       expect(queryClient.getQueryData(["inactive"])).toBeUndefined();
@@ -404,7 +411,9 @@ test.each([
 });
 
 function fakeReloadClock() {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
 }
 
 function pageTransition(type: "pagehide" | "pageshow", persisted = true) {
@@ -436,7 +445,8 @@ test("signing out without a restore keeps the account deletion confirmation", as
   await screen.findByText(testMessages.en.reports.list.emptyTitle);
   const confirmation = "We deleted your account.";
   act(() => {
-    toast.success(confirmation, { duration: Infinity });
+    toast.success(confirmation, { id: "account-deleted", duration: Infinity });
+    toast.success("We added Sample", { duration: Infinity });
   });
   await screen.findByText(confirmation);
   act(() => auth.enter(null));
@@ -448,6 +458,7 @@ test("signing out without a restore keeps the account deletion confirmation", as
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
   expect(screen.getByText(confirmation)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("We added Sample")).toBeNull());
 }, 15_000);
 
 test.each(["removed", "removed before two restores", "malformed", "missing user", "blocked"])(
@@ -570,7 +581,7 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
     act(() => {
       expect(pageTransition("pageshow")).toBe("0");
       auth.enter("B");
-      toast("Late private name A", { duration: Infinity });
+      if (scenario === "switched again") toast("Private name B", { duration: Infinity });
     });
     if (path === "/ask") expect(replace).toHaveBeenCalledExactlyOnceWith("/ask");
     else expect(reload).toHaveBeenCalledOnce();
@@ -579,7 +590,11 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
         vi.advanceTimersByTime(5000);
         auth.enter("C");
       });
+      expect(toast.getToasts()).toEqual([]);
     }
+    act(() => {
+      toast("Late private name A", { duration: Infinity });
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
@@ -755,25 +770,128 @@ test("a mounted page empties without fetching again while sign-out opens login",
   }
 });
 
-test("a sign-in during login navigation refreshes the new account's mounted queries", async () => {
-  fakeNetwork({});
+test("another tab signing in before login commits reloads and blocks the old view", async () => {
   auth.enter("A");
-  auth.enter(null);
-  auth.enter("B");
-  const queryKey = ["mounted"];
-  queryClient.setQueryData(queryKey, "cached B");
-  const observer = new QueryObserver(queryClient, { queryKey, queryFn: async () => "fresh B" });
-  const unsubscribe = observer.subscribe(() => undefined);
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  const requests = familyNetwork();
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...location, pathname: "/reports", reload });
+  const unblock = router.history.block({
+    blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+  });
   try {
-    expect(observer.getCurrentResult().data).toBe("cached B");
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("fresh B"), {
-      timeout: 4000,
+    act(() => {
+      auth.store(null);
+      changeStorage(null);
+      auth.store("B");
+      changeStorage(JSON.stringify({ user: { id: "B" } }));
     });
-    expect(queryClient.getQueryData(queryKey)).toBe("fresh B");
+    expect(reload).toHaveBeenCalledOnce();
+    await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+      name: "AccountChangedError",
+    });
+    expect(router.state.location.pathname).toBe("/reports");
+    expect(requests).toEqual([]);
   } finally {
-    unsubscribe();
+    unblock();
   }
-});
+}, 15_000);
+
+test("a restore while sign-out is opening login keeps the previous page hidden", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  act(() => {
+    auth.enter(null);
+    expect(pageTransition("pagehide")).toBe("0");
+    expect(pageTransition("pageshow")).toBe("0");
+  });
+  await screen.findByTestId("auth-password");
+  await waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+}, 15_000);
+
+test("login clears a removal toast released by the profile refetch during sign-out", async () => {
+  auth.enter("A");
+  const t = testMessages.en.profiles;
+  let removed = false;
+  const refetch = vi.fn(never);
+  familyNetwork({
+    "GET /profiles": () => (removed ? refetch() : [selfProfile, memberProfile]),
+    [`GET /profiles/${selfProfile.id}/episodes`]: () => ({ episodes: [] }),
+    [`DELETE /profiles/${memberProfile.id}`]: () => {
+      removed = true;
+      return new Response(null, { status: 204 });
+    },
+  });
+  await renderApp("/profiles", { signedIn: false });
+  await userEvent.click(
+    await screen.findByRole("button", { name: t.card.remove(memberProfile.name) }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: t.remove.confirm }));
+  await waitFor(() => expect(refetch).toHaveBeenCalled());
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const login = vi.spyOn(auth, "getSession").mockImplementation(async () => {
+    await pending;
+    return { data: { session: null }, error: null };
+  });
+  const message = t.page.removed(memberProfile.name);
+  try {
+    act(() => auth.enter(null));
+    await screen.findByText(message);
+  } finally {
+    login.mockRestore();
+    release();
+  }
+  await screen.findByTestId("auth-password");
+  await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+}, 15_000);
+
+test("resuming a paused account clears late private toasts", async () => {
+  auth.enter("A");
+  familyNetwork();
+  const { navigate } = await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const original = location;
+  vi.stubGlobal("location", { ...location, reload: vi.fn() });
+  act(() => {
+    auth.enter("B");
+    toast.success("Private name A", { duration: Infinity });
+  });
+  vi.stubGlobal("location", original);
+  await navigate("/credits");
+  await waitFor(() => expect(toast.getToasts()).toEqual([]));
+}, 15_000);
+
+test("a stalled switch from login back to login resumes the new account", async () => {
+  familyNetwork();
+  await renderApp("/login", { signedIn: false });
+  await screen.findByTestId("auth-password");
+  act(() => auth.enter("A"));
+  const original = location;
+  vi.stubGlobal("location", { ...location, reload: vi.fn() });
+  fakeReloadClock();
+  expect(pageTransition("pagehide")).toBe("0");
+  localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "B" } }));
+  act(() => {
+    expect(pageTransition("pageshow")).toBe("0");
+    auth.enter("B");
+  });
+  vi.stubGlobal("location", original);
+  act(() => {
+    vi.advanceTimersByTime(10_000);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+  expect(router.state.location.pathname).toBe("/login");
+  await expect(queryClient.fetchQuery(meQuery)).resolves.toMatchObject({ userId: me.userId });
+}, 15_000);
 
 test("sign-out clears the sign-in outage message", async () => {
   auth.enter("A");
@@ -1049,3 +1167,62 @@ test("an expired session during an outage hides an open report on the same page"
   expect(router.state.location.pathname).toBe(path);
   expect(window.location.pathname).toBe(path);
 }, 15_000);
+
+test.each(["Back", "timeout"])(
+  "a hidden restore replaces the document if login cannot finish (%s)",
+  async (scenario) => {
+    auth.enter("A");
+    familyNetwork();
+    await renderApp("/credits", { signedIn: false });
+    await act(() => router.navigate({ to: "/reports" }));
+    await screen.findByText(testMessages.en.reports.list.emptyTitle);
+    const replace = vi.fn();
+    vi.stubGlobal("location", { ...location, reload: vi.fn(), replace });
+    fakeReloadClock();
+    pageTransition("pagehide");
+    localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "B" } }));
+    pageTransition("pageshow");
+    const unblock = router.history.block({
+      blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+    });
+    try {
+      await act(async () => {
+        if (scenario === "timeout") auth.enter(null);
+        await vi.advanceTimersByTimeAsync(10_000);
+        if (scenario === "Back") {
+          vi.useRealTimers();
+          history.back();
+        } else {
+          await vi.advanceTimersByTimeAsync(10_000);
+        }
+      });
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+      expect(document.documentElement.style.opacity).toBe("0");
+    } finally {
+      unblock();
+    }
+  },
+  15_000,
+);
+
+test("an old view cannot use the new session while a reload is stalled", async () => {
+  const requests = familyNetwork();
+  vi.stubGlobal("location", { ...location, reload: vi.fn() });
+  auth.enter("A");
+  auth.store("B");
+  await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  changeStorage(JSON.stringify({ user: { id: "B" } }));
+  await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests).toEqual([]);
+  await signOut();
+  auth.store("B");
+  await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  auth.enter("B");
+  await expect(queryClient.fetchQuery(meQuery)).resolves.toMatchObject({ userId: me.userId });
+});

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { watchAccount } from "@/common/utils/account-generation";
 import { createOrder, getOrder, getPacks, loadCashfree } from "../api";
 import { orderPollLimitMs, orderPollMs } from "../config/payments";
 
@@ -16,12 +17,16 @@ export function usePacks() {
 export function useBuyPack() {
   return useMutation({
     mutationFn: async (packId: string) => {
+      const { check } = watchAccount();
       const cashfree = await loadCashfree();
+      check();
       const order = await createOrder(packId);
+      check();
       const result = await cashfree.checkout({
         paymentSessionId: order.sessionId,
         redirectTarget: "_modal",
       });
+      check();
       return result.paymentDetails ? order.id : undefined;
     },
   });
