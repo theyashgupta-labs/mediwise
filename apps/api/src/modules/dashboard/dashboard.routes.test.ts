@@ -874,17 +874,23 @@ test("Home requires a new upload for a page limit failure", async () => {
 test("the dashboard uses the matching report's repeat risk for blood sugar", async () => {
   const report = {
     ...done("sugar", "2026-01-01", 80),
-    patterns: [{
-      key: "prediabetes",
-      severity: "watch",
-      askDoctor: ["A blood sugar value is at risk status. What should I do about this result?"],
-    }],
+    patterns: [
+      {
+        key: "prediabetes",
+        severity: "watch",
+        askDoctor: ["A blood sugar value is at risk status. What should I do about this result?"],
+      },
+    ],
   };
   store.reports.push(report);
   store.markers.set(report.id, [
     { ...marker("hba1c", 6, "watch"), unit: "%", calibratedLow: 4, calibratedHigh: 5.6 },
   ]);
-  const risk = expect.objectContaining({ key: "prediabetes", name: "Blood sugar", severity: "risk" });
+  const risk = expect.objectContaining({
+    key: "prediabetes",
+    name: "Blood sugar",
+    severity: "risk",
+  });
   expect((await body()).patterns).toContainEqual(risk);
   report.patterns[0]!.askDoctor = [];
   const repeat = {

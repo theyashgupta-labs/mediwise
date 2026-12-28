@@ -51,10 +51,7 @@ export function repeatReading(
 }
 
 /** Older reports can keep a repeated value only in the title of a finding. */
-export function repeatReadings(
-  markers: Lab[],
-  findings: Parameters<typeof repeatReading>[0][],
-) {
+export function repeatReadings(markers: Lab[], findings: Parameters<typeof repeatReading>[0][]) {
   const picked = pickMarkers({ markers });
   return findings.flatMap((finding) => repeatReading(finding, picked) ?? []);
 }

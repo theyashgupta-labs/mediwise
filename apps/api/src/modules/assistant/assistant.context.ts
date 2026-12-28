@@ -463,15 +463,13 @@ function render(
     );
     const readings = [
       ...engineMarkers,
-      ...repeatReadings(engineMarkers, snapshot.findings.filter((row) => row.reportId === engine.id)),
+      ...repeatReadings(
+        engineMarkers,
+        snapshot.findings.filter((row) => row.reportId === engine.id),
+      ),
     ];
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = reportPattern(
-        pattern,
-        readings,
-        "en",
-        withheld,
-      );
+      const { name, whatItSuggests, whatToDo } = reportPattern(pattern, readings, "en", withheld);
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);

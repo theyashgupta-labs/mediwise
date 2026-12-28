@@ -99,7 +99,9 @@ test("a repeat risk finding replaces both the stored question and narrative", ()
           citedStudyIds: [],
         },
       ],
-      doctorQuestions: ["My blood sugar is in the prediabetes range. How often should I retest it?"],
+      doctorQuestions: [
+        "My blood sugar is in the prediabetes range. How often should I retest it?",
+      ],
       narrative: {
         sections: [{ heading: "What stands out", sentences: [{ text, markerKeys: ["hba1c"] }] }],
       },

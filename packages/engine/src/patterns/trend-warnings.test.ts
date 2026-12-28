@@ -51,8 +51,7 @@ test("a risk reading changes generated questions and questions rebuilt from watc
   const original = "My blood sugar is in the prediabetes range. How often should I retest it?";
   expect(watch[0]?.askDoctor).toEqual([original]);
   const matches = runPatterns({ markers, derived: [] });
-  const question =
-    "A blood sugar value is at risk status. What should I do about this result?";
+  const question = "A blood sugar value is at risk status. What should I do about this result?";
   for (const key of ["hba1c", "glucose_fasting"]) {
     const { name, aliases } = catalogByKey.get(key)!;
     const settled = [name, ...aliases].map((subject) => ({ subject }));
