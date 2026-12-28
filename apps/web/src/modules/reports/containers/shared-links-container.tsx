@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { toastError } from "@/common/utils/problem-error";
 import { ErrorState } from "@/common/components/error-state";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
@@ -28,7 +29,7 @@ export function SharedLinksContainer({ reportId }: { reportId: string }) {
           { reportId, shareId },
           {
             onSuccess: () => toast.success(reportsText.share.ended),
-            onError: (error) => toast.error(error.message),
+            onError: toastError,
           },
         )
       }

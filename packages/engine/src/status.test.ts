@@ -371,3 +371,9 @@ test("a held absolute eosinophil count without bounds can worsen but cannot impr
   expect(rowTrendDirection(entry, 0.9, 0.3, row)).toBe("stable");
   expect(rowTrendDirection(entry, 0.9, 1.2, row)).toBe("worsening");
 });
+
+test("a held WBC below the urgent floor still worsens", () => {
+  const entry = findMarker("WBC count")!;
+  const row = { status: null, unit: entry.unit, calibratedLow: 1, calibratedHigh: 10 };
+  expect(rowTrendDirection(entry, 20, 1.5, row)).toBe("worsening");
+});

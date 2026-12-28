@@ -110,6 +110,16 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 
 vi.mock("../findings/findings.repo.js", () => ({
   listFindings: async (id: string) => {
+    if (id === "repeat-sugar") {
+      return [
+        {
+          ...settledRisk,
+          title: "HbA1c 7 % has risk status",
+          citedKeys: ["hba1c"],
+          citedStudyIds: [],
+        },
+      ];
+    }
     if (id === "risk") return [settledRisk];
     return id === "reopened" ? [settledAlert] : [oldFinding];
   },
@@ -129,7 +139,7 @@ vi.mock("./reports.repo.js", () => ({
     date: "2025-01-01",
     insights: () => ({
       patterns:
-        id === "glucose"
+        id === "glucose" || id === "repeat-sugar"
           ? [
               {
                 key: "prediabetes",
@@ -174,6 +184,9 @@ vi.mock("./reports.repo.js", () => ({
       calibratedHigh: 7,
     })),
   listReportMarkers: async (id: string) => {
+    if (id === "repeat-sugar") {
+      return [{ markerKey: "hba1c", value: 6, status: "watch", unit: "%" }];
+    }
     if (id === "glucose") {
       return [
         { markerKey: "hba1c", value: 6, status: "watch", unit: "%" },
@@ -1264,5 +1277,13 @@ test("a report with risk glucose uses blood sugar wording for its stored pattern
       severity: "risk",
       matched: [{ markerKey: "hba1c" }, { markerKey: "glucose_fasting", value: 50 }],
     },
+  ]);
+});
+
+test("a risk reading stored only in a repeat finding changes the report pattern", async () => {
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  const detail = await getReportDetail("owner", "repeat-sugar");
+  expect(detail.patterns).toMatchObject([
+    { name: "Blood sugar", severity: "risk", matched: [{ markerKey: "hba1c", value: 7 }] },
   ]);
 });

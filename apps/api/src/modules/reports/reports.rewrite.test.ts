@@ -1,4 +1,4 @@
-import { buildFindings, openFindingFallback, type Visit } from "@mediwise/engine";
+import { buildFindings, openFindingFallback, runEngine, type Visit } from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createShare, getSharedExport } from "../shares/index.js";
 import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
@@ -527,4 +527,31 @@ test("a rewrite preserves the risk question when a held count follows a normal r
   expect(rewriteHistory(removed, history, [report], [])[0]?.doctorQuestions).toEqual(
     risk.doctorQuestions,
   );
+});
+
+test("a wording change alone does not rewrite stored questions on deletion", () => {
+  const { patterns } = runEngine({
+    profile: { ageYears: 40, sex: "male", ancestry: "unknown" },
+    values: [{ markerKey: "hba1c", rawName: "HbA1c", value: 6, unit: "%" }],
+  });
+  const current = visit("2025-01-01", 6, "watch");
+  current.markers.push({
+    markerKey: "glucose_fasting",
+    value: 50,
+    status: "risk",
+    valueText: null,
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  });
+  const built = buildFindings(current, [], patterns);
+  const doctorQuestions = built.doctorQuestions.map((text) =>
+    text.startsWith("A blood sugar value")
+      ? "My blood sugar is in the prediabetes range. How often should I retest it?"
+      : text,
+  );
+  expect(doctorQuestions).toContain(patterns[0]!.askDoctor[0]);
+  const history = new Map([["B", { ...done(current), patterns }]]);
+  const saved = [{ id: "B", findings: engineFindings(built.findings), doctorQuestions }];
+  expect(rewriteHistory(a, history, saved, [])).toEqual([]);
 });

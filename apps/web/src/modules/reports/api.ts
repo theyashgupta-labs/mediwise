@@ -1,3 +1,4 @@
+import { watchAccount } from "@/common/utils/account-generation";
 import { ProblemError } from "@/common/utils/problem-error";
 import type { Messages } from "@/config/messages";
 import { api, request, send } from "@/lib/api";
@@ -41,6 +42,7 @@ export function stopUpload(id: string) {
 }
 
 async function requestStop(id: string) {
+  const { check } = watchAccount();
   try {
     await send(api.reports[":id"].draft.$delete({ param: { id }, query: { keep: "1" } }));
     return "stopped";
@@ -48,7 +50,9 @@ async function requestStop(id: string) {
     if (cleanupStatus(error) === 409) return "kept";
   }
 
+  check();
   const report = await getReport(id).catch(cleanupStatus);
+  check();
   if (typeof report === "number") return;
   if (report.status === "done") return "kept";
   if ((await removeDraft(id)) === 409) return "kept";

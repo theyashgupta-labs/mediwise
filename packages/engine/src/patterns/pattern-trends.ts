@@ -4,7 +4,7 @@ import {
   isFlaggedOptimal,
   seriesOf,
 } from "../attention.js";
-import { bloodSugarKeys, catalogByKey, withFreeT4Warning } from "../catalog/index.js";
+import { bloodSugarKeys, catalogByKey, patternText, withFreeT4Warning } from "../catalog/index.js";
 import { heldCountKey, round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
@@ -21,12 +21,18 @@ export type PatternChange = "new" | TrendDirection | "cleared";
 export type PatternTrend = Omit<PatternMatch, "matched"> & {
   change: PatternChange | null;
   bloodSugarRisk?: boolean;
+  crossedRange?: boolean;
   matched: (PatternMatch["matched"][number] & { reportId: string })[];
 };
 
 type Latest = Map<
   string,
-  { reportId: string; row: VisitMarker & { value: number }; flagged: boolean }
+  {
+    reportId: string;
+    row: VisitMarker & { value: number };
+    flagged: boolean;
+    assessedRatioMove?: boolean;
+  }
 >;
 
 function latestOf(
@@ -98,7 +104,11 @@ function flaggedMove(condition: MatchedCondition, previous: Latest, latest: Late
     const point = latest.get(key);
     return point?.flagged && point.row.value !== previous.get(key)?.row.value;
   };
-  return moved(condition.markerKey) || (condition.unit === "ratio" && moved("hdl_cholesterol"));
+  if (moved(condition.markerKey)) return true;
+  if (condition.unit !== "ratio") return false;
+  const before = previous.get("hdl_cholesterol");
+  const after = latest.get("hdl_cholesterol");
+  return (before?.flagged || after?.flagged) && !before?.assessedRatioMove;
 }
 
 /** Would the pattern still hold if only the assessed readings had changed? */
@@ -130,6 +140,7 @@ function exitDirection(condition: MatchedCondition, previous: Latest, latest: La
 function improvedOnExit(condition: MatchedCondition, previous: Latest, latest: Latest) {
   const comparison = comparisonOf(condition, previous, latest);
   if (!comparison || flaggedMove(condition, previous, latest)) return false;
+  if (comparison.row?.status === "optimal" && directionOf(comparison) === "worsening") return false;
   const { from, to, entry, row } = comparison;
   if (roundsToNoChange(from, to, entry.precision)) return false;
   if (!row) return true;
@@ -256,6 +267,15 @@ function comparePatterns(
     sources.push({ ...fallback, previous, before, warningsOnly: true });
   }
   const full = sources[0]!;
+  const hdl = full.previous.get("hdl_cholesterol");
+  if (fallback && hdl?.flagged && hdl.row === full.latest.get("hdl_cholesterol")?.row) {
+    const prior = fallback.before.get("insulin_resistance");
+    const condition = prior?.matched.find(({ unit }) => unit === "ratio");
+    if (condition && !flaggedMove(condition, fallback.previous, fallback.latest)) {
+      const comparison = comparisonOf(condition, fallback.previous, fallback.latest);
+      hdl.assessedRatioMove = directionOf(comparison) === "improving";
+    }
+  }
   const current = new Map<string, PatternTrend>();
   const cleared = new Map<string, PatternTrend>();
 
@@ -294,9 +314,13 @@ function comparePatterns(
       const exited = match.matched.filter((item) => !held.has(item.name));
       const crossed = new Set(
         exited.filter(({ markerKey, unit }) => {
-          if (!remaining.length || unit === "ratio") return false;
+          if (unit === "ratio") return false;
           const from = previous.get(markerKey)!.row;
           const to = latest.get(markerKey)!.row;
+          const riskExit =
+            to.status === "risk" &&
+            (match.key === "vitamin_d_bone" || match.key === "metabolic_lipid_triad");
+          if (!remaining.length && !riskExit) return false;
           return (
             from.status !== "optimal" &&
             to.status !== "optimal" &&
@@ -309,7 +333,7 @@ function comparePatterns(
       );
       const matched = exited
         .filter((item) => {
-          if (!improved && crossed.has(item)) return true;
+          if (crossed.has(item)) return true;
           const from = previous.get(item.markerKey)!.row;
           const to = latest.get(item.markerKey)!.row;
           if (from.status === "optimal" || to.status === "optimal") return false;
@@ -330,7 +354,11 @@ function comparePatterns(
             }
           }
         } else {
-          current.set(match.key, { ...warning, change: "worsening" });
+          current.set(match.key, {
+            ...warning,
+            change: "worsening",
+            ...(crossed.size && { crossedRange: true }),
+          });
         }
       } else if (selected || warningsOnly) {
         continue;
@@ -352,6 +380,9 @@ function comparePatterns(
     current.set(trend.key, trend);
   }
   const active = [...current.values()];
+  for (const trend of active) {
+    if (trend.crossedRange || trend.bloodSugarRisk) Object.assign(trend, patternText(trend, "en"));
+  }
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
   return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
 }

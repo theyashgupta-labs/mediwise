@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { bloodSugarKeys, hedgeStoredFinding, patterns, patternText } from "@mediwise/engine";
+import {
+  bloodSugarKeys,
+  hedgeStoredFinding,
+  patterns,
+  repeatReadings,
+  reportPattern,
+} from "@mediwise/engine";
 import type { AssistantAnswer, AssistantCite, AssistantRefusalKind } from "@mediwise/shared";
 import type { AssistantReviewVerdict } from "../../db/schema.js";
 import { AppError } from "../../common/errors.js";
@@ -9,7 +15,7 @@ import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { currentEpisodeSummary } from "../episodes/index.js";
-import { findVisits } from "../findings/index.js";
+import { findVisits, listFindings } from "../findings/index.js";
 import { hasConsent } from "../consents/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { ageOn } from "../reports/index.js";
@@ -120,6 +126,22 @@ async function withChips(userId: string, items: ReturnType<typeof toItem>[]) {
         ),
       )
     : [];
+  const sugarNames = new Map<string, string>();
+  await Promise.all(
+    [...sugarReports].map(async (id) => {
+      const stored = reports.get(id)?.patterns?.find(({ key }) => key === "prediabetes");
+      const source = stored?.name
+        ? stored
+        : { ...patternsByKey.get("prediabetes")!, matched: [], ...stored };
+      const markers = sugarRows.filter((row) => row.reportId === id);
+      const pattern = reportPattern(source, markers);
+      const repeats =
+        stored && pattern.severity !== "risk"
+          ? repeatReadings(markers, await listFindings(id, userId))
+          : [];
+      sugarNames.set(id, repeats.length ? reportPattern(source, repeats).name : pattern.name);
+    }),
+  );
   const studies = byId(rows.studies);
   const findings = byId(rows.findings.map(hedgeStoredFinding));
   const followUps = byId(rows.followUps);
@@ -160,12 +182,12 @@ async function withChips(userId: string, items: ReturnType<typeof toItem>[]) {
       case "pattern": {
         const stored = report?.patterns?.find(({ key }) => key === target);
         const pattern = stored?.name ? stored : patternsByKey.get(target);
-        const markers = sugarRows.filter((row) => row.reportId === cite.reportId);
+        const sugar = target === "prediabetes" && report ? sugarNames.get(report.id) : undefined;
         return {
           ...cite,
           ...shown,
           target: stored ? target : null,
-          label: pattern ? patternText(pattern, "en", markers).name : shown.label,
+          label: sugar ?? pattern?.name ?? shown.label,
         };
       }
       case "episode": {

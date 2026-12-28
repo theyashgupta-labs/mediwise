@@ -1,4 +1,5 @@
 import {
+  bloodSugarCopy,
   coreMarkerKeys,
   countsInScore,
   derived,
@@ -12,7 +13,7 @@ import { assessed, isPrintedSpelling } from "./normalise.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
-import { pickMarkers, type Picked, repeatReading } from "./readings.js";
+import { pickMarkers, type Picked, repeatReading, repeatReadings } from "./readings.js";
 import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
 import { rowTrendDirection, storedDeviation } from "./status.js";
 import type {
@@ -637,7 +638,13 @@ export function restoreReportFindings(
   typicalGap: number | null,
   readings: MarkerResult[] = [],
 ) {
-  const repaired = repairStored(current, existing, doctorQuestions, later, typicalGap);
+  const copy = bloodSugarCopy([
+    ...current.markers,
+    ...repeatReadings(current.markers, existing),
+    ...readings,
+  ]);
+  const questions = doctorQuestions.map(copy.replace);
+  const repaired = repairStored(current, existing, questions, later, typicalGap);
   current = repaired.visit;
   existing = repaired.findings;
   const covered = new Set<string>();
@@ -704,7 +711,7 @@ export function restoreReportFindings(
     }),
   ];
   return {
-    findings,
+    findings: findings.map((finding) => ({ ...finding, body: copy.replace(finding.body) })),
     doctorQuestions: repaired.questions,
     restoredQuestions: [...missing.flatMap(({ askDoctor }) => askDoctor ?? []), ...repeatQuestions],
   };
@@ -888,6 +895,7 @@ export function buildFindings(
   later: LaterVisit[] = [],
   typicalGap: number | null = null,
 ) {
+  const copy = bloodSugarCopy(current.markers, patterns);
   const { markers, studies } = findingReadings(current, later, typicalGap);
   current = { ...current, markers, studies };
   const now = pickMarkers(current);
@@ -932,7 +940,7 @@ export function buildFindings(
     .map((draft, rank): FindingDraft => ({ ...draft, rank }));
   const questions = new Set([
     ...findings.flatMap(({ askDoctor }) => askDoctor ?? []),
-    ...patterns.flatMap(({ askDoctor }) => askDoctor),
+    ...patterns.flatMap(({ askDoctor }) => askDoctor.map(copy.replace)),
   ]);
   const settled = findings.flatMap(({ settlement }) =>
     settlement?.state === "settled" ? [settlement] : [],

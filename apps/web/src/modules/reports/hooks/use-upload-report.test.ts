@@ -1152,3 +1152,86 @@ test("more than twenty stopped uploads still allow confirmation", async () => {
   const replaces = stopped.slice(-20).join("%2C");
   expect(requests().at(-1)).toBe(`${replacementConfirm}?replaces=${replaces}`);
 });
+
+test("a switch aborts the open PUT without deleting or confirming the draft", async () => {
+  const requests = network(200, { [confirm]: () => ({ id }) });
+  const abort = vi.fn();
+  vi.stubGlobal(
+    "XMLHttpRequest",
+    class {
+      upload = {};
+      status = 200;
+      onabort?: () => void;
+      onload?: () => void;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+      abort() {
+        abort();
+        this.onabort?.();
+      }
+      send() {
+        startNewAccount();
+        this.onload?.();
+      }
+    },
+  );
+  const { result } = renderUpload();
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toMatchObject({
+      name: "AccountChangedError",
+    });
+  });
+  expect(abort).toHaveBeenCalledOnce();
+  expect(requests()).toEqual(["POST /reports"]);
+});
+
+test.each(["confirmation", "delete", "stop", "replacement"])(
+  "a new account never retries the previous account's %s",
+  async (step) => {
+    const { result } = renderUpload();
+    network(step === "delete" ? 500 : 200, {
+      [confirm]: () => problem(500),
+      [remove]: () => problem(500),
+    });
+    await act(async () => {
+      await expect(result.current.mutateAsync(input)).rejects.toThrow();
+      if (step === "stop" || step === "replacement") {
+        network(200, {
+          [removeDraft]: () => (step === "stop" ? problem(500) : deleteReply()),
+          "POST /reports": () => problem(402),
+          [`GET /reports/${id}`]: () => ({ status: "done" }),
+        });
+        await expect(result.current.mutateAsync(changed)).rejects.toThrow();
+      }
+    });
+    startNewAccount();
+    const next = step === "stop" ? renderUpload().result : result;
+    await act(async () => {
+      const requests = network(200, {
+        [confirm]: () => ({ id }),
+        [retryConfirm]: () => ({ id }),
+        [removeDraft]: () => deleteReply(),
+      });
+      await next.current.mutateAsync(input);
+      expect(requests()).toEqual(["POST /reports", confirm]);
+    });
+  },
+);
+
+test("a switch while stopping a draft suppresses the warning and the next create", async () => {
+  const { result } = renderUpload();
+  network(200, { [confirm]: () => problem(500) });
+  await act(async () => {
+    await expect(result.current.mutateAsync(input)).rejects.toThrow();
+    const requests = network(200, {
+      [removeDraft]: () => {
+        startNewAccount();
+        return problem(500);
+      },
+      "POST /reports": () => problem(402),
+    });
+    await expect(result.current.mutateAsync(changed)).rejects.toThrow();
+    expect(toast.getToasts()).toEqual([]);
+    expect(requests()).toEqual([stop]);
+  });
+});

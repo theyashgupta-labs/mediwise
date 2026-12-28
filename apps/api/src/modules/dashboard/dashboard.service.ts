@@ -9,6 +9,8 @@ import {
   mergeEcg,
   otherEcgReadings,
   patternText,
+  repeatReadings,
+  reportPattern,
   restoreStudyAlerts,
   retestDueDate,
   reviewStoredAlert,
@@ -170,7 +172,13 @@ export async function listAttention(userId: string, profileId: string, withAlert
 }
 
 /** Every suggestion marker already has an attention row with the matching report and value. */
-function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], locale: TextLocale) {
+async function buildOverview(
+  visits: AttentionVisit[],
+  alerts: AttentionAlert[],
+  locale: TextLocale,
+  reports: Awaited<ReturnType<typeof repo.listLatestDoneReports>>,
+  findingsFor: (id: string) => ReturnType<typeof listFindings>,
+) {
   const attention = nameAttention(visits, alerts);
   const flagged = new Map(
     attention.flatMap((item) => (item.kind === "marker" ? [[item.markerKey, item] as const] : [])),
@@ -184,9 +192,34 @@ function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], local
       return [{ markerKey, name, value, unit, reportId }];
     }),
   }));
-  const patterns = buildPatternTrends(visits).map((trend) => {
-    const { name, description } = patternText(trend, locale);
-    const { key, severity, change, matched } = trend;
+  const trends = buildPatternTrends(visits);
+  const sugar = trends.find(({ key }) => key === "prediabetes");
+  if (sugar && !sugar.bloodSugarRisk && sugar.change !== "cleared") {
+    for (const id of new Set(sugar.matched.map(({ reportId }) => reportId))) {
+      const stored = reports.find((report) => report.id === id)?.patterns;
+      const pattern = stored?.find(({ key }) => key === sugar.key);
+      if (!pattern) continue;
+      const markers = visits.find((visit) => visit.reportId === id)?.markers ?? [];
+      if (
+        reportPattern(pattern, []).severity === "risk" ||
+        reportPattern(pattern, repeatReadings(markers, await findingsFor(id))).severity === "risk"
+      ) {
+        sugar.bloodSugarRisk = true;
+        sugar.severity = "risk";
+        if (sugar.change !== "worsening") sugar.change = null;
+        const firstWatch = trends.findIndex((trend) => trend.severity === "watch");
+        const index = trends.indexOf(sugar);
+        if (firstWatch !== -1 && firstWatch < index) {
+          trends.splice(index, 1);
+          trends.splice(firstWatch, 0, sugar);
+        }
+        break;
+      }
+    }
+  }
+  const patterns = trends.map((trend) => {
+    const { key, change, matched } = trend;
+    const { name, description, severity = trend.severity } = patternText(trend, locale);
     return { key, severity, change, matched, name, description };
   });
   return { attention, suggestions, patterns };
@@ -243,7 +276,13 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     ...visit,
     markers: mergeEcg(visit.markers, studiesOf(visit.reportId), visit.date).markers,
   }));
-  const overview = buildOverview(visits, findings.alerts, locale);
+  const overview = await buildOverview(
+    visits,
+    findings.alerts,
+    locale,
+    allDone,
+    findings.findingsFor,
+  );
   const { unchecked: latestUnchecked, ...warning } = reportChecks(allDone);
   if (warning.uncheckedCause) {
     overview.patterns = overview.patterns
@@ -334,15 +373,22 @@ async function dashboardFindings(
   );
   const sequences = await alertSequences(profileId, alerts, candidates, newer);
   const settled = settleAlerts(alerts, sequences);
+  const findingsFor = async (id: string) =>
+    stored.find(({ reportId }) => reportId === id)?.findings ?? listFindings(id, userId);
   for (const { reportId, findings } of stored) {
     const sequence = sequences.get(reportId);
     const input = { findings, doctorQuestions: [], narrative: null };
     const open = sequence ? settleReport(reportId, sequence, input).findings : findings;
     if (open[0]) {
-      return { sequences, alerts: settled, newestFinding: { reportId, title: open[0].title } };
+      return {
+        sequences,
+        alerts: settled,
+        findingsFor,
+        newestFinding: { reportId, title: open[0].title },
+      };
     }
   }
-  return { sequences, alerts: settled, newestFinding: null };
+  return { sequences, alerts: settled, findingsFor, newestFinding: null };
 }
 
 type FamilyRow = Awaited<ReturnType<typeof repo.listFamilyDoneReports>>[number];

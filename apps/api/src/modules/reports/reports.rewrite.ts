@@ -1,4 +1,5 @@
 import {
+  bloodSugarCopy,
   buildFindings,
   catalogWithStudiesByKey,
   daysBetween,
@@ -7,6 +8,7 @@ import {
   openFindingFallback,
   type PatternMatch,
   repeatMarkerDays,
+  repeatReadings,
   restoreMissingRisks,
   restoreStoredRepeats,
   typicalGapDays,
@@ -107,9 +109,14 @@ export function rewriteHistory(
     const later = orderedLaterVisits(laterIds, linked, history, visit.date);
     const gap = typicalGapDays([...dates, visit.date]);
     const built = buildFindings(visit, earlier, patterns, later, gap);
+    const copy = bloodSugarCopy(
+      [...visit.markers, ...repeatReadings(visit.markers, findings)],
+      patterns,
+    );
+    const questions = doctorQuestions.map(copy.replace);
     const restored = restoreMissingRisks(visit, findings, built, {
       keys,
-      questions: doctorQuestions.filter((question) => !built.doctorQuestions.includes(question)),
+      questions: questions.filter((question) => !built.doctorQuestions.includes(question)),
     });
     const rebuilt = restoreStoredRepeats(visit, findings, restored);
     if (!rewriteFindings) {
@@ -130,7 +137,7 @@ export function rewriteHistory(
           { id, findings: [...findings, ...risks], doctorQuestions: rebuilt.doctorQuestions },
         ];
       }
-      return isDeepStrictEqual(doctorQuestions, rebuilt.doctorQuestions)
+      return isDeepStrictEqual(questions, rebuilt.doctorQuestions.map(copy.replace))
         ? []
         : [{ id, doctorQuestions: rebuilt.doctorQuestions }];
     }

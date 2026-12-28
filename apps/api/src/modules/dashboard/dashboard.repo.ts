@@ -55,6 +55,7 @@ export async function listLatestDoneReports(ownerUserId: string, profileId: stri
       tier: reports.tier,
       coverage: reports.coverage,
       verdict: reports.verdict,
+      patterns: reports.patterns,
       pageFiles: reportPageFiles,
       mappedCount,
     })
