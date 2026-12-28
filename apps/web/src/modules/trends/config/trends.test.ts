@@ -95,3 +95,21 @@ test("a trend row shows only when it passes every active filter", () => {
   expect(matchesTrend(row, { category: "kidney", direction: "worsening" })).toBe(false);
   expect(matchesTrend({ ...row, latestStatus: "unknown" }, { status: "watch" })).toBe(false);
 });
+
+test("a short change hides the percent when the absolute change rounds to zero", () => {
+  const change = { absolute: 2.344 - 2.341, percent: 0.1 };
+  expect(formatShortChange(change, 2, "µIU/mL")).toBe("No change");
+});
+
+test("the direction filter matches the word shown for the rounded change", () => {
+  const row: TrendItem = {
+    ...item("Creatinine", 0.1),
+    change: { absolute: 1.346 - 1.344, percent: 0.1 },
+    precision: 2,
+    direction: "worsening",
+  };
+  expect(matchesTrend(row, { direction: "stable" })).toBe(true);
+  expect(matchesTrend(row, { direction: "worsening" })).toBe(false);
+  expect(matchesTrend({ ...row, precision: 3 }, { direction: "worsening" })).toBe(true);
+  expect(matchesTrend({ ...row, change: null }, { direction: "worsening" })).toBe(true);
+});

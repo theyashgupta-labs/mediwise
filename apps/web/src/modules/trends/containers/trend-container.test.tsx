@@ -181,3 +181,19 @@ test("a failed profile request offers a retry on /trends/tsh", async () => {
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
+
+test("a change that rounds to zero shows Stable and a neutral change label", async () => {
+  network(
+    () => ({
+      ...trend,
+      change: { absolute: 0.002, percent: 0.1 },
+      direction: "worsening",
+      points: [point("r1", "2026-02-03", 1.344), point("r2", "2026-08-04", 1.346)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  expect(await screen.findByText("Stable")).toBeTruthy();
+  expect(screen.getByText("No change").classList.contains("text-muted-foreground")).toBe(true);
+});

@@ -45,8 +45,12 @@ export function statusSentence(
   }
 }
 
+export function roundedDelta(current: number, previous: number, precision: number) {
+  return Number((current - previous).toFixed(precision));
+}
+
 export function formatDelta(current: number, previous: number, precision: number) {
-  const delta = Number((current - previous).toFixed(precision));
+  const delta = roundedDelta(current, previous, precision);
   if (delta === 0) return markersMessages(getT()).noChange;
   return `${delta > 0 ? "+" : "−"}${formatValue(Math.abs(delta), precision)}`;
 }
