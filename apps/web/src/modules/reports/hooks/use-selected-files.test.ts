@@ -17,6 +17,7 @@ test("HEIC photos are refused with or without a browser type", () => {
 });
 
 test("PDFs and photos in one upload have no errors", () => {
+  expect(fileErrors([])).toEqual([]);
   expect(fileErrors([file("a.pdf", "application/pdf")])).toEqual([]);
   expect(
     fileErrors([
@@ -36,6 +37,18 @@ test("too many files, a large file and a wrong type each get one message", () =>
   ]);
   expect(fileErrors([file("a.gif", "image/gif"), file("b.gif", "image/gif")])).toEqual([
     "Upload a PDF or photos in JPEG, PNG or WebP",
+  ]);
+});
+
+test("an empty PDF gets the unreadable file message", () => {
+  expect(fileErrors([file("empty.pdf", "application/pdf", 0)])).toEqual([
+    "MediWise could not read some files. Select those files again.",
+  ]);
+});
+
+test("a 256-character file name gets the long name message", () => {
+  expect(fileErrors([file("a".repeat(256), "application/pdf")])).toEqual([
+    "Rename the file to 255 characters or fewer",
   ]);
 });
 
