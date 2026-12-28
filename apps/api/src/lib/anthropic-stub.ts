@@ -72,8 +72,8 @@ function toolInput(tool: string, text: string): unknown {
     case "record_extraction": {
       if (text.includes("CBC/2031")) {
         const rows = [
-          ["Neutrophils", 0.8, "10^3/uL", null, 1],
-          ["Absolute neutrophil count", 12, "10^3/uL", null, 1],
+          ["Neutrophils", 0.8, "10^3/uL", null, 1, null],
+          ["Absolute neutrophil count", 12, "10^3/uL", null, 1, null],
         ];
         return {
           labName: "Made-up Labs",
@@ -82,7 +82,7 @@ function toolInput(tool: string, text: string): unknown {
         };
       }
       const { labName, markers } = goldenFor(text);
-      const rows = markers.map((m) => [m.rawName, m.value ?? m.valueText, m.unit, null, 1]);
+      const rows = markers.map((m) => [m.rawName, m.value ?? m.valueText, m.unit, null, 1, null]);
       return { labName, collectedAt: collectedAt(text), panels: [{ name: null, rows }] };
     }
     case "map_markers": {

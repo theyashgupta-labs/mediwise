@@ -15,6 +15,7 @@ export type Assessed = {
   entry: Marker;
   result: MarkerResult;
   printed?: boolean;
+  flagged?: boolean;
   unreadableLabRange?: boolean;
 };
 

@@ -77,7 +77,7 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
       measuredOnce.push({ ...marker, ...reading(first) });
       continue;
     }
-    const change = verdictChange(first.status, latest.status);
+    const change = verdictChange(first.flagged ? "optimal" : first.status, latest.status);
     const values = { from: reading(first), to: reading(latest) };
     if (change === "improved" || change === "worsened") {
       moved.push({ ...marker, direction: change, ...values });

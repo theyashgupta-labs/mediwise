@@ -57,7 +57,18 @@ test.each(["rawName", "value", "pageIndex"])("each marker requires %s", (field) 
   expect(extractedReportSchema.safeParse(input).success).toBe(false);
 });
 
-test.each(["rawName", "panel", "value", "unit", "referenceText", "flag"])(
+test.each([
+  ["H", false],
+  ["", false],
+  ["  ", false],
+  ["high", true],
+  ["low", true],
+  ["abnormal", true],
+] as const)("the marker flag %j has validation success %s", (flag, valid) => {
+  expect(extractedReportSchema.safeParse({ markers: [{ ...marker, flag }] }).success).toBe(valid);
+});
+
+test.each(["rawName", "panel", "value", "unit", "referenceText"])(
   "marker %s needs at least one character after trimming",
   (field) => {
     const input = (text: string) => ({ markers: [{ ...marker, [field]: text }] });
