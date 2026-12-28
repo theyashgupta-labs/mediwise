@@ -322,6 +322,9 @@ describe("open study questions after report settlement", () => {
       const open = ranked.findings
         .filter((row) => row.kind === "study_alert")
         .map((row) => storedFindingQuestion(row, visit));
+      for (const text of open) {
+        if (text !== undefined) expect(result.doctorQuestions).toContain(text);
+      }
       expect(new Set(extra).size).toBe(extra.length);
       for (const text of extra) {
         expect(open).toContain(text);

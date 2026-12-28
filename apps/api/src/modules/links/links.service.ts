@@ -260,9 +260,6 @@ export function settleStored(
   };
 }
 
-/**
- * Add missing study questions after ranking so they cannot displace a ranked question.
- */
 export function settleReport(
   reportId: string,
   sequence: Sequence,
