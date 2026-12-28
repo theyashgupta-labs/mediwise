@@ -195,9 +195,9 @@ export function sizeInUnit(key: string, valueText: string | null, value: number 
 
 const rangeLabel = /^(?:n|normal(?:\s+(?:range|size))?)\b\s*:?\s*/i;
 const rangePrefix = String.raw`(?:[<>]=?|[\u2264\u2265]|up\s*to|less\s+than|below|more\s+than|above)?`;
-const rangeBound = String.raw`\d+(?:\.\d+)?(?:\s*([a-z\u00b0/]+)\b)?`;
+const rangeBound = String.raw`(\d+(?:\.\d+)?)(?:\s*([a-z\u00b0/]+)\b)?`;
 const rangeForm = new RegExp(
-  String.raw`^${rangePrefix}\s*${rangeBound}(?:\s*(?:-|\u2013|to)\s*${rangeBound})?$`,
+  String.raw`^(${rangePrefix})\s*${rangeBound}(?:\s*([-~\u2013\u301c\uff5e]|to)\s*${rangeBound})?$`,
   "i",
 );
 
@@ -212,6 +212,24 @@ function rangeBody(range: string) {
   return body === text ? inner.replace(rangeLabel, "") : inner;
 }
 
+function parseRange(text: string) {
+  const match = rangeForm.exec(rangeBody(text));
+  if (!match) return undefined;
+  const [, prefix, low, first, separator, high, second] = match;
+  return { prefix, low: Number(low), first, separator, high: Number(high ?? low), second };
+}
+
+function plausibleBound(key: string, unit: string, largest: number) {
+  if (unit === "ms") return largest >= 10 && largest <= 5000;
+  if (key === "sokolow_lyon") return largest <= 10;
+  if (key === "liver_length" || key === "spleen_length") return largest >= 4 && largest <= 40;
+  if (key === "right_kidney_length" || key === "left_kidney_length")
+    return largest >= 40 && largest <= 400;
+  if (key === "portal_vein_diameter" || key === "cbd_diameter")
+    return largest >= 1.5 && largest <= 30;
+  return true;
+}
+
 type Scale = { factor: number; offset?: number };
 
 function sameScale(a: Scale, b: Scale) {
@@ -220,8 +238,9 @@ function sameScale(a: Scale, b: Scale) {
 
 function studyUnit(unit: string) {
   const name = normaliseUnit(unit).replace(/\.$/, "");
-  if (name === "msec" || name === "msecs") return "ms";
-  if (name === "beatsperminute") return "bpm";
+  if (/^(?:msec|millisecond)s?$/.test(name)) return "ms";
+  if (/^sec(?:ond)?s?$/.test(name)) return "s";
+  if (name === "beatsperminute" || name === "beats/minute") return "bpm";
   return name.replace(/^(mm|cm|ms|s)s$/, "$1");
 }
 
@@ -238,6 +257,7 @@ export function rangeInUnit(
   if (!entry) return printed === stored ? range : null;
 
   const scales = new Map<string, Scale>([[normaliseUnit(entry.unit), { factor: 1 }]]);
+  if (entry.unit === "ms") scales.set("s", { factor: 1000 });
   for (const conversion of entry.conversions)
     scales.set(normaliseUnit(conversion.from), conversion);
   const scaleOf = (word: string) => {
@@ -245,50 +265,90 @@ export function rangeInUnit(
     return scales.get(name) ?? scales.get(name.replace(/s$/, ""));
   };
   const target = scaleOf(stored);
+  const match = parseRange(range);
+  const ignoreSeconds =
+    entry.unit === "ms" && !match && /\d\s*(?:ms|msec|millisecond)s?\b/i.test(range);
   const pair = /^([^()]+)\(([^()]+)\)\.?$/.exec(range.trim());
-  if (pair && target) {
+  if (pair && stored) {
     const [outer, inner] = pair.slice(1).map((part) => {
-      const match = rangeForm.exec(rangeBody(part));
+      const match = parseRange(part);
       if (!match) return undefined;
-      const units = match.slice(1).filter(Boolean).map(scaleOf);
-      const first = units[0];
-      if (!first || units.some((scale) => !scale || !sameScale(first, scale))) return undefined;
-      return { text: part.trim(), scale: first };
+      const word = match.first ?? match.second;
+      if (!word || (ignoreSeconds && studyUnit(word) === "s")) return undefined;
+      const scale = scaleOf(word);
+      if (match.second && studyUnit(word) !== studyUnit(match.second)) {
+        const other = scaleOf(match.second);
+        if (!scale || !other || !sameScale(scale, other)) return undefined;
+      }
+      return {
+        text: part.trim(),
+        name: studyUnit(word),
+        scale,
+        bounded: Boolean(match.prefix || match.separator),
+      };
     });
-    if (outer && inner && !sameScale(outer.scale, inner.scale)) {
-      if (sameScale(outer.scale, target)) return outer.text;
-      if (sameScale(inner.scale, target)) return inner.text;
+    if (!target && outer && inner && outer.name !== inner.name) {
+      if (outer.name === stored && outer.bounded) return outer.text;
+      if (inner.name === stored && inner.bounded) return inner.text;
+      return null;
+    }
+    if (target && outer?.scale && inner?.scale && !sameScale(outer.scale, inner.scale)) {
+      if (sameScale(outer.scale, target) && outer.bounded) return outer.text;
+      if (sameScale(inner.scale, target) && inner.bounded) return inner.text;
       return null;
     }
   }
 
+  const first = match?.first && scaleOf(match.first);
+  const second = match?.second && scaleOf(match.second);
+  if (first && second && !sameScale(first, second)) {
+    if (!target || !unit || !match?.separator || match.prefix) return null;
+    const low = convertBound(match.low, first, target);
+    const high = convertBound(match.high, second, target);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
+    const separator = /[~\u301c\uff5e]/.test(match.separator) ? "-" : match.separator;
+    return [low, separator, high, unit.replace(/\.$/, "")].join(" ");
+  }
+
   let named: Scale | undefined;
-  const words = range.match(/beats\s+per\s+minute|[a-z\u00b0/]+/gi) ?? [];
-  for (const word of words.flatMap((word) => (scaleOf(word) ? [word] : word.split("/")))) {
-    const scale = scaleOf(word);
-    if (!scale) continue;
-    if (named && !sameScale(named, scale)) return null;
-    named = scale;
+  for (const token of range.matchAll(/beats\s+per\s+minute|[a-z\u00b0/]+/gi)) {
+    const word = token[0];
+    for (const part of scaleOf(word) ? [word] : word.split("/")) {
+      const scale = scaleOf(part);
+      if (!scale) continue;
+      if (studyUnit(part) === "s") {
+        if (ignoreSeconds || !/\d\s*$/.test(range.slice(0, token.index))) continue;
+      }
+      if (named && !sameScale(named, scale)) return null;
+      named = scale;
+    }
   }
   if (printed === stored && !target) {
     return !named || (!stored && sameScale(named, { factor: 1 })) ? range : null;
   }
   const source = named ?? scaleOf(printed);
   if (!source || !target || !unit) return null;
+  if (match && (match.prefix || match.separator) && !match.first && !match.second) {
+    const largest = Math.max(match.low, match.high) * source.factor + (source.offset ?? 0);
+    if (!plausibleBound(key, entry.unit, largest)) return null;
+  }
   if (sameScale(source, target)) return range;
 
-  const match = rangeForm.exec(rangeBody(range));
-  if (!match || match.slice(1).some((word) => word && !scaleOf(word))) return null;
+  if (!match || (match.first && !first) || (match.second && !second)) return null;
   let valid = true;
   const converted = range.replace(/\d+(?:\.\d+)?|[a-z\u00b0/]+/gi, (part) => {
     if (scaleOf(part)) return unit.replace(/\.$/, "");
     if (!/^\d/.test(part)) return part;
-    const canonical = Number(part) * source.factor + (source.offset ?? 0);
-    const result = (canonical - (target.offset ?? 0)) / target.factor;
+    const result = convertBound(Number(part), source, target);
     if (!Number.isFinite(result)) valid = false;
-    return String(Number(result.toPrecision(15)));
+    return String(result);
   });
   return valid ? converted : null;
+}
+
+function convertBound(value: number, source: Scale, target: Scale) {
+  const canonical = value * source.factor + (source.offset ?? 0);
+  return Number(((canonical - (target.offset ?? 0)) / target.factor).toPrecision(15));
 }
 
 function boundFactor(first: string, second: string) {
@@ -306,9 +366,10 @@ export function shownRange(range: string | null) {
   let factor = 1;
   const bounds = rangeBody(range)
     .replace(/[\u2212\u2014]/g, "-")
+    .replace(/(\d)\s*[~\u301c\uff5e]\s*(?=-?\d)/, "$1 - ")
     .replace(/^\u2013\s*(?=\d)/, "-")
     .replace(
-      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:-|\u2013|\bto)\s*(-?\d+(?:[.,]\d+)*)\s*([a-z\u00b0/]+)?/i,
+      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:[-~\u2013\u301c\uff5e]|\bto)\s*(-?\d+(?:[.,]\d+)*)\s*([a-z\u00b0/]+)?/i,
       (_, digit: string, first: string, high: string, second?: string) => {
         if (second) factor = boundFactor(first, second);
         return `${digit} - ${high}`;
