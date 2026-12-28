@@ -160,9 +160,8 @@ function writtenSizesToDigits(sentence: string) {
     )
     .replace(/\bhalf a\b/g, "0.5")
     .replace(/-?\b(?:by|into|cross)\b-?/g, "x")
-    .replace(
-      bracket,
-      (text, first, repeat) => (repeat && values(first) === values(repeat) ? first : text),
+    .replace(bracket, (text, first, repeat) =>
+      repeat && values(first) === values(repeat) ? first : text,
     )
     .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
 }

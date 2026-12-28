@@ -406,12 +406,9 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     `${gone}\non the right, a four cm renal cyst is seen.`,
     `${gone}\nas before, right renal cyst of four cm.`,
     `${gone}\nright renal cyst of 4 centimetres.`,
-  ])(
-    "a normal scan does not settle %j",
-    (first) => {
-      expect(twoReports(first, "Normal study.")?.state).not.toBe("settled");
-    },
-  );
+  ])("a normal scan does not settle %j", (first) => {
+    expect(twoReports(first, "Normal study.")?.state).not.toBe("settled");
+  });
 
   test("a size in words between two masses does not take the earlier quote", () => {
     const [left, right] = ["Mass in left kidney.", "Mass in right kidney."];
