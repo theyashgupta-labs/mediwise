@@ -1,4 +1,4 @@
-import { hedgeStoredFinding } from "@mediwise/engine";
+import { hedgeStoredFinding, restoreReportFindings } from "@mediwise/engine";
 import type { UpdateMeInput } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
@@ -106,7 +106,10 @@ async function updateFindingText(data: Awaited<ReturnType<typeof repo.exportByOw
       const findings = byReport.get(reportId)!.sort((a, b) => a.rank - b.rank);
       const byId = new Map(findings.map((row) => [row.id, row]));
       const input = { findings, doctorQuestions: [], narrative: null };
-      for (const finding of settleReport(reportId, sequence, input).findings) {
+      const { current, later, typicalGap } = sequence;
+      const restored = restoreReportFindings(current, findings, [], later, typicalGap).findings;
+      const open = settleReport(reportId, sequence, input).findings;
+      for (const finding of [...restored, ...open]) {
         if (!("id" in finding) || typeof finding.id !== "string") continue;
         const row = byId.get(finding.id);
         if (!row) continue;
