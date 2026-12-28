@@ -1272,3 +1272,44 @@ test("the report refreshes after a retry reaches the page limit", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
   expect(screen.getAllByText(title)).toHaveLength(1);
 });
+
+test.each(["unknown", "risk"] as const)(
+  "a narrow marker row keeps the %s badge and the unread range warning",
+  async (status) => {
+    vi.stubGlobal("innerWidth", 320);
+    const name = "Made-up marker with a long name for a narrow phone screen";
+    familyNetwork({
+      [`GET /reports/${report.id}`]: () => ({
+        ...report,
+        categories: [
+          {
+            key: "iron",
+            label: "Iron",
+            labNames: [],
+            markers: [
+              {
+                markerKey: "ferritin",
+                name,
+                status,
+                description: "A sample marker.",
+                value: 5,
+                unit: "ng/mL",
+                precision: 1,
+                labRange: null,
+                calibratedRange: null,
+                unreadLabRange: { low: 30, high: 13, unit: "ng/mL" },
+              },
+            ],
+          },
+        ],
+      }),
+      "GET /reports/siblings": () => ({ items: [] }),
+    });
+    await renderApp(`/reports/${report.id}`);
+    await userEvent.click(await screen.findByRole("heading", { name: /^Iron/ }));
+    const row = within(await screen.findByTestId("marker-row-ferritin"));
+    expect(row.getByText(name)).toBeTruthy();
+    expect(row.getByText(messages.en.common.status[status])).toBeTruthy();
+    expect(row.getByText("MediWise could not read the lab range of this result.")).toBeTruthy();
+  },
+);

@@ -182,11 +182,14 @@ export async function exportProfileCsv(userId: string, id: string) {
         calibratedRange: null,
       };
       const lines = [];
-      if (savedReportPages(row).unchecked) {
+      const { unchecked, uncheckedCause } = savedReportPages(row);
+      if (unchecked) {
+        const page = "We could not check every page of this report.";
+        const range = "We could not read every lab range in this report.";
         lines.push({
           ...cells,
           type: "warning",
-          value: "We could not check every page of this report.",
+          value: uncheckedCause === "both" ? `${range} ${page}` : uncheckedCause ? range : page,
         });
       }
       if (row.note !== null) lines.push({ ...cells, type: "note", value: row.note });

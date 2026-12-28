@@ -17,6 +17,8 @@ export const markers: Messages["markers"] = {
   },
   header: {
     labRange: (range: string) => review(`लैब रेंज: ${range}`),
+    unreadLabRange: (low: string, high: string) =>
+      review(`लैब ने ${low} से ${high} तक की रेंज छापी है। इस रेंज के दोनों सिरे गलत क्रम में हैं।`),
     noLabRange: review("रिपोर्ट में कोई लैब रेंज नहीं है।"),
   },
   knowledge: {

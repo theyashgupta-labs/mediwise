@@ -4473,3 +4473,11 @@ test("a batch that would reach the 30-day limit runs one study at a time", async
   await expect(studyJob("monthly", usage)).resolves.toBe(true);
   expect(overlaps.scan).toEqual([1, 1, 1, 1, 1]);
 });
+
+test("a mapped result keeps the reversed bounds in the printed unit", async () => {
+  const read = await readLabRows([["Creatinine", 88.4, "umol/L", "104 - 59", 1]]);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "creatinine", printedUnit: "umol/L", labRangeLow: 104, labRangeHigh: 59 },
+  ]);
+  expect(read.output.markers[0]?.labRange).toBeUndefined();
+});

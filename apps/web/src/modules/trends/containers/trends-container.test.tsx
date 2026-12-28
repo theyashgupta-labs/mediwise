@@ -272,3 +272,25 @@ test("the trends list stays hidden when a 500 follows a 403", async () => {
   expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
   expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
 });
+
+test.each([
+  { shared: false, populated: false },
+  { shared: true, populated: false },
+  { shared: true, populated: true },
+])("Trends warns about ranges with lists %j", async ({ shared, populated }) => {
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 2,
+      categories: [],
+      markers: shared ? [marker(2)] : [],
+      attention: populated ? [watch(2)] : [],
+      unchecked: true,
+      uncheckedCause: "range",
+    }),
+  });
+  await renderApp("/trends");
+  expect(
+    await screen.findByText("We could not read every lab range in your reports."),
+  ).toBeTruthy();
+  expect(screen.queryByText(text.watch.unchecked)).toBeNull();
+});

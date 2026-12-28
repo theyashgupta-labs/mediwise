@@ -360,3 +360,26 @@ test("the marker stays hidden when a 500 follows a 403", async () => {
   expect(screen.getByText(messages.en.markers.page.loadError)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
 });
+
+test.each([
+  { unit: "mIU/L", suffix: " mIU/L", value: 3 },
+  { unit: "ratio", suffix: "", value: 1 },
+  { unit: null, suffix: "", value: null },
+])("the header preserves the printed bounds for unit $unit", async ({ unit, suffix, value }) => {
+  network(() => ({
+    ...markerPage,
+    marker: {
+      ...markerPage.marker,
+      value,
+      unreadLabRange: { low: 1.00009, high: 1.00001, unit },
+    },
+  }));
+  await renderApp(path);
+  expect(
+    await screen.findByText(
+      `The lab printed the range 1.00009 to 1.00001${suffix}. The ends of this range are in the wrong order.`,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("The report shows no lab range.")).toBeNull();
+  expect(screen.queryByText("No range applies to your profile.")).toBeNull();
+});

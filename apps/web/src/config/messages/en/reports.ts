@@ -93,6 +93,7 @@ export const reports = {
     endedBody: "Request a new link from the person who sent you this one.",
   },
   export: {
+    unreadRanges: "We could not read every lab range in this report.",
     unchecked: "We could not check every page of this report.",
     title: "Report summary",
     downloadPdf: "Download PDF",

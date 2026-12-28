@@ -1506,3 +1506,33 @@ test("an inadequate sample keeps the saved resolution open on all four views", a
   expect(fact?.fact).toContain(title);
   expect(fact?.fact).not.toContain(row.body);
 });
+
+test("a shared report keeps the range warning from the report detail", async () => {
+  const { owner, reportId, token } = await sharePanel([
+    {
+      markerKey: "ferritin",
+      rawName: "Ferritin",
+      value: 5,
+      unit: "ng/mL",
+      status: "risk",
+      labRangeLow: 30,
+      labRangeHigh: 13,
+    },
+  ]);
+  await db
+    .update(reports)
+    .set({ verdict: "Lab ranges that we could not read: 1." })
+    .where(eq(reports.id, reportId));
+  const marker = {
+    status: "risk",
+    labRange: null,
+    unreadLabRange: { low: 30, high: 13, unit: "ng/mL" },
+  };
+  const warning = {
+    unchecked: true,
+    uncheckedCause: "range",
+    categories: [{ markers: [marker] }],
+  };
+  expect(await getReportDetail(owner, reportId)).toMatchObject(warning);
+  expect((await getSharedExport(token)).report).toMatchObject(warning);
+});

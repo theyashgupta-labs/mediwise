@@ -994,6 +994,7 @@ test.each([false, true])(
       status: "risk",
       deviation: -1.471,
       labRange: null,
+      unreadLabRange: legacy ? { low: 30, high: 13, unit: "ng/mL" } : null,
       calibratedRange: null,
     };
     expect(detail).toMatchObject({
@@ -1856,5 +1857,30 @@ test("a page limit failure requires a new upload in either language", async () =
   expect(await (await read(path, "hi")).json()).toMatchObject({
     canRetry: false,
     error: "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
+  });
+});
+
+test("the marker page gives the printed unit for reversed bounds", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  store.markerRows.push(
+    stored({
+      markerKey: "creatinine",
+      value: 1,
+      unit: "mg/dL",
+      printedValue: 88.4,
+      printedUnit: "umol/L",
+      labRangeLow: 104,
+      labRangeHigh: 59,
+    }),
+  );
+  const res = await call("GET", `/reports/${body.id}/markers/creatinine`);
+  expect(await res.json()).toMatchObject({
+    marker: {
+      status: "unknown",
+      labRange: null,
+      unreadLabRange: { low: 104, high: 59, unit: "umol/L" },
+    },
   });
 });

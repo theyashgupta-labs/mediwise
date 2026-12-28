@@ -90,6 +90,7 @@ export function MarkerContainer() {
                 optimal={marker.calibratedRange}
                 watch={query.data.watchRange}
                 lab={marker.labRange}
+                unreadLabRange={Boolean(marker.unreadLabRange)}
                 calibrated={query.data.calibratedSource !== null}
               />
             </Section>

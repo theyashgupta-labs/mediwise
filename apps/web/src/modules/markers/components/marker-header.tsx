@@ -11,6 +11,8 @@ type MarkerHeaderProps = {
 
 export function MarkerHeader({ marker }: MarkerHeaderProps) {
   const lab = marker.labRange;
+  const unread = marker.unreadLabRange;
+  const suffix = unread?.unit && unread.unit !== "ratio" ? ` ${unread.unit}` : "";
   const unit = marker.unit && marker.unit !== "ratio" ? marker.unit : undefined;
   const t = markersMessages(useT());
   return (
@@ -34,12 +36,14 @@ export function MarkerHeader({ marker }: MarkerHeaderProps) {
           className="text-3xl tracking-tight"
         />
         <StatusBadge status={marker.status} />
-        <p className="w-full text-sm text-muted-foreground lg:ml-2 lg:w-auto">
-          {lab
-            ? t.header.labRange(
-                formatRange({ low: lab.low ?? undefined, high: lab.high ?? undefined }, unit),
-              )
-            : t.header.noLabRange}
+        <p className="min-w-0 w-full text-sm break-words text-muted-foreground lg:ml-2 lg:w-auto">
+          {unread
+            ? t.header.unreadLabRange(String(unread.low), `${unread.high}${suffix}`)
+            : lab
+              ? t.header.labRange(
+                  formatRange({ low: lab.low ?? undefined, high: lab.high ?? undefined }, unit),
+                )
+              : t.header.noLabRange}
         </p>
       </div>
     </header>

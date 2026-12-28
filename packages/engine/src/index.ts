@@ -283,6 +283,7 @@ export {
 export {
   hasUncheckedPages,
   hasUnreadableLabRanges,
+  studyPageWarning,
   uncheckedVerdict,
   verdictCaveats,
   withPageWarning,

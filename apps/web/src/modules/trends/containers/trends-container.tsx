@@ -6,6 +6,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { PageHeader } from "@/common/components/page-header";
 import { Section } from "@/common/components/section";
+import { uncheckedMessage } from "@/common/utils/unchecked-message";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
@@ -70,14 +71,22 @@ function Content({ ready, trends }: ContentProps) {
       <EmptyState
         icon={TrendingUp}
         title={t.list.noSharedTitle}
-        body={trends.data.unchecked ? t.watch.unchecked : t.list.noSharedBody}
+        body={
+          trends.data.unchecked
+            ? uncheckedMessage(t.watch, trends.data.uncheckedCause)
+            : t.list.noSharedBody
+        }
       />
     );
   }
 
   return (
     <div className="space-y-8 md:space-y-10">
-      <WatchList items={trends.data.attention} unchecked={trends.data.unchecked} />
+      <WatchList
+        items={trends.data.attention}
+        unchecked={trends.data.unchecked}
+        uncheckedCause={trends.data.uncheckedCause}
+      />
       <Section
         id="all-markers"
         title={t.list.all}
