@@ -363,11 +363,19 @@ const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
 const cystLocation =
   "(?: is (?:seen|noted|identified|visuali[sz]ed) in(?: the)?(?: [a-z-]{1,24}){1,4})?";
 const measurement = cystLocation + ",? measur(?:ing|es|ed)";
-const measuredOne = new RegExp(
-  String.raw`(\b(?:left|right|lt|rt|other) )?\bone(?=${measurement}\b)`,
+const directionalOne = String.raw`(\b(?:left|right|lt|rt|other) )?\bone`;
+const measuredOne = new RegExp(String.raw`${directionalOne}(?=${measurement}\b)`, "gi");
+const originalOne = new RegExp(measuredOne.source + "(?! is visuali[sz]ed)", "gi");
+const priorMeasuredOne = new RegExp(
+  String.raw`${directionalOne}(?=(?:${measurement}| up to)\b)`,
   "gi",
 );
-const originalOne = new RegExp(measuredOne.source + "(?! is visuali[sz]ed)", "gi");
+const wrappedSize = new RegExp(String.raw`\((${cystMeasurement})\)`, "gi");
+const priorAdjectives = String.raw`${adjectives}(?: and [a-z-]{1,24})?,?`;
+const priorSizedOne = new RegExp(
+  String.raw`(?:sized|[mc]ms?)${priorAdjectives} one\b(?!${measurement}\b)`,
+  "gi",
+);
 const pairedOrgan =
   /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
 const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
@@ -391,7 +399,7 @@ const locatedFinding = new RegExp(
     String.raw`(?! (?:(?:the|its|their) )?(?:${side} )?(?:normal position|renal (?:fossae?|bed))\b)`,
 );
 const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
-const describedCystWords = /ones|sized|measur|focus|foci|lesion|area/i;
+const describedCystWords = /\bones?\b|sized|measur|focus|foci|lesion|area/i;
 
 function describedPattern(extra = "") {
   return new RegExp(
@@ -405,9 +413,10 @@ function describedPattern(extra = "") {
 }
 
 const describedCystReference = describedPattern();
+const sizedNoun = "(?:ones?|focus|foci|area)";
 const priorCystReference = describedPattern(
-  String.raw`|(?:focus|foci|area) measur(?:ing|es) ${cystMeasurement}|` +
-    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized)?${adjectives} (?:ones|focus|foci|area)`,
+  String.raw`|${sizedNoun} (?:measur(?:ing|es|ed)|up to) ${cystMeasurement}|` +
+    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized)?${priorAdjectives} ${sizedNoun}`,
 );
 
 const equipment =
@@ -497,7 +506,7 @@ function referencedCystCandidates(
       if (cyst) {
         start = cyst.index + cyst[0].length;
         namedCyst = true;
-      } else if (!cystAlert || (pattern !== describedCystReference && equipment.test(sentence))) {
+      } else if (!(cystAlert && pattern === describedCystReference)) {
         continue;
       }
     }
@@ -525,16 +534,21 @@ function referencedCystCandidates(
       const original = rest
         .replace(originalOne, (match, direction) => (paired && direction ? match : match + "s"))
         .replace(sizedOne, "$&s");
-      const words = rest
-        .replace(measuredOne, (match, direction: string | undefined, index: number) => {
-          if (paired && direction && start + index < findingEnd) {
-            const end = index + match.length;
-            const following = writtenSizesToDigits(rest.slice(end, end + 160));
-            if (!locatedFinding.test(following)) return match;
-          }
-          return match + "s";
-        })
-        .replace(sizedOne, "$&s");
+      const one = cystAlert ? priorMeasuredOne : measuredOne;
+      const measured = rest.replace(one, (match, direction: string | undefined, index: number) => {
+        if (paired && direction && start + index < findingEnd) {
+          const end = index + match.length;
+          const following = writtenSizesToDigits(rest.slice(end, end + 160));
+          if (!locatedFinding.test(following)) return match;
+        }
+        return match + "s";
+      });
+      const words = cystAlert
+        ? measured
+            .replace(wrappedSize, "$1")
+            .replace(/\b(\d{1,6}) \(\1\)(?= ?[mc]m\b)/gi, "$1")
+            .replace(priorSizedOne, "$&s")
+        : measured.replace(sizedOne, "$&s");
       if (hasLargeReference(original) || (words !== original && hasLargeReference(words))) {
         candidates.push({ sentence, found });
         for (const site of context) candidateSites.add(site);

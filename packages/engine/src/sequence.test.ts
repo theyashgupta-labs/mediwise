@@ -963,6 +963,15 @@ describe("linked scans", () => {
       "Right kidney measures 98 x 42 mm. Liver measures 145 mm.",
       "Liver measures 14.5 cm, similar area of fatty sparing.",
       "Right kidney measures 98 x 42 mm with a small area of scarring.",
+      "Right kidney measures 98 mm and the left one 102 mm.",
+      "Left kidney measures 102 mm, the right one 98 mm.",
+      "The right kidney measures 98 mm, the left one measures 101 mm.",
+      "Other solid organs are normal. Liver measures 145 mm.",
+      "The other kidney is normal. Kidney measures 105 mm.",
+      "Spleen measures 95 mm with one small splenunculus.",
+      "No larger ones are seen. Liver measures 145 mm.",
+      "Two probes were used. A 45 mm one gave clear views.",
+      "Two calibration targets were checked. A 4 cm round one was visible.",
     ])("a small finding or organ size leaves the cyst alert settled in %j", (line) => {
       expect(cystSettlement(line)?.state).toBe("settled");
     });
