@@ -48,6 +48,7 @@ export const trends = {
     title: "Needs attention",
     description: "Markers at risk or watch on the latest value, or worse than the value before.",
     none: "No marker is at risk, at watch or worse than before.",
+    unreadRanges: "We could not read every lab range in your reports.",
     unchecked: "We could not check every page of your reports.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
     worsening: (change: string) => `Worsening, ${change}`,

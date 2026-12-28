@@ -192,3 +192,25 @@ test("the report comparison stays hidden when a 500 follows a 403", async () => 
   expect(screen.getByText(messages.en.trends.compare.loadError)).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
 });
+
+test("Compare keeps the page warning beside the range warning", async () => {
+  const a = report("a", "2024-03-09");
+  const b = report("b", "2025-03-29");
+  familyNetwork({
+    "GET /compare": () => ({
+      reports: [b, a],
+      a,
+      b,
+      unchecked: true,
+      uncheckedCause: "both",
+      summary: { improved: 0, worsened: 0, same: 0, new: 0, gone: 0 },
+      groups: [],
+    }),
+  });
+  await renderApp("/compare");
+  expect(
+    await screen.findByText(
+      "We could not read every lab range in your reports. We could not check every page of your reports.",
+    ),
+  ).toBeTruthy();
+});

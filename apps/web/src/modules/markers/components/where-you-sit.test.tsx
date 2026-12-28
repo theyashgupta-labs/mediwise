@@ -67,3 +67,12 @@ test("each legend swatch has a border in its status colour", () => {
     expect(swatch?.matches(`.border.border-${kind}`)).toBe(true);
   }
 });
+
+test("an unread range does not imply that no range applies to the profile", () => {
+  const missing = { ...props, optimal: null, watch: null, calibrated: false };
+  const { rerender } = render(<WhereYouSit {...missing} />);
+  const message = "No range applies to your profile.";
+  expect(screen.getByText(message)).toBeTruthy();
+  rerender(<WhereYouSit {...missing} unreadLabRange />);
+  expect(screen.queryByText(message)).toBeNull();
+});

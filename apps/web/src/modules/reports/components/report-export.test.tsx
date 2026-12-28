@@ -59,6 +59,7 @@ const marker = (markerKey: string, name: string, value: number): MarkerRow => ({
   status: "optimal",
   deviation: null,
   labRange: null,
+  unreadLabRange: null,
   calibratedRange: null,
   labName: "Made-up Labs",
 });
@@ -316,4 +317,12 @@ test("a share notice sits in the document header next to the actions", () => {
   );
   const header = html.slice(0, html.indexOf("</header>"));
   expect(header).toContain("This link ends on 8 Mar 2025.");
+});
+
+test.each(["range", "both"] as const)("the export warns about %s", (uncheckedCause) => {
+  const html = render({ ...report, unchecked: true, uncheckedCause });
+  expect(html).toContain("We could not read every lab range in this report.");
+  expect(html.includes("We could not check every page of this report.")).toBe(
+    uncheckedCause === "both",
+  );
 });
