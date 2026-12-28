@@ -5,7 +5,13 @@ import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import { reports } from "../../db/schema.js";
-import { compareReports, getTrend, listEarlierValues } from "./trends.service.js";
+import {
+  compareReports,
+  getTrend,
+  listEarlierValues,
+  listSeries,
+  verdictChange,
+} from "./trends.service.js";
 
 const lastDate = "2026-10-13";
 const dense = denseHistoryReports(lastDate);
@@ -22,6 +28,56 @@ beforeAll(async () => {
 async function glucose(owner = userId, profile = profileId) {
   return getTrend(owner, profile, "glucose_fasting");
 }
+
+async function hemoglobinSeries(
+  ...points: [number, string, "optimal" | "watch" | "risk" | null][]
+) {
+  const owner = randomUUID();
+  const dates = ["2026-01-05", "2026-01-20", "2026-02-05"];
+  const history = points.map(([value, unit, status], index) => ({
+    ...dense[index]!,
+    collectedAt: dates[index]!,
+    markers: [
+      {
+        markerKey: "hemoglobin",
+        rawName: "Hemoglobin",
+        value,
+        valueText: null,
+        unit,
+        labRangeLow: 13,
+        labRangeHigh: 17,
+        calibratedLow: status ? 13 : null,
+        calibratedHigh: status ? 17 : null,
+        status,
+        derived: false,
+      },
+    ],
+  }));
+  const seeded = await insertDenseHistory(owner, history);
+  const { series } = await listSeries(owner, seeded.profileId);
+  return series[0]!;
+}
+
+test("the year review keeps the first hemoglobin result when later reports use gm%", async () => {
+  const series = await hemoglobinSeries(
+    [14, "g/dL", "optimal"],
+    [10, "gm%", "risk"],
+    [12, "gm%", "watch"],
+  );
+  expect(series.unit).toBe("gm%");
+  expect(series.points.map(({ value }) => value)).toEqual([14, 10, 12]);
+  expect(verdictChange(series.points[0]!.status, series.latestStatus)).toBe("worsened");
+});
+
+test("the blood trend excludes an unassessed pleural fluid result in gm%", async () => {
+  const series = await hemoglobinSeries(
+    [1, "gm%", null],
+    [14, "g/dL", "optimal"],
+    [12, "g/dL", "watch"],
+  );
+  expect(series.points.map(({ value }) => value)).toEqual([14, 12]);
+  expect(series.direction).toBe("worsening");
+});
 
 test("getTrend asks if worsening continues only for a visible change", async () => {
   async function trend(latest: number) {

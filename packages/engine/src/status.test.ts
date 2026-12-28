@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
+import { buildAttention, runEngine, type AttentionVisit } from "./index.js";
 import { normaliseValues } from "./normalise.js";
 import {
   assess,
@@ -179,6 +180,34 @@ describe("deviation", () => {
       expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
     },
   );
+});
+
+test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const visits = [6.4, 6, 5].map((value, index): AttentionVisit => {
+    const unit = index === 2 ? "gm%" : "g/dL";
+    const values = [{ rawName: "Hemoglobin", value, unit }];
+    const result = runEngine({ profile, values }).markers[0]!;
+    expect(result.calibrated).toBeNull();
+    return {
+      reportId: String(index),
+      date: `2026-01-0${index + 1}`,
+      markers: [
+        {
+          markerKey: result.markerKey,
+          value,
+          valueText: null,
+          unit: result.unit,
+          status: result.status === "unknown" ? null : result.status,
+          calibratedLow: null,
+          calibratedHigh: null,
+        },
+      ],
+    };
+  });
+  expect(buildAttention(visits)).toMatchObject([
+    { unit: "gm%", direction: "worsening", previous: { value: 6 } },
+  ]);
 });
 
 test.each([

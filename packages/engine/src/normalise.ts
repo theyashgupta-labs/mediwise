@@ -1,6 +1,6 @@
 import { catalogWithStudiesByKey, findMarker, fitsName, type Marker } from "./catalog/index.js";
 import { specimen } from "./printed-sections.js";
-import type { EngineValue, LabRange, UnmappedValue } from "./types.js";
+import type { EngineValue, LabRange, MarkerStatus, UnmappedValue, VisitMarker } from "./types.js";
 
 export type Normalised = {
   entry: Marker;
@@ -83,6 +83,20 @@ export function sameScale(entry: Marker | undefined, a: string | null, b: string
   const scale = (unit: string | null) =>
     entry && isPrintedSpelling(entry, unit) ? entry.unit : unit;
   return scale(a) === scale(b);
+}
+
+type SeriesRow = Pick<VisitMarker, "unit" | "calibratedLow" | "calibratedHigh"> & {
+  status: MarkerStatus | null;
+};
+
+/** An unchecked spelling can belong to another specimen, such as pleural fluid. */
+export function fitsSeries(entry: Marker, row: SeriesRow, latest: SeriesRow) {
+  if (row.unit === latest.unit) return true;
+  const assessed = (point: SeriesRow) =>
+    (point.status != null && point.status !== "unknown") ||
+    point.calibratedLow != null ||
+    point.calibratedHigh != null;
+  return assessed(row) && assessed(latest) && sameScale(entry, row.unit, latest.unit);
 }
 
 function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {

@@ -380,6 +380,7 @@ export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export {
+  fitsSeries,
   fitUnit,
   isReversedRange,
   isWhiteCell,

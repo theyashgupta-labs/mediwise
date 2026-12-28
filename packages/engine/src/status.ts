@@ -1,6 +1,6 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, isWhiteCell, round, type Normalised } from "./normalise.js";
+import { isReversedRange, isWhiteCell, round, sameScale, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -257,7 +257,7 @@ export function trendDirection(
  *
  * @remarks
  * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
- * Urgent limits apply only in the catalog unit.
+ * Urgent limits apply only on the catalog scale.
  */
 export function rowTrendDirection(
   entry: Marker,
@@ -268,7 +268,7 @@ export function rowTrendDirection(
 ): TrendDirection {
   if (
     row.status === "risk" &&
-    row.unit === entry.unit &&
+    sameScale(entry, row.unit, entry.unit) &&
     row.calibratedLow === null &&
     row.calibratedHigh === null
   ) {
