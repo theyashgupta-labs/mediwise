@@ -54,23 +54,18 @@ export function ReportContainer() {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [renamingId, setRenamingId] = useState<string>();
   const renaming = renamingId === reportId;
-  const focusTitleRef = useRef(false);
+  const actionsRef = useRef<HTMLButtonElement>(null);
   const hash = useLocation({ select: (location) => location.hash });
-
+  if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
   if (report.isError || timedOut) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
   const detail = report.data;
   const { header, status } = detail;
-  const filter: MarkerFilter = show ?? "all";
+  const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
   const linkCandidates = (peers.data ?? [])
-    .filter(
-      (item) =>
-        item.status === "done" &&
-        item.id !== reportId &&
-        !detail.links.some((link) => link.other.id === item.id),
-    )
+    .filter((item) => item.status === "done" && !excluded.has(item.id))
     .map((item) => ({
       id: item.id,
       label: item.title ?? formatReportDate(item.collectedAt, item.createdAt),
@@ -94,29 +89,34 @@ export function ReportContainer() {
       },
     });
   }
-  const title = header.title ?? t.title;
+
+  function changeEditing(editing: boolean) {
+    if (saveTitle.isError) saveTitle.reset();
+    setRenamingId(editing ? reportId : undefined);
+    if (!editing) actionsRef.current?.focus();
+  }
   return (
     <>
       <ReportToolbar
         detail={detail}
         reportId={reportId}
         assistantOn={assistantOn}
-        focusTitleRef={focusTitleRef}
-        onRename={() => setRenamingId(reportId)}
+        actionsRef={actionsRef}
+        onRename={() => changeEditing(true)}
         onDelete={() => {
           remove.reset();
           setConfirmingDelete(true);
         }}
         title={
           <ReportTitle
-            key={`${reportId}:${title}:${renaming}`}
-            title={title}
+            key={`${reportId}:${renaming}`}
+            title={header.title ?? t.title}
             edited={header.titleEdited}
             saving={saveTitle.isPending}
             failed={saveTitle.isError && saveTitle.variables.reportId === reportId}
-            onSave={(next) => saveTitle.mutate({ reportId, title: next })}
+            onSave={(title, onSuccess) => saveTitle.mutate({ reportId, title }, { onSuccess })}
             editing={renaming}
-            onEditingChange={(editing) => setRenamingId(editing ? reportId : undefined)}
+            onEditingChange={changeEditing}
           />
         }
         share={<ShareReportContainer reportId={reportId} />}
@@ -148,7 +148,7 @@ export function ReportContainer() {
               detail={detail}
               reportId={reportId}
               hash={hash}
-              filter={filter}
+              filter={show ?? "all"}
               onFilterChange={setFilter}
               hasLinkActions={linkCandidates.length > 0 || peers.failed}
               links={
