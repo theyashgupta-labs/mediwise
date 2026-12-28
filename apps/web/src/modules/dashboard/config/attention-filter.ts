@@ -1,4 +1,4 @@
-import { roundedDelta } from "@/modules/markers";
+import { roundsToNoChange } from "@/modules/trends";
 import type { AttentionItem } from "../types";
 
 export const attentionFilters = ["all", "worsening", "risk", "watch"] as const;
@@ -7,7 +7,7 @@ export type AttentionFilter = (typeof attentionFilters)[number];
 
 export function showsNoChange(item: Extract<AttentionItem, { kind: "marker" }>) {
   if (!item.previous) return false;
-  return roundedDelta(item.value, item.previous.value, item.precision) === 0;
+  return roundsToNoChange(item.value - item.previous.value, item.precision);
 }
 
 /**
