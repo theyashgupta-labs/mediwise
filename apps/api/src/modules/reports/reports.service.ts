@@ -621,8 +621,8 @@ function buildReportDetail(
   mapped.sort(byOrder);
   derivedRows.sort(byOrder);
 
-  const measuredCore = mapped.filter(({ row, entry }) => entry.core && row.value !== null).length;
   const core = coreMarkerKeys.length;
+  const measuredCore = Math.round(((report.coverage ?? 0) * core) / 100);
   const moveFirst = rankMoveFirst(
     mapped
       .filter(({ entry }) => countsInScore(entry))
