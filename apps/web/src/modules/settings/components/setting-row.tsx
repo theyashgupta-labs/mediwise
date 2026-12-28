@@ -3,6 +3,7 @@ import { type ComponentProps, type ReactNode, type Ref, useId } from "react";
 import { cn } from "@/lib/utils";
 
 const rowClass = "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left lg:min-h-12 lg:py-2";
+const labelClass = "flex-1 lg:w-50 lg:min-w-0 lg:flex-none";
 const buttonClass =
   "transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-50";
 
@@ -30,7 +31,7 @@ type SettingValueRowProps = {
 export function SettingValueRow({ label, value, wrap }: SettingValueRowProps) {
   return (
     <div className={rowClass}>
-      <span className="min-w-0 flex-1 lg:w-50 lg:flex-none">{label}</span>
+      <span className={labelClass}>{label}</span>
       <span
         className={cn(
           "min-w-0 text-right text-muted-foreground lg:flex-1 lg:text-left",
@@ -92,7 +93,7 @@ export function SettingToggleRow({
       onClick={onToggle}
       className={cn(rowClass, buttonClass)}
     >
-      <span className="min-w-0 flex-1 lg:w-50 lg:flex-none">{label}</span>
+      <span className={labelClass}>{label}</span>
       <span className="min-w-0 truncate text-right text-muted-foreground lg:flex-1 lg:text-left lg:text-foreground">
         {value}
       </span>

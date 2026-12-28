@@ -31,8 +31,7 @@ export function accessToken(page: Page) {
   });
 }
 
-export async function signUp(page: Page, credits = 0) {
-  const email = newEmail();
+export async function signUp(page: Page, credits = 0, email = newEmail()) {
   await page.goto("/signup");
   await page.getByTestId("auth-email").fill(email);
   await page.getByTestId("auth-password").fill(password);
@@ -105,4 +104,25 @@ export async function readReport(token: string, profileId: string, path = sample
   expect(uploaded.status).toBe(200);
   await expect.poll(() => reportStatus(token, id), { timeout: 90_000 }).toBe("done");
   return id;
+}
+
+export async function prepareChat(page: Page, previous: string[]) {
+  const { token, profileId } = await createMember(page, 3, {
+    name: "Chat Member",
+    dateOfBirth: "1965-04-12",
+    sex: "male",
+  });
+  const reportId = await readReport(token, profileId);
+  for (const question of previous) {
+    const reply = await callApi("POST", `/profiles/${profileId}/questions`, token, {
+      question,
+      reportId,
+    });
+    expect(reply.status).toBe(201);
+  }
+  const account = await callApi("GET", "/me", token);
+  expect(account.status).toBe(200);
+  expect(await account.json()).toMatchObject({ credits: 2, questionsLeft: 5 - previous.length });
+  await page.evaluate((id) => localStorage.setItem("activeProfileId", id), profileId);
+  return reportId;
 }
