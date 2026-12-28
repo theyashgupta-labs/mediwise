@@ -242,19 +242,34 @@ describe("buildContext", () => {
     expect(refs.get("R1:hba1c")?.fact).not.toContain("change between");
   });
 
-  test("values in different units have no change in the context or newest reference", () => {
-    const { text, refs } = buildContext({
-      ...snapshot(),
-      markers: [
-        { ...marker(earlierId, "wbc_count", 6500, null), unit: "/cu.mm" },
-        { ...marker(yearlyId, "wbc_count", 6.8, "optimal"), unit: "10^3/µL" },
-      ],
-    });
-    const newest = refs.get("R3:wbc_count")!;
-    expect(text).not.toMatch(/change between/i);
-    expect(newest.fact).not.toMatch(/change between/i);
-    expect(newest.numbers).not.toContain(-6493.2);
-  });
+  test.each([
+    ["wbc_count", 6500, "/cu.mm", 6.8, "10^3/µL", 0.3, "10^3/µL", -6493.2],
+    ["wbc_count", 6500, "/cu.mm", 7000, "/cu.mm", 0.5, "10^3/µL", 500],
+    ["hemoglobin", 12, "gm%", 13, "g/dL", 1, "g/dL", -1],
+    ["wbc_count", 6500, null, 6.8, null, null, null, -6493.2],
+    ["wbc_count", 6500, "unlisted", 6.8, "10^3/µL", null, null, -6493.2],
+  ] as const)(
+    "%s from %d %s to %d %s shows a change only when both values convert",
+    (key, before, oldUnit, after, newUnit, change, unit, wrong) => {
+      const { text, refs } = buildContext({
+        ...snapshot(),
+        markers: [
+          { ...marker(earlierId, key, before, null), unit: oldUnit },
+          { ...marker(yearlyId, key, after, "optimal"), unit: newUnit },
+        ],
+      });
+      const newest = refs.get(`R3:${key}`)!;
+      expect(newest.numbers).not.toContain(wrong);
+      if (change === null) {
+        expect(text).not.toMatch(/change between/i);
+        expect(newest.fact).not.toMatch(/change between/i);
+      } else {
+        expect(text).toContain(`Change between the last two values: +${change} ${unit}.`);
+        expect(newest.fact).toContain(`change between the last two values ${change}`);
+        expect(newest.numbers).toContain(change);
+      }
+    },
+  );
 
   test("dates read as day, short month and year", () => {
     expect(day("2026-08-04")).toBe("4 Aug 2026");

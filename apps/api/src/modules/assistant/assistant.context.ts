@@ -18,6 +18,7 @@ import {
   sameScoreScale,
   type Settlement,
   settleFinding,
+  toCanonical,
   typicalGapDays,
   type Visit,
 } from "@mediwise/engine";
@@ -462,18 +463,20 @@ function render(
   for (const key of keys) {
     const rows = values.get(key)!;
     const newest = rows.at(-1)!.marker;
-    const unit = catalogWithStudiesByKey.get(key)?.unit ?? newest.unit ?? "";
+    const entry = catalogWithStudiesByKey.get(key);
+    const unit = entry?.unit ?? newest.unit ?? "";
     const optimal = range(newest.calibratedLow, newest.calibratedHigh);
     const header = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}${optimal ? `, optimal ${optimal}` : ""}.`;
     lines.push(header);
-    const last = rows.at(-1)!;
-    const previous = rows.at(-2);
+    const canonical = (marker?: SnapshotMarker) =>
+      entry && marker && marker.value !== null
+        ? toCanonical(entry, marker.value, marker.unit ?? undefined)
+        : undefined;
+    const previous = canonical(rows.at(-2)?.marker);
+    const last = canonical(newest);
     const change =
-      previous &&
-      previous.marker.unit === last.marker.unit &&
-      previous.marker.value !== null &&
-      last.marker.value !== null
-        ? computeChange(previous.marker.value, last.marker.value).absolute
+      previous !== undefined && last !== undefined
+        ? computeChange(previous, last).absolute
         : undefined;
     for (const [index, { marker, report }] of rows.entries()) {
       const ref = valueRef(report.id, key);
