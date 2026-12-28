@@ -183,6 +183,26 @@ test("a failed profile request offers a retry on /trends/tsh", async () => {
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
+test("a refused comparison keeps the old trend hidden when the next trend request fails", async () => {
+  let failed = false;
+  familyNetwork({
+    "GET /trends/tsh": () => (failed ? problem(500) : trend),
+    "GET /compare": () => problem(403),
+  });
+  const { navigate } = await renderApp("/trends/tsh");
+  expect(await screen.findByRole("heading", { name: trend.name })).toBeTruthy();
+
+  await navigate("/compare");
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+
+  failed = true;
+  await navigate("/trends/tsh");
+  expect(await screen.findByText(text.loadError)).toBeTruthy();
+  const state = queryClient.getQueryState(["trends", selfProfile.id, "tsh"]);
+  expect(state?.error).toMatchObject({ status: 500 });
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+});
+
 async function loadTrend() {
   let status = 0;
   let requests = 0;

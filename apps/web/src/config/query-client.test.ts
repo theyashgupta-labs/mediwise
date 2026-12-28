@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { ProblemError } from "@/common/utils/problem-error";
-import { dropRefused, dropTrendsList, ensureLoaderQuery, queryClient } from "./query-client";
+import { dropCachedCopies, dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
 
@@ -28,34 +28,81 @@ test.each([
   ["408", new ProblemError("Timeout", 408), false],
   ["network error", new Error("Offline"), false],
 ] as const)(
-  "%s preserves the result and clears lists only on refusal",
+  "%s preserves the source query and clears other cached copies only on refusal",
   async (_, outcome, remove) => {
     const client = new QueryClient();
-    const listKeys = [
+    const sourceKey = ["markers", "r1", "tsh"];
+    const otherKeys = [
       ["trends", "p1"],
       ["trends", "p2"],
-    ];
-    const otherKeys = [
       ["trends", "p1", "tsh"],
       ["trends", "compare", { profileId: "p1" }],
       ["trends", "earlier", "r1"],
-      ["markers", "r1"],
+      ["markers", "r2", "tsh"],
     ];
-    for (const key of [...listKeys, ...otherKeys]) client.setQueryData(key, [3]);
+    client.setQueryData(sourceKey, [2]);
+    client.setQueryData(["reports", "r1"], [1]);
+    for (const key of otherKeys) client.setQueryData(key, [3]);
 
     if (outcome instanceof Error) {
-      await expect(dropTrendsList(client, Promise.reject(outcome))).rejects.toBe(outcome);
+      await expect(dropCachedCopies(client, sourceKey, Promise.reject(outcome))).rejects.toBe(
+        outcome,
+      );
     } else {
-      await expect(dropTrendsList(client, Promise.resolve(outcome))).resolves.toBe(outcome);
+      await expect(dropCachedCopies(client, sourceKey, Promise.resolve(outcome))).resolves.toBe(
+        outcome,
+      );
     }
 
-    for (const key of listKeys) {
+    expect(client.getQueryData(sourceKey)).toEqual([2]);
+    expect(client.getQueryData(["reports", "r1"])).toEqual([1]);
+    for (const key of otherKeys) {
       if (remove) expect(client.getQueryState(key)).toBeUndefined();
       else expect(client.getQueryData(key)).toEqual([3]);
     }
-    for (const key of otherKeys) expect(client.getQueryData(key)).toEqual([3]);
   },
 );
+
+test("two observed trends lists finish their outage 401 retries without a loop", async () => {
+  function observe(profileId: string) {
+    const queryKey = ["trends", profileId];
+    let calls = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      retry: 2,
+      retryDelay: 0,
+      queryFn: async () => {
+        calls += 1;
+        if (calls > 4) throw new Error("Too many requests");
+        await new Promise((resolve) => setTimeout(resolve));
+        const error = Object.assign(new Error("Unavailable"), { status: 401 });
+        const load = dropCachedCopies(queryClient, queryKey, Promise.reject(error));
+        return dropRefused(queryClient, queryKey, load);
+      },
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { observer, unsubscribe, calls: () => calls };
+  }
+
+  const lists = [observe("p1"), observe("p2")];
+  try {
+    await vi.waitFor(() => {
+      for (const { observer } of lists) {
+        expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+      }
+    });
+    for (const list of lists) {
+      expect(list.calls()).toBeGreaterThanOrEqual(3);
+      expect(list.calls()).toBeLessThanOrEqual(4);
+      expect(list.observer.getCurrentResult()).toMatchObject({
+        status: "error",
+        error: { status: 401 },
+      });
+    }
+  } finally {
+    for (const list of lists) list.unsubscribe();
+  }
+});
 
 test.each(["loaded", "pending"])(
   "a refused marker clears and refetches a %s trends list for its observer",
@@ -82,7 +129,9 @@ test.each(["loaded", "pending"])(
       }
 
       const error = new ProblemError("Forbidden", 403);
-      await expect(dropTrendsList(queryClient, Promise.reject(error))).rejects.toBe(error);
+      await expect(
+        dropCachedCopies(queryClient, ["markers", "r1", "tsh"], Promise.reject(error)),
+      ).rejects.toBe(error);
       expect(observer.getCurrentResult().data).toBeUndefined();
       expect(queryFn).toHaveBeenCalledTimes(2);
 

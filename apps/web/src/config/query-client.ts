@@ -1,5 +1,6 @@
 import {
   type EnsureQueryDataOptions,
+  hashKey,
   MutationCache,
   type MutationMeta,
   type Query,
@@ -103,22 +104,38 @@ export function discardQueries(client: QueryClient, filters: QueryFilters) {
   void client.resetQueries({ ...filters, type: "active" });
 }
 
-export async function dropTrendsList<T>(client: QueryClient, load: Promise<T>) {
-  const removeLists = () =>
-    discardQueries(client, {
-      queryKey: ["trends"],
-      predicate: (query) => query.queryKey.length === 2,
+export async function dropCachedCopies<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  load: Promise<T>,
+) {
+  function discardCopies() {
+    const sourceHash = hashKey(queryKey);
+    const copies = client.getQueryCache().findAll({
+      predicate: (query) => {
+        const [prefix] = query.queryKey;
+        const { data, fetchStatus, fetchFailureCount } = query.state;
+        return (
+          (prefix === "trends" || prefix === "markers") &&
+          query.queryHash !== sourceHash &&
+          data !== null &&
+          (data !== undefined || (fetchStatus === "fetching" && fetchFailureCount === 0))
+        );
+      },
     });
+    const matches = new Set(copies);
+    discardQueries(client, { predicate: (query) => matches.has(query) });
+  }
 
   try {
     const value = await load;
     if (value === null) {
-      removeLists();
+      discardCopies();
       clearCrumbLabels();
     }
     return value;
   } catch (error) {
-    if (hasRefusalStatus(error)) removeLists();
+    if (hasRefusalStatus(error)) discardCopies();
     throw error;
   }
 }

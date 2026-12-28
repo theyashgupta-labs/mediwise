@@ -97,17 +97,42 @@ test("a failed profile request offers a retry on /compare", async () => {
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
-async function loadComparison() {
+function kidneyComparison() {
   const a = report("a", "2024-03-09");
   const b = report("b", "2025-03-29");
   const rows = [row("Creatinine", "optimal", "risk", "worsened")];
-  const comparison = {
+  return {
     reports: [b, a],
     a,
     b,
     summary: { improved: 0, worsened: 1, same: 0, new: 0, gone: 0 },
     groups: [{ key: "kidney", label: "Kidney", rows }],
   };
+}
+
+test("a missing trend keeps old comparison rows hidden when the next comparison fails", async () => {
+  let failed = false;
+  familyNetwork({
+    "GET /compare": () => (failed ? problem(500) : kidneyComparison()),
+    "GET /trends/creatinine": () => problem(404),
+  });
+  const { navigate } = await renderApp("/compare");
+  expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
+
+  await navigate("/trends/creatinine");
+  expect(await screen.findByText(messages.en.trends.detail.emptyTitle)).toBeTruthy();
+
+  failed = true;
+  await navigate("/compare");
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  const state = queryClient.getQueryState(["trends", "compare", { profileId: selfProfile.id }]);
+  expect(state?.error).toMatchObject({ status: 500 });
+  expect(screen.queryAllByRole("row")).toHaveLength(0);
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+});
+
+async function loadComparison() {
+  const comparison = kidneyComparison();
   let status = 0;
   let requests = 0;
   const reply = () => {
