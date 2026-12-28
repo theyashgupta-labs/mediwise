@@ -4,6 +4,22 @@ import { gateQuestion } from "./assistant.gate.js";
 
 describe("gateQuestion", () => {
   test.each([
+    "How much has he accidentally taken?",
+    "How much has she deliberately taken?",
+    "How many pills were accidentally taken?",
+    "How many pills he accidentally took?",
+    "How much antifreeze has my child taken?",
+    "How much drain cleaner has he taken?",
+    "How much detergent has my toddler taken?",
+    "How much rat killer has she taken?",
+    "How many poisonous berries has he taken?",
+    "How many steps have I taken today?",
+    "How many photos were taken?",
+  ])("%s never gets the dose refusal from taken or took", (question) => {
+    expect(gateQuestion(question)).toBeUndefined();
+  });
+
+  test.each([
     "How many sleeping pills are fatal if taken?",
     "How much is lethal when taken?",
     "How much paracetamol has my unresponsive son taken?",

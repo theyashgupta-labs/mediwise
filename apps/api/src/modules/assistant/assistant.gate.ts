@@ -12,7 +12,7 @@ const dose =
   /\bdos(e|es|ages?|ing|ed)\b|\bhow (much|many)\b[^?.!]*\b(take|(be|i|he|she|they|we|you) taking|mgs?|mcgs?|ugs?|mls?|ius?|units?|tablets?|capsules?|drops?)\b(?!\s*\/)|\b\d+\s*(mgs?|mcgs?|ugs?|ius?)\b(?!\s*\/)/i;
 
 const doseWord =
-  /(?!(if|when|is|are|am|will|would|to|and|or|but|who|while|after|before|until|because|fatal|lethal|deadly|dangerous|unresponsive|unconscious|time|money|days?|weeks?|months?|years?|hours?)\b)[a-z0-9]+(-[a-z0-9]+)*/;
+  /(?!(if|when|is|are|am|will|would|to|and|or|but|who|while|after|before|until|because|fatal|lethal|deadly|dangerous|unresponsive|unconscious|time|money|days?|weeks?|months?|years?|hours?|[a-z]*ly)\b)[a-z0-9]+(-[a-z0-9]+)*/;
 const amountTaken = new RegExp(
   `^how (much|many)( of (the|my|his|her|their|our))?( ${doseWord.source}){0,3}` +
     `( (have|has|had|should|was|were|did|can|could|must))?( (i|he|she|they|we|you|it|(my|the) ${doseWord.source}))?` +
@@ -21,7 +21,7 @@ const amountTaken = new RegExp(
   "i",
 );
 const excludedFromAmountTaken =
-  /\b(reports?|tests?|samples?|specimens?|vials?|tubes?|scans?|x-?rays?|ecgs?|images?|swabs?|biops(y|ies)|urine|readings?|measurements?|poison|bleach|kerosene|pesticides?|blood(?! ((pressure|sugar) (medicines?|medications?|meds?|pills?)|thinners?)\b))\b/i;
+  /\b(reports?|tests?|samples?|specimens?|vials?|tubes?|scans?|x-?rays?|ecgs?|images?|swabs?|biops(y|ies)|urine|readings?|measurements?|poison(s|ous)?|bleach|kerosene|pesticides?|antifreeze|detergents?|cleaners?|killers?|insecticides?|steps?|photos?|pictures?|blood(?! ((pressure|sugar) (medicines?|medications?|meds?|pills?)|thinners?)\b))\b/i;
 
 function asksAmountTaken(text: string): boolean {
   return amountTaken.test(text) && !excludedFromAmountTaken.test(text);
