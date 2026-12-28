@@ -858,6 +858,8 @@ describe("linked scans", () => {
 
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
+  const collectionSeen = "A collection is seen in the upper pole. ";
+  const kidneySize = "Right kidney measures 102 x 44 mm";
   const scarring = "A small area of scarring is seen in the right kidney. ";
 
   test("only the expected reports keep the cyst alert open across 150 organ measurements", () => {
@@ -869,6 +871,29 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "A collection measuring approx. 45 mm is seen.",
+    "SOL in rt. kidney measuring 45 mm.",
+    "A collection measuring\n45 x 30 mm is seen in the right kidney.",
+    "A 45 mm\ncollection is seen.",
+    "No calculus is seen\nA 45 mm collection is seen",
+    "An anechoic collection is seen in the right kidney. Its wall is 3 mm thick. It measures 45 mm.",
+    "An anechoic collection is seen in the right kidney. Renal outline is bulging. It measures 45 mm.",
+    "Perinephric collections are seen, right 45 mm and left 40 mm.",
+    "Collection, right kidney: 45 mm.",
+    "No significant change in the 45 mm collection in the right kidney.",
+    "No hydronephrosis and a 45 mm collection is seen in the right kidney.",
+    "No hydronephrosis, a 45 mm collection is seen.",
+    "The collection has not resolved and measures 45 mm.",
+    "The 45 mm collection has only partially resolved.",
+    "A 45 mm collection is seen with absent internal vascularity.",
+    "Vascular structures are normal with a 45 mm collection in the lower pole.",
+    "Two 45 mm anechoic structures are seen.",
+    "Two collections of 45 and 20 mm are seen in the right kidney.",
+    "A collection is seen in the upper pole.\n- Size: 45 x 32 mm.",
+    collectionSeen + "Measures 45 x 32 mm.",
+    collectionSeen + "It is measuring 45 x 32 mm.",
+    collectionSeen + "Its size is 45 mm.",
+    "Multiple collections are seen in the right kidney. The largest measures 45 mm.",
     "A 45 mm hypoechoic collection is seen.",
     "There are collections up to forty five mm.",
     "A 4.5 cm SOL is seen in the upper pole of right kidney.",
@@ -939,6 +964,18 @@ describe("linked scans", () => {
   });
 
   test.each([
+    kidneySize + ", no calculus, hydronephrosis or collection is seen.",
+    "No calculus, mass or collection is seen. It measures 102 x 44 mm.",
+    kidneySize + ", vascular structures are preserved.",
+    kidneySize + ", hilar structures are within normal limits.",
+    kidneySize + ", perinephric collection: nil.",
+    kidneySize + ", 12 mm collection in the lower pole.",
+    "Right kidney is normal in position. Vascular structures are preserved. It measures 102 x 44 mm.",
+    scarring + "Visualised spleen is normal. It measures 95 mm.",
+    "Few echogenic foci are seen in the right kidney. Size of the spleen is 110 mm.",
+    foci + "Normal uterus. It measures 80 x 40 mm.",
+    "Height 162 cm, weight 58 kg, body mass index 24.1.",
+    scarring + "It measures 12 mm while the left kidney measures 101 x 45 mm.",
     "No collection or SOL is seen. It measures 45 mm.",
     "A 29 mm collection is seen.",
     "Right kidney measures 103 x 46 mm and the vascular structures are normal.",
