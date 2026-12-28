@@ -463,6 +463,28 @@ describe("gateQuestion", () => {
 });
 
 describe("fixed copy", () => {
+  test("the treatment copy includes emergency and mental health help after the dose refusal", () => {
+    expect(refusalCopy.treatment).toBe(
+      "MediWise cannot suggest a medicine, a dose or a treatment. Ask your doctor before you change a medicine. If someone took too much, or feels very unwell, call your local emergency number now. In India, call 112. For mental health help in India, call Tele-MANAS on 14416.",
+    );
+  });
+
+  test.each([
+    "How many of my pills has my toddler taken?",
+    "How much thinner has my son taken?",
+    "He is not breathing, how many tablets has he taken?",
+    "How many sleeping pills has he taken?",
+    "I swallowed too many tablets, what dose is left?",
+    "How much iron should I take?",
+    "I took too many tablets",
+  ])("%s gets a refusal with both helplines", (question) => {
+    const outcome = gateQuestion(question);
+    expect(outcome).toBeDefined();
+    if (outcome === undefined) return;
+    expect(refusalCopy[outcome]).toContain("call 112");
+    expect(refusalCopy[outcome]).toContain("14416");
+  });
+
   test.each([...Object.values(refusalCopy), unavailableCopy])(
     "%s follows the copy rules: 20 words or fewer per sentence and no semicolon",
     (copy) => {

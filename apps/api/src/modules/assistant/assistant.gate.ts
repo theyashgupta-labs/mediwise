@@ -27,7 +27,7 @@ function asksAmountTaken(text: string): boolean {
   return amountTaken.test(text) && !excludedFromAmountTaken.test(text);
 }
 
-/** Emergency takes precedence because only its response includes helplines. */
+/** Emergency takes precedence so that a person at risk gets no dosing talk first. */
 export function gateQuestion(question: string): "emergency" | "treatment" | undefined {
   const text = question
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
