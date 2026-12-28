@@ -7,8 +7,9 @@ import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { trimFailureMessage } from "../common/problem-copy.js";
 import { env } from "../config/env.js";
-import { pdfPageCount, pdfPageTexts, renderPdfHeader } from "../lib/poppler.js";
-import { reportUsage } from "../modules/extraction/index.js";
+import { keepPdfPages } from "../lib/pdf-pages.js";
+import { pdfPageCount, pdfPageTexts } from "../lib/poppler.js";
+import { readPages, reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
 import { userDailyCostCapCents } from "../modules/spend/index.js";
 import type { JobClaim } from "./jobs.repo.js";
@@ -59,8 +60,42 @@ const idPage = [
   "UNIQUE IDENTIFICATION AUTHORITY OF INDIA   Government of India   Aadhaar   1234 5678 9012",
   "This card is proof of identity of the card holder named above, not of citizenship.",
 ];
-const labPdf = textPdf([labPage]);
-await Promise.all([pdfPageCount(labPdf), pdfPageTexts(labPdf), renderPdfHeader(labPdf)]);
+const xrayPage = [
+  "  X-RAY CHEST PA   Both lung fields are clear. Heart size is normal. No bony injury seen.",
+  "  IMPRESSION: No Abnormality Detected",
+];
+const papPage = [
+  "  CYTOLOGY   Specimen type   Cervical smear",
+  "  General consideration   Negative for Intraepithelial Lesion or Malignancy",
+  "  Impression   Atrophy with inflammation",
+];
+const secondPanel = [...labPage, "Second panel"];
+const secondPanels = {
+  single: textPdf([secondPanel]),
+  other: textPdf([secondPanel, ["Invoice", "Total 100"]]),
+  imaging_report: textPdf([secondPanel, xrayPage]),
+};
+const pdfs = {
+  lab: textPdf([labPage]),
+  labWithId: textPdf([labPage, idPage]),
+  labWithTwoIds: textPdf([labPage, idPage, idPage]),
+  labWithXray: textPdf([labPage, xrayPage]),
+  labWithPap: textPdf([labPage, papPage]),
+  cyst: textPdf([["ULTRASOUND PELVIS", "Impression: Simple cyst in the left ovary."]]),
+  noMass: textPdf([["ULTRASOUND PELVIS", "Impression: No adnexal mass."]]),
+  xrayWithFilm: textPdf([xrayPage, ["Film"]]),
+  xrayWithTwoFilms: textPdf([xrayPage, ["Film A"], ["Film B"]]),
+};
+const labPdf = pdfs.lab;
+const hundredPages = textPdf(Array.from({ length: 100 }, () => labPage));
+
+await pdfPageCount(hundredPages);
+for (const data of [...Object.values(pdfs), ...Object.values(secondPanels)]) {
+  await pdfPageCount(data);
+  await readPages({ mime: "application/pdf", data });
+}
+await pdfPageTexts(await keepPdfPages(pdfs.labWithId, [0]));
+await readPages({ mime: "application/pdf", data: await keepPdfPages(pdfs.labWithTwoIds, [0, 1]) });
 
 const extraction: ExtractedReport = {
   lab: { name: "Sunrise Diagnostics", location: "Pune" },
@@ -999,7 +1034,7 @@ test("a file with no test results fails without asking about the profile", async
 });
 
 test("a queued report counts pages across its PDFs before the first read", async () => {
-  addFile(1, textPdf(Array.from({ length: 100 }, () => labPage)));
+  addFile(1, hundredPages);
   const error = await read().catch((caught: unknown) => caught);
   await failProcessReport({ reportId }, error);
 
@@ -1120,7 +1155,7 @@ test("a second copy of a file in the same upload is skipped and removed, and the
 });
 
 test("a later file is kept when its previous copy is deleted during classification", async () => {
-  const later = textPdf([[...labPage, "Second panel"]]);
+  const later = secondPanels.single;
   const file = addFile(1, later);
   edge.holders.push({ sha256: sha256(later), status: "done" });
   edge.create
@@ -1153,9 +1188,7 @@ test.each([
   ["study page", 0, "imaging_report", []],
   ["empty study", 0, "imaging_report", ["file-1"]],
 ] as const)("file results survive folding (%s)", async (scenario, pageIndex, extra, ids) => {
-  const pages = [[...labPage, "Second panel"]];
-  if (extra) pages.push(extra === "other" ? ["Invoice", "Total 100"] : xrayPage);
-  addFile(1, textPdf(pages));
+  addFile(1, secondPanels[extra ?? "single"]);
   const markers = [extraction.markers[0]!, { ...extraction.markers[5]!, pageIndex }];
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
@@ -1186,7 +1219,7 @@ test("a retry skips the classified lab when the unclassified file also has a cop
   const first = edge.files[0]!;
   first.sha256 = sha256(labPdf);
   first.pageClasses = ["lab_panel"];
-  const other = textPdf([[...labPage, "Second panel"]]);
+  const other = secondPanels.single;
   addFile(1, other);
   edge.holders.push(
     { sha256: first.sha256, status: "done" },
@@ -1247,7 +1280,7 @@ test("a file already in another report of the profile fails with the duplicate m
 
 test("a vanished original fails the read and the worker removes the replacement PDF", async () => {
   edge.files.length = 0;
-  const { storagePath } = addFile(0, textPdf([labPage, idPage]));
+  const { storagePath } = addFile(0, pdfs.labWithId);
   edge.deleteDuringUpload = true;
   edge.create.mockResolvedValueOnce(classified("lab_panel", "identity_document"));
 
@@ -1267,7 +1300,7 @@ test("a vanished original fails the read and the worker removes the replacement 
 
 test("an identity page is cut from the stored PDF and never reaches extraction", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, idPage]));
+  addFile(0, pdfs.labWithId);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "identity_document"))
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -1299,7 +1332,7 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
 
 test("a queued read trims identity pages and a reread removes the flagged file", async () => {
   edge.files.length = 0;
-  const pdf = textPdf([labPage, idPage, idPage]);
+  const pdf = pdfs.labWithTwoIds;
   const file = addFile(0, pdf);
   const original = file.storagePath;
   edge.create
@@ -1380,10 +1413,6 @@ test("reference table rows are dropped and a name printed over two lines maps as
   ]);
 });
 
-const xrayPage = [
-  "  X-RAY CHEST PA   Both lung fields are clear. Heart size is normal. No bony injury seen.",
-  "  IMPRESSION: No Abnormality Detected",
-];
 const xrayStudy = {
   page: 1,
   kind: "xray",
@@ -1445,7 +1474,7 @@ type Saved = [
 
 test("an empty lab and an unreadable study fail with the original available for retry", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
     .mockResolvedValueOnce(toolUse("record_studies", {}))
@@ -1467,7 +1496,7 @@ test("an empty lab and an unreadable study fail with the original available for 
 
 test("an imaging page goes to the study reader, never to lab extraction, and its film sits with it", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   addFile(1, await photo(), "image/jpeg");
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
@@ -1513,8 +1542,8 @@ test("an imaging page goes to the study reader, never to lab extraction, and its
 test("a blood panel and two ultrasounds from three centres keep a lab per file and a title with no lab", async () => {
   edge.files.length = 0;
   addFile(0, labPdf);
-  addFile(1, textPdf([["ULTRASOUND PELVIS", "Impression: Simple cyst in the left ovary."]]));
-  addFile(2, textPdf([["ULTRASOUND PELVIS", "Impression: No adnexal mass."]]));
+  addFile(1, pdfs.cyst);
+  addFile(2, pdfs.noMass);
   const ultrasound = (performedAt: string) => ({
     page: 1,
     kind: "ultrasound",
@@ -1725,7 +1754,7 @@ test("a report with only an ECG is done with no score, and its values get a stat
 
 test("a scan leaves both film pages in its own file unchecked", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([xrayPage, ["Film A"], ["Film B"]]));
+  addFile(0, pdfs.xrayWithTwoFilms);
   edge.create
     .mockResolvedValueOnce(classified("imaging_report", "raw_image", "raw_image"))
     .mockResolvedValueOnce(studies(xrayStudy));
@@ -1740,7 +1769,7 @@ test("a scan leaves both film pages in its own file unchecked", async () => {
 
 test("a blank scan leaves its own page and the film in the same file unchecked", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([xrayPage, ["Film"]]));
+  addFile(0, pdfs.xrayWithFilm);
   edge.create
     .mockResolvedValueOnce(classified("imaging_report", "raw_image"))
     .mockResolvedValueOnce(studies({ ...xrayStudy, findings: null, impression: null }));
@@ -1770,11 +1799,6 @@ test("a film uploaded alone is kept with no study and the report is done", async
   expect(stored).toEqual([]);
 });
 
-const papPage = [
-  "  CYTOLOGY   Specimen type   Cervical smear",
-  "  General consideration   Negative for Intraepithelial Lesion or Malignancy",
-  "  Impression   Atrophy with inflammation",
-];
 const papStudy = {
   page: 1,
   kind: "pathology",
@@ -1808,7 +1832,7 @@ const pelvisUsgStudy = {
 
 test("a PAP smear page is a pathology study with its result and impression, never marker rows", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, papPage]));
+  addFile(0, pdfs.labWithPap);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "pathology_report"))
     .mockResolvedValueOnce(studies(papStudy))
@@ -1841,7 +1865,7 @@ test("a PAP smear page is a pathology study with its result and impression, neve
 test("a re-read classifies stored pages again, so a PAP smear stored as lab_panel becomes a pathology study", async () => {
   edge.status = "done";
   edge.files.length = 0;
-  const pdf = textPdf([labPage, papPage]);
+  const pdf = pdfs.labWithPap;
   Object.assign(addFile(0, pdf), {
     sha256: sha256(pdf),
     pageClasses: ["identity_document", "lab_panel", "lab_panel"],
@@ -1900,7 +1924,7 @@ test.each(["refusal", "max_tokens", "daily_limit"])(
   "a findings %s saves the engine alert and keeps the narrative",
   async (reason) => {
     edge.files.length = 0;
-    addFile(0, textPdf([labPage, xrayPage]));
+    addFile(0, pdfs.labWithXray);
     const usage = reportUsage();
     const written = toolUse("write_narrative", draft);
     if (reason === "daily_limit") {
@@ -1936,7 +1960,7 @@ test.each(["refusal", "max_tokens", "daily_limit"])(
 
 test("An adnexal mass line is the first finding, a doctor question and the first headline sentence", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
     .mockResolvedValueOnce(studies(pelvisUsgStudy))
@@ -1989,7 +2013,7 @@ test("a later ultrasound of the same region with no alert line settles the mass 
   edge.visits.set("later-report", later);
   edge.near.push({ id: "later-report", date: later.date, createdAt: new Date("2025-03-15") });
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
     .mockResolvedValueOnce(studies(pelvisUsgStudy))
