@@ -873,3 +873,60 @@ test("Home requires a new upload for a page limit failure", async () => {
   expect((await body("hi")).recent[0]).toMatchObject({ canRetry: false });
   expect((await body()).recent[0]).toMatchObject({ canRetry: false });
 });
+
+test("repeat sugar risk ranks above watch and keeps only worsening changes", async () => {
+  const latest = {
+    ...done("latest", "2026-02-01", 80),
+    patterns: [{ key: "prediabetes", severity: "risk" }],
+  };
+  store.reports.push(done("prior", "2026-01-01", 80), latest);
+  const a1c = (value: number) => ({
+    ...marker("hba1c", value, "watch"),
+    unit: "%",
+    calibratedLow: 4,
+    calibratedHigh: 5.6,
+  });
+  store.markers.set("latest", [a1c(6), marker("homa_ir", 21, "watch")]);
+  for (const [value, change] of [
+    [6.3, null],
+    [5.8, "worsening"],
+  ] as const) {
+    store.markers.set("prior", [a1c(value)]);
+    expect((await body()).patterns).toMatchObject([
+      { key: "prediabetes", severity: "risk", change },
+      { key: "insulin_resistance", severity: "watch" },
+    ]);
+  }
+});
+
+test("the dashboard uses the matching report's repeat risk for blood sugar", async () => {
+  const report = {
+    ...done("sugar", "2026-01-01", 80),
+    patterns: [
+      {
+        key: "prediabetes",
+        severity: "watch",
+        askDoctor: ["A blood sugar value is at risk status. What should I do about this result?"],
+      },
+    ],
+  };
+  store.reports.push(report);
+  store.markers.set(report.id, [
+    { ...marker("hba1c", 6, "watch"), unit: "%", calibratedLow: 4, calibratedHigh: 5.6 },
+  ]);
+  const risk = expect.objectContaining({
+    key: "prediabetes",
+    name: "Blood sugar",
+    severity: "risk",
+  });
+  expect((await body()).patterns).toContainEqual(risk);
+  report.patterns[0]!.askDoctor = [];
+  const repeat = {
+    kind: "risk",
+    title: "HbA1c 7 % has risk status",
+    citedKeys: ["hba1c"],
+    citedStudyIds: [],
+  };
+  findings.set(report.id, [repeat]);
+  expect((await body()).patterns).toContainEqual(risk);
+});

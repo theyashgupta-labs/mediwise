@@ -33,7 +33,7 @@ export function pickMarkers<M extends Lab>({ markers }: { markers: M[] }) {
 export function repeatReading(
   finding: Pick<FindingDraft, "kind" | "citedStudyIds"> &
     Partial<Pick<FindingDraft, "citedKeys" | "title">>,
-  picked: Map<string, Picked>,
+  picked: Map<string, Picked<Lab>>,
 ) {
   const { kind, title, citedKeys, citedStudyIds } = finding;
   if (kind !== "risk" || !title || citedKeys?.length !== 1 || citedStudyIds.length) return;
@@ -48,4 +48,10 @@ export function repeatReading(
       return { entry, markerKey: entry.key, value, unit: entry.unit, status };
     }
   }
+}
+
+/** Older reports can keep a repeated value only in the title of a finding. */
+export function repeatReadings(markers: Lab[], findings: Parameters<typeof repeatReading>[0][]) {
+  const picked = pickMarkers({ markers });
+  return findings.flatMap((finding) => repeatReading(finding, picked) ?? []);
 }

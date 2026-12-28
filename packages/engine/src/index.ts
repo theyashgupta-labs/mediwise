@@ -115,12 +115,12 @@ function urgentDistance({ entry, result }: Assessed) {
 
 const severity = { unknown: 0, optimal: 1, watch: 2, risk: 3 };
 
-function calculate(rows: Assessed[], profile: EngineProfile) {
+function calculate(rows: Assessed[], profile: EngineProfile, readings: MarkerResult[]) {
   const derivedResults = deriveMarkers(rows, profile);
-  const patterns = runPatterns({
-    markers: rows.map(({ result }) => result),
-    derived: derivedResults,
-  });
+  const patterns = runPatterns(
+    { markers: rows.map(({ result }) => result), derived: derivedResults },
+    readings,
+  );
   return { derivedResults, patterns };
 }
 
@@ -358,7 +358,8 @@ function assessLabs(input: EngineInput) {
     }
     return best;
   }
-  const first = calculate(assessed, input.profile);
+  const readings = all.map(({ result }) => result);
+  const first = calculate(assessed, input.profile, readings);
   let promoted = false;
   const promotedUrgent = new Set<MarkerResult>();
   const displaced: MarkerResult[] = [];
@@ -381,7 +382,7 @@ function assessLabs(input: EngineInput) {
     if (printed && !isCountMarker(result.markerKey)) uncheck(result);
   }
   let calculations = promoted
-    ? mergeCalculations(first, calculate(assessed, input.profile))
+    ? mergeCalculations(first, calculate(assessed, input.profile, readings))
     : first;
   for (const [index, row] of repeated.entries()) {
     if (row.whiteCell) continue;
@@ -400,7 +401,11 @@ function assessLabs(input: EngineInput) {
     promotedUrgent.add(row.result);
   }
   if (promotedUrgent.size) {
-    calculations = mergeCalculations(calculations, calculate(assessed, input.profile), true);
+    calculations = mergeCalculations(
+      calculations,
+      calculate(assessed, input.profile, readings),
+      true,
+    );
   }
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
@@ -552,6 +557,7 @@ export {
   labRangeUnitChanged,
   normaliseUnit,
   round,
+  sameScale,
   toCanonical,
 } from "./normalise.js";
 export {
@@ -643,3 +649,4 @@ export {
   reportVerdict,
 } from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";
+export { repeatReadings } from "./readings.js";
