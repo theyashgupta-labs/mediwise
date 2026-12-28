@@ -210,12 +210,6 @@ const printedObject = new RegExp(
 );
 const studyDate = String.raw`(?: of \d{1,2} (?:${monthNames.join("|")}) \d{4})?`;
 
-/**
- * Match the claim against a complete printed impression or result.
- *
- * @remarks
- * A fragment can omit a negation or attach a body site to the wrong finding.
- */
 function proven(text: string, refs: (ContextRef | undefined)[]) {
   const study = refs[0]?.studies?.[0];
   if (!study) return;
