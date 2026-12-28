@@ -1,8 +1,11 @@
 /** @vitest-environment jsdom */
-import { screen, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import * as download from "@/common/utils/download";
 import { messages } from "@/config/messages";
+import { queryClient } from "@/config/query-client";
 import {
   fakeNetwork,
   me,
@@ -12,11 +15,16 @@ import {
   resetApp,
   selfProfile,
 } from "@/test/render-app";
+import { useMeMutations } from "./use-me";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
 vi.setConfig({ testTimeout: 15_000 });
 
-afterEach(resetApp);
+afterEach(() => {
+  resetApp();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe.each(["en", "hi"] as const)("the account in %s", (locale) => {
   const t = messages[locale];
@@ -136,4 +144,23 @@ describe("rename", () => {
     );
     expect(screen.queryByText(t.settings.nameSaved)).toBeNull();
   });
+});
+
+test("the account JSON file name uses the local date after midnight in Kolkata", async () => {
+  vi.stubEnv("TZ", "Asia/Kolkata");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-04T20:00:00Z"));
+  fakeNetwork({ "GET /me/export": () => ({ me, files: [] }) });
+  const downloadFile = vi.spyOn(download, "downloadFile").mockImplementation(() => undefined);
+  const { result } = renderHook(useMeMutations, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+
+  await act(async () => {
+    await result.current.download.mutateAsync();
+  });
+
+  expect(downloadFile).toHaveBeenCalledWith(expect.anything(), "mediwise-export-2026-03-05.json");
 });

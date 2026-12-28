@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatLocalDate } from "@/common/utils/date";
 import { downloadFile } from "@/common/utils/download";
 import { requestFailed } from "@/common/utils/problem-error";
 import { deleteMe, exportMe, getMe, updateMe } from "../api";
@@ -34,7 +35,7 @@ export function useMeMutations() {
           new Blob([JSON.stringify({ ...data, files: undefined }, null, 2)], {
             type: "application/json",
           }),
-          `mediwise-export-${new Date().toISOString().slice(0, 10)}.json`,
+          `mediwise-export-${formatLocalDate(new Date())}.json`,
         ),
     }),
     remove: useMutation({
