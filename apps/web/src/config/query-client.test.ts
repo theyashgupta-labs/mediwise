@@ -1,5 +1,5 @@
 import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
@@ -7,6 +7,31 @@ const defaults = queryClient.getDefaultOptions();
 afterEach(() => {
   queryClient.clear();
   queryClient.setDefaultOptions(defaults);
+});
+
+describe.each(["fetchQuery", "ensureLoaderQuery"])("%s", (method) => {
+  test.each([
+    { status: 400, attempts: 1 },
+    { status: 403, attempts: 1 },
+    { status: 404, attempts: 1 },
+    { status: 409, attempts: 1 },
+    { status: 422, attempts: 1 },
+    { status: 429, attempts: 1 },
+    { status: 401, attempts: 4 },
+    { status: 408, attempts: 4 },
+    { status: 500, attempts: 4 },
+    { status: undefined, attempts: 4 },
+  ])("the request runs $attempts times for status $status", async ({ status, attempts }) => {
+    const error = new Error("Request failed");
+    if (status !== undefined) Object.assign(error, { status });
+    const queryFn = vi.fn().mockRejectedValue(error);
+    const options = { queryKey: ["request"], queryFn, retryDelay: 0 };
+    const pending =
+      method === "fetchQuery" ? queryClient.fetchQuery(options) : ensureLoaderQuery(options);
+
+    await expect(pending).rejects.toBe(error);
+    expect(queryFn).toHaveBeenCalledTimes(attempts);
+  });
 });
 
 test.each([
