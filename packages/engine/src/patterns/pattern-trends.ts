@@ -338,6 +338,8 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   }
   const active = [...current.values()];
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  const trends = [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
-  return full.latest.get("ferritin")?.flagged ? trends.map(withFerritinWarning) : trends;
+  return [
+    ...(full.latest.get("ferritin")?.flagged ? active.map(withFerritinWarning) : active),
+    ...[...cleared.values()].filter(({ key }) => !current.has(key)),
+  ];
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../../fixtures/dense-history.json";
 import type { AttentionVisit } from "../attention.js";
-import { runEngine } from "../index.js";
+import { patternText, runEngine } from "../index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "../types.js";
 import { buildPatternTrends } from "./pattern-trends.js";
 
@@ -425,6 +425,25 @@ describe("buildPatternTrends", () => {
     ]);
     expect(trend([january, june], "anaemia_of_inflammation")?.description).toContain(
       "MediWise could not check ferritin.",
+    );
+  });
+
+  test("a June ferritin flag leaves the cleared anaemia text unchanged in English and Hindi", () => {
+    const january = visit("a", "2026-01-05", [{ ...lowHemoglobin, value: 10 }, highCrp, ferritin]);
+    const june = (ferritinRow: VisitMarker) =>
+      visit("b", "2026-06-05", [
+        row("hemoglobin", 14, "optimal", [13, 17], "g/dL"),
+        row("crp", 1, "optimal", [0, 5], "mg/L"),
+        ferritinRow,
+      ]);
+    const key = "anaemia_of_inflammation";
+    const normal = trend([january, june(ferritin)], key)!;
+    const flagged = trend([january, june({ ...ferritin, status: null })], key)!;
+    expect(normal.change).toBe("cleared");
+    expect(flagged.change).toBe("cleared");
+    const locales = ["en", "hi"] as const;
+    expect(locales.map((locale) => patternText(flagged, locale))).toEqual(
+      locales.map((locale) => patternText(normal, locale)),
     );
   });
 
