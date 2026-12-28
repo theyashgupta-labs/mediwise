@@ -67,6 +67,14 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "b12_deficiency")?.change).toBe("worsening");
   });
 
+  test("a pattern stays stable when its matched marker's change rounds to zero", () => {
+    const visits = [
+      visit("a", "2026-01-05", [homocysteine(18.04), b12(300)]),
+      visit("b", "2026-03-05", [homocysteine(18.06)]),
+    ];
+    expect(trend(visits, "b12_deficiency")?.change).toBe("stable");
+  });
+
   test("a matched marker that moves closer to optimal makes the pattern improving", () => {
     const visits = [
       visit("a", "2026-01-05", [homocysteine(20), b12(300)]),

@@ -216,6 +216,7 @@ export function whiteCellRank(
  *
  * @remarks
  * A marker improves when it moves closer to its optimal range, so a move inside the range is stable. The catalog direction decides only when there is no optimal range.
+ * A change that rounds to zero at the marker precision is stable.
  */
 export function trendDirection(
   direction: Direction,
@@ -225,6 +226,8 @@ export function trendDirection(
   optimal: { low: number | null; high: number | null },
 ): TrendDirection {
   if (previous.toFixed(precision) === latest.toFixed(precision)) return "stable";
+  const delta = Number((latest - previous).toFixed(4));
+  if (Number(delta.toFixed(precision)) === 0) return "stable";
   const unbounded = optimal.low === null && optimal.high === null;
   if (unbounded && direction === "high_is_bad")
     return latest < previous ? "improving" : "worsening";

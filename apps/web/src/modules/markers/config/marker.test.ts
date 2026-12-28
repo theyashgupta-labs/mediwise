@@ -62,3 +62,7 @@ test("a follow-up sentence drops the catalog text the page already shows", () =>
   ).toBe("Your X is well outside your range.");
   expect(withoutRepeats("X matters for kidneys.", ["X matters for kidneys.", ""])).toBe("");
 });
+
+test("a half-step increase prints a positive change at the marker precision", () => {
+  expect(formatDelta(5.46, 5.41, 1)).toBe("+0.1");
+});

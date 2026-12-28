@@ -8,8 +8,9 @@ import { uncheckedMessage } from "@/common/utils/unchecked-message";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
-import { formatDelta, roundedDelta } from "@/modules/markers";
+import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
+import { roundsToNoChange } from "../config/trends";
 import type { Trends, WatchItem } from "../types";
 
 type WatchListProps = {
@@ -29,7 +30,7 @@ function WatchRow({ item }: { item: WatchItem }) {
   const worsening =
     item.direction === "worsening" &&
     item.previous &&
-    roundedDelta(item.value, item.previous.value, item.precision) !== 0;
+    !roundsToNoChange(item.value - item.previous.value, item.precision);
   const detail = change && worsening ? text.worsening(change) : change;
   return (
     <Link
