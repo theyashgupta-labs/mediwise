@@ -178,9 +178,11 @@ const question =
 const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
 
 test.each([
-  { name: "settleStored", settle: settleStored },
-  { name: "settleReport", settle: settleReport },
-])("$name keeps the scan question outside the limit when uric acid rises again", ({ settle }) => {
+  { name: "settleStored", settle: settleStored, state: "confirmed" },
+  { name: "settleReport", settle: settleReport, state: "confirmed" },
+  { name: "settleStored", settle: settleStored, state: "absent" },
+  { name: "settleReport", settle: settleReport, state: "absent" },
+])("$name keeps the scan question when the uric acid repeat is $state", ({ settle, state }) => {
   const impression = "Uric acid calculus in the left kidney.";
   const study = { ...originalStudy, bodyRegion: "Abdomen", impression };
   const urate = {
@@ -191,7 +193,7 @@ test.each([
     calibratedHigh: 7,
   };
   const current = { ...risk, studies: [study], markers: [urate] };
-  const later = [
+  const repeats = [
     { ...optimal, studies: [], markers: [{ ...urate, value: 5, status: "optimal" as const }] },
     { ...newerRisk, studies: [], markers: [urate] },
   ];
@@ -211,7 +213,7 @@ test.each([
   const markerQuestion = "My Uric acid is 9.5 mg/dL. Should we retest or investigate?";
   const result = settle(
     earlierId,
-    { current, later, typicalGap: null },
+    { current, later: state === "absent" ? [] : repeats, typicalGap: null },
     { findings, doctorQuestions: [studyQuestion, ...sixQuestions], narrative: null },
   );
   expect(result.doctorQuestions).toEqual([

@@ -1,6 +1,7 @@
 import {
   alertHeadline,
   alertHeadlineStart,
+  catalogWithStudiesByKey,
   daysBetween,
   droppedStudyQuestions,
   type FindingDraft,
@@ -211,6 +212,13 @@ export function settleStored(
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   const settlements = settled.map(({ settlement }) => settlement);
+  const markerSubjects = stored.findings.flatMap(({ kind, citedKeys }) => {
+    if (kind !== "risk" && kind !== "change") return [];
+    return citedKeys.flatMap((key) => {
+      const subject = catalogWithStudiesByKey.get(key)?.name;
+      return subject ? [{ subject }] : [];
+    });
+  });
   const quotes = states.flatMap(({ finding }) => {
     if (finding.kind !== "study_alert") return [];
     const id = finding.citedStudyIds[0];
@@ -223,11 +231,7 @@ export function settleStored(
     const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
     if (!question) continue;
     const others = quotes.filter(({ id }) => id !== finding.citedStudyIds[0]);
-    const subjects = [
-      ...settlements,
-      ...others,
-      ...states.flatMap(({ settlement }) => (settlement?.markerKey ? [settlement] : [])),
-    ];
+    const subjects = [...settlements, ...others, ...markerSubjects];
     if (droppedStudyQuestions([question], [], subjects).length) onTop.add(question);
   }
   let doctorQuestions = openQuestions(
