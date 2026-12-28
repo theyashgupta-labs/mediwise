@@ -119,6 +119,12 @@ export function MarkerContainer() {
                 marker.status,
                 marker.deviation,
                 query.data.watchRange !== null,
+                query.data.watchRange || (marker.calibratedRange && marker.labRange)
+                  ? "available"
+                  : query.data.urgent
+                    ? "urgent"
+                    : "missing",
+                query.data.scoredUnknown,
               )}
             </p>
             {query.data.followUps.length > 0 && (

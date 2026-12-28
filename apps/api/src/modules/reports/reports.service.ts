@@ -9,6 +9,7 @@ import {
   coverageCap,
   derived,
   hedgeStoredQuestion,
+  hindiScoreFormula,
   isLabEcg,
   isReversedRange,
   labRangeUnitChanged,
@@ -34,6 +35,7 @@ import {
   storedDeviation,
   studyMarkers,
   type TextLocale,
+  urgentLimit,
   whiteCellRank,
 } from "@mediwise/engine";
 import {
@@ -666,7 +668,7 @@ function buildReportDetail(
       tier: report.tier,
       coverage: { measured: measuredCore, core, pct: report.coverage },
       capped: report.status === "done" && coverageCap(measuredCore, core) < 100,
-      formula: scoreFormula,
+      formula: locale === "hi" ? hindiScoreFormula : scoreFormula,
     },
     note: report.note,
     moveFirst,
@@ -731,12 +733,30 @@ export async function getMarkerDetail(
   const date = report.collectedAt ?? report.createdAt.toISOString().slice(0, 10);
   const merged = mergeEcg(rows, studies, date);
   const detail = buildReportDetail(report, merged.markers, storedFollowUps, undefined, locale);
-  const ordered = [...detail.categories.flatMap((category) => category.markers), ...detail.derived];
+  const measured = detail.categories.flatMap((category) => category.markers);
+  const ordered = [...measured, ...detail.derived];
   const index = ordered.findIndex((row) => row.markerKey === markerKey);
   const marker = ordered[index];
   const entry = catalog.get(markerKey)?.entry;
   if (!marker || !entry || !profile) throw notFound;
   const text = markerText(entry, locale);
+
+  const stored = merged.markers.find(
+    (row) => !row.derived && row.markerKey === markerKey && row.value === marker.value,
+  );
+  const scoredUnknown =
+    marker.status === "unknown" &&
+    index < measured.length &&
+    countsInScore(entry) &&
+    marker.unreadLabRange !== null &&
+    marker.value !== null &&
+    marker.unit === entry.unit &&
+    stored?.calibratedLow === null &&
+    stored.calibratedHigh === null &&
+    detail.categories.some(
+      ({ key, markers }) =>
+        countsInScore({ category: key }) && markers.some((row) => row.status !== "unknown"),
+    );
 
   const calibrated = marker.calibratedRange;
   const range =
@@ -779,6 +799,8 @@ export async function getMarkerDetail(
     },
     profile: { id: profile.id, sex: profile.sex, ancestry: profile.ancestry },
     marker,
+    scoredUnknown,
+    urgent: Boolean(urgentLimit(marker, entry)),
     watchRange: range ? toRange(range.watch[0], range.watch[1]) : null,
     calibratedSource: range
       ? (entry.sources.find((source) => source.id === range.source) ?? null)

@@ -1,6 +1,13 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, isWhiteCell, round, sameScale, type Normalised } from "./normalise.js";
+import {
+  isPrintedSpelling,
+  isReversedRange,
+  isWhiteCell,
+  type Normalised,
+  round,
+  sameScale,
+} from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -143,6 +150,24 @@ export function deviation(
     if (value > optimalLow!) return Math.max(0.001, Math.abs(distance));
   }
   return distance;
+}
+
+/**
+ * Returns the urgent limit that a marker value crosses.
+ *
+ * @remarks
+ * Urgent limits use the catalog scale, so only risk values in that unit or an equivalent printed spelling count.
+ */
+export function urgentLimit(
+  item: { value: number | string | null; unit: string | null; status: MarkerStatus },
+  entry: Marker,
+) {
+  const { value, unit, status } = item;
+  if (typeof value !== "number" || status !== "risk") return;
+  if (unit !== entry.unit && !isPrintedSpelling(entry, unit)) return;
+  const limit = urgentLimits[entry.key];
+  if (limit?.below && value < limit.below.value) return limit.below;
+  if (limit?.above && value > limit.above.value) return limit.above;
 }
 
 /** Urgent values without a range must rank first. A finite magnitude survives JSON serialization. */

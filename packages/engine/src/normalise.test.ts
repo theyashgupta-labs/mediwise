@@ -6,6 +6,8 @@ import {
   localizeSharedText,
   localizeVerdict,
   runEngine,
+  urgentLimit,
+  urgentLimits,
 } from "./index.js";
 import { labRangeUnitChanged, normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
 
@@ -129,6 +131,7 @@ describe("printed hemoglobin and ESR units", () => {
     const suggestions = (unit: string) => {
       const result = results({ rawName: "Hemoglobin", value: 5, unit })[0]!;
       expect(result).toMatchObject({ unit, status: "risk" });
+      expect(urgentLimit(result, findMarker("Hemoglobin")!)).toBe(urgentLimits.hemoglobin!.below);
       const marker = {
         markerKey: result.markerKey,
         value: Number(result.value),

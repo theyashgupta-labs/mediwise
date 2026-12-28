@@ -9,16 +9,14 @@ import {
   type Lifestyle,
   lifestyle,
   lifestyleText,
-  type Marker,
   type Source,
   sources,
   type TextLocale,
-  urgentLimits,
 } from "./catalog/index.js";
 import { alertHeadlineStart, studyKindNames } from "./findings.js";
 import { localizeAlertText } from "./localize.js";
-import { isPrintedSpelling } from "./normalise.js";
 import { retestDueDate } from "./retest.js";
+import { urgentLimit } from "./status.js";
 import { doctorLine } from "./suggestion.js";
 import type { Suggestion } from "./types.js";
 
@@ -44,7 +42,7 @@ const copy = {
     disclaimer: `MediWise is for information. ${doctorLine.en}`,
     urgent: (name: string): Copy => ({
       title: `See a doctor today about your ${name}`,
-      why: `Your latest ${name} is far outside the usual range.`,
+      why: `Your ${name} result in this report is far outside the usual range.`,
       next: "See a doctor today and take this report with you. If you feel unwell, go to an emergency department now.",
     }),
     alert: (headline: string): Copy => ({
@@ -86,7 +84,7 @@ const copy = {
     disclaimer: `MediWise सिर्फ़ जानकारी के लिए है। ${doctorLine.hi}`,
     urgent: (name: string): Copy => ({
       title: `अपने ${name} के बारे में आज ही डॉक्टर से मिलें`,
-      why: `आपका सबसे नया ${name} सामान्य रेंज से बहुत बाहर है।`,
+      why: `इस रिपोर्ट में आपका ${name} सामान्य रेंज से बहुत बाहर है।`,
       next: "आज ही डॉक्टर से मिलें और यह रिपोर्ट साथ ले जाएँ। अगर आपकी तबीयत ठीक नहीं है, तो अभी इमरजेंसी विभाग जाएँ।",
     }),
     alert: (headline: string): Copy => ({
@@ -141,21 +139,6 @@ function alertHeadlineOf(storedTitle: string) {
   return `${alertHeadlineStart}${name && studyNames.has(name) ? name : "test"} report.`;
 }
 
-/**
- * Tells whether a marker's latest value is past its urgent limit, and returns the limit's source when it is.
- *
- * @remarks
- * Urgent limits use the catalog scale, so only risk values in that unit or an equivalent printed spelling count.
- */
-function urgentSource(item: AttentionMarker, entry: Marker): string | undefined {
-  const limit = urgentLimits[item.markerKey];
-  if (!limit || item.status !== "risk") return undefined;
-  if (item.unit !== entry.unit && !isPrintedSpelling(entry, item.unit)) return undefined;
-  if (limit.below && item.value < limit.below.value) return limit.below.source;
-  if (limit.above && item.value > limit.above.value) return limit.above.source;
-  return undefined;
-}
-
 function bySeverity({ item: a }: Flagged, { item: b }: Flagged) {
   if (a.status !== b.status) return a.status === "risk" ? -1 : 1;
   return Math.abs(b.deviation) - Math.abs(a.deviation);
@@ -201,12 +184,12 @@ export function buildSuggestions(
     const entry = catalogWithStudiesByKey.get(item.markerKey);
     if (!entry || item.status === "optimal") continue;
     const at = { markerKeys: [item.markerKey], reportId: item.reportId, date: item.date };
-    const urgent = urgentSource(item, entry);
+    const urgent = urgentLimit(item, entry);
     if (urgent) {
       doctorNow.push({
         kind: "doctor_now",
         ...at,
-        sources: sourcesOf(urgent),
+        sources: sourcesOf(urgent.source),
         ...text.urgent(entry.name),
       });
       urgentBlocks.add(lifestyle[item.markerKey]);
