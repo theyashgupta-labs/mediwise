@@ -26,6 +26,13 @@ const printedUnits = new Map([
   ["esr", /^mm\/(?:h|hour|1sthr|1sthour)$/],
 ]);
 const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
+const bloodPanelWords = new Set(
+  (
+    "complete blood count counts cbc haematology hematology haemogram hemogram differential dlc tlc " +
+    "indices platelet platelets rbc wbc red white cell cells leucocyte leukocyte absolute with and " +
+    "report profile test picture cbp total esr erythrocyte sedimentation rate"
+  ).split(" "),
+);
 const qualifiedCell =
   /\b(?:atypical|reactive|bands?|immature|variant|abnormal|large|plasmacytoid)\b/i;
 
@@ -118,6 +125,39 @@ function isBloodSample(rawName: string, panel?: string) {
   return true;
 }
 
+export function countTwin(entry: Marker, unit?: string | null) {
+  if (!unit) return;
+  const { key } = entry;
+  if (
+    key !== "wbc_count" &&
+    key !== "rbc_count" &&
+    key !== "platelet_count" &&
+    !(isWhiteCell(key) && key.endsWith("_abs"))
+  ) {
+    return;
+  }
+  const spelling = normaliseUnit(unit);
+  const twin = spelling.replace(/^[x×](?=10\^)/, "").replace(/\/cu\.mm$/, "/cumm");
+  if (twin === spelling || toCanonical(entry, 1, twin) === undefined) return;
+  return twin;
+}
+
+/**
+ * Accepts a count spelling only for a blood sample.
+ *
+ * @remarks
+ * An unknown heading word can name a body fluid, so only known blood panel words are trusted.
+ */
+function countUnit(entry: Marker, rawName: string, unit?: string, panel?: string) {
+  const twin = countTwin(entry, unit);
+  if (!twin || !isBloodSample(rawName, panel)) return;
+  if (panel) {
+    const words = panel.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu);
+    if (!words?.every((word) => bloodPanelWords.has(word))) return;
+  }
+  return twin;
+}
+
 /** Labs can print the same white cell name for a percentage and an absolute blood count. */
 export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
   if (!unit) return entry;
@@ -127,7 +167,12 @@ export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: s
   const [, cell, kind] = match;
   if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
     const count = catalogWithStudiesByKey.get(`${cell}_abs`);
-    if (count && toCanonical(count, 1, unit) !== undefined) return count;
+    if (
+      count &&
+      (toCanonical(count, 1, unit) !== undefined || countUnit(count, rawName, unit, panel))
+    ) {
+      return count;
+    }
   }
   if (kind === "abs" && unit === "%" && !/abs/i.test(rawName)) {
     const percent = findMarker(rawName.replace(/\bcount\s*(?:\(%\)|%)?\s*$/i, ""));
@@ -203,8 +248,11 @@ export function normaliseValues(values: EngineValue[]): {
       whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
-    const printed = isPrintedSpelling(entry, input.unit);
-    const unit = printed && isBloodSample(input.rawName, input.panel) ? entry.unit : input.unit;
+    const keepUnit = isPrintedSpelling(entry, input.unit);
+    const twin = countUnit(entry, input.rawName, input.unit, input.panel);
+    const printed = keepUnit || twin !== undefined;
+    const unit =
+      keepUnit && isBloodSample(input.rawName, input.panel) ? entry.unit : (twin ?? input.unit);
     const value =
       typeof input.value === "number" ? toCanonical(conversion, input.value, unit) : undefined;
     const earlier = seen.get(entry.key);
@@ -225,7 +273,7 @@ export function normaliseValues(values: EngineValue[]): {
         : {
             entry,
             value,
-            unit: printed ? input.unit! : entry.unit,
+            unit: keepUnit ? input.unit! : entry.unit,
             canonical: true,
             ...(hasLabRange && {
               labRange: {

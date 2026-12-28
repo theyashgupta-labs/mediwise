@@ -160,7 +160,7 @@ function assessLabs(input: EngineInput) {
     return {
       ...row,
       whiteCell: item.whiteCell,
-      hiddenFlag: item.printed ? item.doubtfulRange : item.whiteCell?.qualified || hiddenFlag,
+      hiddenFlag: item.whiteCell?.qualified || (item.printed ? item.doubtfulRange : hiddenFlag),
       qualifiedRepeat,
     };
   };
@@ -380,6 +380,7 @@ export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export {
+  countTwin,
   fitsSeries,
   fitUnit,
   isReversedRange,
