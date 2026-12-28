@@ -14,8 +14,15 @@ import {
   reportFilesSchema,
   reportNoteSchema,
   reportTitleSchema,
+  roundedTrendChange,
   updateMeSchema,
 } from "./index";
+
+test("trend changes keep at least two decimal places and respect higher precision", () => {
+  expect(roundedTrendChange(0.002, 2)).toEqual({ digits: 2, absolute: 0 });
+  expect(roundedTrendChange(-0.126, 0)).toEqual({ digits: 2, absolute: -0.13 });
+  expect(roundedTrendChange(0.002, 3)).toEqual({ digits: 3, absolute: 0.002 });
+});
 
 test("healthResponseSchema accepts ok with an ISO time and rejects anything else", () => {
   expect(
