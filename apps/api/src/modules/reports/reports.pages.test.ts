@@ -30,3 +30,20 @@ test("missing coverage data cannot establish that a lab file was uncited", () =>
   const pageFiles = [cited, { skipReason: null, pageClasses: lab.pageClasses }];
   expect(savedReportPages({ verdict, pageFiles })).toMatchObject({ verdict, unchecked: false });
 });
+
+test("an unchecked marker alone does not add a page warning to a range warning", () => {
+  const none = "We could not check any marker on this report against a calibrated range.";
+  const range = `${none} Lab ranges that we could not read: 1.`;
+  expect(savedReportPages({ verdict: none })).not.toHaveProperty("uncheckedCause");
+  expect(savedReportPages({ verdict: range })).toMatchObject({
+    unchecked: true,
+    uncheckedCause: "range",
+  });
+  expect(savedReportPages({ verdict: range, pageFiles: [cited, lab] })).toMatchObject({
+    unchecked: true,
+    uncheckedCause: "both",
+  });
+  expect(savedReportPages({ verdict: `${range} We could not check 1 page.` })).toMatchObject({
+    uncheckedCause: "both",
+  });
+});

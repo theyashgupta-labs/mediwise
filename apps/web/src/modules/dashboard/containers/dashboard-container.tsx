@@ -127,6 +127,7 @@ export function DashboardContainer() {
               items={data.attention}
               first={3}
               latestUnchecked={data.latestUnchecked}
+              uncheckedCause={data.uncheckedCause}
             />
             {large && <LatestReportCard report={latest} />}
           </div>

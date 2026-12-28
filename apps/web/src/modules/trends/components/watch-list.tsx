@@ -4,17 +4,18 @@ import { memo } from "react";
 import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
 import { roundsToNoChange } from "../config/trends";
-import type { WatchItem } from "../types";
+import type { Trends, WatchItem } from "../types";
 
 type WatchListProps = {
   items: WatchItem[];
   unchecked?: boolean;
+  uncheckedCause?: Trends["uncheckedCause"];
 };
 
 function WatchRow({ item }: { item: WatchItem }) {
@@ -59,19 +60,24 @@ function WatchRow({ item }: { item: WatchItem }) {
   );
 }
 
-export const WatchList = memo(function WatchList({ items, unchecked = false }: WatchListProps) {
+export const WatchList = memo(function WatchList({
+  items,
+  unchecked = false,
+  uncheckedCause,
+}: WatchListProps) {
   const t = trendsMessages(useT());
   return (
     <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
-      {items.length === 0 ? (
+      {(unchecked || items.length === 0) && (
         <p
-          data-testid="watch-none"
+          data-testid={items.length === 0 ? "watch-none" : undefined}
           data-card
           className="rounded-xl border bg-card p-4 text-muted-foreground"
         >
-          {unchecked ? t.watch.unchecked : t.watch.none}
+          {unchecked ? uncheckedMessage(t.watch, uncheckedCause) : t.watch.none}
         </p>
-      ) : (
+      )}
+      {items.length > 0 && (
         <div className="space-y-3">
           <CappedList
             items={items}
