@@ -224,7 +224,11 @@ export async function exportMe(userId: string, withFiles = false) {
   const findings = await updateReportText(data);
   const markers = (data.markers ?? []).map((marker) => {
     const row = { ...marker };
-    if (row.printedUnit && normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "")) {
+    const converted = row.printedUnit
+      ? normaliseUnit(row.printedUnit) !== normaliseUnit(row.unit ?? "")
+      : (row.printedValue != null && row.printedValue !== row.value) ||
+        (row.valueText != null && typeof row.value === "number");
+    if (converted) {
       row.labRangeLow = null;
       row.labRangeHigh = null;
     }
