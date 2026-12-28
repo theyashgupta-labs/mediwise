@@ -48,7 +48,7 @@ export function useSelectedFiles() {
    * Adds files with a stable modification time.
    *
    * @remarks
-   * Chromium can return a new lastModified on each read of a shared file, changing the photo query key on every render.
+   * Chromium can return a new lastModified on each read of a shared file, changing the photo flag key on every render.
    */
   const add = useCallback((added: File[]) => {
     const copies = added.map(
