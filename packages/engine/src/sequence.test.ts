@@ -730,7 +730,7 @@ describe("linked scans", () => {
     return sideStudies(region, findings, kidneyAlert);
   }
 
-  function afterNormalScan(field: "impression" | "result", text: string) {
+  function afterNormalScan(field: "findings" | "impression" | "result", text: string) {
     const { current, visit } = kidneyStudies("Right kidney", "");
     const study = { ...visit.studies[0]!, id: "follow-up", findings: null, impression: null };
     const followUp = laterWith({
@@ -851,6 +851,136 @@ describe("linked scans", () => {
   const smallCyst = "Right renal cyst 12 mm.";
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
+  const overlappingSizes =
+    "A 12 mm-sized one, the left one measuring 45 mm is seen in the left kidney.";
+
+  const measuredReferences = [
+    "The left one measuring 45 mm is seen in the left kidney.",
+    "Anechoic foci are seen in both kidneys. The left one measures 45 mm.",
+    "One measuring 45 mm is seen in the spleen.",
+  ];
+
+  describe.each(["findings", "impression", "result"] as const)("follow-up %s", (field) => {
+    function cystSettlement(text: string) {
+      const { current, visits } = afterNormalScan(field, text);
+      const study = { ...current.studies[0]!, impression: "Right renal cyst 45 mm." };
+      return settleFinding(alert, { ...current, studies: [study] }, visits);
+    }
+
+    test.each([
+      ...measuredReferences.flatMap((line) =>
+        ["45 mm", "four cm", "4.5 x 2 cm"].map((size) => line.replace("45 mm", size)),
+      ),
+      "A larger anechoic one measuring 45 mm is seen in the liver.",
+      "One measuring 45 mm is seen in the liver.",
+      "A 45 mm-sized one is seen in the liver.",
+      "The liver shows 45 mm and 12 mm ones.",
+      "The liver shows 45 and 12 mm ones.",
+      "The liver shows a 45 mm, thin walled, similar focus.",
+      "The right one measuring four cm is noted in the right kidney.",
+      "The lt. one measuring 45 mm is identified in the left kidney.",
+      "The rt. one measuring four cm is visualised in the right kidney.",
+      "The right one is visualised in the right kidney measuring 45 mm.",
+      "The other one measuring four cm is seen in the left kidney.",
+      "An anechoic area is present in each kidney. The right one measures four cm.",
+      "A focus is seen in each kidney. The lt. one measures 45 mm.",
+      overlappingSizes,
+      "Anechoic foci are seen in both kidneys. The right kidney shows a 12 mm-sized one, the left one measuring 45 mm.",
+      "Anechoic foci are seen in both kidneys. The left one measures 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "One is visualised in the liver measuring 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "A smaller focus is visualised in the liver measuring 20 to 25 mm and 45 mm thin\u2011walled ones.",
+      "A 12 mm-sized one, the upper one measuring 45 mm is seen in the liver.",
+      "The left one, measuring 45 mm, is seen in the left kidney.",
+      "Anechoic foci in both kidneys with no internal vascularity. The left one measures 45 mm.",
+      "Anechoic foci are seen in both kidneys, the left one measures 45 mm.",
+      "The liver shows 4.5 and 1.2 cm ones.",
+      "The liver shows 45, 20 and 12 mm ones.",
+      "One measuring 4 to 2 cm is seen in the liver.",
+      "2 more are seen in the liver. No free fluid. Liver measures 45 mm.",
+      "A 12 mm one is seen in the liver. Liver measures 45 mm.",
+      "The right one is seen in the right lower renal pole measuring 45 mm.",
+      "No calculus is seen, however both kidneys show anechoic foci. The left one measures 45 mm.",
+      "Foci are also noted within bilateral kidneys. The left one measures 45 mm.",
+      "Each kidney has a small round thin-walled anechoic focus. The left one measures 45 mm.",
+      "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
+    ])("a large measured finding keeps the cyst alert open in %j", (line) => {
+      expect(cystSettlement(cleared + line)).toBeUndefined();
+    });
+
+    test("a size on the line after the cyst keeps the alert open", () => {
+      expect(cystSettlement("Right renal cyst.\nIt measures 45 mm.")).toBeUndefined();
+    });
+
+    test("the lesion rule blocks settlement when negation follows the noun", () => {
+      const line = "Focal lesion is not seen in either kidney. The left one measures 101 mm.";
+      expect(cystSettlement(cleared + line)).toBeUndefined();
+    });
+
+    test.each(measuredReferences)("a small or unrelated reference settles in %j", (line) => {
+      expect(cystSettlement(cleared + line.replace("45", "29"))?.state).toBe("settled");
+      expect(cystSettlement(line)?.state).toBe("settled");
+    });
+
+    test.each([
+      "Of the probes, one measuring 45 mm is seen.",
+      "Two probes were available. One measuring 45 mm was used.",
+      "A 45 mm-sized one was selected from the gel pads.",
+      "The markers were checked. A 4 cm-sized one was used.",
+      "Calibration used a 45 mm-sized one.",
+      "Uterine fibroid measures 45 mm.",
+      "Two uterine fibroids, the largest 45 mm.",
+      "Liver measures 145 mm.",
+      "Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Both ovaries are normal, the right one measures 32 x 20 mm.",
+      "Both kidneys are normal. The lt. one measures 101 mm.",
+      "Both kidneys are normal. The rt. one measures 98 mm.",
+      "No foci are seen in either kidney. The left one measures 101 mm.",
+      "The areas in both kidneys are normal. The right one measures 98 mm.",
+      "Both kidneys are seen in normal position, the left one measures 101 mm.",
+      "Both ovaries are identified in the pelvis, the right one measures 32 x 20 mm.",
+      "Both kidneys are seen within the renal fossae, the rt. one measures 98 mm.",
+      "Focal area of fatty sparing is seen in the liver. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Visualised areas of the pancreas are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
+      "Liver is fatty with focal areas of sparing. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Right kidney measures 98 x 42 mm with a small area of scarring. The left one measures 101 x 45 mm.",
+      "No calculus, hydronephrosis or focal lesion is seen in either kidney. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "Both adnexal areas are clear. Right ovary measures 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "Visualised areas of both kidneys are unremarkable. Right kidney measures 98 mm. The left one measures 101 mm.",
+      "Left kidney shows a small focal area of scarring. Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.",
+      "A 5 mm echogenic focus is seen in the right kidney. Right ovary measures 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "Both kidneys are normal. The left one is seen in normal position measuring 101 mm.",
+      "Right kidney is seen in the right renal fossa, measuring 98 x 42 mm. The left one is seen in the left renal fossa, measuring 101 x 45 mm.",
+      "Both kidneys are normal. The left one is seen in the renal bed measuring 101 mm.",
+      "No calculus, hydronephrosis or focal lesion is seen in either kidney. The left one measures 101 mm.",
+      "Both adnexal areas are clear. The left one measures 34 x 20 mm.",
+      "Visualised areas of both kidneys are unremarkable. The left one measures 101 mm.",
+      "Both adnexal areas show no mass. The left one measures 34 x 20 mm.",
+      "Both adnexal areas show no mass. Right ovary measures approximately 32 x 20 mm. The left one measures 34 x 20 mm.",
+      "An echogenic focus is not seen in either kidney. The left one measures 101 mm.",
+      "Both adnexal areas appear clear. The left one measures 34 x 20 mm.",
+      "Both kidneys are normal. The left one is seen in its normal position measuring 101 mm.",
+      "Both kidneys are normal. The left one is seen in their normal position measuring 101 mm.",
+      "Foci are seen in both ovaries. Right ovary measures approximately 32 mm. The left one measures 34 mm.",
+      "Both kidneys show no focal areas. The left one measures 101 mm.",
+    ])("the cyst alert stays settled for %j", (line) => {
+      expect(cystSettlement(cleared + line)?.state).toBe("settled");
+    });
+
+    if (field !== "findings") {
+      test.each([
+        "Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
+        "Right renal cyst 12 mm, Bosniak 1.",
+        "Right renal cyst 10 to 12 mm.",
+        "Two right renal cysts, 10 and 12 mm.",
+        "Right renal cyst, Bosniak 1, 12 mm.",
+        "Liver measures 145 mm. Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
+        "Liver measures 145 mm. Right renal cyst 12 mm, Bosniak 1.",
+        "Right renal cyst 12 mm. Liver measures 145 mm.",
+      ])("unrelated numbers leave the alert settled in %j", (text) => {
+        expect(cystSettlement(text)?.state).toBe("settled");
+      });
+    }
+  });
 
   test.each(["impression", "result"] as const)(
     "a measured reference in the follow-up %s keeps the alert open",
@@ -1241,7 +1371,7 @@ describe("linked scans", () => {
 
   function timingCase(field: string, shape: string) {
     const text = "".padEnd(20_000, shape);
-    if (field === "impression") return afterNormalScan(field, text);
+    if (field === "impression" || field === "result") return afterNormalScan(field, text);
     const { current, visit } = kidneyStudies("Left kidney", text);
     if (field === "all") {
       visit.studies[1] = { ...visit.studies[1]!, impression: text, result: text };
@@ -1256,6 +1386,10 @@ describe("linked scans", () => {
     "arm leg knee shoulder ankle wrist hand 3cm one; ";
 
   test.each([
+    ["impression", cleared + "One measuring 29 mm is seen in the spleen. Spleen length 95 mm. "],
+    ["findings", cleared + overlappingSizes + " "],
+    ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. 95 mm. "],
+    ["findings", cleared + "The right one measuring 29 mm is seen in the right kidney. "],
     ["findings", "Left renal cyst 45 mm.\nNo calculus\n"],
     ["findings", "No renal cyst\n"],
     ["findings", "Rt. renal cyst.\nNo calculus\n"],
@@ -1307,6 +1441,12 @@ describe("linked scans", () => {
       expect(Date.now() - start).toBeLessThan(2000);
     },
   );
+
+  test("a digit size beyond 20,000 impression characters keeps the alert open", () => {
+    const text = repeatedFindings("Normal study.\n", 20_000) + "\nOne measuring 45 mm.";
+    const { current, visits } = afterNormalScan("impression", text);
+    expect(settleFinding(alert, current, visits)).toBeUndefined();
+  });
 
   test("a cyst size in words beyond 20,000 impression characters keeps the alert open", () => {
     const text = repeatedFindings("Normal study.\n", 20_000) + "\nRight renal cyst of four cm.";
