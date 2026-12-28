@@ -281,6 +281,27 @@ describe("white cell percentages and counts", () => {
   const high = { ...count, rawName: "Absolute neutrophil count", value: 12 };
   const low = { ...count, value: 0.8 };
 
+  const hemoglobin = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+
+  test.each([
+    ["other", "unknown"],
+    ["male", "optimal"],
+  ] as const)("a moved count needs a catalog range for hemoglobin with sex %s", (sex, status) => {
+    const values = [hemoglobin, { ...count, labLow: 2, labHigh: 7 }];
+    const output = runEngine({ profile: { ...profile, sex }, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: "hemoglobin", status: "optimal" },
+      { markerKey: "neutrophils_abs", status },
+    ]);
+    expect(output.verdict.includes("Nothing needs to move first")).toBe(status === "optimal");
+  });
+
+  test("lab-only optimal hemoglobin keeps its all-clear without a moved count", () => {
+    const output = runEngine({ profile: { ...profile, sex: "other" }, values: [hemoglobin] });
+    expect(output.markers).toMatchObject([{ status: "optimal", calibrated: { source: "lab" } }]);
+    expect(output.verdict).toContain("Nothing needs to move first");
+  });
+
   test.each([undefined, "neutrophils_abs"])(
     "a moved count with stored key %s stays unchecked when a printed flag is hidden",
     (markerKey) => {

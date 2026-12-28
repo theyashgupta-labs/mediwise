@@ -94,7 +94,8 @@ function assessLabs(input: EngineInput) {
       item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
     const hiddenFlag = abnormal(row.result)
       ? primary && !abnormal(primary.result) && !canPromote
-      : item.doubtfulRange;
+      : item.doubtfulRange ||
+        (row.result.status === "optimal" && row.result.calibrated?.source === "lab");
     return {
       ...row,
       whiteCell: item.whiteCell,
