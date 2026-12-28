@@ -2,6 +2,7 @@ import { AppError } from "../../common/errors.js";
 import {
   isProblemText,
   pageLimitMessage,
+  stoppedUploadMessage,
   uncheckedFilesMessage,
 } from "../../common/problem-copy.js";
 import { dayMs } from "../../config/constants.js";
@@ -46,6 +47,7 @@ export function errorClass(reportError: string | null, jobError: string | null) 
   ];
   const error =
     reportError === uncheckedFilesMessage && isProblemText(jobError ?? "") ? jobError : reportError;
+  if (error === stoppedUploadMessage) return "replaced";
   const known = classes.find(([pattern]) => pattern.test(error ?? ""));
   if (known) return known[1];
   if (jobError === pageLimitMessage) return "page_limit";

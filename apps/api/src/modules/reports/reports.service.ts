@@ -47,6 +47,7 @@ import {
   pageLimitMessage,
   pdfTrimFailureMessage,
   problemText,
+  stoppedUploadMessage,
   trimFailureMessage,
   uncheckedFilesMessage,
 } from "../../common/problem-copy.js";
@@ -152,7 +153,29 @@ export async function markReportUploaded(
   id: string,
   locale: TextLocale = "en",
   profileId?: string,
+  replaces?: string,
 ) {
+  const confirmed = await confirmUpload(userId, id, locale, profileId);
+  if (confirmed.status === "failed") return confirmed;
+  for (const previousId of new Set(replaces?.split(","))) {
+    if (previousId === confirmed.id) continue;
+    try {
+      const previous = await repo.findReportById(userId, previousId);
+      if (previous?.status !== "failed" || previous.error !== stoppedUploadMessage) continue;
+      const { deletedCount } = await deleteReportById(userId, previousId, "failed");
+      if (deletedCount) {
+        purgePendingSaves(previousId, `reports:${previous.profileId}`);
+        await drainStorageDeletions(`${userId}/${previousId}/`);
+      }
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "unknown";
+      log.error(`confirm_upload report=${id} step=cleanup error=${name}`);
+    }
+  }
+  return confirmed;
+}
+
+async function confirmUpload(userId: string, id: string, locale: TextLocale, profileId?: string) {
   const report = await getReport(userId, id, locale);
   if (report.status !== "draft") return report;
   if (profileId) await getOwnedProfile(userId, profileId);
@@ -821,30 +844,45 @@ export function isUnfinished(status: ReportStatus) {
   return status === "queued" || status === "paused" || status === "failed";
 }
 
-export function deleteReportById(userId: string, id: string) {
-  return repo.deleteReport(userId, id, isUnfinished, {
-    findVisits,
-    rewrite: rewriteHistory,
-  });
+export function deleteReportById(userId: string, id: string, required?: ReportStatus) {
+  return repo.deleteReport(
+    userId,
+    id,
+    isUnfinished,
+    { findVisits, rewrite: rewriteHistory },
+    required,
+  );
 }
 
 export function deleteDraftsCreatedBefore(userId: string, before: Date) {
   return repo.deleteDraftsCreatedBefore(userId, before, isUnfinished);
 }
 
-export async function deleteDraftReport(userId: string, id: string) {
+export async function deleteDraftReport(userId: string, id: string, keep?: "1") {
   const report = await getReport(userId, id);
-  const { deletedCount } = await repo.deleteDraftReport(
-    userId,
-    id,
-    (status) => status === "processing" || isUnfinished(status),
-  );
-  if (deletedCount === 0) {
-    await getReport(userId, id);
+  if (keep && report.status === "failed") return;
+  if (keep && (report.status === "done" || report.status === "processing")) {
     throw new AppError(409, "This file is already in your reports.");
   }
-  purgePendingSaves(id, `reports:${report.profileId}`);
-  await drainStorageDeletions();
+  if (!keep || report.status === "draft") {
+    const { deletedCount } = await repo.deleteDraftReport(
+      userId,
+      id,
+      (status) => status === "processing" || isUnfinished(status),
+      keep ? "draft" : undefined,
+    );
+    if (deletedCount) {
+      purgePendingSaves(id, `reports:${report.profileId}`);
+      await drainStorageDeletions();
+      return;
+    }
+  }
+  if (keep && (await repo.stopUpload(userId, id, ["queued", "paused"], stoppedUploadMessage))) {
+    return;
+  }
+  const current = await getReport(userId, id);
+  if (keep && current.status === "failed") return;
+  throw new AppError(409, "This file is already in your reports.");
 }
 
 export async function deleteReport(userId: string, id: string) {
