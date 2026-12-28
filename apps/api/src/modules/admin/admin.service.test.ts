@@ -63,8 +63,14 @@ const ledgerRow = (reason: string, delta: number, createdAt: string, extra = {})
 const listAbandonedReportIds = vi.hoisted(() =>
   vi.fn<() => Promise<string[]>>().mockResolvedValue([]),
 );
+const countRecentReads = vi.hoisted(() =>
+  vi
+    .fn<(since: Date) => Promise<{ failed: number; total: number }>>()
+    .mockResolvedValue({ failed: 0, total: 0 }),
+);
 
 vi.mock("./admin.repo.js", () => ({
+  countRecentReads,
   listAbandonedReportIds,
   findQueue: async () => ({ depth: 1, oldestAt: new Date("2026-10-14T04:00:00Z") }),
   listFailedReports: async () => [
@@ -160,7 +166,10 @@ vi.mock("../spend/spend.repo.js", () => ({
   findPurchasesThisMonth: async () => ({ purchases: 0, revenuePaise: 0 }),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  countRecentReads.mockReset().mockResolvedValue({ failed: 0, total: 0 });
+});
 
 const minute = 60_000;
 
@@ -386,7 +395,50 @@ test("the alert check writes one structured warning per alert, at most every 15 
   expect(warn.mock.calls.filter(([message]) => message === line)).toEqual([[line], [line]]);
 });
 
-test("a failed abandoned report query logs a safe error and preserves spend and queue alerts", async () => {
+test("four failed reads in 30 minutes stay silent and five trigger a warning", async () => {
+  vi.resetModules();
+  const { logAlerts } = await import("./admin.service.js");
+  const { log } = await import("../../middleware/logger.js");
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+  countRecentReads
+    .mockResolvedValueOnce({ failed: 4, total: 4 })
+    .mockResolvedValueOnce({ failed: 5, total: 12 });
+
+  await logAlerts(now);
+  expect(warn.mock.calls).toEqual([["alert kind=queue depth=1 oldest_minutes=60"]]);
+  await logAlerts(new Date(now.getTime() + 15 * minute));
+  await logAlerts(new Date(now.getTime() + 29 * minute));
+
+  expect(warn).toHaveBeenCalledWith("alert kind=failed_reads failed=5 total=12");
+  expect(countRecentReads.mock.calls).toEqual([
+    [new Date(now.getTime() - 30 * minute)],
+    [new Date(now.getTime() - 15 * minute)],
+  ]);
+});
+
+test("a failed read count query logs a safe error and preserves the other alerts", async () => {
+  vi.resetModules();
+  const { logAlerts } = await import("./admin.service.js");
+  const { log } = await import("../../middleware/logger.js");
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+  const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  listJobsThisMonth.mockResolvedValueOnce([{ outputTokens: 1_600_000 }]);
+  listAbandonedReportIds.mockResolvedValueOnce(["r1"]);
+  countRecentReads.mockRejectedValueOnce(
+    Object.assign(new Error("Count failed\nparams: private"), { params: [] }),
+  );
+
+  await logAlerts(now);
+
+  expect(error.mock.calls).toEqual([["alert kind=failed_reads error=Count failed"]]);
+  expect(warn.mock.calls).toEqual([
+    ["alert kind=spend month_cents=1600 cap_cents=2000 share=0.80"],
+    ["alert kind=queue depth=1 oldest_minutes=60"],
+    ["alert kind=abandoned reports=1 ids=r1"],
+  ]);
+});
+
+test("a failed abandoned report query logs a safe error and preserves other alerts", async () => {
   vi.resetModules();
   const { logAlerts } = await import("./admin.service.js");
   const { log } = await import("../../middleware/logger.js");
@@ -396,14 +448,15 @@ test("a failed abandoned report query logs a safe error and preserves spend and 
   listAbandonedReportIds.mockRejectedValueOnce(
     Object.assign(new Error("Query failed\nparams: private"), { params: [] }),
   );
+  countRecentReads.mockResolvedValueOnce({ failed: 6, total: 9 });
 
   await logAlerts(now);
 
   expect(error).toHaveBeenCalledWith("alert kind=abandoned error=Query failed");
-  expect(warn.mock.calls).toEqual([
-    ["alert kind=spend month_cents=1600 cap_cents=2000 share=0.80"],
-    ["alert kind=queue depth=1 oldest_minutes=60"],
-  ]);
+  expect(warn).toHaveBeenCalledTimes(3);
+  expect(warn).toHaveBeenCalledWith("alert kind=spend month_cents=1600 cap_cents=2000 share=0.80");
+  expect(warn).toHaveBeenCalledWith("alert kind=queue depth=1 oldest_minutes=60");
+  expect(warn).toHaveBeenCalledWith("alert kind=failed_reads failed=6 total=9");
 });
 
 test("an operator can retry a failed report at the owner's daily limit", async () => {

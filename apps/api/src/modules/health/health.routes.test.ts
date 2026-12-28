@@ -5,7 +5,10 @@ import { log } from "../../middleware/logger.js";
 import { healthRoutes } from "./health.routes.js";
 
 const list = vi.hoisted(() => vi.fn<() => Promise<string[]>>());
-vi.mock("../admin/admin.repo.js", () => ({ listAbandonedReportIds: list }));
+vi.mock("../admin/admin.repo.js", () => ({
+  countRecentReads: async () => ({ failed: 0, total: 0 }),
+  listAbandonedReportIds: list,
+}));
 
 test("read health shares a five-minute answer and hides abandoned reads and database errors", async () => {
   vi.useFakeTimers();

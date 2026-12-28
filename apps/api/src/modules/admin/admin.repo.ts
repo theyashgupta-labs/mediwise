@@ -62,6 +62,23 @@ export async function findQueue() {
   return { depth: row?.depth ?? 0, oldestAt: row?.oldestAt ? new Date(row.oldestAt) : null };
 }
 
+export async function countRecentReads(since: Date) {
+  const [row] = await db
+    .select({
+      failed: sql<number>`(count(*) filter (where ${jobs.status} = 'failed'))::int`,
+      total: sql<number>`count(*)::int`,
+    })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.kind, "process_report"),
+        inArray(jobs.status, ["done", "failed"]),
+        gte(jobs.updatedAt, since),
+      ),
+    );
+  return row ?? { failed: 0, total: 0 };
+}
+
 export async function listAbandonedReportIds(
   executor: Pick<Tx, "select" | "selectDistinctOn"> = db,
   filter?: SQL,
