@@ -25,6 +25,8 @@ test.each([
   ["Left ovarian cyst reduced since 12/03/2025 to 18 mm.", false],
   ["Cyst reduced since March 10 to 2 cm.", false],
   ["Cyst decreased from 4 to 2 cm.", true],
+  ["Cyst reduced from 110 to 25 mm.", true],
+  ["Cyst size:-45 to 20 mm.", true],
   ["Cyst measures 3.5 to 4 cm.", true],
   ["Cyst measures 4.5 or 2 cm.", true],
   ["Cyst may be 4 to 2 cm.", true],
