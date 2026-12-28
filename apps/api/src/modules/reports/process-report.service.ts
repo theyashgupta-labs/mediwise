@@ -753,6 +753,7 @@ export async function readReport(
     markerKey: mappings[i]?.markerKey ?? undefined,
     value: marker.value,
     unit: marker.unit,
+    flag: marker.flag,
     labLow: marker.referenceLow,
     labHigh: marker.referenceHigh,
     doubtfulRange: doubtfulRange(marker.value, marker.referenceText),
@@ -763,7 +764,7 @@ export async function readReport(
   const cited = new Set(extracted.map((marker) => marker.pageIndex));
   if (pages.length === 1 && extracted.length > 0) cited.add(0);
   const uncheckedLabPages = pages.filter((_, index) => !cited.has(index)).length;
-  const { output, readings, whiteCells } = assessReport({
+  const { output, readings, whiteCells, flaggedKeys } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
@@ -854,6 +855,7 @@ export async function readReport(
     profile,
     output,
     readings,
+    flaggedKeys,
     narrative: narrative ?? null,
     narrativeStatus,
     markerFiles,
@@ -1302,6 +1304,8 @@ async function readReportFiles(
       measurements: study.measurements.flatMap((measurement, i) => {
         if (vitals.some((vital) => vital.markerKey === measurement.key)) return [];
         const result = statuses[i];
+        const status = result?.status;
+        const flagged = status === "optimal" && read?.flaggedKeys.has(measurement.key);
         const converted = typeof result?.value === "number" ? result.value : undefined;
         return [
           {
@@ -1310,7 +1314,7 @@ async function readReportFiles(
             valueText: measurement.valueText,
             unit: converted === undefined ? measurement.unit : (result?.unit ?? null),
             printedRange: measurement.printedRange,
-            status: result && result.status !== "unknown" ? result.status : null,
+            status: status && status !== "unknown" && !flagged ? status : null,
           },
         ];
       }),

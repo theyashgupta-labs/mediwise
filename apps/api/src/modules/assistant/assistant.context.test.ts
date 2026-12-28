@@ -577,3 +577,28 @@ test("a settled chest X-ray leaves the CT mass open in the assistant context", (
     expect.objectContaining({ rule: "settled_as_current" }),
   );
 });
+
+test("a flagged reading supplies no optimal range or calibrated citation numbers", () => {
+  const data = snapshot();
+  data.markers = [
+    {
+      ...marker(yearlyId, "ferritin", 80, null),
+      unit: "ng/mL",
+      calibratedLow: 45,
+      calibratedHigh: 300,
+    },
+  ];
+  const { text, refs } = buildContext(data);
+  const ref = refs.get("R3:ferritin")!;
+  expect(text).not.toContain("optimal 45 to 300");
+  expect(ref.fact).toContain("80 ng/mL no status");
+  expect(ref.numbers).not.toContain(45);
+  expect(ref.numbers).not.toContain(300);
+
+  data.markers.push({ ...data.markers[0]!, reportId: earlierId });
+  data.markers[0]!.status = "optimal";
+  const older = buildContext(data).refs.get("R1:ferritin")!;
+  expect(older.fact).not.toContain("optimal 45 to 300");
+  expect(older.numbers).not.toContain(45);
+  expect(older.numbers).not.toContain(300);
+});

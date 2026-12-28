@@ -7,6 +7,7 @@ import {
   writeYearReviewIntro,
 } from "./year-review.service.js";
 
+const listMarkerRows = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.hoisted(() => ({
   findProfileById: vi.fn().mockResolvedValue({ id: "p" }),
   listDoneReports: vi.fn(),
@@ -17,7 +18,7 @@ const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.ho
 
 vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
 vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
-vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows: async () => [] }));
+vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows }));
 vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
 vi.mock("../spend/spend.repo.js", () => ({
   insertLostUsage: vi.fn(),
@@ -87,4 +88,22 @@ test("the hard stop returns the engine intro without calling Claude or saving th
   ]);
   expect(create).not.toHaveBeenCalled();
   expect(saveIntro).not.toHaveBeenCalled();
+});
+
+test("year review shows worsening from a flagged glucose with unknown status", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...glucose, reportId: "a", value: 90, status: null },
+    { ...glucose, reportId: "b", value: 130, status: "risk" },
+  ]);
+  const review = await getYearReview("owner", "p");
+  expect(review.moved).toMatchObject([
+    { direction: "worsened", from: { status: "unknown" }, to: { status: "risk" } },
+  ]);
 });

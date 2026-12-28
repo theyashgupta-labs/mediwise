@@ -17,13 +17,22 @@ export const scoreFormula = [
 function weightedMean(items: Assessed[]): number | null {
   let total = 0;
   let weight = 0;
-  for (const { entry, result } of items) {
-    if (result.status === "unknown") continue;
+  let checked = false;
+  for (const { entry, result, unreadableLabRange } of items) {
+    let { status } = result;
+    if (status === "unknown") {
+      if (!unreadableLabRange || typeof result.value !== "number" || result.unit !== entry.unit) {
+        continue;
+      }
+      status = "risk";
+    } else {
+      checked = true;
+    }
     const markerWeight = entry.core ? 2 : 1;
-    total += points[result.status] * markerWeight;
+    total += points[status] * markerWeight;
     weight += markerWeight;
   }
-  return weight ? Math.round(total / weight) : null;
+  return checked ? Math.round(total / weight) : null;
 }
 
 function tierFor(score: number): Tier {
