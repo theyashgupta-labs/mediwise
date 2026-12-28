@@ -880,6 +880,14 @@ describe("linked scans", () => {
     },
   );
 
+  test("a second measured focus keeps both cyst and calculus alerts open after one scan", () => {
+    const findings =
+      cleared +
+      "Both the kidneys show anechoic foci. A sized round small smooth oval sized left one measuring, right one measuring forty one mm is seen in the right kidney.";
+    expect(kidneySettlement(findings, cystAlert)).toBeUndefined();
+    expect(kidneySettlement(findings, kidneyAlert)).toBeUndefined();
+  });
+
   describe.each(["findings", "impression", "result"] as const)("follow-up %s", (field) => {
     function cystSettlement(text: string) {
       const { current, visits } = afterNormalScan(field, text);
@@ -960,6 +968,12 @@ describe("linked scans", () => {
       "An anechoic area is seen in the liver measuring 45 mm.",
       "The spleen shows 45 mm and 12 mm foci.",
       "A 45 mm one is seen in the liver, the other one is tiny.",
+      "Liver: 45 mm anechoic area.",
+      "Right kidney: 45 mm anechoic focus in the upper pole.",
+      "Spleen: 4.5 cm hypoechoic focus.",
+      "An anechoic area is seen in the right lobe of the liver measuring 45 mm.",
+      "Anechoic foci are seen in the liver measuring 45 mm.",
+      "Right kidney measures 98 mm. Two anechoic areas are seen in the liver. The right one measures 45 mm.",
     ])("a large finding keeps the alert open without naming a cyst in %j", (line) => {
       expect(cystSettlement(line)).toBeUndefined();
     });
@@ -981,6 +995,7 @@ describe("linked scans", () => {
       "Two probes were used. A 45 mm one gave clear views.",
       "Two calibration targets were checked. A 4 cm round one was visible.",
       "Liver: 145 mm\nFocal area of fatty sparing is seen.",
+      "Spleen is 110 mm in length without any focal area.",
       "Both kidneys measure 98 mm, small area of scarring.",
       "Right kidney is 98 mm, the left one is 102 mm.",
       "Uterus is 75 x 40 x 35 mm, adnexal area is clear.",
