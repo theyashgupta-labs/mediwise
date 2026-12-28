@@ -302,9 +302,10 @@ test.each(["session", "update"] as const)(
   },
 );
 
-test("only a range warning alone replaces the page warning", async () => {
+test("unchecked messages distinguish values, ranges and pages", async () => {
   const { store } = await load();
-  const text = { unchecked: "Page.", unreadRanges: "Range." };
+  const text = { unchecked: "Page.", unreadRanges: "Range.", unreadValues: "Value." };
+  expect(store.uncheckedMessage(text, "value")).toBe("Value.");
   expect(store.uncheckedMessage(text)).toBe("Page.");
   expect(store.uncheckedMessage(text, "range")).toBe("Range.");
   expect(store.uncheckedMessage(text, "both")).toBe("Range. Page.");

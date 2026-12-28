@@ -326,3 +326,9 @@ test.each(["range", "both"] as const)("the export warns about %s", (uncheckedCau
     uncheckedCause === "both",
   );
 });
+
+test("the export distinguishes unread values from pages and ranges", () => {
+  const html = render({ ...report, unchecked: true, uncheckedCause: "value" });
+  expect(html).toContain("We could not check every value on this report.");
+  expect(html).not.toMatch(/every page|every lab range/);
+});

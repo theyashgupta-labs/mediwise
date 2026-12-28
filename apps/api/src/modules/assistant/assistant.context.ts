@@ -31,7 +31,7 @@ import type { AssistantCite } from "@mediwise/shared";
 import { charsPerToken } from "../../config/constants.js";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
 import { orderedLaterVisits } from "../links/index.js";
-import { savedReportPages } from "../reports/index.js";
+import { savedReportPages, uncheckedReportMessage } from "../reports/index.js";
 import { shownRange } from "../studies/index.js";
 import { computeChange } from "../trends/index.js";
 
@@ -361,8 +361,7 @@ function render(
       report === engine && enginePages ? enginePages : savedReportPages(report);
     let warning = "";
     if ((report !== engine || !verdict) && unchecked) {
-      if (uncheckedCause) warning += " We could not read every lab range in this report.";
-      if (uncheckedCause !== "range") warning += " We could not check every page of this report.";
+      warning = ` ${uncheckedReportMessage(uncheckedCause)}`;
     }
     const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}${warning}`;
     lines.push(fact);

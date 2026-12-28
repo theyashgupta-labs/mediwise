@@ -133,6 +133,7 @@ function calculate(rows: Assessed[], profile: EngineProfile) {
 function mergeCalculations(
   first: ReturnType<typeof calculate>,
   listed: ReturnType<typeof calculate>,
+  afterTakeover = false,
 ) {
   const results = new Map(first.derivedResults.map((result) => [result.markerKey, result]));
   for (const result of listed.derivedResults) {
@@ -140,7 +141,8 @@ function mergeCalculations(
     if (
       !previous ||
       severity[result.status] > severity[previous.status] ||
-      (severity[result.status] === severity[previous.status] &&
+      (afterTakeover &&
+        severity[result.status] === severity[previous.status] &&
         Math.abs(result.deviation) > Math.abs(previous.deviation))
     ) {
       results.set(result.markerKey, result);
@@ -154,6 +156,67 @@ function mergeCalculations(
     derivedResults: [...results.values()],
     patterns: [...matches.values()].sort((a, b) => severity[b.severity] - severity[a.severity]),
   };
+}
+
+const repeatPanels = new Set([
+  "biochemistry",
+  "clinical chemistry",
+  "clinical biochemistry",
+  "chemistry",
+  "serum chemistry",
+  "special chemistry",
+  "immunochemistry",
+  "immunoassays",
+  "haematology",
+  "hematology",
+  "complete blood count",
+  "cbc",
+  "blood count",
+  "haemogram",
+  "hemogram",
+  "differential count",
+  "differential",
+  "red cell indices",
+  "lipid profile",
+  "iron studies",
+  "liver function test",
+  "liver function tests",
+  "liver enzymes",
+  "hepatic enzymes",
+  "renal profile",
+  "renal panel",
+  "renal function",
+  "renal function test",
+  "kidney function test",
+  "mineral profile",
+  "minerals",
+  "vitamin profile",
+  "electrolytes",
+  "serum electrolytes",
+  "metabolic panel",
+  "basic metabolic panel",
+  "thyroid profile",
+  "hormones",
+  "sugar tests",
+  "blood sugar",
+  "blood",
+  "serum",
+  "cardiac markers",
+  "glycaemic markers",
+  "bone health",
+]);
+
+function canTakeOver(current: EngineValue, repeat: EngineValue) {
+  const name = (row: EngineValue) => row.rawName.trim().toLowerCase().replace(/\s+/g, " ");
+  if (name(current) !== name(repeat) || !isBloodSample(repeat.rawName, repeat.panel)) return false;
+  const panel = repeat.panel?.trim();
+  if (!panel) return true;
+  const heading = panel
+    .toLowerCase()
+    .replace(/\([^()]*\)$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return repeatPanels.has(heading);
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
@@ -193,20 +256,11 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  function bloodRepeat(index: number) {
-    const { rawName, panel } = input.values[repeats[index]!.index]!;
-    const urineRatio =
-      /\b(?:u?[ap]cr|[ap]\s*[/:]\s*c\s*ratio|(?:alb(?:umin)?|protein)[\s/:-]+(?:to[\s-]+)?creat(?:inine)?|micro[\s-]*alb\w*)\b/i;
-    const urineCollection = /\b(?:spot|24[\s-]*(?:h|hrs?|hours?))\b/i;
-    return (
-      isBloodSample(rawName, panel) &&
-      ![rawName, panel ?? ""].some((label) => urineRatio.test(label) || urineCollection.test(label))
-    );
-  }
-  for (const [index, row] of repeated.entries()) {
-    if (row.printed && !(urgentLimit(row.result, row.entry) && bloodRepeat(index))) {
-      uncheck(row.result);
-    }
+  const printedRisks = new Map<MarkerResult, MarkerResult>();
+  for (const { printed, entry, result } of repeated) {
+    if (!printed) continue;
+    if (urgentLimit(result, entry)) printedRisks.set(result, { ...result });
+    uncheck(result);
   }
   for (const { entry, result } of repeated) {
     if (result.status === "optimal") continue;
@@ -303,46 +357,35 @@ function assessLabs(input: EngineInput) {
   let calculations = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile))
     : first;
+  const takeoverIndexes = new Map<string, number>();
   const promotedUrgent = new Set<MarkerResult>();
   const displaced: MarkerResult[] = [];
   for (const [index, row] of repeated.entries()) {
     if (row.whiteCell) continue;
     const position = positions.get(row.entry.key)!;
     const kept = assessed[position]!;
+    const risk = printedRisks.get(row.result);
+    if (!risk && !urgentLimit(row.result, row.entry)) continue;
+    const candidate = repeats[index]!.index;
+    const current = normalised[position]!.index;
+    if (!canTakeOver(input.values[current]!, input.values[candidate]!)) continue;
+    if (risk) Object.assign(row.result, risk);
     if (urgentDistance(row) <= urgentDistance(kept)) continue;
-    if (!bloodRepeat(index)) continue;
+    takeoverIndexes.set(row.entry.key, candidate);
     if (countsInScore(kept.entry) && abnormal(kept.result)) displaced.push(kept.result);
     promote(position, index);
     promotedUrgent.add(row.result);
   }
   if (promotedUrgent.size) {
-    calculations = mergeCalculations(calculations, calculate(assessed, input.profile));
+    calculations = mergeCalculations(calculations, calculate(assessed, input.profile), true);
   }
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
-  const printedIndexes = new Map(normalised.map(({ entry, index }) => [entry.key, index]));
-  for (const row of repeats) {
-    if (row.whiteCell || row.unit || row.canonical || !row.unreadableLabRange) continue;
-    const key = row.entry.key;
-    const position = positions.get(key)!;
-    const kept = normalised[position]!;
-    if (
-      row.index < printedIndexes.get(key)! &&
-      typeof row.value === "number" &&
-      row.value === kept.value &&
-      row.value === input.values[kept.index]?.value &&
-      !kept.labRange &&
-      !kept.unreadableLabRange &&
-      !urgentLimit(assessed[position]!.result, kept.entry)
-    ) {
-      printedIndexes.set(key, row.index);
-    }
-  }
   return {
     ...calculations,
     promotedUrgent,
     displaced,
-    printedIndexes,
+    takeoverIndexes,
     assessed,
     repeated,
     whiteCells,
@@ -369,7 +412,7 @@ export function assessReport(input: EngineInput) {
     patterns,
     promotedUrgent,
     displaced,
-    printedIndexes,
+    takeoverIndexes,
   } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
@@ -444,7 +487,7 @@ export function assessReport(input: EngineInput) {
   const derivedBmi = derivedResults.find(({ markerKey }) => markerKey === "bmi");
   return {
     output,
-    printedIndexes,
+    takeoverIndexes,
     whiteCells,
     flaggedKeys,
     readings: additional.filter(
@@ -489,6 +532,7 @@ export {
 export {
   hasUncheckedPages,
   hasUnreadableLabRanges,
+  partialCheckWarning,
   studyPageWarning,
   uncheckedVerdict,
   verdictCaveats,

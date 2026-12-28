@@ -610,7 +610,7 @@ test("a settled chest X-ray leaves the CT mass open in the assistant context", (
   );
 });
 
-test("each report fact warns only about the pages and lab ranges it could not check", () => {
+test("each report fact distinguishes unchecked values, pages and lab ranges", () => {
   const data = snapshot();
   const report = data.reports[2]!;
   const page = "We could not check 1 page.";
@@ -622,6 +622,9 @@ test("each report fact warns only about the pages and lab ranges it could not ch
   expect(checked).toBeTruthy();
   expect(checked).not.toContain(pageText);
   expect(checked).not.toContain(rangeText);
+  const value = "We could not check every value on this report.";
+  report.verdict = value;
+  expect(fact()).toBe(`${checked} ${value}`);
   report.verdict = page;
   expect(fact()).toBe(`${checked} ${pageText}`);
   report.verdict = range;

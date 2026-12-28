@@ -4708,7 +4708,7 @@ test.each([
   },
 );
 
-test("the urgent print owns the saved result, file, range and mapping suggestion", async () => {
+test("a differently named mapped repeat leaves the first file and range in place", async () => {
   const read = await readLabRows(
     [
       ["Hemoglobin", 14, "g/dL", "13 - 17", 1],
@@ -4723,31 +4723,24 @@ test("the urgent print owns the saved result, file, range and mapping suggestion
   const saved = read.markerRows.filter((row) => row.markerKey === "hemoglobin");
   expect(saved).toMatchObject([
     {
-      rawName: "Sample B",
-      reportFileId: "second",
-      value: 5,
+      rawName: "Hemoglobin",
+      reportFileId: "first",
+      value: 14,
       unit: "g/dL",
-      printedValue: 50,
-      printedUnit: "g/L",
-      status: "risk",
-      labRangeLow: 12,
-      labRangeHigh: 16,
-      calibratedLow: 12,
-      calibratedHigh: 16,
-      note: "14 g/dL",
+      printedValue: 14,
+      printedUnit: "g/dL",
+      status: "optimal",
+      labRangeLow: 13,
+      labRangeHigh: 17,
+      calibratedLow: 13,
+      calibratedHigh: 17,
+      note: "50 g/L",
     },
   ]);
-  expect(read.suggestions).toEqual([
-    {
-      reportMarkerId: saved[0]!.id,
-      rawName: "Sample B",
-      unit: "g/L",
-      suggestedMarkerKey: "hemoglobin",
-    },
-  ]);
+  expect(read.suggestions).toEqual([]);
 });
 
-test("an urgent repeat without a range never inherits the first print or its suggestion", async () => {
+test("Hb leaves the first mapped print and its suggestion in place", async () => {
   const read = await readLabRows(
     [
       ["Sample A", 140, "g/L", "130 - 170", 1],
@@ -4759,17 +4752,48 @@ test("an urgent repeat without a range never inherits the first print or its sug
   );
   expect(read.markerRows).toMatchObject([
     {
-      rawName: "Hb",
-      value: 5,
-      printedValue: 5,
-      printedUnit: "g/dL",
-      labRangeLow: null,
-      labRangeHigh: null,
-      status: "risk",
-      note: "140 g/L",
+      rawName: "Sample A",
+      value: 14,
+      printedValue: 140,
+      printedUnit: "g/L",
+      labRangeLow: 13,
+      labRangeHigh: 17,
+      status: "optimal",
+      note: "5 g/dL",
     },
   ]);
-  expect(read.suggestions).toEqual([]);
+  expect(read.suggestions).toEqual([
+    {
+      reportMarkerId: read.markerRows[0]!.id,
+      rawName: "Sample A",
+      unit: "g/L",
+      suggestedMarkerKey: "hemoglobin",
+    },
+  ]);
+});
+
+test("a matching urgent repeat owns the saved result, file and range", async () => {
+  const read = await readLabRows(
+    [
+      ["Hemoglobin", 14, "g/dL", "13 - 17", 1],
+      ["Hemoglobin", 50, "g/L", "120 - 160", 2],
+    ],
+    [],
+    { pageFiles: ["first", "second"], vitals: [], hasStudies: false },
+    null,
+  );
+  expect(read.markerRows).toMatchObject([
+    {
+      reportFileId: "second",
+      value: 5,
+      printedValue: 50,
+      printedUnit: "g/L",
+      labRangeLow: 12,
+      labRangeHigh: 16,
+      status: "risk",
+      note: "14 g/dL",
+    },
+  ]);
 });
 
 test.each(["HBsAg", "Anti-HCV"])("a reactive %s repeat stays in the note", async (name) => {
@@ -4783,21 +4807,21 @@ test.each(["HBsAg", "Anti-HCV"])("a reactive %s repeat stays in the note", async
   expect(read.output.verdict).toContain("Ask your doctor");
 });
 
-test("urgent hemoglobin wins while the flagged first print stays unchecked", async () => {
+test("a flagged first print stays unchecked when followed by Hb", async () => {
   const read = await readLabRows([
     ["Hemoglobin", 14, "g/dL", "13 - 17", 1, "H"],
     ["Hb", 5, "g/dL", null, 1, null],
   ]);
   expect(read.flaggedKeys.has("hemoglobin")).toBe(true);
-  expect(read.output.verdict).toContain("Markers that we could not check: 1.");
+  expect(read.output.verdict).toContain("We could not check any marker on this report");
   expect(read.markerRows).toMatchObject([
     {
       markerKey: "hemoglobin",
-      rawName: "Hb",
-      value: 5,
-      printedValue: 5,
-      status: "risk",
-      note: "14 g/dL",
+      rawName: "Hemoglobin",
+      value: 14,
+      printedValue: 14,
+      status: null,
+      note: "5 g/dL",
     },
   ]);
   const saved = read.markerRows[0]!;
@@ -4808,13 +4832,15 @@ test("urgent hemoglobin wins while the flagged first print stays unchecked", asy
       markers: [{ ...saved, markerKey: saved.markerKey! }],
     },
   ]);
-  expect(suggestions[0]).toMatchObject({ kind: "doctor_now", markerKeys: ["hemoglobin"] });
+  expect(suggestions.some(({ kind }) => kind === "doctor_now")).toBe(false);
 });
 
-test("a displaced zero stays in the note with its printed unit", async () => {
+test("a first zero keeps its print when normalization selects a convertible Hb", async () => {
   const read = await readLabRows([
     ["Hemoglobin", 0, "cups", null, 1],
     ["Hb", 5, "g/dL", null, 1],
   ]);
-  expect(read.markerRows).toMatchObject([{ rawName: "Hb", value: 5, note: "0 cups" }]);
+  expect(read.markerRows).toMatchObject([
+    { rawName: "Hemoglobin", printedValue: 0, printedUnit: "cups", value: 5, note: "5 g/dL" },
+  ]);
 });

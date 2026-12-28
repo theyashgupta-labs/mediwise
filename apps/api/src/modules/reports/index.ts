@@ -8,7 +8,7 @@ export {
   readReport,
   reportReadState,
 } from "./process-report.service.js";
-export { reportChecks, savedReportPages } from "./reports.pages.js";
+export { reportChecks, savedReportPages, uncheckedReportMessage } from "./reports.pages.js";
 export { reportsRoutes } from "./reports.routes.js";
 export {
   backfillReportTitles,

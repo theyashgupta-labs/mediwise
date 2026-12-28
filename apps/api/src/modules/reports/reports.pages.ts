@@ -2,7 +2,9 @@ import {
   alertHeadlineStart,
   hasUncheckedPages,
   hasUnreadableLabRanges,
+  partialCheckWarning,
   studyPageWarning,
+  uncheckedVerdict,
   verdictCaveats,
   withPageWarning,
 } from "@mediwise/engine";
@@ -60,27 +62,44 @@ export function savedReportPages({
     };
   }
   const ranges = unchecked && hasUnreadableLabRanges(verdict ?? "");
-  const page =
-    count > 0 ||
-    (ranges && verdictCaveats(verdict ?? "").some((sentence) => studyPageWarning.test(sentence)));
-  return { unchecked, ...warningCause(ranges, page), verdict: corrected, narrative };
+  const caveats = unchecked ? verdictCaveats(verdict ?? "") : [];
+  const page = count > 0 || caveats.some((sentence) => studyPageWarning.test(sentence));
+  const value = caveats.includes(partialCheckWarning) && !caveats.includes(uncheckedVerdict());
+  return { unchecked, ...warningCause(ranges, page, value), verdict: corrected, narrative };
 }
 
-function warningCause(ranges: boolean, page: boolean): { uncheckedCause?: "range" | "both" } {
-  return ranges ? { uncheckedCause: page ? "both" : "range" } : {};
+type UncheckedCause = "range" | "both" | "value";
+
+function warningCause(
+  ranges: boolean,
+  page: boolean,
+  value: boolean,
+): { uncheckedCause?: UncheckedCause } {
+  if (ranges) return { uncheckedCause: page ? "both" : "range" };
+  return value && !page ? { uncheckedCause: "value" } : {};
+}
+
+export function uncheckedReportMessage(cause?: UncheckedCause) {
+  const page = "We could not check every page of this report.";
+  const range = "We could not read every lab range in this report.";
+  if (cause === "value") return partialCheckWarning;
+  if (cause === "both") return `${range} ${page}`;
+  return cause === "range" ? range : page;
 }
 
 export function reportChecks(reports: readonly Parameters<typeof savedReportPages>[0][]) {
   let ranges = false;
   let page = false;
+  let value = false;
   for (const report of reports) {
     const { unchecked, uncheckedCause } = savedReportPages(report);
     if (!unchecked) continue;
-    ranges ||= uncheckedCause !== undefined;
-    page ||= uncheckedCause !== "range";
+    ranges ||= uncheckedCause === "range" || uncheckedCause === "both";
+    page ||= uncheckedCause === undefined || uncheckedCause === "both";
+    value ||= uncheckedCause === "value";
     if (ranges && page) break;
   }
-  return { unchecked: ranges || page, ...warningCause(ranges, page) };
+  return { unchecked: ranges || page || value, ...warningCause(ranges, page, value) };
 }
 
 export function emptyResultFiles(

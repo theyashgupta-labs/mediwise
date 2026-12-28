@@ -1429,8 +1429,8 @@ describe("reports with unread ranges and repeats", () => {
 
   test.each([
     { first: 55, expected: 8 },
-    { first: 40, expected: 8 },
-  ])("the worse ratio wins for HDL $first even at equal severity", ({ first, expected }) => {
+    { first: 40, expected: 4 },
+  ])("the worse ratio wins for HDL $first and ties keep the first ratio", ({ first, expected }) => {
     const hdl = { rawName: "HDL cholesterol", unit: "mg/dL", labLow: 60, labHigh: 35 };
     const output = runEngine({
       profile,
@@ -1495,7 +1495,7 @@ describe("urgent repeats", () => {
   const urgent = { rawName: "Hb", value: 5, unit: "g/dL" };
 
   test.each([urgent, { ...normal, value: 5 }, { ...urgent, value: 50, unit: "g/L" }])(
-    "the urgent print wins in either order for $value $unit (case $#)",
+    "only matching names allow takeover for $value $unit (case $#)",
     (critical) => {
       const middle = [
         { rawName: "Unknown sample", value: 1 },
@@ -1505,10 +1505,16 @@ describe("urgent repeats", () => {
         [normal, ...middle, critical],
         [critical, ...middle, normal],
       ]) {
-        const { output, printedIndexes } = assessReport({ profile, values });
-        expect(printedIndexes.get("hemoglobin")).toBe(values.indexOf(critical));
-        expect(output.markers[0]).toMatchObject({ value: 5, unit: "g/dL", status: "risk" });
-        expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+        const { output, takeoverIndexes } = assessReport({ profile, values });
+        const takeover = values[0] === normal && critical.rawName === normal.rawName;
+        expect([...takeoverIndexes]).toEqual(takeover ? [["hemoglobin", 3]] : []);
+        const shown = takeover || values[0] === critical;
+        expect(output.markers[0]).toMatchObject({
+          value: shown ? 5 : 14,
+          unit: "g/dL",
+          status: shown ? "risk" : "optimal",
+        });
+        expect(output.moveFirst[0]?.markerKey).toBe(shown ? "hemoglobin" : undefined);
       }
     },
   );
@@ -1518,21 +1524,56 @@ describe("urgent repeats", () => {
       { rawName: "Hemoglobin", value: 14, unit },
       { rawName: "Hemoglobin", value: 5, unit: "gm%" },
     ];
-    const { output, printedIndexes } = assessReport({ profile, values });
-    expect(printedIndexes.get("hemoglobin")).toBe(1);
+    const { output, takeoverIndexes } = assessReport({ profile, values });
+    expect(takeoverIndexes.get("hemoglobin")).toBe(1);
     expect(output.markers[0]).toMatchObject({ value: 5, unit: "gm%", status: "risk" });
     expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
   });
 
-  test("the largest distance past an urgent limit wins even without ranges", () => {
+  test("distance past the urgent limit only breaks ties within the same name", () => {
     const other = { ...urgent, value: 6 };
-    for (const values of [
-      [normal, other, urgent],
-      [urgent, other],
-      [other, { ...normal, value: 5 }],
-    ]) {
-      expect(runEngine({ profile, values }).markers[0]?.value).toBe(5);
-    }
+    const shown = (values: EngineInput["values"]) =>
+      runEngine({ profile, values }).markers[0]?.value;
+    expect(shown([normal, other, urgent])).toBe(14);
+    expect(shown([urgent, other])).toBe(5);
+    expect(shown([other, { ...normal, value: 5 }])).toBe(6);
+    expect(shown([other, urgent])).toBe(5);
+  });
+
+  test.each([
+    { rawName: "Hb", panel: "CBC" },
+    { rawName: "Hemoglobin", panel: "Arterial Blood Gas" },
+    { rawName: "Hemoglobin", panel: "Pleural Fluid" },
+  ])("a blocked printed repeat of $rawName in $panel stays unchecked", (labels) => {
+    const values = [normal, { ...urgent, ...labels, unit: "gm%" }];
+    const { output, takeoverIndexes } = assessReport({ profile, values });
+    expect(takeoverIndexes.size).toBe(0);
+    expect(output.markers[0]?.value).toBe(14);
+    expect(output.verdict).toBe(
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    );
+  });
+
+  test.each([
+    { rawName: "Hb", expected: 5 },
+    { rawName: "Hemoglobin", expected: 10 },
+  ])("$rawName compares with the row chosen after range recovery", ({ rawName, expected }) => {
+    const values = [
+      { ...normal, labLow: 17, labHigh: 13 },
+      { ...normal, rawName: "Hb", value: 10 },
+      { ...urgent, rawName, unit: "gm%" },
+    ];
+    const { output, takeoverIndexes } = assessReport({ profile, values });
+    expect(output.markers[0]?.value).toBe(expected);
+    expect(takeoverIndexes.get("hemoglobin")).toBe(expected === 5 ? 2 : undefined);
+  });
+
+  test("printed names ignore case and repeated whitespace", () => {
+    const values = [
+      { rawName: "Fasting glucose", value: 90, unit: "mg/dL" },
+      { rawName: " FASTING   Glucose ", value: 30, unit: "mg/dL", panel: "Blood Sugar" },
+    ];
+    expect(assessReport({ profile, values }).takeoverIndexes.get("glucose_fasting")).toBe(1);
   });
 
   test("an unrecognized unit cannot trigger a takeover", () => {
