@@ -116,7 +116,7 @@ test("Upload creates a new report for the profile selected on retry", async () =
     { method: "POST", path: "/reports", body: { profileId: selfProfile.id } },
     { method: "POST", path: `/reports/${id}/uploaded` },
     { method: "POST", path: `/reports/${id}/uploaded` },
-    { method: "DELETE", path: `/reports/${id}/draft` },
+    { method: "DELETE", path: `/reports/${id}/draft?keep=1` },
     { method: "GET", path: `/reports/${id}` },
     { method: "DELETE", path: `/reports/${id}` },
     { method: "POST", path: "/reports", body: { profileId: memberProfile.id } },

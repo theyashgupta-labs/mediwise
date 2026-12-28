@@ -799,6 +799,25 @@ export async function saveReportResult(
   });
 }
 
+async function retireReportJobs(tx: Tx, ownerUserId: string, id: string) {
+  const covered = sql<string[]>`${jobs.payload}->'covered'`;
+  const [previous] = await tx
+    .select({ covered })
+    .from(jobs)
+    .where(
+      and(
+        sql`${jobs.payload}->>'reportId' = ${id}`,
+        eq(jobs.userId, ownerUserId),
+        eq(jobs.kind, "process_report"),
+        isNotNull(covered),
+      ),
+    )
+    .orderBy(desc(jobs.createdAt), desc(jobs.id))
+    .limit(1);
+  await retireJobs(tx, unfinishedJobsOf([id]), ownerUserId);
+  return previous?.covered;
+}
+
 /** Guard the status in the update so racing retries enqueue only once. */
 export async function requeueFailedReport(
   ownerUserId: string,
@@ -838,26 +857,11 @@ export async function requeueFailedReport(
       return;
     }
     check(uploads, waiting);
-    const unfinished = unfinishedJobsOf([id]);
-    const covered = sql<string[]>`${jobs.payload}->'covered'`;
-    const [previous] = await tx
-      .select({ covered })
-      .from(jobs)
-      .where(
-        and(
-          sql`${jobs.payload}->>'reportId' = ${id}`,
-          eq(jobs.userId, ownerUserId),
-          eq(jobs.kind, "process_report"),
-          isNotNull(covered),
-        ),
-      )
-      .orderBy(desc(jobs.createdAt), desc(jobs.id))
-      .limit(1);
-    await retireJobs(tx, unfinished, ownerUserId);
+    const covered = await retireReportJobs(tx, ownerUserId, id);
     await tx.insert(jobs).values({
       kind: "process_report",
       userId: ownerUserId,
-      payload: { reportId: id, userId: ownerUserId, operatorRetry, covered: previous?.covered },
+      payload: { reportId: id, userId: ownerUserId, operatorRetry, retried: true, covered },
     });
   });
 }
@@ -1139,9 +1143,10 @@ async function deleteOwnedReports(
   });
 }
 
-function reportNotInWork(id: string) {
+function reportNotInWork(id: string, required?: ReportStatus) {
   return and(
     eq(reports.id, id),
+    !required ? undefined : eq(reports.status, required),
     or(
       ne(reports.status, "processing"),
       notExists(
@@ -1159,15 +1164,69 @@ export async function deleteReport(
   id: string,
   isUnfinished: IsUnfinished,
   history: HistoryRewrite,
+  required?: ReportStatus,
 ) {
   const cipher = await cipherFor(ownerUserId);
-  return deleteOwnedReports(ownerUserId, reportNotInWork(id), isUnfinished, { ...history, cipher });
+  return deleteOwnedReports(ownerUserId, reportNotInWork(id, required), isUnfinished, {
+    ...history,
+    cipher,
+  });
 }
 
-export function deleteDraftReport(ownerUserId: string, id: string, isUnfinished: IsUnfinished) {
+export async function stopUpload(
+  ownerUserId: string,
+  id: string,
+  statuses: ReportStatus[],
+  message: string,
+) {
+  const cipher = await cipherFor(ownerUserId);
+  return db.transaction(async (tx) => {
+    await lockActiveAccount(tx, ownerUserId);
+    const retried = tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.userId, ownerUserId),
+          unfinishedJobsOf([id]),
+          sql`${jobs.payload} @> '{"retried": true}'::jsonb`,
+        ),
+      );
+    const stopped = await tx
+      .update(reports)
+      .set({ status: "failed", error: cipher.encrypt(message) })
+      .where(
+        and(
+          eq(reports.id, id),
+          ownedBy(ownerUserId),
+          inArray(reports.status, statuses),
+          notExists(retried),
+        ),
+      )
+      .returning({ id: reports.id });
+    if (!stopped.length) return false;
+    const covered = await retireReportJobs(tx, ownerUserId, id);
+    await tx.insert(jobs).values({
+      kind: "process_report",
+      userId: ownerUserId,
+      status: "failed",
+      error: message,
+      payload: { reportId: id, userId: ownerUserId, covered },
+    });
+    await refundHeldCredits(tx, ownerUserId, [id]);
+    return true;
+  });
+}
+
+export function deleteDraftReport(
+  ownerUserId: string,
+  id: string,
+  isUnfinished: IsUnfinished,
+  required?: ReportStatus,
+) {
   return deleteOwnedReports(
     ownerUserId,
-    and(reportNotInWork(id), sql`not (${savedReport(reports)})`),
+    and(reportNotInWork(id, required), sql`not (${savedReport(reports)})`),
     isUnfinished,
   );
 }
