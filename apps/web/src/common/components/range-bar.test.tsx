@@ -33,7 +33,7 @@ test("the range bar draws both edges above both soft fills", () => {
   }
 });
 
-test("only the lab bound inside the calibrated band gets a separator above the edges", () => {
+test("only the lab bound inside the calibrated band gets a separator between the edges", () => {
   render(
     <RangeBar
       value={120}
@@ -55,11 +55,12 @@ test("only the lab bound inside the calibrated band gets a separator above the e
     expect(line.getAttribute("y1")).toBe("3");
     expect(line.getAttribute("y2")).toBe("11");
   }
-  const edges = bar.querySelectorAll("rect.fill-none");
-  expect(edges).toHaveLength(2);
-  for (const edge of edges) {
-    expect(lines[0]?.compareDocumentPosition(edge)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  }
+  const lab = bar.querySelector("rect.fill-none.stroke-muted-foreground");
+  const calibrated = bar.querySelector("rect.fill-none.stroke-optimal");
+  expect(lab && lines[0]?.compareDocumentPosition(lab)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(calibrated && lines[1]?.compareDocumentPosition(calibrated)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
 });
 
 test("the lab bounds need no separators when they surround the calibrated band", () => {

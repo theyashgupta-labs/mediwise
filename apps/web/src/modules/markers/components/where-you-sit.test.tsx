@@ -35,6 +35,14 @@ test("each status segment keeps its soft fill and clips its edge to its own widt
 test("the vertical edges stay visible on both sides of each cut", () => {
   render(<WhereYouSit {...props} />);
   const bar = screen.getByRole("img");
+  const segments = bar.querySelectorAll("svg[x][width]");
+  expect(segments).toHaveLength(5);
+  segments.forEach((segment, index) => {
+    const left = segment.querySelectorAll("line:not([x1]):not([x2])");
+    const right = segment.querySelectorAll('line[x1="100%"][x2="100%"]');
+    expect(left).toHaveLength(index === 0 ? 0 : 1);
+    expect(right).toHaveLength(index === segments.length - 1 ? 0 : 1);
+  });
   const counts = { optimal: 2, watch: 4, risk: 2 };
   for (const [kind, count] of Object.entries(counts)) {
     const lines = bar.querySelectorAll(`svg[x][width] line.stroke-${kind}`);

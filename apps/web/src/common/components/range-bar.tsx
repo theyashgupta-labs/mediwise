@@ -63,7 +63,6 @@ export function RangeBar({
           {scale.lab && <BandRect band={scale.lab} className="fill-muted-foreground/25" />}
           {scale.calibrated && <BandRect band={scale.calibrated} className="fill-optimal/45" />}
           {scale.lab && <BandRect band={scale.lab} edge className="stroke-muted-foreground" />}
-          {scale.calibrated && <BandRect band={scale.calibrated} edge className="stroke-optimal" />}
           {separators.map((x) => {
             const position = { x1: `${x}%`, x2: `${x}%`, y1: 3, y2: 11 };
             return (
@@ -73,6 +72,7 @@ export function RangeBar({
               </g>
             );
           })}
+          {scale.calibrated && <BandRect band={scale.calibrated} edge className="stroke-optimal" />}
         </g>
         <circle
           cx={`${scale.value}%`}
