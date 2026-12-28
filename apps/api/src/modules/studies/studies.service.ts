@@ -233,12 +233,12 @@ const strictForm = new RegExp(
 const rangeNote = /\s*\((?:bazett'?s?|fridericia|adults?|men|women|males?|females?)\)\.?$/i;
 const tilde = /[~\u301c\uff5e]/;
 
-function strictRange(text: string) {
+function strictRange(text: string, allowPrefixedPair = false) {
   const note = rangeNote.exec(text)?.[0] ?? "";
   const match = strictForm.exec(rangeBody(text.slice(0, text.length - note.length)));
   if (!match) return undefined;
   const [, prefix, low, first, separator, high, second] = match;
-  if (prefix && separator) return undefined;
+  if (prefix && separator && !allowPrefixedPair) return undefined;
   return { prefix, low: Number(low), first, separator, high: Number(high ?? low), second, note };
 }
 
@@ -282,6 +282,17 @@ function strictRangeInUnit(
   if (!word) {
     const source = printedUnit && scaleOf(printedUnit);
     if (!source || (!prefix && !separator)) return undefined;
+    if (
+      (key === "portal_vein_diameter" || key === "cbd_diameter") &&
+      source.factor === 1 &&
+      value !== null &&
+      value !== undefined &&
+      value >= 2 &&
+      Math.max(low, high) < 2
+    ) {
+      const bounds = separator ? `${low}-${high}` : range.replace(/less\s+than|below/i, "<");
+      if (doubtfulRange(value, bounds) && !doubtfulRange(value / 10, bounds)) return null;
+    }
     const plausible = (n: number) =>
       plausibleSize(key, entry.unit, n * source.factor + (source.offset ?? 0));
     if (plausible(Math.max(low, high))) return undefined;
@@ -339,11 +350,40 @@ export function rangeInUnit(
   unit: string | null,
   value?: number | null,
 ) {
-  if (!range || !unit || !catalogWithStudiesByKey.has(key))
-    return originalRangeInUnit(key, range, printedUnit, unit);
+  const entry = catalogWithStudiesByKey.get(key);
+  if (!range || !unit || !entry) return originalRangeInUnit(key, range, printedUnit, unit);
+  if (entry.unit === "ms" && strictUnit(unit) === "ms") {
+    const note = /\s*\((?:25|50)\s*mm\/s(?:ec)?\)$/i.exec(range)?.[0] ?? "";
+    let cleaned = range.slice(0, range.length - note.length);
+    const colon = cleaned.indexOf(":");
+    if (colon >= 0) {
+      const label = cleaned.slice(0, colon).trim().toLowerCase();
+      const names = [entry.name, entry.shortName, ...entry.aliases];
+      if (names.some((name) => name?.toLowerCase() === label)) cleaned = cleaned.slice(colon + 1);
+    }
+    cleaned = cleaned.replace(/(?<![\d.,])0,(\d{1,3})(?!\d)/g, "0.$1");
+    const match = cleaned !== range && strictRange(cleaned);
+    if (
+      match &&
+      strictUnit(match.first ?? match.second ?? "") === "s" &&
+      (!match.second || strictUnit(match.second) === "s")
+    ) {
+      const converted = strictRangeInUnit(key, cleaned, printedUnit, unit, value);
+      if (typeof converted === "string") return converted + note;
+    }
+  }
   const strict = strictRangeInUnit(key, range, printedUnit, unit, value);
   if (strict !== undefined) return strict;
   return originalRangeInUnit(key, range, printedUnit, unit) ?? matchingRangePart(range, unit);
+}
+
+export function doubtfulStudyRange(measurement: StudyMeasurement) {
+  const { key, value, unit, printedRange: range } = measurement;
+  if (!doubtfulRange(value, range)) return false;
+  if (catalogWithStudiesByKey.get(key)?.unit !== "ms" || value === null) return true;
+  const ms = strictUnit(unit ?? "") === "s" ? value * 1000 : value;
+  if (!plausibleSize(key, "ms", ms)) return true;
+  return doubtfulRange(value, rangeInUnit(key, range, unit, unit, value) ?? range);
 }
 
 function originalRangeInUnit(
@@ -424,10 +464,17 @@ function boundFactor(first: string, second: string) {
 
 export function shownRange(range: string | null) {
   if (!range || !tilde.test(range)) return originalShownRange(range);
-  const match = strictRange(range);
+  const match = strictRange(range.replace(/\u00b0/g, "deg"), true);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;
-  if ((first && !second) || (!first && second && !/^(mm|cm|ms|s|mv|bpm)$/.test(studyUnit(second))))
+  if (match.prefix && studyUnit(first ?? "") !== studyUnit(second ?? ""))
+    return originalShownRange(range);
+  const singleUnit = first ?? second;
+  if (
+    singleUnit &&
+    !(first && second) &&
+    !/^(mm|cm|ms|s|mv|bpm|deg|degrees|sec)$/.test(studyUnit(singleUnit))
+  )
     return originalShownRange(range);
   if (first && second && studyUnit(first) !== studyUnit(second) && boundFactor(first, second) === 1)
     return originalShownRange(range);

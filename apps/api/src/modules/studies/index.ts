@@ -1,5 +1,6 @@
 export {
   assertStudyPageLength,
+  doubtfulStudyRange,
   isVital,
   rangeInUnit,
   readStudies,
