@@ -63,6 +63,18 @@ function pickPdf() {
   fireEvent.change(screen.getByTestId("upload-input"), { target: { files: [file] } });
 }
 
+test("removing the only file focuses the file input", async () => {
+  familyNetwork({
+    "GET /me/consents": () => ({ policyVersion, consents: [], missing: [] }),
+  });
+  await renderApp("/reports/upload");
+  await screen.findByTestId("upload-input");
+  pickPdf();
+  await userEvent.click(screen.getByRole("button", { name: upload.remove("manual.pdf") }));
+  expect(screen.queryByRole("region", { name: upload.selected })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByTestId("upload-input"));
+});
+
 test("Upload creates a new report for the profile selected on retry", async () => {
   const id = "00000000-0000-4000-8000-000000000123";
   const nextId = "00000000-0000-4000-8000-000000000124";

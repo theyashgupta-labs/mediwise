@@ -1,6 +1,7 @@
 import { maxFiles, maxTotalBytes } from "@mediwise/shared";
 import { CircleCheck, Info, X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { IconButton } from "@/common/components/controls/icon-button";
@@ -16,6 +17,7 @@ type FilePreviewListProps = {
   photoFlags: (PhotoFlags | undefined)[];
   uploading: boolean;
   onRemove: (index: number) => void;
+  onEmpty?: () => void;
 };
 
 const browserImages = ["image/jpeg", "image/png", "image/webp"];
@@ -43,9 +45,19 @@ export function FilePreviewList({
   photoFlags,
   uploading,
   onRemove,
+  onEmpty,
 }: FilePreviewListProps) {
   const t = reportsMessages(useT());
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const total = files.reduce((sum, file) => sum + file.size, 0);
+
+  function remove(index: number) {
+    flushSync(() => onRemove(index));
+    const target = removeButtons.current[index] ?? removeButtons.current[index - 1];
+    if (target) target.focus();
+    else onEmpty?.();
+  }
+
   return (
     <section
       aria-label={t.upload.selected}
@@ -97,7 +109,13 @@ export function FilePreviewList({
                   />
                 )
               ) : (
-                <IconButton onClick={() => onRemove(index)} label={t.upload.remove(file.name)}>
+                <IconButton
+                  ref={(button) => {
+                    removeButtons.current[index] = button;
+                  }}
+                  onClick={() => remove(index)}
+                  label={t.upload.remove(file.name)}
+                >
                   <X aria-hidden />
                 </IconButton>
               )}
