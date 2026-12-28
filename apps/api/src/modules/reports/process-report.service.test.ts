@@ -4658,7 +4658,7 @@ test.each([
 test.each([
   { value: 130, unit: "mm", range: "< 12 cm", expected: "< 12 cm" },
   { value: 13, unit: "cm", range: "up to 120 mm", expected: "up to 12 cm" },
-  { value: 13, unit: "cm", range: "90mm – 125.5mm", expected: "9cm – 12.55cm" },
+  { value: 13, unit: "cm", range: "90mm \u2013 125.5mm", expected: "9cm \u2013 12.55cm" },
   { value: 13, unit: "cm", range: "90 mm to 12 cm", expected: null },
   { value: 13, unit: "cm", range: "below 120 mm for adults", expected: null },
 ])("a $unit scan saves $range in cm or omits it", async ({ value, unit, range, expected }) => {
@@ -4670,3 +4670,22 @@ test.each([
     { measurements: [{ key: "spleen_length", value: 13, unit: "cm", printedRange: expected }] },
   ]);
 });
+
+test.each([
+  ["spleen_length", 120.4, "mm", "up to 120 mm", 12.04, "cm", "up to 12 cm", null],
+  ["right_kidney_length", 12.04, "cm", "9-12 cm", 120.4, "mm", "90-120 mm", null],
+  ["spleen_length", "89.6 x 50", "mm", "90-120 mm", 8.96, "cm", "9-12 cm", "9 x 5"],
+  ["spleen_length", 119.6, "mm", "up to 120 mm", 12, "cm", "up to 12 cm", null],
+  ["spleen_length", 123.4, "mm", "up to 120 mm", 12.3, "cm", "up to 12 cm", null],
+] as const)(
+  "%s keeps the precision of %s only when rounding would mask an out-of-range value",
+  async (key, inputValue, from, range, value, unit, printedRange, valueText) => {
+    const input = studyResult(1);
+    input.studies[0]!.measurements = [[key, inputValue, from, range]];
+    await labWithoutBirthDate(true, 34, input);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+      { measurements: [{ key, value, unit, printedRange, valueText }] },
+    ]);
+  },
+);

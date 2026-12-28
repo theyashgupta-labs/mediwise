@@ -1181,6 +1181,21 @@ export async function processReport(
   }
 }
 
+function storedStudyValue(
+  measurement: StudyMeasurement,
+  rounded: number | null,
+  unit: string | null,
+  range: string | null,
+) {
+  if (rounded === null || measurement.value === null || !range || doubtfulRange(rounded, range)) {
+    return rounded;
+  }
+  const text = rangeInUnit(measurement.key, String(measurement.value), measurement.unit, unit);
+  if (text === null) return rounded;
+  const exact = Number(text);
+  return doubtfulRange(exact, range) ? exact : rounded;
+}
+
 function studyValue(measurement: StudyMeasurement): EngineValue {
   return {
     rawName: measurement.key,
@@ -1309,20 +1324,21 @@ async function readReportFiles(
         const status = result?.status;
         const flagged = status === "optimal" && read?.flaggedKeys.has(measurement.key);
         const converted = typeof result?.value === "number" ? result.value : undefined;
-        const value = converted ?? measurement.value;
+        const rounded = converted ?? measurement.value;
         const unit = converted === undefined ? measurement.unit : (result?.unit ?? null);
+        const printedRange = rangeInUnit(
+          measurement.key,
+          measurement.printedRange,
+          measurement.unit,
+          unit,
+        );
         return [
           {
             key: measurement.key,
-            value,
-            valueText: sizeInUnit(measurement.key, measurement.valueText, value),
+            value: storedStudyValue(measurement, rounded, unit, printedRange),
+            valueText: sizeInUnit(measurement.key, measurement.valueText, rounded),
             unit,
-            printedRange: rangeInUnit(
-              measurement.key,
-              measurement.printedRange,
-              measurement.unit,
-              unit,
-            ),
+            printedRange,
             status: status && status !== "unknown" && !flagged ? status : null,
           },
         ];

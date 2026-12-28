@@ -177,7 +177,7 @@ function pageBlocks(pages: StudyPage[]) {
   });
 }
 
-const dimensions = /^(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)$/i;
+const dimensions = /^(\d+(?:\.\d+)?)\s*[x\u00d7*]\s*(\d+(?:\.\d+)?)$/i;
 
 export function sizeInUnit(key: string, valueText: string | null, value: number | null) {
   if (!valueText || value === null) return valueText;
@@ -194,10 +194,10 @@ export function sizeInUnit(key: string, valueText: string | null, value: number 
 }
 
 const rangeLabel = /^(?:n|normal(?:\s+(?:range|size))?)\b\s*:?\s*/i;
-const rangePrefix = String.raw`(?:[<>]=?|[≤≥]|up\s*to|less\s+than|below|more\s+than|above)?`;
-const rangeBound = String.raw`\d+(?:\.\d+)?(?:\s*([a-z°/]+)\b)?`;
+const rangePrefix = String.raw`(?:[<>]=?|[\u2264\u2265]|up\s*to|less\s+than|below|more\s+than|above)?`;
+const rangeBound = String.raw`\d+(?:\.\d+)?(?:\s*([a-z\u00b0/]+)\b)?`;
 const rangeForm = new RegExp(
-  String.raw`^${rangePrefix}\s*${rangeBound}(?:\s*(?:-|–|to)\s*${rangeBound})?$`,
+  String.raw`^${rangePrefix}\s*${rangeBound}(?:\s*(?:-|\u2013|to)\s*${rangeBound})?$`,
   "i",
 );
 
@@ -237,24 +237,43 @@ export function rangeInUnit(
     const name = normaliseUnit(word);
     return scales.get(name) ?? scales.get(name.replace(/s$/, ""));
   };
+  const target = scaleOf(stored);
+  const pair = /^([^()]+)\(([^()]+)\)$/.exec(range.trim());
+  if (pair && target) {
+    const [outer, inner] = pair.slice(1).map((part) => {
+      const match = rangeForm.exec(rangeBody(part));
+      if (!match) return undefined;
+      const units = match.slice(1).filter(Boolean).map(scaleOf);
+      const first = units[0];
+      if (!first || units.some((scale) => !scale || !sameScale(first, scale))) return undefined;
+      return { text: part.trim(), scale: first };
+    });
+    if (outer && inner && !sameScale(outer.scale, inner.scale)) {
+      if (sameScale(outer.scale, target)) return outer.text;
+      if (sameScale(inner.scale, target)) return inner.text;
+      return null;
+    }
+  }
+
   let named: Scale | undefined;
-  const words = range.match(/[a-z°/]+/gi) ?? [];
+  const words = range.match(/[a-z\u00b0/]+/gi) ?? [];
   for (const word of words.flatMap((word) => (scaleOf(word) ? [word] : word.split("/")))) {
     const scale = scaleOf(word);
     if (!scale) continue;
     if (named && !sameScale(named, scale)) return null;
     named = scale;
   }
-  if (!named && printed === stored) return range;
+  if (printed === stored && !target) {
+    return !named || sameScale(named, { factor: 1 }) ? range : null;
+  }
   const source = named ?? scaleOf(printed);
-  const target = scaleOf(stored);
   if (!source || !target || !unit) return null;
   if (sameScale(source, target)) return range;
 
   const match = rangeForm.exec(rangeBody(range));
   if (!match || match.slice(1).some((word) => word && !scaleOf(word))) return null;
   let valid = true;
-  const converted = range.replace(/\d+(?:\.\d+)?|[a-z°/]+/gi, (part) => {
+  const converted = range.replace(/\d+(?:\.\d+)?|[a-z\u00b0/]+/gi, (part) => {
     if (scaleOf(part)) return unit;
     if (!/^\d/.test(part)) return part;
     const canonical = Number(part) * source.factor + (source.offset ?? 0);
@@ -266,7 +285,15 @@ export function rangeInUnit(
 }
 
 export function shownRange(range: string | null) {
-  const bounds = range?.replace(/(\d)\s*[a-z°/]+\s*(?:-|–|\bto)\s*(?=\d)/i, "$1 - ");
+  if (!range) return range;
+  const bounds = rangeBody(range)
+    .replace(/[\u2212\u2014]/g, "-")
+    .replace(/^\u2013\s*(?=\d)/, "-")
+    .replace(
+      /(\d)\s*(?!to\b)([a-z\u00b0/]+)\.?\s*(?:-|\u2013|\bto)\s*(-?\d+(?:[.,]\d+)?)\s*([a-z\u00b0/]+)?/i,
+      (pair, digit: string, first: string, high: string, second?: string) =>
+        second && normaliseUnit(first) !== normaliseUnit(second) ? pair : `${digit} - ${high}`,
+    );
   const { referenceLow, referenceHigh } = printedRange(bounds);
   return isReversedRange(referenceLow, referenceHigh) ? null : range;
 }
