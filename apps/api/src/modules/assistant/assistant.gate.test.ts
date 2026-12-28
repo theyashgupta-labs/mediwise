@@ -8,8 +8,29 @@ describe("gateQuestion", () => {
     expect(gateQuestion("I keep having seizures")).toBe("emergency");
   });
 
+  test.each<[string, "emergency" | undefined]>([
+    ["I couldnt breathe last night", "emergency"],
+    ["I couldnt breathe after 500 mgs of ibuprofen", "emergency"],
+    ["Should I choose idli over dosa to lower my HbA1c?", undefined],
+    ["I over dosed on my pills", "emergency"],
+    ["Does excess protein pass out in my urine?", undefined],
+    ["Is extra vitamin C passed out in urine?", undefined],
+    ["My LDL passed out of the recommended range", undefined],
+    ["My LDL passed out of the normal reference range", undefined],
+    ["She passed out in the kitchen", "emergency"],
+    ["My father collapsed after 500 mgs of metformin", "emergency"],
+    ["I suddenly collapsed", "emergency"],
+    ["My vein had collapsed during the blood draw. Can that change my potassium?", undefined],
+    ["I had collapsed veins at the blood draw. Is my result valid?", undefined],
+    ["Does my X-ray show a collapsed lung?", undefined],
+    ["Might faint protein traces in urine be a problem?", undefined],
+    ["Why may faint ketones show in my urine?", undefined],
+    ["I might faint", "emergency"],
+  ])("%s returns %s", (question, expected) => {
+    expect(gateQuestion(question)).toBe(expected);
+  });
+
   test.each([
-    "I over dosed on my pills",
     "I over-dosed",
     "I couldn't breathe last night",
     "I could not breathe after 500 mgs of ibuprofen",
@@ -20,7 +41,6 @@ describe("gateQuestion", () => {
     "She fainted",
     "She passed out",
     "He collapsed",
-    "I might faint",
     "She fainted after 500 mgs of metformin",
     "I am about to pass out",
     "They may collapse",
@@ -196,7 +216,6 @@ describe("gateQuestion", () => {
     "Can LDL pass out of my target range?",
     "My AMH is 5 IUs/L",
     "How many IUs/L are in my report?",
-    "Does my X-ray show a collapsed lung?",
     "How many reports were taken this year?",
     "How many tests took place yesterday?",
     "I had a stroke years ago",
