@@ -9,17 +9,19 @@ test("the dry run returns only ids and raw count units and leaves the rows intac
   const report = denseHistoryReports("2026-04-05")[0]!;
   const { reportIds } = await insertDenseHistory(randomUUID(), [report]);
   const reportId = reportIds[0]!;
-  const rows = ([
-    ["wbc_count", "/cu.mm"],
-    ["platelet_count", "Lakhs / Cu.mm"],
-    ["neutrophils_pct", "× 10³/µL"],
-    ["rbc_count", "x10^6/uL"],
-    ["wbc_count", "10^3/cumm"],
-    ["wbc_count", "10^3/µL"],
-    ["hemoglobin", "/cu.mm"],
-    ["neutrophils_pct", "%"],
-    ["wbc_count", "/cumm"],
-  ] as const).map(([markerKey, unit]) => ({
+  const rows = (
+    [
+      ["wbc_count", "/cu.mm"],
+      ["platelet_count", "Lakhs / Cu.mm"],
+      ["neutrophils_pct", "× 10³/µL"],
+      ["rbc_count", "x10^6/uL"],
+      ["wbc_count", "10^3/cumm"],
+      ["wbc_count", "10^3/µL"],
+      ["hemoglobin", "/cu.mm"],
+      ["neutrophils_pct", "%"],
+      ["wbc_count", "/cumm"],
+    ] as const
+  ).map(([markerKey, unit]) => ({
     id: randomUUID(),
     reportId,
     rawName: "Example",

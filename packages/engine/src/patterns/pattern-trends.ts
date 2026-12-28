@@ -230,7 +230,10 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   return comparePatterns(visits, fallback);
 }
 
-function comparePatterns(visits: AttentionVisit[], priorTrends: PatternTrend[] = []): PatternTrend[] {
+function comparePatterns(
+  visits: AttentionVisit[],
+  priorTrends: PatternTrend[] = [],
+): PatternTrend[] {
   const assessed = seriesOf(visits);
   const histories = [assessed];
   if (visits.some(({ markers }) => markers.some(isFlaggedOptimal))) {

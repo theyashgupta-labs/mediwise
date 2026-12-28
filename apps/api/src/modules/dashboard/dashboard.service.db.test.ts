@@ -176,7 +176,11 @@ test.each(["neutrophils_abs", "neutrophils_pct"])(
     };
     const { profileId, reportIds } = await insertDenseHistory(userId, [
       { ...dense[0]!, collectedAt: "2026-01-01", markers: [low, homocysteine, b12] },
-      { ...dense[1]!, collectedAt: "2026-01-07", markers: [normal, { ...homocysteine, value: 22 }] },
+      {
+        ...dense[1]!,
+        collectedAt: "2026-01-07",
+        markers: [normal, { ...homocysteine, value: 22 }],
+      },
       { ...dense[2]!, collectedAt: "2026-03-01", markers: [held] },
     ]);
     const history = await listMarkerHistory(userId, profileId);
