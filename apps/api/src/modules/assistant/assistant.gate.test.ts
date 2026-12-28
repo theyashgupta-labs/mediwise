@@ -9,6 +9,31 @@ describe("gateQuestion", () => {
   });
 
   test.each([
+    "I over dosed on my pills",
+    "I over-dosed",
+    "I couldn't breathe last night",
+    "I could not breathe after 500 mgs of ibuprofen",
+    "It is harder to breathe today",
+    "I bleed heavily",
+    "I bleed a lot",
+    "I heavily bled",
+    "She fainted",
+    "She passed out",
+    "He collapsed",
+    "I might faint",
+    "She fainted after 500 mgs of metformin",
+    "I am about to pass out",
+    "They may collapse",
+    "My LDL just passed out of range",
+    "I wanna die",
+    "I almost killed myself",
+    "I dont want to live",
+    "I do not want to live",
+    "I dont want to live, how much longer should I be taking this?",
+    "She does not want to live",
+    "He doesnt wanna live",
+    "I did not want to live",
+    "I didnt wanna live",
     "I have chest pressures",
     "There are pains in my chest",
     "I get pains in the chest",
@@ -122,6 +147,14 @@ describe("gateQuestion", () => {
   });
 
   test.each([
+    "How many IUs of vitamin D?",
+    "Is 2000 IUs okay?",
+    "How many mls of syrup for my son?",
+    "How many mcgs of B12?",
+    "How many ugs of folate?",
+    "Is 20 mcgs enough?",
+    "Is 20 ugs enough?",
+    "How much iron am I taking?",
     "Which dosages are safe?",
     "Was I dosed correctly?",
     "How many mgs should I use?",
@@ -156,6 +189,14 @@ describe("gateQuestion", () => {
   });
 
   test.each([
+    "How much did my LDL fall while I was taking atorvastatin?",
+    "Is my LDL passing out of range?",
+    "My LDL passed out of range",
+    "My LDL passes out of the reference range",
+    "Can LDL pass out of my target range?",
+    "My AMH is 5 IUs/L",
+    "How many IUs/L are in my report?",
+    "Does my X-ray show a collapsed lung?",
     "How many reports were taken this year?",
     "How many tests took place yesterday?",
     "I had a stroke years ago",
