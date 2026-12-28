@@ -123,8 +123,8 @@ export function MarkerSections({ reportId, detail, filter, onFilterChange }: Mar
           open={open}
           filter={filter}
         >
-          {section.markers.map((marker) => (
-            <li key={marker.markerKey}>
+          {section.markers.map((marker, index) => (
+            <li key={`${marker.markerKey}-${index}`}>
               <MarkerRow reportId={reportId} marker={marker} />
             </li>
           ))}

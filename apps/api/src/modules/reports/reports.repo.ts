@@ -359,6 +359,8 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string, 
       value: reportMarkers.value,
       unit: reportMarkers.unit,
       status: reportMarkers.status,
+      calibratedLow: reportMarkers.calibratedLow,
+      calibratedHigh: reportMarkers.calibratedHigh,
     })
     .from(reportMarkers)
     .innerJoin(reports, eq(reports.id, reportMarkers.reportId))

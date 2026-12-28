@@ -1,6 +1,6 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { isReversedRange, round, type Normalised } from "./normalise.js";
+import { isReversedRange, isWhiteCell, round, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -166,6 +166,50 @@ export function storedDeviation(row: StoredRange, value: number): number {
   return deviation(value, { optimalLow, optimalHigh });
 }
 
+export function showExtraWhiteCell(row: {
+  markerKey: string | null;
+  status: MarkerStatus | null;
+  value: number | null;
+  labRangeLow: number | null;
+  labRangeHigh: number | null;
+}) {
+  if (!row.markerKey || !isWhiteCell(row.markerKey) || typeof row.value !== "number") return false;
+  return (
+    row.status !== "optimal" ||
+    (row.labRangeLow != null && row.value < row.labRangeLow) ||
+    (row.labRangeHigh != null && row.value > row.labRangeHigh)
+  );
+}
+
+/** Keep distance within a single status band so even a large deviation cannot outrank a risk. */
+export function whiteCellRank(
+  key: string | null,
+  row: {
+    status: MarkerStatus | null;
+    value: number | string | null;
+    deviation?: number;
+    calibratedLow?: number | null;
+    calibratedHigh?: number | null;
+  },
+) {
+  if (!key || !isWhiteCell(key) || !row.status || row.status === "unknown") return 0;
+  const band = row.status === "risk" ? 3 : row.status === "watch" ? 2 : 1;
+  const distance =
+    row.deviation ??
+    (typeof row.value === "number"
+      ? storedDeviation(
+          {
+            markerKey: key,
+            status: row.status,
+            calibratedLow: row.calibratedLow ?? null,
+            calibratedHigh: row.calibratedHigh ?? null,
+          },
+          row.value,
+        )
+      : 0);
+  return band - 1 / (2 + Math.abs(distance));
+}
+
 /**
  * Tells whether the last move of a marker is good, bad or none, from the catalog direction.
  *
@@ -224,6 +268,14 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   const { entry, unit, labRange, outsideLabRange } = item;
   let { value } = item;
   let calibrated = item.canonical ? calibrate(entry, profile, labRange) : null;
+  if (
+    item.whiteCell?.moved &&
+    unit === "10^3/µL" &&
+    calibrated?.source === "lab" &&
+    ((calibrated.optimalLow ?? 0) > 100 || (calibrated.optimalHigh ?? 0) > 100)
+  ) {
+    calibrated = null;
+  }
   const unreadable =
     item.unreadableLabRange && !(item.canonical ? calibrated : selectRange(entry, profile));
   let status: MarkerStatus = typeof value === "string" ? textStatus(entry, value) : "unknown";

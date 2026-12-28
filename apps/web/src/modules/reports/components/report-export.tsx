@@ -123,7 +123,7 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
             )}
             {group.rows.map((row, index) => (
               <tr
-                key={row.markerKey}
+                key={`${row.markerKey}-${index}`}
                 data-atom
                 tabIndex={-1}
                 className={cn("break-inside-avoid", revealedRow)}
