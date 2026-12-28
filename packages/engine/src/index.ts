@@ -152,6 +152,7 @@ function assessLabs(input: EngineInput) {
     primary?: { whiteCell: Normalised["whiteCell"]; result: MarkerResult },
   ) => {
     const row = assess(item, input.profile);
+    if (item.heldFrom) flaggedKeys.add(item.heldFrom);
     if (item.flagged) {
       flaggedKeys.add(item.entry.key);
       row.flagged = true;

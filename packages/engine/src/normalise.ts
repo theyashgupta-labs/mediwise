@@ -8,6 +8,7 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   printed?: boolean;
+  heldFrom?: string;
   labRange?: LabRange;
   flagged?: boolean;
   doubtfulRange?: boolean;
@@ -349,7 +350,9 @@ export function normaliseValues(
       alarms?.(item)
     ) {
       const named = findMarker(input.rawName, input.panel, input.value);
+      const heldFrom = item.entry.key;
       item = normaliseValue(input, index, named ?? resolved, doubtfulRange, false);
+      item.heldFrom = heldFrom;
     }
     const { entry, printed } = item;
     const earlier = seen.get(entry.key);

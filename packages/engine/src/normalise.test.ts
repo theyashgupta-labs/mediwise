@@ -505,6 +505,69 @@ describe("printed blood counts", () => {
     ]);
   });
 
+  const neutrophils = { ...count, labHigh: 8000 };
+  const heldCount = { ...neutrophils, value: 7500 };
+  const lymphocytes = {
+    rawName: "Lymphocytes",
+    unit: "x10^3/µL",
+    value: 2,
+    labLow: 1,
+    labHigh: 4,
+  };
+  const ordinaryPlatelets = {
+    rawName: "Platelets",
+    unit: "/cumm",
+    value: 250000,
+    labLow: 150000,
+    labHigh: 450000,
+  };
+  test.each([
+    ["neutrophils_abs", neutrophils, heldCount],
+    [
+      "neutrophils_abs",
+      { ...neutrophils, rawName: "Absolute Neutrophil Count" },
+      { ...heldCount, flag: "high" },
+    ],
+    ["lymphocytes_abs", lymphocytes, { ...lymphocytes, value: 3.5 }],
+    ["neutrophils_abs", { ...neutrophils, unit: "/cumm" }, heldCount],
+    ["platelet_count", ordinaryPlatelets, { ...ordinaryPlatelets, unit: "/cu.mm", value: 430000 }],
+  ] as const)(
+    "%s loses only its optimal status beside a held count in either order (case %#)",
+    (markerKey, clean, held) => {
+      const [alone] = report(clean).markers;
+      expect(alone).toMatchObject({ markerKey, status: "optimal" });
+      for (const values of [
+        [clean, held],
+        [held, clean],
+      ]) {
+        const { output, whiteCells } = assessReport({ profile, values });
+        const expected = { ...alone, status: "unknown" };
+        expect(output.markers.find((row) => row.markerKey === markerKey)).toEqual(expected);
+        if (markerKey !== "platelet_count") {
+          expect(whiteCells.get(values.indexOf(clean))).toEqual(expected);
+        }
+        for (const row of [...output.markers, ...whiteCells.values()]) {
+          if (row.markerKey === markerKey) expect(row.status).not.toBe("optimal");
+        }
+        expect(output.verdict).toBe(
+          "We could not check any marker on this report against a calibrated range.",
+        );
+      }
+    },
+  );
+
+  test("a held count also withdraws optimal from an ordinary repeat of the same cell", () => {
+    const ordinary = { ...neutrophils, unit: "/cumm" };
+    const values = [ordinary, heldCount, { ...ordinary, value: 5000 }];
+    const { whiteCells } = assessReport({ profile, values });
+    expect(whiteCells.get(2)).toMatchObject({
+      markerKey: "neutrophils_abs",
+      value: 5,
+      status: "unknown",
+      calibrated: { optimalLow: 2, optimalHigh: 7 },
+    });
+  });
+
   const ranged = { ...platelet, labLow: 1.5, labHigh: 4.1 };
   const first = { ...ranged, value: 0.5, unit: "lakhs/cumm" };
   const last = { ...ranged, value: 1.2, unit: "lakhs/cumm" };
