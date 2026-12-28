@@ -1,4 +1,4 @@
-import type { MarkerStatus, Pattern } from "../types.js";
+import type { MarkerStatus, Pattern, PatternMatch } from "../types.js";
 import { lifestyle } from "./advice.js";
 import { hindiLifestyleText, hindiMarkerText, hindiPatternText } from "./hi/index.js";
 import type { Lifestyle, Marker } from "./schema.js";
@@ -47,6 +47,29 @@ export function lifestyleText(markerKey: string, locale: TextLocale): LifestyleT
 
 export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests" | "whatToDo">;
 
+const uncheckedT4 = {
+  en: {
+    description: "TSH is above the range. MediWise could not check free T4.",
+    whatItSuggests:
+      "Your thyroid may need extra signal from TSH to make enough hormone. MediWise could not check free T4.",
+  },
+  hi: {
+    description: "TSH रेंज से ऊपर है। MediWise free T4 की जाँच नहीं कर सका।",
+    whatItSuggests:
+      "आपके थायरॉइड को पर्याप्त हॉर्मोन बनाने के लिए TSH से ज़्यादा संकेत की ज़रूरत हो सकती है। MediWise free T4 की जाँच नहीं कर सका।",
+  },
+};
+
+export function freeT4Question(question: string) {
+  const original = "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?";
+  return question === original ? "My TSH is high. Should we retest in 8 to 12 weeks?" : question;
+}
+
+export function withFreeT4Warning<T extends PatternMatch>(match: T): T {
+  if (match.key !== "subclinical_hypothyroidism") return match;
+  return { ...match, ...uncheckedT4.en, askDoctor: match.askDoctor.map(freeT4Question) };
+}
+
 export const bloodSugarKeys: readonly string[] = ["hba1c", "glucose_fasting"];
 
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
@@ -54,6 +77,7 @@ export function patternText(
   pattern: PatternText & { key: string; bloodSugarRisk?: boolean },
   locale: TextLocale,
   rows: readonly { markerKey: string | null; status: MarkerStatus | null }[] = [],
+  withheld = false,
 ): PatternText {
   if (
     pattern.key === "prediabetes" &&
@@ -79,6 +103,13 @@ export function patternText(
     };
   }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
+  if (
+    pattern.key === "subclinical_hypothyroidism" &&
+    (withheld || pattern.description === uncheckedT4.en.description)
+  ) {
+    const { name, whatToDo } = hindi ?? pattern;
+    return { name, whatToDo, ...uncheckedT4[locale] };
+  }
   const { name, description, whatItSuggests, whatToDo } = hindi ?? pattern;
   return { name, description, whatItSuggests, whatToDo };
 }

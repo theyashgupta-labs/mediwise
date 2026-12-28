@@ -1,6 +1,6 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { isReversedRange, sameScale } from "./normalise.js";
-import { rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
+import { findTextRule, rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
 export type AttentionVisit = Pick<Visit, "date" | "markers"> & { reportId: string };
@@ -34,19 +34,21 @@ export type AttentionItem =
   AttentionMarker | { kind: "alert"; group: "risk"; reportId: string; date: string; title: string };
 
 /**
- * Identifies an optimal numeric reading flagged by the lab.
+ * Withheld text results have no bounds, so only a matching optimal rule identifies them.
  *
  * @remarks
  * No column stores the flag. Lab-only ranges can also leave calibrated bounds with a null status.
  */
 export function isFlaggedOptimal(
-  row: Pick<VisitMarker, "value" | "status" | "calibratedLow" | "calibratedHigh">,
+  row: Pick<VisitMarker, "value" | "valueText" | "status" | "calibratedLow" | "calibratedHigh"> & {
+    markerKey: string | null;
+  },
 ) {
-  return (
-    typeof row.value === "number" &&
-    row.status === null &&
-    (row.calibratedLow != null || row.calibratedHigh != null)
-  );
+  if (row.status !== null) return false;
+  if (typeof row.value === "number") return row.calibratedLow != null || row.calibratedHigh != null;
+  if (row.value !== null || !row.valueText || !row.markerKey) return false;
+  const entry = catalogWithStudiesByKey.get(row.markerKey);
+  return !!entry && findTextRule(entry, row.valueText)?.status === "optimal";
 }
 
 type Point = {

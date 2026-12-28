@@ -110,6 +110,72 @@ test("year review shows worsening from a flagged glucose with unknown status", a
   ]);
 });
 
+test("the review shows a reactive result after a withheld non-reactive result", async () => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const base = { markerKey: "hcv_antibody", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Non-reactive", status: null },
+    { ...base, reportId: "b", valueText: "Reactive", status: "risk" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    {
+      direction: "worsened",
+      from: { value: "Non-reactive", status: "unknown" },
+      to: { value: "Reactive", status: "risk" },
+    },
+  ]);
+});
+
+test("a later withheld negative cannot replace a positive on the same date", async () => {
+  const last = { ...first, id: "b", collectedAt: "2025-05-01" };
+  listDoneReports.mockResolvedValueOnce([first, last, { ...last, id: "c" }]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", valueText: "Positive", status: "risk" },
+    { ...base, reportId: "c", valueText: "Negative", status: null },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    { direction: "worsened", to: { value: "Positive", status: "risk" } },
+  ]);
+});
+
+test("a same-day negative keeps the withheld baseline for a later positive", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", valueText: "Negative", status: "optimal" },
+    { ...base, reportId: "c", valueText: "Positive", status: "risk" },
+  ]);
+  expect((await getYearReview("owner", "p")).moved).toMatchObject([
+    { direction: "worsened", from: { status: "unknown" }, to: { status: "risk" } },
+  ]);
+});
+
+test("a worsening text result appears only once even with a numeric reading", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b", collectedAt: "2025-03-01" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const base = { markerKey: "hbsag", value: null, unit: null };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...base, reportId: "a", valueText: "Negative", status: null },
+    { ...base, reportId: "b", value: 2, status: null },
+    { ...base, reportId: "c", valueText: "Positive", status: "risk" },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [{ markerKey: "hbsag", direction: "worsened" }],
+    measuredOnce: [],
+    stillAtRisk: [],
+  });
+});
+
 test("year review compares the first and last values across the range", async () => {
   listDoneReports.mockResolvedValueOnce([
     first,

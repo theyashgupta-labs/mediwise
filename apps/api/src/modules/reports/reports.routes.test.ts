@@ -1945,6 +1945,103 @@ test.each([
   });
 });
 
+test.each([
+  ["/cu.mm", 6000, false],
+  ["x10^3/µL", 6, false],
+  ["/cumm", 6000, true],
+] as const)(
+  "the WBC flag explanation depends on the printed unit %s when the lab range is missing",
+  async (printedUnit, printedValue, withheld) => {
+    const { body } = await create([pdf]);
+    store.reports.find((report) => report.id === body.id)!.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "wbc_count",
+        value: 6,
+        unit: "10^3/µL",
+        printedUnit,
+        printedValue,
+        calibratedLow: 4,
+        calibratedHigh: 10,
+      }),
+    );
+    const res = await call("GET", `/reports/${body.id}/markers/wbc_count`);
+    const detail = await res.json();
+    expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+    if (withheld) expect(detail).toHaveProperty("marker.withheld", true);
+    else expect(detail).not.toHaveProperty("marker.withheld");
+  },
+);
+
+test("a held neutrophil row suppresses the flag explanation only for its own family", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const count = { unit: "10^3/µL", printedUnit: "/cumm", calibratedLow: 2, calibratedHigh: 7 };
+  store.markerRows.push(
+    stored({ ...count, markerKey: "neutrophils_abs", value: 4.2, printedValue: 4200 }),
+    stored({
+      markerKey: "neutrophils_pct",
+      value: 7500,
+      unit: "/cu.mm",
+      printedUnit: "/cu.mm",
+      printedValue: 7500,
+    }),
+    stored({ ...count, markerKey: "lymphocytes_abs", value: 2.5, printedValue: 2500 }),
+  );
+  const path = `/reports/${body.id}/markers`;
+  const detail = await (await call("GET", `${path}/neutrophils_abs`)).json();
+  expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+  expect(detail).not.toHaveProperty("marker.withheld");
+  expect(await (await call("GET", `${path}/lymphocytes_abs`)).json()).toMatchObject({
+    marker: { status: "unknown", withheld: true },
+  });
+});
+
+test("a withheld ferritin reading shows its history without a range", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const ferritin = { markerKey: "ferritin", unit: "ng/mL", value: 80, status: null };
+  store.markerRows.push(stored({ ...ferritin, calibratedHigh: 300 }));
+  store.historyRows.push({
+    ...ferritin,
+    reportId: body.id,
+    collectedAt: "2026-03-01",
+    createdAt: new Date("2026-03-02"),
+  });
+  const res = await call("GET", `/reports/${body.id}/markers/ferritin`);
+  expect(await res.json()).toMatchObject({
+    marker: { status: "unknown", withheld: true, calibratedRange: null },
+    history: [{ value: 80, status: "unknown" }],
+    watchRange: null,
+  });
+});
+
+test("stored thyroid copy reflects a withheld free T4 in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "free_t4", value: 1.2, calibratedLow: 0.9 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "subclinical_hypothyroidism",
+        whatItSuggests: "Free T4 is still in range.",
+        matched: [],
+      },
+    ],
+    doctorQuestions: [
+      "My TSH is high but my free T4 is in range. Should we retest in 8 to 12 weeks?",
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check free T4.") }],
+    doctorQuestions: ["My TSH is high. Should we retest in 8 to 12 weeks?"],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise free T4 की जाँच नहीं कर सका।") }],
+  });
+});
+
 test("printed units preserve urgency and exclude unchecked ESR from the score", async () => {
   const id = await doneReport();
   store.markerRows.push(
@@ -1980,7 +2077,7 @@ test("the marker page explains the unreadable range penalty only in a scored mea
   store.markerRows[0] = stored({ ...unread, unit: "ng/mL", calibratedHigh: 300 });
   expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({
     scoredUnknown: false,
-    marker: { status: "unknown", calibratedRange: null },
+    marker: { status: "unknown", calibratedRange: null, withheld: true },
   });
   store.markerRows[0] = stored({ ...unread, unit: "cups" });
   expect(await (await read(`${path}/ferritin`)).json()).toMatchObject({ scoredUnknown: false });

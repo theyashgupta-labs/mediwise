@@ -2,6 +2,7 @@ import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
   assessed,
+  isCountMarker,
   isPrintedSpelling,
   isReversedRange,
   isWhiteCell,
@@ -367,9 +368,14 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     if (item.printed && status === "optimal") {
-      if (!labRange || (item.doubtfulRange && !item.flagged)) {
+      const count = isCountMarker(entry.key);
+      if (
+        !labRange ||
+        (count && calibrated.source === "lab") ||
+        (item.doubtfulRange && !item.flagged)
+      ) {
         status = "unknown";
-        calibrated = null;
+        if (calibrated.source === "lab" || !count) calibrated = null;
       } else if (item.flagged || calibrated.source === "lab") {
         status = "unknown";
       }

@@ -69,6 +69,15 @@ test("a half-step increase prints a positive change at the marker precision", ()
   expect(formatDelta(5.46, 5.41, 1)).toBe("+0.1");
 });
 
+test("only a withheld value gives the lab flag as the reason for no score", () => {
+  expect(statusSentence("X", "unknown", null, false, "missing", false, true)).toBe(
+    "MediWise did not score this value because of a flag on the lab report. Ask your doctor about it.",
+  );
+  expect(statusSentence("X", "unknown", null, false)).toBe(
+    "MediWise could not check this value. No calibrated range applies to your profile.",
+  );
+});
+
 test("a risk from a text rule has no range or urgent limit", () => {
   expect(statusSentence("HBsAg", "risk", null, false, "missing")).toBe(
     "Speak with a doctor about this value.",

@@ -4,7 +4,7 @@ import {
   isFlaggedOptimal,
   seriesOf,
 } from "../attention.js";
-import { bloodSugarKeys, catalogByKey } from "../catalog/index.js";
+import { bloodSugarKeys, catalogByKey, withFreeT4Warning } from "../catalog/index.js";
 import { round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
@@ -181,8 +181,9 @@ function matchesOf(history: ReturnType<typeof seriesOf>, newest: string) {
 }
 
 function withReports(match: PatternMatch, latest: Latest) {
+  const pattern = latest.get("free_t4")?.flagged ? withFreeT4Warning(match) : match;
   return {
-    ...match,
+    ...pattern,
     matched: match.matched.map((condition) => ({
       ...condition,
       reportId: latest.get(condition.markerKey)!.reportId,

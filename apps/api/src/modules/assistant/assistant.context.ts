@@ -3,7 +3,10 @@ import {
   daysBetween,
   type FindingKind,
   type FindingSeverity,
+  isCountMarker,
+  isFlaggedOptimal,
   isReversedRange,
+  type Marker,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -174,6 +177,12 @@ function numbersIn(text: string) {
 
 function present(...values: (number | null | undefined)[]) {
   return values.filter((value): value is number => typeof value === "number");
+}
+
+function markerChange(entry: Marker | undefined, previous: SnapshotMarker, latest: SnapshotMarker) {
+  if (previous.value === null || latest.value === null) return;
+  if (entry && isCountMarker(entry.key) && previous.unit !== latest.unit) return;
+  return computeChange(previous.value, latest.value).absolute;
 }
 
 function range(low: number | null, high: number | null) {
@@ -456,8 +465,16 @@ function render(
       .filter(({ kind, markerKey }) => kind === "measure" && markerKey)
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
+    const withheld = engineMarkers.some(
+      (row) => row.markerKey === "free_t4" && isFlaggedOptimal(row),
+    );
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en", engineMarkers);
+      const { name, whatItSuggests, whatToDo } = patternText(
+        pattern,
+        "en",
+        engineMarkers,
+        withheld,
+      );
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);
@@ -480,17 +497,14 @@ function render(
   for (const key of keys) {
     const rows = values.get(key)!;
     const newest = rows.at(-1)!.marker;
-    const unit = catalogWithStudiesByKey.get(key)?.unit ?? newest.unit ?? "";
+    const entry = catalogWithStudiesByKey.get(key);
+    const unit = entry?.unit ?? newest.unit ?? "";
     const latestRange = newest.status && range(newest.calibratedLow, newest.calibratedHigh);
     const label = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}`;
     const header = `${label}${latestRange ? `, optimal ${latestRange}` : ""}.`;
     lines.push(header);
-    const last = rows.at(-1)!;
     const previous = rows.at(-2);
-    const change =
-      previous && previous.marker.value !== null && last.marker.value !== null
-        ? computeChange(previous.marker.value, last.marker.value).absolute
-        : undefined;
+    const change = previous && markerChange(entry, previous.marker, newest);
     for (const [index, { marker, report, repeats }] of rows.entries()) {
       const ref = valueRef(report.id, key);
       const optimal = marker.status && latestRange;

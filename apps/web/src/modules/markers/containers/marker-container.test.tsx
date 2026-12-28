@@ -67,6 +67,13 @@ const network = (marker: () => object | Response) => familyNetwork({ [`GET ${pat
 
 afterEach(resetApp);
 
+test("a withheld marker explains the lab flag without claiming that no range applies", async () => {
+  network(() => ({ ...markerPage, marker: { ...markerPage.marker, value: 2, withheld: true } }));
+  await renderApp(path);
+  expect(await screen.findByText(/because of a flag on the lab report/)).toBeTruthy();
+  expect(screen.queryByText(/range applies to your profile/)).toBeNull();
+});
+
 test("opening a family member's marker page makes that member the active profile", async () => {
   network(() => markerPage);
   await renderApp(path);
