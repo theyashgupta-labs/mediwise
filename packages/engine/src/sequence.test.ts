@@ -619,6 +619,117 @@ describe("linked scans", () => {
     expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
   });
 
+  function kidneySettlement(findings: string) {
+    const { current, visit } = kidneyStudies("Right kidney", findings);
+    return settleFinding(alert, current, [visit]);
+  }
+
+  const smallCyst = "Right renal cyst 12 mm.";
+  const cleared = smallCyst + "\nRight kidney is normal.\n";
+  const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
+
+  test.each([
+    "Similar is seen in",
+    "Similar findings in",
+    "Similar ones in",
+    "A similar focus is seen in",
+    "Second in",
+    "The other is in",
+    "Others are seen in",
+    "Two more in",
+    "One is also seen in",
+    "A smaller one in",
+    "A larger one in",
+    "An identical one in",
+    "A fourth in",
+    "No calculus\nAnother is seen in",
+    "Another is seen. It is in",
+  ])("the alert stays open when %j links a cyst to the liver measurement", (reference) => {
+    const findings = smallCyst + "\n" + reference + " the liver." + liverSize;
+    expect(kidneySettlement(findings)).toBeUndefined();
+  });
+
+  test.each([
+    "Right renal cyst 12 mm.\nAnother is seen in the liver.\nNo free fluid.\nLiver measures 45 mm.",
+    "Right renal cyst 12 mm. A second is in the spleen. No free fluid. Spleen measures 3 cm.",
+    cleared + "A similar\none in the liver.\nNo free fluid.\nLiver measures\nfour cm.",
+    cleared + "Another one in the Lt. kidney. No free fluid. Left kidney measures 30 mm.",
+    "Renal cyst 12 mm. A second one in the\nuterus. No free fluid. Uterus measures 15 x 32 mm.",
+    "Renal cyst 12 mm. Another in liver. A third in spleen. No free fluid. Liver measures 40 mm.",
+    "Renal cyst 12 mm. No free fluid. An additional one in liver. Liver is normal. Liver measures 35 mm.",
+    "Right renal cyst 12 mm and another in liver. Right kidney and liver are normal. Liver measures 35 mm.",
+    "Renal cyst 12 mm. Similar finding in liver. No free fluid. Liver measures 30 mm.",
+    "Renal cyst 12 mm. Second one in spleen. No free fluid. Spleen measures 31 mm.",
+    "Renal cyst 12 mm. One more in liver. No free fluid. Spleen measures 20 mm. Liver measures 3 cm.",
+    smallCyst + "\nNo free fluid.\nAnother is seen in the liver\nLiver measures 45 mm.",
+    cleared + "Another in the liver measures 45 mm.",
+    cleared + "Another in the liver, 45 mm.",
+    cleared + "Another 45 mm one in the liver.",
+    cleared + "Another is seen. It measures 45 mm.",
+    cleared + "Another in the liver. It is simple. It measures 45 mm.",
+    "No calculus\nRight renal cyst.\nAnother is seen in the liver.\nNo free fluid.\nLiver measures 45 mm.",
+    cleared + "A 45 mm similar one in the liver.",
+    cleared + "A larger 45 mm one in the liver.",
+    cleared + "Three more in the liver. Liver measures 45 mm.",
+    cleared + "A few more in the liver. Liver measures 45 mm.",
+    cleared + "Several more in the liver. Liver measures 45 mm.",
+    cleared + "A number more in the liver. Liver measures 45 mm.",
+    smallCyst + "\nLiver. Another is seen here." + liverSize,
+    smallCyst + "\nAnother is seen in the liver.\nRight kidney is normal.\nIt measures 45 mm.",
+    cleared + "Another in liver. Liver.\nIt measures 45 mm.",
+    cleared + "Another in liver. Liver size.\n45 mm.",
+    cleared + "Another in liver. Liver max. diameter 45 mm.",
+    cleared + "Another in liver. Liver dia. 45 mm.",
+    cleared + "Another in liver. Liver diam. 45 mm.",
+    smallCyst + "\nAnother in seg. VI of liver." + liverSize,
+    cleared + "Another in myometrium. Spleen measures 20 mm. Uterus measures 45 mm.",
+    cleared + "Liver. Another in the lower pole. Spleen measures 20 mm. Kidney measures 45 mm.",
+  ])("a later size for the second cyst's organ keeps the alert open in %j", (findings) => {
+    expect(kidneySettlement(findings)).toBeUndefined();
+  });
+
+  test.each([
+    "the right lobe",
+    "the left lobe",
+    "the caudate lobe",
+    "segment VI",
+    "segment VII",
+    "seg. IVb",
+    "segment 4a",
+  ])("a reference to %s links the cyst to a later liver size", (location) => {
+    const findings =
+      cleared + "Another in " + location + ". Spleen measures 20 mm. Liver measures 45 mm.";
+    expect(kidneySettlement(findings)).toBeUndefined();
+  });
+
+  test("an unnamed measurement on a left scan can keep a right kidney alert open", () => {
+    const findings =
+      "Left renal cyst 12 mm.\nLeft kidney is normal.\nAnother in the right kidney.\nIt measures 45 mm.";
+    const { current, visit } = kidneyStudies("Left kidney", findings);
+    expect(settleFinding(alert, current, [visit])).toBeUndefined();
+  });
+
+  test.each([
+    "Right renal cyst 12 mm. Another in liver. No free fluid.",
+    "Right renal cyst 12 mm. Another in liver. No free fluid. Liver measures 29 mm.",
+    "Right renal cyst 12 mm. Another in liver. No free fluid. Spleen measures 45 mm.",
+    "Another in liver. No free fluid. Liver measures 45 mm.",
+    "No renal cyst. Another in liver. No free fluid. Liver measures 45 mm.",
+    "Right renal cyst 12 mm. No free fluid. Liver measures 45 mm. Another in liver.",
+    smallCyst + "\nNo other finding in the liver.\nNo free fluid.\nLiver measures 145 mm.",
+    smallCyst + "\nNo further finding in the liver.\nNo free fluid.\nLiver measures 145 mm.",
+    smallCyst + "\nLiver shows no additional finding.\nNo free fluid.\nLiver measures 145 mm.",
+    smallCyst + "\nWithout another in liver.\nNo free fluid.\nLiver measures 145 mm.",
+    cleared + "Another in spleen. No other finding in the liver. Liver measures 145 mm.",
+    cleared + "Liver measures 45 mm and another is seen in the liver.",
+    cleared + "Liver measures 45 mm, another is seen in the liver.",
+    cleared + "Other organs are normal. Liver measures 145 mm.",
+    cleared + "Other viscera are normal. Liver measures 145 mm.",
+    cleared + "Other structures are normal. Liver measures 145 mm.",
+  ])("a normal scan settles without a later large size linked to a cyst in %j", (findings) => {
+    expect(kidneySettlement(findings)?.state).toBe("settled");
+  });
+
   function timingCase(field: string, shape: string) {
     const text = "".padEnd(20_000, shape);
     if (field === "impression") return afterNormalScan(field, text);
@@ -637,6 +748,8 @@ describe("linked scans", () => {
     ["findings", "Left renal cyst 45 mm\n"],
     ["findings", "Left renal cyst 45 mm "],
     ["findings", "Renal cyst.\nNo free fluid.\n"],
+    ["findings", "Renal cyst 12 mm. Another in liver. No free fluid. Liver measures 29 mm."],
+    ["findings", "Cyst. Another. Liver. Four cm. Similar. Kidney. 45 mm. "],
     ["findings", "Right renal cyst.\nRight kidney is normal.\n"],
     ["findings", "cyst\n"],
     ["findings", "four cm\n"],
