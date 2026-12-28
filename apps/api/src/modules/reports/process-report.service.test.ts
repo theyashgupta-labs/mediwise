@@ -3398,6 +3398,7 @@ test.each([
   { name: "visible risk", other: ["Hemoglobin", 7, "g/dL", "13-17", 1], status: "optimal" },
   { name: "vital", measurement: ["systolic_bp", 110, "mmHg", "115-125"] },
   { name: "study", measurement: ["liver_length", 13, "cm", "10-12"] },
+  { name: "text measurement", measurement: ["cbd_diameter", "8-9", "mm", "<7"] },
   { name: "no catalog range", measurement: ["p_axis", 65, "deg", "10-60"] },
   { name: "unknown measurement", unknown: true },
   { name: "child scale", age: 8, row: ["Eosinophils", 4.5, "10^3/uL", "0-500", 1] },
@@ -3457,6 +3458,41 @@ test.each([
   expect(read.output.verdict.includes("Nothing needs to move first")).toBe(
     example.status === "optimal" && !example.other,
   );
+});
+
+test.each([
+  ["Lymphocytes", 30, "Lymphocytes (Atypical)"],
+  ["Neutrophils", 60, "Neutrophils (Band)"],
+] as const)("%s keep a qualified repeat unchecked", async (name, value, qualified) => {
+  const primary = [name, value, "%", null, 1];
+  const repeat = [qualified, 3, "%", null, 1];
+  const count = ["Neutrophils", 4.2, "10^3/uL", "2-7", 1];
+  const read = await readLabRows([primary, repeat, count]);
+  expect(read.markerRows).toMatchObject([
+    { value, status: "optimal" },
+    { value: 3, status: null, calibratedLow: null, calibratedHigh: null },
+    { value: 4.2, status: "optimal" },
+  ]);
+  const flagged = await readLabRows([primary, [qualified, 3, "%", "0-2", 1], count]);
+  expect(flagged.markerRows).toMatchObject([
+    { value, status: "optimal" },
+    { value: 3, status: null },
+    { value: 4.2, status: null },
+  ]);
+  const reversed = await readLabRows([repeat, primary]);
+  expect(reversed.markerRows[0]).toMatchObject({ value: 3, status: "risk" });
+});
+
+test("an abnormal hemoglobin repeat leaves a moved count unchecked", async () => {
+  const read = await readLabRows([
+    ["Hemoglobin", 14, "g/dL", null, 1],
+    ["Hemoglobin", 9, "g/dL", null, 1],
+    ["Neutrophils", 4.2, "10^3/uL", "2-7", 1],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "hemoglobin", status: "optimal" },
+    { markerKey: "neutrophils_abs", status: null },
+  ]);
 });
 
 test("printed flags keep extra counts visible even without a catalog warning", async () => {
@@ -3541,6 +3577,11 @@ test("different abnormal white cell prints retain their own values and statuses"
   expect(normals.markerRows).toHaveLength(1);
   const equivalent = await readLabRows([low, ["ANC", 0.8, "10^3/uL", null, 1]]);
   expect(equivalent.markerRows).toHaveLength(1);
+  const rounded = await readLabRows([
+    ["Neutrophils", 812, "cells/cumm", null, 1],
+    ["Absolute neutrophil count", 812, "cells/cumm", null, 1],
+  ]);
+  expect(rounded.markerRows).toMatchObject([{ value: 0.812, status: "risk" }]);
   const percentages = await readLabRows([
     ["Neutrophils", 60, "%", null, 1],
     ["Neutrophils", 90, "%", null, 1],

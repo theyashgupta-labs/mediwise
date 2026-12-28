@@ -74,17 +74,34 @@ export function runEngine(input: EngineInput): EngineOutput {
   return assessReport(input).output;
 }
 
+function uncheck(result: MarkerResult) {
+  result.status = "unknown";
+  result.calibrated = null;
+  result.deviation = 0;
+}
+
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
-  const evaluate = (item: Normalised) => {
+  const abnormal = (result: MarkerResult) => result.status === "watch" || result.status === "risk";
+  const evaluate = (
+    item: Normalised,
+    primary?: { whiteCell: Normalised["whiteCell"]; result: MarkerResult },
+  ) => {
     const row = assess(item, input.profile);
-    const hiddenFlag =
-      item.doubtfulRange && row.result.status !== "watch" && row.result.status !== "risk";
+    if (item.whiteCell?.qualified && primary?.whiteCell && !primary.whiteCell.qualified) {
+      uncheck(row.result);
+    }
+    const canPromote =
+      item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
+    const hiddenFlag = abnormal(row.result)
+      ? primary && !abnormal(primary.result) && !canPromote
+      : item.doubtfulRange;
     return { ...row, whiteCell: item.whiteCell, hiddenFlag };
   };
-  const assessed = normalised.map(evaluate);
-  const repeated = repeats.map(evaluate);
+  const assessed = normalised.map((item) => evaluate(item));
+  const positions = new Map(assessed.map(({ entry }, index) => [entry.key, index]));
+  const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
   const flagged =
@@ -94,16 +111,14 @@ function assessLabs(input: EngineInput) {
   for (const { whiteCell, result } of all) {
     if (!whiteCell) continue;
     if (whiteCell.moved && result.status === "optimal" && (flagged || !result.labRange)) {
-      result.status = "unknown";
-      result.calibrated = null;
-      result.deviation = 0;
+      uncheck(result);
     }
     whiteCells.set(whiteCell.index, result);
   }
   for (const [index, row] of repeated.entries()) {
     if (!row.whiteCell || row.whiteCell.qualified) continue;
     const key = row.entry.key;
-    const position = assessed.findIndex(({ entry }) => entry.key === key);
+    const position = positions.get(key)!;
     const kept = assessed[position]!;
     if (kept.whiteCell?.qualified) continue;
     if (whiteCellRank(key, row.result) > whiteCellRank(key, kept.result)) {

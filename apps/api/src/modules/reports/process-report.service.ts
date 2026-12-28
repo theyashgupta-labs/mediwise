@@ -118,7 +118,7 @@ function foldRepeats<
   const first = new Map<string, Row>();
   const matches = (a: Row, b: Row) =>
     a.markerKey === b.markerKey &&
-    a.value === b.value &&
+    a.value?.toFixed(2) === b.value?.toFixed(2) &&
     a.unit === b.unit &&
     a.status === b.status;
   for (const row of rows) {
@@ -1178,7 +1178,9 @@ function studyValue(measurement: StudyMeasurement): EngineValue {
     markerKey: measurement.key,
     value: measurement.value ?? measurement.valueText ?? "",
     unit: measurement.unit ?? undefined,
-    doubtfulRange: doubtfulRange(measurement.value, measurement.printedRange),
+    doubtfulRange:
+      (measurement.valueText !== null && /\d/.test(measurement.printedRange ?? "")) ||
+      doubtfulRange(measurement.value, measurement.printedRange),
   };
 }
 
