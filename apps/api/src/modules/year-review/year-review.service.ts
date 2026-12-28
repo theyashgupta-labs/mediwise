@@ -6,6 +6,7 @@ import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
+import { hasUncheckedReports } from "../dashboard/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { type NarrativeProblem, validateNarrative } from "../narrative/index.js";
 import {
@@ -89,6 +90,7 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
     from,
     to,
     reportCount: inWindow.length,
+    ...(hasUncheckedReports(inWindow) && { unchecked: true }),
     labCount: labs.size,
     score: {
       from: twoDates ? firstBroad.score : null,
@@ -123,7 +125,9 @@ function engineIntro(review: YearReview) {
   }
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
   if (worse > 0) sentences.push(`${plural(worse, "marker")} moved to a worse status.`);
-  if (moved.length === 0) sentences.push("No marker moved to a different status.");
+  if (!review.unchecked && moved.length === 0) {
+    sentences.push("No marker moved to a different status.");
+  }
   if (stillAtRisk.length > 0) {
     sentences.push(`${plural(stillAtRisk.length, "marker")} kept risk status.`);
   }
@@ -255,7 +259,8 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
   });
   if (!loaded) return null;
   const review = buildYearReview(loaded.reports, loaded.series);
-  return review ? introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review)) : null;
+  if (!review || review.unchecked) return null;
+  return introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
 }
 
 async function loadReview(userId: string, profileId: string) {
@@ -272,6 +277,7 @@ async function loadReview(userId: string, profileId: string) {
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
 async function cachedIntro(profileId: string, review: YearReview, hash: string) {
+  if (review.unchecked) return engineIntro(review);
   const cached = await repo.findIntro(profileId);
   if (cached?.hash !== hash) return null;
   return cached.sentences ?? engineIntro(review);

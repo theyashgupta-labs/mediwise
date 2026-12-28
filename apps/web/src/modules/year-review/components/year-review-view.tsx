@@ -5,6 +5,7 @@ import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
@@ -101,7 +102,8 @@ export function YearReviewView({
   introError,
   onWriteIntro,
 }: YearReviewViewProps) {
-  const t = yearReviewMessages(useT());
+  const catalog = useT();
+  const t = yearReviewMessages(catalog);
   const { score, moved, stillAtRisk, measuredOnce } = review;
   const onceDates = new Set(measuredOnce.map(({ date }) => date));
   const onceDate = onceDates.size === 1 ? measuredOnce[0]?.date : undefined;
@@ -113,6 +115,7 @@ export function YearReviewView({
   return (
     <div className="space-y-10 print:space-y-6">
       <div className="space-y-6">
+        {review.unchecked && <p>{trendsMessages(catalog).watch.unchecked}</p>}
         {review.intro ? (
           <p className="max-w-measure text-lg text-pretty">{review.intro.join(" ")}</p>
         ) : (
@@ -149,13 +152,15 @@ export function YearReviewView({
         </Section>
       )}
 
-      <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
-        {stillAtRisk.length > 0 ? (
-          <ChangeList items={stillAtRisk} status={false} />
-        ) : (
-          <p className="text-muted-foreground">{t.risk.empty}</p>
-        )}
-      </Section>
+      {(!review.unchecked || stillAtRisk.length > 0) && (
+        <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
+          {stillAtRisk.length > 0 ? (
+            <ChangeList items={stillAtRisk} status={false} />
+          ) : (
+            <p className="text-muted-foreground">{t.risk.empty}</p>
+          )}
+        </Section>
+      )}
 
       {measuredOnce.length > 0 && (
         <Section

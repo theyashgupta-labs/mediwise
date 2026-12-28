@@ -65,14 +65,15 @@ The app pins `@supabase/auth-js` to version 2.120.1. After an API 401, the `sign
 ### Billing records after account deletion
 
 - We keep paid orders for tax records and credits for accurate accounts. Unpaid orders also stay.
-- Account deletion clears `payment_orders.user_id` before `credits_ledger.user_id` and `credits_ledger.note` in the same transaction. Operator notes can identify people.
+- Account deletion clears `payment_orders.user_id` and then `credits_ledger.user_id` in the same transaction.
+- If a payment order has a refund but no purchase, the refund note keeps only the amount in paise. The row has no account ID and the note has no payment ID. Deletion clears all other ledger notes, including operator notes.
 - Payment and refund webhooks read the account ID under the order lock. A late webhook preserves the empty account ID.
 - A refund row's `note` stores the amount in paise and the ID of the refunded payment. A refund webhook can write it after account deletion.
 - The purchase row's `note` can store Cashfree IDs and amounts in paise for extra payments on the same order. A webhook, a payment check or the operator command can write the note after account deletion. These IDs reveal no more about the buyer than `payment_ref` does.
 - The ledger keeps `report_id` to distinguish report refunds from payment refunds. It keeps `payment_order_id` for accounting.
 - The `storage_deletions` queue keeps `userId/reportId` paths for at least 130 minutes and until removal succeeds. During that time, `report_id` can link a ledger row to the account.
 - Orders keep their IDs. The ledger keeps payment and refund IDs in `payment_ref`. We use these IDs and `provider_payment_id` to match provider events. Cashfree receives the order ID with the account ID and can link order and payment IDs to people.
-- Migration 0035 applies the same cleanup to earlier account deletions. It matches the SHA-256 of each UTF-8 account ID against account entries in `deletion_log`.
+- Migration 0035 cleared every ledger note for earlier account deletions that it matched, including pending refund amounts. It matched the SHA-256 of each UTF-8 account ID against account entries in `deletion_log`.
 - It also deletes grades through `assistant_questions.user_id`. The backfill cannot match accounts once their deletion log entries expire.
 - The `assistant:review` tally excludes grades from deleted accounts. Record critical findings separately without personal data.
 

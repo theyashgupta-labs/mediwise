@@ -78,6 +78,7 @@ vi.mock("./payments.repo.js", () => {
       store.ledger.filter((row) => row.orderId === id && row.userId === userId),
     findOrderById: vi.fn(async (id: string) => store.orders.find((order) => order.id === id)),
     recordPurchase: async (order: Order, paymentId: string) => {
+      const start = store.ledger.length;
       const inserted = insertLedger(order, order.credits, "purchase", paymentId);
       const result = paymentRule(order, rowsFor(order), paymentId);
       if (!result.purchase) return false;
@@ -87,9 +88,9 @@ vi.mock("./payments.repo.js", () => {
         store.ledger.at(-1)!.note = note;
       }
       for (const status of result.statusWrites) order.status = status;
-      if (!inserted) return Boolean(result.adjustments.length);
-      order.providerPaymentId = paymentId;
-      return true;
+      if (inserted) order.providerPaymentId = paymentId;
+      if (store.ledger.length === start) return false;
+      return { credits: store.ledger.slice(start).reduce((sum, row) => sum + row.delta, 0) };
     },
     recordRefund: async (
       order: Order,

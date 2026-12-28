@@ -10,6 +10,7 @@ import {
   jobs,
   profiles,
   readUsage,
+  reportFiles,
   reports,
   userKeys,
 } from "../../db/schema.js";
@@ -43,6 +44,93 @@ beforeAll(async () => {
 
 beforeEach(() => {
   create.mockReset();
+});
+
+async function savedPanel(verdict: string) {
+  const owner = randomUUID();
+  const panel = dense[0]!;
+  const marker = panel.markers.find((row) => !row.derived && row.status === "optimal")!;
+  const saved = { ...panel, verdict, markers: [marker] };
+  const { reportIds } = await insertDenseHistory(owner, [saved]);
+  return { owner, reportId: reportIds[0]! };
+}
+
+test.each(["raw_image", "other"] as const)(
+  "report detail replaces a saved all-clear for a %s page without rewriting the verdict",
+  async (pageClass) => {
+    const verdict = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+    const { owner, reportId } = await savedPanel(verdict);
+    await db.insert(reportFiles).values({
+      reportId,
+      storagePath: `${reportId}.pdf`,
+      mime: "application/pdf",
+      size: 1,
+      pageClasses: ["lab_panel", pageClass],
+    });
+    const cipher = await cipherFor(owner);
+    const sentences = [
+      { text: "All 1 markers sit in your calibrated ranges.", markerKeys: [] },
+      { text: "Nothing needs to move first.", markerKeys: [] },
+    ];
+    const narrative = { sections: [{ heading: "The headline", sentences }] };
+    await db
+      .update(reports)
+      .set({ narrative: cipher.encryptJson(narrative) })
+      .where(eq(reports.id, reportId));
+    const detail = await getReportDetail(owner, reportId);
+    expect
+      .soft(detail.verdict)
+      .toBe("1 of 1 markers sit in your calibrated ranges. We could not check 1 page.");
+    const headline = detail.narrative?.sections.find(
+      (section) => section.heading === "The headline",
+    );
+    const text = headline?.sentences.map((sentence) => sentence.text);
+    expect.soft(text ?? []).not.toContain("Nothing needs to move first.");
+    const [stored] = await db
+      .select({ verdict: reports.verdict })
+      .from(reports)
+      .where(eq(reports.id, reportId));
+    expect(stored?.verdict).toBe(verdict);
+  },
+);
+
+test("report detail warns when a failed re-read dropped a file", async () => {
+  const verdict = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+  const { owner, reportId } = await savedPanel(verdict);
+  const file = { reportId, mime: "application/pdf", size: 1 };
+  await db.insert(reportFiles).values([
+    { ...file, storagePath: `${reportId}/lab.pdf`, pageClasses: ["lab_panel"] },
+    {
+      ...file,
+      storagePath: `${reportId}/dropped.pdf`,
+      pageIndex: 1,
+      pageClasses: null,
+      skipReason: "identity",
+    },
+  ]);
+  expect((await getReportDetail(owner, reportId)).verdict).toBe(
+    "1 of 1 markers sit in your calibrated ranges. We could not check 1 page.",
+  );
+});
+
+test.each([
+  { saved: "1 study page", films: 1, expected: "1 page" },
+  { saved: "2 study pages", films: 1, expected: "2 pages" },
+  { saved: "1 study page", films: 2, expected: "2 pages" },
+])("the larger count wins for $saved and $films films", async ({ saved, films, expected }) => {
+  const summary = "1 of 1 markers sit in your calibrated ranges.";
+  const verdict = `${summary} We could not check ${saved}.`;
+  const { owner, reportId } = await savedPanel(verdict);
+  await db.insert(reportFiles).values({
+    reportId,
+    storagePath: `${reportId}.pdf`,
+    mime: "application/pdf",
+    size: 1,
+    pageClasses: ["lab_panel", ...Array.from({ length: films }, () => "raw_image" as const)],
+  });
+  expect((await getReportDetail(owner, reportId)).verdict).toBe(
+    `${summary} We could not check ${expected}.`,
+  );
 });
 
 test("the picker gets the newest 100 non-draft reports in descending creation order", async () => {

@@ -5,6 +5,7 @@ import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
 import { useT } from "@/common/hooks/use-locale";
 import { episodesMessages } from "@/config/messages/episodes";
+import { trendsMessages } from "@/config/messages/trends";
 import type { Status } from "@/common/utils/status";
 import { formatValue } from "@/modules/markers";
 import { episodeDays, formatEpisodeDate, studyLabel } from "../config/episodes";
@@ -81,6 +82,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
   return (
     <div className="space-y-8 lg:space-y-10">
       <div className="space-y-6">
+        {episode.unchecked && <p>{trendsMessages(t).watch.unchecked}</p>}
         <section aria-label={text.summary}>
           <p className="max-w-measure text-lg text-pretty" data-testid="episode-summary">
             {episode.summary.join(" ")}
@@ -126,7 +128,12 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         )}
       </Section>
 
-      <Section id="episode-repeated" title={text.repeated.title} count={repeated.length}>
+      <Section
+        id="episode-repeated"
+        title={text.repeated.title}
+        count={repeated.length}
+        className={episode.unchecked && !repeated.length ? "hidden" : undefined}
+      >
         {repeated.length > 0 ? (
           <div data-card className="rounded-xl border bg-card" data-testid="episode-repeated">
             <CappedList items={repeated} itemKey={(marker) => marker.markerKey}>
@@ -162,7 +169,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
               }}
             </CappedList>
           </div>
-        ) : (
+        ) : episode.unchecked ? null : (
           <p className="text-muted-foreground">{text.repeated.empty}</p>
         )}
       </Section>
@@ -197,6 +204,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         id="episode-outstanding"
         title={text.outstanding.title}
         count={outstandingRows.length}
+        className={episode.unchecked && !outstandingRows.length ? "hidden" : undefined}
         description={outstandingRows.length > 0 ? text.outstanding.description : undefined}
       >
         {outstandingRows.length > 0 ? (
@@ -205,7 +213,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
               {(item) => item.row}
             </CappedList>
           </div>
-        ) : (
+        ) : episode.unchecked ? null : (
           <p className="text-muted-foreground">{text.outstanding.empty}</p>
         )}
       </Section>

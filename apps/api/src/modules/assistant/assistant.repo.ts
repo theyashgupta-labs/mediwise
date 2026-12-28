@@ -2,7 +2,12 @@ import type { AssistantAnswer } from "@mediwise/shared";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount } from "../../db/deleted-accounts.js";
-import { findQuestionCounts, type QuestionCounts, visitDate } from "../../db/fragments.js";
+import {
+  findQuestionCounts,
+  type QuestionCounts,
+  reportPageFiles,
+  visitDate,
+} from "../../db/fragments.js";
 import {
   type AssistantReviewVerdict,
   assistantQuestions,
@@ -55,6 +60,7 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
         tier: reports.tier,
         coverage: reports.coverage,
         verdict: reports.verdict,
+        pageFiles: reportPageFiles,
         patterns: reports.patterns,
         episodeId: reports.episodeId,
       })

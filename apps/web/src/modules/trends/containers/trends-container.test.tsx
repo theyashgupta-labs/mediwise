@@ -75,6 +75,25 @@ test("the trends list shows 10 rows without suggestions, and Show all reveals th
 });
 
 test.each(["en", "hi"] as const)(
+  "Trends warns in %s when no marker is shared and a page is unchecked",
+  async (locale) => {
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 2,
+        categories: [],
+        markers: [],
+        attention: [],
+        unchecked: true,
+      }),
+    });
+    await renderApp("/trends", { locale });
+    const t = messages[locale].trends;
+    expect(await screen.findByText(t.list.noSharedTitle)).toBeTruthy();
+    expect(screen.getByText(t.watch.unchecked)).toBeTruthy();
+  },
+);
+
+test.each(["en", "hi"] as const)(
   "an empty watch list in %s replaces the all-clear only when unchecked is true",
   async (locale) => {
     const warning =

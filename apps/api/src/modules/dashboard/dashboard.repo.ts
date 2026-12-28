@@ -1,6 +1,11 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { canRetryReport, openReport, reportFileNames } from "../../db/fragments.js";
+import {
+  canRetryReport,
+  openReport,
+  reportFileNames,
+  reportPageFiles,
+} from "../../db/fragments.js";
 import { findings, profiles, reportMarkers, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 
@@ -49,6 +54,7 @@ export async function listLatestDoneReports(ownerUserId: string, profileId: stri
       tier: reports.tier,
       coverage: reports.coverage,
       verdict: reports.verdict,
+      pageFiles: reportPageFiles,
       mappedCount,
     })
     .from(reports)
