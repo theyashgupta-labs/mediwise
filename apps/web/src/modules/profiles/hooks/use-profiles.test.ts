@@ -3,7 +3,6 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import * as download from "@/common/utils/download";
 import { queryClient } from "@/config/query-client";
 import { fakeNetwork, resetApp, selfProfile } from "@/test/render-app";
 import { ensureProfiles, useProfileCsv, useProfiles } from "./use-profiles";
@@ -33,7 +32,19 @@ test("the profile CSV file name uses the local date after midnight in Kolkata", 
   fakeNetwork({
     [`GET /profiles/${selfProfile.id}/export.csv`]: () => new Response("marker,value\n"),
   });
-  const downloadFile = vi.spyOn(download, "downloadFile").mockImplementation(() => undefined);
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => "blob:export",
+      revokeObjectURL,
+    }),
+  );
+  const downloads: (string | null)[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+  click.mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.getAttribute("download"));
+  });
   const { result } = renderHook(useProfileCsv, {
     wrapper: ({ children }) =>
       createElement(QueryClientProvider, { client: queryClient }, children),
@@ -43,8 +54,6 @@ test("the profile CSV file name uses the local date after midnight in Kolkata", 
     await result.current.mutateAsync(selfProfile);
   });
 
-  expect(downloadFile).toHaveBeenCalledWith(
-    expect.anything(),
-    `mediwise-${selfProfile.name}-values-2026-03-05.csv`,
-  );
+  await waitFor(() => expect(revokeObjectURL).toHaveBeenCalled(), { timeout: 2500 });
+  expect(downloads).toEqual([`mediwise-${selfProfile.name}-values-2026-03-05.csv`]);
 });

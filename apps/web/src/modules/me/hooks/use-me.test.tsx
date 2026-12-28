@@ -1,9 +1,8 @@
 /** @vitest-environment jsdom */
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, screen, within } from "@testing-library/react";
+import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import * as download from "@/common/utils/download";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import {
@@ -151,7 +150,19 @@ test("the account JSON file name uses the local date after midnight in Kolkata",
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-03-04T20:00:00Z"));
   fakeNetwork({ "GET /me/export": () => ({ me, files: [] }) });
-  const downloadFile = vi.spyOn(download, "downloadFile").mockImplementation(() => undefined);
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => "blob:export",
+      revokeObjectURL,
+    }),
+  );
+  const downloads: (string | null)[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+  click.mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.getAttribute("download"));
+  });
   const { result } = renderHook(useMeMutations, {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -162,5 +173,6 @@ test("the account JSON file name uses the local date after midnight in Kolkata",
     await result.current.download.mutateAsync();
   });
 
-  expect(downloadFile).toHaveBeenCalledWith(expect.anything(), "mediwise-export-2026-03-05.json");
+  await waitFor(() => expect(revokeObjectURL).toHaveBeenCalled(), { timeout: 2500 });
+  expect(downloads).toEqual(["mediwise-export-2026-03-05.json"]);
 });
