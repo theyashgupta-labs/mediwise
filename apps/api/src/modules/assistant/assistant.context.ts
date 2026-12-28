@@ -11,10 +11,11 @@ import {
   mergeEcg,
   otherEcgReadings,
   type PatternMatch,
-  patternText,
   rankReportFindings,
   reopenedAlert,
   repeatMarkerDays,
+  repeatReadings,
+  reportPattern,
   reportVerdict,
   restoreReportFindings,
   retestDueDate,
@@ -468,13 +469,15 @@ function render(
     const withheld = engineMarkers.some(
       (row) => row.markerKey === "free_t4" && isFlaggedOptimal(row),
     );
-    for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(
-        pattern,
-        "en",
+    const readings = [
+      ...engineMarkers,
+      ...repeatReadings(
         engineMarkers,
-        withheld,
-      );
+        snapshot.findings.filter((row) => row.reportId === engine.id),
+      ),
+    ];
+    for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
+      const { name, whatItSuggests, whatToDo } = reportPattern(pattern, readings, "en", withheld);
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);

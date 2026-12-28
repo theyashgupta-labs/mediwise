@@ -1,4 +1,8 @@
-import { catalogWithStudiesByKey as entries } from "../catalog/index.js";
+import {
+  bloodSugarCopy,
+  catalogWithStudiesByKey as entries,
+  reportPattern,
+} from "../catalog/index.js";
 import { round } from "../normalise.js";
 import { bySeverity, withUnit } from "../rank.js";
 import type {
@@ -183,8 +187,14 @@ export function evaluatePatterns(output: Pick<EngineOutput, "markers" | "derived
  * @remarks
  * A pattern matches when all its required conditions hold and at least `minMatches` conditions hold in total.
  */
-export function runPatterns(output: Pick<EngineOutput, "markers" | "derived">): PatternMatch[] {
-  return evaluatePatterns(output).matches;
+export function runPatterns(
+  output: Pick<EngineOutput, "markers" | "derived">,
+  readings = output.markers,
+): PatternMatch[] {
+  return evaluatePatterns(output).matches.map((match) => {
+    if (match.key !== "prediabetes") return match;
+    return { ...match, askDoctor: reportPattern(match, readings).askDoctor };
+  });
 }
 
 /** Checks the link patterns, which join a printed study result with the markers of the same visit. */
@@ -212,6 +222,10 @@ export function buildDoctorQuestions(
     .filter((result) => result.status === "risk")
     .sort((a, b) => bySeverity({ result: a }, { result: b }))
     .map(riskQuestion);
-  const questions = new Set([...matches.flatMap((match) => match.askDoctor), ...markerQuestions]);
+  const copy = bloodSugarCopy(results);
+  const questions = new Set([
+    ...matches.flatMap((match) => match.askDoctor.map(copy.replace)),
+    ...markerQuestions,
+  ]);
   return [...questions].slice(0, maxDoctorQuestions);
 }

@@ -62,6 +62,7 @@ const store = vi.hoisted(() => {
     facts: [] as Record<string, unknown>[],
     reviews: [] as { questionId: string; verdict: string }[],
     findVisits: vi.fn(),
+    listFindings: vi.fn(async () => [] as Record<string, unknown>[]),
     findProfileById: vi.fn(),
     findOwnedEpisode: vi.fn(),
     listEpisodeReports: vi.fn(),
@@ -96,6 +97,7 @@ const store = vi.hoisted(() => {
 vi.mock("./assistant.repo.js", () => store.repo);
 vi.mock("../findings/findings.repo.js", () => ({
   findVisits: store.findVisits,
+  listFindings: store.listFindings,
   findVisit: async () => ({ visit: repeat.earlier }),
 }));
 vi.mock("../episodes/episodes.repo.js", () => ({
@@ -1754,4 +1756,33 @@ test("a budget-limited save preserves the paid retry after report deletion", asy
   await ask("same");
   expect(store.create).toHaveBeenCalledTimes(3);
   expect(charges).toEqual([true, false, false]);
+});
+
+test.each(["question", "finding"])("a sugar chip reads repeat risk from a %s", async (source) => {
+  const rows = await store.repo.findCiteRows("alice");
+  const pattern = {
+    key: "prediabetes",
+    name: "Prediabetes range",
+    askDoctor:
+      source === "question"
+        ? ["A blood sugar value is at risk status. What should I do about this result?"]
+        : [],
+  };
+  if (source === "finding") {
+    store.facts = [
+      { reportId: ids.report, markerKey: "hba1c", status: "watch", value: 6, unit: "%" },
+    ];
+    store.listFindings.mockResolvedValueOnce([
+      { kind: "risk", title: "HbA1c 7 % has risk status", citedKeys: ["hba1c"], citedStudyIds: [] },
+    ]);
+  }
+  store.repo.findCiteRows.mockResolvedValueOnce({
+    ...rows,
+    reports: [{ ...rows.reports[0]!, patterns: [pattern] }],
+  });
+  store.day = [
+    question("q1", "alice", [{ kind: "pattern", reportId: ids.report, target: "prediabetes" }]),
+  ];
+  const [item] = await loadReviewDay("2026-10-13", () => true);
+  expect(item!.sentences[0]!.cites[0]?.label).toBe("Blood sugar");
 });

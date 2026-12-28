@@ -10,6 +10,7 @@ import {
   markers,
   repeatsMarker,
   rowTrendDirection,
+  sameScale,
   studyMarkers,
   type TextLocale,
   toCanonical,
@@ -106,6 +107,21 @@ function valueInUnit(
     : null;
 }
 
+function readingDirection(
+  entry: Marker,
+  from: number,
+  to: number,
+  row: StoredRow,
+  history?: { baseline: StoredRow; skipped: StoredRow[] },
+) {
+  const move = (low: number | null, high: number | null) =>
+    rowTrendDirection(entry, from, to, row, { low, high }, history);
+  const calibrated = move(row.calibratedLow ?? null, row.calibratedHigh ?? null);
+  if (!isWhiteCell(entry.key) || row.status !== null) return calibrated;
+  const unbounded = move(null, null);
+  return calibrated === "worsening" || unbounded === "worsening" ? "worsening" : "stable";
+}
+
 /** Normalises a printed lab name, so case and spacing alone never read as another lab. */
 function labKey(name: string | null) {
   return name?.trim().toLowerCase().replace(/\s+/g, " ") || null;
@@ -181,20 +197,13 @@ function toSeries(
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
   const direction = () => {
     if (!last || !previous) return "stable" as const;
-    const history = {
+    return readingDirection(entry, previous.value, last.value, last.row, {
       baseline: previous.row,
       skipped: [
         ...previous.laterUploads,
         ...groups.slice(previous.index + 1, last.index).flat(),
       ].map(({ row }) => row),
-    };
-    const move = (bounds: typeof optimal) =>
-      rowTrendDirection(entry, previous.value, last.value, last.row, bounds, history);
-    const calibrated = move(optimal);
-    if (!isWhiteCell(entry.key) || last.row.status !== null) return calibrated;
-    const unbounded = move({ low: null, high: null });
-    if (unbounded === "worsening" || calibrated === "worsening") return "worsening" as const;
-    return "stable" as const;
+    });
   };
   return {
     markerKey: entry.key,
@@ -400,6 +409,8 @@ export async function compareReports(
     const statusB = rowB ? statusOf(rowB) : null;
     const unit = rowB?.unit ?? rowA?.unit ?? null;
     const valueA = rowA ? valueInUnit(entry, rowA, unit, rowB) : null;
+    const warningBaseline =
+      valueA ?? (rowA && sameScale(entry, rowA.unit, unit) ? rowA.value : null);
     return [
       {
         markerKey: key,
@@ -415,13 +426,12 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(
-          rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA,
-          statusB,
-          typeof valueA === "number" && rowB && rowB.value !== null
-            ? { ...rowB, markerKey: key, from: valueA, to: rowB.value }
-            : undefined,
-        ),
+        verdictChange:
+          typeof warningBaseline === "number" &&
+          typeof rowB?.value === "number" &&
+          readingDirection(entry, warningBaseline, rowB.value, rowB) === "worsening"
+            ? ("worsened" as const)
+            : verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
       },
     ];
   });
