@@ -742,6 +742,7 @@ test("a missing report shows the not-found page without a retry button", async (
   familyNetwork({ [`GET /reports/${report.id}`]: () => problem(404) });
   await renderApp(`/reports/${report.id}`);
   await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.getByRole("link", { name: messages.en.shell.notFound.home })).toBeTruthy();
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
 });
 
@@ -753,6 +754,7 @@ test("a 404 on refetch replaces the cached report with the not-found page", asyn
   deleted = true;
   await act(() => queryClient.refetchQueries({ queryKey: ["reports", report.id], exact: true }));
   await screen.findByRole("heading", { name: messages.en.shell.notFound.title });
+  expect(screen.getByRole("link", { name: messages.en.shell.notFound.home })).toBeTruthy();
   expect(screen.queryByTestId("report-done")).toBeNull();
   expect(screen.queryByRole("button", { name: messages.en.common.retry })).toBeNull();
 });
