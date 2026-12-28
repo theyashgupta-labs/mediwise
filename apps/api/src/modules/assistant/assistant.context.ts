@@ -123,6 +123,8 @@ export type Snapshot = {
   episodes: SnapshotEpisode[];
 };
 
+type ContextSettlement = Settlement & { study?: SnapshotStudy };
+
 export type ContextRef = {
   cite: AssistantCite;
   fact: string;
@@ -132,12 +134,13 @@ export type ContextRef = {
   keys?: string[];
   text?: string;
   quotes?: string[];
-  settlement?: Settlement;
+  studies?: SnapshotStudy[];
+  settlement?: ContextSettlement;
 };
 export type AssistantContext = {
   text: string;
   refs: Map<string, ContextRef>;
-  settled: Settlement[];
+  settled: ContextSettlement[];
   cuts: string[];
 };
 
@@ -384,6 +387,7 @@ function render(
     (a, b) =>
       byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
   );
+  const studyById = new Map(studies.map((study) => [study.id, study]));
   const perReport = new Map<string, number>();
   for (const study of studies) {
     const count = (perReport.get(study.reportId) ?? 0) + 1;
@@ -530,6 +534,7 @@ function render(
         .filter((ref) => refs.has(ref)),
       ...finding.citedStudyIds.flatMap((studyId) => studyRef.get(studyId) ?? []),
     ];
+    const citedStudies = finding.citedStudyIds.flatMap((id) => studyById.get(id) ?? []);
     const confirmed = settlements.get(finding);
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
@@ -544,6 +549,7 @@ function render(
         : { kind: "report", reportId: finding.reportId, target: null },
       fact,
       dates: [report.date, ...(confirmed ? [confirmed.date] : [])],
+      studies: citedStudies.length === finding.citedStudyIds.length ? citedStudies : undefined,
       numbers: numbersIn(`${finding.title} ${body}${later}`),
     });
   }
@@ -583,6 +589,7 @@ function render(
       ],
       names: [study.kind, study.bodyRegion ?? "", study.labName ?? report.labName ?? ""],
       keys: study.measurements.map(({ key }) => key),
+      studies: [study],
       quotes: [
         ...quoted(study.impression),
         ...quoted(study.result),
@@ -604,7 +611,10 @@ function render(
     );
   const settled = snapshot.findings.flatMap((finding) => {
     const settlement = settlements.get(finding);
-    return settlement?.state === "settled" ? [{ finding, settlement }] : [];
+    if (settlement?.state !== "settled") return [];
+    const [id] = finding.citedStudyIds;
+    const study = id && !settlement.markerKey ? studyById.get(id) : undefined;
+    return [{ finding, settlement: study ? { ...settlement, study } : settlement }];
   });
   if (links.length + settled.length > 0) lines.push("", "Linked reports and settled results:");
   let linkCount = 0;

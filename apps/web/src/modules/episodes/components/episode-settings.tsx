@@ -43,10 +43,15 @@ export function EpisodeSettings({
   onDelete,
 }: EpisodeSettingsProps) {
   const t = episodesMessages(useT()).settings;
-  const [name, setName] = useState(savedName);
-  const [note, setNote] = useState(savedNote ?? "");
+  const [nameDraft, setNameDraft] = useState<string>();
+  const [noteDraft, setNoteDraft] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  const name = nameDraft ?? savedName;
+  const note = noteDraft ?? savedNote ?? "";
   const changed = name.trim() !== savedName || note.trim() !== (savedNote ?? "");
+
+  if (!busy && nameDraft === savedName) setNameDraft(undefined);
+  if (!busy && noteDraft === (savedNote ?? "")) setNoteDraft(undefined);
 
   function openDeleteDialog() {
     if (deleteFailed) onClearDeleteError();
@@ -60,6 +65,8 @@ export function EpisodeSettings({
         className="space-y-4 rounded-xl border bg-card p-6"
         onSubmit={(event) => {
           event.preventDefault();
+          setNameDraft(nameDraft?.trim());
+          setNoteDraft(noteDraft?.trim());
           onSave({ name: name.trim(), note: note.trim() });
         }}
       >
@@ -67,8 +74,8 @@ export function EpisodeSettings({
           id="episode-settings"
           name={name}
           note={note}
-          onNameChange={setName}
-          onNoteChange={setNote}
+          onNameChange={setNameDraft}
+          onNoteChange={setNoteDraft}
         />
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !changed || !name.trim()}>

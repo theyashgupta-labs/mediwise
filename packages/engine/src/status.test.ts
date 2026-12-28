@@ -124,9 +124,29 @@ describe("deviation", () => {
     expect(deviation(135, closed)).toBe(0.5);
   });
 
+  test("a value just below the optimal bound keeps a negative deviation", () => {
+    expect(deviation(29.99, closed)).toBe(-0.001);
+  });
+
+  test("a value just above the optimal bound keeps a positive deviation", () => {
+    expect(deviation(100.01, closed)).toBe(0.001);
+  });
+
   test("a one-sided range measures against the bound itself", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
+
+  test.each([
+    [20, 30, 13, 0.588],
+    [50, 30, 13, -2.176],
+    [0.5, 0, 0, Infinity],
+    [-0.5, 0, 0, -Infinity],
+  ])(
+    "a range with reversed or equal bounds keeps the plain quotient for %s (%s to %s)",
+    (value, optimalLow, optimalHigh, expected) => {
+      expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
+    },
+  );
 });
 
 describe("trendDirection", () => {
@@ -136,6 +156,10 @@ describe("trendDirection", () => {
     expect(trendDirection("both", 130, 133, 0, band)).toBe("improving");
     expect(trendDirection("both", 150, 155, 0, band)).toBe("worsening");
     expect(trendDirection("both", 138, 142, 0, band)).toBe("stable");
+  });
+
+  test("urine creatinine worsens when it falls from 19.9 to 19.7", () => {
+    expect(trendDirection("both", 19.9, 19.7, 1, { low: 20, high: 300 })).toBe("worsening");
   });
 
   test("a move that stays inside the optimal range is stable, whatever the direction", () => {
