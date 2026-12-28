@@ -6,6 +6,7 @@ import { updateJob } from "../jobs/jobs.repo.js";
 import { reportUsage, usageTotals } from "../modules/extraction/index.js";
 import { saveTranslation, translationStamp } from "../modules/reports/reports.repo.js";
 import { db } from "./client.js";
+import { retireJobs } from "./fragments.js";
 import { jobs, profiles, readUsage, reports, userKeys } from "./schema.js";
 import { forgetUserKey } from "./user-keys.js";
 
@@ -15,6 +16,17 @@ const counts = {
   cachedInputTokens: 12,
   cacheWriteTokens: 13,
   outputTokens: 14,
+};
+
+const allCounts = {
+  ...counts,
+  longInputTokens: 1,
+  longCachedInputTokens: 2,
+  longCacheWriteTokens: 3,
+  longOutputTokens: 4,
+  unrecordedCalls: 5,
+  unrecordedInputTokens: 6,
+  unrecordedOutputTokens: 7,
 };
 
 async function fixture() {
@@ -150,6 +162,108 @@ test("the backfill skips other jobs, JSON null and extra text", async () => {
     await tx.execute(sql.raw(backfill));
     const rows = await tx.select().from(readUsage).where(inArray(readUsage.id, jobIds));
     expect(rows).toEqual([{ id, reportId, createdAt, usage }]);
+    tx.rollback();
+  });
+  await expect(transaction).rejects.toBeInstanceOf(TransactionRollbackError);
+});
+
+test("retiring a legacy job removes rejections and keeps the newer read counts", async () => {
+  const { id, reportId } = await fixture();
+  const translate = { ...counts, rejections: ["test reason"] };
+  const usage = { ...reportUsage(), extract: counts, translate };
+  const kept = {
+    ...usage,
+    extract: { ...counts, inputTokens: 32 },
+    translate: { ...counts, outputTokens: 45 },
+  };
+  const userId = randomUUID();
+  const transaction = db.transaction(async (tx) => {
+    await tx.insert(jobs).values({ id, kind: "process_report", payload: { reportId }, usage });
+    await tx.update(readUsage).set({ usage: kept }).where(eq(readUsage.id, id));
+    await retireJobs(tx, eq(jobs.id, id), userId);
+    const [retired] = await tx.select().from(jobs).where(eq(jobs.userId, userId));
+    expect(retired?.usage).toEqual({ ...usage, translate: counts });
+    const [read] = await tx.select().from(readUsage).where(eq(readUsage.id, id));
+    expect(read?.usage).toEqual(kept);
+    tx.rollback();
+  });
+  await expect(transaction).rejects.toBeInstanceOf(TransactionRollbackError);
+});
+
+test("a read keeps long and unrecorded counts and excludes rejected and dropped text", async () => {
+  const { id, reportId, rows } = await fixture();
+  const extract = { ...allCounts, rejections: ["test reason"], dropped: ["test text"] };
+  const usage = { ...reportUsage(), extract };
+  await db.insert(jobs).values({ id, kind: "process_report", payload: { reportId }, usage });
+  const [read] = await rows();
+  expect(read?.usage).toEqual({ ...usage, extract: allCounts });
+});
+
+test.each([false, true])(
+  "a late job save updates extraction and keeps the saved translation (older translation = %s)",
+  async (legacy) => {
+    const { id, reportId, rows } = await fixture();
+    const usage = { ...reportUsage(), extract: counts, ...(legacy && { translate: counts }) };
+    const job = { id, attempts: 0 };
+    await db.insert(jobs).values({
+      ...job,
+      kind: "process_report",
+      status: "running",
+      payload: { reportId },
+      usage,
+    });
+    const translate = { ...counts, outputTokens: 42 };
+    await saveTranslation(reportId, { hi: { status: "done", text: {} } }, translate, () => false);
+    const late = { ...usage, extract: { ...counts, inputTokens: 33 } };
+    await updateJob(job, { status: "done", error: null, ...usageTotals(late), usage: late }, false);
+    const [read] = await rows();
+    expect(read?.usage).toEqual({ ...late, translate });
+  },
+);
+
+test("the field migration blocks job writes until its transaction ends", async () => {
+  const migration = new URL("./migrations/0037_read_usage_fields.sql", import.meta.url);
+  const statements = readFileSync(migration, "utf8").split("--> statement-breakpoint");
+  const transaction = db.transaction(async (tx) => {
+    for (const statement of statements) await tx.execute(sql.raw(statement));
+    const write = db.transaction(async (writer) => {
+      await writer.execute(sql`SET LOCAL lock_timeout = '250ms'`);
+      await writer.insert(jobs).values({ id: randomUUID(), kind: "other", payload: {} });
+      writer.rollback();
+    });
+    await expect(write).rejects.toSatisfy((error: unknown) => {
+      const cause = error instanceof Error ? (error.cause ?? error) : error;
+      return cause instanceof Error && "code" in cause && cause.code === "55P03";
+    });
+    tx.rollback();
+  });
+  await expect(transaction).rejects.toBeInstanceOf(TransactionRollbackError);
+});
+
+test("the backfill restores counts and preserves translations and unrelated rows", async () => {
+  const migration = new URL("./migrations/0037_read_usage_fields.sql", import.meta.url);
+  const backfill = readFileSync(migration, "utf8")
+    .split("--> statement-breakpoint")
+    .find((statement) => statement.trimStart().startsWith("UPDATE public.read_usage"));
+  if (!backfill) throw new Error("Missing read_usage field backfill");
+
+  const { id, otherId, reportId } = await fixture();
+  const payload = { reportId };
+  const extract = { ...allCounts, rejections: ["test reason"], dropped: ["test text"] };
+  const usage = { ...reportUsage(), extract, translate: counts };
+  const kept = { ...usage, extract: counts, translate: { ...counts, outputTokens: 40 } };
+  const transaction = db.transaction(async (tx) => {
+    await tx.insert(jobs).values([
+      { id, kind: "process_report", payload, usage },
+      { id: otherId, kind: "other", payload, usage },
+    ]);
+    await tx.update(readUsage).set({ usage: kept }).where(eq(readUsage.id, id));
+    await tx.insert(readUsage).values({ id: otherId, reportId, usage: kept });
+    await tx.execute(sql.raw(backfill));
+    const [read] = await tx.select().from(readUsage).where(eq(readUsage.id, id));
+    expect(read?.usage).toEqual({ ...kept, extract: allCounts });
+    const [other] = await tx.select().from(readUsage).where(eq(readUsage.id, otherId));
+    expect(other?.usage).toEqual(kept);
     tx.rollback();
   });
   await expect(transaction).rejects.toBeInstanceOf(TransactionRollbackError);

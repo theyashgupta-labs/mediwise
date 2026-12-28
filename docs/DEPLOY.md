@@ -728,6 +728,157 @@ Set `note` to null for all other rows you clear.
 
 Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage` and a trigger on `jobs`, and drops nothing.
 
+### Read usage fields (0037)
+
+Migration `0037_read_usage_fields` changes two functions and copies missing counts from jobs into existing reads.
+You can deploy the API before or after this migration.
+Get the maintainer's approval first. Apply the migration at a quiet time.
+
+Apply the migration before 2027-01-25. After that date, the migration might miss some older counts.
+The retention job deletes eligible finished jobs more than 30 days after their last update.
+It keeps jobs from the current month and covered jobs with an existing report.
+
+The migration locks `jobs`. Job writes wait until the transaction ends.
+If the migration cannot get the lock within 10 seconds, PostgreSQL stops the migration and rolls back the transaction.
+Run the migration again after a lock timeout. Keep the existing backup for the retry.
+
+#### Before the migration
+
+Open the Supabase SQL editor as `postgres`. Make a copy of `read_usage` with row level security.
+
+```sql
+begin;
+create table public.read_usage_before_0037 as table public.read_usage;
+alter table public.read_usage_before_0037 enable row level security;
+commit;
+```
+
+Check the owner of each function.
+
+```sql
+select p.proname, pg_get_userbyid(p.proowner) as owner_name
+from pg_proc p
+where p.oid in (
+  'public.keep_read_usage()'::regprocedure,
+  'public.read_usage_numbers(jsonb)'::regprocedure
+);
+```
+
+The migration role must be able to act as each owner.
+For a rollback, `postgres` must also be able to act as each owner.
+
+Run this read-only query as `postgres`.
+Record all six values.
+
+```sql
+select
+  (select max(created_at) from drizzle.__drizzle_migrations) as newest,
+  position('TG_OP' in pg_get_functiondef('public.keep_read_usage()'::regprocedure)) > 0 as has_tg_op,
+  (
+    select count(*)
+    from public.jobs j
+    join public.read_usage r on r.id = j.id
+    where j.kind = 'process_report'
+      and jsonb_typeof(j.usage) = 'object'
+      and exists (
+        select 1
+        from jsonb_each(case when jsonb_typeof(j.usage) = 'object' then j.usage else '{}'::jsonb end) as step
+        cross join unnest(array[
+          'inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens',
+          'longInputTokens', 'longCachedInputTokens', 'longCacheWriteTokens', 'longOutputTokens',
+          'unrecordedCalls', 'unrecordedInputTokens', 'unrecordedOutputTokens'
+        ]) as field(name)
+        where step.key <> 'translate'
+          and nullif(step.value -> field.name, 'null'::jsonb)
+              is distinct from (r.usage -> step.key -> field.name)
+      )
+  ) as differing_pairs,
+  (select count(*) from public.read_usage) as read_count,
+  coalesce(sum((s.value ->> 'inputTokens')::bigint), 0) as input_tokens,
+  coalesce(sum((s.value ->> 'outputTokens')::bigint), 0) as output_tokens
+from public.read_usage r
+cross join lateral jsonb_each(r.usage) as s;
+```
+
+- Stop unless `newest` is `1798257424107`, the journal timestamp for `0036`. The command `db:migrate` applies every pending migration.
+- Expect `has_tg_op` to be `false`. The function `keep_read_usage` must not contain `TG_OP`.
+- The query counts each pair once if any of the eleven fields differ. It excludes `translate` because the read can have newer translation counts.
+- Reads of deleted or retired jobs have no job with the same ID. The query excludes these reads. The migration cannot restore their missing counts.
+- The token totals include all steps, including `translate`.
+
+#### Apply the migration
+
+Run these commands from the repository root.
+
+```sh
+cd apps/api
+(set -a; . ./.env.prod; set +a; pnpm db:migrate)
+```
+
+#### After the migration
+
+Run the same read-only query again as `postgres`. Check the results against the recorded values.
+
+- Expect `newest` to be `1798329600000`, the journal timestamp for `0037`.
+- Expect `has_tg_op` to be `true`. The function `keep_read_usage` must contain `TG_OP`.
+- Expect `differing_pairs` to be `0`.
+- Expect the same values for `read_count`, `input_tokens` and `output_tokens` if no reads or translations occurred between checks.
+
+Reads and translations between checks can change these totals. The totals can increase or decrease.
+Do not roll back the migration solely because a total changed.
+
+If `differing_pairs` exceeds `0`, run this repair as `postgres`. Job writes wait during the repair.
+
+```sql
+begin;
+LOCK TABLE public.jobs IN SHARE ROW EXCLUSIVE MODE;
+UPDATE public.read_usage r
+SET usage = r.usage || public.read_usage_numbers(j.usage - 'translate')
+FROM public.jobs j
+WHERE j.id = r.id
+  AND j.kind = 'process_report'
+  AND jsonb_typeof(j.usage) = 'object'
+  AND r.usage IS DISTINCT FROM (r.usage || public.read_usage_numbers(j.usage - 'translate'));
+commit;
+```
+
+Run the read-only query again after the repair. Expect `differing_pairs` to be `0`.
+
+After all checks pass, remove the backup with `DROP TABLE public.read_usage_before_0037;`.
+
+#### Restore the functions from 0036
+
+For a rollback, run this SQL in the Supabase SQL editor as `postgres`.
+After a rollback, a later job save can remove the extra keys and newer `translate` counts.
+Drizzle still lists `0037` as applied. A new migration must apply the fix and copy the counts again.
+
+```sql
+begin;
+
+CREATE OR REPLACE FUNCTION public.read_usage_numbers(usage jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(jsonb_object_agg(step.key, jsonb_strip_nulls(jsonb_build_object(
+    'model', step.value->'model',
+    'inputTokens', step.value->'inputTokens',
+    'cachedInputTokens', step.value->'cachedInputTokens',
+    'cacheWriteTokens', step.value->'cacheWriteTokens',
+    'outputTokens', step.value->'outputTokens'
+  ))), '{}'::jsonb)
+  FROM jsonb_each(usage) AS step;
+$$;
+
+CREATE OR REPLACE FUNCTION public.keep_read_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.read_usage (id, report_id, usage, created_at)
+  VALUES (NEW.id, NEW.payload->>'reportId', public.read_usage_numbers(NEW.usage), NEW.created_at)
+  ON CONFLICT (id) DO UPDATE SET usage = EXCLUDED.usage;
+  RETURN NEW;
+END;
+$$;
+
+commit;
+```
+
 ## Roll back
 
 - Web: Cloudflare Pages, the project, Deployments. Open the last good production deploy, click the menu, Rollback to this deployment. This does not rebuild.
