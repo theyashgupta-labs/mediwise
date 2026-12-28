@@ -856,6 +856,12 @@ describe("linked scans", () => {
     expect(kidneySettlement(report.findings, cystAlert)?.state ?? "open").toBe(report.expected);
   });
 
+  test("a report with many blank lines settles the right renal cyst alert without throwing", () => {
+    const findings =
+      "Right kidney measures 103 x 46 mm." + "\n".repeat(19_000) + "no cyst is seen.";
+    expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
+  });
+
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
   const collectionSeen = "A collection is seen in the upper pole. ";
@@ -880,6 +886,7 @@ describe("linked scans", () => {
     "A 45 mm collection free of internal echoes is seen in the right kidney.",
     collectionSeen + "Rest of the renal parenchyma is normal. It measures 45 mm.",
     "A 45 mm vascular structure is seen in the right kidney.",
+    "A 45 mm anechoic structure is seen in the right kidney.",
     "A collection measuring approx. 45 mm is seen.",
     "SOL in rt. kidney measuring 45 mm.",
     "A collection measuring\n45 x 30 mm is seen in the right kidney.",
@@ -977,6 +984,8 @@ describe("linked scans", () => {
     "The 45 mm collection in the right kidney has resolved.",
     "A 12 mm collection is seen in the lower pole, right kidney measures 102 x 44 mm.",
     kidneySize + ", renal sinus structures are preserved.",
+    "Right kidney is normal in size and structure. It measures 102 x 44 mm.",
+    "Right kidney is normal in size, shape and structure. It measures 102 x 44 mm.",
     kidneySize + ", no calculus, hydronephrosis or collection is seen.",
     "No calculus, mass or collection is seen. It measures 102 x 44 mm.",
     kidneySize + ", vascular structures are preserved.",

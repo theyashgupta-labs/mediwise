@@ -599,7 +599,9 @@ function hasLargeReportedFinding(text: string) {
   let pending = false;
   let allowLargest = false;
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas|max|dia|diam)\./gi, "$1");
-  const joined = normalized.replace(/\r?\n[ \t]*(?=[a-z\d])/g, " ");
+  const joined = normalized.replace(/(?:\r?\n[ \t]*)+/g, (run, offset: number) =>
+    /[a-z\d]/.test(normalized[offset + run.length] ?? "") ? " " : run,
+  );
   if (joined !== normalized && hasLargeReportedFinding(joined)) return true;
   for (const sentence of sentencesOf([normalized])) {
     const digits = writtenSizesToDigits(sentence).replace(sharedUnit, "$1$2");
@@ -620,6 +622,14 @@ function hasLargeReportedFinding(text: string) {
       for (const noun of part.matchAll(sized ? measuredFinding : unsizedFinding)) {
         const before = part.slice(0, noun.index);
         if (noun[0] === "structures" && anatomicalStructure.test(before)) continue;
+        if (
+          noun[0] === "structure" &&
+          /\bnormal (?:in )?(?:(?:size|shape|position|echotexture|echogenicity|contour|outline)(?:, (?:and )?| and ))*$/.test(
+            before,
+          )
+        ) {
+          continue;
+        }
         const prefix = before.replace(persistentFinding, "");
         if (negation.test(prefix) || linkOnlyNegation.test(prefix)) continue;
         const after = part.slice(noun.index + noun[0].length);
