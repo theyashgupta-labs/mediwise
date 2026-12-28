@@ -53,6 +53,7 @@ export function DashboardContainer() {
     latest && episodes.isLoading && !episodes.isFetched && episodes.failureCount === 0;
   const isEmpty = data?.recent.length === 0;
   const lastFailed = data?.recent[0]?.status === "failed" ? data.recent[0] : undefined;
+  const retryMatches = retry.variables === lastFailed?.id;
   const [birthPromptDismissed, dismissBirthPrompt] = useDismissedForSession(
     "approximateBirthPromptDismissed",
   );
@@ -105,8 +106,8 @@ export function DashboardContainer() {
         {lastFailed && (
           <ReportFailed
             message={lastFailed.error ?? text.readFailed}
-            retrying={retry.isPending}
-            retryError={retry.error?.message}
+            retrying={retryMatches && retry.isPending}
+            retryError={retryMatches ? retry.error?.message : undefined}
             onRetry={lastFailed.canRetry ? () => retry.mutate(lastFailed.id) : undefined}
           />
         )}

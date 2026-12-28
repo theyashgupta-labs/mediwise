@@ -9,6 +9,7 @@ import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   fakeNetwork,
+  familyNetwork,
   memberProfile,
   me,
   never,
@@ -1096,6 +1097,42 @@ function twoProfileNetwork(self: () => object, member: object) {
     [`GET /profiles/${memberProfile.id}/questions`]: () => [],
   });
 }
+
+test.each(["failed", "pending"])(
+  "Home keeps a %s retry on the original report after a profile switch",
+  async (state) => {
+    const first = { ...overview.recent[0], status: "failed" };
+    const second = {
+      ...first,
+      id: "00000000-0000-4000-8000-0000000000c2",
+      error: "The sample report could not be read.",
+    };
+    familyNetwork({
+      "GET /dashboard": ({ path }) => ({
+        ...dashboard,
+        latest: null,
+        recent: [path.includes(memberProfile.id) ? second : first],
+      }),
+      "GET /dashboard/family": () => [],
+      [`POST /reports/${reportId}/retry`]: state === "pending" ? never : () => problem(500),
+    });
+    await renderApp("/");
+    const retry = { name: messages.en.report.readAgain };
+    await userEvent.click(await screen.findByRole("button", retry));
+    if (state === "pending") {
+      await waitFor(() =>
+        expect(screen.getByRole("button", retry)).toHaveProperty("disabled", true),
+      );
+    } else {
+      await screen.findByText(messages.en.common.requestFailed);
+    }
+
+    await switchProfile(/Ravi Rao/);
+    await screen.findByText(second.error);
+    expect(screen.queryByText(messages.en.common.requestFailed)).toBeNull();
+    expect(screen.getByRole("button", retry)).toHaveProperty("disabled", false);
+  },
+);
 
 describe("state that outlives the data on Home", () => {
   const t = messages.en.dashboard;
