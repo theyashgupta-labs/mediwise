@@ -83,7 +83,7 @@ export const shareViewLimit = hourlyLimit({
   key: clientIp,
   detail: {
     en: "We received too many requests for shared links in the last hour. Try again later.",
-    hi: "यह लिंक एक घंटे में बहुत बार खोला गया। बाद में फिर से कोशिश करें।",
+    hi: "पिछले एक घंटे में शेयर लिंक के लिए हमें बहुत ज़्यादा अनुरोध मिले। बाद में फिर से कोशिश करें।",
   },
 });
 
