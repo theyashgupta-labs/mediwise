@@ -843,8 +843,10 @@ describe("linked scans", () => {
     expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
   });
 
-  function kidneySettlement(findings: string) {
-    const { current, visit } = kidneyStudies("Right kidney", findings);
+  const cystAlert = { ...kidneyAlert, impression: "Right renal cyst 45 mm." };
+
+  function kidneySettlement(findings: string, earlierScan = kidneyAlert) {
+    const { current, visit } = sideStudies("Right kidney", findings, earlierScan);
     return settleFinding(alert, current, [visit]);
   }
 
@@ -854,16 +856,42 @@ describe("linked scans", () => {
   const overlappingSizes =
     "A 12 mm-sized one, the left one measuring 45 mm is seen in the left kidney.";
 
+  const spleenReference = "One measuring 45 mm is seen in the spleen.";
+  const sizedOne = "A 45 mm-sized one is seen in the liver.";
+  const pairedFoci = [
+    "Both the kidneys show anechoic foci. The left one measures 45 mm.",
+    "Both kidneys show 2 anechoic foci. The left one measures 45 mm.",
+    "Both kidneys are normal in size and show anechoic foci. The left one measures 45 mm.",
+  ];
   const measuredReferences = [
     "The left one measuring 45 mm is seen in the left kidney.",
     "Anechoic foci are seen in both kidneys. The left one measures 45 mm.",
-    "One measuring 45 mm is seen in the spleen.",
+    spleenReference,
   ];
+
+  test("a large splenic reference leaves a renal calculus alert settled", () => {
+    expect(kidneySettlement(spleenReference, kidneyAlert)?.state).toBe("settled");
+  });
+
+  test.each(pairedFoci)(
+    "a large focus after a cyst keeps the calculus alert open in %j",
+    (line) => {
+      expect(kidneySettlement(cleared + line)).toBeUndefined();
+    },
+  );
+
+  test("a second measured focus keeps both cyst and calculus alerts open after one scan", () => {
+    const findings =
+      cleared +
+      "Both the kidneys show anechoic foci. A sized round small smooth oval sized left one measuring, right one measuring forty one mm is seen in the right kidney.";
+    expect(kidneySettlement(findings, cystAlert)).toBeUndefined();
+    expect(kidneySettlement(findings, kidneyAlert)).toBeUndefined();
+  });
 
   describe.each(["findings", "impression", "result"] as const)("follow-up %s", (field) => {
     function cystSettlement(text: string) {
       const { current, visits } = afterNormalScan(field, text);
-      const study = { ...current.studies[0]!, impression: "Right renal cyst 45 mm." };
+      const study = { ...current.studies[0]!, ...cystAlert };
       return settleFinding(alert, { ...current, studies: [study] }, visits);
     }
 
@@ -873,7 +901,7 @@ describe("linked scans", () => {
       ),
       "A larger anechoic one measuring 45 mm is seen in the liver.",
       "One measuring 45 mm is seen in the liver.",
-      "A 45 mm-sized one is seen in the liver.",
+      sizedOne,
       "The liver shows 45 mm and 12 mm ones.",
       "The liver shows 45 and 12 mm ones.",
       "The liver shows a 45 mm, thin walled, similar focus.",
@@ -902,13 +930,19 @@ describe("linked scans", () => {
       "No calculus is seen, however both kidneys show anechoic foci. The left one measures 45 mm.",
       "Foci are also noted within bilateral kidneys. The left one measures 45 mm.",
       "Each kidney has a small round thin-walled anechoic focus. The left one measures 45 mm.",
+      ...pairedFoci,
+      "Anechoic foci are seen in both kidneys. A 45 mm-sized one is seen, left one measures less and right one is normal.",
+      "The kidney shows a sized one, sized left one is seen in kidney measuring, left one measuring 45 mm.",
       "The kidney shows a sized one, sized left one is seen in kidney measuring sized one, left one measuring 45 mm.",
     ])("a large measured finding keeps the cyst alert open in %j", (line) => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
     });
 
-    test("a size on the line after the cyst keeps the alert open", () => {
-      expect(cystSettlement("Right renal cyst.\nIt measures 45 mm.")).toBeUndefined();
+    test.each([
+      "Right renal cyst.\nIt measures 45 mm.",
+      smallCyst + " Right kidney measures 45 mm.",
+    ])("a measurement after the cyst keeps the alert open in %j", (text) => {
+      expect(cystSettlement(text)).toBeUndefined();
     });
 
     test("the lesion rule blocks settlement when negation follows the noun", () => {
@@ -916,8 +950,64 @@ describe("linked scans", () => {
       expect(cystSettlement(cleared + line)).toBeUndefined();
     });
 
-    test.each(measuredReferences)("a small or unrelated reference settles in %j", (line) => {
+    test.each(measuredReferences)("a small reference settles after a cyst in %j", (line) => {
       expect(cystSettlement(cleared + line.replace("45", "29"))?.state).toBe("settled");
+    });
+
+    test.each([
+      ...measuredReferences,
+      sizedOne,
+      "A larger 45 mm anechoic one.",
+      "One measures 4.5 cm.",
+      "An anechoic focus measuring 45 mm is seen in the spleen.",
+      "A 45 mm anechoic area is seen in the liver.",
+      "One measures 30 mm.",
+      "An anechoic focus measuring approximately 45 mm is seen in the spleen.",
+      "An anechoic area measuring 3 to 4 cm is seen in the liver.",
+      "Anechoic areas measuring 45 mm are seen in the liver.",
+      "An anechoic area is seen in the liver measuring 45 mm.",
+      "The spleen shows 45 mm and 12 mm foci.",
+      "A 45 mm one is seen in the liver, the other one is tiny.",
+      "Liver: 45 mm anechoic area.",
+      "Right kidney: 45 mm anechoic focus in the upper pole.",
+      "Spleen: 4.5 cm hypoechoic focus.",
+      "Two anechoic foci are seen in the right kidney. One measures 12 mm, the other one measures 45 mm.",
+      "An anechoic area is seen in the right lobe of the liver measuring 45 mm.",
+      "Anechoic foci are seen in the liver measuring 45 mm.",
+      "Right kidney measures 98 mm. Two anechoic areas are seen in the liver. The right one measures 45 mm.",
+    ])("a large finding keeps the alert open without naming a cyst in %j", (line) => {
+      expect(cystSettlement(line)).toBeUndefined();
+    });
+
+    test.each([
+      "One measuring 29 mm is seen in the spleen.",
+      "A 29 mm anechoic area is seen in the liver.",
+      "Right kidney measures 98 mm.",
+      "Right kidney measures 98 x 42 mm. Liver measures 145 mm.",
+      "Liver measures 14.5 cm, similar area of fatty sparing.",
+      "Right kidney measures 98 x 42 mm with a small area of scarring.",
+      "Right kidney measures 98 mm and the left one 102 mm.",
+      "Left kidney measures 102 mm, the right one 98 mm.",
+      "The right kidney measures 98 mm, the left one measures 101 mm.",
+      "Other solid organs are normal. Liver measures 145 mm.",
+      "The other kidney is normal. Kidney measures 105 mm.",
+      "Spleen measures 95 mm with one small splenunculus.",
+      "No larger ones are seen. Liver measures 145 mm.",
+      "Two probes were used. A 45 mm one gave clear views.",
+      "Two calibration targets were checked. A 4 cm round one was visible.",
+      "Liver: 145 mm\nFocal area of fatty sparing is seen.",
+      "Spleen is 110 mm in length without any focal area.",
+      "Right kidney measures 98 mm. The other one measures 102 mm.",
+      "Liver: 145 mm in span, focal area of fatty sparing.",
+      "Spleen: 110 mm in length without any focal area.",
+      "Right kidney measures 98 mm. No focal area is seen. The left one measures 102 mm.",
+      "Left ovary: 3.1 x 1.8 cms\nBoth adnexal areas are clear",
+      "Both kidneys measure 98 mm, small area of scarring.",
+      "Right kidney is 98 mm, the left one is 102 mm.",
+      "Uterus is 75 x 40 x 35 mm, adnexal area is clear.",
+      "Liver is 145 mm in span, one small calcified granuloma.",
+      "Right kidney measures 98 mm. Cortical thickness is preserved. The left one measures 102 mm.",
+    ])("a small finding or organ size leaves the cyst alert settled in %j", (line) => {
       expect(cystSettlement(line)?.state).toBe("settled");
     });
 
@@ -927,6 +1017,12 @@ describe("linked scans", () => {
       "A 45 mm-sized one was selected from the gel pads.",
       "The markers were checked. A 4 cm-sized one was used.",
       "Calibration used a 45 mm-sized one.",
+    ])("an equipment size leaves the cyst alert settled in %j", (line) => {
+      expect(cystSettlement(cleared + line)?.state).toBe("settled");
+      expect(cystSettlement(line)?.state).toBe("settled");
+    });
+
+    test.each([
       "Uterine fibroid measures 45 mm.",
       "Two uterine fibroids, the largest 45 mm.",
       "Liver measures 145 mm.",
@@ -962,12 +1058,21 @@ describe("linked scans", () => {
       "Both kidneys are normal. The left one is seen in their normal position measuring 101 mm.",
       "Foci are seen in both ovaries. Right ovary measures approximately 32 mm. The left one measures 34 mm.",
       "Both kidneys show no focal areas. The left one measures 101 mm.",
+      "Both the kidneys are normal. The left one measures 101 mm.",
+      "Both kidneys are normal in size and show no focal areas. The left one measures 101 mm.",
     ])("the cyst alert stays settled for %j", (line) => {
       expect(cystSettlement(cleared + line)?.state).toBe("settled");
     });
 
+    if (field === "impression") {
+      test("an intervening liver measurement keeps the split cyst size open", () => {
+        expect(cystSettlement("Liver cyst 45\nLiver measures 14 mm.\nmm")).toBeUndefined();
+      });
+    }
+
     if (field !== "findings") {
       test.each([
+        "No residual renal cyst is seen. Right kidney measures 98 mm.",
         "Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
         "Right renal cyst 12 mm, Bosniak 1.",
         "Right renal cyst 10 to 12 mm.",
@@ -976,6 +1081,7 @@ describe("linked scans", () => {
         "Liver measures 145 mm. Right renal cyst 12 mm. Follow-up ultrasound after 6 months.",
         "Liver measures 145 mm. Right renal cyst 12 mm, Bosniak 1.",
         "Right renal cyst 12 mm. Liver measures 145 mm.",
+        "Liver measures 145 mm. " + smallCyst,
       ])("unrelated numbers leave the alert settled in %j", (text) => {
         expect(cystSettlement(text)?.state).toBe("settled");
       });
@@ -1052,9 +1158,26 @@ describe("linked scans", () => {
     "The liver shows 45 x 20 mm, smooth, round, identical ones.",
     "Other organs are normal. Two 3 cm ones are seen in the liver.",
     "A 4.5 cm one is seen in the liver. It is identical to the first.",
+    "A larger 45 x 30 mm one is seen in the liver.",
+    "A smaller 2 x 3 cm one is seen in the liver.",
+    "An identical 2.5x3.1x2 cm one is seen in the liver.",
+    "A 45 mm, thin walled, similar one in the liver.",
+    "A four and a half cm, thin walled and similar one in the liver.",
+    "A larger 45 mm x 30 mm one is seen in the liver.",
+    "A larger 45 by 30 mm one is seen in the liver.",
+    "A larger 45-mm one is seen in the liver.",
+    "A larger, 45 x 30 mm one is seen in the liver.",
+    "A larger (45 x 30 mm) one is seen in the liver.",
+    "The other kidney is normal. A 45 mm one is seen.",
+    "Other solid organs are normal. A 45 mm one is seen in the liver.",
+    "A 45 mm, thin walled, similar one.",
+    "Many more, a hundred and 45 (45) mm similar one.",
+    "A 45 mm in the liver, thin walled, similar one.",
+    "A 45 mm, in the liver, similar one.",
   ])("a measured reference to a previous cyst keeps the alert open in %j", (description) => {
     expect(kidneySettlement(cleared + description)).toBeUndefined();
-    expect(kidneySettlement(description)?.state).toBe("settled");
+    expect(kidneySettlement(description, cystAlert)).toBeUndefined();
+    expect(kidneySettlement(description, kidneyAlert)?.state).toBe("settled");
   });
 
   test.each([
@@ -1122,7 +1245,7 @@ describe("linked scans", () => {
     "Probe tenderness is noted. One measuring 45 mm is visualized in the liver.",
     "A larger anechoic one measuring 45 mm is seen in the liver.",
     "One measuring 45 mm is seen in the liver.",
-    "A 45 mm-sized one is seen in the liver.",
+    sizedOne,
     "The liver shows 45 mm and 12 mm ones.",
     "The liver shows a 45 mm, thin walled, similar focus.",
     "A smaller round, thin-walled anechoic one measuring 4.5 x 2 cm is seen in the liver.",
@@ -1136,9 +1259,10 @@ describe("linked scans", () => {
     "The liver shows 3 x 2 cm and 12 mm ones.",
     "The liver shows a 4 cm, smooth, thin walled, identical area.",
     "The liver shows a four cm, round, thin-walled, smaller focus.",
-  ])("a measured finding in %j keeps the alert open only after a cyst", (description) => {
+  ])("a measured finding in %j keeps the cyst alert open", (description) => {
     expect(kidneySettlement(cleared + description)).toBeUndefined();
-    expect(kidneySettlement(description)?.state).toBe("settled");
+    expect(kidneySettlement(description, cystAlert)).toBeUndefined();
+    expect(kidneySettlement(description, kidneyAlert)?.state).toBe("settled");
   });
 
   test("a similar lesion keeps the alert open even without a previous cyst", () => {
@@ -1155,31 +1279,15 @@ describe("linked scans", () => {
 
   const delayedSite = "Another is seen. It is thin walled. It is in the liver.";
   test.each([
-    "A larger 45 x 30 mm one is seen in the liver.",
-    "A smaller 2 x 3 cm one is seen in the liver.",
-    "An identical 2.5x3.1x2 cm one is seen in the liver.",
     "2 more are seen in the liver." + liverSize,
     "Four more are seen in the liver. No free fluid. Liver measures 30 mm.",
-    "A 45 mm, thin walled, similar one.",
-    "A 45 mm, thin walled, similar one in the liver.",
-    "A four and a half cm, thin walled and similar one in the liver.",
     delayedSite + liverSize,
-    "A larger 45 mm x 30 mm one is seen in the liver.",
-    "A larger 45 by 30 mm one is seen in the liver.",
-    "A larger 45-mm one is seen in the liver.",
-    "A larger, 45 x 30 mm one is seen in the liver.",
-    "A larger (45 x 30 mm) one is seen in the liver.",
     "Many more are seen in the liver. The largest measures 45 mm.",
-    "Many more, a hundred and 45 (45) mm similar one.",
     "A couple more are seen in the liver, largest 45 mm.",
-    "A 45 mm in the liver, thin walled, similar one.",
-    "A 45 mm, in the liver, similar one.",
     "Another is seen. Spleen is bulky. It is in the liver. Liver measures 45 mm.",
     "Another is seen, away from the kidney. It is in the liver and measures 45 mm.",
     "Seven more are seen in the liver. Liver measures 45 mm.",
     "2 more views of the liver were obtained. A thin walled one is seen. It measures 45 mm.",
-    "The other kidney is normal. A 45 mm one is seen.",
-    "Other solid organs are normal. A 45 mm one is seen in the liver.",
   ])("a large second cyst keeps the alert open in %j", (description) => {
     expect(kidneySettlement(cleared + description)).toBeUndefined();
     expect(kidneySettlement(description)?.state).toBe("settled");
@@ -1386,6 +1494,14 @@ describe("linked scans", () => {
     "arm leg knee shoulder ankle wrist hand 3cm one; ";
 
   test.each([
+    ...["findings", "impression"].flatMap((field) =>
+      [
+        "One measuring 29 mm. ",
+        "one measures 3cm: ",
+        "29 mm, thin, one; ",
+        "Right kidney measures 98 mm. The left one measures 29 mm. ",
+      ].map((shape) => [field, shape, "cyst"]),
+    ),
     ["impression", cleared + "One measuring 29 mm is seen in the spleen. Spleen length 95 mm. "],
     ["findings", cleared + overlappingSizes + " "],
     ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. 95 mm. "],
@@ -1434,8 +1550,9 @@ describe("linked scans", () => {
     ["findings", "cyst two point five "],
   ])(
     "20,000 characters of %s repeating %j take under 2000 ms on a CI runner with coverage",
-    (field, shape) => {
+    (field, shape, kind) => {
       const { current, visits } = timingCase(field, shape);
+      if (kind === "cyst") current.studies[0] = { ...current.studies[0]!, ...cystAlert };
       const start = Date.now();
       settleFinding(alert, current, visits);
       expect(Date.now() - start).toBeLessThan(2000);
