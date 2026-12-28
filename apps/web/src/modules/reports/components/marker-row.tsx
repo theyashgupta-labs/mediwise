@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { RangeBar } from "@/common/components/range-bar";
 import { StatusBadge } from "@/common/components/status-badge";
+import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
 import { markerLink } from "../config/report";
 import type { MarkerRow as MarkerRowData } from "../types";
 import { MarkerValue } from "./marker-value";
@@ -14,6 +16,7 @@ const toBar = (range: MarkerRowData["labRange"]) =>
   range ? { low: range.low ?? undefined, high: range.high ?? undefined } : undefined;
 
 export function MarkerRow({ reportId, marker }: MarkerRowProps) {
+  const text = reportMessages(useT()).markers;
   const showBar = marker.value !== null && (marker.labRange || marker.calibratedRange);
   return (
     <Link
@@ -29,6 +32,9 @@ export function MarkerRow({ reportId, marker }: MarkerRowProps) {
         <span className="block text-sm text-muted-foreground sm:truncate">
           {marker.description}
         </span>
+        {marker.unreadLabRange && (
+          <span className="block text-sm break-words">{text.unreadLabRange}</span>
+        )}
       </span>
       <MarkerValue
         value={marker.value}

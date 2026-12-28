@@ -36,7 +36,9 @@ export function useReports(profileId: string | undefined) {
   return useInfiniteQuery({
     queryKey: ["reports", "list", profileId],
     queryFn: async ({ client, queryKey, pageParam }) => {
-      const page = await dropRefused(client, queryKey, getReports(profileId ?? "", pageParam));
+      const page = await dropRefused(client, queryKey, getReports(profileId ?? "", pageParam), {
+        keepOnRateLimit: true,
+      });
       const cached = client.getQueryData<InfiniteData<typeof page>>(queryKey);
       await invalidateIfReportFinished(
         client,

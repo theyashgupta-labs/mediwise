@@ -5,7 +5,6 @@ import {
   buildPatternTrends,
   buildSuggestions,
   catalogWithStudiesByKey,
-  hasUnreadableLabRanges,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -24,7 +23,7 @@ import { pageLimitMessage, problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
 import { loadSequences, settleReport } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { savedReportPages } from "../reports/index.js";
+import { reportChecks, savedReportPages } from "../reports/index.js";
 import * as repo from "./dashboard.repo.js";
 
 const recentLimit = 5;
@@ -249,7 +248,8 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     markers: mergeEcg(visit.markers, studiesOf(visit.reportId), visit.date).markers,
   }));
   const overview = buildOverview(visits, findings.alerts, locale);
-  if (allDone.some(({ verdict }) => hasUnreadableLabRanges(verdict ?? ""))) {
+  const { unchecked: latestUnchecked, ...warning } = reportChecks(allDone);
+  if (warning.uncheckedCause) {
     overview.patterns = overview.patterns
       .filter(({ change }) => change !== "cleared")
       .map((pattern) => (pattern.change === "improving" ? { ...pattern, change: null } : pattern));
@@ -258,6 +258,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     return {
       latest: null,
       latestUnchecked: false,
+      ...warning,
       newSince: [],
       moveFirst: [],
       ...overview,
@@ -309,7 +310,8 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
       counts,
       deltaSincePrevious,
     },
-    latestUnchecked: hasUncheckedReports(allDone),
+    latestUnchecked,
+    ...warning,
     newSince,
     moveFirst,
     ...overview,

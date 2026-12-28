@@ -193,6 +193,21 @@ test.each(["loaded", "pending"])(
   },
 );
 
+test("a query can keep cached data on a rate limit", async () => {
+  const queryKey = ["reports", "list", "sample"];
+  queryClient.setQueryData(queryKey, ["panel"]);
+  const error = new ProblemError("Rate limit", 429);
+  await expect(
+    queryClient.fetchQuery({
+      queryKey,
+      staleTime: 0,
+      queryFn: () =>
+        dropRefused(queryClient, queryKey, Promise.reject(error), { keepOnRateLimit: true }),
+    }),
+  ).rejects.toBe(error);
+  expect(queryClient.getQueryData(queryKey)).toEqual(["panel"]);
+});
+
 test.each([
   { failure: "network", keep: true },
   { failure: 408, keep: true },

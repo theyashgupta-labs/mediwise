@@ -166,6 +166,7 @@ export const report: Messages["report"] = {
   },
   markers: {
     all: "सभी",
+    unreadLabRange: review("MediWise इस नतीजे की लैब रेंज नहीं पढ़ सका।"),
     filterLabel: "मार्कर फ़िल्टर करें",
     shown: "मार्कर दिख रहे हैं",
     noneInFilter: review("इस रिपोर्ट के किसी मार्कर की यह स्थिति नहीं है।"),

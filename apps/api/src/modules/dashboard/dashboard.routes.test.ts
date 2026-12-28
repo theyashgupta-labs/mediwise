@@ -705,6 +705,7 @@ test("an unreadable lab range on an older report hides only cleared patterns", a
 
   older.verdict =
     "Markers that we could not check: 1. Lab ranges that we could not read: 1. We could not check 1 page.";
+  expect(await body()).toMatchObject({ latestUnchecked: true, uncheckedCause: "both" });
   expect((await body()).patterns).toEqual(patterns.filter(({ change }) => change !== "cleared"));
 });
 
