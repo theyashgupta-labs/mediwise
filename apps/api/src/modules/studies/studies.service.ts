@@ -285,7 +285,7 @@ function strictRangeInUnit(
     const plausible = (n: number) =>
       plausibleSize(key, entry.unit, n * source.factor + (source.offset ?? 0));
     if (plausible(Math.max(low, high))) return undefined;
-    return value === null || value === undefined || plausible(value) ? null : undefined;
+    return value !== null && value !== undefined && plausible(value) ? null : undefined;
   }
 
   const left = scaleOf(word);
@@ -427,6 +427,8 @@ export function shownRange(range: string | null) {
   const match = strictRange(range);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;
+  if ((first && !second) || (!first && second && !/^(mm|cm|ms|s|mv|bpm)$/.test(studyUnit(second))))
+    return originalShownRange(range);
   if (first && second && studyUnit(first) !== studyUnit(second) && boundFactor(first, second) === 1)
     return originalShownRange(range);
   return originalShownRange(range.replace(tilde, " - ")) === null ? null : range;

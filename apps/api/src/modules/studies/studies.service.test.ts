@@ -284,24 +284,16 @@ test.each([
   ["sokolow_lyon", "< 3.5 mV (35 mm)", "mm", "mm", null],
   ["sokolow_lyon", "< 3.5 mV (35 mm)", "mV", "mV", "< 3.5 mV (35 mm)"],
   ["sokolow_lyon", "3.5 mV (< 35 mm)", "mm", "mm", "< 35 mm"],
-  ["qtc_interval", "0.35 - 0.45", "ms", "ms", null],
-  ["qtc_interval", "350-450", "s", "s", null],
   ["qtc_interval", "0.35-0.45", "s", "s", "0.35-0.45"],
   ["qtc_interval", "0.35-0.45", null, null, "0.35-0.45"],
-  ["qtc_interval", "0.35-0.45 (Bazett)", "ms", "ms", null],
   ["pr_interval", "< 10", "ms", "ms", "< 10"],
   ["rr_interval", "< 5000", "ms", "ms", "< 5000"],
-  ["sokolow_lyon", "< 35", "mV", "mV", null],
   ["sokolow_lyon", "< 10", "mV", "mV", "< 10"],
-  ["right_kidney_length", "9-12", "mm", "mm", null],
   ["right_kidney_length", "30-38", "mm", "mm", "30-38"],
   ["spleen_length", "2.5-3.8", "cm", "cm", "2.5-3.8"],
   ["cbd_diameter", "<1.2", "mm", "mm", "<1.2"],
   ["left_kidney_length", "4-40", "cm", "mm", "40-400"],
-  ["spleen_length", "80-120", "cm", "cm", null],
   ["liver_length", "4-40", "cm", "cm", "4-40"],
-  ["portal_vein_diameter", "< 31", "mm", "mm", null],
-  ["cbd_diameter", "< 0.6", "mm", "mm", null],
   ["cbd_diameter", "<7", "mm", "mm", "<7"],
   ["cbd_diameter", "< 0.15", "cm", "mm", "< 1.5"],
   ["sokolow_lyon", "< 3.5 mV", "mm", "mm", null],
@@ -386,13 +378,17 @@ test.each([
   ["qtc_interval", "< 450 milliseconds for men", "s", "< 450 milliseconds for men"],
   ["right_kidney_length", "< 1.3 cm (13 mm)", "mm", "13 mm"],
   ["qtc_interval", "< 0.45 s", null, "< 0.45 s"],
+  ["qtc_interval", "< 0.45", "ms", "< 0.45"],
+  ["sokolow_lyon", "< 35", "mV", "< 35"],
+  [null, "12 ~ 4.7 in", null, "12 ~ 4.7 in"],
+  [null, "12 cm ~ 4.7", null, "12 cm ~ 4.7"],
   [null, "12 cm ~ 4.7 in", null, "12 cm ~ 4.7 in"],
   [null, "up to 12 cm ~ 4.7 in", null, "up to 12 cm ~ 4.7 in"],
   [null, "< 12 cm ~ 4.7 in", null, "< 12 cm ~ 4.7 in"],
 ] as const)(
   "a range the strict step cannot read is shown as main shows it",
   (key, range, unit, expected) => {
-    expect(key ? rangeInUnit(key, range, unit, unit) : shownRange(range)).toBe(expected);
+    expect(key ? rangeInUnit(key, range, unit, unit, null) : shownRange(range)).toBe(expected);
   },
 );
 
@@ -401,6 +397,14 @@ test.each([
   ["qtc_interval", 0.48, "ms", "< 0.45", "< 0.45"],
   ["spleen_length", 13, "mm", "< 12", "< 12"],
   ["spleen_length", 130, "mm", "< 12", null],
+  ["qtc_interval", 410, "ms", "0.35 - 0.45", null],
+  ["qtc_interval", 0.41, "s", "350-450", null],
+  ["qtc_interval", 410, "ms", "0.35-0.45 (Bazett)", null],
+  ["sokolow_lyon", 3, "mV", "< 35", null],
+  ["right_kidney_length", 105, "mm", "9-12", null],
+  ["spleen_length", 10, "cm", "80-120", null],
+  ["portal_vein_diameter", 10, "mm", "< 31", null],
+  ["cbd_diameter", 5, "mm", "< 0.6", null],
 ] as const)(
   "%s checks the printed value %s %s before hiding %s",
   (key, value, unit, range, expected) => {
@@ -411,6 +415,7 @@ test.each([
 test.each([
   ["120 - 90", null],
   ["120~90", null],
+  ["120~90 mm", null],
   ["120mm~90mm", null],
   ["120\u301c90", null],
   ["120\uff5e90", null],
