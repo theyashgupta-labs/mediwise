@@ -225,7 +225,10 @@ test("deleting a visit compares against the next most recent value that remains"
   await deleteReport("owner", "A");
   const expected = buildFindings(b, [previous], []);
   expect(stored[0]!.findings).toMatchObject([
-    { title: expected.findings[0]!.title, body: openFindingFallback },
+    {
+      title: expected.findings[0]!.title,
+      body: "Thyroid stimulating hormone got worse. Ask your doctor what could explain this change.",
+    },
   ]);
   expect(stored[0]!.doctorQuestions).toEqual(expected.doctorQuestions);
 });

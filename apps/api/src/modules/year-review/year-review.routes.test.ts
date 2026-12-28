@@ -221,7 +221,7 @@ const engineText = [
   "This review covers 3 reports from 2 labs.",
   "Your score went from 80 to 86.",
   "1 marker moved to a better status.",
-  "1 marker moved to a worse status.",
+  "1 marker got worse.",
   "1 marker kept risk status.",
 ];
 

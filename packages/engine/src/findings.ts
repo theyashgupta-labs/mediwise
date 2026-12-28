@@ -58,7 +58,7 @@ export const studyKindNames: Record<string, string> = {
   ecg: "ECG",
   pathology: "pathology",
 };
-const methodNote =
+export const methodNote =
   "Different labs measured these values, so the method may differ. Compare them with care.";
 
 type Draft = Omit<FindingDraft, "rank">;

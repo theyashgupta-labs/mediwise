@@ -248,17 +248,18 @@ export function trendDirection(
   const before = Math.abs(roundedDistance(previous, range));
   const after = Math.abs(roundedDistance(latest, range));
   if (isReversedRange(optimal.low, optimal.high)) return after > before ? "worsening" : "stable";
+  if (
+    optimal.low !== null &&
+    optimal.high !== null &&
+    ((previous < optimal.low && latest > optimal.high) ||
+      (previous > optimal.high && latest < optimal.low))
+  )
+    return "worsening";
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }
 
-/**
- * Checks for visible worsening beyond urgent limits on a risk row with no stored range.
- *
- * @remarks
- * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
- * Urgent limits apply only on the catalog scale.
- */
+/** A one-sided range can miss an urgent limit on the other side on the catalog scale. */
 export function rowTrendDirection(
   entry: Marker,
   previous: number,
@@ -266,12 +267,7 @@ export function rowTrendDirection(
   row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
 ): TrendDirection {
-  if (
-    row.status === "risk" &&
-    sameScale(entry, row.unit, entry.unit) &&
-    row.calibratedLow === null &&
-    row.calibratedHigh === null
-  ) {
+  if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
     const limit = urgentLimits[entry.key];
     if (limit && !roundsToNoChange(previous, latest, entry.precision)) {
       const low = limit.below?.value ?? -Infinity;

@@ -10,3 +10,16 @@ test("a status the engine did not give counts as the same", () => {
   expect(verdictChange("unknown", "risk")).toBe("same");
   expect(verdictChange("risk", "watch")).toBe("improved");
 });
+
+test("a risk to watch swing across the optimal range worsens the verdict", () => {
+  const reading = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    from: 14,
+    to: 8.5,
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+  };
+  expect(verdictChange("risk", "watch", reading)).toBe("worsened");
+  expect(verdictChange("risk", "watch", { ...reading, to: 10.5 })).toBe("improved");
+});

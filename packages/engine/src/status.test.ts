@@ -218,7 +218,8 @@ test.each([
   ["calcium", 5.5, 5.46, "risk", "mg/dL", null, "stable"],
   ["calcium", 5, 5.5, "risk", "mg/dL", null, "stable"],
   ["calcium", 9.5, 5.5, "watch", "mg/dL", null, "stable"],
-  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "stable"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "worsening"],
+  ["fasting glucose", 125, 50, "risk", "mg/dL", 99, "worsening"],
   ["calcium", 2.4, 2, "risk", "mmol/L", null, "stable"],
   ["phosphorus", 4, 1, "risk", "mg/dL", null, "stable"],
 ] as const)(
@@ -230,6 +231,17 @@ test.each([
 );
 
 describe("trendDirection", () => {
+  test.each([
+    [14, 5.5, 8.6, 10.2],
+    [6.5, 2.5, 3.5, 5],
+    [125, 50, 70, 99],
+    [14, 8.5, 8.6, 10.2],
+    [5.5, 10.3, 8.6, 10.2],
+    [4, 0, 1, 3],
+  ])("a swing from %s to %s across %s to %s worsens", (from, to, low, high) => {
+    expect(trendDirection("both", from, to, 1, { low, high })).toBe("worsening");
+  });
+
   const band = { low: 135, high: 145 };
 
   test("a drop in HbA1c below reversed bounds is worsening", () => {

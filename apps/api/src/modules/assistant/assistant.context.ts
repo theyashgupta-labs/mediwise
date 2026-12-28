@@ -457,7 +457,7 @@ function render(
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en");
+      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en", engineMarkers);
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);
