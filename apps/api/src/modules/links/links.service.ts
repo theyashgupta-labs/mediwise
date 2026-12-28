@@ -2,6 +2,7 @@ import {
   alertHeadline,
   alertHeadlineStart,
   daysBetween,
+  droppedStudyQuestions,
   type FindingDraft,
   type LaterVisit,
   maxDoctorQuestions,
@@ -209,9 +210,10 @@ export function settleStored(
     (finding.kind === "study_alert") === studyAlert ? reopened?.askDoctor : undefined;
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
+  const settlements = settled.map(({ settlement }) => settlement);
   let doctorQuestions = openQuestions(
     stored.doctorQuestions.filter((question) => !retired.has(question)),
-    settled.map(({ settlement }) => settlement),
+    settlements,
   );
   if (alerts.length || markers.length) {
     const openAlerts = new Set<string>();
@@ -241,6 +243,12 @@ export function settleStored(
     const keep = new Set([...priority].slice(0, maxDoctorQuestions));
     doctorQuestions = wanted.filter((question) => keep.has(question));
   }
+  const asked = open.flatMap(({ finding, reopened }) =>
+    finding.kind === "study_alert"
+      ? (reopened?.askDoctor ?? storedFindingQuestion(finding, current) ?? [])
+      : [],
+  );
+  const sharedLineQuestions = droppedStudyQuestions(asked, doctorQuestions, settlements);
   return {
     findings: open
       .toSorted((a, b) => Number(!restored(a, true)) - Number(!restored(b, true)))
@@ -255,7 +263,8 @@ export function settleStored(
       title: finding.title,
       ...sequence(settlement),
     })),
-    doctorQuestions,
+    doctorQuestions: [...sharedLineQuestions, ...doctorQuestions],
+    sharedLineQuestions,
     narrative: narrative && withHeadline(narrative, headline),
   };
 }
@@ -273,13 +282,21 @@ export function settleReport(
     later,
     typicalGap,
   );
-  const settled = settleStored(reportId, sequence, { ...restored, narrative: stored.narrative });
+  const { sharedLineQuestions, ...settled } = settleStored(reportId, sequence, {
+    ...restored,
+    narrative: stored.narrative,
+  });
   return {
     ...settled,
     reopenedQuestions: settled.doctorQuestions.filter(
       (question) => !restored.doctorQuestions.includes(question),
     ),
-    ...rankReportFindings(settled.findings, settled.doctorQuestions, restored.restoredQuestions),
+    ...rankReportFindings(
+      settled.findings,
+      settled.doctorQuestions,
+      restored.restoredQuestions,
+      sharedLineQuestions,
+    ),
   };
 }
 

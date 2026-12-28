@@ -1,5 +1,5 @@
 import { reopenedAlert, settleFinding, type Visit } from "@mediwise/engine";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import split from "../../../../../packages/engine/fixtures/repeat-study-split.json" with { type: "json" };
 import markerRepeat from "../../../../../packages/engine/fixtures/repeat-study.json" with { type: "json" };
 import {
@@ -175,6 +175,83 @@ const storedAlert = {
 const question =
   'My ultrasound report says: "A 3.8 x 2.9 cm complex mass in the left adnexa." What does this line mean for me?';
 
+const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
+
+describe("stored X-ray and CT alerts with the same impression", () => {
+  const xray = {
+    ...originalStudy,
+    kind: "xray",
+    bodyRegion: "Chest",
+    impression: "Mass seen.",
+  };
+  const ct = { ...xray, id: "ct", kind: "ct" };
+  const normalXray = {
+    ...later,
+    reportId: laterId,
+    linked: true,
+    studies: [{ ...repeat, kind: "xray", bodyRegion: "Chest", impression: "Normal study." }],
+  };
+  const body = "Ask your doctor about this line of the report.";
+  const findings = [
+    { ...storedAlert, body, title: 'Your X-ray report says: "Mass seen."' },
+    {
+      ...storedAlert,
+      body,
+      title: 'Your CT scan report says: "Mass seen."',
+      citedStudyIds: [ct.id],
+    },
+  ];
+  const xrayQuestion = 'My X-ray report says: "Mass seen." What does this line mean for me?';
+  const ctQuestion = 'My CT scan report says: "Mass seen." What does this line mean for me?';
+  const current = { ...earlier, studies: [xray, ct] };
+
+  test.each([
+    { name: "settleStored", settle: settleStored, count: 6, markers: [], extra: [] },
+    {
+      name: "settleReport",
+      settle: settleReport,
+      count: 5,
+      markers: risk.markers,
+      extra: [riskQuestion],
+    },
+  ])(
+    "$name keeps all six questions alongside the CT question",
+    ({ settle, count, markers, extra }) => {
+      const doctorQuestions = sixQuestions.slice(0, count);
+      const result = settle(
+        earlierId,
+        { current: { ...current, markers }, later: [normalXray], typicalGap: null },
+        { findings, doctorQuestions, narrative: null },
+      );
+      expect(result.doctorQuestions).toEqual([...extra, ctQuestion, ...doctorQuestions]);
+      if (settle === settleReport) expect(result).not.toHaveProperty("sharedLineQuestions");
+    },
+  );
+
+  test.each([
+    { action: "keeps", doctorQuestions: [xrayQuestion, ctQuestion] },
+    { action: "restores", doctorQuestions: [] },
+  ])("a normal chest X-ray $action the CT question", ({ doctorQuestions }) => {
+    const result = settleStored(
+      earlierId,
+      { current, later: [normalXray], typicalGap: null },
+      { findings, doctorQuestions, narrative: null },
+    );
+    expect(result.settled).toMatchObject([{ title: findings[0]!.title, state: "settled" }]);
+    expect(result.findings).toMatchObject([{ citedStudyIds: [ct.id] }]);
+    expect(result.doctorQuestions).toEqual([ctQuestion]);
+  });
+
+  test("without a later study the missing questions stay absent", () => {
+    const result = settleStored(
+      earlierId,
+      { current, later: [], typicalGap: null },
+      { findings, doctorQuestions: [], narrative: null },
+    );
+    expect(result.doctorQuestions).toEqual([]);
+  });
+});
+
 const reopenedChange = {
   ...storedRisk.findings[0]!,
   kind: "change" as const,
@@ -198,7 +275,6 @@ test("restored marker questions follow open questions without moving their findi
   ]);
 });
 
-const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
 const changeQuestion =
   "My Thyroid stimulating hormone went from 2 µIU/mL to 6.1 µIU/mL. What could explain this change?";
 
