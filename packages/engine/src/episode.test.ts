@@ -58,6 +58,25 @@ describe("proposeEpisode", () => {
 describe("buildEpisode", () => {
   const episode = buildEpisode(visits.toReversed());
 
+  test("reversed bounds give the same episode direction as absent bounds", () => {
+    const history = [5, 12].map((value, i): EpisodeVisit => ({
+      ...visits[i]!,
+      studies: [],
+      markers: [
+        {
+          markerKey: "ferritin",
+          value,
+          valueText: null,
+          unit: "ng/mL",
+          status: "risk",
+          calibratedLow: 30,
+          calibratedHigh: 13,
+        },
+      ],
+    }));
+    expect(buildEpisode(history).repeated[0]?.direction).toBe("stable");
+  });
+
   test("a resolved cyst stays outstanding when findings are unclear", () => {
     const visit = visits[1]!;
     const result = "The cyst of 4 cm is no longer seen.";

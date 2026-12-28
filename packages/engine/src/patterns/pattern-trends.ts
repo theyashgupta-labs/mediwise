@@ -1,6 +1,6 @@
 import { type AttentionVisit, seriesOf } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
-import { deviation, trendDirection } from "../status.js";
+import { storedDeviation, trendDirection } from "../status.js";
 import type { MarkerResult, PatternMatch, TrendDirection, VisitMarker } from "../types.js";
 import { runPatterns } from "./run-patterns.js";
 
@@ -30,10 +30,7 @@ function evaluate(latest: Latest) {
     unit: row.unit ?? "",
     status: row.status ?? "unknown",
     calibrated: null,
-    deviation: deviation(row.value, {
-      optimalLow: row.calibratedLow,
-      optimalHigh: row.calibratedHigh,
-    }),
+    deviation: storedDeviation(row, row.value),
   }));
   return runPatterns({ markers: results, derived: [] });
 }

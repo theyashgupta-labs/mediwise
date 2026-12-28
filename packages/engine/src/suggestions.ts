@@ -213,7 +213,9 @@ export function buildSuggestions(
     }
     const flagged = { item, name: entry.name };
     if (item.status === "risk") soon.push(flagged);
-    if (entry.supplementable && item.deviation < 0) supplements.push(flagged);
+    if (!item.unreadableLabRange && entry.supplementable && item.deviation < 0) {
+      supplements.push(flagged);
+    }
     const retest = entry.retest?.find(({ status }) => status === item.status);
     const dueOn = retestDueDate(item.markerKey, item.status, item.date);
     if (retest && dueOn) {
@@ -226,7 +228,9 @@ export function buildSuggestions(
       });
     }
     const side = item.deviation > 0 ? "high" : item.deviation < 0 ? "low" : undefined;
-    if (side && side === lifestyle[item.markerKey]?.side) habits.push(flagged);
+    if (!item.unreadableLabRange && side && side === lifestyle[item.markerKey]?.side) {
+      habits.push(flagged);
+    }
   }
 
   const byBlock = new Map<Lifestyle, Flagged[]>();
