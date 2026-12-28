@@ -841,6 +841,34 @@ describe("linked scans", () => {
   });
 
   test.each([
+    ["Right kidney measures 98 x 42 mm. The left one measures 101 x 45 mm.", "settled"],
+    ["Both ovaries are normal, the right one measures 32 x 20 mm.", "settled"],
+    ["Right kidney measures 98 x 42 mm, smaller area of scarring seen.", "settled"],
+    ["Liver measures 14.5 cm, similar area of fatty sparing.", "settled"],
+    ["Liver measures 98 x 42 mm and 12 mm ones are seen.", "settled"],
+    ["Liver measures about 145 mm, smaller areas of fatty sparing.", "settled"],
+    ["Both kidneys are normal. The lt. one measures 101 mm.", "settled"],
+    ["Both kidneys are normal. The rt. one measures 98 mm.", "settled"],
+    ["Bilateral renal cysts. The left one measures 45 mm.", "open"],
+    ["A 45 x 30 mm, similar focus is seen.", "open"],
+    ["On the linear probe, one measuring 45 mm is seen in the liver.", "open"],
+    ["In this clinical setting, one measuring 45 mm is seen in the liver.", "open"],
+    ["One measuring 45 mm is seen in the right adnexa, tender on probe pressure.", "open"],
+    ["Scanned with a 3.5 MHz probe. One measuring 45 mm is identified in the liver.", "open"],
+    ["No soft markers. One measures 45 mm.", "open"],
+    ["One is seen in the right kidney measuring 45 mm.", "open"],
+    ["One is noted in the liver measuring 45 mm.", "open"],
+    ["One is identified in right kidney measuring 45 mm.", "open"],
+    ["One is seen in the right lower renal pole measuring 45 mm.", "open"],
+    [
+      "Both kidneys are normal. The left one measures 98 mm, a separate one measures 45 mm.",
+      "open",
+    ],
+  ])("after a small cyst, %j leaves the alert %s", (input, expected) => {
+    expect(kidneySettlement(cleared + input)?.state ?? "open").toBe(expected);
+  });
+
+  test.each([
     "Probe tenderness is noted. The liver shows 45 mm and 12 mm ones.",
     "Grey-scale imaging shows one measuring 45 mm.",
     "In the setting of pain, one measuring 45 mm is seen in the liver.",

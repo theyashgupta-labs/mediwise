@@ -353,14 +353,22 @@ const cystMeasurement = String.raw`${dimensions} ?[mc]m`;
 const listedSize = String.raw`${dimensions}(?: ?[mc]m)?`;
 const adjectives = String.raw`(?:,? (?!(?:and|with|shows?|no|an?)\b)[a-z-]{1,24}){0,8}`;
 const sizedOne = new RegExp(String.raw`\bsized${adjectives} one\b`, "gi");
-const measuredOne = /\bone(?=,? measur(?:ing|es|ed)\b| is seen in the [a-z-]{1,24} measuring\b)/gi;
+const cystLocation = "(?: is (?:seen|noted|identified) in(?: the)?(?: [a-z-]{1,24}){1,4})?";
+const measurement = cystLocation + ",? measur(?:ing|es|ed)";
+const measuredOne = new RegExp(String.raw`\bone(?=${measurement}\b)`, "gi");
+const unpairedOne = new RegExp(
+  String.raw`(?<!\b(?:left|right|lt|rt|other) )${measuredOne.source}`,
+  "gi",
+);
+const pairedOrgan =
+  /\b(?:kidneys?|renal|ovar(?:y|ies|ian)|adnexal?|adrenals?|ureters?|breasts?|lungs?|testis|testes|testicular)\b/i;
 const relatedFocus = "(?:similar|identical|smaller|larger) (?:focus|foci|lesions?|areas?)";
-const sizeStart = String.raw`(?<!\bmeasur(?:es|ing|ed) )`;
+const qualifier = "(?:approx(?:imately)? |about |up ?to )?";
+const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
 const describedCystWords = /ones|sized|measur|focus|foci|lesion|area/i;
 const describedCystReference = new RegExp(
   String.raw`\b(?<!\b(?:no|without|grade|seg(?:ment)?|no (?:larger|smaller|identical|similar)) )` +
-    String.raw`(?:(?:ones(?: is seen in the [a-z-]{1,24})?|${relatedFocus}),? measur(?:ing|es|ed) ` +
-    String.raw`(?:approx(?:imately)? |about |up ?to )?(?:${dimension} to )?${cystMeasurement}|` +
+    String.raw`(?:(?:ones|${relatedFocus})${measurement} ${qualifier}(?:${dimension} to )?${cystMeasurement}|` +
     String.raw`${sizeStart}(?:${listedSize}, )?${listedSize},? and ${dimensions} ?([mc]m)${adjectives} ones|` +
     String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized${adjectives} ones|` +
     String.raw`${adjectives},? ${relatedFocus}))\b`,
@@ -368,7 +376,7 @@ const describedCystReference = new RegExp(
 );
 
 const equipment =
-  /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\btumou?r )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
+  /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\b(?:tumou?r|soft) )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
 
 /** Each pattern needs its own walk because an earlier match can move the size boundary. */
 function referencedCystCandidates(text: string, says: RegExp, limit: number, pattern: RegExp) {
@@ -384,11 +392,16 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
   let seenCyst = false;
   let previous: string[] = [];
   let needsNext = false;
-  let previousEquipment = false;
+  let hasEquipment = false;
+  let hasPairedOrgan = false;
   for (const raw of normalized.split(/(?<=\.)\s+|;\s*/)) {
     const sentence = raw.replace(/\s+/g, " ");
-    const nearby = previousEquipment;
-    if (pattern === describedCystReference) previousEquipment = equipment.test(sentence);
+    const previousEquipment = hasEquipment;
+    const previousPairedOrgan = hasPairedOrgan;
+    if (pattern === describedCystReference) {
+      hasEquipment = equipment.test(sentence);
+      hasPairedOrgan = pairedOrgan.test(sentence) && !says.test(sentence);
+    }
     if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
     let start = 0;
     if (!seenCyst) {
@@ -411,10 +424,15 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
     const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
     if (pattern === describedCystReference) {
       previous = context;
-      if (previousEquipment || (nearby && !/\b(?:seen|noted|visuali[sz]ed)\b/i.test(sentence))) {
+      if (
+        !named.length &&
+        (hasEquipment || (previousEquipment && !/\b(?:seen|noted|visuali[sz]ed)\b/i.test(sentence)))
+      ) {
         continue;
       }
-      const words = rest.replace(measuredOne, "ones").replace(sizedOne, "$&s");
+      const paired = hasPairedOrgan || (previousPairedOrgan && !says.test(sentence));
+      const one = paired ? unpairedOne : measuredOne;
+      const words = rest.replace(one, "ones").replace(sizedOne, "$&s");
       for (const [phrase, unit] of writtenSizesToDigits(words).matchAll(pattern)) {
         const sizes = unit
           ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
