@@ -38,7 +38,7 @@ function tierFor(score: number): Tier {
  * Returns the highest score a panel can reach with this many core markers measured.
  *
  * @remarks
- * Exported so the report page derives `capped` from stored rows without running the engine.
+ * Exported so the report page derives `capped` from the stored coverage without running the engine.
  */
 export function coverageCap(measured: number, core: number): number {
   const fraction = measured / core;
