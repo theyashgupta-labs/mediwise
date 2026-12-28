@@ -346,7 +346,7 @@ describe("vitals and study measurements", () => {
   test.each([
     { rawName: "HOMA-IR", value: 1.5, repeat: 4 },
     { rawName: "TC/HDL ratio", value: 3, repeat: 6 },
-    { rawName: "TSH", value: 2, repeat: 8, unit: "µIU/mL" },
+    { rawName: "Urine albumin to creatinine ratio", value: 10, repeat: 400, unit: "mg/g" },
   ])("a $rawName repeat outside its range changes only the verdict", ({ repeat, ...first }) => {
     const base = assessReport({ profile, values: [first] });
     expect(base.output.verdict).toBe(verdicts.clear);
@@ -354,6 +354,24 @@ describe("vitals and study measurements", () => {
     const expected = { ...base, output: { ...base.output, verdict: verdicts.outside } };
     expect(assessReport({ profile, values: [first, second] })).toEqual(expected);
     expect(assessReport({ profile, values: [first], measurements: [second] })).toEqual(expected);
+  });
+
+  test("post-meal insulin after optimal fasting insulin keeps the all-clear", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Insulin (Fasting)", value: 6, unit: "µIU/mL" },
+        { rawName: "Insulin (PP)", value: 45, unit: "µIU/mL" },
+      ],
+    });
+    expect(output.verdict).toBe(verdicts.clear);
+  });
+
+  test("a numeric HOMA-IR with an unrecognized unit counts as unchecked in either order", () => {
+    const optimal = { rawName: "HOMA-IR", value: 1.5 };
+    const unknown = { rawName: "HOMA-IR", value: 4, unit: "ratio" };
+    expect(runEngine({ profile, values: [optimal, unknown] }).verdict).toBe(verdicts.unchecked);
+    expect(runEngine({ profile, values: [unknown, optimal] }).verdict).toBe(verdicts.unchecked);
   });
 
   test.each([1.8, "unknown"])("a repeated HOMA-IR of %s keeps the all-clear", (value) => {
