@@ -1,5 +1,5 @@
--- Upper bound on done reports with an unchecked lab page among classified lab pages
--- and no current page warning. A wrong page citation is not detected.
+-- Read-only. The first query counts done reports by lab page layout and stored value links.
+-- The second query counts done reports with a kept file that has no page classes.
 SELECT count(*) AS candidate_reports,
        count(*) FILTER (WHERE multiple_lab_pages) AS with_multiple_lab_pages_in_one_file,
        count(*) FILTER (WHERE uncited_file) AS with_uncited_lab_file
