@@ -110,6 +110,7 @@ describe("validateNarrative", () => {
   test.each([
     unchecked,
     advice,
+    "We could not check every value on this report.",
     "We could not check 2 study pages.",
     "We could not check 2 pages.",
   ])("the headline must include the exact sentence %s", (text) => {
@@ -281,6 +282,7 @@ describe("writeNarrative", () => {
     const instructions = request(0)
       .system.map(({ text }) => text)
       .join("\n");
+    expect(instructions).toContain("We could not check every value on this report.");
     expect(instructions).toContain("We could not check 1 page.");
     expect(instructions).toContain("We could not check N pages.");
     expect(instructions).not.toContain("study page");

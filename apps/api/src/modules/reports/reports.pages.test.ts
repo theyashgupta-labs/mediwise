@@ -47,3 +47,9 @@ test("an unchecked marker alone does not add a page warning to a range warning",
     uncheckedCause: "both",
   });
 });
+
+test("a saved urgent verdict with unchecked markers retains the warning", () => {
+  const saved =
+    "0 of 1 markers sit in your calibrated ranges. Hemoglobin is the one to move first. We could not check every value on this report. Markers that we could not check: 1.";
+  expect(savedReportPages({ verdict: saved })).toMatchObject({ unchecked: true, verdict: saved });
+});

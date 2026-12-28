@@ -119,7 +119,7 @@ function foldRepeats<
     printedUnit: string | null;
     note: string | null;
   },
->(rows: Row[]) {
+>(rows: Row[], printedIndexes: ReadonlyMap<string, number>) {
   const first = new Map<string, Row>();
   const rounded = (value: number | null) => (value === null ? null : round(value, 2));
   const matches = (a: Row, b: Row) =>
@@ -127,9 +127,14 @@ function foldRepeats<
     rounded(a.value) === rounded(b.value) &&
     a.unit === b.unit &&
     a.status === b.status;
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const key = row.markerKey;
-    if (!key || !isWhiteCell(key) || !row.status) continue;
+    if (!key) continue;
+    if (!isWhiteCell(key)) {
+      if (printedIndexes.get(key) === index) first.set(key, row);
+      continue;
+    }
+    if (!row.status) continue;
     const kept = first.get(key);
     if (!kept || (matches(row, kept) && showExtraWhiteCell(row) && !showExtraWhiteCell(kept))) {
       first.set(key, row);
@@ -150,7 +155,9 @@ function foldRepeats<
         return true;
       }
     }
-    const printed = [row.printedValue ?? row.valueText, row.printedUnit].filter(Boolean).join(" ");
+    const printed = [row.printedValue ?? row.valueText, row.printedUnit]
+      .filter((part) => part !== null && part !== "")
+      .join(" ");
     kept.note = kept.note ? `${kept.note}, ${printed}` : printed;
     return false;
   });
@@ -767,7 +774,7 @@ export async function readReport(
   const cited = new Set(extracted.map((marker) => marker.pageIndex));
   if (pages.length === 1 && extracted.length > 0) cited.add(0);
   const uncheckedLabPages = pages.filter((_, index) => !cited.has(index)).length;
-  const { output, readings, whiteCells, flaggedKeys } = assessReport({
+  const { output, readings, whiteCells, flaggedKeys, printedIndexes } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
@@ -788,8 +795,9 @@ export async function readReport(
     const cell = whiteCells.get(i);
     const markerKey = cell?.markerKey ?? mappings[i]?.markerKey ?? null;
     const numeric = typeof marker.value === "number" ? marker.value : null;
-    const result = cell ?? (markerKey ? results.get(markerKey) : undefined);
-    if (markerKey && result) results.delete(markerKey);
+    const result =
+      cell ??
+      (markerKey && printedIndexes.get(markerKey) === i ? results.get(markerKey) : undefined);
     const usePrinted =
       !result || (!result.labRange && isReversedRange(marker.referenceLow, marker.referenceHigh));
     const converted =
@@ -813,7 +821,7 @@ export async function readReport(
       note: null as string | null,
     };
   });
-  const markerRows = foldRepeats(printedRows);
+  const markerRows = foldRepeats(printedRows, printedIndexes);
   const derivedRows = output.derived.map((result) => ({
     reportId,
     markerKey: result.markerKey,

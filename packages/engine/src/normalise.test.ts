@@ -110,9 +110,15 @@ describe("printed hemoglobin and ESR units", () => {
       expect(results({ ...clean, panel: "Pleural Fluid" })).toMatchObject([
         { unit, status: "unknown" },
       ]);
-      expect(results(clean, { ...clean, value: high })).toMatchObject([
+      const nonUrgentHigh = rawName === "Hemoglobin" ? 18 : high;
+      expect(results(clean, { ...clean, value: nonUrgentHigh })).toMatchObject([
         { value: normal, status: "unknown" },
       ]);
+      if (rawName === "Hemoglobin") {
+        expect(results(clean, { ...clean, value: high })).toMatchObject([
+          { value: 20, status: "risk" },
+        ]);
+      }
     },
   );
 
@@ -809,4 +815,14 @@ test("a printed flag stays separate from an out-of-range value even for an unmap
   expect(normalised).toMatchObject([{ flagged: true, doubtfulRange: false }]);
   expect(doubtfulUnmapped).toBe(false);
   expect(flaggedUnmapped).toBe(true);
+});
+
+test("the converted repeat keeps its original index across unmapped rows", () => {
+  const { normalised, repeats } = normaliseValues([
+    { rawName: "Hemoglobin", value: 14, unit: "cups" },
+    { rawName: "Mystery factor", value: 3 },
+    { rawName: "Hb", value: 50, unit: "g/L" },
+  ]);
+  expect(normalised).toMatchObject([{ index: 2, value: 5 }]);
+  expect(repeats).toMatchObject([{ index: 0, value: 14 }]);
 });

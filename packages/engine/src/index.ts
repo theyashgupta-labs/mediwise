@@ -2,11 +2,17 @@ import { computeDerived, countsInScore, derived, withFreeT4Warning } from "./cat
 import { adultAge } from "./catalog/range.js";
 import { deriveMarkers } from "./derived.js";
 import { buildFollowUps, findUnmeasured } from "./follow-ups.js";
-import { isCountMarker, type Normalised, normaliseValues, round } from "./normalise.js";
+import {
+  isBloodSample,
+  isCountMarker,
+  type Normalised,
+  normaliseValues,
+  round,
+} from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
-import { assess, type Assessed, whiteCellRank } from "./status.js";
+import { assess, type Assessed, urgentLimit, whiteCellRank } from "./status.js";
 import type {
   EngineInput,
   EngineOutput,
@@ -102,6 +108,11 @@ function sameReading(a: MarkerResult, b: MarkerResult) {
   return typeof a.value === "number" && a.value === b.value && a.unit === b.unit;
 }
 
+function urgentDistance({ entry, result }: Assessed) {
+  const limit = urgentLimit(result, entry);
+  return limit && typeof result.value === "number" ? Math.abs(result.value - limit.value) : 0;
+}
+
 const severity = { unknown: 0, optimal: 1, watch: 2, risk: 3 };
 
 function calculate(rows: Assessed[], profile: EngineProfile) {
@@ -126,7 +137,12 @@ function mergeCalculations(
   const results = new Map(first.derivedResults.map((result) => [result.markerKey, result]));
   for (const result of listed.derivedResults) {
     const previous = results.get(result.markerKey);
-    if (!previous || severity[result.status] > severity[previous.status]) {
+    if (
+      !previous ||
+      severity[result.status] > severity[previous.status] ||
+      (severity[result.status] === severity[previous.status] &&
+        Math.abs(result.deviation) > Math.abs(previous.deviation))
+    ) {
       results.set(result.markerKey, result);
     }
   }
@@ -177,8 +193,20 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  for (const { printed, result } of repeated) {
-    if (printed) uncheck(result);
+  function bloodRepeat(index: number) {
+    const { rawName, panel } = input.values[repeats[index]!.index]!;
+    const urineRatio =
+      /\b(?:u?[ap]cr|[ap]\s*[/:]\s*c\s*ratio|(?:alb(?:umin)?|protein)[\s/:-]+(?:to[\s-]+)?creat(?:inine)?|micro[\s-]*alb\w*)\b/i;
+    const urineCollection = /\b(?:spot|24[\s-]*(?:h|hrs?|hours?))\b/i;
+    return (
+      isBloodSample(rawName, panel) &&
+      ![rawName, panel ?? ""].some((label) => urineRatio.test(label) || urineCollection.test(label))
+    );
+  }
+  for (const [index, row] of repeated.entries()) {
+    if (row.printed && !(urgentLimit(row.result, row.entry) && bloodRepeat(index))) {
+      uncheck(row.result);
+    }
   }
   for (const { entry, result } of repeated) {
     if (result.status === "optimal") continue;
@@ -272,12 +300,49 @@ function assessLabs(input: EngineInput) {
     promote(i, best);
     promoted = true;
   }
-  const { derivedResults, patterns } = promoted
+  let calculations = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile))
     : first;
+  const promotedUrgent = new Set<MarkerResult>();
+  const displaced: MarkerResult[] = [];
+  for (const [index, row] of repeated.entries()) {
+    if (row.whiteCell) continue;
+    const position = positions.get(row.entry.key)!;
+    const kept = assessed[position]!;
+    if (urgentDistance(row) <= urgentDistance(kept)) continue;
+    if (!bloodRepeat(index)) continue;
+    if (countsInScore(kept.entry) && abnormal(kept.result)) displaced.push(kept.result);
+    promote(position, index);
+    promotedUrgent.add(row.result);
+  }
+  if (promotedUrgent.size) {
+    calculations = mergeCalculations(calculations, calculate(assessed, input.profile));
+  }
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
+  const printedIndexes = new Map(normalised.map(({ entry, index }) => [entry.key, index]));
+  for (const row of repeats) {
+    if (row.whiteCell || row.unit || row.canonical || !row.unreadableLabRange) continue;
+    const key = row.entry.key;
+    const position = positions.get(key)!;
+    const kept = normalised[position]!;
+    if (
+      row.index < printedIndexes.get(key)! &&
+      typeof row.value === "number" &&
+      row.value === kept.value &&
+      row.value === input.values[kept.index]?.value &&
+      !kept.labRange &&
+      !kept.unreadableLabRange &&
+      !urgentLimit(assessed[position]!.result, kept.entry)
+    ) {
+      printedIndexes.set(key, row.index);
+    }
+  }
   return {
+    ...calculations,
+    promotedUrgent,
+    displaced,
+    printedIndexes,
     assessed,
     repeated,
     whiteCells,
@@ -285,8 +350,9 @@ function assessLabs(input: EngineInput) {
     normalised,
     repeats,
     unmapped,
-    derivedResults,
-    patterns: flaggedKeys.has("free_t4") ? patterns.map(withFreeT4Warning) : patterns,
+    patterns: flaggedKeys.has("free_t4")
+      ? calculations.patterns.map(withFreeT4Warning)
+      : calculations.patterns,
   };
 }
 
@@ -301,6 +367,9 @@ export function assessReport(input: EngineInput) {
     unmapped,
     derivedResults,
     patterns,
+    promotedUrgent,
+    displaced,
+    printedIndexes,
   } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
@@ -347,8 +416,10 @@ export function assessReport(input: EngineInput) {
           "formula" in entry ||
           /\bratio\b/i.test(entry.name),
       ),
+      promotedUrgent,
       bodyMass.unchecked,
       input.uncheckedStudyPages,
+      repeated.some((row) => row.printed && urgentLimit(row.result, row.entry)),
     ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
@@ -360,14 +431,20 @@ export function assessReport(input: EngineInput) {
     patterns,
     doctorQuestions: buildDoctorQuestions(results, patterns),
   };
-  if (output.verdict.includes(doctorAdvice) || results.some(urgentWithoutRange)) {
+  if (
+    output.verdict.includes(doctorAdvice) ||
+    results.some(urgentWithoutRange) ||
+    promotedUrgent.size
+  ) {
     for (const { entry, result } of assessed) {
       if (!countsInScore(entry) && result.status === "watch") additional.push(result);
     }
   }
+  additional.push(...displaced);
   const derivedBmi = derivedResults.find(({ markerKey }) => markerKey === "bmi");
   return {
     output,
+    printedIndexes,
     whiteCells,
     flaggedKeys,
     readings: additional.filter(
