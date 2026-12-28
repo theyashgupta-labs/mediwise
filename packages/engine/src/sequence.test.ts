@@ -765,6 +765,29 @@ describe("linked scans", () => {
   const cleared = smallCyst + "\nRight kidney is normal.\n";
   const liverSize = "\nNo free fluid.\nLiver measures 45 mm.";
 
+  test.each([
+    "A larger 45 mm anechoic one",
+    "Larger ones up to 45 mm",
+    "A larger four cm one",
+    "The liver shows a 45 mm, thin walled, similar one.",
+    "Other organs are normal. A 45 mm one is seen in the liver.",
+    "A 45 mm one is seen in the liver. It is similar to the first.",
+    "A smaller 2 x 3 cm round, thin-walled anechoic one.",
+    "Identical ones measuring 4.5 x 2 cm.",
+    "A smaller four and a half cm one.",
+    "The liver shows 45 x 20 mm, smooth, round, identical ones.",
+    "Other organs are normal. Two 3 cm ones are seen in the liver.",
+    "A 4.5 cm one is seen in the liver. It is identical to the first.",
+  ])("a measured reference to a previous cyst keeps the alert open in %j", (description) => {
+    const { current, visit } = sideStudies("Right kidney", cleared + description, {
+      bodyRegion: "Right kidney",
+      impression: "Right renal cyst 45 mm.",
+    });
+    expect(settleFinding(alert, current, [visit])).toBeUndefined();
+    expect(kidneySettlement(cleared + description)).toBeUndefined();
+    expect(kidneySettlement(description)?.state).toBe("settled");
+  });
+
   const delayedSite = "Another is seen. It is thin walled. It is in the liver.";
   test.each([
     "A larger 45 x 30 mm one is seen in the liver.",
@@ -798,6 +821,14 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "A larger 29 mm anechoic one.",
+    "Smaller ones up to 2.9 cm.",
+    "An identical two cm one.",
+    "The liver shows a 29 mm, thin walled, similar one.",
+    "Other organs are normal. A 29 mm one is seen in the liver.",
+    "A 2 x 1 cm one is seen in the liver. It is similar to the first.",
+    "The liver measures 145 mm.",
+    "Spleen measures 95 mm, a 12 mm one is seen in the liver.",
     "A larger 29 x 20 mm one is seen in the liver.",
     "A smaller 2 x 1 cm one in the liver. Spleen measures 45 mm.",
     "2 more are seen in the liver. Liver measures 29 mm.",
@@ -935,6 +966,7 @@ describe("linked scans", () => {
     ["findings", "Cyst. Another. Liver. Four cm. Similar. Kidney. 45 mm. "],
     ["findings", "Cyst 12 mm. " + ",".repeat(19_900) + " similar one."],
     ["findings", "Cyst 12 mm. " + "a,".repeat(9_900) + " similar one."],
+    ["findings", "Cyst 12 mm. A 29 mm, thin walled, one, one, one, one, one. "],
     [
       "findings",
       "Cyst 12 mm. A 29 mm," +

@@ -341,8 +341,12 @@ function wideCandidates(
 const cystReference =
   /(?<!\b(?:no|without) )\b(?:another|similar|second|third|fourth|2nd|3rd|4th|others?(?! (?:organs|viscera|structures)\b)|further|additional|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|few|several|a number|many|multiple|numerous|some|couple|dozen) more|one (?:is )?also|(?:smaller|larger|identical),? (?:\(?\d+(?:\.\d+)?(?:(?:[ -]?(?:mm|cm))? ?(?:[x×*]|by) ?\d+(?:\.\d+)?)*[ -]?(?:mm|cm)\)? )?one)\b/i;
 
-function referencedCystCandidates(text: string, says: RegExp, limit: number) {
-  if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
+const measuredCystReference =
+  /(?:\b(?:larger|smaller|identical) ones|(?<![a-z])(?:mm|cm|(?:milli|centi)met(?:re|er)s?)\)?(?:,? (?!an?\b)[a-z-]{1,24}){0,8},? ones?)\b/i;
+
+/** Each pattern needs its own walk because an earlier match can move the size boundary. */
+function referencedCystCandidates(text: string, says: RegExp, limit: number, pattern: RegExp) {
+  if (!pattern.test(text.replace(/\s+/g, " "))) return [];
   function hasLargeSize(value: string) {
     return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
   }
@@ -374,7 +378,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
       needsNext = false;
     }
     const rest = sentence.slice(start);
-    const reference = cystReference.exec(rest);
+    const reference = pattern.exec(rest);
     const context = named.length ? [...new Set(named.map(({ site }) => site))] : previous;
     let sizeText = context.some((site) => organs.has(site)) ? sentence : "";
     let extended = "";
@@ -446,7 +450,9 @@ function findingCandidates(text: string) {
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
       if (key === "cyst" && variant === normalized) {
-        candidates.push(...referencedCystCandidates(variant, says, minSizeMm));
+        for (const pattern of [cystReference, measuredCystReference]) {
+          candidates.push(...referencedCystCandidates(variant, says, minSizeMm, pattern));
+        }
       }
       const emitted = new Map<number, string[]>();
       const run: string[] = [];
