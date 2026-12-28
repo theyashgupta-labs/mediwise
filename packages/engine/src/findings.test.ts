@@ -10,6 +10,7 @@ import {
   restoreMissingRisks,
   restorePrintedResults,
   restoreReportFindings,
+  restoreStoredRepeats,
   reviewStoredAlert,
   storedFindingQuestion,
 } from "./findings.js";
@@ -1291,7 +1292,7 @@ test.each(["optimal", null] as const)(
       impression: null,
       measurements: [{ key: "liver_length", value: 19, unit: "cm", status: "risk" as const }],
     }));
-    const later = visit("2026-06-10", [egfr(104, null)]);
+    const later = visit("2026-06-10", [{ ...egfr(104, null), derived: true }]);
     const result = buildFindings(
       current,
       [first],
@@ -1317,8 +1318,8 @@ test.each([
   (key, name, unit, a, b, high) => {
     const first = visit("2026-01-01", [marker(key, a, unit, "optimal", [null, high])]);
     const current = visit("2026-06-01", [marker(key, b, unit, "risk", [null, high])]);
-    const repeat = (status: VisitMarker["status"]) => ({
-      ...visit("2026-06-10", [marker(key, a, unit, status, [null, high])]),
+    const repeat = (status: VisitMarker["status"], derived = true) => ({
+      ...visit("2026-06-10", [{ ...marker(key, a, unit, status, [null, high]), derived }]),
       linked: false,
       reportId: "repeat",
     });
@@ -1329,6 +1330,8 @@ test.each([
     const patterns = [{ askDoctor: questions }] as PatternMatch[];
     const full = buildFindings(current, [first], patterns, [repeat(null)]);
     expect(full.doctorQuestions).toEqual(questions);
+    const printed = buildFindings(current, [first], patterns, [repeat(null, false)]);
+    expect(printed.doctorQuestions[0]).toBe(question);
   },
 );
 
@@ -1345,4 +1348,68 @@ test("a withheld printed repeat keeps the original question ahead of pattern que
   ]);
   expect(result.doctorQuestions).toEqual(buildFindings(current, [first], patterns).doctorQuestions);
   expect(result.doctorQuestions[0]).toContain("went from 90 mg/dL to 130 mg/dL");
+});
+
+test.each(["printed", "unchecked after calculation"])(
+  "the eGFR question stays in the first six when the repeat is %s",
+  (scenario) => {
+    const egfr = (value: number, status: VisitMarker["status"]) =>
+      marker("egfr", value, "mL/min/1.73m²", status, [90, null]);
+    const first = visit("2026-01-01", [egfr(95, "optimal")]);
+    const risks = markers
+      .filter((entry) => entry.category === "lipids" && entry.unit !== "text")
+      .slice(0, 6)
+      .map((entry) => marker(entry.key, 200, entry.unit, "risk"));
+    const current = visit("2026-06-01", [egfr(50, "risk"), ...risks]);
+    const derived = scenario !== "printed";
+    const later = [
+      {
+        ...visit("2026-06-10", [{ ...egfr(92, null), derived }]),
+        reportId: "repeat",
+        linked: false,
+      },
+    ];
+    if (derived) {
+      later.push({
+        ...visit("2026-06-12", [marker("egfr", 93, "mL/min/1.73m²", null)]),
+        reportId: "unchecked",
+        linked: false,
+      });
+    }
+    const result = buildFindings(current, [first], [], later);
+    expect(result.doctorQuestions).toHaveLength(maxDoctorQuestions);
+    expect(result.doctorQuestions[0]).toContain("My Estimated GFR went from 95");
+  },
+);
+
+test("a shared report restores the extra watch title without a question", () => {
+  const first = visit("2026-01-01", [marker("bmi", 24, "kg/m²", null, [18.5, 24.9])]);
+  const current = visit("2026-06-01", [marker("bmi", 24, "kg/m²", "watch", [18.5, 22.9])]);
+  const stored = buildFindings(current, [first], []).findings.map((draft) => ({
+    ...draft,
+    body: openFindingFallback,
+  }));
+  const shared = restoreStoredRepeats(current, stored, buildFindings(current, [], []));
+  expect(shared.findings).toMatchObject([{ title: "Body mass index 24 kg/m² needs attention" }]);
+  expect(shared.doctorQuestions).toEqual([]);
+});
+
+test("a scan link keeps the extra glucose watch on the report and its shared copy", () => {
+  const glucose = (value: number, status: VisitMarker["status"]) =>
+    marker("glucose_fasting", value, "mg/dL", status, [70, 99]);
+  const first = visit("2026-01-01", [glucose(99, null)]);
+  const current = visit("2026-06-01", [glucose(99.4, "watch")]);
+  current.studies = [{ ...ultrasound, impression: "Fatty liver", measurements: [] }];
+  const built = buildFindings(current, [first], []);
+  const stored = built.findings.map((draft) => ({ ...draft, body: openFindingFallback }));
+  const shared = restoreStoredRepeats(current, stored, buildFindings(current, [], []));
+  for (const result of [built, shared]) {
+    expect(result.findings).toContainEqual(expect.objectContaining({ kind: "link" }));
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ kind: "risk", severity: "watch", citedKeys: ["glucose_fasting"] }),
+    );
+    expect(result.doctorQuestions).toContain(
+      "My scan report mentions a fatty liver. What does it say, and do I need more tests?",
+    );
+  }
 });

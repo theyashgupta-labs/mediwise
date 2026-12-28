@@ -409,7 +409,9 @@ describe("buildPatternTrends", () => {
   ] as const)("null ferritin status uses bounds %s and %s", (low, high, matches) => {
     const stored = row("ferritin", 80, null, [low, high], "ng/mL");
     const report = visit("a", "2026-01-05", [stored, lowHemoglobin, highCrp]);
-    expect(Boolean(trend([report], "anaemia_of_inflammation"))).toBe(matches);
+    const pattern = trend([report], "anaemia_of_inflammation");
+    expect(Boolean(pattern)).toBe(matches);
+    if (matches) expect(pattern?.description).toContain("MediWise could not check ferritin.");
     expect(stored.status).toBeNull();
   });
 

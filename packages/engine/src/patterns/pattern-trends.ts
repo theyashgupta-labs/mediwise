@@ -5,6 +5,7 @@ import {
   seriesOf,
 } from "../attention.js";
 import { bloodSugarKeys, catalogByKey, withFreeT4Warning } from "../catalog/index.js";
+import { withFerritinWarning } from "../catalog/text.js";
 import { round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
@@ -181,7 +182,8 @@ function matchesOf(history: ReturnType<typeof seriesOf>, newest: string) {
 }
 
 function withReports(match: PatternMatch, latest: Latest) {
-  const pattern = latest.get("free_t4")?.flagged ? withFreeT4Warning(match) : match;
+  const thyroid = latest.get("free_t4")?.flagged ? withFreeT4Warning(match) : match;
+  const pattern = latest.get("ferritin")?.flagged ? withFerritinWarning(thyroid) : thyroid;
   return {
     ...pattern,
     matched: match.matched.map((condition) => ({

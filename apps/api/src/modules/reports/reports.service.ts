@@ -623,6 +623,9 @@ function buildReportDetail(
   locale: TextLocale = "en",
   withheldFreeT4 = false,
 ) {
+  const withheldFerritin = rows.some(
+    (marker) => marker.markerKey === "ferritin" && isFlaggedOptimal(marker),
+  );
   const printedCountFamilies = new Set<string>();
   for (const { markerKey, printedUnit } of rows) {
     if (!markerKey || !(isCountMarker(markerKey) || isWhiteCell(markerKey))) continue;
@@ -731,7 +734,7 @@ function buildReportDetail(
     patterns: (insights?.patterns ?? []).map((match) => {
       const pattern = {
         ...match,
-        ...patternText(match, locale, rows, withheldFreeT4),
+        ...patternText(match, locale, rows, withheldFreeT4, withheldFerritin),
         ...(withheldFreeT4 &&
           match.askDoctor && {
             askDoctor: match.askDoctor.map(freeT4Question),

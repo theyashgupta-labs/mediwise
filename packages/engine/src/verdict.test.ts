@@ -155,6 +155,15 @@ test("a reversed repeat keeps the urgent hemoglobin verdict and both warnings", 
   expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
 });
 
+test("a flagged printed BMI alone asks the doctor to read the full report", () => {
+  const { verdict } = runEngine({
+    profile: { ageYears: 30, sex: "male", ancestry: "unknown" },
+    values: [{ rawName: "BMI", value: 22, unit: "kg/m²", flag: "high" }],
+  });
+  expect(verdict).toBe(`${uncheckedVerdict()} Ask your doctor to read the full report.`);
+  expect(localizeVerdict(verdict, "hi")).toContain("अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।");
+});
+
 test("a flagged printed BMI and its repeat keep the unchecked report warning", () => {
   const bmi = { rawName: "BMI", value: 22, unit: "kg/m²" };
   const { verdict } = runEngine({

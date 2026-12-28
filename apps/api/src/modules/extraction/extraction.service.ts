@@ -438,12 +438,15 @@ function inlineFlag(value: string) {
   return leadingFlag.exec(value)?.[1] ?? trailingFlag.exec(value)?.[2];
 }
 
-function printedReading(value: number | string, flag?: PrintedMark) {
+function printedReading(value: number | string, flag?: PrintedMark, warnOnDash = false) {
   const text = typeof value === "string" ? plainNumbers(value.trim()) : "";
   const match = flaggedNumber.exec(text);
   return {
     value: match ? Number(match[1]) : value,
-    flag: printedFlag(flag) ?? printedFlag(match?.[2] ?? inlineFlag(text)),
+    flag:
+      printedFlag(dashFlag(flag) ? undefined : flag) ??
+      printedFlag(match?.[2] ?? inlineFlag(text)) ??
+      (warnOnDash && dashFlag(flag) ? ("abnormal" as const) : undefined),
   };
 }
 
@@ -477,14 +480,20 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
   const first = pages[0];
   const firstPage = first && "text" in first ? first.text : undefined;
   const labName = checkedLabName(report, firstPage);
-  const pagesWithNormalFlags = new Set<number>();
+  const pageCounts = new Map<number, { dashes: number; normal: number }>();
   for (const { rows } of report.panels) {
-    for (const [, , , , page, flag] of rows) {
-      if (flag !== undefined && !dashFlag(flag) && !printedFlag(flag)) {
-        pagesWithNormalFlags.add(page);
-      }
+    for (const [, value, , , page, flag] of rows) {
+      if (flag === undefined || printedReading(value, flag).flag) continue;
+      const counts = pageCounts.get(page) ?? { dashes: 0, normal: 0 };
+      if (dashFlag(flag)) counts.dashes++;
+      else counts.normal++;
+      pageCounts.set(page, counts);
     }
   }
+  const warnOnDash = (page: number) => {
+    const counts = pageCounts.get(page);
+    return !!counts && counts.dashes <= counts.normal;
+  };
   return {
     lab: labName ? { name: labName } : undefined,
     patient: printedAge(report.age),
@@ -495,10 +504,7 @@ function expandReport(report: CompactReport, pages: ReportPage[]): ExtractedRepo
       rows.map(([rawName, value, unit, range, page, flag]) => ({
         rawName,
         panel: name?.trim() || undefined,
-        ...printedReading(
-          value,
-          dashFlag(flag) && !pagesWithNormalFlags.has(page) ? undefined : flag,
-        ),
+        ...printedReading(value, flag, warnOnDash(page)),
         unit: unit && /[\p{L}\d%]/u.test(unit) ? unit.trim() : undefined,
         referenceText: range?.trim() || undefined,
         ...printedRange(range),

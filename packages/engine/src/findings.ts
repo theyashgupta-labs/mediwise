@@ -13,14 +13,7 @@ import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, type Picked, repeatReading } from "./readings.js";
-import {
-  clearStudy,
-  cystGone,
-  daysBetween,
-  openQuestions,
-  repeatMarkerDays,
-  settleFinding,
-} from "./sequence.js";
+import { clearStudy, cystGone, openQuestions, settleFinding } from "./sequence.js";
 import { rowTrendDirection, storedDeviation } from "./status.js";
 import type {
   FindingDraft,
@@ -741,13 +734,30 @@ export function rankReportFindings<T extends ReportFinding>(
   };
 }
 
+function extraWatch(item: Picked): Draft {
+  const result = toResult(item);
+  return {
+    ...readingFinding(item.entry, result),
+    title: `${item.entry.name} ${withUnit(result.value, result.unit)}${extraWatchSuffix}`,
+    fallback: openFindingFallback,
+  };
+}
+
+function markerWarnings(findings: Draft[]) {
+  return new Set(
+    findings.flatMap(({ kind, citedKeys }) =>
+      kind === "change" || kind === "risk" ? citedKeys : [],
+    ),
+  );
+}
+
 function storedWatch(row: ReportFinding, picked: Map<string, Picked>, covered: Set<string>) {
   if (row.kind !== "risk" || row.severity !== "watch") return;
   if (row.citedKeys.length !== 1 || row.citedStudyIds.length) return;
   const key = row.citedKeys[0]!;
   const item = picked.get(key);
   if (covered.has(key) || item?.row.status !== "watch") return;
-  const draft = riskFinding(item);
+  const draft = isExtraWatch(row) ? extraWatch(item) : riskFinding(item);
   return draft.title === row.title ? draft : undefined;
 }
 
@@ -760,7 +770,7 @@ export function restoreStoredRepeats(
   const findings = [...built.findings];
   const titles = new Set(findings.map(({ title }) => title));
   const questions = new Set(built.doctorQuestions);
-  const covered = new Set(built.findings.flatMap(({ citedKeys }) => citedKeys));
+  const covered = markerWarnings(built.findings);
   for (const row of stored) {
     if (row.kind === "study_alert") {
       const alert = reviewStoredAlert(row, current);
@@ -879,19 +889,16 @@ function lastValues(earlier: Visit[]) {
   return found;
 }
 
-/** A withheld repeat cannot settle a warning, but leaving it open must not displace other findings. */
-function withheldRepeats(current: Visit, later: LaterVisit[]) {
-  const keys = new Set<string>();
-  for (const visit of later) {
-    const days = daysBetween(current.date, visit.date);
-    if (days <= 0 || days > repeatMarkerDays) continue;
-    for (const { row } of pickMarkers(visit).values()) {
-      if (row.value === null) continue;
-      if (isFlaggedOptimal(row)) keys.add(row.markerKey);
-      else if (row.status !== null) keys.delete(row.markerKey);
-    }
-  }
-  return keys;
+/** Check the old settlement order for ranking only. A withheld calculation cannot settle a warning. */
+function rankingRepeats(later: LaterVisit[]) {
+  const withheld = (row: VisitMarker) => row.derived && isFlaggedOptimal(row);
+  if (!later.some(({ markers }) => markers.some(withheld))) return [];
+  return later.map((visit) => ({
+    ...visit,
+    markers: visit.markers.map((row) =>
+      withheld(row) ? { ...row, status: "optimal" as const } : row,
+    ),
+  }));
 }
 
 /**
@@ -900,7 +907,7 @@ function withheldRepeats(current: Visit, later: LaterVisit[]) {
  * @remarks
  * Pure: the same visits give the same findings, titles and cited keys. Claude writes only the body of each finding.
  * `earlier` is newest first, and each change compares a marker with its last value in it.
- * A marker that a link or a change finding cites gets no risk or good news finding of its own.
+ * A scan link cannot replace a watch warning after a withheld result.
  * Core changes and warnings kept open by withheld readings can exceed the limit.
  * A finding that a later report settles goes last and outside the 12, with no question and no headline.
  */
@@ -940,19 +947,15 @@ export function buildFindings(
     ...studyFindings(current),
     ...goodNews(free.filter(({ entry, row }) => core.has(entry.key) && row.status === "optimal")),
   ].map((draft) => withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
-  for (const item of free) {
-    if (item.row.status !== "watch" || isLabEcg(item.entry.key)) continue;
+  const covered = markerWarnings(drafts);
+  for (const item of now.values()) {
+    if (item.row.status !== "watch" || covered.has(item.entry.key)) continue;
     const last = before.get(item.entry.key);
     if (!last || !isFlaggedOptimal(last.item.row)) continue;
-    const result = toResult(item);
-    const draft = {
-      ...readingFinding(item.entry, result),
-      title: `${item.entry.name} ${withUnit(result.value, result.unit)}${extraWatchSuffix}`,
-      fallback: openFindingFallback,
-    };
+    const draft = extraWatch(item);
     drafts.push(withSettlement(draft, settleFinding(draft, current, later, typicalGap)));
   }
-  const withheld = withheldRepeats(current, later);
+  const repeats = rankingRepeats(later);
   const additionalQuestions = new Set<string>();
   let counted = 0;
   const findings = drafts
@@ -967,20 +970,17 @@ export function buildFindings(
     )
     .filter((draft) => {
       if (isExtraWatch(draft)) return true;
-      const key = draft.citedKeys[0];
-      const pending =
+      if (
+        repeats.length &&
+        !isSettled(draft) &&
         (draft.kind === "change" || draft.kind === "risk") &&
-        draft.severity !== "optimal" &&
-        key !== undefined &&
-        withheld.has(key);
-      const entry = pending && catalog.get(key)?.entry;
-      if (!entry || !("formula" in entry)) {
-        counted++;
-        if (counted <= maxFindings || isCoreChange(draft) || isSettled(draft)) return true;
-        if (!pending) return false;
+        settleFinding(draft, current, repeats, typicalGap)?.state === "settled"
+      ) {
+        if (draft.askDoctor) additionalQuestions.add(draft.askDoctor);
+        return true;
       }
-      if (draft.askDoctor) additionalQuestions.add(draft.askDoctor);
-      return true;
+      counted++;
+      return counted <= maxFindings || isCoreChange(draft) || isSettled(draft);
     })
     .map((draft, rank): FindingDraft => ({ ...draft, rank }));
   const questions = new Set([

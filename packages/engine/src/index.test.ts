@@ -1340,6 +1340,21 @@ describe("printed flags", () => {
     );
   });
 
+  test("a checked ferritin warning keeps the inflammation explanation", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Hemoglobin", value: 10, unit: "g/dL" },
+        { rawName: "hs-CRP", value: 12, unit: "mg/L" },
+        { ...checked, value: 420, flag: "abnormal" },
+      ],
+    });
+    expect(output.markers[2]?.status).toBe("watch");
+    const match = output.patterns.find(({ key }) => key === "anaemia_of_inflammation")!;
+    expect(match.description).toContain("ferritin is not low");
+    expect(patternText(match, "hi").description).toContain("Ferritin कम नहीं है");
+  });
+
   test.each([undefined, "high", "low", "abnormal"] as const)(
     "the inflammation pattern keeps its questions with ferritin flag %s",
     (flag) => {

@@ -949,6 +949,10 @@ test.each([
 
 test.each([
   [
+    ["-", null, "—"],
+    [undefined, undefined, undefined],
+  ],
+  [
     ["-", "H", "L", " — "],
     [undefined, "high", "low", undefined],
   ],
@@ -981,6 +985,21 @@ test.each([
     expect(report.markers.map((marker) => marker.flag)).toEqual(expected);
   },
 );
+
+test("inline flags neither count as blank flags nor lose their direction to a dash", async () => {
+  const rows = [
+    ["Test", "115 H", null, null, 1, null],
+    ["Test", 90, null, null, 1, "-"],
+    ["Test", "115 H", null, null, 2, "-"],
+    ["Test", 90, null, null, 2, "N"],
+  ];
+  const report = await extractReport(
+    [{ text: "Test" }, { text: "Test" }],
+    reportUsage().extract,
+    async () => ({ panels: [{ name: null, rows }] }),
+  );
+  expect(report.markers.map(({ flag }) => flag)).toEqual(["high", undefined, "high", undefined]);
+});
 
 test("a blank flag on one page cannot turn another page's dashes into warnings", async () => {
   const rows = [

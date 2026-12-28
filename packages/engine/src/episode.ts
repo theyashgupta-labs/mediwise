@@ -1,3 +1,4 @@
+import { isFlaggedOptimal } from "./attention.js";
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { fitsSeries } from "./normalise.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
@@ -91,23 +92,28 @@ function collectPoints(visits: EpisodeVisit[]) {
 function repeatedMarker(key: string, all: Point[]) {
   const entry = catalogWithStudiesByKey.get(key)!;
   const lastRow = all.at(-1)!;
-  const points = all.flatMap((row) => {
-    const { reportId, date, value, status } = row;
-    return value !== null && fitsSeries(entry, row, lastRow)
-      ? [{ reportId, date, value, status }]
-      : [];
-  });
-  const first = points[0];
-  const last = points.at(-1);
-  if (!first || !last || points.length < 2) return [];
+  const comparable = all.filter(
+    (row): row is Point & { value: number } =>
+      row.value !== null && fitsSeries(entry, row, lastRow),
+  );
+  const first = comparable[0];
+  const last = comparable.at(-1);
+  if (!first || !last || comparable.length < 2) return [];
+  const direction = rowTrendDirection(entry, first.value, last.value, lastRow);
+  const withheld = [first, last].some((row) => isFlaggedOptimal({ ...row, markerKey: key }));
   return [
     {
       markerKey: key,
       name: entry.name,
       unit: lastRow.unit,
       precision: entry.precision,
-      points,
-      direction: rowTrendDirection(entry, first.value, last.value, lastRow),
+      points: comparable.map(({ reportId, date, value, status }) => ({
+        reportId,
+        date,
+        value,
+        status,
+      })),
+      direction: withheld && direction === "improving" ? ("stable" as const) : direction,
     },
   ];
 }

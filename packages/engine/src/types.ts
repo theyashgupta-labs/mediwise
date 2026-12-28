@@ -136,6 +136,7 @@ export type EngineOutput = {
 type StoredStatus = Exclude<MarkerStatus, "unknown"> | null;
 
 export type VisitMarker = {
+  derived?: boolean;
   markerKey: string;
   value: number | null;
   valueText: string | null;

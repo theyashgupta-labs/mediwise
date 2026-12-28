@@ -96,6 +96,7 @@ export function patternText(
   locale: TextLocale,
   rows: readonly { markerKey: string | null; status: MarkerStatus | null }[] = [],
   withheld = false,
+  withheldFerritin = false,
 ): PatternText {
   if (
     pattern.key === "prediabetes" &&
@@ -123,7 +124,7 @@ export function patternText(
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
   if (
     pattern.key === "anaemia_of_inflammation" &&
-    pattern.description === uncheckedFerritin.en.description
+    (withheldFerritin || pattern.description === uncheckedFerritin.en.description)
   ) {
     const { name, whatToDo } = hindi ?? pattern;
     return { name, whatToDo, ...uncheckedFerritin[locale] };

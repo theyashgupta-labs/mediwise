@@ -133,7 +133,12 @@ export function writeVerdict(
     const withheldBmi = [...bodyMass.results, ...calculated].some(
       (result) => result.markerKey === "bmi" && result.status === "unknown" && result.calibrated,
     );
-    const advice = statusOnly && withheldBmi ? ` ${fullReportAdvice}` : "";
+    const printedBmi =
+      assessed.length === 1 &&
+      !readings.length &&
+      assessed[0]?.entry.key === "bmi" &&
+      assessed[0].flagged;
+    const advice = statusOnly && (withheldBmi || printedBmi) ? ` ${fullReportAdvice}` : "";
     return uncheckedVerdict(0, outside) + advice + warnings;
   }
   const optimal = [...checked.values()].filter((result) => result.status === "optimal").length;

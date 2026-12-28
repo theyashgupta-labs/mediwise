@@ -2016,6 +2016,28 @@ test("a withheld ferritin reading shows its history without a range", async () =
   });
 });
 
+test("stored inflammation copy reflects withheld ferritin in both languages", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(stored({ markerKey: "ferritin", value: 80, calibratedLow: 45 }));
+  store.insights.current = {
+    patterns: [
+      {
+        key: "anaemia_of_inflammation",
+        whatItSuggests: "Ferritin is not low.",
+        matched: [],
+      },
+    ],
+  };
+  const path = `/reports/${body.id}`;
+  expect(await (await read(path)).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise could not check ferritin.") }],
+  });
+  expect(await (await read(path, "hi")).json()).toMatchObject({
+    patterns: [{ whatItSuggests: expect.stringContaining("MediWise Ferritin की जाँच नहीं कर सका।") }],
+  });
+});
+
 test("stored thyroid copy reflects a withheld free T4 in both languages", async () => {
   const { body } = await create([pdf]);
   store.reports.find((report) => report.id === body.id)!.status = "done";

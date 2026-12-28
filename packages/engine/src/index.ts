@@ -276,9 +276,6 @@ function assessLabs(input: EngineInput) {
   const { derivedResults, patterns } = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile))
     : first;
-  const uncheckedFerritin = [...normalised, ...repeats].some(
-    ({ entry, flag }) => entry.key === "ferritin" && (flag === "low" || flag === "abnormal"),
-  );
   const affected = new Set(flaggedKeys);
   for (const result of derivedResults) {
     if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
@@ -286,6 +283,11 @@ function assessLabs(input: EngineInput) {
   }
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
+  const uncheckedFerritin =
+    assessed.some(({ result }) => result.markerKey === "ferritin" && result.status === "unknown") &&
+    [...normalised, ...repeats].some(
+      ({ entry, flag }) => entry.key === "ferritin" && (flag === "low" || flag === "abnormal"),
+    );
   return {
     assessed,
     repeated,
