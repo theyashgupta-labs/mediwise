@@ -25,7 +25,11 @@ export function fileErrors(files: File[]) {
   const fileIssues = issues.filter((issue) => issue.path.length > 0);
   const messages =
     fileIssues.length > 0
-      ? fileIssues.map((issue) => (issue.path[1] === "mime" ? errors.wrongType : errors.longName))
+      ? fileIssues.map((issue) => {
+          if (issue.path[1] === "mime") return errors.wrongType;
+          if (issue.path[1] === "name") return errors.longName;
+          return errors.unreadable;
+        })
       : [
           ...(files.length > maxFiles ? [errors.tooMany(maxFiles)] : []),
           ...files
