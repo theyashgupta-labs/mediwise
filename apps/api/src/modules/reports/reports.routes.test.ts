@@ -22,6 +22,8 @@ const store = vi.hoisted(() => {
     title?: string | null;
     titleEdited?: boolean;
     dateAmbiguous?: boolean;
+    coverage?: number;
+    score?: number;
   };
   type File = {
     id?: string;
@@ -60,6 +62,8 @@ const store = vi.hoisted(() => {
     title,
     titleEdited,
     dateAmbiguous,
+    coverage,
+    score,
   }: Report) => ({
     id,
     profileId,
@@ -70,6 +74,8 @@ const store = vi.hoisted(() => {
     title: title ?? null,
     titleEdited: titleEdited ?? false,
     dateAmbiguous: dateAmbiguous ?? false,
+    coverage,
+    score,
     markerCount: 0,
   });
   const find = (owner: string, id: string) =>
@@ -941,10 +947,34 @@ test("a done report lists its studies impression first, keeps a film with its X-
   expect(detail.moveFirst).toEqual([]);
 });
 
+test("a core marker printed as text counts as measured, so the score is not shown as capped", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) Object.assign(report, { status: "done", coverage: 50, score: 82 });
+  store.markerRows.push(
+    stored({ markerKey: "hemoglobin", value: 14 }),
+    stored({ markerKey: "glucose_fasting", value: 90 }),
+    stored({ markerKey: "hba1c", value: 5.2 }),
+    stored({ markerKey: "creatinine", value: 0.9 }),
+    stored({ markerKey: "alt", value: 22 }),
+    stored({ markerKey: "hdl_cholesterol", value: 58 }),
+    stored({ markerKey: "triglycerides", value: 95 }),
+    stored({ markerKey: "tsh", value: null, valueText: "<0.01" }),
+  );
+
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    header: {
+      coverage: { measured: 8, core: 16, pct: 50 },
+      capped: false,
+    },
+  });
+});
+
 test("a done report groups markers by catalog category with catalog copy, ranks move first and lists ratios, unmapped and unmeasured", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
-  if (report) report.status = "done";
+  if (report) Object.assign(report, { status: "done", coverage: 19 });
   store.markerRows.push(
     stored({ markerKey: "hemoglobin", rawName: "Hb", valueText: "see above" }),
     stored({
