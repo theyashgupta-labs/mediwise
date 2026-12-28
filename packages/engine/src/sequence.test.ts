@@ -934,6 +934,7 @@ describe("linked scans", () => {
     ["findings", "Renal cyst 12 mm. Another in liver. No free fluid. Liver measures 29 mm."],
     ["findings", "Cyst. Another. Liver. Four cm. Similar. Kidney. 45 mm. "],
     ["findings", "Cyst 12 mm. " + ",".repeat(19_900) + " similar one."],
+    ["findings", "Cyst 12 mm. " + "a,".repeat(9_900) + " similar one."],
     [
       "findings",
       "Cyst 12 mm. A 29 mm," +
