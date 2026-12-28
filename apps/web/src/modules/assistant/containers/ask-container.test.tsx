@@ -13,6 +13,7 @@ import {
   resetApp,
   selfProfile,
 } from "@/test/render-app";
+import { askDraft } from "../config/ask-draft";
 import type { Question } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -687,6 +688,46 @@ test("a suggested question from the address fills the input and sends nothing", 
   const input = await screen.findByRole("textbox", { name: messages.en.assistant.inputLabel });
   await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe("How has my LDL changed?"));
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
+});
+
+test.each([
+  "meta click on full page",
+  "a navigation elsewhere before /ask mounts",
+  "sign-out before /ask mounts",
+])("a later visit to Ask has an empty input after %s", async (event) => {
+  const t = messages.en;
+  const draft = "Sample question";
+  network([], {
+    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "POST /auth/v1/logout": () => new Response(null, { status: 204 }),
+  });
+  const { navigate } = await renderApp("/reports");
+  await screen.findByText(t.reports.list.emptyTitle);
+  if (event === "meta click on full page") {
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    document.addEventListener("click", (click) => click.preventDefault(), { once: true });
+    fireEvent.click(link, { metaKey: true });
+    expect(location.pathname).toBe("/reports");
+  } else {
+    askDraft.set(draft);
+    if (event === "sign-out before /ask mounts") {
+      const key = "sb-localhost-auth-token";
+      const session = localStorage.getItem(key);
+      if (!session) throw new Error("Missing test session");
+      await userEvent.click(await screen.findByTestId("profile-menu"));
+      await userEvent.click(await screen.findByTestId("sign-out"));
+      await screen.findByTestId("auth-password");
+      localStorage.setItem(key, session);
+    } else {
+      await navigate("/profiles");
+    }
+  }
+
+  await navigate("/ask");
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
 });
 
 test.each(["address", "panel"])("Back forgets the question from the %s", async (source) => {

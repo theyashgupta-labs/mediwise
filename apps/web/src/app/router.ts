@@ -21,6 +21,10 @@ export const router = createRouter({
   defaultNotFoundComponent: RouteNotFound,
 });
 
+router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+  if (toLocation.pathname !== "/ask") clearAskDraft();
+});
+
 export function showStartupLoading(app: typeof router) {
   app.options.defaultPendingComponent = () => createElement(LoadingState, { variant: "page" });
   app.options.defaultPendingMs = 0;
@@ -37,7 +41,6 @@ supabase.auth.onRefreshOutage(() => void router.invalidate());
 let lastUserId: string | undefined;
 
 function dropAccountData() {
-  clearAskDraft();
   signInUnavailable.set(undefined);
   clearLocaleSaveError();
   void clearSharedFiles();
