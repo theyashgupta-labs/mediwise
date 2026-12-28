@@ -69,6 +69,26 @@ describe("urgent limits with unreadable ranges", () => {
     expect(suggestions).toEqual(["doctor_soon:ferritin"]);
   });
 
+  test("a repeat leaves the adult male ferritin risk and retest in place", () => {
+    const { output, result, suggestions } = report(
+      [14, 50],
+      "ferritin",
+      { ...adult, sex: "male" },
+      { labLow: 30, labHigh: 13 },
+    );
+    expect(result).toMatchObject({ value: 14, status: "risk" });
+    expect(output.followUps).toContainEqual(
+      expect.objectContaining({ markerKey: "ferritin", kind: "retest" }),
+    );
+    expect(suggestions).toContain("doctor_soon:ferritin");
+  });
+
+  test("a repeat preserves a child's urgent hemoglobin warning", () => {
+    const { result, suggestions } = report([6, 9], "hemoglobin", child, { labLow: 8, labHigh: 4 });
+    expect(result).toMatchObject({ value: 6, status: "risk" });
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+  });
+
   test.each([5, 50])("ferritin %i outside reversed bounds takes priority over 20", (value) => {
     const { output, result, suggestions } = report([20, value], "ferritin", adult, {
       labLow: 30,

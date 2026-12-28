@@ -77,6 +77,18 @@ export function runEngine(input: EngineInput): EngineOutput {
 export function assessReport(input: EngineInput) {
   const { normalised, unmapped, repeats } = normaliseValues(input.values);
   const assessed = normalised.map((item) => assess(item, input.profile));
+  for (const [i, kept] of assessed.entries()) {
+    if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
+    for (const [j, repeat] of repeats.entries()) {
+      if (repeat.entry.key !== kept.entry.key) continue;
+      const candidate = assess(repeat, input.profile);
+      if (candidate.result.status !== "risk") continue;
+      assessed[i] = candidate;
+      repeats[j] = normalised[i]!;
+      normalised[i] = repeat;
+      break;
+    }
+  }
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
