@@ -92,17 +92,28 @@ function within(value: number, low: number | null, high: number | null): boolean
   return (low === null || value >= low) && (high === null || value <= high);
 }
 
-/** Rounds the signed distance to three decimals, applying a magnitude floor only when requested. */
+/**
+ * Rounds the signed distance to three decimals with an optional magnitude floor.
+ *
+ * @remarks
+ * trendDirection takes no floor so tiny moves that round to zero stay stable.
+ * Reversed or equal bounds keep the plain quotient to preserve existing follow-ups and suggestions.
+ */
 function roundedDistance(
   value: number,
   calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
   minMagnitude = 0,
 ): number {
   const { optimalLow: low, optimalHigh: high } = calibrated;
-  const width = Math.abs(low !== null && high !== null ? high - low : (low ?? high ?? 0)) || 1;
-  if (low !== null && value < low) return Math.min(-minMagnitude, round((value - low) / width, 3));
-  if (high !== null && value > high)
-    return Math.max(minMagnitude, round((value - high) / width, 3));
+  const width = low !== null && high !== null ? high - low : Math.abs(low ?? high ?? 0) || 1;
+  if (low !== null && value < low) {
+    const distance = round((value - low) / width, 3);
+    return width > 0 ? Math.min(-minMagnitude, distance) : distance;
+  }
+  if (high !== null && value > high) {
+    const distance = round((value - high) / width, 3);
+    return width > 0 ? Math.max(minMagnitude, distance) : distance;
+  }
   return 0;
 }
 

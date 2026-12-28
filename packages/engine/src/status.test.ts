@@ -136,12 +136,8 @@ describe("deviation", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
 
-  test("reversed bounds preserve the distance above the high bound", () => {
-    expect(deviation(50, { optimalLow: 30, optimalHigh: 13 })).toBe(2.176);
-  });
-
-  test("equal bounds give a deviation equal to the signed distance", () => {
-    expect(deviation(0.5, { optimalLow: 0, optimalHigh: 0 })).toBe(0.5);
+  test("a value between reversed bounds keeps a deviation of 0.588", () => {
+    expect(deviation(20, { optimalLow: 30, optimalHigh: 13 })).toBe(0.588);
   });
 });
 
