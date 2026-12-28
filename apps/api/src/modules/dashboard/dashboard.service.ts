@@ -250,7 +250,9 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
   }));
   const overview = buildOverview(visits, findings.alerts, locale);
   if (allDone.some(({ verdict }) => hasUnreadableLabRanges(verdict ?? ""))) {
-    overview.patterns = overview.patterns.filter(({ change }) => change !== "cleared");
+    overview.patterns = overview.patterns
+      .filter(({ change }) => change !== "cleared")
+      .map((pattern) => (pattern.change === "improving" ? { ...pattern, change: null } : pattern));
   }
   if (!latest)
     return {

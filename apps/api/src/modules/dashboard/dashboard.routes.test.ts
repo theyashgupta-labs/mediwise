@@ -708,6 +708,17 @@ test("an unreadable lab range on an older report hides only cleared patterns", a
   expect((await body()).patterns).toEqual(patterns.filter(({ change }) => change !== "cleared"));
 });
 
+test("an unreadable lab range keeps an improving pattern without claiming improvement", async () => {
+  b12History();
+  store.markers.get("old")![0]!.value = 25;
+  const before = (await body()).patterns.find(({ key }) => key === "b12_deficiency");
+  expect(before?.change).toBe("improving");
+
+  store.reports[0]!.verdict = "Lab ranges that we could not read: 1.";
+  const after = (await body()).patterns.find(({ key }) => key === "b12_deficiency");
+  expect(after).toEqual({ ...before, change: null });
+});
+
 test("Accept-Language hi gives the suggestions and the pattern text in Hindi", async () => {
   b12History();
   const { suggestions, patterns } = await body("hi");
