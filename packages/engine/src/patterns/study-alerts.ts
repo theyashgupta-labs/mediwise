@@ -135,7 +135,7 @@ const decimal = new RegExp(
   "g",
 );
 const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
-const cystSize = `${dimensions} ?(?:cm|mm)`;
+const cystSize = `${dimensions}(?: (?:to|or) ${dimensions})? ?(?:cm|mm)`;
 export const goneCyst = new RegExp(
   "^(?:the )?(?:previously (?:seen|noted) )?" +
     `(?:${cystSize} ${modifiers}cysts?|${modifiers}cysts?(?: (?:of|measuring) ${cystSize})?)` +
@@ -171,8 +171,7 @@ export function writtenSizesToDigits(sentence: string) {
     .replace(bracket, (text, first, repeat) =>
       repeat && values(first) === values(repeat) ? first : text,
     )
-    .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m")
-    .replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
+    .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
 }
 
 /**
@@ -182,15 +181,21 @@ export function writtenSizesToDigits(sentence: string) {
  * A negation word earlier in the same clause cancels the match, so "No focal mass lesion" and "Negative for
  * Intraepithelial Lesion" never count. A phrase that holds its own negation, such as "could not be seen separate", still counts.
  */
-function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
+function saysPositive(
+  rule: AlertRule,
+  sentence: string,
+  reading: "printed" | "words" | "ranges" = "ranges",
+) {
   if (!rule.says.test(sentence)) return false;
   if (resolved.test(sentence.replace(/\s+/g, " "))) return false;
-  if (
-    rule.minSizeMm &&
-    largestMm(sentence) < rule.minSizeMm &&
-    (!readWords || largestMm(writtenSizesToDigits(sentence)) < rule.minSizeMm)
-  ) {
-    return false;
+  if (rule.minSizeMm && largestMm(sentence) < rule.minSizeMm) {
+    if (reading === "printed") return false;
+    const digits = writtenSizesToDigits(sentence);
+    if (largestMm(digits) < rule.minSizeMm) {
+      if (reading === "words") return false;
+      const ranges = digits.replace(/(\d) (?:to|or) (?=\d)/g, "$1x");
+      if (ranges === digits || largestMm(ranges) < rule.minSizeMm) return false;
+    }
   }
   return sentence.split(clauseBreak).some((clause) => {
     const match = rule.says.exec(clause);
@@ -199,7 +204,7 @@ function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
 }
 
 export function alertsAsPrinted(sentence: string) {
-  return studyAlertRules.some((rule) => saysPositive(rule, sentence, false));
+  return studyAlertRules.some((rule) => saysPositive(rule, sentence, "printed"));
 }
 
 /**
@@ -214,6 +219,9 @@ export function alertLine(texts: (string | null | undefined)[]) {
   const sentences = sentencesOf(texts);
   return (
     sentences.find(alertsAsPrinted) ??
+    sentences.find((sentence) =>
+      studyAlertRules.some((rule) => saysPositive(rule, sentence, "words")),
+    ) ??
     sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
   );
 }
@@ -241,12 +249,20 @@ export function sentencesOf(texts: (string | null | undefined)[]) {
   });
 }
 
-/** Lists the keys of every alert rule that the texts state as positive, so two studies can be compared rule by rule. */
-export function alertKeys(texts: (string | null | undefined)[]) {
-  const sentences = sentencesOf(texts);
+function keysFor(sentences: string[], reading: "words" | "ranges") {
   return new Set(
     studyAlertRules
-      .filter((rule) => sentences.some((sentence) => saysPositive(rule, sentence)))
+      .filter((rule) => sentences.some((sentence) => saysPositive(rule, sentence, reading)))
       .map(({ key }) => key),
   );
+}
+
+/** A range may add a confirmation only when the original readings give no matching quotes. */
+export function alertKeysWithoutRanges(texts: string[]) {
+  return keysFor(sentencesOf(texts), "words");
+}
+
+/** Lists the keys of every alert rule that the texts state as positive, so two studies can be compared rule by rule. */
+export function alertKeys(texts: (string | null | undefined)[]) {
+  return keysFor(sentencesOf(texts), "ranges");
 }

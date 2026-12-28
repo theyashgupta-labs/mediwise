@@ -421,6 +421,45 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
   });
 
+  const range = "Left ovarian cyst reduced from 4 to 2 cm.";
+  const words = "Left ovarian cyst reduced from four to two cm.";
+  const right = "Right ovarian cyst of 4 cm.";
+  const written = "Right ovarian cyst of four cm.";
+  const repeat = "Right ovarian cyst of 5 cm.";
+  const mass = "Solid mass in the right ovary.";
+  const rising = "Left ovarian cyst of 2 to 4 cm.";
+  const alternative = "Left ovarian cyst of four or two cm.";
+
+  test.each([
+    [`${range} ${written}`, written, written],
+    [`${written} ${range}`, written, written],
+    [`${range} ${repeat}`, repeat, repeat],
+    [`${repeat} ${range}`, repeat, repeat],
+    [`${words} ${right}`, right, right],
+    [`${right} ${words}`, right, right],
+    [`${words} ${written}`, written, written],
+    [`${written} ${words}`, written, written],
+    [`${range} ${written} ${repeat}`, repeat, written],
+    [`${range} ${mass}`, mass, mass],
+    [rising, rising, rising],
+    [range, range, range],
+    [words, words, words],
+    [alternative, alternative, alternative],
+  ])("a range adds alerts and never changes an existing quote in %j", (report, line, laterLine) => {
+    expect(alertLine([report])).toBe(line);
+    expect(alertKeys([report]).has("cyst")).toBe(true);
+    expect(twoReports(report, report)).toMatchObject({
+      state: "confirmed",
+      subject: line,
+      earlier: line,
+    });
+    const first = line === mass ? `${right} ${mass}` : right;
+    expect(twoReports(first, report)).toMatchObject({
+      state: "confirmed",
+      later: laterLine,
+    });
+  });
+
   test.each(["4 cm", "four cm", "4 to 2 cm"])("a clear study suppresses a cyst of %s", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
     const study = { ...earlierStudy!, result: null, impression: line };

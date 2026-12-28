@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { alertKeys, alertLine, goneCyst, largestMm, writtenSizesToDigits } from "./study-alerts.js";
+import { alertKeys, alertLine, goneCyst, writtenSizesToDigits } from "./study-alerts.js";
 
 test("a sized resolution stays specific to cysts", () => {
   const line = "The mass of 4 cm has resolved.";
@@ -11,15 +11,6 @@ test("a range does not take the quote from a printed mass", () => {
   const mass = "Solid mass in the right ovary.";
   expect(alertLine([`Left ovarian cyst reduced from 4 to 2 cm. ${mass}`])).toBe(mass);
 });
-
-test.each(["four to two cm", "four or two cm", "4 to 2 cm", "2 to 4 cm"])(
-  "the larger end of %s counts",
-  (size) => {
-    const line = "Cyst of " + size;
-    expect(largestMm(writtenSizesToDigits(size))).toBe(40);
-    expect(alertLine([line])).toBe(line);
-  },
-);
 
 test.each(["maximum point five cm", "two decimal five cm"])(
   "the alert still reads the final size in %s",
