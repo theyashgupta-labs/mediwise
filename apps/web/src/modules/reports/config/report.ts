@@ -61,8 +61,7 @@ type PickerReport = Pick<ReportSummary, "id" | "title" | "collectedAt" | "create
  * Gives each report a unique label within its picker.
  *
  * @remarks
- * Only the compare picker uses file names to distinguish reports with the same title or date.
- * Every option needs distinct text so readers can tell which report they are selecting.
+ * Each option needs distinct text, so we number oldest uploads first to keep numbers stable.
  */
 export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare") {
   const items = reports.map((report) => ({
@@ -86,7 +85,12 @@ export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare"
 
   const reserved = new Set(items.map(({ label }) => label));
   const next = new Map<string, number>();
-  const labels = new Map<string, string>();
+  const labels = new Map(items.map(({ report, label }) => [report.id, label]));
+  items.sort(({ report: a }, { report: b }) => {
+    const age = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    if (age !== 0) return age;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
   for (const { report, label } of items) {
     let number = next.get(label) ?? 1;
     while (number > 1 && reserved.has(`${label} (${number})`)) number++;

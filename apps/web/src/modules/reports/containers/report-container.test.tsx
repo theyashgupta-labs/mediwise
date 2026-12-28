@@ -677,6 +677,42 @@ test("the link picker shows upload dates for two siblings with the same title", 
   ]);
 });
 
+test("the third report keeps its number when the second is already linked", async () => {
+  const sibling = {
+    status: "done",
+    title: "Thyroid panel",
+    collectedAt: "2026-07-01",
+  };
+  const upload = (id: string, minute: string) => ({
+    ...sibling,
+    id: `00000000-0000-4000-8000-0000000000${id}`,
+    createdAt: `2026-07-03T12:${minute}:00Z`,
+  });
+  const linked = upload("c3", "01");
+  const items = [upload("c4", "02"), linked, upload("c2", "00")];
+  const link = {
+    id: "00000000-0000-4000-8000-0000000000d1",
+    kind: "repeat",
+    state: "confirmed",
+    createdBy: "user",
+    role: "later",
+    other: { id: linked.id, title: linked.title, date: linked.collectedAt },
+  };
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => ({ ...report, links: [link] }),
+    "GET /reports/siblings": () => ({ items }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  const name = messages.en.report.links.otherReport;
+  await userEvent.click(await screen.findByRole("combobox", { name }));
+
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    "Thyroid panel, 3 Jul 2026 (3)",
+    "Thyroid panel, 3 Jul 2026",
+  ]);
+});
+
 test("an open title field closes when the reader moves to another report", async () => {
   const otherId = "00000000-0000-4000-8000-0000000000c2";
   fakeNetwork({

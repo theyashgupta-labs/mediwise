@@ -68,10 +68,10 @@ export function ReportContainer() {
   const detail = report.data;
   const { header, status } = detail;
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
-  const rows = (peers.data ?? []).filter(
-    (item) => item.status === "done" && !excluded.has(item.id),
-  );
-  const linkCandidates = Array.from(uniqueLabels(rows, "link"), ([id, label]) => ({ id, label }));
+  const done = (peers.data ?? []).filter((item) => item.status === "done");
+  const linkCandidates = Array.from(uniqueLabels(done, "link"))
+    .filter(([id]) => !excluded.has(id))
+    .map(([id, label]) => ({ id, label }));
   const latestLink = links.link.submittedAt > links.update.submittedAt ? links.link : links.update;
   function setFilter(next: MarkerFilter) {
     void navigate({

@@ -96,6 +96,23 @@ test("the compare picker uses file names, upload dates and numbers to distinguis
   expect(labels.get("k")).toBe("14 Feb 2026 (2)");
 });
 
+test("the compare picker numbers reports by upload time and id while keeping input order", () => {
+  const upload = (id: string, minute: string) =>
+    ({
+      id,
+      title: "Scan",
+      collectedAt: null,
+      createdAt: `2026-02-13T12:${minute}:00Z`,
+      fileName: null,
+    }) as ReportHeader;
+  const labels = reportLabels([upload("a", "01"), upload("c", "00"), upload("b", "00")]);
+  expect([...labels]).toEqual([
+    ["a", "Scan, 13 Feb 2026 (3)"],
+    ["c", "Scan, 13 Feb 2026 (2)"],
+    ["b", "Scan, 13 Feb 2026"],
+  ]);
+});
+
 test("a trend row shows only when it passes every active filter", () => {
   const row = {
     category: "lipids",
