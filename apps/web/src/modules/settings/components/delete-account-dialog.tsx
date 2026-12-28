@@ -39,6 +39,7 @@ export function DeleteAccountDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (deleting) return;
         if (!next) setTyped("");
         onOpenChange(next);
       }}
@@ -59,7 +60,9 @@ export function DeleteAccountDialog({
         {error && <FormError message={error} />}
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{copy.cancel}</Button>
+            <Button variant="outline" disabled={deleting}>
+              {copy.cancel}
+            </Button>
           </DialogClose>
           <Button
             variant="destructive"

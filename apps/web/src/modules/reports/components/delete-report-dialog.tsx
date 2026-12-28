@@ -31,7 +31,12 @@ export function DeleteReportDialog({
 }: DeleteReportDialogProps) {
   const t = reportMessages(useT());
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!deleting) onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t.deleteDialog.title}</DialogTitle>
@@ -48,7 +53,9 @@ export function DeleteReportDialog({
         {error && <FormError message={error} />}
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{t.deleteDialog.cancel}</Button>
+            <Button variant="outline" disabled={deleting}>
+              {t.deleteDialog.cancel}
+            </Button>
           </DialogClose>
           <Button variant="destructive" onClick={onConfirm} disabled={deleting}>
             {deleting ? t.deleteDialog.deleting : t.deleteDialog.confirm}

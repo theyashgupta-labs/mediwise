@@ -30,7 +30,12 @@ export function RemoveProfileDialog({
   const t = profilesMessages(useT());
   const text = t.remove;
   return (
-    <Dialog open={name !== undefined} onOpenChange={onOpenChange}>
+    <Dialog
+      open={name !== undefined}
+      onOpenChange={(next) => {
+        if (!removing) onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{text.title(name ?? "")}</DialogTitle>
@@ -39,7 +44,9 @@ export function RemoveProfileDialog({
         {error && <FormError message={error} />}
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{text.cancel}</Button>
+            <Button variant="outline" disabled={removing}>
+              {text.cancel}
+            </Button>
           </DialogClose>
           <Button variant="destructive" onClick={onConfirm} disabled={removing}>
             {removing ? text.removing : text.confirm}
