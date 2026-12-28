@@ -1,3 +1,4 @@
+import { patterns } from "@mediwise/engine";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
@@ -146,8 +147,9 @@ test("the download hedges an old scan link as the report page does", async () =>
   expect(download.findings).toMatchObject([{ title, body, rank: 2 }]);
 });
 
-test("the download keeps a risk that a linked later report settles", async () => {
-  const { ownerUserId, profileId, reportId, finding } = await savedRisk();
+async function repeatedRisk(status: "optimal" | "watch") {
+  const report = await savedRisk();
+  const { profileId, reportId } = report;
   const laterReportId = randomUUID();
   await db.insert(reports).values({
     id: laterReportId,
@@ -160,9 +162,9 @@ test("the download keeps a risk that a linked later report settles", async () =>
     reportId: laterReportId,
     markerKey: "ferritin",
     rawName: "Ferritin",
-    value: 65,
+    value: status === "optimal" ? 65 : 25,
     unit: "ng/mL",
-    status: "optimal",
+    status,
   });
   await db.insert(reportLinks).values({
     earlierReportId: reportId,
@@ -171,15 +173,227 @@ test("the download keeps a risk that a linked later report settles", async () =>
     createdBy: "user",
     state: "confirmed",
   });
+  return { ...report, laterReportId };
+}
+
+test("the download keeps a risk that a linked later report settles", async () => {
+  const { ownerUserId, reportId, finding, laterReportId } = await repeatedRisk("optimal");
   const detail = await getReportDetail(ownerUserId, reportId);
   expect(detail.settled).toMatchObject([
     { title: finding.title, later: { reportId: laterReportId } },
   ]);
   const download = await exportMe(ownerUserId);
-  expect(download.findings).toEqual([finding]);
+  const { state, earlier, later } = detail.settled[0]!;
+  expect(download.findings).toEqual([
+    { ...finding, body: "", sequence: { state, earlier, later } },
+  ]);
 });
 
-test("the download corrects an ultrasound alert even when a later scan settles it", async () => {
+test("the download uses the severity and sequence of the repeat on the report page", async () => {
+  const { ownerUserId, reportId, finding } = await repeatedRisk("watch");
+  const detail = await getReportDetail(ownerUserId, reportId);
+  const { title, body, severity, sequence } = detail.findings[0]!;
+  expect(severity).toBe("watch");
+  expect(sequence?.state).toBe("confirmed");
+  const download = await exportMe(ownerUserId);
+  expect(download.findings).toEqual([{ ...finding, title, body, severity, sequence }]);
+});
+
+test("the download hedges, restores and removes questions as the report page does", async () => {
+  const { ownerUserId, reportId, reportFileId } = await repeatedRisk("optimal");
+  await db.insert(reportMarkers).values({
+    reportId,
+    reportFileId,
+    markerKey: "tsh",
+    rawName: "TSH",
+    value: 12,
+    unit: "mIU/L",
+    status: "risk",
+  });
+  const cipher = await cipherFor(ownerUserId);
+  const questions = [
+    "My scan shows a fatty liver. Which tests should I repeat, and when?",
+    "Should I repeat Ferritin?",
+  ];
+  await db
+    .update(reports)
+    .set({ doctorQuestions: cipher.encryptJson(questions) })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  expect(detail.doctorQuestions).toEqual([
+    expect.stringContaining("Should we retest or investigate?"),
+    expect.stringContaining("My scan report mentions a fatty liver"),
+  ]);
+  const download = await exportMe(ownerUserId);
+  expect(download.reports.find(({ id }) => id === reportId)?.doctorQuestions).toEqual(
+    detail.doctorQuestions,
+  );
+});
+
+test("the download removes a stale alert headline and uses the report page verdict", async () => {
+  const { ownerUserId, reportId } = await savedReport();
+  const cipher = await cipherFor(ownerUserId);
+  const stale = "Ask your doctor about a line in your ultrasound report.";
+  const sentences = [{ text: stale, markerKeys: [] }];
+  const verdict = "Ask your doctor about each other value outside its calibrated range.";
+  await db
+    .update(reports)
+    .set({
+      verdict,
+      narrative: cipher.encryptJson({ sections: [{ heading: "The headline", sentences }] }),
+    })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  expect(detail.narrative?.sections[0]?.sentences).toEqual([
+    { text: detail.verdict, markerKeys: [] },
+  ]);
+  const download = await exportMe(ownerUserId);
+  expect(download.reports[0]?.narrative).toEqual(detail.narrative);
+  expect(download.reports[0]?.verdict).toBe(detail.verdict);
+});
+
+test("the download maps only the current English text to what the Hindi page shows", async () => {
+  const { ownerUserId, reportId, finding } = await savedRisk();
+  const cipher = await cipherFor(ownerUserId);
+  const title = "फेरिटिन का स्तर कम है।";
+  const text = { [finding.title]: title, [finding.body]: "पुराना विवरण" };
+  await db
+    .update(reports)
+    .set({ translations: cipher.encryptJson({ hi: { status: "done", text } }) })
+    .where(eq(reports.id, reportId));
+  const en = await getReportDetail(ownerUserId, reportId, "en");
+  const hi = await getReportDetail(ownerUserId, reportId, "hi");
+  expect(hi.findings[0]?.title).toBe(title);
+  expect(en.findings[0]?.body).not.toBe(finding.body);
+  const shown = {
+    [en.findings[0]!.title]: hi.findings[0]!.title,
+    [en.findings[0]!.body]: hi.findings[0]!.body,
+    ...Object.fromEntries(
+      en.doctorQuestions.map((question, i) => [question, hi.doctorQuestions[i]]),
+    ),
+  };
+  const download = await exportMe(ownerUserId);
+  expect(download.reports[0]?.translations).toEqual({ hi: { status: "done", text: shown } });
+});
+
+test("the download translates the narrative and settled title as the Hindi page does", async () => {
+  const { ownerUserId, reportId, finding } = await repeatedRisk("optimal");
+  const cipher = await cipherFor(ownerUserId);
+  const sentence = "The report includes a Ferritin result.";
+  const sentences = [{ text: sentence, markerKeys: ["ferritin"] }];
+  const text = {
+    [sentence]: "रिपोर्ट में फेरिटिन का नतीजा है।",
+    [finding.title]: "फेरिटिन 5 ng/mL जोखिम की श्रेणी में है।",
+    [finding.body]: "पुराना विवरण",
+  };
+  await db
+    .update(reports)
+    .set({
+      narrative: cipher.encryptJson({ sections: [{ heading: "What stands out", sentences }] }),
+      translations: cipher.encryptJson({ hi: { status: "done", text } }),
+    })
+    .where(eq(reports.id, reportId));
+  const en = await getReportDetail(ownerUserId, reportId, "en");
+  const hi = await getReportDetail(ownerUserId, reportId, "hi");
+  const english = en.narrative!.sections[0]!.sentences[0]!.text;
+  const hindi = hi.narrative!.sections[0]!.sentences[0]!.text;
+  expect(hindi).toBe(text[sentence]);
+  expect(hi.settled[0]!.title).toBe(text[finding.title]);
+  const download = await exportMe(ownerUserId);
+  const report = download.reports.find(({ id }) => id === reportId);
+  expect(report?.translations).toEqual({
+    hi: {
+      status: "done",
+      text: { [english]: hindi, [en.settled[0]!.title]: hi.settled[0]!.title },
+    },
+  });
+});
+
+test("the download blanks a stored alert when the quoted study now reads as clear", async () => {
+  const { ownerUserId, reportId, reportFileId } = await savedReport();
+  const studyId = randomUUID();
+  const quote = "The mass has resolved.";
+  await db.insert(studies).values({
+    id: studyId,
+    reportId,
+    reportFileId,
+    kind: "ultrasound",
+    bodyRegion: "Pelvis",
+    pageIndex: 0,
+    resultText: quote,
+  });
+  const cipher = await cipherFor(ownerUserId);
+  const finding = {
+    id: randomUUID(),
+    reportId,
+    kind: "study_alert" as const,
+    severity: "risk" as const,
+    citedKeys: [],
+    citedStudyIds: [studyId],
+    rank: 0,
+  };
+  await db.insert(findings).values({
+    ...finding,
+    title: cipher.encrypt(`Your ultrasound report says: "${quote}"`),
+    body: cipher.encrypt(quote),
+  });
+  const detail = await getReportDetail(ownerUserId, reportId);
+  expect(detail.findings).toEqual([]);
+  expect(detail.settled).toEqual([]);
+  const download = await exportMe(ownerUserId);
+  expect(download.findings).toEqual([{ ...finding, title: "", body: "" }]);
+});
+
+test("the download includes a risk the report page restores without a stored row", async () => {
+  const { ownerUserId, reportId } = await savedReport();
+  await db
+    .update(reportMarkers)
+    .set({ value: 5, status: "risk" })
+    .where(eq(reportMarkers.reportId, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  const { kind, severity, title, body, citedKeys, citedStudyIds } = detail.findings[0]!;
+  const download = await exportMe(ownerUserId);
+  expect(download.findings).toEqual([
+    { reportId, kind, severity, title, body, citedKeys, citedStudyIds },
+  ]);
+});
+
+test("the download hides saved text while a report is queued", async () => {
+  const { ownerUserId, reportId, finding } = await savedRisk();
+  const cipher = await cipherFor(ownerUserId);
+  const verdict = "Ask your doctor about each other value outside its calibrated range.";
+  const question = "Should I repeat Ferritin?";
+  const sentences = [{ text: finding.body, markerKeys: ["ferritin"] }];
+  const text = { [question]: "क्या मुझे फेरिटिन की दोबारा जाँच करानी चाहिए?" };
+  await db
+    .update(reports)
+    .set({
+      status: "queued",
+      verdict,
+      patterns: [{ ...patterns[0]!, matched: [] }],
+      doctorQuestions: cipher.encryptJson([question]),
+      narrative: cipher.encryptJson({ sections: [{ heading: "The headline", sentences }] }),
+      translations: cipher.encryptJson({ hi: { status: "done", text } }),
+    })
+    .where(eq(reports.id, reportId));
+  const detail = await getReportDetail(ownerUserId, reportId);
+  expect(detail.findings).toEqual([]);
+  expect(detail.verdict).not.toBe(verdict);
+  const download = await exportMe(ownerUserId);
+  expect(download.reports).toMatchObject([
+    {
+      id: reportId,
+      verdict: detail.verdict,
+      patterns: null,
+      narrative: null,
+      doctorQuestions: null,
+      translations: null,
+    },
+  ]);
+  expect(download.findings).toEqual([{ ...finding, title: "", body: "" }]);
+});
+
+async function linkedScans(resultText: string, impressionText: string, laterText: string) {
   const { ownerUserId, profileId, reportId, reportFileId } = await savedReport();
   const laterReportId = randomUUID();
   const laterFileId = randomUUID();
@@ -206,14 +420,14 @@ test("the download corrects an ultrasound alert even when a later scan settles i
       id: studyId,
       reportId,
       reportFileId,
-      impressionText: "Left adnexal mass.",
-      resultText: "The mass has resolved.",
+      impressionText,
+      resultText,
     },
     {
       ...scan,
       reportId: laterReportId,
       reportFileId: laterFileId,
-      impressionText: "Normal study.",
+      impressionText: laterText,
     },
   ]);
   await db.insert(reportLinks).values({
@@ -223,6 +437,15 @@ test("the download corrects an ultrasound alert even when a later scan settles i
     createdBy: "user",
     state: "confirmed",
   });
+  return { ownerUserId, reportId, studyId, laterReportId };
+}
+
+test("the download corrects an ultrasound alert even when a later scan settles it", async () => {
+  const { ownerUserId, reportId, studyId } = await linkedScans(
+    "The mass has resolved.",
+    "Left adnexal mass.",
+    "Normal study.",
+  );
   const cipher = await cipherFor(ownerUserId);
   const oldTitle = 'Your ultrasound report says: "The mass has resolved."';
   const oldBody = "The mass has resolved.";
