@@ -77,12 +77,6 @@ export function ensureLoaderQuery<TData, TKey extends QueryKey>(
   return pending;
 }
 
-/**
- * Marks a refused refresh so the query client skips retries and clears cached data on failure.
- *
- * @remarks
- * Waiting for the final error event prevents a cancelled request from clearing a newer result.
- */
 export async function dropRefused<T>(
   client: QueryClient,
   queryKey: QueryKey,
