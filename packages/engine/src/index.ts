@@ -101,6 +101,9 @@ export function assessReport(input: EngineInput) {
       moveFirst[0],
       unmapped.length,
       additional,
+      extra
+        .filter(({ entry }) => "formula" in entry || /\bratio\b/i.test(entry.name))
+        .map((item) => assess(item, input.profile).result),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),

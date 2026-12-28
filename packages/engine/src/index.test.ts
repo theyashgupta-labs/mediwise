@@ -341,6 +341,68 @@ describe("vitals and study measurements", () => {
     exam: "Markers in your calibrated ranges: 3 of 3. Ask your doctor to read the full report.",
   };
 
+  const profile = { ageYears: 38, sex: "male", ancestry: "south_asian" } as const;
+  const homa = { rawName: "HOMA-IR", value: 1.5 };
+  const cholesterol = { rawName: "Total cholesterol to HDL ratio", value: 3 };
+  const acr = { rawName: "Urine albumin to creatinine ratio", value: 10, unit: "mg/g" };
+  const egfr = { rawName: "eGFR", value: 95, unit: "mL/min/1.73m²" };
+
+  test.each([
+    { first: homa, value: 4, verdict: verdicts.outside },
+    { first: cholesterol, value: 6, verdict: verdicts.outside },
+    { first: acr, value: 400, verdict: verdicts.outside },
+    { first: homa, value: 2.5, verdict: verdicts.outside },
+    { first: homa, value: 4, unit: "ratio", verdict: verdicts.unchecked },
+    { first: acr, value: ">300", verdict: verdicts.unchecked },
+    { first: egfr, value: "<60", verdict: verdicts.unchecked },
+    { first: homa, value: 1.8, verdict: verdicts.clear },
+    { first: homa, value: "unknown", verdict: verdicts.clear },
+  ])("$first.rawName with $value gives the expected verdict in both orders (case $#)", (row) => {
+    const { first, verdict, ...repeat } = row;
+    const second = { ...first, ...repeat };
+    const base = assessReport({ profile, values: [first] });
+    expect(base.output.verdict).toBe(verdicts.clear);
+    const expected = { ...base, output: { ...base.output, verdict } };
+    expect(assessReport({ profile, values: [first, second] })).toEqual(expected);
+    expect(assessReport({ profile, values: [first], measurements: [second] })).toEqual(expected);
+    const reversed =
+      verdict === verdicts.outside
+        ? `0 of 1 markers sit in your calibrated ranges. ${first.rawName} is the one to move first.`
+        : verdict;
+    expect(runEngine({ profile, values: [second, first] }).verdict).toBe(reversed);
+    const values = [{ rawName: "TSH", value: 2, unit: "µIU/mL" }];
+    for (const measurements of [[second], [first, second], [second, first]]) {
+      expect(runEngine({ profile, values, measurements }).verdict).toBe(verdict);
+    }
+  });
+
+  test("post-meal insulin after optimal fasting insulin keeps the all-clear", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Insulin (Fasting)", value: 6, unit: "µIU/mL" },
+        { rawName: "Insulin (PP)", value: 45, unit: "µIU/mL" },
+      ],
+    });
+    expect(output.verdict).toBe(verdicts.clear);
+  });
+
+  test("a computed HOMA-IR in the risk band blocks the all-clear with optimal inputs", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { rawName: "Fasting glucose", value: 99, unit: "mg/dL" },
+        { rawName: "Fasting insulin", value: 12, unit: "µIU/mL" },
+      ],
+    });
+    expect(output.derived).toContainEqual(
+      expect.objectContaining({ markerKey: "homa_ir", status: "risk" }),
+    );
+    expect(output.verdict).toBe(
+      "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    );
+  });
+
   test.each(verdictReadings)("$name", (fixture) => {
     const profile: EngineInput["profile"] = {
       ageYears: fixture.ageYears ?? 34,
