@@ -1203,6 +1203,7 @@ export async function stopUpload(
       kind: "process_report",
       userId: ownerUserId,
       status: "failed",
+      error: message,
       payload: { reportId: id, userId: ownerUserId, covered },
     });
     await refundHeldCredits(tx, ownerUserId, [id]);

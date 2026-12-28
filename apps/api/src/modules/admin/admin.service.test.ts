@@ -23,6 +23,7 @@ const pageTooLongMessage =
   "One page has more than 30,000 characters. Upload photos of the pages instead of the PDF.";
 
 test.each([
+  [stoppedUploadMessage, "replaced"],
   [dailyLimitMessage, "daily_limit"],
   [pageTooLongMessage, "page_too_long"],
   ["You reached your limit for reading reports today. Try again tomorrow.", "daily_limit"],

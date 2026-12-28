@@ -4,6 +4,7 @@ export const errorClassLabels: Record<string, string> = {
   unreadable_file: "File did not open",
   no_values: "No lab values found",
   duplicate: "Duplicate file",
+  replaced: "Replaced by another upload",
   too_large: "Files too large",
   page_too_long: "Page text too long",
   daily_limit: "Daily read limit reached",

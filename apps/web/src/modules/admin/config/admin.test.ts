@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { errorClassLabels, formatCreditChange, formatCredits } from "./admin";
 
 test.each([
+  ["replaced", "Replaced by another upload"],
   ["page_too_long", "Page text too long"],
   ["page_limit", "Report exceeds 100 pages"],
   ["month_limit", "30-day read limit reached"],
