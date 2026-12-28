@@ -48,22 +48,31 @@ export function displayDirection({ change, precision, direction }: TrendItem | T
 }
 
 /**
- * Formats a change with an explicit sign, the unit and the percent when it is known.
+ * Formats a change with its unit and percent, omitting signs for stable trends.
  *
  * @remarks
  * The change keeps at least 2 decimals, so 41.1 to 47.3 reads +6.2 even when the marker shows whole numbers.
  */
-export function formatChange(change: Change, precision: number, unit: string | null) {
+export function formatChange(
+  change: Change,
+  precision: number,
+  unit: string | null,
+  stable = false,
+  short = false,
+) {
   const { digits, absolute: rounded } = roundedChange(change, precision);
-  if (!change || rounded === 0) {
+  if (!change || (stable ? roundsToNoChange(change.absolute, precision) : rounded === 0)) {
     return markersMessages(getT()).noChange;
   }
-  const sign = rounded > 0 ? "+" : "−";
+  const { percent } = change;
+  const shortPercent = short && percent !== null && Number(percent.toFixed(1)) !== 0;
+  const delta = shortPercent ? percent : rounded;
+  const sign = stable ? "" : delta > 0 ? "+" : "−";
   const shown = displayUnit(unit);
   const absolute = `${sign}${formatValue(Math.abs(change.absolute), digits)}${shown ? ` ${shown}` : ""}`;
-  return change.percent === null
-    ? absolute
-    : `${absolute} (${sign}${formatValue(Math.abs(change.percent), 1)}%)`;
+  const relative = percent === null ? null : `${sign}${formatValue(Math.abs(percent), 1)}%`;
+  const text = relative === null ? absolute : shortPercent ? relative : `${absolute} (${relative})`;
+  return stable ? trendsMessages(getT()).changedBy(text) : text;
 }
 
 const collator = new Intl.Collator();
@@ -101,17 +110,13 @@ export function sparklinePoints(values: number[], width: number, height: number)
 }
 
 /** Writes a change as its percent when it has one, else as the full change. */
-export function formatShortChange(change: Change, precision: number, unit: string | null) {
-  if (
-    !change ||
-    roundedChange(change, precision).absolute === 0 ||
-    change.percent === null ||
-    Number(change.percent.toFixed(1)) === 0
-  ) {
-    return formatChange(change, precision, unit);
-  }
-  const sign = change.percent > 0 ? "+" : "−";
-  return `${sign}${formatValue(Math.abs(change.percent), 1)}%`;
+export function formatShortChange(
+  change: Change,
+  precision: number,
+  unit: string | null,
+  stable = false,
+) {
+  return formatChange(change, precision, unit, stable, true);
 }
 
 /** Counts the active Trends filters, without the category when the category row is on screen. */

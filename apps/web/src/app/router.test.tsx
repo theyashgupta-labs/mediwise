@@ -272,14 +272,17 @@ test.each([
   [`/share/${token}`, false],
   ["/reports/r1", false],
 ] as const)("an account switch on %s clears only the Ask destination", (path, replaceAsk) => {
-  const reload = vi.fn();
-  const replace = vi.fn();
+  const storage = shareStorage();
+  const reload = vi.fn(() => storage.names());
+  const replace = vi.fn(() => storage.names());
   const url = new URL(path, location.href);
   vi.stubGlobal("location", { pathname: url.pathname, search: url.search, reload, replace });
   auth.enter("A");
   reload.mockClear();
   replace.mockClear();
+  storage.share("sample.pdf", Date.now());
   auth.enter("B");
+  expect(replaceAsk ? replace : reload).toHaveReturnedWith([]);
   if (replaceAsk) {
     expect(replace).toHaveBeenCalledExactlyOnceWith("/ask");
     expect(reload).not.toHaveBeenCalled();

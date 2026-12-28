@@ -158,6 +158,7 @@ export const report = {
   },
   markers: {
     all: "All",
+    unreadLabRange: "MediWise could not read the lab range of this result.",
     filterLabel: "Filter markers",
     shown: "markers shown",
     noneInFilter: "No marker on this report has this status.",

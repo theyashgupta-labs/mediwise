@@ -4,7 +4,7 @@ import { useState } from "react";
 import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { dashboardMessages } from "@/config/messages/dashboard";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
@@ -16,12 +16,13 @@ import {
   matchesFilter,
   showsNoChange,
 } from "../config/attention-filter";
-import type { AttentionItem } from "../types";
+import type { AttentionItem, Dashboard } from "../types";
 import { TrendsLink } from "./trends-link";
 
 type AttentionListProps = {
   items: AttentionItem[];
   latestUnchecked?: boolean;
+  uncheckedCause?: Dashboard["uncheckedCause"];
   first: number;
 };
 
@@ -74,7 +75,12 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   );
 }
 
-export function AttentionList({ items, first, latestUnchecked = false }: AttentionListProps) {
+export function AttentionList({
+  items,
+  first,
+  latestUnchecked = false,
+  uncheckedCause,
+}: AttentionListProps) {
   const t = dashboardMessages(useT());
   const text = t.attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
@@ -83,11 +89,12 @@ export function AttentionList({ items, first, latestUnchecked = false }: Attenti
   const shown = items.filter((item) => matchesFilter(item, filter));
   return (
     <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
-      {items.length === 0 ? (
+      {(latestUnchecked || items.length === 0) && (
         <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
-          {latestUnchecked ? text.unchecked : text.none}
+          {latestUnchecked ? uncheckedMessage(text, uncheckedCause) : text.none}
         </p>
-      ) : (
+      )}
+      {items.length > 0 && (
         <div className="space-y-3">
           {filterable && (
             <div role="group" aria-label={text.filter} className="flex flex-wrap gap-2">
