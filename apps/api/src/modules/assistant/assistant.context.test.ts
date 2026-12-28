@@ -242,6 +242,20 @@ describe("buildContext", () => {
     expect(refs.get("R1:hba1c")?.fact).not.toContain("change between");
   });
 
+  test("values in different units have no change in the context or newest reference", () => {
+    const { text, refs } = buildContext({
+      ...snapshot(),
+      markers: [
+        { ...marker(earlierId, "wbc_count", 6500, null), unit: "/cu.mm" },
+        { ...marker(yearlyId, "wbc_count", 6.8, "optimal"), unit: "10^3/µL" },
+      ],
+    });
+    const newest = refs.get("R3:wbc_count")!;
+    expect(text).not.toMatch(/change between/i);
+    expect(newest.fact).not.toMatch(/change between/i);
+    expect(newest.numbers).not.toContain(-6493.2);
+  });
+
   test("dates read as day, short month and year", () => {
     expect(day("2026-08-04")).toBe("4 Aug 2026");
     expect(day("2025-12-31")).toBe("31 Dec 2025");

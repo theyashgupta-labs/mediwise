@@ -469,7 +469,10 @@ function render(
     const last = rows.at(-1)!;
     const previous = rows.at(-2);
     const change =
-      previous && previous.marker.value !== null && last.marker.value !== null
+      previous &&
+      previous.marker.unit === last.marker.unit &&
+      previous.marker.value !== null &&
+      last.marker.value !== null
         ? computeChange(previous.marker.value, last.marker.value).absolute
         : undefined;
     for (const [index, { marker, report }] of rows.entries()) {
