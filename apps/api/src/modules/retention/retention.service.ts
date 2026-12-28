@@ -1,5 +1,9 @@
 import { AppError } from "../../common/errors.js";
-import { trimFailureMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
+import {
+  stoppedUploadMessage,
+  trimFailureMessage,
+  uncheckedFilesMessage,
+} from "../../common/problem-copy.js";
 import { dayMs, untrimmedOriginalMs } from "../../config/constants.js";
 import { log } from "../../middleware/logger.js";
 import { failReport } from "../reports/index.js";
@@ -38,6 +42,7 @@ export async function sweepIfDue() {
         log.warn(`retention sweep report=${id} failed to remove unchecked originals`);
       }
     }
+    const stopped = await repo.deleteExpiredStoppedUploads(stoppedUploadMessage, before);
     const jobs = await repo.deleteFinishedJobs(daysAgo(30));
     const errors = await repo.blankJobErrors(daysAgo(7));
     const questions = await repo.deleteClearedQuestions(daysAgo(90));
@@ -45,7 +50,7 @@ export async function sweepIfDue() {
     const drafts = await repo.deleteOldDrafts(new Date(now - hourMs));
     const failed = await repo.deleteEmptyFailures(daysAgo(30));
     log.info(
-      `retention sweep jobs=${jobs} job_errors=${errors} questions=${questions} deletion_log=${deletions} drafts=${drafts} failed_reports=${failed}`,
+      `retention sweep jobs=${jobs} job_errors=${errors} questions=${questions} deletion_log=${deletions} drafts=${drafts} failed_reports=${failed} stopped_uploads=${stopped}`,
     );
   } finally {
     await drainStorageDeletions();

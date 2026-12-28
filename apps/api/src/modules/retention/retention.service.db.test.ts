@@ -1,19 +1,29 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { problemText, uncheckedFilesMessage } from "../../common/problem-copy.js";
+import {
+  problemText,
+  stoppedUploadMessage,
+  uncheckedFilesMessage,
+} from "../../common/problem-copy.js";
 import { db } from "../../db/client.js";
 import {
   creditsLedger,
   jobs,
   profiles,
   reportFiles,
+  reportMarkers,
   reports,
   storageDeletions,
+  studies,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import { retryReport } from "../reports/index.js";
-import { dropUncheckedOriginals, listUncheckedReports } from "./retention.repo.js";
+import {
+  deleteExpiredStoppedUploads,
+  dropUncheckedOriginals,
+  listUncheckedReports,
+} from "./retention.repo.js";
 import { sweepIfDue } from "./retention.service.js";
 
 const removed = vi.hoisted(() => new Set<string>());
@@ -257,4 +267,78 @@ test("an original already queued for ID removal keeps its own deadline", async (
   });
   await drop();
   expect((await files())[1]).toMatchObject({ reportId: id, skipReason: null });
+});
+
+const stopped = {
+  payload: {},
+  age: 61,
+  file: "identity",
+  error: stoppedUploadMessage,
+  result: "none",
+};
+const covered = { covered: ["a".repeat(64)] };
+
+test.each([
+  { ...stopped, name: "a checked file", file: "checked", kept: true },
+  { ...stopped, name: "a covered checked file", payload: covered, file: "checked", kept: true },
+  { ...stopped, name: "no file left", kept: false },
+  { ...stopped, name: "no covered file left", payload: covered, kept: false },
+  { ...stopped, name: "a recent stop", age: 59, kept: true },
+  { ...stopped, name: "a retry", payload: { retried: true }, kept: true },
+  { ...stopped, name: "a failure without a stop", error: "Read failed", kept: true },
+  { ...stopped, name: "a marker", result: "marker", kept: true },
+  { ...stopped, name: "a study with no file left", result: "study", kept: true },
+])("the sweep handles $name after $age minutes (kept: $kept)", async (scenario) => {
+  const { payload, age, file, error, result, kept } = scenario;
+  const { ownerUserId, profileId } = await account();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, ownerUserId));
+  });
+  const now = Date.now();
+  const reportId = randomUUID();
+  await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf", status: "failed" });
+  const job = {
+    kind: "process_report",
+    userId: ownerUserId,
+    status: "failed" as const,
+    updatedAt: new Date(now - age * minute),
+  };
+  const retried = "retried" in payload;
+  if (retried) {
+    await db.insert(jobs).values({ ...job, payload: { reportId }, error });
+  }
+  await db.insert(jobs).values({
+    ...job,
+    payload: { reportId, ...payload },
+    error: retried ? "Read failed" : error,
+  });
+  const storagePath = `${ownerUserId}/${reportId}/0.pdf`;
+  const [row] = await db
+    .insert(reportFiles)
+    .values({
+      reportId,
+      storagePath,
+      mime: "application/pdf",
+      size: 1,
+      pageClasses: file === "checked" ? ["lab_panel"] : null,
+      skipReason: file === "identity" ? "identity" : null,
+    })
+    .returning({ id: reportFiles.id });
+  if (result === "marker") {
+    await db.insert(reportMarkers).values({ reportId, rawName: "Test" });
+  }
+  if (result === "study") {
+    await db
+      .insert(studies)
+      .values({ reportId, reportFileId: row!.id, kind: "other", pageIndex: 0 });
+  }
+
+  await deleteExpiredStoppedUploads(stoppedUploadMessage, new Date(now - 60 * minute));
+
+  expect(await db.$count(reports, eq(reports.id, reportId))).toBe(kept ? 1 : 0);
+  if (!kept) {
+    expect(await db.$count(storageDeletions, eq(storageDeletions.storagePath, storagePath))).toBe(
+      1,
+    );
+  }
 });

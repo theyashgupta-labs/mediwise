@@ -72,16 +72,20 @@ export async function dropExpiredOriginals(owner: string, id: string) {
   });
 }
 
-function failedRead(executor: Pick<Tx, "select">, before: Date) {
+function processJobs(executor: Pick<Tx, "select">) {
   const read = and(
     eq(jobs.kind, "process_report"),
     sql`${jobs.payload}->>'reportId' = ${reports.id}::text`,
   );
-  const matching = (...conditions: SQL[]) =>
+  return (...conditions: SQL[]) =>
     executor
       .select({ id: jobs.id })
       .from(jobs)
       .where(and(read, ...conditions));
+}
+
+function failedRead(executor: Pick<Tx, "select">, before: Date) {
+  const matching = processJobs(executor);
   return and(
     eq(reports.status, "failed"),
     isNull(reports.patterns),
@@ -230,10 +234,40 @@ export async function deleteOldDrafts(before: Date) {
   return deleteReportsByOwner(and(eq(reports.status, "draft"), lt(reports.createdAt, before))!);
 }
 
+function emptyFailure() {
+  return and(
+    eq(reports.status, "failed"),
+    notExists(
+      db
+        .select({ id: reportMarkers.id })
+        .from(reportMarkers)
+        .where(eq(reportMarkers.reportId, reports.id)),
+    ),
+    notExists(db.select({ id: studies.id }).from(studies).where(eq(studies.reportId, reports.id))),
+  );
+}
+
+export async function deleteExpiredStoppedUploads(message: string, before: Date) {
+  const matching = processJobs(db);
+  return deleteReportsByOwner(
+    and(
+      emptyFailure(),
+      exists(matching(eq(jobs.error, message), lt(jobs.updatedAt, before))),
+      notExists(matching(sql`${jobs.payload} @> '{"retried": true}'::jsonb`)),
+      notExists(
+        db
+          .select({ id: reportFiles.id })
+          .from(reportFiles)
+          .where(and(eq(reportFiles.reportId, reports.id), isNull(reportFiles.skipReason))),
+      ),
+    )!,
+  );
+}
+
 export async function deleteEmptyFailures(before: Date) {
   return deleteReportsByOwner(
     and(
-      eq(reports.status, "failed"),
+      emptyFailure(),
       lt(reports.createdAt, before),
       notExists(
         db
@@ -245,15 +279,6 @@ export async function deleteEmptyFailures(before: Date) {
               gte(jobs.updatedAt, before),
             ),
           ),
-      ),
-      notExists(
-        db
-          .select({ id: reportMarkers.id })
-          .from(reportMarkers)
-          .where(eq(reportMarkers.reportId, reports.id)),
-      ),
-      notExists(
-        db.select({ id: studies.id }).from(studies).where(eq(studies.reportId, reports.id)),
       ),
     )!,
   );

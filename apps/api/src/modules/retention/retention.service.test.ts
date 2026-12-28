@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { uncheckedFilesMessage } from "../../common/problem-copy.js";
+import { stoppedUploadMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
 
 type ListUnchecked = (before: Date) => Promise<{ id: string; owner: string }[]>;
 type Sweep = (before: Date) => Promise<number>;
@@ -22,6 +22,7 @@ const repo = vi.hoisted(() => ({
     pending.add("failed");
     return 1;
   }),
+  deleteExpiredStoppedUploads: vi.fn(async () => 0),
   deleteFinishedJobs: vi.fn<Sweep>(async () => 2),
   blankJobErrors: vi.fn<Sweep>(async () => 1),
   deleteClearedQuestions: vi.fn<Sweep>(async () => 3),
@@ -134,6 +135,10 @@ test("a failed paused report does not stop the sweep from handling other reports
 test("the sweep drops unchecked files an hour after failure and drains the deletions", async () => {
   vi.setSystemTime(new Date("2028-12-01T12:00:00Z"));
   await sweepIfDue();
+  expect(repo.deleteExpiredStoppedUploads).toHaveBeenCalledWith(
+    stoppedUploadMessage,
+    new Date("2028-12-01T11:00:00Z"),
+  );
   expect(cutoff(repo.listUncheckedReports)).toBe("2028-12-01T11:00:00.000Z");
   expect(repo.dropUncheckedOriginals).toHaveBeenCalledWith(
     "owner",

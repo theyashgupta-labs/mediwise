@@ -695,7 +695,7 @@ To rotate the master key:
 
 ### Storage deletions
 
-Apply migration `0033` before deploying the API so file deletions enter the retry queue. The first hourly sweep also deletes drafts older than 1 hour. It deletes failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period.
+Apply migration `0033` before deploying the API so file deletions enter the retry queue. The first hourly sweep also deletes drafts older than 1 hour. The sweep also deletes a stopped upload if no files remain, unless you read it again. It deletes other failed reports only if they are older than 30 days and have no markers or studies. A job update for that report within the last 30 days restarts the waiting period.
 
 ### Unlinked billing records (0035)
 

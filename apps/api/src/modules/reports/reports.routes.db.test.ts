@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
-import { stoppedUploadMessage, uncheckedFilesMessage } from "../../common/problem-copy.js";
+import { stoppedUploadMessage } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { findCreditUsage } from "../../db/fragments.js";
@@ -446,13 +446,13 @@ test("the retention sweep drops unchecked files an hour after a stop", async () 
     .where(eq(jobs.userId, upload.userId));
   await sweepIfDue();
   const files = await db.select().from(reportFiles).where(eq(reportFiles.reportId, upload.id));
-  expect(files).toMatchObject([{ skipReason: "identity" }]);
+  expect(files).toEqual([]);
   expect(removed.has(`${upload.userId}/${upload.id}/0.pdf`)).toBe(true);
   const report = await upload.app.request(`/reports/${upload.id}`);
-  expect(await report.json()).toMatchObject({ error: uncheckedFilesMessage });
+  expect(report.status).toBe(404);
   expect(await upload.queued()).toMatchObject([{ status: "failed", error: stoppedUploadMessage }]);
   const retry = await upload.app.request(`/reports/${upload.id}/retry`, { method: "POST" });
-  expect(retry.status).toBe(409);
+  expect(retry.status).toBe(404);
 });
 
 test.each(["before", "after"])(

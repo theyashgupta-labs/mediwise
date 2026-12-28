@@ -157,6 +157,7 @@ vi.mock("../modules/admin/admin.repo.js", () => ({
 vi.mock("../modules/retention/retention.repo.js", () => ({
   listExpiredReports: async () => [],
   listUncheckedReports: async () => [],
+  deleteExpiredStoppedUploads: async () => 0,
   deleteFinishedJobs: async () => 0,
   blankJobErrors: async () => 0,
   deleteClearedQuestions: async () => 0,
