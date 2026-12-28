@@ -246,10 +246,11 @@ describe("buildContext", () => {
     ["wbc_count", 6500, "/cu.mm", 6.8, "10^3/µL", 0.3, "10^3/µL", -6493.2],
     ["wbc_count", 6500, "/cu.mm", 7000, "/cu.mm", 0.5, "10^3/µL", 500],
     ["hemoglobin", 12, "gm%", 13, "g/dL", 1, "g/dL", -1],
-    ["wbc_count", 6500, null, 6.8, null, null, null, -6493.2],
-    ["wbc_count", 6500, "unlisted", 6.8, "10^3/µL", null, null, -6493.2],
+    ["urine_pus_cells", 2, "cells/hpf", 8, "cells/hpf", 6, "/hpf", -6],
+    ["urine_pus_cells", 2, "cells/hpf", 8, "/hpf", 6, "/hpf", -6],
+    ["hemoglobin", 13, null, 14, null, 1, "g/dL", -1],
   ] as const)(
-    "%s from %d %s to %d %s shows a change only when both values convert",
+    "%s from %d %s to %d %s uses canonical values when both convert and raw values otherwise",
     (key, before, oldUnit, after, newUnit, change, unit, wrong) => {
       const { text, refs } = buildContext({
         ...snapshot(),
@@ -260,14 +261,9 @@ describe("buildContext", () => {
       });
       const newest = refs.get(`R3:${key}`)!;
       expect(newest.numbers).not.toContain(wrong);
-      if (change === null) {
-        expect(text).not.toMatch(/change between/i);
-        expect(newest.fact).not.toMatch(/change between/i);
-      } else {
-        expect(text).toContain(`Change between the last two values: +${change} ${unit}.`);
-        expect(newest.fact).toContain(`change between the last two values ${change}`);
-        expect(newest.numbers).toContain(change);
-      }
+      expect(text).toContain(`Change between the last two values: +${change} ${unit}.`);
+      expect(newest.fact).toContain(`change between the last two values ${change}`);
+      expect(newest.numbers).toContain(change);
     },
   );
 

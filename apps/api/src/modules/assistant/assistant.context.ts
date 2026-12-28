@@ -468,16 +468,16 @@ function render(
     const optimal = range(newest.calibratedLow, newest.calibratedHigh);
     const header = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}${optimal ? `, optimal ${optimal}` : ""}.`;
     lines.push(header);
-    const canonical = (marker?: SnapshotMarker) =>
-      entry && marker && marker.value !== null
-        ? toCanonical(entry, marker.value, marker.unit ?? undefined)
-        : undefined;
-    const previous = canonical(rows.at(-2)?.marker);
-    const last = canonical(newest);
-    const change =
-      previous !== undefined && last !== undefined
-        ? computeChange(previous, last).absolute
-        : undefined;
+    const previous = rows.at(-2)?.marker;
+    let change: number | undefined;
+    if (previous && previous.value !== null && newest.value !== null) {
+      const before = entry && toCanonical(entry, previous.value, previous.unit ?? undefined);
+      const after = entry && toCanonical(entry, newest.value, newest.unit ?? undefined);
+      change =
+        before !== undefined && after !== undefined
+          ? computeChange(before, after).absolute
+          : computeChange(previous.value, newest.value).absolute;
+    }
     for (const [index, { marker, report }] of rows.entries()) {
       const ref = valueRef(report.id, key);
       const lab = range(marker.labRangeLow, marker.labRangeHigh);
