@@ -36,7 +36,7 @@ export function useReports(profileId: string | undefined) {
   return useInfiniteQuery({
     queryKey: ["reports", "list", profileId],
     queryFn: async ({ client, queryKey, pageParam }) => {
-      const page = await getReports(profileId ?? "", pageParam);
+      const page = await dropRefused(client, queryKey, getReports(profileId ?? "", pageParam));
       const cached = client.getQueryData<InfiniteData<typeof page>>(queryKey);
       await invalidateIfReportFinished(
         client,
@@ -59,7 +59,7 @@ export function useSiblings(profileId: string | undefined) {
   const query = useQuery({
     queryKey: ["reports", "list", profileId, "siblings"],
     queryFn: async ({ client, queryKey }) => {
-      const result = await getReportSiblings(profileId ?? "");
+      const result = await dropRefused(client, queryKey, getReportSiblings(profileId ?? ""));
       const cached = client.getQueryData<typeof result>(queryKey);
       await invalidateIfReportFinished(client, cached?.items, result.items);
       return result;

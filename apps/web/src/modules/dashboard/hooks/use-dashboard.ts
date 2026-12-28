@@ -1,5 +1,5 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { ensureLoaderQuery } from "@/config/query-client";
+import { dropRefused, ensureLoaderQuery, errorStatus } from "@/config/query-client";
 import { episodesQuery } from "@/modules/episodes";
 import { loadActiveProfile } from "@/modules/profiles";
 import { yearReviewQuery } from "@/modules/year-review";
@@ -10,7 +10,7 @@ import { familyQuery } from "./use-family";
 function dashboardQuery(profileId: string | undefined) {
   return queryOptions({
     queryKey: ["dashboard", profileId],
-    queryFn: () => getDashboard(profileId ?? ""),
+    queryFn: ({ client, queryKey }) => dropRefused(client, queryKey, getDashboard(profileId ?? "")),
     enabled: Boolean(profileId),
   });
 }
@@ -42,8 +42,14 @@ export function useDashboard(profileId: string | undefined) {
     queryKey: ["dashboard-status", profileId],
     enabled: (dashboard.data?.processingCount ?? 0) > 0,
     refetchInterval: 5_000,
-    queryFn: async ({ client }) => {
-      const status = await getDashboardStatus(profileId ?? "");
+    queryFn: async ({ client, queryKey }) => {
+      const load = getDashboardStatus(profileId ?? "");
+      const status = await dropRefused(client, queryKey, load).catch((error: unknown) => {
+        if (errorStatus(error) === 401) {
+          void client.invalidateQueries({ queryKey: options.queryKey, exact: true });
+        }
+        throw error;
+      });
       const cached = client.getQueryData<Dashboard>(options.queryKey);
       if (cached && cached.processingCount !== status.processingCount) {
         void client.invalidateQueries(
