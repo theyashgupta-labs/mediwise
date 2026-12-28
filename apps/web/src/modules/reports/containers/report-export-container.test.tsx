@@ -1,11 +1,13 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
 import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
+
+const pageWarning = "We could not check every page of this report.";
 
 const report = {
   status: "done",
@@ -35,6 +37,29 @@ afterEach(() => {
   Reflect.deleteProperty(document, "fonts");
 });
 
+test("the doctor export warns once on screen and in the pages sent to print", async () => {
+  let release: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  familyNetwork({
+    "GET /reports/r1": async () => {
+      await ready;
+      return { ...report, unchecked: true };
+    },
+    "GET /compare/earlier": () => [],
+  });
+  await renderApp("/reports/r1/export");
+  expect(await screen.findByText(messages.en.common.loading)).toBeTruthy();
+  expect(screen.queryByText(pageWarning)).toBeNull();
+  release();
+  await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
+  const article = screen.getByTestId("report-export");
+  const pages = screen.getByTestId("export-pages");
+  expect.soft(within(article).queryAllByText(pageWarning)).toHaveLength(1);
+  expect(within(pages).queryAllByText(pageWarning)).toHaveLength(1);
+});
+
 test("the standalone export opens the share tooltip on hover", async () => {
   familyNetwork({
     "GET /reports/r1": () => report,
@@ -42,6 +67,7 @@ test("the standalone export opens the share tooltip on hover", async () => {
   });
   await renderApp("/reports/r1/export");
   const trigger = await screen.findByTestId("report-share");
+  expect(screen.queryByText(pageWarning)).toBeNull();
   await userEvent.hover(trigger);
   expect(await screen.findByRole("tooltip")).toBeTruthy();
   expect(trigger.getAttribute("data-state")).toBe("delayed-open");
@@ -67,6 +93,7 @@ test.each([
   });
   await renderApp("/reports/r1/export");
   expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+  expect(screen.queryByText(pageWarning)).toBeNull();
 });
 
 test("the standalone export explains when sign-in cannot be checked", async () => {

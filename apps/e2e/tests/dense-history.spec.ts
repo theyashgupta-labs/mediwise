@@ -861,6 +861,36 @@ async function latestFullPanelId(page: Page) {
   return panels[0]!.id;
 }
 
+test("the page warning fits a phone and prints once across a multi-page export", async ({
+  isolatedPage: page,
+}) => {
+  const warning = "We could not check every page of this report.";
+  const reportId = await latestFullPanelId(page);
+  const path = `/reports/${reportId}`;
+  await page.route(
+    (url) => url.port === String(apiPort) && url.pathname === path,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      const report = await response.json();
+      await route.fulfill({ response, json: { ...report, unchecked: true } });
+    },
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`${path}/export`);
+  const line = page.getByTestId("report-export").getByText(warning, { exact: true });
+  await expect(line).toBeVisible();
+  await line.scrollIntoViewIfNeeded();
+  await expect(line).toBeInViewport({ ratio: 1 });
+
+  await page.emulateMedia({ media: "print" });
+  const pages = page.getByTestId("export-pages");
+  await expect.poll(() => pages.locator("[data-page]").count()).toBeGreaterThan(1);
+  const printed = pages.getByText(warning, { exact: true });
+  await expect(printed).toHaveCount(1);
+  await expect(printed).toBeVisible();
+});
+
 for (const locale of ["en", "hi"] as const) {
   test(`the doctor export in ${locale} keeps every marker row whole and the footer on each A4 and Letter page`, async ({
     isolatedPage: page,
