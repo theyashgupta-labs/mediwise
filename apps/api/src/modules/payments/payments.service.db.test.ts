@@ -951,7 +951,9 @@ test("one refund with no recorded amount suppresses the partial refund message",
     .set({ note: null })
     .where(eq(creditsLedger.paymentRef, first.refundId));
   await expectState(0, "refunded", [-3, -2]);
-  expect((await getOrder(userId, id)).partialRefund).toBe(false);
+  const order = await getOrder(userId, id);
+  expect(order.partialRefund).toBe(false);
+  expect(order.refundUnclear).toBe(true);
 });
 
 test("a partial refund before payment stays partial after the purchase posts", async () => {

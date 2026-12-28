@@ -64,7 +64,7 @@ export function paymentRule(
     hasUnconfirmedRefund ||
     total > order.amount + extra ||
     Object.values(extras).some((paise) => paise < order.amount) ||
-    (missing && (extra > 0 || total > 0 || debited !== order.credits));
+    missing;
   const refundUnclear = status === "refunded" && doubt && (!purchase || !partialRefund);
   const debit = !purchase ? 0 : missing ? Math.max(0, owed - debited) : owed - debited;
   const adjustments =

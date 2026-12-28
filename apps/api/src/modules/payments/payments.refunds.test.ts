@@ -71,14 +71,14 @@ test.each([
 });
 
 test.each([
-  { purchases: [purchase], delta: -5, unclear: false },
-  { purchases: [], delta: -3, unclear: true },
-])("a cleared refund of $delta credits reports doubt=$unclear", ({ purchases, delta, unclear }) => {
+  { purchases: [purchase], delta: -5 },
+  { purchases: [], delta: -3 },
+])("a refund with no amount and a delta of $delta remains unclear", ({ purchases, delta }) => {
   expect(paymentRule(order, [...purchases, { ...refund, note: null, delta }])).toMatchObject({
     status: "refunded",
     statusWrites: [],
     partialRefund: false,
-    refundUnclear: unclear,
+    refundUnclear: true,
     debit: 0,
     adjustments: [],
   });
