@@ -15,6 +15,7 @@ type Download = Awaited<ReturnType<typeof exportByOwner>>["data"];
 const store = vi.hoisted(() => {
   const state = {
     markers: [] as object[],
+    studyMeasurements: [] as object[],
     queued: [] as string[],
     names: new Map<string, string>(),
     paths: new Map<string, string[]>(),
@@ -61,7 +62,7 @@ const store = vi.hoisted(() => {
           markers: state.markers,
           reportFiles: [],
           studies: [],
-          studyMeasurements: [],
+          studyMeasurements: state.studyMeasurements,
           findings: [],
           reportLinks: [],
           followUps: [],
@@ -229,6 +230,7 @@ beforeEach(() => {
   store.state.names.clear();
   store.state.paths.clear();
   store.state.markers.length = 0;
+  store.state.studyMeasurements.length = 0;
   store.state.queued.length = 0;
   store.state.removeCalls.length = 0;
   store.state.deletedUsers.length = 0;
@@ -761,4 +763,14 @@ test.each([
     });
   }
   expect(store.state.credits).toBe(3);
+});
+
+test("the account export shows both dimensions of an older scan in the stored unit", async () => {
+  const row = { studyId: "s1", key: "spleen_length", value: 13, valueText: "130 x 50", unit: "cm" };
+  store.state.studyMeasurements.push({ ...row });
+  const res = await call("GET", "/me/export");
+  expect(await res.json()).toMatchObject({
+    studyMeasurements: [{ ...row, valueText: "13 x 5" }],
+  });
+  expect(store.state.studyMeasurements).toEqual([row]);
 });

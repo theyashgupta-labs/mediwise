@@ -79,6 +79,7 @@ import {
   trackClaudeFailures,
 } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
+import { sizeInUnit } from "../studies/index.js";
 import { assertReportPageLimit } from "./reports.page-limit.js";
 import { readableClasses, savedReportPages } from "./reports.pages.js";
 import * as repo from "./reports.repo.js";
@@ -501,7 +502,7 @@ function toStudy(study: Awaited<ReturnType<typeof repo.listStudies>>[number], lo
         name: entry.name,
         description: markerText(entry, locale).description,
         value: measurement.value,
-        valueText: measurement.valueText,
+        valueText: sizeInUnit(measurement.key, measurement.valueText, measurement.value),
         unit: measurement.unit,
         precision: entry.precision,
         printedRange: measurement.printedRange,

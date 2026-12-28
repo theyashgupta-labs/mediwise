@@ -4570,7 +4570,7 @@ test("a zero repeat supplies the unit but keeps the first reversed bounds", asyn
   expect(engine.labRangeUnitChanged(read.markerRows[0]!)).toBe(true);
 });
 
-test("a converted scan drops the printed range but still flags a doubtful reading", async () => {
+test("a converted scan keeps the converted range but still flags a doubtful reading", async () => {
   const input = studyResult(1);
   input.studies[0]!.measurements = [["liver_length", 130, "mm", "100-120"]];
   await labWithoutBirthDate(true, 34, input, [
@@ -4580,7 +4580,7 @@ test("a converted scan drops the printed range but still flags a doubtful readin
   await processReport("r", reportUsage());
   const [, report, markers, , , studies] = files.saveResult.mock.calls[0]!;
   expect(studies).toMatchObject([
-    { measurements: [{ value: 13, unit: "cm", printedRange: null, status: "optimal" }] },
+    { measurements: [{ value: 13, unit: "cm", printedRange: "10-12", status: "optimal" }] },
   ]);
   expect(markers[0]).toMatchObject({ value: 4.2, status: null });
   expect(report.verdict).toContain("Markers that we could not check: 1.");
@@ -4592,7 +4592,7 @@ test.each([
   { unit: "CM", saved: "cm" },
   { unit: "other", saved: "other" },
   { unit: null, saved: "" },
-])("a scan drops only the converted range beside a $unit result", async ({ unit, saved }) => {
+])("the spleen range converts beside an unchanged $unit range", async ({ unit, saved }) => {
   const input = studyResult(1);
   input.studies[0]!.measurements = [
     ["liver_length", 13, unit, "10-15"],
@@ -4604,13 +4604,13 @@ test.each([
     {
       measurements: [
         { value: 13, unit: saved, printedRange: "10-15" },
-        { value: 10, unit: "cm", printedRange: null },
+        { value: 10, unit: "cm", printedRange: "8-12" },
       ],
     },
   ]);
 });
 
-test("study ranges survive ECG unit aliases but clear when zero changes scale", async () => {
+test("study ranges survive ECG unit aliases and convert even for a zero value", async () => {
   const input = studyResult(1);
   const scan = input.studies[0]!;
   scan.measurements = [["liver_length", 0, "mm", "100-150"]];
@@ -4625,7 +4625,7 @@ test("study ranges survive ECG unit aliases but clear when zero changes scale", 
   await labWithoutBirthDate(true, 34, input);
   await processReport("r", reportUsage());
   expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
-    { measurements: [{ value: 0, unit: "cm", printedRange: null }] },
+    { measurements: [{ value: 0, unit: "cm", printedRange: "10-15" }] },
     {
       measurements: [
         { value: 45, unit: "°", printedRange: "10-60" },
@@ -4634,3 +4634,58 @@ test("study ranges survive ECG unit aliases but clear when zero changes scale", 
     },
   ]);
 });
+
+test.each([
+  { key: "spleen_length", size: "130 x 50", from: "mm", value: 13, unit: "cm", text: "13 x 5" },
+  {
+    key: "right_kidney_length",
+    size: "13 x 5",
+    from: "cm",
+    value: 130,
+    unit: "mm",
+    text: "130 x 50",
+  },
+])("both dimensions of $key are saved in $unit", async ({ key, size, from, value, unit, text }) => {
+  const input = studyResult(1);
+  input.studies[0]!.measurements = [[key, size, from, null]];
+  await labWithoutBirthDate(true, 34, input);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+    { measurements: [{ key, value, unit, valueText: text }] },
+  ]);
+});
+
+test.each([
+  { value: 130, unit: "mm", range: "< 12 cm", expected: "< 12 cm" },
+  { value: 13, unit: "cm", range: "up to 120 mm", expected: "up to 12 cm" },
+  { value: 13, unit: "cm", range: "90mm \u2013 125.5mm", expected: "9cm \u2013 12.55cm" },
+  { value: 13, unit: "cm", range: "90 mm to 12 cm", expected: null },
+  { value: 13, unit: "cm", range: "below 120 mm for adults", expected: null },
+])("a $unit scan saves $range in cm or omits it", async ({ value, unit, range, expected }) => {
+  const input = studyResult(1);
+  input.studies[0]!.measurements = [["spleen_length", value, unit, range]];
+  await labWithoutBirthDate(true, 34, input);
+  await processReport("r", reportUsage());
+  expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+    { measurements: [{ key: "spleen_length", value: 13, unit: "cm", printedRange: expected }] },
+  ]);
+});
+
+test.each([
+  ["spleen_length", 120.4, "mm", "up to 120 mm", 12.04, "cm", "up to 12 cm", null],
+  ["right_kidney_length", 12.04, "cm", "9-12 cm", 120.4, "mm", "90-120 mm", null],
+  ["spleen_length", "89.6 x 50", "mm", "90-120 mm", 8.96, "cm", "9-12 cm", "9 x 5"],
+  ["spleen_length", 119.6, "mm", "up to 120 mm", 12, "cm", "up to 12 cm", null],
+  ["spleen_length", 123.4, "mm", "up to 120 mm", 12.3, "cm", "up to 12 cm", null],
+] as const)(
+  "%s keeps the precision of %s only when rounding would mask an out-of-range value",
+  async (key, inputValue, from, range, value, unit, printedRange, valueText) => {
+    const input = studyResult(1);
+    input.studies[0]!.measurements = [[key, inputValue, from, range]];
+    await labWithoutBirthDate(true, 34, input);
+    await processReport("r", reportUsage());
+    expect(files.saveResult.mock.calls[0]![5]).toMatchObject([
+      { measurements: [{ key, value, unit, printedRange, valueText }] },
+    ]);
+  },
+);
