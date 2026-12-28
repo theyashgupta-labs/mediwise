@@ -102,7 +102,9 @@ export function fitsName(markerKey: string, rawName: string): boolean {
   if (markerKey !== "insulin_fasting" && markerKey !== "cortisol") return true;
   const name = normalizeName(rawName.replace(/[()]/g, " "));
   if (markerKey === "insulin_fasting") {
-    return !/\b((?:\d*(?:h|hrs?))?p ?p(?:\d+(?:h|hrs?)?)?|post ?prandial)\b/.test(name);
+    return !/\b\d*(?:h|hrs?|hours?|mins?)?(?:p ?p|post ?prandial)\d*(?:h|hrs?|hours?|mins?)?\b/.test(
+      name,
+    );
   }
   return !/\b\d*p ?m\b/.test(name) || /\b(\d*a ?m|morning)\b/.test(name);
 }
