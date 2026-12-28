@@ -380,7 +380,8 @@ const relatedFocus = `(?:similar|identical|smaller|larger) ${findingNoun}`;
 const pairedFinding = new RegExp(
   String.raw`\b${findingNoun}(?= (?:(?:is|are) (?:also )?(?:seen|noted|present|identified|visuali[sz]ed) )?` +
     `(?:in|within) (?:both|each|bilateral) (?:the )?${pairedOrgan.source})|` +
-    String.raw`\b(?:both|each) ${pairedOrgan.source} (?:shows?|has|have) (?:an? )?` +
+    String.raw`\b(?:both|each) (?:the )?${pairedOrgan.source} (?:are normal in size and )?` +
+    String.raw`(?:shows?|has|have) (?:(?:an?|\d+) )?` +
     String.raw`(?:(?!(?:no|normal)\b)[a-z-]{1,24} ){0,4}?${findingNoun}\b`,
   "i",
 );
@@ -391,28 +392,40 @@ const locatedFinding = new RegExp(
 );
 const sizeStart = String.raw`(?<!\d\.|[x×*] ?)(?<!\bmeasur(?:es|ing|ed) ${qualifier})`;
 const describedCystWords = /ones|sized|measur|focus|foci|lesion|area/i;
-const describedCystReference = new RegExp(
-  String.raw`(?=(\b(?<!\b(?:no|without|grade|seg(?:ment)?|no (?:larger|smaller|identical|similar)) )` +
-    String.raw`(?:(?:ones|${relatedFocus})${measurement} ${qualifier}(?:${dimension} to )?${cystMeasurement}|` +
-    String.raw`${sizeStart}(?:${listedSize}, )?${listedSize},? and ${dimensions} ?([mc]m)${adjectives} ones|` +
-    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized${adjectives} ones|` +
-    String.raw`${adjectives},? ${relatedFocus}))\b))`,
-  "g",
+
+function describedPattern(extra = "") {
+  return new RegExp(
+    String.raw`(?=(\b(?<!\b(?:no|without|grade|seg(?:ment)?|no (?:larger|smaller|identical|similar)) )` +
+      String.raw`(?:(?:ones|${relatedFocus})${measurement} ${qualifier}(?:${dimension} to )?${cystMeasurement}|` +
+      String.raw`${sizeStart}(?:${listedSize}, )?${listedSize},? and ${dimensions} ?([mc]m)${adjectives} ones|` +
+      String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized${adjectives} ones|` +
+      String.raw`${adjectives},? ${relatedFocus})${extra})\b))`,
+    "g",
+  );
+}
+
+const describedCystReference = describedPattern();
+const priorCystReference = describedPattern(
+  String.raw`|(?:focus|foci|area) measur(?:ing|es) ${cystMeasurement}|` +
+    String.raw`${sizeStart}${cystMeasurement}(?:[- ]sized)?${adjectives} (?:ones|focus|foci|area)`,
 );
 
 const equipment =
   /\b(?:probes?(?! tenderness\b)|transducers?|gel[ -]?pads?|(?<!\b(?:tumou?r|soft) )markers?|calibration|stand[ -]?offs?|spacers?|(?<!\bgr[ae]y[ -])scales?|scan windows?|overlays?|image (?:frames?|box(?:es)?)|reference bars?|guides?|rulers?|templates?|settings?(?! of\b))\b/i;
 
-function sizedSummary(text: string | null | undefined): text is string {
-  if (!text) return false;
+function sizedSummary(text: string, cystAlert: boolean) {
   if (wordSize.test(text)) return true;
   if (!/\d/.test(text)) return false;
-  const measured =
-    cystReference.test(text) || measuredCystReference.test(text)
-      ? text
-      : sentencesOf([text])
-          .filter((sentence) => !organSize.test(sentence))
-          .join(" ");
+  let measured = text;
+  if (!cystReference.test(text) && !measuredCystReference.test(text)) {
+    const sentences = sentencesOf([text]);
+    const organs = new Set<string>();
+    for (const sentence of sentences) {
+      if (!cystAlert || !/\bcyst/i.test(sentence)) continue;
+      for (const { site } of sitesOf(sentence)) organs.add(site);
+    }
+    measured = sentences.map((sentence) => withoutOtherOrganSize(sentence, organs)).join(" ");
+  }
   const digits = writtenSizesToDigits(measured);
   return largestMm(digits.replace(sharedUnit, "$1$2")) >= cystLimit;
 }
@@ -422,7 +435,8 @@ function firstFindingEnd(sentence: string) {
   for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
     const part = sentence.slice(start, separator.index);
     const finding = pairedFinding.exec(part);
-    if (finding && !/\b(?:unremarkable|normal|(?:is|are|appears?) clear)\b/i.test(part)) {
+    const status = finding ? part.replace(/are normal in size and /i, "") : part;
+    if (finding && !/\b(?:unremarkable|normal|(?:is|are|appears?) clear)\b/i.test(status)) {
       const end = finding.index + finding[0].length;
       const prefix = part.slice(0, end);
       if (!negation.test(prefix) && !linkOnlyNegation.test(prefix)) return start + end;
@@ -433,13 +447,20 @@ function firstFindingEnd(sentence: string) {
 }
 
 /** Each pattern needs its own walk because an earlier match can move the size boundary. */
-function referencedCystCandidates(text: string, says: RegExp, limit: number, pattern: RegExp) {
+function referencedCystCandidates(
+  text: string,
+  says: RegExp,
+  limit: number,
+  pattern: RegExp,
+  cystAlert: boolean,
+) {
   function hasLargeSize(value: string) {
     return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
   }
 
   function hasLargeReference(words: string) {
-    for (const [, phrase = "", unit] of writtenSizesToDigits(words).matchAll(pattern)) {
+    const reference = cystAlert ? priorCystReference : pattern;
+    for (const [, phrase = "", unit] of writtenSizesToDigits(words).matchAll(reference)) {
       const sizes = unit
         ? phrase.replace(/(\d)(?=,| and )/g, "$1" + unit)
         : phrase.replace(/(\d) to /, "$1x");
@@ -453,7 +474,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
   const candidateSites = new Set<string>();
   const found = new Set(["cyst"]);
   const candidates = [];
-  let seenCyst = false;
+  let namedCyst = false;
   let previous: string[] = [];
   let needsNext = false;
   let hasEquipment = false;
@@ -471,11 +492,14 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
     }
     if (!(raw.includes("\n") && says.test(raw)) && clearUnit(sentence)) continue;
     let start = 0;
-    if (!seenCyst) {
+    if (!namedCyst) {
       const cyst = says.exec(sentence);
-      if (!cyst) continue;
-      start = cyst.index + cyst[0].length;
-      seenCyst = true;
+      if (cyst) {
+        start = cyst.index + cyst[0].length;
+        namedCyst = true;
+      } else if (!cystAlert || (pattern !== describedCystReference && equipment.test(sentence))) {
+        continue;
+      }
     }
     const named = sitesOf(
       sentence
@@ -555,7 +579,7 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number, pat
 }
 
 /** Start at each line so a negation cannot hide a measurement on subsequent lines. */
-function findingCandidates(text: string) {
+function findingCandidates(text: string, cystAlert: boolean) {
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas)\./gi, "$1");
   const variants = normalized === text ? [text] : [normalized, text];
   const candidates = sentencesOf(variants).map((sentence) => ({
@@ -665,7 +689,7 @@ function findingCandidates(text: string) {
     const matches = [];
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (key === "cyst" && minSizeMm !== undefined) {
-        matches.push(...referencedCystCandidates(normalized, says, minSizeMm, pattern));
+        matches.push(...referencedCystCandidates(normalized, says, minSizeMm, pattern, cystAlert));
       }
     }
     byPattern.set(pattern, matches);
@@ -764,6 +788,7 @@ function settleAlert(
   const [line] = quotable;
   if (!line) return undefined;
   const keys = alertKeys(texts);
+  const cystAlert = keys.has("cyst");
   const rules = [...keys];
   const wanted = wantedRegions(study, alerts);
   const fallback = sides(studyName(study));
@@ -829,7 +854,9 @@ function settleAlert(
   }
 
   function conflicts(match: VisitStudy) {
-    const summaries = [match.impression, match.result].filter(sizedSummary);
+    const summaries = [match.impression, match.result].filter(
+      (text): text is string => !!text && sizedSummary(text, cystAlert),
+    );
     if (!match.findings && !summaries.length) return false;
     if (match.findings && match.findings.length > maxFindingsLength) return true;
     if (summaries.some((text) => text.length > maxFindingsLength)) return true;
@@ -838,7 +865,7 @@ function settleAlert(
     function blocks(text: string, sizedOnly: boolean) {
       let analysis = cache.get(text);
       if (!analysis) {
-        analysis = findingCandidates(text);
+        analysis = findingCandidates(text, cystAlert);
         cache.set(text, analysis);
       }
       const { candidates, referenced } = analysis;
