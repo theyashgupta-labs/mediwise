@@ -1,11 +1,12 @@
 import { maxFileBytes, maxFiles, maxTotalBytes, reportMimes } from "@mediwise/shared";
 import { FileUp } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 import { useT } from "@/common/hooks/use-locale";
 import { reportsMessages } from "@/config/messages/reports";
 import { cn } from "@/lib/utils";
 
 type DropZoneProps = {
+  ref?: Ref<HTMLInputElement>;
   disabled: boolean;
   onFiles: (files: File[]) => void;
 };
@@ -24,7 +25,7 @@ export function MonoNumbers({ text }: { text: string }) {
   );
 }
 
-export function DropZone({ disabled, onFiles }: DropZoneProps) {
+export function DropZone({ ref, disabled, onFiles }: DropZoneProps) {
   const t = reportsMessages(useT());
   const [dragging, setDragging] = useState(false);
   return (
@@ -56,6 +57,7 @@ export function DropZone({ disabled, onFiles }: DropZoneProps) {
         </span>
       </span>
       <input
+        ref={ref}
         type="file"
         multiple
         accept={reportMimes.join(",")}
