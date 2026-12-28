@@ -281,7 +281,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
     status = classify(value, calibrated);
     if (
       status === "optimal" &&
-      item.requiresLabRange &&
+      item.printed &&
       (calibrated.source === "lab" || !labRange || item.doubtfulRange)
     ) {
       status = "unknown";
@@ -320,6 +320,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
       status,
       calibrated,
       ...(labRange && { labRange }),
+      ...(status === "unknown" && item.printed),
       deviation: offset,
     },
   };

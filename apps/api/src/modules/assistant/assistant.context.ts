@@ -20,7 +20,7 @@ import {
   type Settlement,
   settleFinding,
   showExtraWhiteCell,
-  toCanonical,
+  toCanonicalPrinted,
   typicalGapDays,
   type Visit,
   whiteCellRank,
@@ -487,8 +487,8 @@ function render(
     const previous = rows.at(-2)?.marker;
     let change: number | undefined;
     if (previous && previous.value !== null && newest.value !== null) {
-      const before = entry && toCanonical(entry, previous.value, previous.unit ?? undefined);
-      const after = entry && toCanonical(entry, newest.value, newest.unit ?? undefined);
+      const before = entry && toCanonicalPrinted(entry, previous.value, previous.unit ?? undefined);
+      const after = entry && toCanonicalPrinted(entry, newest.value, newest.unit ?? undefined);
       change =
         before !== undefined && after !== undefined
           ? computeChange(before, after).absolute

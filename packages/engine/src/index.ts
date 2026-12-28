@@ -6,7 +6,7 @@ import { type Normalised, normaliseValues, round } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
-import { assess, whiteCellRank } from "./status.js";
+import { assess, type Assessed, whiteCellRank } from "./status.js";
 import type {
   EngineInput,
   EngineOutput,
@@ -74,14 +74,15 @@ export function runEngine(input: EngineInput): EngineOutput {
   return assessReport(input).output;
 }
 
-function uncheck(result: MarkerResult) {
+function uncheck(result: MarkerResult, printed?: Normalised["printed"]) {
+  if (printed) Object.assign(result, printed);
   result.status = "unknown";
   result.calibrated = null;
   result.deviation = 0;
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
-function assessLabs(input: EngineInput) {
+function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
   const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
   const abnormal = (result: MarkerResult) => result.status === "watch" || result.status === "risk";
   const evaluate = (
@@ -98,6 +99,7 @@ function assessLabs(input: EngineInput) {
         (row.result.status === "optimal" && row.result.calibrated?.source === "lab");
     return {
       ...row,
+      printed: item.printed,
       whiteCell: item.whiteCell,
       hiddenFlag: item.whiteCell?.qualified || hiddenFlag,
       qualifiedRepeat,
@@ -117,14 +119,14 @@ function assessLabs(input: EngineInput) {
     doubtfulUnmapped ||
     all.some(({ hiddenFlag }) => hiddenFlag) ||
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
-  for (const { whiteCell, result, qualifiedRepeat } of all) {
+  for (const { whiteCell, result, qualifiedRepeat, printed } of all) {
     if (!whiteCell) continue;
     if (result.status === "optimal" && firstUnmoved.get(result.markerKey) === "unknown") {
-      uncheck(result);
+      uncheck(result, printed);
     }
     if (qualifiedRepeat) {
       const stored = { ...result };
-      uncheck(stored);
+      uncheck(stored, printed);
       whiteCells.set(whiteCell.index, stored);
       continue;
     }
@@ -133,7 +135,7 @@ function assessLabs(input: EngineInput) {
       result.status === "optimal" &&
       (flagged || !result.labRange || result.calibrated?.source === "lab")
     ) {
-      uncheck(result);
+      uncheck(result, printed);
     }
     whiteCells.set(whiteCell.index, result);
   }
@@ -147,13 +149,22 @@ function assessLabs(input: EngineInput) {
     if (candidate.whiteCell) whiteCells.set(candidate.whiteCell.index, candidate.result);
   }
   for (const [index, row] of repeated.entries()) {
-    if (!row.whiteCell || row.whiteCell.qualified) continue;
+    if (!row.whiteCell || row.whiteCell.qualified || row.printed) continue;
     const key = row.entry.key;
     const position = positions.get(key)!;
     const kept = assessed[position]!;
     if (kept.whiteCell?.qualified) continue;
     if (whiteCellRank(key, row.result) > whiteCellRank(key, kept.result)) {
       promote(position, index);
+    }
+  }
+  for (const { result } of [...repeated, ...studyReadings]) {
+    if (result.status === "optimal") continue;
+    const position = positions.get(result.markerKey);
+    if (position === undefined) continue;
+    const primary = assessed[position]!;
+    if (primary.printed && primary.result.status === "optimal") {
+      uncheck(primary.result, primary.printed);
     }
   }
   /** Keep derived values and patterns based on the readings selected before risk promotion. */
@@ -165,7 +176,8 @@ function assessLabs(input: EngineInput) {
   for (const [i, kept] of assessed.entries()) {
     if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
     for (const [j, repeat] of repeated.entries()) {
-      if (repeat.entry.key !== kept.entry.key || repeat.result.status !== "risk") continue;
+      if (repeat.printed || repeat.entry.key !== kept.entry.key || repeat.result.status !== "risk")
+        continue;
       promote(i, j);
       break;
     }
@@ -183,6 +195,9 @@ function assessLabs(input: EngineInput) {
 }
 
 export function assessReport(input: EngineInput) {
+  const studies = normaliseValues(input.measurements ?? []);
+  const measurements = [...studies.normalised, ...studies.repeats];
+  const studyReadings = measurements.map((item) => assess(item, input.profile));
   const {
     assessed,
     repeated,
@@ -192,15 +207,13 @@ export function assessReport(input: EngineInput) {
     unmapped,
     derivedResults,
     patterns,
-  } = assessLabs(input);
+  } = assessLabs(input, studyReadings);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
-  const studies = normaliseValues(input.measurements ?? []);
-  const measurements = [...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...repeats, ...measurements], input.profile);
-  const extra = [...repeated, ...measurements.map((item) => assess(item, input.profile))];
+  const extra = [...repeated, ...studyReadings];
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map(({ result }) => result);
@@ -279,6 +292,7 @@ export {
   normaliseUnit,
   round,
   toCanonical,
+  toCanonicalPrinted,
 } from "./normalise.js";
 export {
   hasUncheckedPages,

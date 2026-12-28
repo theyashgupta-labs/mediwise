@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { findMarker, markers } from "./catalog/index.js";
 import { runEngine } from "./index.js";
-import { normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
+import { normaliseUnit, normaliseValues, toCanonical, toCanonicalPrinted } from "./normalise.js";
 
 const glucose = findMarker("glucose fasting")!;
 const ratio = findMarker("tg hdl ratio")!;
@@ -96,7 +96,8 @@ describe("printed units", () => {
           profile,
           values: [{ rawName, value, unit, labLow: value / 2, labHigh: value * 2 }],
         }).markers[0]?.status;
-      expect(toCanonical(entry, value, unit)).toBe(toCanonical(entry, value, twin));
+      expect(toCanonical(entry, value, unit)).toBeUndefined();
+      expect(toCanonicalPrinted(entry, value, unit)).toBe(toCanonical(entry, value, twin));
       expect(status(twin)).toBe(expected);
       expect(status(unit)).toBe(expected);
     }
@@ -193,7 +194,7 @@ describe("printed units", () => {
       values: [{ rawName: "Hemoglobin", value: 14, unit: "gm%", ...range }],
     });
     expect(markers).toMatchObject([
-      { value: 14, unit: "g/dL", status: "unknown", calibrated: null, deviation: 0 },
+      { value: 14, unit: "gm%", status: "unknown", calibrated: null, deviation: 0 },
     ]);
     expect(verdict).not.toContain("Nothing needs to move first.");
   });
@@ -238,6 +239,119 @@ describe("printed units", () => {
     expect(markers).toMatchObject([{ value: 6.5, unit: "10^3/µL", status: "optimal" }]);
   });
 
+  test("a guarded count keeps the printed value, unit and range", () => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 7000, labHigh: 9000 }],
+    });
+    expect(markers).toEqual([
+      {
+        markerKey: "wbc_count",
+        value: 6500,
+        unit: "/cu.mm",
+        labRange: { low: 7000, high: 9000 },
+        status: "unknown",
+        calibrated: null,
+        deviation: 0,
+      },
+    ]);
+  });
+
+  test("guarded protein readings cannot supply globulin or the albumin to globulin ratio", () => {
+    const { markers, derived } = runEngine({
+      profile,
+      values: [
+        { rawName: "Total Protein", value: 6.8, unit: "gm%", labLow: 7, labHigh: 8.3 },
+        { rawName: "Albumin", value: 3.8, unit: "gm%", labLow: 4, labHigh: 5 },
+      ],
+    });
+    expect(markers).toMatchObject([
+      { markerKey: "total_protein", status: "unknown", unit: "gm%" },
+      { markerKey: "albumin", status: "unknown", unit: "gm%" },
+    ]);
+    expect(derived).toEqual([]);
+  });
+
+  const range = { labLow: 13, labHigh: 17 };
+  test.each([
+    [15, range, 10, "g/dL", 10, "g/dL", "risk"],
+    [15, {}, 10, "g/dL", 10, "g/dL", "risk"],
+    [15, range, 10, "gm%", 15, "gm%", "unknown"],
+    [10, {}, 15, "g/dL", 15, "g/dL", "optimal"],
+  ] as const)(
+    "hemoglobin at %d with range %j followed by %d %s keeps the primary reading and warning",
+    (first, bounds, second, secondUnit, value, unit, status) => {
+      const rawName = "Hemoglobin";
+      const { markers, verdict } = runEngine({
+        profile,
+        values: [
+          { rawName, value: first, unit: "gm%", ...bounds },
+          { rawName, value: second, unit: secondUnit, ...bounds },
+        ],
+      });
+      expect(markers).toMatchObject([{ value, unit, status }]);
+      expect(verdict).not.toContain("Nothing needs to move first.");
+      if (status === "optimal") expect(verdict).toContain("Ask your doctor about each other value");
+    },
+  );
+
+  test.each(["repeat", "measurement"])("an unchecked %s blocks an optimal WBC count", (kind) => {
+    const first = { rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 4000, labHigh: 10000 };
+    const other = { rawName: "WBC", value: 7, unit: "unlisted" };
+    const { markers } = runEngine({
+      profile,
+      values: kind === "repeat" ? [first, other] : [first],
+      measurements: kind === "measurement" ? [other] : [],
+    });
+    expect(markers).toMatchObject([
+      { value: 6500, unit: "/cu.mm", status: "unknown", labRange: { low: 4000, high: 10000 } },
+    ]);
+  });
+
+  test("an added spelling in a blood count cannot displace an earlier fluid reading", () => {
+    const { markers } = runEngine({
+      profile,
+      values: [
+        { rawName: "WBC", panel: "Pleural Fluid", value: 14000, unit: "/cu.mm" },
+        {
+          rawName: "WBC",
+          panel: "Complete Blood Count",
+          value: 6500,
+          unit: "/cu.mm",
+          labLow: 4000,
+          labHigh: 10000,
+        },
+      ],
+    });
+    expect(markers).toMatchObject([{ value: 14000, unit: "/cu.mm", status: "unknown" }]);
+  });
+
+  test.each([
+    ["C S F", false],
+    ["Bronchial Washings", false],
+    ["Thoracocentesis", false],
+    ["CAPD Effluent", false],
+    ["Cytology", false],
+    ["Clinical Pathology", false],
+    ["Microscopic Examination", false],
+    ["Haematology", true],
+    ["CBC", true],
+    ["Complete Blood Count", true],
+    [undefined, true],
+  ] as const)("a WBC count under %s converts only for a blood sample", (panel, converts) => {
+    const { markers } = runEngine({
+      profile,
+      values: [
+        { panel, rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 4000, labHigh: 10000 },
+      ],
+    });
+    expect(markers).toMatchObject([
+      converts
+        ? { value: 6.5, unit: "10^3/µL", status: "optimal" }
+        : { value: 6500, unit: "/cu.mm", status: "unknown" },
+    ]);
+  });
+
   test.each([
     ["Glucose fasting", "mg%"],
     ["Hemoglobin", "mg%"],
@@ -252,6 +366,7 @@ describe("printed units", () => {
     ["WBC", "cells/cuXmm"],
   ])("%s does not convert %s", (name, unit) => {
     expect(toCanonical(findMarker(name)!, 5, unit)).toBeUndefined();
+    expect(toCanonicalPrinted(findMarker(name)!, 5, unit)).toBeUndefined();
   });
 });
 
