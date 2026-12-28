@@ -10,7 +10,8 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, test, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
@@ -21,6 +22,7 @@ import { messages as testMessages } from "@/test/messages";
 import {
   fakeNetwork,
   familyNetwork,
+  me,
   never,
   problem,
   renderApp,
@@ -112,6 +114,10 @@ const auth = vi.hoisted(() => {
       error = Object.assign(new Error(), { name: "AuthRetryableFetchError" });
       outages.forEach((listener) => listener());
     },
+    async signInWithPassword() {
+      this.enter("B");
+      return { data: { session }, error: null };
+    },
     forgetRefreshFailure: vi.fn(),
     updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
@@ -134,17 +140,20 @@ vi.mock("@/lib/supabase", () => ({ supabase: { auth } }));
 const startTransitionWithoutProvider = router.startTransition;
 
 afterEach(async () => {
+  vi.useRealTimers();
   cleanup();
+  for (const { id } of toast.getToasts()) toast.dismiss(id);
   router.startTransition = startTransitionWithoutProvider;
+  vi.unstubAllGlobals();
   localStorage.removeItem(auth.sessionStorageKey);
-  auth.reset();
   if (document.documentElement.style.opacity === "0") {
+    auth.reset();
     pageTransition("pageshow");
     await vi.waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
-  }
+  } else if ((await auth.getSession()).data.session) await signOut();
+  auth.reset();
   document.documentElement.style.opacity = "";
   signInUnavailable.set(undefined);
-  vi.unstubAllGlobals();
   queryClient.clear();
 });
 
@@ -258,6 +267,7 @@ test.each(["SIGNED_IN", "INITIAL_SESSION", "TOKEN_REFRESHED", "USER_UPDATED", "s
       expect(storage.names()).toEqual(["mediwise-share"]);
       expect(signInUnavailable.get()).toBe("Try later.");
       expect(renderHook(useCrumbLabels).result.current.get("/reports/a")).toBe("Sample panel");
+      fakeReloadClock();
       act(() => enter("B"));
       expect(reload).toHaveBeenCalledOnce();
       expect(observer.getCurrentResult().data).toBeUndefined();
@@ -291,6 +301,7 @@ test.each([
   reload.mockClear();
   replace.mockClear();
   storage.share("sample.pdf", Date.now());
+  fakeReloadClock();
   auth.enter("B");
   expect(replaceAsk ? replace : reload).toHaveReturnedWith([]);
   if (replaceAsk) {
@@ -302,12 +313,52 @@ test.each([
   }
 });
 
+function fakeReloadClock() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
+
 function pageTransition(type: "pagehide" | "pageshow", persisted = true) {
   const event = new Event(type);
   Object.defineProperty(event, "persisted", { value: persisted });
   window.dispatchEvent(event);
   return document.documentElement.style.opacity;
 }
+
+function toastsAtReveal() {
+  let names: (string | null)[] | undefined;
+  const observer = new MutationObserver(() => {
+    if (document.documentElement.style.opacity !== "") return;
+    names = Array.from(
+      document.querySelectorAll("[data-sonner-toast]"),
+      (node) => node.textContent,
+    );
+    observer.disconnect();
+  });
+  observer.observe(document.documentElement, { attributeFilter: ["style"] });
+  onTestFinished(() => observer.disconnect());
+  return () => names;
+}
+
+test("signing out without a restore keeps the account deletion confirmation", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const confirmation = "We deleted your account.";
+  act(() => {
+    toast.success(confirmation, { duration: Infinity });
+  });
+  await screen.findByText(confirmation);
+  act(() => auth.enter(null));
+  await screen.findByTestId("auth-password");
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  expect(screen.getByText(confirmation)).toBeTruthy();
+}, 15_000);
 
 test.each(["removed", "removed before two restores", "malformed", "missing user", "blocked"])(
   "a cached account stays hidden until login when the session is %s",
@@ -326,6 +377,7 @@ test.each(["removed", "removed before two restores", "malformed", "missing user"
     storage.share("sample.pdf", Date.now());
     queryClient.setQueryData(["owner"], "A");
     expect(pageTransition("pagehide")).toBe("0");
+    const revealed = state === "removed" ? toastsAtReveal() : undefined;
     auth.reset();
     if (state === "malformed") localStorage.setItem(auth.sessionStorageKey, "{");
     if (state === "missing user") localStorage.setItem(auth.sessionStorageKey, "{}");
@@ -351,6 +403,12 @@ test.each(["removed", "removed before two restores", "malformed", "missing user"
         expect(storage.names()).toEqual([]);
       });
       await waitFor(() => expect(session).toHaveBeenCalled());
+      if (state === "removed") {
+        act(() => {
+          toast("Late private name A", { duration: Infinity });
+        });
+        await screen.findByText("Late private name A");
+      }
       if (state === "removed before two restores") {
         act(() => {
           expect(pageTransition("pagehide")).toBe("0");
@@ -367,11 +425,132 @@ test.each(["removed", "removed before two restores", "malformed", "missing user"
     await screen.findByTestId("auth-password");
     expect(router.state.location.pathname).toBe("/login");
     await waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+    if (revealed) expect(revealed()).toEqual([]);
     expect(screen.queryByText("Sample panel")).toBeNull();
     expect(queryClient.getQueryState(["owner"])).toBeUndefined();
   },
   15_000,
 );
+
+test.each(["/reports", "/ask", "signed out", "switched again"])(
+  "a stalled account change opens login safely after restore (%s)",
+  async (scenario) => {
+    const path = scenario === "/ask" ? "/ask" : "/reports";
+    const title = "Private panel A";
+    auth.enter("A");
+    familyNetwork({
+      "GET /dashboard": never,
+      "GET /dashboard/family": never,
+      "GET /me": () => ({
+        ...me,
+        questionsLeft: 12,
+        assistant: { ...me.assistant, enabled: true },
+      }),
+      "GET /reports": () => ({
+        items: [{ id: "sample", status: "done", title, fileNames: [] }],
+        nextCursor: null,
+      }),
+      [`GET /profiles/${selfProfile.id}/questions`]: () => [
+        {
+          id: "sample",
+          question: title,
+          focusReportId: null,
+          createdAt: "2026-10-13T10:00:00.000Z",
+          refusalKind: null,
+          sentences: [],
+          copy: null,
+          flagged: false,
+        },
+      ],
+    });
+    await renderApp(path, { signedIn: false });
+    await screen.findByText(title);
+    act(() => {
+      toast("Private name A", { duration: Infinity });
+    });
+    await screen.findByText("Private name A");
+    const original = location;
+    const reload = vi.fn();
+    const replace = vi.fn();
+    vi.stubGlobal("location", { ...location, pathname: path, reload, replace });
+    expect(pageTransition("pagehide")).toBe("0");
+    localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "B" } }));
+    const revealed = toastsAtReveal();
+    fakeReloadClock();
+    act(() => {
+      expect(pageTransition("pageshow")).toBe("0");
+      auth.enter("B");
+      toast("Late private name A", { duration: Infinity });
+    });
+    if (path === "/ask") expect(replace).toHaveBeenCalledExactlyOnceWith("/ask");
+    else expect(reload).toHaveBeenCalledOnce();
+    if (scenario === "switched again") {
+      act(() => {
+        vi.advanceTimersByTime(5000);
+        auth.enter("C");
+      });
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9999 - 50);
+    });
+    expect(document.documentElement.style.opacity).toBe("0");
+    expect(screen.queryByTestId("auth-password")).toBeNull();
+    expect(screen.getByText("Late private name A")).toBeTruthy();
+    vi.stubGlobal("location", original);
+    act(() => {
+      if (scenario === "signed out") auth.enter(null);
+      vi.advanceTimersByTime(1);
+    });
+    vi.useRealTimers();
+    const password = await screen.findByTestId("auth-password");
+    await waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+    expect(revealed()).toEqual([]);
+    expect(getComputedStyle(password).visibility).toBe("visible");
+    expect(router.state.location.pathname).toBe("/login");
+    expect(window.location.pathname).toBe("/login");
+    expect(screen.queryByText(title)).toBeNull();
+    expect(screen.queryByText("Private name A")).toBeNull();
+    expect(replace).toHaveBeenCalledTimes(path === "/ask" ? 1 : 0);
+    if (scenario === "/reports") {
+      expect((await auth.getSession()).data.session?.user.id).toBe("B");
+      await userEvent.type(screen.getByTestId("auth-email"), "b@example.com");
+      await userEvent.type(password, "password");
+      await userEvent.click(screen.getByTestId("auth-submit"));
+      await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+      await waitFor(() => expect(screen.queryByTestId("auth-password")).toBeNull());
+    }
+  },
+  15_000,
+);
+
+test("a stalled reload in a visible tab leaves reports open after ten seconds", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...location, pathname: "/reports", reload });
+  fakeReloadClock();
+  await act(async () => {
+    auth.enter("B");
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(reload).toHaveBeenCalledOnce();
+  expect(document.documentElement.style.opacity).toBe("");
+  expect(router.state.location.pathname).toBe("/reports");
+  expect(screen.queryByTestId("auth-password")).toBeNull();
+}, 15_000);
+
+test("a signed-in visit to login still redirects home", async () => {
+  auth.enter("B");
+  familyNetwork({ "GET /dashboard": never, "GET /dashboard/family": never });
+  await renderApp("/login", { signedIn: false });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  expect(screen.queryByTestId("auth-password")).toBeNull();
+}, 15_000);
 
 test("a cached account stays hidden through a reload for another account", async () => {
   const reload = vi.fn(() => document.documentElement.style.opacity);
@@ -383,6 +562,7 @@ test("a cached account stays hidden through a reload for another account", async
   queryClient.setQueryData(["owner"], "A");
   expect(pageTransition("pagehide")).toBe("0");
   localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "B" } }));
+  fakeReloadClock();
   expect(pageTransition("pageshow")).toBe("0");
   expect(reload).toHaveBeenCalledOnce();
   expect(reload).toHaveReturnedWith("0");
