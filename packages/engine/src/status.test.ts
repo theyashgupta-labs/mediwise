@@ -136,9 +136,17 @@ describe("deviation", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
 
-  test("a value between reversed bounds keeps a deviation of 0.588", () => {
-    expect(deviation(20, { optimalLow: 30, optimalHigh: 13 })).toBe(0.588);
-  });
+  test.each([
+    [20, 30, 13, 0.588],
+    [50, 30, 13, -2.176],
+    [0.5, 0, 0, Infinity],
+    [-0.5, 0, 0, -Infinity],
+  ])(
+    "a range with reversed or equal bounds keeps the plain quotient for %s (%s to %s)",
+    (value, optimalLow, optimalHigh, expected) => {
+      expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
+    },
+  );
 });
 
 describe("trendDirection", () => {

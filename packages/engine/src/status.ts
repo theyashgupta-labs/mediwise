@@ -96,7 +96,6 @@ function within(value: number, low: number | null, high: number | null): boolean
  * Rounds the signed distance to three decimals with an optional magnitude floor.
  *
  * @remarks
- * trendDirection takes no floor so tiny moves that round to zero stay stable.
  * Reversed or equal bounds keep the plain quotient to preserve existing follow-ups and suggestions.
  */
 function roundedDistance(
@@ -122,8 +121,8 @@ function roundedDistance(
  *
  * @remarks
  * A one-sided range has no width, so the distance is a fraction of the bound itself, or of 1 when that bound is 0.
- * An out-of-range result has a magnitude of at least 0.001 because callers use its sign
- * to identify the side of the range and rounding could otherwise turn a tiny distance into zero.
+ * For ordered or one-sided ranges, an out-of-range result has a magnitude of at least 0.001
+ * so rounding preserves the sign that tells callers which side of the range the value is on.
  */
 export function deviation(
   value: number,
