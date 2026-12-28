@@ -166,6 +166,61 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "prediabetes")?.change).toBe("stable");
   });
 
+  test("a flagged glucose exit cannot improve a continuing prediabetes pattern", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [{ ...watchGlucose, value: 90, status: null }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
+  test("an intervening flag cannot erase the baseline for a worsening exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c]),
+      visit("b", "2026-02-05", [{ ...watchA1c, value: 5.5, status: null }]),
+      visit("c", "2026-03-05", [riskA1c]),
+    ];
+    expect(trend(visits, "prediabetes")).toMatchObject({
+      change: "worsening",
+      matched: [{ markerKey: "hba1c", value: 7, reportId: "c" }],
+    });
+  });
+
+  test("a flagged glucose reading cannot hide a worsening HbA1c exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [riskA1c, { ...watchGlucose, value: 90, status: null }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+  });
+
+  test("a retained risk precedes watch patterns without changing their order", () => {
+    const visits = [
+      visit("a", "2026-01-01", [homocysteine(18), b12(300)]),
+      visit("b", "2026-02-01", [
+        row("homocysteine", 8, null, [5, 10], "µmol/L"),
+        row("homa_ir", 4, "risk", [0, 2], "index"),
+        row("glucose_fasting", 110, "watch", [70, 99], "mg/dL"),
+      ]),
+    ];
+    expect(buildPatternTrends(visits).map(({ key }) => key)).toEqual([
+      "b12_deficiency",
+      "insulin_resistance",
+      "prediabetes",
+    ]);
+  });
+
+  test.each([
+    [30, null, true],
+    [null, 150, true],
+    [null, null, false],
+  ] as const)("null ferritin status uses bounds %s and %s", (low, high, matches) => {
+    const stored = row("ferritin", 80, null, [low, high], "ng/mL");
+    const report = visit("a", "2026-01-05", [stored, lowHemoglobin, highCrp]);
+    expect(Boolean(trend([report], "anaemia_of_inflammation"))).toBe(matches);
+    expect(stored.status).toBeNull();
+  });
+
   test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
     const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
     const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);

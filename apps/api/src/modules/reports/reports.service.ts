@@ -578,7 +578,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
                 : null,
           }
         : null,
-    calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
+    calibratedRange: row.status ? toRange(row.calibratedLow, row.calibratedHigh) : null,
     labName: row.labName,
   };
 }

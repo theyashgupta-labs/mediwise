@@ -1,4 +1,4 @@
-import { type AttentionVisit, seriesOf } from "../attention.js";
+import { type AttentionVisit, isFlaggedOptimal, seriesOf } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
 import { round } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
@@ -18,14 +18,25 @@ export type PatternTrend = Omit<PatternMatch, "matched"> & {
   matched: (PatternMatch["matched"][number] & { reportId: string })[];
 };
 
-type Latest = Map<string, { reportId: string; row: VisitMarker & { value: number } }>;
+type Latest = Map<
+  string,
+  { reportId: string; row: VisitMarker & { value: number }; flagged: boolean }
+>;
 
-/** Keeps the last point of each marker, or the last one dated before `before` when it is given. */
+/** Apply the fallback's preference for assessed points at the cutoff as well as at the end. */
 function latestOf(series: ReturnType<typeof seriesOf>, before?: string): Latest {
   const latest: Latest = new Map();
   for (const [markerKey, points] of series) {
-    const last = points.findLast(({ date }) => !before || date < before);
-    if (last) latest.set(markerKey, { reportId: last.reportId, row: last.row });
+    const last =
+      points.findLast(({ date, flagged }) => !flagged && (!before || date < before)) ??
+      points.findLast(({ date }) => !before || date < before);
+    if (last) {
+      latest.set(markerKey, {
+        reportId: last.reportId,
+        row: last.row,
+        flagged: last.flagged || "labFlagged" in last.row,
+      });
+    }
   }
   return latest;
 }
@@ -72,10 +83,20 @@ function directionOf(comparison: ReturnType<typeof comparisonOf>) {
     : trendDirection(entry.direction, from, to, entry.precision, { low: null, high: null });
 }
 
+function flaggedCondition(condition: MatchedCondition, latest: Latest) {
+  return (
+    latest.get(condition.markerKey)?.flagged ||
+    (condition.unit === "ratio" && latest.get("hdl_cholesterol")?.flagged)
+  );
+}
+
 function exitDirection(condition: MatchedCondition, previous: Latest, latest: Latest) {
   const comparison = comparisonOf(condition, previous, latest);
   const move = directionOf(comparison);
-  if (!comparison?.row || move === "worsening") return move;
+  if (move === "worsening") return move;
+  // The restored status is for pattern matching only. It cannot establish recovery.
+  if (flaggedCondition(condition, latest)) return "stable";
+  if (!comparison?.row) return move;
   if (roundsToNoChange(comparison.from, comparison.to, comparison.entry.precision)) return move;
   const from = previous.get(condition.markerKey)!.row.status;
   const to = comparison.row.status;
@@ -89,6 +110,7 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   for (const condition of now.matched) {
     if (left.delete(condition.name)) {
       const move = directionOf(comparisonOf(condition, previous, latest));
+      if (move === "improving" && flaggedCondition(condition, latest)) continue;
       if (move) moves.add(move);
     } else {
       entered.push(condition);
@@ -114,6 +136,15 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   return "stable";
 }
 
+/** Keep partial matches and both sets of rows together for exits in this history. */
+function matchesOf(history: ReturnType<typeof seriesOf>, newest: string) {
+  const previous = latestOf(history, newest);
+  const latest = latestOf(history);
+  const before = new Map(evaluate(previous).matches.map((match) => [match.key, match]));
+  const { matches, partial } = evaluate(latest);
+  return { previous, latest, before, matches, partial };
+}
+
 function withReports(match: PatternMatch, latest: Latest) {
   return {
     ...match,
@@ -133,43 +164,74 @@ function withReports(match: PatternMatch, latest: Latest) {
  * It reads `worsening` if a marker leaves the pattern and worsens on the same non-optimal side.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
-  const series = seriesOf(visits);
+  const histories = [seriesOf(visits)];
+  if (visits.some(({ markers }) => markers.some(isFlaggedOptimal))) {
+    const restored = visits.map((visit) => ({
+      ...visit,
+      markers: visit.markers.map((row) =>
+        isFlaggedOptimal(row) ? { ...row, status: "optimal" as const, labFlagged: true } : row,
+      ),
+    }));
+    histories.unshift(seriesOf(restored));
+  }
   const newest = visits.at(-1)?.date ?? "";
   const hasPrevious = visits.some(({ date }) => date < newest);
-  const latest = latestOf(series);
-  const previous = latestOf(series, newest);
-  const before = new Map(evaluate(previous).matches.map((match) => [match.key, match]));
-  const { matches: now, partial } = evaluate(latest);
-  const current = now.map((match): PatternTrend => {
-    const earlier = before.get(match.key);
-    before.delete(match.key);
-    const change = !hasPrevious
-      ? null
-      : earlier
-        ? changeOf(match, earlier, latest, previous)
-        : "new";
-    return { ...withReports(match, latest), change };
-  });
-  const cleared: PatternTrend[] = [];
-  for (const match of before.values()) {
-    const held = new Set(partial.get(match.key)?.map(({ name }) => name));
-    const matched = match.matched
-      .filter((item) => {
-        if (held.has(item.name)) return false;
-        const from = previous.get(item.markerKey)!.row;
-        const to = latest.get(item.markerKey)!.row;
-        if (from.status === "optimal" || to.status === "optimal") return false;
-        return (
-          storedDeviation(from, from.value) < 0 === storedDeviation(to, to.value) < 0 &&
-          exitDirection(item, previous, latest) === "worsening"
-        );
-      })
-      .map((item) => ({ ...item, value: latest.get(item.markerKey)!.row.value }));
-    if (matched.length) {
-      current.push({ ...withReports({ ...match, matched }, latest), change: "worsening" });
-    } else {
-      cleared.push({ ...withReports(match, previous), change: "cleared" });
+  const sources = histories.map((history) => matchesOf(history, newest));
+  const full = sources[0]!;
+  const current = new Map<string, PatternTrend>();
+  const cleared = new Map<string, PatternTrend>();
+
+  // Prefer full-history matches, but preserve worsening detected within either history.
+  for (const source of sources) {
+    const { matches, before, latest, previous } = source;
+    for (const match of matches) {
+      const selected = current.get(match.key);
+      const prior = before.get(match.key);
+      const ownChange = prior ? changeOf(match, prior, latest, previous) : "new";
+      if (selected) {
+        if (ownChange === "worsening") selected.change = "worsening";
+        continue;
+      }
+      const earlier = full.before.get(match.key);
+      let change: PatternChange | null = hasPrevious ? ownChange : null;
+      if (source !== full && earlier && change !== "worsening") {
+        change = changeOf(match, earlier, latest, full.previous);
+      }
+      current.set(match.key, { ...withReports(match, latest), change });
     }
   }
-  return [...current, ...cleared];
+
+  for (const { before, latest, previous, partial } of sources) {
+    for (const match of before.values()) {
+      const remaining = partial.get(match.key);
+      const selected = current.get(match.key);
+      if (!remaining || selected?.change === "worsening") continue;
+      const held = new Set(remaining.map(({ name }) => name));
+      const exited = match.matched.filter((item) => !held.has(item.name));
+      const matched = exited
+        .filter((item) => {
+          const from = previous.get(item.markerKey)!.row;
+          const to = latest.get(item.markerKey)!.row;
+          if (from.status === "optimal" || to.status === "optimal") return false;
+          return (
+            storedDeviation(from, from.value) < 0 === storedDeviation(to, to.value) < 0 &&
+            exitDirection(item, previous, latest) === "worsening"
+          );
+        })
+        .map((item) => ({ ...item, value: latest.get(item.markerKey)!.row.value }));
+      if (matched.length) {
+        current.set(match.key, {
+          ...withReports({ ...match, matched }, latest),
+          change: "worsening",
+        });
+      } else if (!selected && exited.some((item) => flaggedCondition(item, latest))) {
+        current.set(match.key, { ...withReports(match, previous), change: "stable" });
+      } else if (!selected && !cleared.has(match.key)) {
+        cleared.set(match.key, { ...withReports(match, previous), change: "cleared" });
+      }
+    }
+  }
+  const active = [...current.values()];
+  active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
+  return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
 }
