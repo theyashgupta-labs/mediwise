@@ -101,11 +101,12 @@ test("a missing session leaves no outage message even if local sign-out fails", 
   expect(signInUnavailable.get()).toBeUndefined();
 });
 
-test("a retryable session check replaces the 401 without signing out", async () => {
+test("a retryable session check preserves the 401 without signing out", async () => {
   auth.error = new AuthRetryableFetchError("Unavailable", 503);
   stubFetch(401, JSON.stringify({ title: "Unauthorized", detail: "Sign in to continue." }));
   const message = "We cannot check your session. Try again later.";
-  await expect(request(api.me.$get())).rejects.toThrow(new Error(message));
+  const pending = request(api.me.$get());
+  await expect(pending).rejects.toMatchObject({ status: 401, message });
   expect(auth.signOut).not.toHaveBeenCalled();
   expect(signInUnavailable.get()).toBe(message);
 });
@@ -152,7 +153,7 @@ test.each([
   fetchMock.mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal("fetch", fetchMock);
   const late = api.me.$get();
-  if (status === 401) await expect(late).rejects.toThrow(new Error(detail));
+  if (status === 401) await expect(late).rejects.toMatchObject({ status: 401, message: detail });
   else expect((await late).status).toBe(503);
   expect(auth.signOut).not.toHaveBeenCalled();
   expect(signInUnavailable.get()).toBeUndefined();
