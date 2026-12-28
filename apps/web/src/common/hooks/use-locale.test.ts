@@ -309,3 +309,13 @@ test("only a range warning alone replaces the page warning", async () => {
   expect(store.uncheckedMessage(text, "range")).toBe("Range.");
   expect(store.uncheckedMessage(text, "both")).toBe("Range. Page.");
 });
+
+test("a queued locale save cannot write to the next account", async () => {
+  const { store } = await load();
+  const { startNewAccount } = await import("../utils/account-generation");
+  const save = store.setLocale("hi");
+  startNewAccount();
+  auth.session = sessionWith({ locale: "en" });
+  await save;
+  expect(auth.updates).toEqual([]);
+});

@@ -5,6 +5,7 @@ import {
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
+import { AccountChangedError, accountOwner, watchAccount } from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
 
@@ -57,6 +58,7 @@ class BrowserAuthClient extends AuthClient {
   readonly onRefreshOutage = this.refreshOutages.subscribe;
   readonly sessionStorageKey = this.storageKey;
   private readonly verifierKey = this.storageKey + "-code-verifier";
+  private readonly updates = new Set<(bearer: string | null) => void>();
   private readonly verifiers = new WeakMap<Error, string>();
 
   constructor(options: ConstructorParameters<typeof AuthClient>[0]) {
@@ -64,18 +66,17 @@ class BrowserAuthClient extends AuthClient {
     super({
       ...options,
       fetch: async (input, init) => {
+        const updating =
+          init?.method === "PUT" && new URL(String(input)).pathname.endsWith("/user");
+        const bearer = updating ? new Headers(init.headers).get("Authorization") : null;
+        if (updating) {
+          for (const verify of this.updates) verify(bearer);
+        }
         const response = await fetch(input, init);
         if (await isRefreshOutage(String(input), init?.method, response)) {
           return new Response("{}", { status: 429 });
         }
-        if (
-          response.ok &&
-          init?.method === "PUT" &&
-          new URL(String(input)).pathname.endsWith("/user")
-        ) {
-          const bearer = new Headers(init.headers).get("Authorization");
-          if (bearer) updateBearers.add(bearer);
-        }
+        if (response.ok && bearer) updateBearers.add(bearer);
         return response;
       },
     });
@@ -136,7 +137,25 @@ class BrowserAuthClient extends AuthClient {
   }
 
   override async updateUser(...args: Parameters<InstanceType<typeof AuthClient>["updateUser"]>) {
-    const result = await super.updateUser(...args);
+    const { check } = watchAccount();
+    const { data, error } = await this.getSession();
+    check(data.session?.user.id);
+    if (!data.session) {
+      return { data: { user: null }, error: error ?? new AuthSessionMissingError() };
+    }
+    const expected = `Bearer ${data.session.access_token}`;
+    let refused = false;
+    function verify(bearer: string | null) {
+      check();
+      if (bearer !== expected) {
+        refused = true;
+        throw new AccountChangedError();
+      }
+    }
+    this.updates.add(verify);
+    const result = await super.updateUser(...args).finally(() => this.updates.delete(verify));
+    check();
+    if (refused) throw new AccountChangedError();
     const verifier = result.error && this.verifiers.get(result.error);
     if (verifier && !(await this.storage.getItem(this.verifierKey))) {
       await this.storage.setItem(this.verifierKey, verifier);
@@ -150,7 +169,15 @@ class BrowserAuthClient extends AuthClient {
 
   override async signOut(...args: Parameters<InstanceType<typeof AuthClient>["signOut"]>) {
     if (args[0]?.scope === "local") {
-      const { error } = await this.getSession();
+      const { data, error } = await this.getSession();
+      if (
+        !data.session &&
+        !error &&
+        !accountOwner &&
+        !(await this.storage.getItem(this.storageKey))
+      ) {
+        return { error: null };
+      }
       if (
         error &&
         !(isAuthSessionMissingError(error) && (await this.storage.getItem(this.storageKey)))

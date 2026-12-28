@@ -833,3 +833,17 @@ test.each([401, 403, 503])(
     expect(requests[2]?.headers.get("Authorization")).toBe("Bearer fresh-access");
   },
 );
+
+test("a password update cannot use a different session read by the SDK after lookup", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.setItem(key, JSON.stringify(otherSession));
+    return result;
+  });
+  await auth.updateUser({ password: "sample-password" }).catch(() => undefined);
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});
