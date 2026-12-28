@@ -525,13 +525,13 @@ export async function findMarkerFacts(
 }
 
 export async function upsertReview(questionId: string, verdict: AssistantReviewVerdict) {
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [question] = await tx
       .select({ id: assistantQuestions.id })
       .from(assistantQuestions)
       .where(and(eq(assistantQuestions.id, questionId), isNull(assistantQuestions.clearedAt)))
       .for("update");
-    if (!question) return;
+    if (!question) return false;
     await tx
       .insert(assistantReviews)
       .values({ questionId, verdict })
@@ -539,6 +539,7 @@ export async function upsertReview(questionId: string, verdict: AssistantReviewV
         target: assistantReviews.questionId,
         set: { verdict, reviewedAt: sql`now()` },
       });
+    return true;
   });
 }
 

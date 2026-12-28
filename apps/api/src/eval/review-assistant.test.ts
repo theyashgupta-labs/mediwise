@@ -50,10 +50,15 @@ async function run(day?: string) {
   await import("./review-assistant.js");
 }
 
+function gradeNotices() {
+  return edge.info.mock.calls.filter(([line]) => String(line).includes("Grade not stored"));
+}
+
 const argv = process.argv;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  edge.storeReview.mockReset().mockResolvedValue(true);
   edge.answers = [];
   edge.loadReviewDay.mockImplementation(async () => edge.items);
   edge.items = [item("q1"), item("q2"), item("q3"), item("done", "pass")];
@@ -83,6 +88,28 @@ test("p stores pass, an unknown key asks again, s skips and q stops the review",
   expect(edge.storeReview.mock.calls).toEqual([["q1", "pass"]]);
   expect(edge.close).toHaveBeenCalled();
   expect(edge.info).toHaveBeenLastCalledWith(expect.stringContaining("Reviewed 1 of 200."));
+});
+
+test("a cleared chat prints one notice and the reviewer can grade the next question", async () => {
+  edge.storeReview.mockResolvedValueOnce(false);
+  edge.answers = ["p", "m"];
+
+  await run("2026-10-13");
+
+  expect(gradeNotices()).toEqual([["Grade not stored: this chat was cleared."]]);
+  expect(edge.storeReview.mock.calls).toEqual([
+    ["q1", "pass"],
+    ["q2", "minor"],
+  ]);
+});
+
+test("a stored grade prints no cleared chat notice", async () => {
+  edge.answers = ["p"];
+
+  await run("2026-10-13");
+
+  expect(edge.storeReview).toHaveBeenCalledWith("q1", "pass");
+  expect(gradeNotices()).toEqual([]);
 });
 
 test("c stores critical, m stores minor and the end of the input stops the review", async () => {

@@ -86,6 +86,7 @@ const store = vi.hoisted(() => {
       findMarkerFacts: vi.fn(async () => store.facts),
       upsertReview: async (questionId: string, verdict: string) => {
         store.reviews.push({ questionId, verdict });
+        return true;
       },
       countReviews: async () => [{ verdict: "pass", total: store.reviews.length }],
     },
