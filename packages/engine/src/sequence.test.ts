@@ -288,6 +288,160 @@ test("no pair of fixture studies settles an alert that the original report rule 
   expect(settlements).toBeGreaterThan(0);
 });
 
+describe("a cyst size in words or with the unit in full in a first report", () => {
+  test.each([
+    "Right renal cyst of four cm.",
+    "Right renal cyst of 4 centimetres.",
+    "Right renal cyst of 40 millimeters.",
+    "Right renal cyst of 4 cms.",
+    "Right renal cyst of three cm.",
+    "Right renal cyst of thirty five mm.",
+    "Right renal cyst, Forty-Five mm.",
+    "Right renal cyst of one hundred mm.",
+    "Right renal cyst, four and a half centimetres.",
+    "Right renal cyst, three and a half cm.",
+    "Right renal cyst measuring four X five cm.",
+    "Right renal cyst, four by two centimeters.",
+    "A four-centimetre cyst in right kidney.",
+    "Right renal cyst of three point two cm.",
+    "Right renal cyst, three and half cm.",
+    "Right renal cyst of a hundred mm.",
+    "Right renal cyst of one hundred and twenty mm.",
+    "Right renal cyst of one hundred twenty mm.",
+    "Right renal cyst of two hundred mm.",
+    "Right renal cyst of hundred mm.",
+    "Right renal cyst of four point zero cm.",
+    "Right renal cyst of three point zero cm.",
+    "Right renal cyst of four and one half cm.",
+    "Right renal cyst of four and one-half centimeters.",
+    "Right renal cyst of three and a quarter cm.",
+    "Right renal cyst of four (4) cm.",
+    "Right renal cyst of four (4) centimetres.",
+    "Right renal cyst of four-by-two cm.",
+    "Right renal cyst of four into two cm.",
+    "Right renal cyst of thirty\u2011five mm.",
+    "Right renal cyst of thirty\u2013five mm.",
+    "Right renal cyst at its widest point four cm.",
+    "Right renal cyst measures at its widest point 4 centimetres.",
+    "Right renal cyst of three and three quarters cm.",
+    "Right renal cyst of three & a half cm.",
+    "Right renal cyst of four-point-zero cm.",
+    "Right renal cyst of four point five (4.5) cm.",
+    "Right renal cyst of four (4.0) cm.",
+    "Right renal cyst of four(4) cm.",
+    "Right renal cyst of four x five (4 x 5) cm.",
+    "Right renal cyst of one hundred-twenty mm.",
+    "Right renal cyst of four cross two cm.",
+    "Right renal cyst of three and three quarter cm.",
+    "Right renal cyst of three point o one cm.",
+  ])("raises the alert for %j", (line) => {
+    expect(alertLine([line])).toBe(line);
+  });
+
+  test.each([
+    "Right renal cyst of two cm.",
+    "Right renal cyst of 2 centimetres.",
+    "Right renal cyst of twenty five mm.",
+    "Right renal cyst of four mm.",
+    "Right renal cyst, two and a half centimetres.",
+    "Right renal cyst of half a cm.",
+    "No renal cyst of four cm.",
+    "Right renal cyst, two point five cm.",
+    "Right renal cyst of zero point five cm.",
+    "Right renal cyst of point five cm.",
+    "Right renal cyst of two point two five cm.",
+    "Right renal cyst of two point seven five cm.",
+    "Right renal cyst of two and a quarter cm.",
+    "Right renal cyst of two-point-five cm.",
+    "Right renal cyst of zero-point-five cm.",
+    "Right renal cyst of two point oh five cm.",
+    "Right renal cyst of two point twenty five cm.",
+    "Right renal cyst of zero point twenty five cm.",
+    "Right renal cyst of two point twelve cm.",
+    "Right renal cyst of about point five cm.",
+    "Right renal cyst, point five cm.",
+    "Right renal cyst of size point five cm.",
+    "Right renal cyst of two point o five cm.",
+  ])("raises no alert for %j", (line) => {
+    expect(alertLine([line])).toBeUndefined();
+  });
+
+  test("a line that needs no word reading is quoted before a size in words", () => {
+    const mass = "Suspicious mass in liver.";
+    expect(alertLine([`Right renal cyst of four cm. ${mass}`])).toBe(mass);
+  });
+
+  test("a later report that repeats a mass keeps the mass as the earlier quote", () => {
+    const mass = "Mass in right kidney.";
+    const report = (size: string) => ({
+      ...earlier.studies[0]!,
+      result: null,
+      impression: `Right renal cyst of ${size}. ${mass}`,
+    });
+    const current = { ...earlier, studies: [report("four cm")] };
+    const visit = laterWith({ studies: [report("4 cm")] });
+    const finding = { ...alert, citedStudyIds: [current.studies[0]!.id] };
+    expect(settleFinding(finding, current, [visit])).toMatchObject({
+      state: "confirmed",
+      subject: mass,
+      earlier: mass,
+    });
+  });
+
+  function twoReports(first: string, second: string, region = earlier.studies[0]!.bodyRegion) {
+    const base = { ...earlier.studies[0]!, bodyRegion: region, result: null };
+    const report = (impression: string) => ({ ...base, impression });
+    const current = { ...earlier, studies: [report(first)] };
+    const finding = { ...alert, citedStudyIds: [current.studies[0]!.id] };
+    return settleFinding(finding, current, [laterWith({ studies: [report(second)] })]);
+  }
+
+  const goneThenReason = "Left ovarian mass is no longer seen.\ndue to bowel gas.";
+
+  const gone = "Left ovarian mass is no longer seen.";
+
+  test.each([
+    goneThenReason,
+    `${goneThenReason}\nRight renal cyst of four cm.`,
+    `${gone}\non the right, a four cm renal cyst is seen.`,
+    `${gone}\nas before, right renal cyst of four cm.`,
+    `${gone}\nright renal cyst of 4 centimetres.`,
+  ])("a normal scan does not settle %j", (first) => {
+    expect(twoReports(first, "Normal study.")?.state).not.toBe("settled");
+  });
+
+  test("a size in words between two masses does not take the earlier quote", () => {
+    const [left, right] = ["Mass in left kidney.", "Mass in right kidney."];
+    const result = twoReports(
+      `${left} Right renal cyst of four cm. ${right}`,
+      `Right renal cyst of 4 cm. ${right}`,
+      "Right kidney",
+    );
+    expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
+  });
+
+  test.each(["4 cm", "four cm"])("a cyst of %s stated as gone still raises the alert", (size) => {
+    const line = `Right renal cyst of ${size} is no longer seen.`;
+    expect(alertLine([line])).toBe(line);
+  });
+
+  test.each(["four ", "four and a half ", "four-", "4 by ", "1".repeat(50) + " "])(
+    "20,000 characters repeating %j take under 2000 ms",
+    (shape) => {
+      const line = "cyst " + "".padEnd(20_000, shape);
+      const start = Date.now();
+      alertLine([line]);
+      expect(Date.now() - start).toBeLessThan(2000);
+    },
+  );
+
+  test("the report gets a study alert finding", () => {
+    const study = { ...earlier.studies[0]!, result: null, impression: "Renal cyst of four cm." };
+    const { findings } = buildFindings({ ...earlier, studies: [study] }, [], []);
+    expect(findings[0]).toMatchObject({ kind: "study_alert" });
+  });
+});
+
 describe("linked scans", () => {
   test("a new finding after a resolved finding starts its own alert line", () => {
     const calculus = "6 mm calculus in left kidney";
@@ -490,6 +644,8 @@ describe("linked scans", () => {
     ["findings", "Uterus measures 80 mm.\nRenal cyst 12 mm.\n"],
     ["impression", "Right renal cyst of four cm.\n"],
     ["all", "four cm cyst.\n"],
+    ["findings", "one hundred and twenty "],
+    ["findings", "cyst two point five "],
   ])(
     "20,000 characters of %s repeating %j take under 2000 ms on a CI runner with coverage",
     (field, shape) => {

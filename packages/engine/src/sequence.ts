@@ -4,6 +4,7 @@ import {
   absent,
   alertKeys,
   alertLine,
+  alertsAsPrinted,
   knownAlert,
   largestMm,
   normalOrgans,
@@ -499,8 +500,12 @@ function settleAlert(
   later: LaterVisit[],
 ): Settlement | undefined {
   const texts = [study.result, study.impression];
-  const alerts = sentencesOf(texts).filter((sentence) => alertLine([sentence]));
-  const [line] = alerts;
+  const sentences = sentencesOf(texts);
+  const alerts = sentences.filter((sentence) => alertLine([sentence]));
+  const printed = alerts.filter((sentence) => sentencesOf([sentence]).some(alertsAsPrinted));
+  const quotable =
+    printed.length || !sentences.some(alertsAsPrinted) ? [...printed, ...alerts] : [];
+  const [line] = quotable;
   if (!line) return undefined;
   const keys = alertKeys(texts);
   const rules = [...keys];
@@ -695,10 +700,11 @@ function settleAlert(
       const earlier =
         overlaps &&
         repeats &&
-        alerts.find(
-          (sentence, index) =>
+        quotable.find(
+          (sentence) =>
             !mixed.test(sentence) &&
-            (type === "ecg" || sentenceSides[index]!.some((side) => scanSides.includes(side))) &&
+            (type === "ecg" ||
+              sides(sentence, fallback).some((side) => scanSides.includes(side))) &&
             [...alertKeys([sentence])].some((key) => found.has(key)),
         );
       if (earlier) {
