@@ -80,7 +80,7 @@ export function repeatsMarker(
   );
 }
 
-const modalityWords: [string, RegExp][] = [
+export const modalityWords: [string, RegExp][] = [
   ["mammogram", /mammo/],
   ["ultrasound", /\b(usg|ultra ?sound|sonography|tvs|tas|doppler|echo)/],
   ["ct", /\b(ct|cect|ncct|hrct)\b|computed tomography/],

@@ -191,6 +191,7 @@ export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-lin
 export {
   daysBetween,
   modality,
+  modalityWords,
   openQuestions,
   repeatMarkerDays,
   repeatStudyDays,

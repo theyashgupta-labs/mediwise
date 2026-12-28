@@ -444,6 +444,16 @@ const studyCases: StudyCase[] = [
   { text: "Your CT prints a lung mass." },
   { text: mass, open: { impression: "Right lung mass in CXR." } },
   {
+    text: 'The CT report prints "Right lung mass on X-ray."',
+    cites: ["R6:S1"],
+    open: { impression: "Right lung mass on X-ray." },
+  },
+  {
+    text: 'The CT report prints "Right lung mass on USG."',
+    cites: ["R6:S1"],
+    open: { impression: "Right lung mass on USG." },
+  },
+  {
     text: 'The CT report prints "Right lung mass in CXR."',
     cites: ["R6:S1"],
     open: { impression: "Right lung mass in CXR." },

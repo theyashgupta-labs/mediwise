@@ -1,4 +1,4 @@
-import { alertKeys, modality, sameStudy, side, sites } from "@mediwise/engine";
+import { alertKeys, modality, modalityWords, sameStudy, side, sites } from "@mediwise/engine";
 import { assistantRefusalKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { absentMarkerNames, statesSettledAsCurrent } from "../findings/index.js";
@@ -248,7 +248,10 @@ function proven(text: string, refs: (ContextRef | undefined)[]) {
       if (!noun) return;
       if (noun !== object) continue;
     }
-    if (!otherScan.test(line)) sentence ??= line;
+    if (otherScan.test(line)) continue;
+    const words = line.replace(/[-‐‑]/g, " ");
+    if (modalityWords.some(([name, pattern]) => name !== kind && pattern.test(words))) continue;
+    sentence ??= line;
   }
   if (sentence) return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
 }
