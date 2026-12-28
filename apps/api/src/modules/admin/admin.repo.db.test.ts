@@ -13,7 +13,7 @@ import {
 } from "../../db/schema.js";
 import { forgetUserKey } from "../../db/user-keys.js";
 import { reportUsage } from "../extraction/index.js";
-import { listAbandonedReportIds, listFailedReports } from "./admin.repo.js";
+import { countRecentReads, listAbandonedReportIds, listFailedReports } from "./admin.repo.js";
 
 const keyedMarker = (reportId: string) => ({ reportId, markerKey: "tsh", rawName: "TSH" });
 
@@ -190,6 +190,38 @@ test("done reports show failed steps only from the current read", async () => {
   expect(ids).not.toContain(findings);
   expect(ids).not.toContain(unmatched);
   expect(ids).toContain(both);
+});
+
+test("only finished report reads updated at or after the cutoff count", async () => {
+  const userId = randomUUID();
+  onTestFinished(async () => {
+    await db.delete(jobs).where(eq(jobs.userId, userId));
+  });
+  const since = new Date("2099-01-01T12:00:00Z");
+  const before = new Date(since.getTime() - 1);
+  const inside = new Date(since.getTime() + 1);
+  const read = {
+    userId,
+    kind: "process_report",
+    payload: {},
+    createdAt: before,
+    updatedAt: inside,
+  };
+  await db.insert(jobs).values([
+    { ...read, status: "failed", updatedAt: before },
+    { ...read, status: "done", updatedAt: before },
+    { ...read, status: "failed", updatedAt: since },
+    { ...read, status: "failed" },
+    { ...read, status: "done" },
+    { ...read, status: "queued" },
+    { ...read, status: "running" },
+    { ...read, status: "paused_budget" },
+    { ...read, kind: "reconcile_payment", status: "failed" },
+    { ...read, kind: "other", status: "done" },
+  ]);
+
+  expect(await countRecentReads(since)).toEqual({ failed: 2, total: 3 });
+  expect(await countRecentReads(new Date(inside.getTime() + 1))).toEqual({ failed: 0, total: 0 });
 });
 
 test("only unfinished reports whose newest read job failed are abandoned", async () => {

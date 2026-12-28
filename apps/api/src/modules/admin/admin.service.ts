@@ -16,6 +16,7 @@ const eventLimit = 200;
 const failedReportLimit = 50;
 const spendAlertShare = 0.8;
 const queueAlertMs = 30 * 60_000;
+const failedReadAlertMin = 5;
 const abandonedIdLimit = 10;
 const alertCheckMs = 15 * 60_000;
 let alertCheckedAt = 0;
@@ -160,12 +161,16 @@ export async function listFailedReads() {
 export async function logAlerts(now = new Date()) {
   if (now.getTime() - alertCheckedAt < alertCheckMs) return;
   alertCheckedAt = now.getTime();
-  const [queue, spend, abandoned] = await Promise.all([
+  const [queue, spend, abandoned, reads] = await Promise.all([
     repo.findQueue(),
     getSpendSummary(),
     repo.listAbandonedReportIds().catch((error) => {
       log.error(`alert kind=abandoned error=${errorMessage(error)}`);
       return [];
+    }),
+    repo.countRecentReads(new Date(now.getTime() - queueAlertMs)).catch((error) => {
+      log.error(`alert kind=failed_reads error=${errorMessage(error)}`);
+      return null;
     }),
   ]);
   const oldestQueuedMs = queue.oldestAt ? now.getTime() - queue.oldestAt.getTime() : null;
@@ -182,6 +187,8 @@ export async function logAlerts(now = new Date()) {
     log.warn(
       `alert kind=abandoned reports=${abandoned.length} ids=${abandoned.slice(0, abandonedIdLimit).join(",")}`,
     );
+  if (reads && reads.failed >= failedReadAlertMin)
+    log.warn(`alert kind=failed_reads failed=${reads.failed} total=${reads.total}`);
 }
 
 export async function retryFailedReport(id: string) {

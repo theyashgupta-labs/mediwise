@@ -151,6 +151,7 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   resumeParkedJobs: async () => 0,
 }));
 vi.mock("../modules/admin/admin.repo.js", () => ({
+  countRecentReads: async () => ({ failed: 0, total: 0 }),
   findQueue: async () => ({ depth: 0, oldestAt: null }),
   listAbandonedReportIds: async () => [],
 }));
