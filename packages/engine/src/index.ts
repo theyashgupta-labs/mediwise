@@ -95,7 +95,12 @@ function assessLabs(input: EngineInput) {
     const hiddenFlag = abnormal(row.result)
       ? primary && !abnormal(primary.result) && !canPromote
       : item.doubtfulRange;
-    return { ...row, whiteCell: item.whiteCell, hiddenFlag, qualifiedRepeat };
+    return {
+      ...row,
+      whiteCell: item.whiteCell,
+      hiddenFlag: qualifiedRepeat || hiddenFlag,
+      qualifiedRepeat,
+    };
   };
   const assessed = normalised.map((item) => evaluate(item));
   const positions = new Map(assessed.map(({ entry }, index) => [entry.key, index]));

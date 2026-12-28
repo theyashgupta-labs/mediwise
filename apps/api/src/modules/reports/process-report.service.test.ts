@@ -3460,6 +3460,20 @@ test.each([
   );
 });
 
+test("a qualified repeat inside the general range keeps a moved count unchecked", async () => {
+  const read = await readLabRows([
+    ["Lymphocytes", 30, "%", null, 1],
+    ["Lymphocytes (Abnormal)", 25, "%", null, 1],
+    ["Neutrophils", 4.2, "10^3/uL", "2-7", 1],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    { value: 30, status: "optimal" },
+    { value: 25, status: null },
+    { markerKey: "neutrophils_abs", value: 4.2, status: null },
+  ]);
+  expect(read.output.verdict).not.toContain("Nothing needs to move first");
+});
+
 test("reactive lymphocytes stay unchecked in storage but retain the verdict warning", async () => {
   const read = await readLabRows([
     ["Lymphocytes", 30, "%", null, 1],
