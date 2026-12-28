@@ -8,6 +8,7 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   printed?: boolean;
+  printedIndex?: number;
   heldFrom?: string;
   labRange?: LabRange;
   flagged?: boolean;
@@ -102,17 +103,22 @@ export function sameScale(entry: Marker | undefined, a: string | null, b: string
   return scale(a) === scale(b);
 }
 
-type SeriesRow = Pick<VisitMarker, "unit" | "calibratedLow" | "calibratedHigh"> & {
-  status: MarkerStatus | null;
-};
+type SeriesRow = Pick<VisitMarker, "unit"> &
+  Partial<Pick<VisitMarker, "calibratedLow" | "calibratedHigh">> & {
+    status: MarkerStatus | null;
+  };
+
+export function assessed(point: SeriesRow) {
+  return (
+    (point.status != null && point.status !== "unknown") ||
+    point.calibratedLow != null ||
+    point.calibratedHigh != null
+  );
+}
 
 /** An unchecked spelling can belong to another specimen, such as pleural fluid. */
 export function fitsSeries(entry: Marker, row: SeriesRow, latest: SeriesRow) {
   if (row.unit === latest.unit) return true;
-  const assessed = (point: SeriesRow) =>
-    (point.status != null && point.status !== "unknown") ||
-    point.calibratedLow != null ||
-    point.calibratedHigh != null;
   return assessed(row) && assessed(latest) && sameScale(entry, row.unit, latest.unit);
 }
 
@@ -126,7 +132,7 @@ function convert(entry: Marker, value: number, unit: string | undefined, rounded
   return rounded ? round(converted, entry.precision) : converted;
 }
 
-function isBloodSample(rawName: string, panel?: string) {
+export function isBloodSample(rawName: string, panel?: string) {
   const nonBlood =
     /\b(?:lavage|bal|ascites|pericardial|effusion|aspirate|marrow|joint|drain|c\.s\.f|dialysis|dialysate|pus|paracentesis|thoracentesis|drainage|wound|abscess|swab|exudate|transudate|amniotic|cyst)\b/i;
   for (const label of [panel ?? "", rawName]) {
@@ -293,6 +299,7 @@ function normaliseValue(
           }),
         };
   if (printed) item.printed = true;
+  if (keepUnit) item.printedIndex = index;
   if (input.flag) item.flagged = true;
   item.doubtfulRange = doubtfulRange;
   if (whiteCell) item.whiteCell = whiteCell;

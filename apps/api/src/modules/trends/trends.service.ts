@@ -93,9 +93,14 @@ function textRank(row: StoredRow) {
 }
 
 /** The engine converts only toward catalog units, so return null for incompatible comparisons. */
-function valueInUnit(entry: Marker, row: StoredRow, unit: string | null) {
+function valueInUnit(
+  entry: Marker,
+  row: StoredRow,
+  unit: string | null,
+  target: StoredRow | undefined,
+) {
   if (row.value === null) return row.valueText;
-  if (row.unit === unit) return row.value;
+  if (row.unit === unit || (target && fitsSeries(entry, row, target))) return row.value;
   return unit === entry.unit
     ? (toCanonical(entry, row.value, row.unit ?? undefined) ?? null)
     : null;
@@ -154,10 +159,12 @@ function toSeries(
   }
   const groups = [...byDate.values()];
   const latest = groups.at(-1)?.at(-1)?.row;
-  const days = groups.flatMap((found) => {
+  const days = groups.flatMap((found, index) => {
     const inUnit = found.filter(({ row }) => latest && fitsSeries(entry, row, latest));
     const kept = inUnit.at(-1);
-    return kept ? [{ ...kept, sameDay: inUnit.slice(0, -1) }] : [];
+    if (!kept) return [];
+    const laterUploads = found.slice(found.indexOf(kept) + 1);
+    return [{ ...kept, index, laterUploads, sameDay: inUnit.slice(0, -1) }];
   });
   const last = days.at(-1);
   const previous = days.at(-2);
@@ -174,8 +181,15 @@ function toSeries(
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
   const direction = () => {
     if (!last || !previous) return "stable" as const;
+    const history = {
+      baseline: previous.row,
+      skipped: [
+        ...previous.laterUploads,
+        ...groups.slice(previous.index + 1, last.index).flat(),
+      ].map(({ row }) => row),
+    };
     const move = (bounds: typeof optimal) =>
-      rowTrendDirection(entry, previous.value, last.value, last.row, bounds);
+      rowTrendDirection(entry, previous.value, last.value, last.row, bounds, history);
     const calibrated = move(optimal);
     if (!isWhiteCell(entry.key) || last.row.status !== null) return calibrated;
     const unbounded = move({ low: null, high: null });
@@ -327,7 +341,7 @@ export async function listEarlierValues(userId: string, reportId: string) {
     const entry = catalog.get(markerKey)!.entry;
     for (const report of earlier) {
       const found = picked.get(report.id)?.get(markerKey);
-      const value = found ? valueInUnit(entry, found, row.unit) : null;
+      const value = found ? valueInUnit(entry, found, row.unit, row) : null;
       if (found && value !== null) {
         const { id, collectedAt, createdAt } = report;
         return [{ markerKey, value, reportId: id, labName: found.labName, collectedAt, createdAt }];
@@ -385,7 +399,7 @@ export async function compareReports(
     const statusA = rowA ? statusOf(rowA) : null;
     const statusB = rowB ? statusOf(rowB) : null;
     const unit = rowB?.unit ?? rowA?.unit ?? null;
-    const valueA = rowA ? valueInUnit(entry, rowA, unit) : null;
+    const valueA = rowA ? valueInUnit(entry, rowA, unit, rowB) : null;
     return [
       {
         markerKey: key,

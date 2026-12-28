@@ -177,15 +177,20 @@ function assessLabs(input: EngineInput) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  for (const { printed, result } of repeated) {
-    if (printed) uncheck(result);
-  }
-  for (const { entry, result } of repeated) {
-    if (result.status === "optimal") continue;
+  for (const { entry, printed, result } of repeated) {
+    if (printed && isCountMarker(entry.key)) uncheck(result);
     const primary = assessed[positions.get(entry.key)!]!;
-    if (!primary.printed || primary.result.status !== "optimal") continue;
-    if (isCountMarker(entry.key)) primary.result.status = "unknown";
-    else uncheck(primary.result);
+    if (result.status === "optimal" && (!printed || sameReading(primary.result, result))) continue;
+    if (!primary.printed) continue;
+    if (isCountMarker(entry.key)) {
+      if (primary.result.status === "optimal") primary.result.status = "unknown";
+      continue;
+    }
+    const conflictingLabReading =
+      primary.result.status === "unknown" &&
+      primary.result.calibrated?.source === "lab" &&
+      !sameReading(primary.result, result);
+    if (primary.result.status === "optimal" || conflictingLabReading) uncheck(primary.result);
   }
   const firstUnmoved = new Map<string, Assessed>();
   for (const row of all) {
@@ -231,12 +236,17 @@ function assessLabs(input: EngineInput) {
     }
     whiteCells.set(whiteCell.index, result);
   }
+  const promotedPrints = new Map<string, number>();
   function promote(position: number, index: number) {
     const candidate = repeated[index]!;
     repeated[index] = assessed[position]!;
     assessed[position] = candidate;
     const original = normalised[position]!;
-    normalised[position] = repeats[index]!;
+    const selected = repeats[index]!;
+    if (selected.printedIndex !== undefined) {
+      promotedPrints.set(selected.entry.key, selected.printedIndex);
+    }
+    normalised[position] = selected;
     repeats[index] = original;
     if (candidate.whiteCell) whiteCells.set(candidate.whiteCell.index, candidate.result);
   }
@@ -258,7 +268,7 @@ function assessLabs(input: EngineInput) {
     for (const [j, repeat] of repeated.entries()) {
       if (repeat.entry.key !== kept.entry.key) continue;
       const { status } = repeat.result;
-      if (status === "unknown") continue;
+      if (status === "unknown" || (repeat.printed && status !== "risk")) continue;
       if (
         status === "optimal" &&
         (repeat.whiteCell?.qualified || !sameReading(kept.result, repeat.result))
@@ -272,6 +282,9 @@ function assessLabs(input: EngineInput) {
     promote(i, best);
     promoted = true;
   }
+  for (const { printed, result } of repeated) {
+    if (printed && !isCountMarker(result.markerKey)) uncheck(result);
+  }
   const { derivedResults, patterns } = promoted
     ? mergeCalculations(first, calculate(assessed, input.profile))
     : first;
@@ -281,6 +294,7 @@ function assessLabs(input: EngineInput) {
     assessed,
     repeated,
     whiteCells,
+    promotedPrints,
     flaggedKeys,
     normalised,
     repeats,
@@ -295,6 +309,7 @@ export function assessReport(input: EngineInput) {
     assessed,
     repeated,
     whiteCells,
+    promotedPrints,
     flaggedKeys,
     normalised,
     repeats,
@@ -369,6 +384,7 @@ export function assessReport(input: EngineInput) {
   return {
     output,
     whiteCells,
+    promotedPrints,
     flaggedKeys,
     readings: additional.filter(
       (result) =>
@@ -400,8 +416,10 @@ export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export {
   fitsSeries,
   fitUnit,
+  isBloodSample,
   isCountMarker,
   isPrintedCountUnit,
+  isPrintedSpelling,
   isReversedRange,
   isWhiteCell,
   labRangeUnitChanged,
