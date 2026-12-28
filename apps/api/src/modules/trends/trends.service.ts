@@ -10,6 +10,7 @@ import {
   markers,
   repeatsMarker,
   rowTrendDirection,
+  sameScale,
   studyMarkers,
   type TextLocale,
   toCanonical,
@@ -95,10 +96,20 @@ function textRank(row: StoredRow) {
 /** The engine converts only toward catalog units, so return null for incompatible comparisons. */
 function valueInUnit(entry: Marker, row: StoredRow, unit: string | null) {
   if (row.value === null) return row.valueText;
-  if (row.unit === unit) return row.value;
+  if (sameScale(entry, row.unit, unit)) return row.value;
   return unit === entry.unit
     ? (toCanonical(entry, row.value, row.unit ?? undefined) ?? null)
     : null;
+}
+
+function readingDirection(entry: Marker, from: number, to: number, row: StoredRow) {
+  const calibrated = rowTrendDirection(entry, from, to, row, {
+    low: row.calibratedLow ?? null,
+    high: row.calibratedHigh ?? null,
+  });
+  if (!isWhiteCell(entry.key) || row.status !== null) return calibrated;
+  const unbounded = rowTrendDirection(entry, from, to, row, { low: null, high: null });
+  return calibrated === "worsening" || unbounded === "worsening" ? "worsening" : "stable";
 }
 
 /** Normalises a printed lab name, so case and spacing alone never read as another lab. */
@@ -172,16 +183,6 @@ function toSeries(
     );
   });
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
-  const direction = () => {
-    if (!last || !previous) return "stable" as const;
-    const move = (bounds: typeof optimal) =>
-      rowTrendDirection(entry, previous.value, last.value, last.row, bounds);
-    const calibrated = move(optimal);
-    if (!isWhiteCell(entry.key) || last.row.status !== null) return calibrated;
-    const unbounded = move({ low: null, high: null });
-    if (unbounded === "worsening" || calibrated === "worsening") return "worsening" as const;
-    return "stable" as const;
-  };
   return {
     markerKey: entry.key,
     name: entry.name,
@@ -221,7 +222,10 @@ function toSeries(
     labCount: new Set(days.map(({ row }) => labKey(row.labName)).filter(Boolean)).size,
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
-    direction: direction(),
+    direction:
+      last && previous
+        ? readingDirection(entry, previous.value, last.value, last.row)
+        : ("stable" as const),
     calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
@@ -401,13 +405,12 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(
-          rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA,
-          statusB,
-          typeof valueA === "number" && rowB && rowB.value !== null
-            ? { ...rowB, markerKey: key, from: valueA, to: rowB.value }
-            : undefined,
-        ),
+        verdictChange:
+          typeof valueA === "number" &&
+          typeof rowB?.value === "number" &&
+          readingDirection(entry, valueA, rowB.value, rowB) === "worsening"
+            ? ("worsened" as const)
+            : verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
       },
     ];
   });

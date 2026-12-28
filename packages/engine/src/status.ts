@@ -301,7 +301,14 @@ export function rowTrendDirection(
         return "worsening";
     }
   }
-  return trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  const move = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  if (move === "improving" && latest < previous && sameScale(entry, row.unit, entry.unit)) {
+    const lows = entry.ranges.flatMap(({ watch }) => watch[0] ?? []);
+    const hasLow = optimal.low !== null && optimal.low > 0;
+    const floor = hasLow ? urgentLimits[entry.key]?.below?.value : Math.min(...lows);
+    if (lows.length && floor !== undefined && latest < floor) return "worsening";
+  }
+  return move;
 }
 
 /** Finds the first catalog text rule that matches a printed text result. */

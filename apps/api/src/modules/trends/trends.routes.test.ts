@@ -758,6 +758,8 @@ test("a withheld white cell count keeps the warning for a rising unbounded trend
   );
   const trend = await json(`/trends/eosinophils_abs?profileId=${ids.profile}`);
   expect(trend.body).toMatchObject({ direction: "worsening", latestStatus: "unknown" });
+  const compared = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(compared.body.summary).toMatchObject({ worsened: 1 });
 });
 
 test("Trends and Compare combine page and range warnings across reports", async () => {
@@ -817,3 +819,20 @@ test("compare counts a risk to watch swing across the range as worsened", async 
   const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
   expect(body.summary).toMatchObject({ improved: 0, worsened: 1 });
 });
+
+test.each([
+  ["calcium", "mg/dL", "mg/dL", 14, 5.5, 8.6, 10.2],
+  ["hemoglobin", "g/dL", "gm%", 9, 7, 12, 16],
+] as const)(
+  "compare preserves worsening %s at equal status",
+  async (markerKey, unit, next, from, to, calibratedLow, calibratedHigh) => {
+    const row = { markerKey, calibratedLow, calibratedHigh, status: "risk" as const };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...row, reportId: ids.first, value: from, unit },
+      { ...row, reportId: ids.second, value: to, unit: next },
+    );
+    const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+    expect(body.summary).toMatchObject({ same: 0, worsened: 1 });
+  },
+);

@@ -870,3 +870,29 @@ test("Home requires a new upload for a page limit failure", async () => {
   expect((await body("hi")).recent[0]).toMatchObject({ canRetry: false });
   expect((await body()).recent[0]).toMatchObject({ canRetry: false });
 });
+
+test("the dashboard uses the matching report's repeat risk for blood sugar", async () => {
+  const report = {
+    ...done("sugar", "2026-01-01", 80),
+    patterns: [{
+      key: "prediabetes",
+      severity: "watch",
+      askDoctor: ["A blood sugar value is at risk status. What should I do about this result?"],
+    }],
+  };
+  store.reports.push(report);
+  store.markers.set(report.id, [
+    { ...marker("hba1c", 6, "watch"), unit: "%", calibratedLow: 4, calibratedHigh: 5.6 },
+  ]);
+  const risk = expect.objectContaining({ key: "prediabetes", name: "Blood sugar", severity: "risk" });
+  expect((await body()).patterns).toContainEqual(risk);
+  report.patterns[0]!.askDoctor = [];
+  const repeat = {
+    kind: "risk",
+    title: "HbA1c 7 % has risk status",
+    citedKeys: ["hba1c"],
+    citedStudyIds: [],
+  };
+  findings.set(report.id, [repeat]);
+  expect((await body()).patterns).toContainEqual(risk);
+});

@@ -718,3 +718,9 @@ test("the assistant keeps scan values and omits only the reversed printed range"
   expect(text).not.toContain("120 - 90");
   expect(measurements[0]?.printedRange).toBe("120 - 90");
 });
+
+test("assistant facts retain risk from a repeated sugar reading", () => {
+  const data = snapshot();
+  data.reports[0]!.patterns![0]!.askDoctor = ["A blood sugar value is at risk status. What should I do about this result?"];
+  expect(buildContext(data).refs.get("P:prediabetes")?.names).toEqual(["Blood sugar"]);
+});

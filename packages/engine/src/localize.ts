@@ -1,6 +1,12 @@
 import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
-import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
+import {
+  bloodSugarText,
+  type FollowUpText,
+  markerText,
+  resultQuestion,
+  type TextLocale,
+} from "./catalog/text.js";
 import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.js";
 import { isPrintedSpelling } from "./normalise.js";
 import { links } from "./patterns/catalog.js";
@@ -224,6 +230,9 @@ export function localizeAlertText(sentence: string, locale: TextLocale): string 
 }
 
 const hindiQuestions = new Map([
+  [bloodSugarText("en").description, bloodSugarText("hi").description],
+  [bloodSugarText("en").askDoctor[0]!, bloodSugarText("hi").askDoctor[0]!],
+  [resultQuestion.en, resultQuestion.hi],
   ["What should I ask my doctor?", "मैं अपने डॉक्टर से क्या पूछूँ?"],
   [
     "Could my high homocysteine come from low vitamin B12?",

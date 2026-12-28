@@ -1,10 +1,12 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  bloodSugarCopy,
   catalogWithStudiesByKey,
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
   isReversedRange,
+  reportPattern,
   verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
@@ -199,13 +201,14 @@ export function validateNarrative(
   return problems;
 }
 
-function toNarrative(sentences: DraftSentence[]): Narrative {
+function toNarrative(sentences: DraftSentence[], output: EngineOutput): Narrative {
+  const copy = bloodSugarCopy(output.markers, output.patterns);
   return {
     sections: narrativeHeadings.map((heading) => ({
       heading,
       sentences: sentences
         .filter(({ section }) => section === heading)
-        .map(({ text, citedKeys }) => ({ text, markerKeys: citedKeys })),
+        .flatMap(({ text, citedKeys }) => copy.sentence({ text, markerKeys: citedKeys })),
     })),
   };
 }
@@ -248,10 +251,17 @@ function reportFacts(output: EngineOutput, profile: EngineProfile) {
       : []),
     "Report key list. Cite only these keys.",
     "Patterns (key | name | status | what it suggests | what to do | markers):",
-    ...output.patterns.map(
-      ({ key, name, severity, whatItSuggests, whatToDo, matched }) =>
-        `${key} | ${name} | ${severity} | ${whatItSuggests} | ${whatToDo} | ${matched.map((condition) => condition.markerKey).join(", ")}`,
-    ),
+    ...output.patterns.map((pattern) => {
+      const { key, name, severity, description, whatItSuggests, whatToDo, matched } = reportPattern(
+        pattern,
+        results,
+      );
+      const advice =
+        key === "prediabetes" && severity === "risk"
+          ? `${description} ${whatItSuggests}`
+          : whatItSuggests;
+      return `${key} | ${name} | ${severity} | ${advice} | ${whatToDo} | ${matched.map((condition) => condition.markerKey).join(", ")}`;
+    }),
     "Markers (key | name | value | status | optimal range):",
     ...results.map((result) => {
       const calibrated = result.status === "unknown" ? null : result.calibrated;
@@ -312,7 +322,7 @@ export async function writeNarrative(
 
   const first = await draft(ask);
   const problems = Array.isArray(first) ? validateNarrative(first, allowed, verdict) : [first];
-  if (Array.isArray(first) && problems.length === 0) return toNarrative(first);
+  if (Array.isArray(first) && problems.length === 0) return toNarrative(first, output);
   reject(problems);
 
   let next: DraftSentence[] | NarrativeProblem;
@@ -342,7 +352,7 @@ export async function writeNarrative(
           : fixes;
   }
   const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, verdict) : [next];
-  if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next);
+  if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next, output);
   reject(nextProblems);
   return null;
 }

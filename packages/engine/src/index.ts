@@ -100,12 +100,12 @@ function sameReading(a: MarkerResult, b: MarkerResult) {
 
 const severity = { unknown: 0, optimal: 1, watch: 2, risk: 3 };
 
-function calculate(rows: Assessed[], profile: EngineProfile) {
+function calculate(rows: Assessed[], profile: EngineProfile, readings: MarkerResult[]) {
   const derivedResults = deriveMarkers(rows, profile);
-  const patterns = runPatterns({
-    markers: rows.map(({ result }) => result),
-    derived: derivedResults,
-  });
+  const patterns = runPatterns(
+    { markers: rows.map(({ result }) => result), derived: derivedResults },
+    readings,
+  );
   return { derivedResults, patterns };
 }
 
@@ -242,7 +242,8 @@ function assessLabs(input: EngineInput) {
       promote(position, index);
     }
   }
-  const first = calculate(assessed, input.profile);
+  const readings = all.map(({ result }) => result);
+  const first = calculate(assessed, input.profile, readings);
   let promoted = false;
   for (const [i, kept] of assessed.entries()) {
     if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
@@ -265,7 +266,7 @@ function assessLabs(input: EngineInput) {
     promoted = true;
   }
   const { derivedResults, patterns } = promoted
-    ? mergeCalculations(first, calculate(assessed, input.profile))
+    ? mergeCalculations(first, calculate(assessed, input.profile, readings))
     : first;
   for (const { result } of all) applyLabFlag(result, flaggedKeys);
   for (const result of whiteCells.values()) applyLabFlag(result, flaggedKeys);
@@ -397,6 +398,7 @@ export {
   labRangeUnitChanged,
   normaliseUnit,
   round,
+  sameScale,
   toCanonical,
 } from "./normalise.js";
 export {
@@ -487,3 +489,4 @@ export {
   reportVerdict,
 } from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";
+export { repeatReadings } from "./readings.js";

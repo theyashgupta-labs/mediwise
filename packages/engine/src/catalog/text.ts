@@ -1,6 +1,7 @@
 import type { MarkerStatus, Pattern, PatternMatch } from "../types.js";
 import { lifestyle } from "./advice.js";
 import { hindiLifestyleText, hindiMarkerText, hindiPatternText } from "./hi/index.js";
+import { catalogWithStudiesByKey } from "./index.js";
 import type { Lifestyle, Marker } from "./schema.js";
 
 export const textLocales = ["en", "hi"] as const;
@@ -47,16 +48,19 @@ export function lifestyleText(markerKey: string, locale: TextLocale): LifestyleT
 
 export type PatternText = Pick<Pattern, "name" | "description" | "whatItSuggests" | "whatToDo">;
 
+const freeT4Warning = {
+  en: "MediWise could not check free T4.",
+  hi: "MediWise free T4 की जाँच नहीं कर सका।",
+};
+
 const uncheckedT4 = {
   en: {
-    description: "TSH is above the range. MediWise could not check free T4.",
-    whatItSuggests:
-      "Your thyroid may need extra signal from TSH to make enough hormone. MediWise could not check free T4.",
+    description: `TSH is above the range. ${freeT4Warning.en}`,
+    whatItSuggests: `Your thyroid may need extra signal from TSH to make enough hormone. ${freeT4Warning.en}`,
   },
   hi: {
-    description: "TSH रेंज से ऊपर है। MediWise free T4 की जाँच नहीं कर सका।",
-    whatItSuggests:
-      "आपके थायरॉइड को पर्याप्त हॉर्मोन बनाने के लिए TSH से ज़्यादा संकेत की ज़रूरत हो सकती है। MediWise free T4 की जाँच नहीं कर सका।",
+    description: `TSH रेंज से ऊपर है। ${freeT4Warning.hi}`,
+    whatItSuggests: `आपके थायरॉइड को पर्याप्त हॉर्मोन बनाने के लिए TSH से ज़्यादा संकेत की ज़रूरत हो सकती है। ${freeT4Warning.hi}`,
   },
 };
 
@@ -67,50 +71,149 @@ export function freeT4Question(question: string) {
 
 export function withFreeT4Warning<T extends PatternMatch>(match: T): T {
   if (match.key !== "subclinical_hypothyroidism") return match;
-  return { ...match, ...uncheckedT4.en, askDoctor: match.askDoctor.map(freeT4Question) };
+  return { ...match, ...patternText(match, "en", [], true) };
 }
 
 export const bloodSugarKeys: readonly string[] = ["hba1c", "glucose_fasting"];
 
+type StatusRows = readonly { markerKey: string | null; status: MarkerStatus | null }[];
+
+function riskKeys(rows: StatusRows) {
+  return bloodSugarKeys.filter((key) =>
+    rows.some(({ markerKey, status }) => key === markerKey && status === "risk"),
+  );
+}
+
+const doctorAdvice = {
+  en: "Ask your doctor about this result.",
+  hi: "इस नतीजे के बारे में अपने डॉक्टर से पूछें।",
+};
+export const resultQuestion = {
+  en: "What should I do about this result?",
+  hi: "इस नतीजे के बारे में मुझे क्या करना चाहिए?",
+};
+
+export function bloodSugarText(locale: TextLocale) {
+  const description =
+    locale === "hi"
+      ? "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।"
+      : "HbA1c or fasting glucose is at risk status.";
+  const question =
+    locale === "hi"
+      ? "ब्लड शुगर की एक वैल्यू जोखिम की स्थिति में है।"
+      : "A blood sugar value is at risk status.";
+  return {
+    name: locale === "hi" ? "ब्लड शुगर" : "Blood sugar",
+    description,
+    whatItSuggests:
+      locale === "hi"
+        ? "यह नतीजा उस रेंज से बाहर है जिसके बारे में यह पैटर्न बताता है।"
+        : "This result is outside the range that this pattern describes.",
+    whatToDo: doctorAdvice[locale],
+    askDoctor: [`${question} ${resultQuestion[locale]}`],
+  };
+}
+
+const prediabetes = /\b(?:pre[- ]?diabet(?:es|ic)|below the diabetes range)\b/i;
+const previousQuestion = `${bloodSugarText("en").description} ${resultQuestion.en}`;
+
+/** A repeat may appear only in the doctor question when the first reading stays in the report. */
+function hasBloodSugarRisk(
+  pattern: Pick<PatternMatch, "key" | "severity"> & { askDoctor?: string[] },
+) {
+  return (
+    pattern.key === "prediabetes" &&
+    (pattern.severity === "risk" ||
+      pattern.askDoctor?.includes(previousQuestion) ||
+      (pattern.askDoctor?.includes(bloodSugarText("en").askDoctor[0]!) ?? false))
+  );
+}
+
+export function bloodSugarCopy(rows: StatusRows, patterns: PatternMatch[] = []) {
+  const keys = riskKeys(rows);
+  const repeat = patterns.find(hasBloodSugarRisk);
+  if (!keys.length && repeat) keys.push(repeat.key);
+  const { description, askDoctor } = bloodSugarText("en");
+  const stale = (text: string) => keys.length > 0 && prediabetes.test(text);
+  const replace = (text: string) => {
+    if (text === previousQuestion) return askDoctor[0]!;
+    if (!stale(text)) return text;
+    if (text.trim().endsWith("?")) return askDoctor[0]!;
+    return text
+      .split(/(?<=[.!?])\s+/)
+      .map((sentence) => (prediabetes.test(sentence) ? description : sentence))
+      .join(" ");
+  };
+  const sentence = (item: { text: string; markerKeys: string[] }) => {
+    if (!stale(item.text)) return [item];
+    const items = [{ text: description, markerKeys: keys }];
+    for (const key of new Set(item.markerKeys)) {
+      if (keys.includes(key)) continue;
+      const entry = catalogWithStudiesByKey.get(key);
+      if (!entry) continue;
+      const status = (["risk", "watch"] as const).find((band) =>
+        rows.some((row) => row.markerKey === key && row.status === band),
+      );
+      if (status) items.push({ text: `${entry.name} has ${status} status`, markerKeys: [key] });
+    }
+    return items;
+  };
+  return { replace, sentence };
+}
+
+export function reportPattern(
+  pattern: PatternMatch,
+  rows: StatusRows,
+  locale: TextLocale = "en",
+  withheld = false,
+): PatternMatch {
+  const source = hasBloodSugarRisk(pattern) ? { ...pattern, bloodSugarRisk: true } : pattern;
+  return { ...pattern, ...patternText(source, locale, rows, withheld) };
+}
+
 /** Returns the copy of a pattern in a locale, or the English copy when the locale has none. */
 export function patternText(
-  pattern: PatternText & { key: string; bloodSugarRisk?: boolean },
+  pattern: PatternText & {
+    key: string;
+    bloodSugarRisk?: boolean;
+    crossedRange?: boolean;
+    askDoctor?: string[];
+  },
   locale: TextLocale,
-  rows: readonly { markerKey: string | null; status: MarkerStatus | null }[] = [],
+  rows: StatusRows = [],
   withheld = false,
-): PatternText {
-  if (
-    pattern.key === "prediabetes" &&
-    (pattern.bloodSugarRisk ||
-      rows.some(
-        ({ markerKey, status }) =>
-          status === "risk" && markerKey !== null && bloodSugarKeys.includes(markerKey),
-      ))
-  ) {
-    const description =
-      locale === "hi"
-        ? "HbA1c या फ़ास्टिंग ग्लूकोज़ जोखिम की स्थिति में है।"
-        : "HbA1c or fasting glucose is at risk status.";
-    return {
-      name: locale === "hi" ? "ब्लड शुगर" : "Blood sugar",
-      description,
-      whatItSuggests:
-        locale === "hi"
-          ? "यह नतीजा उस रेंज से बाहर है जिसके बारे में यह पैटर्न बताता है।"
-          : "This result is outside the range that this pattern describes.",
-      whatToDo:
-        locale === "hi" ? "इस नतीजे के बारे में अपने डॉक्टर से पूछें।" : "Ask your doctor about this result.",
-    };
+): PatternText & { askDoctor?: string[]; severity?: "risk" } {
+  if (pattern.key === "prediabetes" && (pattern.bloodSugarRisk || riskKeys(rows).length)) {
+    return { ...bloodSugarText(locale), severity: "risk" };
   }
   const hindi = locale === "hi" ? hindiPatternText[pattern.key] : undefined;
-  if (
+  const unchecked =
     pattern.key === "subclinical_hypothyroidism" &&
-    (withheld || pattern.description === uncheckedT4.en.description)
-  ) {
-    const { name, whatToDo } = hindi ?? pattern;
-    return { name, whatToDo, ...uncheckedT4[locale] };
-  }
+    (withheld ||
+      pattern.description?.includes(freeT4Warning.en) ||
+      pattern.description?.includes(freeT4Warning.hi));
   const { name, description, whatItSuggests, whatToDo } = hindi ?? pattern;
+  if (pattern.crossedRange) {
+    const crossing =
+      locale === "hi"
+        ? "इस पैटर्न में एक वैल्यू रेंज की दूसरी ओर चली गई।"
+        : "A value in this pattern moved to the other side of the range.";
+    return {
+      name,
+      description: unchecked ? `${crossing} ${freeT4Warning[locale]}` : crossing,
+      whatItSuggests: unchecked ? freeT4Warning[locale] : "",
+      whatToDo: doctorAdvice[locale],
+      askDoctor: [resultQuestion[locale]],
+    };
+  }
+  if (unchecked) {
+    return {
+      name,
+      whatToDo,
+      ...uncheckedT4[locale],
+      ...(pattern.askDoctor && { askDoctor: pattern.askDoctor.map(freeT4Question) }),
+    };
+  }
   return { name, description, whatItSuggests, whatToDo };
 }
 
