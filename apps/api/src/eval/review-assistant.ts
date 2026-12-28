@@ -36,7 +36,9 @@ if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isRealDay(day)) {
       }
       if (key === "q") break;
       const verdict = keys[key];
-      if (verdict) await storeReview(item.id, verdict);
+      if (verdict && !(await storeReview(item.id, verdict))) {
+        log.info("Grade not stored: this chat was cleared.");
+      }
     }
   } finally {
     terminal.close();
