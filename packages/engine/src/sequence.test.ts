@@ -435,12 +435,7 @@ describe("linked scans", () => {
     "Right renal cyst 12 mm.\nSpleen measures 95 mm.",
     "Right renal cyst 12 mm.\nProstate measures 40 x 35 x 30 mm.",
     "Cyst in right ovary 12 mm.\nRight kidney measures 100 x 45 mm.",
-  ])("a separate measurement of another organ allows settlement for %j", (findings) => {
-    const { current, visit } = kidneyStudies("Right kidney", findings);
-    expect(settleFinding(alert, current, [visit])?.state).toBe("settled");
-  });
-
-  test.each([
+    "Right renal cyst 12 mm.\nAnother is seen in the liver.\nLiver measures 45 mm.",
     "Right renal cyst.\nUterus measures 80 mm.",
     "Right renal cyst 12 mm.\nUterus measures 80 mm.\nIt measures 45 mm.",
     "Right ovarian cyst 12 mm.\nRight ovary measures 45 x 40 mm.",
@@ -465,7 +460,7 @@ describe("linked scans", () => {
     "Right renal cyst\nCommon bile duct 5 mm.\nUterus measures 80 x 40 mm.",
     "Right renal cyst, common bile duct 5 mm.\nUterus measures 80 x 40 mm.",
     "Right renal cyst 12 mm.\nPolycystic liver.\nLiver measures 45 mm.",
-  ])("a possible large cyst keeps the alert open despite an organ size in %j", (findings) => {
+  ])("the alert stays open when an organ measurement follows a cyst in %j", (findings) => {
     const { current, visit } = kidneyStudies("Right kidney", findings);
     expect(settleFinding(alert, current, [visit])?.state).not.toBe("settled");
   });

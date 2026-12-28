@@ -258,37 +258,20 @@ const organSize = new RegExp(
 );
 
 /** Wrapped lines share a sentence's anatomy, including sites printed after the cyst. */
-function cystSentences(units: string[], says: RegExp, limit: number) {
+function mentionSites(units: string[], says: RegExp) {
   const mentions = new Map<number, Sites>();
-  const organs = new Set<string>();
-  let allowed = true;
   let end = 0;
   for (const [i, unit] of units.entries()) {
     if (!unit.endsWith(".") && i + 1 < units.length) continue;
     const start = end;
     end = i + 1;
     const sentence = units.slice(start, end);
-    const text = sentence.join(" ");
-    if (!/cyst/i.test(text)) continue;
     const first = sentence.findIndex((part) => says.test(part));
-    const named = sitesOf(text, sides(text));
-    if (first >= 0) mentions.set(start + first, named);
-    if (sentence.length > 1) allowed = false;
-    if (!allowed) continue;
-    const value = statement(text);
-    if (absent.test(value) || resolved.test(value)) continue;
-    const size = largestMm(text);
-    allowed =
-      first >= 0 &&
-      text.match(/cyst/gi)?.length === 1 &&
-      knownAlert(value) &&
-      named.length > 0 &&
-      named.every(({ site }) => !["abdomen", "pelvis", "kub"].includes(site)) &&
-      size > 0 &&
-      size < limit;
-    for (const { site } of named) organs.add(site);
+    if (first < 0) continue;
+    const text = sentence.join(" ");
+    mentions.set(start + first, sitesOf(text, sides(text)));
   }
-  return { mentions, organs: allowed ? organs : undefined };
+  return mentions;
 }
 
 function withoutOtherOrganSize(unit: string, organs: Set<string>) {
@@ -385,7 +368,6 @@ function findingCandidates(text: string) {
       .filter(Boolean);
     for (const { key, says, minSizeMm } of studyAlertRules) {
       if (minSizeMm === undefined) continue;
-      const { mentions, organs } = cystSentences(units, says, minSizeMm);
       const emitted = new Map<number, string[]>();
       const run: string[] = [];
       let first: number | undefined;
@@ -394,13 +376,7 @@ function findingCandidates(text: string) {
         const previous = units[i - 1];
         if (!unit || clearUnit(unit, previous)) {
           if (first !== undefined) {
-            const text = run
-              .slice(first)
-              .map((part, index, parts) => {
-                if (!organs || !parts[index - 1]?.endsWith(".")) return part;
-                return withoutOtherOrganSize(part, organs);
-              })
-              .join(" ");
+            const text = run.slice(first).join(" ");
             if (!(largestMm(text) < minSizeMm) || /\d/.test(withoutSizes(text))) {
               candidates.push(...runCandidates(run, key));
               emitted.set(i, run.slice());
@@ -418,6 +394,7 @@ function findingCandidates(text: string) {
         run.push(unit);
       }
 
+      const mentions = mentionSites(units, says);
       const wide: string[] = [];
       const named = new Map<string, Sites[number]>();
       let unknown = false;
