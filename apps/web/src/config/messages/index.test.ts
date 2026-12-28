@@ -37,14 +37,15 @@ test.each(namespaces)("%s stays out of the eager tree and follows the active cat
   expect(select(messages.hi)).toBe(full.hi[key]);
 });
 
+vi.resetModules();
+const fresh = await import(".");
+const { hi } = await import("./hi");
+
 test("a Hindi request uses English until the Hindi catalog arrives", async () => {
-  vi.resetModules();
-  const fresh = await import(".");
   for (const key of namespaces) {
     expect(accessors[key](fresh.messages.hi)).toBe(full.en[key]);
   }
   await fresh.loadHindi();
-  const { hi } = await import("./hi");
   for (const key of namespaces) {
     expect(accessors[key](fresh.messages.hi)).toBe(hi[key]);
   }
@@ -132,8 +133,9 @@ function entryPaths() {
   return paths;
 }
 
+const paths = entryPaths();
+
 test("startup, guards, loaders and search validators cannot import lazy messages", () => {
-  const paths = entryPaths();
   for (const path of [
     "routes/__root.tsx",
     "modules/auth/api.ts",

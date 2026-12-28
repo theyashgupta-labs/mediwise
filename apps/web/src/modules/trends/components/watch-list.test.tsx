@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { familyNetwork, preloadAppRoutes, renderApp, resetApp } from "@/test/render-app";
+
+await preloadAppRoutes("/_app", "/_app/", "/_app/trends/");
 
 afterEach(resetApp);
 

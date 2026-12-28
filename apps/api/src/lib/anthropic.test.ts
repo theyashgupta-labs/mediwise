@@ -36,6 +36,7 @@ async function setup(apiKey = "test-key") {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -48,6 +49,19 @@ vi.mock("../modules/spend/spend.repo.js", () => ({
   insertLostUsage: vi.fn(),
   deleteUsageEstimate: vi.fn(),
 }));
+
+await setup();
+await import("../modules/extraction/index.js");
+vi.unstubAllGlobals();
+vi.unstubAllEnvs();
+
+async function withRetryClock<T>(start: () => Promise<T>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const call = start();
+  void call.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(2000);
+  return call;
+}
 
 test.each([409, 429, 529])("the Claude client retries a %i and succeeds", async (status) => {
   const { fetch, create } = await setup();
@@ -133,7 +147,7 @@ test("after a 529 the SDK stops on a 503 and the tool counts both 503s", async (
   const { fetch, call, usage, expectBilling } = await setupToolAfter529();
   fetch.mockImplementation(async () => errorResponse(503));
 
-  const result = call();
+  const result = withRetryClock(call);
   await expect(result).rejects.toMatchObject({ status: 503 });
   expect(fetch).toHaveBeenCalledTimes(3);
   expectBilling(await result.catch((error: unknown) => error), true);
@@ -245,7 +259,7 @@ test("the Claude client retries a connect timeout and returns the message", asyn
     .mockRejectedValueOnce(fetchFailure(connectTimeout()))
     .mockResolvedValueOnce(Response.json(message));
 
-  await expect(create()).resolves.toMatchObject(message);
+  await expect(withRetryClock(create)).resolves.toMatchObject(message);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
@@ -255,7 +269,7 @@ test("the Claude client retries a connection error and returns the message", asy
     .mockRejectedValueOnce(fetchFailure(systemError("ECONNREFUSED", "connect")))
     .mockResolvedValueOnce(Response.json(message));
 
-  await expect(create()).resolves.toMatchObject(message);
+  await expect(withRetryClock(create)).resolves.toMatchObject(message);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
@@ -335,7 +349,7 @@ test.each([
     const { fetch, create, Anthropic, expectBilling } = await setup();
     fetch.mockRejectedValue(error);
 
-    const call = create();
+    const call = withRetryClock(create);
     await expect(call).rejects.toBeInstanceOf(Anthropic.APIConnectionError);
     expect(fetch).toHaveBeenCalledTimes(attempts);
     expectBilling(await call.catch((error: unknown) => error), billed);

@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   familyNetwork,
   memberProfile,
+  preloadAppRoutes,
   renderApp,
   resetApp,
   selfProfile,
@@ -12,6 +13,8 @@ import {
 } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
+
+await preloadAppRoutes("/_app", "/_app/", "/_app/reports/", "/_app/settings");
 
 afterEach(resetApp);
 
