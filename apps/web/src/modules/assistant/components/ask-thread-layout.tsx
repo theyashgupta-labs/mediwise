@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Maximize2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { PageHeader } from "@/common/components/page-header";
-import { GlassButton, GlassSurface } from "@/common/components/surface/glass";
+import { GlassButton } from "@/common/components/surface/glass";
 import { useT } from "@/common/hooks/use-locale";
 import { assistantMessages } from "@/config/messages/assistant";
 import {
@@ -132,13 +132,12 @@ export function AskThreadLayout({
       <div className="xl:grid xl:grid-cols-[minmax(0,var(--container-measure))_minmax(0,1fr)] xl:gap-10">
         <section className="max-w-measure min-w-0">
           {thread}
-          <GlassSurface
-            asChild
-            layer="bar"
-            className="sticky bottom-[calc(--spacing(22)+env(safe-area-inset-bottom))] z-20 mt-8 -mx-4 border-t px-4 py-3 md:bottom-0 md:mx-0 md:rounded-xl md:border"
+          <div
+            data-card
+            className="sticky bottom-[calc(--spacing(22)+env(safe-area-inset-bottom))] z-20 mt-8 -mx-4 border-t bg-card px-4 py-3 md:bottom-0 md:mx-0 md:rounded-xl md:border"
           >
-            <div>{composer}</div>
-          </GlassSurface>
+            {composer}
+          </div>
         </section>
         {wide && (
           <aside aria-label={t.fact.title}>
