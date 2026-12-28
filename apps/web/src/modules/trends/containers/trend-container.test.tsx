@@ -183,20 +183,63 @@ test("a failed profile request offers a retry on /trends/tsh", async () => {
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
-test("the trend stays visible when a background refresh fails", async () => {
+async function loadTrend() {
+  let status = 0;
   let requests = 0;
-  network(() => (++requests === 1 ? trend : problem(500)), missing);
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : trend;
+  };
+  network(reply, missing);
   await renderApp("/trends/tsh");
   expect(await screen.findByRole("heading", { name: trend.name })).toBeTruthy();
 
   const queryKey = ["trends", selfProfile.id, "tsh"];
-  await act(async () => {
-    await queryClient.refetchQueries({ queryKey, exact: true });
-    await new Promise((resolve) => setTimeout(resolve));
-  });
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
 
-  expect(requests).toBe(2);
+test("the trend stays visible when a background refresh fails", async () => {
+  const refresh = await loadTrend();
+  const queryKey = await refresh(500);
+
   expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
   expect(screen.queryByText(text.loadError)).toBeNull();
   expect(screen.getByRole("heading", { name: trend.name })).toBeTruthy();
+});
+
+test("the trend shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadTrend();
+  await refresh(404);
+
+  expect(await screen.findByText(text.emptyTitle)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+});
+
+test("the trend stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadTrend();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(text.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(text.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
 });

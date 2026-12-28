@@ -30,5 +30,7 @@ export async function getTrend(profileId: string, markerKey: string) {
 }
 
 export async function getTrends(profileId: string) {
-  return request(api.trends.$get({ query: { profileId } }));
+  const res = await api.trends.$get({ query: { profileId } });
+  if (res.status === 404) return null;
+  return request(res);
 }

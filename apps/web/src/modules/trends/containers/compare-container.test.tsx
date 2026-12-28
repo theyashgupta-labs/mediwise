@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
@@ -97,8 +97,7 @@ test("a failed profile request offers a retry on /compare", async () => {
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
-test("the report comparison stays visible when a background refresh fails", async () => {
-  let requests = 0;
+async function loadComparison() {
   const a = report("a", "2024-03-09");
   const b = report("b", "2025-03-29");
   const rows = [row("Creatinine", "optimal", "risk", "worsened")];
@@ -109,18 +108,62 @@ test("the report comparison stays visible when a background refresh fails", asyn
     summary: { improved: 0, worsened: 1, same: 0, new: 0, gone: 0 },
     groups: [{ key: "kidney", label: "Kidney", rows }],
   };
-  familyNetwork({ "GET /compare": () => (++requests === 1 ? comparison : problem(500)) });
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : comparison;
+  };
+  familyNetwork({ "GET /compare": reply });
   await renderApp("/compare");
   expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
 
   const queryKey = ["trends", "compare", { profileId: selfProfile.id }];
-  await act(async () => {
-    await queryClient.refetchQueries({ queryKey, exact: true });
-    await new Promise((resolve) => setTimeout(resolve));
-  });
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
 
-  expect(requests).toBe(2);
+test("the report comparison stays visible when a background refresh fails", async () => {
+  const refresh = await loadComparison();
+  const queryKey = await refresh(500);
+
   expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
   expect(screen.queryByText(messages.en.trends.compare.loadError)).toBeNull();
   expect(screen.getByRole("link", { name: "Creatinine" })).toBeTruthy();
+});
+
+test("the report comparison shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadComparison();
+  await refresh(404);
+
+  expect(await screen.findByText(messages.en.trends.compare.notFoundTitle)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+});
+
+test("the report comparison stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadComparison();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
 });

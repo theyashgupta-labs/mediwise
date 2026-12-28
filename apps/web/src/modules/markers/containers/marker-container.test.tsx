@@ -209,20 +209,63 @@ test("a failed marker request has a page heading", async () => {
   ).toBeTruthy();
 });
 
-test("the marker stays visible when a background refresh fails", async () => {
+async function loadMarker() {
+  let status = 0;
   let requests = 0;
-  network(() => (++requests === 1 ? markerPage : problem(500)));
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : markerPage;
+  };
+  network(reply);
   await renderApp(path);
   expect(await screen.findByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
 
   const queryKey = ["markers", reportId, "tsh"];
-  await act(async () => {
-    await queryClient.refetchQueries({ queryKey, exact: true });
-    await new Promise((resolve) => setTimeout(resolve));
-  });
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
 
-  expect(requests).toBe(2);
+test("the marker stays visible when a background refresh fails", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(500);
+
   expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
   expect(screen.queryByText(messages.en.markers.page.loadError)).toBeNull();
   expect(screen.getByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+});
+
+test("the marker shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadMarker();
+  await refresh(404);
+
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+});
+
+test("the marker stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
 });

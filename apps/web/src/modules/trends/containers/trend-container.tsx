@@ -2,6 +2,7 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Lightbulb, TrendingUp } from "lucide-react";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
+import { useRefusedQuery } from "@/common/hooks/use-refused-query";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -37,6 +38,7 @@ export function TrendContainer() {
   const { markerKey } = route.useParams();
   const { profile, profileError } = useActiveProfile();
   const trend = useTrend(profile?.id, markerKey);
+  const refused = useRefusedQuery(trend);
   useCrumbLabel(`/trends/${markerKey}`, trend.data?.name);
   const t = trendsMessages(useT());
   const navigate = useNavigate();
@@ -55,7 +57,7 @@ export function TrendContainer() {
 
   if (profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
-  if (trend.isError && trend.data === undefined) {
+  if (trend.data === undefined || refused) {
     return <ErrorState level={1} message={t.detail.loadError} onRetry={() => trend.refetch()} />;
   }
   if (!trend.data) {
