@@ -451,12 +451,12 @@ const priorCystReference = describedPattern(
 const organBeforeSize = new RegExp(`${sites.source} (?:is|are|measures?|span) ${qualifier}$`, "i");
 const organLabel = new RegExp(`${sites.source}: ${qualifier}$`, "i");
 const cystFinding = new RegExp(String.raw`\b(?:cysts?|${findingNoun})\b`);
-const findingAfterSize = String.raw`(?!with |and |shows? )(?:[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
+const findingAfterSize = String.raw`(?:(?!with |and |shows? )[a-z-]{1,24} ){0,6}${cystFinding.source}(?! of\b)`;
 const axis = "(?:length|width|height|depth)";
 const organMeasurement = new RegExp(
   String.raw`(?<!\b(?:in|on) (?:the )?(?:${side} )?)` +
     String.raw`(?:${sites.source}(?: (?:span|length|size))?|\b(?:left|right|lt|rt|other)(?: 1\b)?|^it\b)` +
-    String.raw`(?: (?:is|are|appears?) normal in size,?)?` +
+    String.raw`(?: (?:is|are|appears?) normal in size(?:,? (?:and )?(?:shape|echotexture)){0,2},?(?: and)?)?` +
     String.raw`(?: (?:measur(?:es?|ed|ing)|is|are|of):? | ?[:(]? ?(?!${qualifier}${cystMeasurement},? ?${findingAfterSize}))` +
     String.raw`${qualifier}${cystMeasurement}\b(?: in ${axis} and ${cystMeasurement} in ${axis}\b)?`,
   "gi",
@@ -1030,9 +1030,19 @@ function settleAlert(
         context = context.map((site) => ({ ...site, sides: direction }));
       }
       const digits = writtenSizesToDigits(sentence).replace(/(\d)(?=, *anechoic\b)/g, "$1 mm");
-      const sizes = digits.replace(organMeasurement, (size) =>
-        !previousOrganSize && /^other\b/i.test(size) ? size : " ",
-      );
+      let start = 0;
+      const sizes = digits.replace(organMeasurement, (size, ...args: unknown[]) => {
+        const index = args.at(-2) as number;
+        const prefix = digits
+          .slice(start, index)
+          .split(/[,;]|\b(?:and|but|however|although|though)\b/)
+          .at(-1)!;
+        start = index + size.length;
+        if (!previousOrganSize && /^other\b/i.test(size)) return size;
+        const noun = cystFinding.exec(prefix);
+        if (noun && /\b(?:in|on|at|of|within)\b/.test(prefix.slice(noun.index))) return size;
+        return " ";
+      });
       previousOrganSize = sizes !== digits;
       if (context.length ? !overlapsAlert(context) : !relevant) continue;
       if (normalOrgans.test(digits) && !digits.includes("in size")) finding = false;

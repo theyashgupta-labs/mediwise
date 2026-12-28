@@ -1003,6 +1003,29 @@ describe("linked scans", () => {
 
     if (field === "findings") {
       test.each([
+        ["An anechoic focus in the lower pole of the right kidney measuring 45 mm.", "open"],
+        ["Anechoic area at the upper pole of right kidney measuring 45 x 40 mm.", "open"],
+        ["An anechoic focus within the right kidney measuring 45 mm.", "open"],
+        ["An anechoic focus at the lower pole of the right kidney measures 45 mm.", "open"],
+        ["Length of the right kidney is 98 mm with a small focus.", "settled"],
+        [
+          "Right kidney appears normal in size and measures 98 x 42 mm with a tiny echogenic focus.",
+          "settled",
+        ],
+        [
+          "Right kidney is normal in size, shape and echotexture, measures 98 x 42 mm and shows a small echogenic focus.",
+          "settled",
+        ],
+        ["Right kidney: 98 x 42 mm in size with a small echogenic focus.", "settled"],
+        ["Right kidney: 45 mm, well defined anechoic area.", "open"],
+        ["Right kidney (45 mm anechoic area).", "open"],
+        ["An anechoic focus in the right kidney measures 45 mm.", "open"],
+        ["Right kidney (98 x 42 mm) shows a small echogenic focus.", "settled"],
+      ])("the right renal cyst alert for %j is %s", (line, state) => {
+        expect(kidneySettlement(line, cystAlert)?.state ?? "open").toBe(state);
+      });
+
+      test.each([
         "Right kidney is normal in size, measures 98 x 42 mm and shows a tiny echogenic focus in the lower pole.",
         "Right kidney is normal in size measuring 98 x 42 mm with a small echogenic focus.",
         "Right kidney (98 x 42 mm) shows a small echogenic focus.",
@@ -1668,6 +1691,7 @@ describe("linked scans", () => {
         "Liver: 29 mm, anechoic area. ",
       ].map((shape) => [field, shape, "cyst"]),
     ),
+    ["findings", "right kidney ", "cyst"],
     ["impression", cleared + "One measuring 29 mm is seen in the spleen. Spleen length 95 mm. "],
     ["findings", cleared + overlappingSizes + " "],
     ["result", cleared + "Anechoic foci in both kidneys. The left one measures 29 mm. 95 mm. "],
