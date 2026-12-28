@@ -428,6 +428,40 @@ describe("buildPatternTrends", () => {
     );
   });
 
+  test("range crossings keep both unchecked results in English and Hindi", () => {
+    const t4 = row("free_t4", 1.2, "optimal", [0.8, 1.8], "ng/dL");
+    const january = visit("a", "2026-01-05", [
+      lowHemoglobin,
+      highCrp,
+      ferritin,
+      row("tsh", 8, "watch", [0.4, 4], "µIU/mL"),
+      t4,
+    ]);
+    const june = visit("b", "2026-06-05", [
+      { ...lowHemoglobin, value: 19, status: "risk" },
+      { ...ferritin, status: null },
+      row("tsh", 0.2, "watch", [0.4, 4], "µIU/mL"),
+      { ...t4, status: null },
+    ]);
+    for (const [key, en, hi] of [
+      ["anaemia_of_inflammation", "ferritin", "Ferritin"],
+      ["subclinical_hypothyroidism", "free T4", "free T4"],
+    ] as const) {
+      const warning = trend([january, june], key)!;
+      expect(warning).toMatchObject({
+        change: "worsening",
+        description: `A value in this pattern moved to the other side of the range. MediWise could not check ${en}.`,
+        whatItSuggests: `MediWise could not check ${en}.`,
+        askDoctor: ["What should I do about this result?"],
+      });
+      expect(patternText(warning, "hi")).toMatchObject({
+        description: `इस पैटर्न में एक वैल्यू रेंज की दूसरी ओर चली गई। MediWise ${hi} की जाँच नहीं कर सका।`,
+        whatItSuggests: `MediWise ${hi} की जाँच नहीं कर सका।`,
+        askDoctor: ["इस नतीजे के बारे में मुझे क्या करना चाहिए?"],
+      });
+    }
+  });
+
   test("a June ferritin flag leaves the cleared anaemia text unchanged in English and Hindi", () => {
     const january = visit("a", "2026-01-05", [{ ...lowHemoglobin, value: 10 }, highCrp, ferritin]);
     const june = (ferritinRow: VisitMarker) =>

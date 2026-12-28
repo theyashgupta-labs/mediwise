@@ -16,6 +16,7 @@ export type EngineValue = {
   labHigh?: number;
   flag?: "high" | "low" | "abnormal";
   doubtfulRange?: boolean;
+  outsidePrintedRange?: boolean;
 };
 
 export type EngineInput = {

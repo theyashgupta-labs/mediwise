@@ -96,6 +96,25 @@ test.each([
   expect(screen.queryByText(pageWarning)).toBeNull();
 });
 
+test("an export opened offline without a session goes to login on a 401", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const refused = vi.fn(() => problem(401));
+  familyNetwork({ "GET /reports/r1": refused });
+  queryClient.mount();
+  window.dispatchEvent(new Event("offline"));
+  try {
+    await renderApp("/reports/r1/export", { signedIn: false });
+    await screen.findByText(messages.en.reports.export.loadError);
+  } finally {
+    online.mockRestore();
+    window.dispatchEvent(new Event("online"));
+    queryClient.unmount();
+  }
+  await waitFor(() => expect(refused).toHaveBeenCalled());
+  await screen.findByTestId("auth-password");
+  expect(location.pathname).toBe("/login");
+});
+
 test("the standalone export explains when sign-in cannot be checked", async () => {
   const detail = messages.en.common.signInUnavailable;
   const body = { title: "Service unavailable", code: "sign_in_unavailable", detail };

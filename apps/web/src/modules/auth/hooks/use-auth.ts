@@ -5,6 +5,7 @@ import { type MouseEventHandler, useEffect } from "react";
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { getNativeBridge } from "@/common/platform/native";
+import { watchAccount } from "@/common/utils/account-generation";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 import { giveConsents } from "@/modules/me";
@@ -37,6 +38,7 @@ export function useSignIn() {
 export function useSignUp() {
   return useMutation({
     mutationFn: async ({ email, password }: Credentials) => {
+      const { check } = watchAccount();
       const result = await unwrap(
         supabase.auth.signUp({
           email,
@@ -50,7 +52,12 @@ export function useSignUp() {
           },
         }),
       );
-      if (result.data.session) await giveConsents([...requiredConsentKinds]).catch(() => undefined);
+      check();
+      if (result.data.session) {
+        watchAccount().check(result.data.session.user.id);
+        await giveConsents([...requiredConsentKinds]).catch(() => undefined);
+        check();
+      }
       return result;
     },
   });
@@ -84,13 +91,16 @@ async function assertGoogleEnabled() {
 export function useGoogleSignIn(next = "/") {
   return useMutation({
     mutationFn: async () => {
+      const { check } = watchAccount();
       await assertGoogleEnabled();
+      check();
       if (import.meta.env.MODE === "native") {
         const bridge = getNativeBridge();
         if (bridge) {
           const appId = await bridge.getAppId().catch(() => {
             throw new Error(authErrorMessage({ code: "oauth_failed" }));
           });
+          check();
           const result = await unwrap(
             supabase.auth.signInWithOAuth({
               provider: "google",
@@ -100,6 +110,7 @@ export function useGoogleSignIn(next = "/") {
               },
             }),
           );
+          check();
           if (!result.data.url) throw new Error(authErrorMessage({}));
           try {
             await bridge.openBrowser(result.data.url);

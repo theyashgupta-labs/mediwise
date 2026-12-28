@@ -6,6 +6,8 @@ import {
   isReversedRange,
   labRangeUnitChanged,
   noMarkersChecked,
+  repeatReadings,
+  reportPattern,
   reportVerdict,
   restoreReportFindings,
   reviewStoredAlert,
@@ -177,6 +179,11 @@ async function updateReportText(data: ExportData) {
         ...report,
         pageFiles: filesByReport.get(reportId),
       });
+      if (report.patterns) {
+        const { markers } = sequence.current;
+        const readings = [...markers, ...repeatReadings(markers, findings)];
+        report.patterns = report.patterns.map((match) => reportPattern(match, readings));
+      }
       const settled = settleReport(reportId, sequence, {
         findings,
         doctorQuestions: (report.doctorQuestions ?? []).map(hedgeStoredQuestion),

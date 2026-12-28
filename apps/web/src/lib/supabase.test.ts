@@ -601,6 +601,12 @@ test("forgetting a cached refresh failure lets a recovered service renew the ses
   expect(refresh).toHaveBeenCalledOnce();
 });
 
+test("local sign-out without a stored session still emits SIGNED_OUT", async () => {
+  const { auth, listener } = await prepareSignOut();
+  await auth.signOut({ scope: "local" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith("SIGNED_OUT", null);
+});
+
 test("plain local sign-out emits SIGNED_OUT once on a rejected refresh", async () => {
   const { auth, listener } = await prepareSignOut();
   const expired = { ...session, expires_at: Math.floor(Date.now() / 1000) - 10 };
@@ -833,3 +839,85 @@ test.each([401, 403, 503])(
     expect(requests[2]?.headers.get("Authorization")).toBe("Bearer fresh-access");
   },
 );
+
+test("a password update cannot use a different session read by the SDK after lookup", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.setItem(key, JSON.stringify(otherSession));
+    return result;
+  });
+  await expect(auth.updateUser({ password: "sample-password" })).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});
+
+test.each(["refresh", "switch"])(
+  "a pending locale update lets a password update use its own token after a %s",
+  async (change) => {
+    const { auth, finishUpdate } = await startUpdate();
+    const next = change === "switch" ? otherSession : freshSession;
+    if (change === "switch") {
+      const { startNewAccount } = await import("@/common/utils/account-generation");
+      startNewAccount(next.user.id);
+    }
+    localStorage.setItem(key, JSON.stringify(next));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json(next.user);
+    });
+    try {
+      const result = await auth.updateUser({ password: "another-password" });
+      expect(result.error).toBeNull();
+      const puts = requests.filter((request) => request.method === "PUT");
+      expect(puts.map((request) => request.headers.get("Authorization"))).toEqual([
+        "Bearer sample-access",
+        `Bearer ${next.access_token}`,
+      ]);
+    } finally {
+      if (change === "switch") {
+        await expect(finishUpdate()).rejects.toMatchObject({ name: "AccountChangedError" });
+      } else {
+        expect((await finishUpdate()).error).toBeNull();
+      }
+    }
+  },
+);
+
+test("a password update keeps the SDK's missing session error before the PUT", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.removeItem(key);
+    return result;
+  });
+  const { error } = await auth.updateUser({ password: "sample-password" });
+  expect(error?.name).toBe("AuthSessionMissingError");
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});
+
+test("a locale update keeps the refresh error when the SDK fails before the PUT", async () => {
+  localStorage.setItem(key, JSON.stringify(session));
+  const auth = await loadClient();
+  await auth.getSession();
+  const lookup = auth.getSession.bind(auth);
+  vi.spyOn(auth, "getSession").mockImplementationOnce(async () => {
+    const result = await lookup();
+    localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
+    return result;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(input, init));
+    return Response.json({ message: "Invalid refresh token" }, { status: 400 });
+  });
+  const { error } = await auth.updateUser({ data: { locale: "en" } });
+  expect(error).toMatchObject({ status: 400, message: "Invalid refresh token" });
+  expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
+});

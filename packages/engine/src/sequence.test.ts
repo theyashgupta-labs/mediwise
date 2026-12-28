@@ -5,6 +5,7 @@ import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
+import scanFalseAlarms from "../fixtures/scan-false-alarms.json";
 import scanReports from "../fixtures/scan-reports.json";
 import { buildEpisode } from "./episode.js";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
@@ -855,10 +856,79 @@ describe("linked scans", () => {
     expect(kidneySettlement(report.findings, cystAlert)?.state ?? "open").toBe(report.expected);
   });
 
+  test("a report with many blank lines settles the right renal cyst alert without throwing", () => {
+    const findings =
+      "Right kidney measures 103 x 46 mm." + "\n".repeat(19_000) + "no cyst is seen.";
+    expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
+  });
+
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
+  const collectionSeen = "A collection is seen in the upper pole. ";
+  const kidneySize = "Right kidney measures 102 x 44 mm";
   const scarring = "A small area of scarring is seen in the right kidney. ";
+
+  test("only the expected reports keep the cyst alert open across 150 organ measurements", () => {
+    const { small, organLines, expectedOpen } = scanFalseAlarms;
+    const reports = small.flatMap((line) => organLines.map((organ) => line + " " + organ));
+    expect(reports).toHaveLength(150);
+    const open = reports.filter((line) => kidneySettlement(line, cystAlert)?.state !== "settled");
+    expect(open).toEqual(expectedOpen);
+  });
+
   test.each([
+    "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
+    "Right kidney is not enlarged, shows a 45 mm collection.",
+    "No calculus is seen\n45 mm collection in the right kidney",
+    "No hydronephrosis\ncollection measuring 45 mm in the right kidney",
+    "Two collections are seen in the right kidney. They measure 22 mm and 45 mm.",
+    collectionSeen + "Size - 45 x 32 mm.",
+    "A 45 mm collection free of internal echoes is seen in the right kidney.",
+    collectionSeen + "Rest of the renal parenchyma is normal. It measures 45 mm.",
+    "A 45 mm vascular structure is seen in the right kidney.",
+    "A 45 mm anechoic structure is seen in the right kidney.",
+    "A collection measuring approx. 45 mm is seen.",
+    "SOL in rt. kidney measuring 45 mm.",
+    "A collection measuring\n45 x 30 mm is seen in the right kidney.",
+    "A 45 mm\ncollection is seen.",
+    "No calculus is seen\nA 45 mm collection is seen",
+    "An anechoic collection is seen in the right kidney. Its wall is 3 mm thick. It measures 45 mm.",
+    "An anechoic collection is seen in the right kidney. Renal outline is bulging. It measures 45 mm.",
+    "Perinephric collections are seen, right 45 mm and left 40 mm.",
+    "Collection, right kidney: 45 mm.",
+    "No significant change in the 45 mm collection in the right kidney.",
+    "No hydronephrosis and a 45 mm collection is seen in the right kidney.",
+    "No hydronephrosis, a 45 mm collection is seen.",
+    "The collection has not resolved and measures 45 mm.",
+    "The 45 mm collection has only partially resolved.",
+    "A 45 mm collection is seen with absent internal vascularity.",
+    "Vascular structures are normal with a 45 mm collection in the lower pole.",
+    "Two 45 mm anechoic structures are seen.",
+    "Two collections of 45 and 20 mm are seen in the right kidney.",
+    "A collection is seen in the upper pole.\n- Size: 45 x 32 mm.",
+    collectionSeen + "Measures 45 x 32 mm.",
+    collectionSeen + "It is measuring 45 x 32 mm.",
+    collectionSeen + "Its size is 45 mm.",
+    "Multiple collections are seen in the right kidney. The largest measures 45 mm.",
+    "A 45 mm hypoechoic collection is seen.",
+    "There are collections up to forty five mm.",
+    "A 4.5 cm SOL is seen in the upper pole of right kidney.",
+    "A space occupying lesion measuring 45 x 30 mm is seen.",
+    "A space-occupying lesion of 30 mm is seen.",
+    "A 45 mm exophytic structure is noted.",
+    "A 45 mm mass is seen.",
+    "Right kidney: 45 mm, an anechoic collection.",
+    "Right kidney: 45 mm collection.",
+    "Right kidney measures 102 x 44 mm with a 45 mm collection.",
+    "Anechoic focus. It is well defined. It measures 45 mm.",
+    "A collection is seen. It has thin walls. Size: three cm.",
+    foci + "Margins are smooth. No internal flow is seen. It measures 4.5 cm.",
+    foci + "They are well defined. The largest is smooth. Measuring 45 x 30 mm.",
+    foci + "They measure 98 x 42 mm.",
+    foci + "It is well defined. It measures 9.8 x 4.2 cm.",
+    scarring + "Size: 102 x 44 mm.",
+    scarring + "It measures 102 x 44 mm.",
+    scarring + "It measures 102 mm x 44 mm.",
     scarring + "Size: 45 x 30 mm.",
     scarring + "It measures 98 x 80 mm.",
     scarring + "Size: 45 mm.",
@@ -910,9 +980,34 @@ describe("linked scans", () => {
   });
 
   test.each([
-    scarring + "Size: 102 x 44 mm.",
-    scarring + "It measures 102 x 44 mm.",
-    scarring + "It measures 102 mm x 44 mm.",
+    "Few echogenic foci are seen in the right kidney. Spleen is not enlarged. It measures 95 mm.",
+    "The 45 mm collection in the right kidney has resolved.",
+    "A 12 mm collection is seen in the lower pole, right kidney measures 102 x 44 mm.",
+    kidneySize + ", renal sinus structures are preserved.",
+    "Right kidney is normal in size and structure. It measures 102 x 44 mm.",
+    "Right kidney is normal in size, shape and structure. It measures 102 x 44 mm.",
+    kidneySize + ", no calculus, hydronephrosis or collection is seen.",
+    "No calculus, mass or collection is seen. It measures 102 x 44 mm.",
+    kidneySize + ", vascular structures are preserved.",
+    kidneySize + ", hilar structures are within normal limits.",
+    kidneySize + ", perinephric collection: nil.",
+    kidneySize + ", 12 mm collection in the lower pole.",
+    "Right kidney is normal in position. Vascular structures are preserved. It measures 102 x 44 mm.",
+    scarring + "Visualised spleen is normal. It measures 95 mm.",
+    "Few echogenic foci are seen in the right kidney. Size of the spleen is 110 mm.",
+    foci + "Normal uterus. It measures 80 x 40 mm.",
+    "Height 162 cm, weight 58 kg, body mass index 24.1.",
+    scarring + "It measures 12 mm while the left kidney measures 101 x 45 mm.",
+    "No collection or SOL is seen. It measures 45 mm.",
+    "A 29 mm collection is seen.",
+    "Right kidney measures 103 x 46 mm and the vascular structures are normal.",
+    "Right kidney measures 103 x 46 mm with a 12 mm collection.",
+    "Right kidney measures 103 x 46 mm. The collecting system is not dilated.",
+    foci + "It is well defined. It measures 12 mm.",
+    foci + "Size: 12 mm. It measures 102 x 44 mm.",
+    smallFocus + ". It is well defined. It measures 102 x 44 mm.",
+    scarring + "The liver is normal. It measures 145 mm.",
+    "No 45 mm collection is seen.",
     "Right kidney: 98 mm x 42 mm, small echogenic focus in the lower pole.",
     "Right kidney: 98 x 42 mm, small focus. Left kidney: 101 x 45 mm.",
     "Right kidney: 80 x 30 mm, tiny focus. The right kidney measures 80 x 30 mm and the left kidney measures 140 x 65 mm.",

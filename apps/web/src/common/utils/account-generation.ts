@@ -1,10 +1,43 @@
-let generation = 0;
+import { getT } from "@/common/hooks/use-locale";
 
-export function startNewAccount() {
-  generation += 1;
+let account = new AbortController();
+export let accountOwner: string | null | undefined;
+
+export function identifyAccount(id: string) {
+  accountOwner ??= id;
+}
+
+export class AccountChangedError extends Error {
+  override name = "AccountChangedError";
+
+  constructor() {
+    super(getT().common.requestFailed);
+  }
+}
+
+export function startNewAccount(id?: string | null, paused = false) {
+  if (id === null && !accountOwner && !paused && !account.signal.aborted) {
+    accountOwner = null;
+    return;
+  }
+  const previous = account;
+  account = new AbortController();
+  accountOwner = id;
+  if (paused) account.abort();
+  previous.abort();
 }
 
 export function watchAccount() {
-  const at = generation;
-  return () => at !== generation;
+  const { signal } = account;
+  const signedOut = accountOwner === null;
+  function check(id?: string) {
+    if (
+      signal.aborted ||
+      (id && (signedOut || (accountOwner !== undefined && id !== accountOwner)))
+    ) {
+      throw new AccountChangedError();
+    }
+    if (id) identifyAccount(id);
+  }
+  return { check, signal };
 }

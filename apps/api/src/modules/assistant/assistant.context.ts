@@ -11,10 +11,11 @@ import {
   mergeEcg,
   otherEcgReadings,
   type PatternMatch,
-  patternText,
   rankReportFindings,
   reopenedAlert,
   repeatMarkerDays,
+  repeatReadings,
+  reportPattern,
   reportVerdict,
   restoreReportFindings,
   retestDueDate,
@@ -467,11 +468,18 @@ function render(
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
     const withheld = new Set(engineMarkers.filter(isFlaggedOptimal).map((row) => row.markerKey));
-    for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(
-        pattern,
-        "en",
+    const readings = [
+      ...engineMarkers,
+      ...repeatReadings(
         engineMarkers,
+        snapshot.findings.filter((row) => row.reportId === engine.id),
+      ),
+    ];
+    for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
+      const { name, whatItSuggests, whatToDo } = reportPattern(
+        pattern,
+        readings,
+        "en",
         withheld.has("free_t4"),
         withheld.has("ferritin"),
       );

@@ -1,9 +1,16 @@
 import { catalogWithStudiesByKey, categories, hindiSentences } from "./catalog/index.js";
 import type { Category, Marker } from "./catalog/schema.js";
-import { type FollowUpText, markerText, type TextLocale } from "./catalog/text.js";
+import {
+  bloodSugarText,
+  type FollowUpText,
+  markerText,
+  patternText,
+  resultQuestion,
+  type TextLocale,
+} from "./catalog/text.js";
 import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.js";
 import { isPrintedSpelling } from "./normalise.js";
-import { links } from "./patterns/catalog.js";
+import { links, patterns } from "./patterns/catalog.js";
 import type { FindingKind, FindingSeverity, FollowUpKind } from "./types.js";
 import { doctorAdvice, studyPageWarning, unreadableRangeWarning } from "./verdict.js";
 
@@ -228,6 +235,9 @@ export function localizeAlertText(sentence: string, locale: TextLocale): string 
 }
 
 const hindiQuestions = new Map([
+  [bloodSugarText("en").description, bloodSugarText("hi").description],
+  [bloodSugarText("en").askDoctor[0]!, bloodSugarText("hi").askDoctor[0]!],
+  [resultQuestion.en, resultQuestion.hi],
   ["What should I ask my doctor?", "मैं अपने डॉक्टर से क्या पूछूँ?"],
   [
     "Could my high homocysteine come from low vitamin B12?",
@@ -366,7 +376,9 @@ export function localizeSharedText(text: string): string {
   if (watch) return `${watch[1]} पर ध्यान दें`;
   const status = /^(.+) has (risk|watch) status$/s.exec(text);
   if (status) {
-    return status[2] === "risk" ? `${status[1]} जोखिम की श्रेणी में है` : `${status[1]} पर ध्यान दें`;
+    const pattern = patterns.find((entry) => entry.name === status[1]);
+    const name = pattern ? patternText(pattern, "hi").name : status[1];
+    return status[2] === "risk" ? `${name} जोखिम की श्रेणी में है` : `${name} पर ध्यान दें`;
   }
   const good = /^(\d+) core markers are optimal$/.exec(text);
   if (good) return `${good[1]} मुख्य मार्कर ऑप्टिमल रेंज में हैं`;

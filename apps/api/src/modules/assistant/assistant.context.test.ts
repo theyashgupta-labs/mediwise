@@ -783,3 +783,11 @@ test("the assistant gives a withheld calculation no status or optimal range", ()
   expect(ref.fact).toContain("1.5 ratio no status");
   expect(ref.fact).not.toContain("optimal");
 });
+
+test("assistant facts retain risk from a repeated sugar reading", () => {
+  const data = snapshot();
+  data.reports[0]!.patterns![0]!.askDoctor = [
+    "A blood sugar value is at risk status. What should I do about this result?",
+  ];
+  expect(buildContext(data).refs.get("P:prediabetes")?.names).toEqual(["Blood sugar"]);
+});

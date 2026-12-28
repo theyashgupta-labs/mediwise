@@ -1,6 +1,7 @@
 import {
   alertHeadline,
   alertHeadlineStart,
+  bloodSugarCopy,
   daysBetween,
   type FindingDraft,
   isExtraWatch,
@@ -10,6 +11,7 @@ import {
   rankReportFindings,
   reopenedAlert,
   repeatMarkerDays,
+  repeatReadings,
   repeatGap,
   repeatStudyDays,
   restoreReportFindings,
@@ -188,10 +190,16 @@ export function settleStored(
   const settled = states.flatMap(({ finding, settlement }) =>
     settlement?.state === "settled" ? [{ settlement, finding }] : [],
   );
+  const copy = bloodSugarCopy([
+    ...current.markers,
+    ...repeatReadings(current.markers, stored.findings),
+  ]);
   const narrative = stored.narrative && {
     sections: stored.narrative.sections.map((section) => ({
       ...section,
-      sentences: section.sentences.filter(({ text }) => !text.startsWith(alertHeadlineStart)),
+      sentences: section.sentences
+        .filter(({ text }) => !text.startsWith(alertHeadlineStart))
+        .flatMap(copy.sentence),
     })),
   };
   const headline = alertHeadline(
@@ -211,7 +219,7 @@ export function settleStored(
   const alerts = open.flatMap((item) => restored(item, true) ?? []);
   const markers = open.flatMap((item) => restored(item, false) ?? []);
   let doctorQuestions = openQuestions(
-    stored.doctorQuestions.filter((question) => !retired.has(question)),
+    stored.doctorQuestions.filter((question) => !retired.has(question)).map(copy.replace),
     settled.flatMap(({ finding, settlement }) => (isExtraWatch(finding) ? [] : [settlement])),
   );
   if (alerts.length || markers.length) {

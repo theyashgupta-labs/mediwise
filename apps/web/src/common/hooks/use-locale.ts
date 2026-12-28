@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/auth-js";
 import { useSyncExternalStore } from "react";
+import { AccountChangedError, watchAccount } from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import {
   defaultLocale,
@@ -85,16 +86,18 @@ export async function setLocale(locale: Locale) {
   rememberLocale(locale);
   clearLocaleSaveError();
   const version = saveVersion;
-  accountSave = accountSave.then(() => saveAccountLocale(locale, version));
+  const { signal } = watchAccount();
+  accountSave = accountSave.then(() => saveAccountLocale(locale, version, signal));
   await Promise.all([applyLocale(locale), accountSave]);
   return getLocaleSaveError();
 }
 
-async function saveAccountLocale(locale: Locale, version: number) {
+async function saveAccountLocale(locale: Locale, version: number, signal: AbortSignal) {
   try {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
     if (
+      !signal.aborted &&
       preference === locale &&
       data.session &&
       data.session.user.user_metadata.locale !== locale
@@ -102,7 +105,8 @@ async function saveAccountLocale(locale: Locale, version: number) {
       const result = await supabase.auth.updateUser({ data: { locale } });
       if (result.error) throw result.error;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AccountChangedError) return;
     if (version !== saveVersion || preference !== locale) return;
     saveFailed = true;
     notify();
@@ -157,7 +161,13 @@ export async function syncLocale(session: Session) {
     return;
   }
   const locale = preference ?? readLocale();
-  if (locale !== defaultLocale) await supabase.auth.updateUser({ data: { locale } });
+  if (locale !== defaultLocale) {
+    try {
+      await supabase.auth.updateUser({ data: { locale } });
+    } catch (error) {
+      if (!(error instanceof AccountChangedError)) throw error;
+    }
+  }
 }
 
 export function waitForAccountLocale() {

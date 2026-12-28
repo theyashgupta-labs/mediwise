@@ -1,5 +1,6 @@
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
+import { identifyAccount, watchAccount } from "@/common/utils/account-generation";
 import { isSignInOutage } from "@/common/utils/problem-error";
 import { userRetry } from "@/common/utils/user-retry";
 import { env } from "@/config/env";
@@ -36,6 +37,7 @@ export function onRefreshOutage(listener: () => void) {
  * Offline or during a sign-in outage, an expired session cannot refresh. The guard runs again on navigation, reconnect or retry. An outage resets cached data, because the session cannot be checked.
  */
 export async function requireSession({ location }: { location: ParsedLocation }) {
+  const { signal } = watchAccount();
   const { data, error } = await supabase.auth.getSession();
   if (!data.session && navigator.onLine !== false) {
     if (isSignInOutage(error)) {
@@ -51,7 +53,10 @@ export async function requireSession({ location }: { location: ParsedLocation })
     }
     throw redirect({ to: "/login", search: next === "/" ? {} : { next }, replace: true });
   }
-  if (data.session) await waitForAccountLocale();
+  if (data.session) {
+    if (!signal.aborted) identifyAccount(data.session.user.id);
+    await waitForAccountLocale();
+  }
 }
 
 /** Route guard: sends a signed-in user from a sign-in page to `/`. */

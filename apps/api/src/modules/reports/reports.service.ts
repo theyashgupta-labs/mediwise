@@ -1,6 +1,8 @@
 import {
   alertHeadlineStart,
+  bloodSugarCopy,
   bloodSugarKeys,
+  bloodSugarText,
   buildFindings,
   categories,
   categoryLabel,
@@ -30,9 +32,10 @@ import {
   matchRange,
   mergeEcg,
   noMarkersChecked,
-  patternText,
   rankMoveFirst,
   rankReportFindings,
+  repeatReadings,
+  reportPattern,
   reportVerdict,
   restoreReportFindings,
   restoreStoredRepeats,
@@ -356,6 +359,7 @@ export async function getReportDetail(
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
     withheld,
+    repeatReadings(merged.markers, storedFindings),
   );
   const { reopenedQuestions, ...settled } = sequence
     ? settleReport(id, sequence, {
@@ -417,8 +421,14 @@ export function withClaudeText<T extends ClaudeText>(
 ): T {
   const stored = locale === "en" || alone ? undefined : translations?.[locale];
   const translate = locale !== "en" && (alone || stored?.status === "done");
-  const put = (english: string) =>
-    translate ? (stored?.text[english] ?? localizeSharedText(english)) : english;
+  const sugar = bloodSugarText("en");
+  const put = (english: string) => {
+    if (!translate) return english;
+    if (english === sugar.description || sugar.askDoctor.includes(english)) {
+      return localizeSharedText(english);
+    }
+    return stored?.text[english] ?? localizeSharedText(english);
+  };
   const translateSentence = (english: string) => {
     if (!translate) return reportVerdict(english, text.findings, "en", unchecked);
     const verdict = reportVerdict(english.trim(), text.findings, locale, unchecked);
@@ -644,10 +654,12 @@ function buildReportDetail(
   insights?: StoredInsights,
   locale: TextLocale = "en",
   withheldFreeT4 = false,
+  repeats: ReturnType<typeof repeatReadings> = [],
 ) {
   const withheldFerritin = rows.some(
     (marker) => marker.markerKey === "ferritin" && isFlaggedOptimal(marker),
   );
+  const readings = [...rows, ...repeats];
   const printedCountFamilies = new Set<string>();
   for (const { markerKey, printedUnit } of rows) {
     if (!markerKey || !(isCountMarker(markerKey) || isWhiteCell(markerKey))) continue;
@@ -754,20 +766,12 @@ function buildReportDetail(
         : [];
     }),
     patterns: (insights?.patterns ?? []).map((match) => {
-      const pattern = {
-        ...match,
-        ...patternText(match, locale, rows, withheldFreeT4, withheldFerritin),
-        ...(withheldFreeT4 &&
-          match.askDoctor && {
-            askDoctor: match.askDoctor.map(freeT4Question),
-          }),
-      };
+      const pattern = reportPattern(match, readings, locale, withheldFreeT4, withheldFerritin);
       if (match.key !== "prediabetes") return pattern;
       const matched = new Map(match.matched.map((item) => [item.markerKey, item]));
-      for (const row of rows) {
+      for (const row of readings) {
         const { markerKey, status, value, unit } = row;
         if (!markerKey || !bloodSugarKeys.includes(markerKey) || status !== "risk") continue;
-        pattern.severity = "risk";
         const name = catalog.get(markerKey)!.entry.name;
         if (value !== null) matched.set(markerKey, { markerKey, name, value, unit: unit ?? "" });
       }
@@ -1071,22 +1075,22 @@ export async function translateReport(userId: string, id: string) {
       questions.push(alert.askDoctor);
       return [alert.title, alert.body];
     });
-    const english = [
-      ...new Set([
-        ...(fresh.narrative?.sections ?? [])
-          .flatMap((section) => section.sentences.map((sentence) => sentence.text))
-          .filter(
-            (text) =>
-              !text.startsWith(alertHeadlineStart) &&
-              localizeVerdict(text.trim(), "hi") === text.trim(),
-          ),
-        ...texts,
-        ...(fresh.doctorQuestions ?? [])
-          .filter((question) => !retired.has(question))
-          .map(hedgeStoredQuestion),
-        ...questions,
-      ]),
+    const copy = bloodSugarCopy([...rows, ...repeatReadings(rows, storedFindings)]);
+    const originals = [
+      ...(fresh.narrative?.sections ?? [])
+        .flatMap((section) => section.sentences.map((sentence) => sentence.text))
+        .filter(
+          (text) =>
+            !text.startsWith(alertHeadlineStart) &&
+            localizeVerdict(text.trim(), "hi") === text.trim(),
+        ),
+      ...texts,
+      ...(fresh.doctorQuestions ?? [])
+        .filter((question) => !retired.has(question))
+        .map(hedgeStoredQuestion),
+      ...questions,
     ];
+    const english = [...new Set(originals.map(copy.replace))];
     const printedNames = [
       ...new Set(
         rows.flatMap((row) => {

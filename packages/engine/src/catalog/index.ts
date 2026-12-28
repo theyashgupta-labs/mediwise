@@ -144,7 +144,9 @@ export * from "./schema.js";
 export { sources } from "./sources.js";
 export { studyMarkers } from "./studies.js";
 export {
+  bloodSugarCopy,
   bloodSugarKeys,
+  bloodSugarText,
   devanagariWordCount,
   type FollowUpText,
   freeT4Question,
@@ -156,6 +158,7 @@ export {
   type MarkerText,
   patternText,
   type PatternText,
+  reportPattern,
   textLocales,
   type TextLocale,
   withFerritinWarning,

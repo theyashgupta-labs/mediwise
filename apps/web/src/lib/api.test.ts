@@ -109,6 +109,17 @@ test("a 401 answer signs the user out", async () => {
   expect(signInUnavailable.get()).toBeUndefined();
 });
 
+test("a new account cannot receive the previous account's sign-out response", async () => {
+  auth.session = { access_token: "expired", user };
+  stubFetch(401, JSON.stringify({ title: "Sample refusal" }));
+  auth.signOut.mockImplementationOnce(async () => {
+    startNewAccount("another-user");
+    return { error: null };
+  });
+  await expect(request(api.me.$get())).rejects.toMatchObject({ name: "AccountChangedError" });
+  startNewAccount();
+});
+
 test("a late 401 for a tokenless request preserves a session refreshed in flight", async () => {
   vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
@@ -214,6 +225,20 @@ test("send succeeds without reading the body", async () => {
 });
 
 for (const read of [request, send]) {
+  test(`${read.name} preserves the 401 that triggered local sign-out`, async () => {
+    auth.session = { access_token: "expired", user };
+    stubFetch(401, JSON.stringify({ title: "Session expired" }));
+    auth.signOut.mockImplementationOnce(async () => {
+      auth.session = null;
+      startNewAccount();
+      return { error: null };
+    });
+    await expect(read(api.me.$get())).rejects.toMatchObject({
+      status: 401,
+      message: "Session expired",
+    });
+  });
+
   test(`${read.name} throws the problem title and detail`, async () => {
     stubFetch(403, JSON.stringify({ title: "Access denied", detail: "Sign in again" }));
     await expect(read(api.me.$get())).rejects.toMatchObject({
@@ -300,4 +325,22 @@ test.each([
   await api.me.$get();
   expect(auth.signOut).not.toHaveBeenCalled();
   expect(signInUnavailable.get()).toBeUndefined();
+});
+
+test("the first request pins the view before a storage notification arrives", async () => {
+  startNewAccount();
+  const calls = stubFetch(200);
+  auth.session = { access_token: "first", user };
+  await api.me.$get();
+  auth.session = { access_token: "other", user: { id: "user-two" } };
+  await expect(api.me.$get()).rejects.toMatchObject({ name: "AccountChangedError" });
+  expect(calls.map((headers) => headers.get("Authorization"))).toEqual(["Bearer first"]);
+});
+
+test("a network rejection after a switch is a dropped answer", async () => {
+  vi.stubGlobal("fetch", async () => {
+    startNewAccount();
+    throw new TypeError("Offline");
+  });
+  await expect(api.me.$get()).rejects.toMatchObject({ name: "AccountChangedError" });
 });
