@@ -2,6 +2,7 @@ import type { AppType } from "@mediwise/api";
 import { type ClientResponse, hc } from "hono/client";
 import { getLocale, getT } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { watchAccount } from "@/common/utils/account-generation";
 import {
   isSignInOutage,
   problemError,
@@ -21,8 +22,10 @@ const senders = new Map<string, string>();
  * It waits one task first, so the queries a new page starts in its commit run after the tab tap paints.
  */
 async function authHeaders(): Promise<Record<string, string>> {
+  const accountChanged = watchAccount();
   await new Promise((resume) => setTimeout(resume));
   const { data } = await supabase.auth.getSession();
+  if (accountChanged()) requestFailed();
   const language = { "Accept-Language": getLocale() };
   if (!data.session) return language;
   const authorization = `Bearer ${data.session.access_token}`;
@@ -34,7 +37,7 @@ async function authHeaders(): Promise<Record<string, string>> {
  * Check the current session before signing out after a 401.
  *
  * @remarks
- * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must respect a newer session or a cleared outage message.
+ * Sign-out fires the `SIGNED_OUT` event, and the router listener sends the user to `/login`. A late response must not sign out a newer session, restore a cleared outage message or write to the new cache after an account switch.
  */
 async function authFetch(
   input: RequestInfo | URL,
@@ -42,7 +45,13 @@ async function authFetch(
   retried = false,
 ): Promise<Response> {
   const clearsAtStart = signInUnavailable.clearCount();
+  const accountChanged = watchAccount();
   const res = await fetch(input, init).catch(requestFailed);
+  await res
+    .clone()
+    .arrayBuffer()
+    .catch(() => undefined);
+  if (accountChanged()) requestFailed();
   if (res.ok) {
     signInUnavailable.set(undefined);
   } else if (res.status === 401) {
