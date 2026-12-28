@@ -94,15 +94,28 @@ describe.each(["en", "hi"] as const)("year in review in %s", (locale) => {
     ).toBe("/reports/upload");
   });
 
-  test("the review warns about unchecked pages instead of ruling out persistent risk", async () => {
+  const { unchecked, unreadRanges } = t.trends.watch;
+  test.each([
+    { checks: {}, warning: "" },
+    { checks: { unchecked: true }, warning: unchecked },
+    { checks: { unchecked: true, uncheckedCause: "range" }, warning: unreadRanges },
+    {
+      checks: { unchecked: true, uncheckedCause: "both" },
+      warning: `${unreadRanges} ${unchecked}`,
+    },
+  ])("the review shows the matching warning for $checks", async ({ checks, warning }) => {
     fakeNetwork({
       "GET /profiles": () => [selfProfile],
-      [reviewPath(selfProfile.id)]: () => ({ ...review, unchecked: true }),
+      [reviewPath(selfProfile.id)]: () => ({ ...review, ...checks }),
     });
     await renderApp("/year-review", { locale });
     await screen.findByText(introText);
-    expect(screen.queryByText(t.yearReview.risk.empty)).toBeNull();
-    expect(screen.getByText(t.trends.watch.unchecked)).toBeTruthy();
+    if (warning) {
+      expect(screen.queryByText(t.yearReview.risk.empty)).toBeNull();
+      expect(screen.getByText(warning)).toBeTruthy();
+    }
+    expect(document.body.textContent?.includes(unchecked)).toBe(warning.includes(unchecked));
+    expect(document.body.textContent?.includes(unreadRanges)).toBe(warning.includes(unreadRanges));
   });
 
   test("the review shows the intro, the score change and every marker group", async () => {

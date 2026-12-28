@@ -982,6 +982,7 @@ test.each([false, true])(
         markerKey: "ferritin",
         value: 5,
         printedValue: 5,
+        printedUnit: "ng/mL",
         unit: "ng/mL",
         status: "risk",
         calibratedLow: 30,
@@ -1874,6 +1875,17 @@ test("report detail hides the calibrated range of a flagged reading", async () =
 });
 
 test.each([
+  {
+    scenario: "a zero repeat that supplies the missing unit",
+    markerKey: "creatinine",
+    value: 0,
+    printedValue: 0,
+    unit: "mg/dL",
+    printedUnit: null,
+    labRangeLow: 104,
+    labRangeHigh: 59,
+    expected: null,
+  },
   {
     scenario: "a zero value with converted units",
     markerKey: "basophils_abs",
