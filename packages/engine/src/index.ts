@@ -6,7 +6,7 @@ import { type Normalised, normaliseValues, round } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
-import { assess, type Assessed, whiteCellRank } from "./status.js";
+import { assess, whiteCellRank } from "./status.js";
 import type {
   EngineInput,
   EngineOutput,
@@ -80,20 +80,8 @@ function uncheck(result: MarkerResult) {
   result.deviation = 0;
 }
 
-function guardPrinted(rows: Assessed[], nonOptimal = new Set<string>()) {
-  const printedKeys = new Set<string>();
-  for (const { result, printed } of rows) {
-    if (printed) printedKeys.add(result.markerKey);
-    if (result.status !== "optimal") nonOptimal.add(result.markerKey);
-  }
-  for (const { result, printed } of rows) {
-    if (printed && result.status === "optimal" && nonOptimal.has(result.markerKey)) uncheck(result);
-  }
-  return printedKeys;
-}
-
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
-function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
+function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped } = normaliseValues(input.values);
   const abnormal = (result: MarkerResult) => result.status === "watch" || result.status === "risk";
   const evaluate = (
@@ -103,9 +91,7 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     const row = assess(item, input.profile);
     const qualifiedRepeat = item.whiteCell?.qualified && primary?.whiteCell?.qualified === false;
     const canPromote =
-      !item.printed &&
-      item.whiteCell?.qualified === false &&
-      primary?.whiteCell?.qualified === false;
+      item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
     const hiddenFlag = abnormal(row.result)
       ? primary && !abnormal(primary.result) && !canPromote
       : item.doubtfulRange ||
@@ -113,7 +99,7 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     return {
       ...row,
       whiteCell: item.whiteCell,
-      hiddenFlag: item.whiteCell?.qualified || hiddenFlag,
+      hiddenFlag: item.printed ? item.doubtfulRange : item.whiteCell?.qualified || hiddenFlag,
       qualifiedRepeat,
     };
   };
@@ -122,10 +108,14 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
   const repeated = repeats.map((item) => evaluate(item, assessed[positions.get(item.entry.key)!]));
   const whiteCells = new Map<number, MarkerResult>();
   const all = [...assessed, ...repeated];
-  const unconfirmedCounts = new Set<string>();
+  const nonOptimal = new Set(
+    all.filter(({ result }) => result.status !== "optimal").map(({ entry }) => entry.key),
+  );
+  for (const { printed, result } of all) {
+    if (printed && result.status === "optimal" && nonOptimal.has(result.markerKey)) uncheck(result);
+  }
   const firstUnmoved = new Map<string, MarkerResult["status"]>();
   for (const { whiteCell, result } of all) {
-    if (whiteCell?.unconfirmedCount) unconfirmedCounts.add(whiteCell.unconfirmedCount);
     if (!whiteCell || whiteCell.moved || firstUnmoved.has(result.markerKey)) continue;
     firstUnmoved.set(result.markerKey, result.status);
   }
@@ -147,10 +137,7 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     if (
       whiteCell.moved &&
       result.status === "optimal" &&
-      (flagged ||
-        unconfirmedCounts.has(result.markerKey) ||
-        !result.labRange ||
-        result.calibrated?.source === "lab")
+      (flagged || !result.labRange || result.calibrated?.source === "lab")
     ) {
       uncheck(result);
     }
@@ -166,7 +153,7 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
     if (candidate.whiteCell) whiteCells.set(candidate.whiteCell.index, candidate.result);
   }
   for (const [index, row] of repeated.entries()) {
-    if (!row.whiteCell || row.whiteCell.qualified || row.printed) continue;
+    if (!row.whiteCell || row.whiteCell.qualified) continue;
     const key = row.entry.key;
     const position = positions.get(key)!;
     const kept = assessed[position]!;
@@ -175,12 +162,8 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
       promote(position, index);
     }
   }
-  for (const result of whiteCells.values()) {
-    if (result.status !== "optimal") unconfirmedCounts.add(result.markerKey);
-  }
-  const printedKeys = guardPrinted([...all, ...studyReadings], unconfirmedCounts);
   /** Keep derived values and patterns based on the readings selected before risk promotion. */
-  const derivedResults = deriveMarkers(assessed, input.profile, printedKeys);
+  const derivedResults = deriveMarkers(assessed, input.profile);
   const patterns = runPatterns({
     markers: assessed.map(({ result }) => result),
     derived: derivedResults,
@@ -207,9 +190,6 @@ function assessLabs(input: EngineInput, studyReadings: Assessed[]) {
 }
 
 export function assessReport(input: EngineInput) {
-  const studies = normaliseValues(input.measurements ?? []);
-  const measurements = [...studies.normalised, ...studies.repeats];
-  const studyReadings = measurements.map((item) => assess(item, input.profile));
   const {
     assessed,
     repeated,
@@ -219,13 +199,15 @@ export function assessReport(input: EngineInput) {
     unmapped,
     derivedResults,
     patterns,
-  } = assessLabs(input, studyReadings);
+  } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
+  const studies = normaliseValues(input.measurements ?? []);
+  const measurements = [...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...repeats, ...measurements], input.profile);
-  const extra = [...repeated, ...studyReadings];
+  const extra = [...repeated, ...measurements.map((item) => assess(item, input.profile))];
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map(({ result }) => result);
@@ -286,13 +268,11 @@ export function assessReport(input: EngineInput) {
  * Pure like `runEngine`. A key the catalog does not hold, or a unit it cannot convert, comes back with no result.
  */
 export function assessMeasurements(values: EngineValue[], profile: EngineProfile) {
-  const rows = values.map((value) => {
+  return values.map((value) => {
     const { normalised } = normaliseValues([value]);
     const [item] = normalised;
-    return item && value.markerKey === item.entry.key ? assess(item, profile) : undefined;
+    return item && value.markerKey === item.entry.key ? assess(item, profile).result : undefined;
   });
-  guardPrinted(rows.filter((row) => row !== undefined));
-  return rows.map((row) => row?.result);
 }
 
 export * from "./catalog/index.js";
@@ -306,7 +286,6 @@ export {
   normaliseUnit,
   round,
   toCanonical,
-  toCanonicalPrinted,
 } from "./normalise.js";
 export {
   hasUncheckedPages,

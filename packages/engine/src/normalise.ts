@@ -10,7 +10,7 @@ export type Normalised = {
   printed?: boolean;
   labRange?: LabRange;
   doubtfulRange?: boolean;
-  whiteCell?: { index: number; moved: boolean; qualified: boolean; unconfirmedCount?: string };
+  whiteCell?: { index: number; moved: boolean; qualified: boolean };
   unreadableLabRange?: boolean;
   outsideLabRange?: { low: number; high: number; value: number };
 };
@@ -20,6 +20,10 @@ export function isReversedRange(low?: number | null, high?: number | null) {
 }
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
+const printedUnits = new Map([
+  ["hemoglobin", /^g(?:ms?)?%$/],
+  ["esr", /^mm\/(?:h|hour|1sthr|1sthour)$/],
+]);
 const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
 const qualifiedCell =
   /\b(?:atypical|reactive|bands?|immature|variant|abnormal|large|plasmacytoid)\b/i;
@@ -51,14 +55,6 @@ export function normaliseUnit(unit: string): string {
     .replace(/\/lt$/, "/l");
 }
 
-function foldPrintedUnit(unit: string): string {
-  return unit
-    .replace(/\/cu\.mm$/, "/cumm")
-    .replace(/^[x×](?=10\^)/, "")
-    .replace(/^g(?:ms?)?%$/, "g/dl")
-    .replace(/^mm\/(?:h|hour|1sthr|1sthour)$/, "mm/hr");
-}
-
 /**
  * Converts a value to the marker's canonical unit, or returns `undefined` for a unit the catalog does not list.
  *
@@ -69,42 +65,14 @@ export function toCanonical(entry: Marker, value: number, unit?: string): number
   return convert(entry, value, unit, true);
 }
 
-export function toCanonicalPrinted(
-  entry: Marker,
-  value: number,
-  unit?: string,
-): number | undefined {
-  return convert(entry, value, unit, true, printedUnit);
-}
-
-function printedUnit(unit: string) {
-  return foldPrintedUnit(normaliseUnit(unit));
-}
-
-function convert(
-  entry: Marker,
-  value: number,
-  unit: string | undefined,
-  rounded: boolean,
-  normalise = normaliseUnit,
-) {
+function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
-  const key = normalise(unit);
-  if (key === normaliseUnit(entry.unit)) return value;
+  const key = normaliseUnit(unit);
+  if (key === normaliseUnit(entry.unit) || printedUnits.get(entry.key)?.test(key)) return value;
   const conversion = entry.conversions.find((c) => normaliseUnit(c.from) === key);
   if (!conversion) return undefined;
   const converted = value * conversion.factor + (conversion.offset ?? 0);
   return rounded ? round(converted, entry.precision) : converted;
-}
-
-const bloodPanelWord =
-  /^(?:complete|blood|counts?|cbc|ha?ematology|ha?emogram|differential|dlc|tlc|indices|platelets?|rbc|wbc|red|white|cells?|esr|erythrocyte|sedimentation|rate|inflammation|leucocyte|leukocyte|absolute|with|and|report|profile|test)$/i;
-
-function permitsPrintedUnit(rawName: string, panel?: string) {
-  if (!isBloodSample(rawName, panel)) return false;
-  if (/\b(?:c[.\s]*s[.\s]*f|balf|washings|effluent|capd)\b/i.test(rawName)) return false;
-  if (!panel?.trim()) return true;
-  return panel.match(/[\p{L}\p{N}]+/gu)?.every((word) => bloodPanelWord.test(word)) ?? false;
 }
 
 function isBloodSample(rawName: string, panel?: string) {
@@ -117,13 +85,7 @@ function isBloodSample(rawName: string, panel?: string) {
 }
 
 /** Labs can print the same white cell name for a percentage and an absolute blood count. */
-export function fitUnit(
-  entry: Marker,
-  rawName: string,
-  unit?: string,
-  panel?: string,
-  canonical = toCanonical,
-): Marker {
+export function fitUnit(entry: Marker, rawName: string, unit?: string, panel?: string): Marker {
   if (!unit) return entry;
   const match = whiteCellKey.exec(entry.key);
   if (!match || qualifiedCell.test(rawName)) return entry;
@@ -131,7 +93,7 @@ export function fitUnit(
   const [, cell, kind] = match;
   if (kind === "pct" && !/%|percent|(?:\b|_)pct\b|\brelative\b/i.test(rawName)) {
     const count = catalogWithStudiesByKey.get(`${cell}_abs`);
-    if (count && canonical(count, 1, unit) !== undefined) return count;
+    if (count && toCanonical(count, 1, unit) !== undefined) return count;
   }
   if (kind === "abs" && unit === "%" && !/abs/i.test(rawName)) {
     const percent = findMarker(rawName.replace(/\bcount\s*(?:\(%\)|%)?\s*$/i, ""));
@@ -141,7 +103,7 @@ export function fitUnit(
 }
 
 function convertLabBound(entry: Marker, bound: number | undefined, unit?: string): number | null {
-  return bound === undefined ? null : (toCanonicalPrinted(entry, bound, unit) ?? null);
+  return bound === undefined ? null : (toCanonical(entry, bound, unit) ?? null);
 }
 
 /** Keep full precision if rounding would erase the reversed pair used to identify stored readings. */
@@ -149,13 +111,13 @@ function outsideReading(entry: Marker, input: EngineValue, value: number) {
   const { labLow, labHigh, unit } = input;
   if (labLow === undefined || labHigh === undefined || typeof input.value !== "number") return;
   if (input.value >= labHigh && input.value <= labLow) return;
-  const low = toCanonicalPrinted(entry, labLow, unit)!;
-  const high = toCanonicalPrinted(entry, labHigh, unit)!;
+  const low = toCanonical(entry, labLow, unit)!;
+  const high = toCanonical(entry, labHigh, unit)!;
   if (low !== high) return { low, high, value };
   return {
-    low: convert(entry, labLow, unit, false, printedUnit)!,
-    high: convert(entry, labHigh, unit, false, printedUnit)!,
-    value: convert(entry, input.value, unit, false, printedUnit)!,
+    low: convert(entry, labLow, unit, false)!,
+    high: convert(entry, labHigh, unit, false)!,
+    value: convert(entry, input.value, unit, false)!,
   };
 }
 
@@ -193,22 +155,7 @@ export function normaliseValues(values: EngineValue[]): {
       unmapped.push({ rawName: input.rawName, value: input.value, unit: input.unit ?? "" });
       continue;
     }
-    const unit = normaliseUnit(input.unit ?? "");
-    const printedSpelling = foldPrintedUnit(unit) !== unit;
-    const { labLow, labHigh } = input;
-    const unreadableLabRange = isReversedRange(labLow, labHigh);
-    const hasLabRange = !unreadableLabRange && (labLow !== undefined || labHigh !== undefined);
-    const permitted = !printedSpelling || permitsPrintedUnit(input.rawName, input.panel);
-    const fitted = fitUnit(
-      resolved,
-      input.rawName,
-      input.unit,
-      input.panel,
-      printedSpelling && permitted ? toCanonicalPrinted : toCanonical,
-    );
-    const unconfirmed =
-      printedSpelling && (!hasLabRange || doubtfulRange || typeof input.value !== "number");
-    let entry = unconfirmed ? resolved : fitted;
+    let entry = fitUnit(resolved, input.rawName, input.unit, input.panel);
     const cell = whiteCellKey.exec(entry.key);
     let whiteCell: Normalised["whiteCell"];
     if (cell) {
@@ -219,22 +166,28 @@ export function normaliseValues(values: EngineValue[]): {
       const sibling = `${cell[1]}_${cell[2] === "pct" ? "abs" : "pct"}`;
       if (qualified && named?.key === sibling) entry = named;
       whiteCell = { index, moved: !qualified && named?.key === sibling, qualified };
-      if (unconfirmed && fitted !== resolved) whiteCell.unconfirmedCount = fitted.key;
     }
     const conversion = whiteCell?.moved ? { ...entry, precision: 6 } : entry;
+    const printed = printedUnits.get(entry.key)?.test(normaliseUnit(input.unit ?? ""));
     const value =
-      permitted && typeof input.value === "number"
-        ? toCanonicalPrinted(conversion, input.value, input.unit)
+      typeof input.value === "number" && (!printed || isBloodSample(input.rawName, input.panel))
+        ? toCanonical(conversion, input.value, input.unit)
         : undefined;
     const earlier = seen.get(entry.key);
-    const printed = {
-      value: input.value,
-      unit: input.unit ?? "",
-      ...(hasLabRange && { labRange: { low: labLow ?? null, high: labHigh ?? null } }),
-    };
+    const { labLow, labHigh } = input;
+    const unreadableLabRange = isReversedRange(labLow, labHigh);
+    const hasLabRange = !unreadableLabRange && (labLow !== undefined || labHigh !== undefined);
     const item: Normalised =
       value === undefined
-        ? { entry, ...printed, canonical: false }
+        ? {
+            entry,
+            value: input.value,
+            unit: input.unit ?? "",
+            canonical: false,
+            ...(hasLabRange && {
+              labRange: { low: input.labLow ?? null, high: input.labHigh ?? null },
+            }),
+          }
         : {
             entry,
             value,
@@ -247,7 +200,7 @@ export function normaliseValues(values: EngineValue[]): {
               },
             }),
           };
-    if (printedSpelling) item.printed = true;
+    if (printed) item.printed = true;
     item.doubtfulRange = doubtfulRange;
     if (whiteCell) item.whiteCell = whiteCell;
     if (unreadableLabRange) {
@@ -259,7 +212,7 @@ export function normaliseValues(values: EngineValue[]): {
       normalised.push(item);
     } else if (
       item.canonical &&
-      !item.printed &&
+      !printed &&
       (!normalised[earlier]!.canonical || normalised[earlier]!.printed)
     ) {
       repeats.push(normalised[earlier]!);

@@ -289,8 +289,8 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     if (
-      status === "optimal" &&
       item.printed &&
+      status === "optimal" &&
       (calibrated.source === "lab" || !labRange || item.doubtfulRange)
     ) {
       status = "unknown";

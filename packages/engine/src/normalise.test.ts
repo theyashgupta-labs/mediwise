@@ -1,13 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { findMarker, markers } from "./catalog/index.js";
-import { assessReport, runEngine } from "./index.js";
-import {
-  fitUnit,
-  normaliseUnit,
-  normaliseValues,
-  toCanonical,
-  toCanonicalPrinted,
-} from "./normalise.js";
+import { runEngine, type EngineValue } from "./index.js";
+import { normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
 
 const glucose = findMarker("glucose fasting")!;
 const ratio = findMarker("tg hdl ratio")!;
@@ -42,464 +36,72 @@ describe("toCanonical", () => {
   });
 });
 
-describe("printed units", () => {
+describe("printed hemoglobin and ESR units", () => {
   const profile = { ageYears: 35, sex: "male", ancestry: "unknown" } as const;
-  const counts = [
-    [3500, "watch"],
-    [6500, "optimal"],
-    [14000, "risk"],
-  ] as const;
-  const wbc = [
-    [3.5, "watch"],
-    [6.5, "optimal"],
-    [14, "risk"],
-  ] as const;
-  const platelets = [
-    [1.2, "watch"],
-    [2.5, "optimal"],
-    [5, "risk"],
-  ] as const;
-  const rbc = [
-    [4.2, "watch"],
-    [5, "optimal"],
-    [6.3, "risk"],
-  ] as const;
-  const hemoglobin = [
-    [12, "watch"],
-    [14, "optimal"],
-    [19, "risk"],
-  ] as const;
-  const esr = [
-    [1, "optimal"],
-    [10, "optimal"],
-    [35, "risk"],
-  ] as const;
+  const results = (...values: EngineValue[]) => runEngine({ profile, values }).markers;
 
   test.each([
-    ["WBC", "/cu.mm", "/cumm", counts],
-    ["WBC", "cells/cu.mm", "cells/cumm", counts],
-    ["WBC", "x10^3/µL", "10^3/µL", wbc],
-    ["WBC", "x10³/µL", "10^3/µL", wbc],
-    ["WBC", "×10^3/µL", "10^3/µL", wbc],
-    ["WBC", "x 10^3/uL", "10^3/µL", wbc],
-    ["WBC", "x10^9/L", "10^9/L", wbc],
-    ["Platelet count", "lakhs/cu.mm", "lakhs/cumm", platelets],
-    ["RBC count", "mill/cu.mm", "mill/cumm", rbc],
-    ["RBC count", "x10^6/µL", "10^6/µL", rbc],
-    ["RBC count", "x10^12/L", "10^12/L", rbc],
-    ["Hemoglobin", "gm%", "g/dL", hemoglobin],
-    ["Hemoglobin", "g%", "g/dL", hemoglobin],
-    ["Hemoglobin", "gms%", "g/dL", hemoglobin],
-    ["ESR", "mm/1st hr", "mm/hr", esr],
-    ["ESR", "mm/h", "mm/hr", esr],
-    ["ESR", "mm/1st hour", "mm/hr", esr],
-    ["ESR", "mm/hour", "mm/hr", esr],
-  ] as const)("%s in %s gives the same value and status as %s", (rawName, unit, twin, cases) => {
-    const entry = findMarker(rawName)!;
-    for (const [value, expected] of cases) {
-      const status = (unit: string) =>
-        runEngine({
-          profile,
-          values: [{ rawName, value, unit, labLow: value / 2, labHigh: value * 2 }],
-        }).markers[0]?.status;
-      expect(toCanonical(entry, value, unit)).toBeUndefined();
-      expect(toCanonicalPrinted(entry, value, unit)).toBe(toCanonical(entry, value, twin));
-      expect(status(twin)).toBe(expected);
-      expect(status(unit)).toBe(expected);
-    }
-  });
-
-  describe.each([
-    ["WBC", "/cu.mm", 6500, 4000, 6000, 7000, 10000],
-    ["WBC", "x10^3/µL", 6.5, 4, 6, 7, 10],
-    ["Platelet count", "lakhs/cu.mm", 2.5, 1.5, 2.4, 2.6, 4],
-    ["Hemoglobin", "gm%", 14, 12, 13.5, 14.5, 17],
-    ["Hemoglobin", "g%", 14, 12, 13.5, 14.5, 17],
-    ["ESR", "mm/1st hr", 10, 0, 8, 12, 20],
-    ["ESR", "mm/h", 10, 0, 8, 12, 20],
-  ] as const)("%s in %s", (rawName, unit, value, low, lowerHigh, higherLow, high) => {
-    test.each([
-      ["below", higherLow, high],
-      ["above", low, lowerHigh],
-    ] as const)("a value %s the printed range prevents an all-clear", (_, labLow, labHigh) => {
-      const { markers, verdict } = runEngine({
-        profile,
-        values: [{ rawName, unit, value, labLow, labHigh }],
-      });
-      expect(markers).toHaveLength(1);
-      expect.soft(markers[0]!.status).not.toBe("optimal");
-      expect(verdict).not.toContain("Nothing needs to move first.");
-    });
-
-    test("the same value inside the printed range stays optimal", () => {
-      const { markers } = runEngine({
-        profile,
-        values: [{ rawName, unit, value, labLow: low, labHigh: high }],
-      });
-      expect(markers[0]?.status).toBe("optimal");
-    });
-  });
-
-  test.each([
-    ["Bronchoalveolar lavage", "WBC", 14000, "cells/cu.mm"],
-    ["Ascitic Fluid Analysis", "WBC", 6500, "/cu.mm"],
-    ["CSF Examination", "WBC", 6.5, "x10^3/µL"],
-    ["CSF Examination", "RBC", 5, "mill/cu.mm"],
-    ["Pleural Fluid", "Platelet count", 2.5, "lakhs/cu.mm"],
-    ["Urine Routine", "WBC", 6500, "/cu.mm"],
-    ["Urine Routine", "RBC", 5, "mill/cu.mm"],
-    ["Urine Routine", "Platelet count", 2.5, "lakhs/cu.mm"],
-  ] as const)("%s keeps %s as printed without a blood status", (panel, rawName, value, unit) => {
-    const { markers, unmapped } = runEngine({
-      profile,
-      values: [{ panel, rawName, value, unit }],
-    });
-    if (panel === "Urine Routine" && rawName === "Platelet count") {
-      expect(markers).toEqual([]);
-      expect(unmapped).toEqual([{ rawName, value, unit }]);
-    } else {
-      expect(markers).toMatchObject([{ status: "unknown", value, unit }]);
-    }
-  });
-
-  test.each([
-    ["WBC", 6500, "/cu.mm", "wbc_count", 6.5, "10^3/µL"],
-    ["WBC", 6.5, "x10^3/µL", "wbc_count", 6.5, "10^3/µL"],
-    ["RBC", 5, "mill/cu.mm", "rbc_count", 5, "10^6/µL"],
-    ["Platelet count", 2.5, "lakhs/cu.mm", "platelet_count", 250, "10^3/µL"],
+    ["Hemoglobin", "g%", "g/dL", 8, 14, 20],
+    ["Hemoglobin", "gm%", "g/dL", 8, 14, 20],
+    ["Hemoglobin", "gms%", "g/dL", 8, 14, 20],
+    ["ESR", "mm/h", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/1st hr", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/1st hour", "mm/hr", 1, 12, 60],
+    ["ESR", "mm/hour", "mm/hr", 1, 12, 60],
   ] as const)(
-    "%s at %d %s gets a blood status in a complete blood count",
-    (rawName, value, unit, markerKey, expected, canonicalUnit) => {
-      const { markers } = runEngine({
-        profile,
-        values: [
-          {
-            panel: "Complete Blood Count",
-            rawName,
-            value,
-            unit,
-            labLow: value / 2,
-            labHigh: value * 2,
-          },
-        ],
-      });
-      expect(markers).toMatchObject([
-        { markerKey, value: expected, unit: canonicalUnit, status: "optimal" },
+    "%s in %s matches %s with a clean range",
+    (rawName, unit, twin, low, normal, high) => {
+      const row = { rawName, unit, value: normal };
+      const clean = { ...row, labLow: normal - 1, labHigh: normal + 1 };
+      for (const value of [low, normal, high]) {
+        const reading = { ...row, value, labLow: value - 1, labHigh: value + 1 };
+        expect(results(reading)).toEqual(results({ ...reading, unit: twin }));
+      }
+      for (const range of [
+        {},
+        { labHigh: normal - 1 },
+        { labLow: high, labHigh: low },
+        { ...clean, doubtfulRange: true },
+      ]) {
+        expect(results({ ...row, ...range })).toMatchObject([
+          { unit: twin, status: "unknown", calibrated: null, deviation: 0 },
+        ]);
+      }
+      expect(results({ ...clean, panel: "Pleural Fluid" })).toMatchObject([
+        { unit, status: "unknown" },
+      ]);
+      expect(results(clean, { ...clean, value: high })).toMatchObject([
+        { value: normal, status: "unknown" },
       ]);
     },
   );
 
-  test.each([
-    ["no printed range", 35, {}],
-    ["a reversed range", 35, { labLow: 16, labHigh: 12 }],
-    ["only a lab range for a child", 4, { labLow: 12, labHigh: 16 }],
-    ["a doubtful range", 35, { labLow: 12, labHigh: 16, doubtfulRange: true }],
-  ] as const)("hemoglobin in gm% stays unchecked with %s", (_, ageYears, range) => {
-    const { markers, verdict } = runEngine({
-      profile: { ...profile, ageYears },
-      values: [{ rawName: "Hemoglobin", value: 14, unit: "gm%", ...range }],
-    });
-    expect(markers).toMatchObject([
-      { value: 14, unit: "g/dL", status: "unknown", calibrated: null, deviation: 0 },
-    ]);
-    expect(verdict).not.toContain("Nothing needs to move first.");
+  test("the spellings apply only to their own marker", () => {
+    expect(toCanonical(findMarker("Albumin")!, 4, "gm%")).toBeUndefined();
+    expect(toCanonical(findMarker("Total protein")!, 7, "gm%")).toBeUndefined();
+    expect(toCanonical(findMarker("Hemoglobin")!, 14, "mm/h")).toBeUndefined();
   });
 
-  test.each([
-    [12, "watch"],
-    [10, "risk"],
-  ] as const)(
-    "hemoglobin of %d keeps its %s status with or without a low flag",
-    (value, status) => {
-      for (const range of [{}, { labLow: 13, labHigh: 16 }]) {
-        const { markers } = runEngine({
-          profile,
-          values: [{ rawName: "Hemoglobin", value, unit: "gm%", ...range }],
-        });
-        expect(markers[0]?.status).toBe(status);
-      }
-    },
-  );
-
-  test("a specimen in the printed name prevents conversion even with a stored blood key", () => {
-    const { markers } = runEngine({
-      profile,
-      values: [{ markerKey: "wbc_count", rawName: "CSF WBC", value: 14000, unit: "/cu.mm" }],
-    });
-    expect(markers).toMatchObject([{ value: 14000, unit: "/cu.mm", status: "unknown" }]);
-  });
-
-  test("a single printed upper bound can confirm an optimal ESR", () => {
-    const { markers } = runEngine({
-      profile,
-      values: [{ rawName: "ESR", value: 10, unit: "mm/h", labHigh: 15 }],
-    });
-    expect(markers[0]?.status).toBe("optimal");
-  });
-
-  test("a WBC count in /cumm stays optimal without a printed range", () => {
-    const { markers } = runEngine({
-      profile,
-      values: [{ rawName: "WBC", value: 6500, unit: "/cumm" }],
-    });
-    expect(markers).toMatchObject([{ value: 6.5, unit: "10^3/µL", status: "optimal" }]);
-  });
-
-  test("a guarded count keeps the converted value, unit and range", () => {
-    const { markers } = runEngine({
-      profile,
-      values: [{ rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 7000, labHigh: 9000 }],
-    });
-    expect(markers).toEqual([
-      {
-        markerKey: "wbc_count",
-        value: 6.5,
-        unit: "10^3/µL",
-        labRange: { low: 7, high: 9 },
-        status: "unknown",
-        calibrated: null,
-        deviation: 0,
-      },
-    ]);
-  });
-
-  test("guarded protein readings cannot supply globulin or the albumin to globulin ratio", () => {
-    const { markers, derived } = runEngine({
-      profile,
-      values: [
-        { rawName: "Total Protein", value: 6.8, unit: "gm%", labLow: 7, labHigh: 8.3 },
-        { rawName: "Albumin", value: 3.8, unit: "gm%", labLow: 4, labHigh: 5 },
-      ],
-    });
-    expect(markers).toMatchObject([
-      { markerKey: "total_protein", status: "unknown", unit: "g/dL" },
-      { markerKey: "albumin", status: "unknown", unit: "g/dL" },
-    ]);
-    expect(derived).toEqual([]);
-  });
-
-  const range = { labLow: 13, labHigh: 17 };
-  test.each([
-    [15, range, 10, "g/dL", 10, "g/dL", "risk"],
-    [15, {}, 10, "g/dL", 10, "g/dL", "risk"],
-    [15, range, 10, "gm%", 15, "g/dL", "unknown"],
-    [10, {}, 15, "g/dL", 15, "g/dL", "optimal"],
-  ] as const)(
-    "hemoglobin at %d with range %j followed by %d %s keeps the primary reading and warning",
-    (first, bounds, second, secondUnit, value, unit, status) => {
-      const rawName = "Hemoglobin";
-      const { markers, verdict } = runEngine({
-        profile,
-        values: [
-          { rawName, value: first, unit: "gm%", ...bounds },
-          { rawName, value: second, unit: secondUnit, ...bounds },
-        ],
-      });
-      expect(markers).toMatchObject([{ value, unit, status }]);
-      expect(verdict).not.toContain("Nothing needs to move first.");
-      if (status === "optimal") expect(verdict).toContain("Ask your doctor about each other value");
-    },
-  );
-
-  test.each(["repeat", "measurement"])("an unchecked %s blocks an optimal WBC count", (kind) => {
-    const first = { rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 4000, labHigh: 10000 };
-    const other = { rawName: "WBC", value: 7, unit: "unlisted" };
-    const { markers } = runEngine({
-      profile,
-      values: kind === "repeat" ? [first, other] : [first],
-      measurements: kind === "measurement" ? [other] : [],
-    });
-    expect(markers).toMatchObject([
-      { value: 6.5, unit: "10^3/µL", status: "unknown", labRange: { low: 4, high: 10 } },
-    ]);
-  });
-
-  test("an added spelling in a blood count cannot displace an earlier fluid reading", () => {
-    const { markers } = runEngine({
-      profile,
-      values: [
-        { rawName: "WBC", panel: "Pleural Fluid", value: 14000, unit: "/cu.mm" },
-        {
-          rawName: "WBC",
-          panel: "Complete Blood Count",
-          value: 6500,
-          unit: "/cu.mm",
-          labLow: 4000,
-          labHigh: 10000,
-        },
-      ],
-    });
-    expect(markers).toMatchObject([{ value: 14000, unit: "/cu.mm", status: "unknown" }]);
-  });
-
-  test.each([
-    ["C S F", false],
-    ["Bronchial Washings", false],
-    ["Thoracocentesis", false],
-    ["CAPD Effluent", false],
-    ["Cytology", false],
-    ["Clinical Pathology", false],
-    ["Microscopic Examination", false],
-    ["Haematology", true],
-    ["CBC", true],
-    ["Complete Blood Count", true],
-    [undefined, true],
-  ] as const)("a WBC count under %s converts only for a blood sample", (panel, converts) => {
-    const { markers } = runEngine({
-      profile,
-      values: [
-        { panel, rawName: "WBC", value: 6500, unit: "/cu.mm", labLow: 4000, labHigh: 10000 },
-      ],
-    });
-    expect(markers).toMatchObject([
-      converts
-        ? { value: 6.5, unit: "10^3/µL", status: "optimal" }
-        : { value: 6500, unit: "/cu.mm", status: "unknown" },
-    ]);
-  });
-
-  const neutrophils = { panel: "CBC", rawName: "Neutrophils", unit: "/cu.mm" };
-  const count = { ...neutrophils, value: 4000, unit: "/cumm", labLow: 2000, labHigh: 7000 };
-  const absolute = { ...count, rawName: "Absolute Neutrophil Count", unit: "/cu.mm" };
-  const protein = { rawName: "Total protein", value: 7, unit: "gm%", labLow: 6, labHigh: 8.3 };
-  const albumin = { rawName: "Albumin", value: 4.2, unit: "g/dL", labLow: 3.5, labHigh: 5 };
-  const esrRow = { rawName: "ESR", unit: "mm/1st hr", labLow: 0, labHigh: 10 };
-  const low = { ...neutrophils, value: 900 };
-  const lowAlbumin = { rawName: "Albumin", value: 2.5, unit: "gm%" };
-
-  test.each([
-    {
-      name: "confirmed count",
-      values: [{ ...count, unit: "/cu.mm" }],
-      expected: [["neutrophils_abs", 4, "10^3/µL", "optimal"]],
-    },
-    {
-      name: "missing count range",
-      values: [low, count],
-      expected: [
-        ["neutrophils_pct", 900, "/cu.mm", "unknown"],
-        ["neutrophils_abs", 4, "10^3/µL", "unknown"],
-      ],
-    },
-    {
-      name: "hidden low repeat",
-      values: [{ ...low, labLow: 800, labHigh: 7000 }, count],
-      expected: [
-        ["neutrophils_abs", 0.9, "10^3/µL", "risk"],
-        ["neutrophils_abs", 4, "10^3/µL", "unknown"],
-      ],
-    },
-    {
-      name: "flagged count",
-      values: [
-        { ...neutrophils, value: 2100, labLow: 2500, labHigh: 7000 },
-        { ...absolute, value: 4200 },
-      ],
-      expected: [
-        ["neutrophils_pct", 2100, "/cu.mm", "unknown"],
-        ["neutrophils_abs", 4.2, "10^3/µL", "unknown"],
-      ],
-    },
-    {
-      name: "optimal repeat after risk",
-      values: [{ ...absolute, value: 900 }, absolute],
-      expected: [
-        ["neutrophils_abs", 0.9, "10^3/µL", "risk"],
-        ["neutrophils_abs", 4, "10^3/µL", "unknown"],
-      ],
-    },
-    {
-      name: "protein and repeated albumin",
-      values: [protein, lowAlbumin, albumin],
-      expected: [
-        ["total_protein", 7, "g/dL", "optimal"],
-        ["albumin", 4.2, "g/dL", "optimal"],
-      ],
-    },
-    {
-      name: "only the albumin repeat uses a printed spelling",
-      values: [{ ...protein, unit: "g/dL" }, lowAlbumin, albumin],
-      expected: [
-        ["total_protein", 7, "g/dL", "optimal"],
-        ["albumin", 4.2, "g/dL", "optimal"],
-      ],
-    },
-    {
-      name: "unconfirmed count and percentage",
-      values: [
-        { ...neutrophils, value: 4500 },
-        {
-          panel: "CBC",
-          rawName: "Neutrophil Count",
-          value: 55,
-          unit: "%",
-          labLow: 40,
-          labHigh: 75,
-        },
-      ],
-      expected: [
-        ["neutrophils_pct", 4500, "/cu.mm", "unknown"],
-        ["neutrophils_pct", 55, "%", "unknown"],
-      ],
-    },
-    ...["C S F Differential Count", "BALF Differential Count", "CAPD Effluent TLC/DLC"].map(
-      (panel) => ({
-        name: panel,
-        values: [{ panel, rawName: "WBC", value: 3, unit: "/cu.mm" }],
-        expected: [["wbc_count", 3, "/cu.mm", "unknown"]],
-      }),
-    ),
-    ...["C S F", "C. S. F.", "BALF", "Washings", "Effluent", "CAPD"].map((sample) => ({
-      name: sample,
-      values: [{ markerKey: "wbc_count", rawName: `${sample} WBC`, value: 3, unit: "/cu.mm" }],
-      expected: [["wbc_count", 3, "/cu.mm", "unknown"]],
-    })),
-    {
-      name: "high ESR",
-      values: [{ ...esrRow, value: 22 }],
-      expected: [["esr", 22, "mm/hr", "watch"]],
-    },
-    {
-      name: "lab-flagged ESR",
-      values: [{ ...esrRow, value: 12 }],
-      expected: [["esr", 12, "mm/hr", "unknown"]],
-    },
-  ])("$name keeps only supported statuses and calculations", ({ values, expected }) => {
-    const { output, whiteCells } = assessReport({ profile, values });
-    const stored = whiteCells.size ? values.map((_, i) => whiteCells.get(i)!) : output.markers;
-    const readings = stored.map(({ markerKey, value, unit, status }) => [
-      markerKey,
-      value,
-      unit,
-      status,
-    ]);
-    expect(readings).toEqual(expected);
-    const { rawName, unit } = values[0]!;
-    if (rawName === "Neutrophils") {
-      expect(fitUnit(findMarker(rawName)!, rawName, unit, "CBC").key).toBe("neutrophils_pct");
+  test("a low g/dL reading stays primary in either order", () => {
+    const printed = { rawName: "Hemoglobin", value: 14, unit: "gm%", labLow: 13, labHigh: 17 };
+    const low = { ...printed, value: 8, unit: "g/dL" };
+    for (const rows of [
+      [printed, low],
+      [low, printed],
+    ]) {
+      expect(results(...rows)).toMatchObject([{ value: 8, status: "risk" }]);
     }
-    if (rawName === "Total protein") expect(output.verdict).toContain("Ask your doctor");
-    if (expected.every(([, , , status]) => status === "optimal" || status === "unknown")) {
-      expect(output.moveFirst).toEqual([]);
-    }
-    expect(output.derived).toEqual([]);
   });
 
-  test.each([
-    ["Glucose fasting", "mg%"],
-    ["Hemoglobin", "mg%"],
-    ["Hematocrit", "g%"],
-    ["ESR", "mm/min"],
-    ["ESR", "mm/2nd hr"],
-    ["RBC count", "x10^3/µL"],
-    ["Hemoglobin", "x10^3"],
-    ["WBC", "x10^3/mL"],
-    ["WBC", "x10^12/L"],
-    ["WBC", "cu.mm"],
-    ["WBC", "cells/cuXmm"],
-  ])("%s does not convert %s", (name, unit) => {
-    expect(toCanonical(findMarker(name)!, 5, unit)).toBeUndefined();
-    expect(toCanonicalPrinted(findMarker(name)!, 5, unit)).toBeUndefined();
+  test("flagged hemoglobin keeps a moved white cell count unchecked", () => {
+    const rows = results(
+      { rawName: "Hemoglobin", value: 8, unit: "gm%", labLow: 13, labHigh: 17 },
+      { rawName: "Neutrophils", value: 4500, unit: "/cumm", labLow: 2000, labHigh: 7000 },
+    );
+    expect(rows).toMatchObject([
+      { markerKey: "hemoglobin", status: "risk" },
+      { markerKey: "neutrophils_abs", status: "unknown" },
+    ]);
   });
 });
 

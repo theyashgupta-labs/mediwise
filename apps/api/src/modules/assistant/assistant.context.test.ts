@@ -289,31 +289,6 @@ describe("buildContext", () => {
     expect(refs.get("R1:hba1c")?.fact).not.toContain("change between");
   });
 
-  test.each([
-    ["wbc_count", 6500, "/cu.mm", 6.8, "10^3/µL", 0.3, "10^3/µL", -6493.2],
-    ["wbc_count", 6500, "/cu.mm", 7000, "/cu.mm", 0.5, "10^3/µL", 500],
-    ["hemoglobin", 12, "gm%", 13, "g/dL", 1, "g/dL", -1],
-    ["urine_pus_cells", 2, "cells/hpf", 8, "cells/hpf", 6, "/hpf", -6],
-    ["urine_pus_cells", 2, "cells/hpf", 8, "/hpf", 6, "/hpf", -6],
-    ["hemoglobin", 13, null, 14, null, 1, "g/dL", -1],
-  ] as const)(
-    "%s from %d %s to %d %s uses canonical values when both convert and raw values otherwise",
-    (key, before, oldUnit, after, newUnit, change, unit, wrong) => {
-      const { text, refs } = buildContext({
-        ...snapshot(),
-        markers: [
-          { ...marker(earlierId, key, before, null), unit: oldUnit },
-          { ...marker(yearlyId, key, after, "optimal"), unit: newUnit },
-        ],
-      });
-      const newest = refs.get(`R3:${key}`)!;
-      expect(newest.numbers).not.toContain(wrong);
-      expect(text).toContain(`Change between the last two values: +${change} ${unit}.`);
-      expect(newest.fact).toContain(`change between the last two values ${change}`);
-      expect(newest.numbers).toContain(change);
-    },
-  );
-
   test("dates read as day, short month and year", () => {
     expect(day("2026-08-04")).toBe("4 Aug 2026");
     expect(day("2025-12-31")).toBe("31 Dec 2025");

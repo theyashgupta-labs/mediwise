@@ -20,7 +20,6 @@ import {
   type Settlement,
   settleFinding,
   showExtraWhiteCell,
-  toCanonicalPrinted,
   typicalGapDays,
   type Visit,
   whiteCellRank,
@@ -479,21 +478,16 @@ function render(
   for (const key of keys) {
     const rows = values.get(key)!;
     const newest = rows.at(-1)!.marker;
-    const entry = catalogWithStudiesByKey.get(key);
-    const unit = entry?.unit ?? newest.unit ?? "";
+    const unit = catalogWithStudiesByKey.get(key)?.unit ?? newest.unit ?? "";
     const optimal = range(newest.calibratedLow, newest.calibratedHigh);
     const header = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}${optimal ? `, optimal ${optimal}` : ""}.`;
     lines.push(header);
-    const previous = rows.at(-2)?.marker;
-    let change: number | undefined;
-    if (previous && previous.value !== null && newest.value !== null) {
-      const before = entry && toCanonicalPrinted(entry, previous.value, previous.unit ?? undefined);
-      const after = entry && toCanonicalPrinted(entry, newest.value, newest.unit ?? undefined);
-      change =
-        before !== undefined && after !== undefined
-          ? computeChange(before, after).absolute
-          : computeChange(previous.value, newest.value).absolute;
-    }
+    const last = rows.at(-1)!;
+    const previous = rows.at(-2);
+    const change =
+      previous && previous.marker.value !== null && last.marker.value !== null
+        ? computeChange(previous.marker.value, last.marker.value).absolute
+        : undefined;
     for (const [index, { marker, report, repeats }] of rows.entries()) {
       const ref = valueRef(report.id, key);
       const readings = [marker, ...repeats];
