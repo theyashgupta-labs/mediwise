@@ -4,6 +4,7 @@ import {
   type MutationMeta,
   type Query,
   QueryClient,
+  type QueryFilters,
   type QueryKey,
 } from "@tanstack/react-query";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
@@ -97,9 +98,14 @@ export async function dropRefused<T>(
   }
 }
 
+export function discardQueries(client: QueryClient, filters: QueryFilters) {
+  client.removeQueries({ ...filters, type: "inactive" });
+  void client.resetQueries({ ...filters, type: "active" });
+}
+
 export async function dropTrendsList<T>(client: QueryClient, load: Promise<T>) {
   const removeLists = () =>
-    client.removeQueries({
+    discardQueries(client, {
       queryKey: ["trends"],
       predicate: (query) => query.queryKey.length === 2,
     });

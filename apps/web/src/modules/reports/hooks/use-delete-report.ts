@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { requestFailed } from "@/common/utils/problem-error";
+import { discardQueries } from "@/config/query-client";
 import { deleteReport } from "../api";
 
 /**
@@ -18,8 +20,9 @@ export function useDeleteReport() {
     networkMode: "always",
     onSuccess: (_data, id) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
-      queryClient.removeQueries({ queryKey: ["trends"] });
-      queryClient.removeQueries({ queryKey: ["markers"] });
+      discardQueries(queryClient, { queryKey: ["trends"] });
+      discardQueries(queryClient, { queryKey: ["markers"] });
+      clearCrumbLabels();
       return Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["reports"],

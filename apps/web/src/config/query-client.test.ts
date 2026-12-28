@@ -57,6 +57,46 @@ test.each([
   },
 );
 
+test.each(["loaded", "pending"])(
+  "a refused marker clears and refetches a %s trends list for its observer",
+  async (state) => {
+    const queryKey = ["trends", "p1"];
+    let finishFirst!: (values: number[]) => void;
+    let finishRefresh!: (values: number[]) => void;
+    const first = new Promise<number[]>((resolve) => {
+      finishFirst = resolve;
+    });
+    const refresh = new Promise<number[]>((resolve) => {
+      finishRefresh = resolve;
+    });
+    const queryFn = vi.fn(() => refresh).mockReturnValueOnce(first);
+    const observer = new QueryObserver(queryClient, { queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      if (state === "loaded") {
+        finishFirst([3]);
+        await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([3]));
+      } else {
+        expect(observer.getCurrentResult().isPending).toBe(true);
+      }
+
+      const error = new ProblemError("Forbidden", 403);
+      await expect(dropTrendsList(queryClient, Promise.reject(error))).rejects.toBe(error);
+      expect(observer.getCurrentResult().data).toBeUndefined();
+      expect(queryFn).toHaveBeenCalledTimes(2);
+
+      if (state === "pending") finishFirst([3]);
+      finishRefresh([7]);
+      await vi.waitFor(() =>
+        expect(observer.getCurrentResult()).toMatchObject({ status: "success", data: [7] }),
+      );
+    } finally {
+      unsubscribe();
+    }
+  },
+);
+
 test.each([
   { failure: "network", keep: true },
   { failure: 408, keep: true },

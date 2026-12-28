@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
+import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { queryClient } from "@/config/query-client";
 import { useMe } from "@/modules/me";
 import { messages } from "@/test/messages";
@@ -72,6 +73,41 @@ test("deleting a report clears cached markers and keeps old trends hidden after 
   expect(screen.queryByText(messages.en.trends.list.facts(1, 2))).toBeNull();
   expect(queryClient.getQueriesData({ queryKey: ["markers"] })).toHaveLength(0);
 }, 15_000);
+
+test("deleting a report clears its breadcrumb and the observed trends before new values arrive", async () => {
+  const id = "00000000-0000-4000-8000-000000000124";
+  const path = `/reports/${id}`;
+  fakeNetwork({ [`DELETE ${path}`]: () => new Response(null, { status: 204 }) });
+  renderHook(() => useCrumbLabel(path, "Sample panel")).unmount();
+  const labels = renderHook(useCrumbLabels);
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  const queryKey = ["trends", selfProfile.id];
+  queryClient.setQueryData(queryKey, [3]);
+  const observer = new QueryObserver(queryClient, {
+    queryKey,
+    queryFn: () => new Promise<number[]>(() => undefined),
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    expect(labels.result.current.get(path)).toBe("Sample panel");
+    expect(observer.getCurrentResult().data).toEqual([3]);
+
+    await act(async () => {
+      await result.current.mutateAsync(id);
+    });
+
+    expect.soft(observer.getCurrentResult().data).toBeUndefined();
+    expect(labels.result.current.has(path)).toBe(false);
+  } finally {
+    unsubscribe();
+    labels.unmount();
+    clearCrumbLabels();
+  }
+});
 
 test("deleting a refunded report refreshes the active credit balance", async () => {
   const id = "00000000-0000-4000-8000-000000000123";
