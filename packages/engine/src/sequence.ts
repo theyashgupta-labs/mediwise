@@ -20,6 +20,7 @@ import {
 import { covers, side, sides, sites, sitesOf, type Sites } from "./patterns/study-sites.js";
 import { withUnit } from "./rank.js";
 import { pickMarkers, repeatReading } from "./readings.js";
+import { whiteCellRank } from "./status.js";
 import type {
   FindingDraft,
   FindingSeverity,
@@ -1022,10 +1023,12 @@ function scored(visit: Visit, key: string) {
   const rows = isLabEcg(key)
     ? mergeEcg(visit.markers, visit.studies, visit.date).markers
     : visit.markers;
-  return rows.find(
-    (row): row is VisitMarker & { value: number; status: FindingSeverity } =>
-      row.markerKey === key && row.status !== null && row.value !== null,
-  );
+  return rows
+    .filter(
+      (row): row is VisitMarker & { value: number; status: FindingSeverity } =>
+        row.markerKey === key && row.status !== null && row.value !== null,
+    )
+    .sort((a, b) => whiteCellRank(key, b) - whiteCellRank(key, a))[0];
 }
 
 function valueText(row: VisitMarker & { value: number; status: FindingSeverity }) {

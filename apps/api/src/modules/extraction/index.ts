@@ -1,6 +1,7 @@
 export { checkedLabName } from "./extraction.header.js";
 export {
   callTool,
+  doubtfulRange,
   extractionAllowance,
   extractReport,
   hasUsage,

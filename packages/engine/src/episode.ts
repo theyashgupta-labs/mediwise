@@ -1,7 +1,7 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
 import { cystGone, daysBetween, sameStudy } from "./sequence.js";
-import { trendDirection } from "./status.js";
+import { trendDirection, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Visit } from "./types.js";
 
 export const episodeWindowDays = 45;
@@ -69,6 +69,9 @@ function collectPoints(visits: EpisodeVisit[]) {
   const add = (key: string, point: Point) => {
     if (!catalogWithStudiesByKey.has(key)) return;
     const byDate = series.get(key) ?? new Map<string, Point>();
+    const kept = byDate.get(point.date);
+    if (kept?.reportId === point.reportId && whiteCellRank(key, kept) > whiteCellRank(key, point))
+      return;
     series.set(key, byDate);
     byDate.set(point.date, point);
   };

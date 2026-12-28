@@ -2,6 +2,7 @@ import {
   buildFindings,
   daysBetween,
   type FindingDraft,
+  isWhiteCell,
   openFindingFallback,
   type PatternMatch,
   repeatMarkerDays,
@@ -114,7 +115,9 @@ export function rewriteHistory(
       const missingRisk = (key: string) =>
         keys.has(key) &&
         !findings.some((row) => row.citedKeys.includes(key)) &&
-        visit.markers.find((row) => row.markerKey === key && row.status)?.status === "risk";
+        (isWhiteCell(key)
+          ? visit.markers.some((row) => row.markerKey === key && row.status === "risk")
+          : visit.markers.find((row) => row.markerKey === key && row.status)?.status === "risk");
       const added = rebuilt.findings.filter(
         ({ kind, citedKeys }) =>
           (kind === "risk" || kind === "change") && citedKeys.some(missingRisk),
