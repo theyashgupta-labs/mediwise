@@ -505,3 +505,24 @@ test("another user's profile export returns 404", async () => {
   const { id } = await createMember("alice");
   expect((await call("GET", `/profiles/${id}/export.csv`, "bob")).status).toBe(404);
 });
+
+test("the CSV keeps only the printed range for a flagged marker", async () => {
+  const { id } = await createMember();
+  store.exportRows.markerRows = [
+    {
+      ...report,
+      markerKey: "ferritin",
+      rawName: "Ferritin",
+      value: 80,
+      valueText: null,
+      unit: "ng/mL",
+      status: null,
+      labRangeLow: 20,
+      labRangeHigh: 200,
+      calibratedLow: 45,
+      calibratedHigh: 300,
+    },
+  ];
+  const text = await (await call("GET", `/profiles/${id}/export.csv`)).text();
+  expect(text).toContain("80,ng/mL,,20 to 200,,visit-");
+});

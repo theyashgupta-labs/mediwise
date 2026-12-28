@@ -3,6 +3,7 @@ import {
   categoryLabel,
   daysBetween,
   derived,
+  isFlaggedOptimal,
   type Marker,
   markers,
   repeatsMarker,
@@ -152,7 +153,8 @@ function toSeries(
       labName: row.labName,
       labChange: labChange[index] ?? false,
       labRange: toRange(row.labRangeLow, row.labRangeHigh),
-      calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
+      calibratedRange: row.status ? toRange(row.calibratedLow, row.calibratedHigh) : null,
+      ...(isFlaggedOptimal(row) && { flagged: true }),
       collectedAt: report.collectedAt,
       createdAt: report.createdAt,
       value,
@@ -173,7 +175,7 @@ function toSeries(
       last && previous
         ? trendDirection(entry.direction, previous.value, last.value, entry.precision, optimal)
         : "stable",
-    calibratedRange: toRange(optimal.low, optimal.high),
+    calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
 
@@ -213,7 +215,13 @@ function withSuggestion<T extends Series>(series: T, locale: TextLocale) {
         locale,
       )
     : null;
-  return { ...series, suggestion };
+  const points = series.points.map((point) => {
+    if (!point.flagged) return point;
+    const visible = { ...point };
+    delete visible.flagged;
+    return visible;
+  });
+  return { ...series, points, suggestion };
 }
 
 /** Home attention can include a single at-risk result even when no trend exists. */
@@ -346,7 +354,7 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(statusA, statusB),
+        verdictChange: verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
       },
     ];
   });

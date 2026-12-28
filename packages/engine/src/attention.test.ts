@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/dense-history.json";
-import { type AttentionVisit, buildAttention } from "./attention.js";
-import { assessReport, runEngine } from "./index.js";
+import { type AttentionVisit, buildAttention, seriesOf } from "./attention.js";
+import { assessReport, buildPatternTrends, runEngine } from "./index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "./types.js";
 
 const profile = fixture.profile as EngineProfile;
@@ -273,4 +273,39 @@ describe("buildAttention with study alerts", () => {
     );
     expect(items.map(({ reportId }) => reportId)).toEqual(["b"]);
   });
+});
+
+test.each([
+  { name: "older", values: [90, 110], kept: [90, 110] },
+  { name: "newest after a warning", values: [110, 90, 90], kept: [110] },
+  { name: "only point", values: [90], kept: [90] },
+  { name: "same date as a warning", values: [110, 90], kept: [110], sameDay: true },
+  { name: "between warnings", values: [130, 90, 110], kept: [130, 90, 110] },
+])("a flagged glucose reading ($name) cannot hide a warning", ({ values, kept, sameDay }) => {
+  const history = (flagged: boolean) =>
+    values.map((value, i) => {
+      const status = value === 90 ? "optimal" : value === 110 ? "watch" : "risk";
+      return visit(String(i), `2026-01-0${sameDay ? 1 : i + 1}`, [
+        row("glucose_fasting", value, flagged && value === 90 ? null : status, [70, 99], "mg/dL"),
+      ]);
+    });
+  const before = history(false);
+  const after = history(true);
+  const points = seriesOf(after).get("glucose_fasting")!;
+  expect(points.map(({ row }) => row.value)).toEqual(kept);
+  for (const { row } of points) {
+    if (row.value === 90) expect(row.status).toBe("optimal");
+  }
+  const attention = buildAttention(after);
+  const patterns = buildPatternTrends(after);
+  if (kept.length === values.length) {
+    expect(attention).toEqual(buildAttention(before));
+    expect(patterns).toEqual(buildPatternTrends(before));
+    if (values.length > 1) expect(attention[0]?.group).toBe("worsening");
+  } else {
+    expect(buildAttention(before)).toEqual([]);
+    expect(buildPatternTrends(before).every(({ change }) => change === "cleared")).toBe(true);
+    expect(attention[0]?.group).toBe("watch");
+    expect(patterns).toMatchObject([{ key: "prediabetes", change: sameDay ? null : "stable" }]);
+  }
 });

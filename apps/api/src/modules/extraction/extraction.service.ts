@@ -425,7 +425,7 @@ const flagSymbol = /[*!↑↓⇧⇩⬆⬇⇑⇓]+/u.source;
 const edgeSymbol = new RegExp(`^[([]?\\s*(${flagSymbol})|(${flagSymbol})\\s*[)\\]]?$`, "u");
 const flagWord = /[([]?\s*(High|Low|HH?|LL?|Abnormal|Critical)\s*[)\]]?/.source;
 const leadingFlag = new RegExp(`^${flagWord}\\s*${rangeNumber}$`, "i");
-const trailingFlag = new RegExp(`^${rangeNumber}\\s*${flagWord}$`, "i");
+const trailingFlag = new RegExp(`(?:^${rangeNumber}|\\S(?=\\s|[([]))\\s*${flagWord}$`, "i");
 
 function inlineFlag(value: string) {
   const symbol = edgeSymbol.exec(value);

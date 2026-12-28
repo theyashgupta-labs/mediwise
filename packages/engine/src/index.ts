@@ -128,6 +128,10 @@ function assessLabs(input: EngineInput) {
     input.measurements?.some(({ doubtfulRange }) => doubtfulRange);
   for (const { whiteCell, result, qualifiedRepeat } of all) {
     if (!whiteCell) continue;
+    if (flaggedKeys.has(result.markerKey)) {
+      whiteCells.set(whiteCell.index, result);
+      continue;
+    }
     if (result.status === "optimal" && firstUnmoved.get(result.markerKey) === "unknown") {
       uncheck(result);
     }
@@ -311,6 +315,7 @@ export {
   type AttentionMarker,
   type AttentionVisit,
   buildAttention,
+  isFlaggedOptimal,
 } from "./attention.js";
 export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";

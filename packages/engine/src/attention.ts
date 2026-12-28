@@ -33,7 +33,18 @@ export type AttentionMarker = {
 export type AttentionItem =
   AttentionMarker | { kind: "alert"; group: "risk"; reportId: string; date: string; title: string };
 
+export function isFlaggedOptimal(
+  row: Pick<VisitMarker, "value" | "status" | "calibratedLow" | "calibratedHigh">,
+) {
+  return (
+    typeof row.value === "number" &&
+    row.status === null &&
+    (row.calibratedLow != null || row.calibratedHigh != null)
+  );
+}
+
 type Point = {
+  flagged: boolean;
   reportId: string;
   date: string;
   row: VisitMarker & { value: number; status: FindingSeverity };
@@ -45,26 +56,38 @@ const groupOrder: AttentionGroup[] = ["risk", "worsening", "watch"];
  * Collects the scored values of each marker, one per visit date, oldest first.
  *
  * @remarks
- * A later row of the same date replaces the earlier one, so the caller orders rows by upload, then by worst status.
+ * Flagged readings can establish a baseline without displacing same-day or earlier warnings.
  */
 export function seriesOf(visits: AttentionVisit[]) {
   const series = new Map<string, Point[]>();
   for (const { reportId, date, markers: rows } of visits) {
     for (const row of rows) {
-      if (row.value === null || row.status === null) continue;
+      const flagged = isFlaggedOptimal(row);
+      if (row.value === null || (!flagged && row.status === null)) continue;
       const points = series.get(row.markerKey) ?? [];
       const last = points.at(-1);
       if (last?.date === date) {
+        if (flagged && !last.flagged) continue;
         if (
+          !last.flagged &&
           last.reportId === reportId &&
           whiteCellRank(row.markerKey, last.row) > whiteCellRank(row.markerKey, row)
         )
           continue;
         points.pop();
       }
-      points.push({ reportId, date, row: { ...row, value: row.value, status: row.status } });
+      points.push({
+        reportId,
+        date,
+        flagged,
+        row: { ...row, value: row.value, status: row.status ?? "optimal" },
+      });
       series.set(row.markerKey, points);
     }
+  }
+  for (const points of series.values()) {
+    const lastAssessed = points.findLastIndex((point) => !point.flagged);
+    if (lastAssessed >= 0) points.length = lastAssessed + 1;
   }
   return series;
 }

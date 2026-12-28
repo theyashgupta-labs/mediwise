@@ -565,7 +565,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     status: row.status ?? ("unknown" as const),
     deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
     labRange: toRange(row.labRangeLow, row.labRangeHigh),
-    calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
+    calibratedRange: row.status ? toRange(row.calibratedLow, row.calibratedHigh) : null,
     labName: row.labName,
   };
 }

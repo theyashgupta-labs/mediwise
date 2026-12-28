@@ -1858,3 +1858,15 @@ test("a page limit failure requires a new upload in either language", async () =
     error: "इस रिपोर्ट में 100 से ज़्यादा पेज हैं। 100 या उससे कम पेज अपलोड करें।",
   });
 });
+
+test("report detail hides the calibrated range of a flagged reading", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  store.markerRows.push(
+    stored({ markerKey: "ferritin", value: 80, unit: "ng/mL", calibratedHigh: 300 }),
+  );
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    categories: [{ key: "iron", markers: [{ status: "unknown", calibratedRange: null }] }],
+  });
+});

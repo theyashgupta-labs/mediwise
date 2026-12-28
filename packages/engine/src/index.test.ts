@@ -1132,6 +1132,27 @@ describe("printed flags", () => {
     expect(after.score.overall).toBeLessThanOrEqual(before.score.overall);
   });
 
+  test("a flagged moved eosinophil count keeps its calibrated bound", () => {
+    const { whiteCells } = assessReport({
+      profile,
+      values: [
+        {
+          rawName: "Eosinophils",
+          unit: "10^3/uL",
+          value: 0.3,
+          labLow: 0.02,
+          labHigh: 0.5,
+          flag: "high",
+        },
+      ],
+    });
+    expect(whiteCells.get(0)).toMatchObject({
+      markerKey: "eosinophils_abs",
+      status: "unknown",
+      calibrated: { optimalHigh: 0.5 },
+    });
+  });
+
   test("a lab-only optimal repeat still guards a moved neutrophil count", () => {
     const hb = { rawName: "Hemoglobin", unit: "g/dL", labLow: 12, labHigh: 17 };
     const output = runEngine({

@@ -201,7 +201,7 @@ export async function exportProfileCsv(userId: string, id: string) {
       unit: row.unit,
       status: row.status,
       printedRange: rangeText(row.labRangeLow, row.labRangeHigh),
-      calibratedRange: rangeText(row.calibratedLow, row.calibratedHigh),
+      calibratedRange: row.status ? rangeText(row.calibratedLow, row.calibratedHigh) : null,
     })),
     ...studyRows.map((row) => ({
       ...reportCells(row),

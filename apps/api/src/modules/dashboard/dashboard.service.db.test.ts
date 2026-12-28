@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { reportFiles, reports } from "../../db/schema.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
+import { listMarkerHistory } from "./dashboard.repo.js";
 import { getDashboard, getFamily } from "./dashboard.service.js";
 
 const lastDate = "2026-10-13";
@@ -104,5 +105,24 @@ test("Home blocks retry only for the report with a dropped original", async () =
   expect(recent.slice(0, 2)).toMatchObject([
     { id: dropped, canRetry: false },
     { id: retryable, canRetry: true },
+  ]);
+});
+
+test("marker history puts flagged rows first and skips unbounded null statuses", async () => {
+  const userId = randomUUID();
+  const base = { ...dense[0]!.markers[0]!, markerKey: "glucose_fasting", unit: "mg/dL" };
+  const unknown = { ...base, status: null, calibratedLow: null, calibratedHigh: null };
+  const markers = [
+    { ...unknown, value: 90, calibratedLow: 70 },
+    { ...unknown, value: 91, calibratedHigh: 99 },
+    { ...unknown, value: 92 },
+    { ...base, value: 130, status: "risk" as const },
+  ];
+  const { profileId } = await insertDenseHistory(userId, [{ ...dense[0]!, markers }]);
+  const history = await listMarkerHistory(userId, profileId);
+  expect(new Set(history.map(({ value }) => value))).toEqual(new Set([90, 91, 130]));
+  expect(history.at(-1)?.status).toBe("risk");
+  expect((await getDashboard(userId, profileId)).attention).toMatchObject([
+    { markerKey: "glucose_fasting", group: "risk" },
   ]);
 });

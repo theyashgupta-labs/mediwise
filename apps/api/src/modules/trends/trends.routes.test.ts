@@ -712,3 +712,38 @@ test("in the weekly 12-report fixture only rechecks of a watch or risk glucose v
   row.status = "risk";
   expect((await linked()).slice(-3)).toEqual(["optimal:false", "risk:true", "optimal:true"]);
 });
+
+test.each([true, false])("only an older flag affects verdict change (older=%s)", async (older) => {
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  const flagged = { ...glucose, value: 90, status: null };
+  const risk = { ...glucose, value: 130, status: "risk" as const };
+  store.rows.length = 0;
+  store.rows.push(
+    { reportId: ids.first, ...(older ? flagged : risk) },
+    { reportId: ids.second, ...(older ? risk : flagged) },
+  );
+  const { body } = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(body.groups).toMatchObject([
+    {
+      rows: [
+        {
+          statusA: older ? "unknown" : "risk",
+          statusB: older ? "risk" : "unknown",
+          verdictChange: older ? "worsened" : "same",
+        },
+      ],
+    },
+  ]);
+  const trend = await json(`/trends/glucose_fasting?profileId=${ids.profile}`);
+  const band = { low: 70, high: 99 };
+  expect(trend.body).toMatchObject({
+    direction: older ? "worsening" : "improving",
+    calibratedRange: older ? band : null,
+    points: [{ calibratedRange: older ? null : band }, { calibratedRange: older ? band : null }],
+  });
+});
