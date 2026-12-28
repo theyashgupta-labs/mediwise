@@ -506,6 +506,34 @@ describe("white cell percentages and counts", () => {
   const high = { ...count, rawName: "Absolute neutrophil count", value: 12 };
   const low = { ...count, value: 0.8 };
 
+  test("an identical band percentage cannot clear an unread plain percentage", () => {
+    const values = [
+      { ...percent, value: 55, labLow: 70, labHigh: 40 },
+      { rawName: "Neutrophils (Band)", value: 55, unit: "%", labLow: 40, labHigh: 70 },
+    ];
+    const { output, whiteCells } = assessReport({
+      profile: { ageYears: 8, sex: "male", ancestry: "unknown" },
+      values,
+    });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_pct", status: "unknown" }]);
+    expect(whiteCells.get(1)?.status).toBe("unknown");
+  });
+
+  test("a doubtful urgent reading keeps a moved count unchecked in either order", () => {
+    const hb = { rawName: "Hemoglobin", value: 5, unit: "g/dL", doubtfulRange: true };
+    const moved = { ...count, labLow: 2, labHigh: 7 };
+    for (const values of [
+      [hb, moved],
+      [moved, hb],
+    ]) {
+      const { whiteCells } = assessReport({
+        profile: { ageYears: 30, sex: "other", ancestry: "unknown" },
+        values,
+      });
+      expect(whiteCells.get(values.indexOf(moved))?.status).toBe("unknown");
+    }
+  });
+
   test("an unchecked first percentage keeps a child's optimal repeat unchecked", () => {
     const values = [
       { ...percent, value: 55, labLow: 70, labHigh: 40 },
@@ -1087,6 +1115,42 @@ describe("reports with unread ranges and repeats", () => {
   const ferritin = { rawName: "Ferritin", unit: "ng/mL", value: 20 };
   const unread = { ...ferritin, labLow: 30, labHigh: 13 };
   const valid = { ...ferritin, labLow: 13, labHigh: 150 };
+
+  const reactive = { rawName: "HBsAg", value: "Reactive" };
+
+  test("a reactive HBsAg repeat keeps the first result and warns about the repeat", () => {
+    const first = { ...reactive, value: "Non-reactive" };
+    const output = runEngine({ profile, values: [first, reactive] });
+    expect(output.markers).toMatchObject([{ value: "Non-reactive", status: "optimal" }]);
+    expect(output).toEqual({
+      ...runEngine({ profile, values: [first] }),
+      verdict:
+        "1 of 1 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
+    });
+  });
+
+  test("reactive HBsAg does not add a watch blood pressure reading", () => {
+    const pressure = { rawName: "Systolic blood pressure", value: 135, unit: "mmHg" };
+    expect(assessReport({ profile, values: [reactive, pressure] }).readings).toEqual([]);
+  });
+
+  test("a doubtful reactive HBsAg leaves a moved neutrophil count optimal", () => {
+    const values = [
+      { ...reactive, doubtfulRange: true },
+      { rawName: "Neutrophils", value: 4.2, unit: "10^3/µL", labLow: 2, labHigh: 7 },
+    ];
+    expect(assessReport({ profile, values }).whiteCells.get(1)?.status).toBe("optimal");
+  });
+
+  test("a watch vital stays in the report readings alongside urgent hemoglobin", () => {
+    const values = [
+      { rawName: "Hemoglobin", value: 5, unit: "g/dL" },
+      { rawName: "Systolic blood pressure", value: 135, unit: "mmHg" },
+    ];
+    expect(assessReport({ profile, values }).readings).toContainEqual(
+      expect.objectContaining({ markerKey: "systolic_bp", status: "watch" }),
+    );
+  });
 
   test("unchecked numeric ferritin carries its core weight only in means with checked markers", () => {
     const tibc = { rawName: "TIBC", value: 300, unit: "µg/dL" };

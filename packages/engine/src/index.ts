@@ -14,7 +14,7 @@ import type {
   EngineValue,
   MarkerResult,
 } from "./types.js";
-import { doctorAdvice, writeVerdict } from "./verdict.js";
+import { doctorAdvice, urgentWithoutRange, writeVerdict } from "./verdict.js";
 
 const bmi = derived.find(({ key }) => key === "bmi")!;
 
@@ -138,7 +138,8 @@ function assessLabs(input: EngineInput) {
     const canPromote =
       item.whiteCell?.qualified === false && primary?.whiteCell?.qualified === false;
     const hiddenFlag = abnormal(row.result)
-      ? primary && !abnormal(primary.result) && !canPromote
+      ? (item.doubtfulRange && urgentWithoutRange(row.result)) ||
+        (primary && !abnormal(primary.result) && !canPromote)
       : item.doubtfulRange ||
         (row.result.status === "optimal" && row.result.calibrated?.source === "lab");
     return {
@@ -169,7 +170,7 @@ function assessLabs(input: EngineInput) {
     if (
       result.status === "optimal" &&
       first?.result.status === "unknown" &&
-      !(first.unreadableLabRange && sameReading(first.result, result))
+      (whiteCell.qualified || !first.unreadableLabRange || !sameReading(first.result, result))
     ) {
       uncheck(result);
     }
@@ -216,7 +217,12 @@ function assessLabs(input: EngineInput) {
       if (repeat.entry.key !== kept.entry.key) continue;
       const { status } = repeat.result;
       if (status === "unknown") continue;
-      if (status === "optimal" && !sameReading(kept.result, repeat.result)) continue;
+      if (
+        status === "optimal" &&
+        (repeat.whiteCell?.qualified || !sameReading(kept.result, repeat.result))
+      ) {
+        continue;
+      }
       if (best < 0 || severity[status] > severity[repeated[best]!.result.status]) best = j;
       if (status === "risk") break;
     }
@@ -306,7 +312,7 @@ export function assessReport(input: EngineInput) {
     patterns,
     doctorQuestions: buildDoctorQuestions(results, patterns),
   };
-  if (output.verdict.includes(doctorAdvice)) {
+  if (output.verdict.includes(doctorAdvice) || results.some(urgentWithoutRange)) {
     for (const { entry, result } of assessed) {
       if (!countsInScore(entry) && result.status === "watch") additional.push(result);
     }

@@ -112,10 +112,36 @@ test("an urgent limit checks hemoglobin without a printed or catalog range", () 
   expect(mixed.verdict).toBe(
     "1 of 2 markers sit in your calibrated ranges. Hemoglobin is the one to move first.",
   );
+});
+
+test("an urgent repeat keeps the first hemoglobin value and the unchecked warning", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const values = [
+    { rawName: "Fasting glucose", value: 300, unit: "mg/dL" },
+    { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 },
+    { rawName: "Hemoglobin", value: 5, unit: "g/dL" },
+  ];
+  const output = runEngine({ profile, values });
+  expect(output.markers[1]).toMatchObject({
+    markerKey: "hemoglobin",
+    value: 14,
+    status: "optimal",
+  });
+  expect(output.verdict).toContain("Markers that we could not check: 1.");
+});
+
+test("urgent blood pressure keeps the unchecked warning alongside a child's lab result", () => {
+  const profile = { ageYears: 8, sex: "other", ancestry: "unknown" } as const;
   const pressure = { rawName: "Systolic blood pressure", value: 190, unit: "mmHg" };
-  const child = { ...profile, ageYears: 8 };
-  expect(runEngine({ profile: child, values: [], measurements: [pressure] }).verdict).toBe(
+  const potassium = { rawName: "Potassium", value: 6, unit: "mmol/L", labLow: 3.5, labHigh: 5 };
+  const output = runEngine({ profile, values: [potassium, pressure] });
+  expect(output.markers[1]).toMatchObject({ status: "risk", calibrated: null });
+  expect(output.verdict).toContain("Markers that we could not check: 1.");
+  expect(runEngine({ profile, values: [pressure] }).verdict).toBe(
     "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report.",
+  );
+  expect(runEngine({ profile, values: [], measurements: [pressure] }).verdict).toBe(
+    "Markers in your calibrated ranges: 0 of 1. Ask your doctor to read the full report. Markers that we could not check: 1.",
   );
 });
 
