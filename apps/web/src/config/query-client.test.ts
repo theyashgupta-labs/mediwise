@@ -104,6 +104,53 @@ test("two observed trends lists finish their outage 401 retries without a loop",
   }
 });
 
+test("a refused marker restarts a trends list retrying its first load after a 500", async () => {
+  const queryKey = ["trends", "p1"];
+  const failure = new ProblemError("Server error", 500);
+  let finishRetry!: (values: number[]) => void;
+  const retry = new Promise<number[]>((resolve) => {
+    finishRetry = resolve;
+  });
+  const queryFn = vi
+    .fn(async () => [7])
+    .mockRejectedValueOnce(failure)
+    .mockReturnValueOnce(retry);
+  vi.useFakeTimers();
+  const observer = new QueryObserver(queryClient, {
+    queryKey,
+    queryFn,
+    retry: 1,
+    retryDelay: 1_000,
+  });
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(observer.getCurrentResult()).toMatchObject({
+      data: undefined,
+      fetchStatus: "fetching",
+      failureCount: 1,
+      failureReason: failure,
+    });
+
+    const refused = new ProblemError("Forbidden", 403);
+    await expect(
+      dropCachedCopies(queryClient, ["markers", "r1", "tsh"], Promise.reject(refused)),
+    ).rejects.toBe(refused);
+    expect(queryFn).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observer.getCurrentResult().data).toEqual([7]);
+
+    finishRetry([3]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryClient.getQueryData(queryKey)).toEqual([7]);
+  } finally {
+    unsubscribe();
+    vi.useRealTimers();
+  }
+});
+
 test.each(["loaded", "pending"])(
   "a refused marker clears and refetches a %s trends list for its observer",
   async (state) => {

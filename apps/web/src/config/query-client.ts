@@ -114,12 +114,13 @@ export async function dropCachedCopies<T>(
     const copies = client.getQueryCache().findAll({
       predicate: (query) => {
         const [prefix] = query.queryKey;
-        const { data, fetchStatus, fetchFailureCount } = query.state;
+        const { data, fetchStatus, fetchFailureReason } = query.state;
         return (
           (prefix === "trends" || prefix === "markers") &&
           query.queryHash !== sourceHash &&
           data !== null &&
-          (data !== undefined || (fetchStatus === "fetching" && fetchFailureCount === 0))
+          (data !== undefined ||
+            (fetchStatus === "fetching" && !hasRefusalStatus(fetchFailureReason)))
         );
       },
     });
