@@ -223,7 +223,11 @@ export function settleStored(
     const question = reopened?.askDoctor ?? storedFindingQuestion(finding, current);
     if (!question) continue;
     const others = quotes.filter(({ id }) => id !== finding.citedStudyIds[0]);
-    const subjects = [...settlements, ...others];
+    const subjects = [
+      ...settlements,
+      ...others,
+      ...states.flatMap(({ settlement }) => (settlement?.markerKey ? [settlement] : [])),
+    ];
     if (droppedStudyQuestions([question], [], subjects).length) onTop.add(question);
   }
   let doctorQuestions = openQuestions(

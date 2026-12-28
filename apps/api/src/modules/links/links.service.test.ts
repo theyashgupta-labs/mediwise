@@ -177,6 +177,50 @@ const question =
 
 const sixQuestions = ["One?", "Two?", "Three?", "Four?", "Five?", "Six?"];
 
+test.each([
+  { name: "settleStored", settle: settleStored },
+  { name: "settleReport", settle: settleReport },
+])("$name keeps the scan question outside the limit when uric acid rises again", ({ settle }) => {
+  const impression = "Uric acid calculus in the left kidney.";
+  const study = { ...originalStudy, bodyRegion: "Abdomen", impression };
+  const urate = {
+    ...risk.markers[0]!,
+    markerKey: "uric_acid",
+    value: 9.5,
+    unit: "mg/dL",
+    calibratedHigh: 7,
+  };
+  const current = { ...risk, studies: [study], markers: [urate] };
+  const later = [
+    { ...optimal, studies: [], markers: [{ ...urate, value: 5, status: "optimal" as const }] },
+    { ...newerRisk, studies: [], markers: [urate] },
+  ];
+  const findings = [
+    {
+      ...storedAlert,
+      title: `Your ultrasound report says: "${impression}"`,
+      body: "Ask your doctor about this line of the report.",
+    },
+    {
+      ...storedRisk.findings[0]!,
+      title: "Uric acid 9.5 mg/dL has risk status",
+      citedKeys: [urate.markerKey],
+    },
+  ];
+  const studyQuestion = `My ultrasound report says: "${impression}" What does this line mean for me?`;
+  const markerQuestion = "My Uric acid is 9.5 mg/dL. Should we retest or investigate?";
+  const result = settle(
+    earlierId,
+    { current, later, typicalGap: null },
+    { findings, doctorQuestions: [studyQuestion, ...sixQuestions], narrative: null },
+  );
+  expect(result.doctorQuestions).toEqual([
+    studyQuestion,
+    ...sixQuestions.slice(0, 5),
+    markerQuestion,
+  ]);
+});
+
 describe("stored X-ray and CT alerts with the same impression", () => {
   const xray = {
     ...originalStudy,
