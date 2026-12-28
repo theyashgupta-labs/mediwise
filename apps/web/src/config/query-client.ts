@@ -14,8 +14,16 @@ function markQueriesStale(meta: MutationMeta | undefined) {
   }
 }
 
+const nonRetryableStatuses = new Set([400, 403, 404, 409, 422, 429]);
+
+function shouldRetryQuery(failureCount: number, error: unknown) {
+  if (failureCount >= 3) return false;
+  if (typeof error !== "object" || error === null || !("status" in error)) return true;
+  return typeof error.status !== "number" || !nonRetryableStatuses.has(error.status);
+}
+
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30_000 } },
+  defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetryQuery } },
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _result, mutation) => markQueriesStale(mutation.meta),
     onError: (_error, _variables, _result, mutation) => markQueriesStale(mutation.meta),
@@ -46,7 +54,7 @@ export function ensureLoaderQuery<TData, TKey extends QueryKey>(
     type: "inactive",
     predicate: (query) => query.state.status === "error" && query.state.data === undefined,
   });
-  const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
+  const retry = options.retry ?? queryClient.getDefaultOptions().queries?.retry ?? shouldRetryQuery;
   const pending = queryClient.ensureQueryData({ ...options, retry });
   const query = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
   if (query) loaderQueries.add(query);
