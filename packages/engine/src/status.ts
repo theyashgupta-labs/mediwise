@@ -1,6 +1,7 @@
 import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import {
+  isCountMarker,
   isPrintedSpelling,
   isReversedRange,
   isWhiteCell,
@@ -349,7 +350,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
     if (item.printed && status === "optimal") {
       if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
         status = "unknown";
-        calibrated = null;
+        if (calibrated.source === "lab" || !isCountMarker(entry.key)) calibrated = null;
       } else if (item.flagged) {
         status = "unknown";
       }

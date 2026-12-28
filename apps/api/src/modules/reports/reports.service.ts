@@ -11,9 +11,12 @@ import {
   freeT4Question,
   hedgeStoredQuestion,
   hindiScoreFormula,
+  isCountMarker,
   isFlaggedOptimal,
   isLabEcg,
+  isPrintedCountUnit,
   isReversedRange,
+  isWhiteCell,
   labRangeUnitChanged,
   localizeAlertText,
   localizeFollowUp,
@@ -555,7 +558,16 @@ export function egfrEquation(rawName: string) {
   return egfrEquations.find(([, pattern]) => pattern.test(rawName))?.[0] ?? null;
 }
 
-function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
+function countFamily(key: string) {
+  return key.replace(/_(pct|abs)$/, "");
+}
+
+function toMarkerRow(
+  row: StoredMarker,
+  entry: Marker,
+  locale: TextLocale,
+  printedCountFamilies: Set<string>,
+) {
   const { labRangeLow: low, labRangeHigh: high } = row;
   const changedUnit = labRangeUnitChanged(row);
   return {
@@ -573,7 +585,10 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
-    ...(isFlaggedOptimal(row) && { withheld: true }),
+    ...(isFlaggedOptimal(row) &&
+      !printedCountFamilies.has(countFamily(entry.key)) && {
+        withheld: true,
+      }),
     deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
     labRange: toRange(low, high),
     unreadLabRange:
@@ -608,6 +623,11 @@ function buildReportDetail(
   locale: TextLocale = "en",
   withheldFreeT4 = false,
 ) {
+  const printedCountFamilies = new Set<string>();
+  for (const { markerKey, printedUnit } of rows) {
+    if (!markerKey || !(isCountMarker(markerKey) || isWhiteCell(markerKey))) continue;
+    if (isPrintedCountUnit(printedUnit)) printedCountFamilies.add(countFamily(markerKey));
+  }
   const seen = new Set<string>();
   const mapped: { row: MarkerRow; entry: Marker; order: number }[] = [];
   const derivedRows: { row: MarkerRow; order: number }[] = [];
@@ -629,13 +649,16 @@ function buildReportDetail(
       continue;
     }
     if (row.derived && countsInScore(known.entry)) {
-      derivedRows.push({ row: toMarkerRow(row, known.entry, locale), order: known.order });
+      derivedRows.push({
+        row: toMarkerRow(row, known.entry, locale, printedCountFamilies),
+        order: known.order,
+      });
       continue;
     }
     if (seen.has(known.entry.key) && !showExtraWhiteCell(row)) continue;
     seen.add(known.entry.key);
     mapped.push({
-      row: toMarkerRow(row, known.entry, locale),
+      row: toMarkerRow(row, known.entry, locale, printedCountFamilies),
       entry: known.entry,
       order: known.order,
     });

@@ -379,6 +379,15 @@ test("the extraction allowance matches the request with a header, text and a sca
   expect(planned).toEqual(expected);
 });
 
+test("a small printed range prevents a move to the absolute neutrophil count", () => {
+  const row = { rawName: "Neutrophils", value: 4, unit: "/cu.mm", pageIndex: 0 };
+  const aliases = markerAliases([
+    { ...row, referenceLow: 2, referenceHigh: 7 },
+    { ...row, value: 4000, referenceLow: 2000, referenceHigh: 7000 },
+  ]);
+  expect(aliases.byAlias).toEqual(["neutrophils_pct", "neutrophils_abs"]);
+});
+
 test("neutrophil percentages and counts get separate keys without Claude", () => {
   const aliases = markerAliases([
     { rawName: "Neutrophils", value: 60, unit: "%", pageIndex: 0 },
