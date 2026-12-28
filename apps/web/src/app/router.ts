@@ -1,5 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
+import { toast } from "sonner";
 import { LoadingState } from "@/common/components/loading-layout";
 import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
@@ -14,6 +15,9 @@ import { routeTree } from "@/routeTree.gen";
 
 const landingUrl = new URL(location.href);
 if (adoptLangParam(landingUrl)) history.replaceState(history.state, "", landingUrl);
+if (history.state?.signInRequired) {
+  history.replaceState({ ...history.state, signInRequired: undefined }, "");
+}
 
 export const router = createRouter({
   routeTree,
@@ -40,6 +44,7 @@ export function showStartupLoading(app: typeof router) {
 supabase.auth.onRefreshOutage(() => void router.invalidate());
 
 let lastUserId: string | undefined;
+let reloadTimer: number | undefined;
 
 function dropAccountData() {
   clearAskDraft();
@@ -50,10 +55,28 @@ function dropAccountData() {
   for (const query of queryClient.getQueryCache().getAll()) query.reset();
 }
 
+function revealSignIn() {
+  toast.dismiss();
+  if (document.querySelector("[data-sonner-toast]")) requestAnimationFrame(revealSignIn);
+  else showPage();
+}
+
+function showSignIn() {
+  if (document.documentElement.style.opacity !== "0") return;
+  const unsubscribe = router.subscribe("onResolved", ({ toLocation }) => {
+    if (toLocation.pathname !== "/login") return;
+    unsubscribe();
+    revealSignIn();
+  });
+  void router.navigate({ to: "/login", replace: true, state: { signInRequired: true } });
+}
+
 function changeAccount(id: string) {
   if (lastUserId && lastUserId !== id) {
     dropAccountData();
     queryClient.clear();
+    window.clearTimeout(reloadTimer);
+    reloadTimer = window.setTimeout(showSignIn, 10_000);
     if (location.pathname === "/ask") location.replace("/ask");
     else location.reload();
   }
@@ -123,7 +146,7 @@ window.addEventListener("pageshow", ({ persisted }) => {
   }, 10_000);
   const unsubscribe = router.subscribe("onResolved", ({ toLocation }) => {
     stopWaiting();
-    if (toLocation.pathname === "/login") showPage();
+    if (toLocation.pathname === "/login") revealSignIn();
     else location.replace("/login");
   });
   window.addEventListener("pagehide", stopWaiting);
@@ -131,6 +154,10 @@ window.addEventListener("pageshow", ({ persisted }) => {
 });
 
 declare module "@tanstack/react-router" {
+  interface HistoryState {
+    signInRequired?: boolean;
+  }
+
   interface Register {
     router: typeof router;
   }

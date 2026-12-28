@@ -13,11 +13,19 @@ vi.setConfig({ testTimeout: 15_000 });
 
 const { messages } = catalogs;
 
-vi.hoisted(() => window.history.replaceState(null, "", "/login?lang=hi&next=%2Freports"));
+vi.hoisted(() =>
+  window.history.replaceState(
+    { key: "sample01", __TSR_key: "sample01", __TSR_index: 1, signInRequired: true },
+    "",
+    "/login?lang=hi&next=%2Freports",
+  ),
+);
 
 afterEach(resetApp);
 
-test("a landing link with ?lang=hi opens the sign-in page in Hindi and drops the parameter", async () => {
+test("reloading login clears the account switch exception and adopts the landing language", async () => {
+  expect(window.history.state.signInRequired).toBeUndefined();
+  expect(router.state.location.state.signInRequired).toBeUndefined();
   fakeNetwork({ "GET /health": () => ({}) });
   await initializeLocale();
   render(

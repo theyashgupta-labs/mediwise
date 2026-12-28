@@ -55,7 +55,8 @@ export async function requireSession({ location }: { location: ParsedLocation })
 }
 
 /** Route guard: sends a signed-in user from a sign-in page to `/`. */
-export async function redirectIfSession() {
+export async function redirectIfSession({ location }: { location: ParsedLocation }) {
+  if (location.state.signInRequired) return;
   const { data } = await supabase.auth.getSession();
   if (data.session) throw redirect({ to: "/" });
 }
