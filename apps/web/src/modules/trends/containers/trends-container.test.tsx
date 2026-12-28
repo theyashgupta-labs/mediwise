@@ -176,13 +176,39 @@ test("a failed profile request offers a retry on /trends", async () => {
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
 
+const list = {
+  reportCount: 2,
+  categories: [{ key: "kidney", label: "Kidney" }],
+  markers: [marker(2)],
+  attention: [],
+};
+
+test.each([404, 403])(
+  "a trend that returns %i stays out of the list after a 500",
+  async (status) => {
+    let failed = false;
+    familyNetwork({
+      "GET /trends": () => (failed ? problem(500) : list),
+      "GET /trends/marker_2": () => problem(status),
+    });
+    const { navigate } = await renderApp("/trends");
+    expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+    await navigate("/trends/marker_2");
+    const title = status === 404 ? text.detail.emptyTitle : text.detail.loadError;
+    expect(await screen.findByText(title)).toBeTruthy();
+
+    failed = true;
+    await navigate("/trends");
+    expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+    const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+    expect(trends?.error).toMatchObject({ status: 500 });
+    expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+    expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+  },
+);
+
 async function loadTrends() {
-  const list = {
-    reportCount: 2,
-    categories: [{ key: "kidney", label: "Kidney" }],
-    markers: [marker(2)],
-    attention: [],
-  };
   let status = 0;
   let requests = 0;
   const reply = () => {

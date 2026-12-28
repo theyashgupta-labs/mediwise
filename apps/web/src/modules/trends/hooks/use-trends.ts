@@ -1,4 +1,5 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { dropTrendsList } from "@/common/utils/drop-trends-list";
 import { ensureLoaderQuery } from "@/config/query-client";
 import { loadActiveProfile } from "@/modules/profiles";
 import { getTrend, getTrends } from "../api";
@@ -26,7 +27,7 @@ export function useTrends(profileId: string | undefined) {
 export function useTrend(profileId: string | undefined, markerKey: string) {
   return useQuery({
     queryKey: ["trends", profileId, markerKey],
-    queryFn: () => getTrend(profileId ?? "", markerKey),
+    queryFn: ({ client }) => dropTrendsList(client, getTrend(profileId ?? "", markerKey)),
     enabled: Boolean(profileId),
   });
 }

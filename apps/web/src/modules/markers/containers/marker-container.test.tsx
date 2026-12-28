@@ -85,6 +85,45 @@ test("a marker page that returns 404 keeps the active profile", async () => {
   expect(switcherText()).not.toContain(memberProfile.name);
 });
 
+test("a missing report marker stays out of the trends list after a 500", async () => {
+  const missingReportId = "00000000-0000-4000-8000-0000000000c2";
+  const missingPath = `/reports/${missingReportId}/markers/tsh`;
+  const list = {
+    reportCount: 2,
+    categories: [{ key: "thyroid", label: "Thyroid" }],
+    markers: [
+      {
+        ...markerPage.marker,
+        category: "thyroid",
+        points: [{ value: 2 }, { value: 3 }],
+        labCount: 1,
+        latestStatus: "optimal",
+        change: { absolute: 1, percent: 50 },
+        direction: "stable",
+      },
+    ],
+    attention: [],
+  };
+  let failed = false;
+  familyNetwork({
+    "GET /trends": () => (failed ? problem(500) : list),
+    [`GET ${missingPath}`]: () => problem(404),
+  });
+  const { navigate } = await renderApp("/trends");
+  expect((await screen.findByTestId("trend-row")).textContent).toContain(markerPage.marker.name);
+
+  await navigate(missingPath);
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+
+  failed = true;
+  await navigate("/trends");
+  expect(await screen.findByText(messages.en.trends.list.loadError)).toBeTruthy();
+  const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+  expect(trends?.error).toMatchObject({ status: 500 });
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(messages.en.trends.list.facts(1, 2))).toBeNull();
+});
+
 test("switching profile on a family member's marker page opens the new profile's reports", async () => {
   const requests = network(() => markerPage);
   await renderApp(path);

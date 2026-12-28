@@ -18,6 +18,8 @@ export function useDeleteReport() {
     networkMode: "always",
     onSuccess: (_data, id) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
+      queryClient.removeQueries({ queryKey: ["trends"] });
+      queryClient.removeQueries({ queryKey: ["markers"] });
       return Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["reports"],
