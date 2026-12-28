@@ -154,6 +154,38 @@ test("a dropped original leaves the failure message without a retry button", asy
   expect(screen.queryByRole("button", { name: messages.en.report.readAgain })).toBeNull();
 });
 
+test.each(["failed", "pending"])(
+  "a %s retry stays on the original report after navigation",
+  async (state) => {
+    const first = { ...report, status: "failed" };
+    const second = {
+      ...first,
+      id: "00000000-0000-4000-8000-0000000000c2",
+      error: "The sample report could not be read.",
+    };
+    familyNetwork({
+      [`GET /reports/${first.id}`]: () => first,
+      [`GET /reports/${second.id}`]: () => second,
+      [`POST /reports/${first.id}/retry`]: state === "pending" ? never : () => problem(500),
+    });
+    const { navigate } = await renderApp(`/reports/${first.id}`);
+    const retry = { name: messages.en.report.readAgain };
+    await userEvent.click(await screen.findByRole("button", retry));
+    if (state === "pending") {
+      await waitFor(() =>
+        expect(screen.getByRole("button", retry)).toHaveProperty("disabled", true),
+      );
+    } else {
+      await screen.findByText(messages.en.common.requestFailed);
+    }
+
+    await navigate(`/reports/${second.id}`);
+    await screen.findByText(second.error);
+    expect(screen.queryByText(messages.en.common.requestFailed)).toBeNull();
+    expect(screen.getByRole("button", retry)).toHaveProperty("disabled", false);
+  },
+);
+
 test("a failed report skips the list of reports to link", async () => {
   const requests = familyNetwork({
     [`GET /reports/${report.id}`]: () => ({ ...report, status: "failed" }),
