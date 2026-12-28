@@ -1,7 +1,7 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
 import { cystGone, daysBetween, sameStudy } from "./sequence.js";
-import { trendDirection, whiteCellRank } from "./status.js";
+import { rowTrendDirection, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Visit } from "./types.js";
 
 export const episodeWindowDays = 45;
@@ -97,7 +97,6 @@ function repeatedMarker(key: string, all: Point[]) {
   const last = points.at(-1);
   if (!first || !last || points.length < 2) return [];
   const lastRow = all.at(-1)!;
-  const optimal = { low: lastRow.calibratedLow, high: lastRow.calibratedHigh };
   return [
     {
       markerKey: key,
@@ -105,7 +104,7 @@ function repeatedMarker(key: string, all: Point[]) {
       unit,
       precision: entry.precision,
       points,
-      direction: trendDirection(entry.direction, first.value, last.value, entry.precision, optimal),
+      direction: rowTrendDirection(entry, first.value, last.value, lastRow),
     },
   ];
 }

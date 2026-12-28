@@ -1,6 +1,6 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import { isReversedRange } from "./normalise.js";
-import { storedDeviation, trendDirection, whiteCellRank } from "./status.js";
+import { rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
 export type AttentionVisit = Pick<Visit, "date" | "markers"> & { reportId: string };
@@ -105,13 +105,7 @@ function toItem(markerKey: string, all: Point[]) {
   const optimal = { low: last.row.calibratedLow, high: last.row.calibratedHigh };
   const direction =
     entry && previous
-      ? trendDirection(
-          entry.direction,
-          previous.row.value,
-          last.row.value,
-          entry.precision,
-          optimal,
-        )
+      ? rowTrendDirection(entry, previous.row.value, last.row.value, last.row)
       : "stable";
   const group =
     last.row.status === "risk"

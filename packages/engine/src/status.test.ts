@@ -5,6 +5,7 @@ import {
   assess,
   deviation,
   matchRange,
+  rowTrendDirection,
   selectRange,
   showExtraWhiteCell,
   trendDirection,
@@ -179,6 +180,25 @@ describe("deviation", () => {
     },
   );
 });
+
+test.each([
+  ["calcium", 9.5, 14, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 14, 5.5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 5.5, 5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 5.5, 5.46, "risk", "mg/dL", null, "stable"],
+  ["calcium", 5, 5.5, "risk", "mg/dL", null, "stable"],
+  ["calcium", 9.5, 5.5, "watch", "mg/dL", null, "stable"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "stable"],
+  ["calcium", 2.4, 2, "risk", "mmol/L", null, "stable"],
+  ["phosphorus", 4, 1, "risk", "mg/dL", null, "stable"],
+] as const)(
+  "%s moving from %s to %s with %s status in %s and upper bound %s reads %s",
+  (name, from, to, status, unit, calibratedHigh, expected) => {
+    const row = { status, unit, calibratedLow: null, calibratedHigh };
+    expect(rowTrendDirection(findMarker(name)!, from, to, row)).toBe(expected);
+  },
+);
 
 describe("trendDirection", () => {
   const band = { low: 135, high: 145 };

@@ -34,6 +34,208 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  const watchA1c = row("hba1c", 6.2, "watch", [null, 5.6], "%");
+  const riskA1c = row("hba1c", 7, "risk", [null, 5.6], "%");
+  const watchGlucose = row("glucose_fasting", 110, "watch", [70, 99], "mg/dL");
+
+  test("iron deficiency clears when ferritin crosses high and haemoglobin and MCV recover", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("ferritin", 8, "risk", [45, 200], "ng/mL"),
+        row("hemoglobin", 9.5, "risk", [12, 16], "g/dL"),
+        row("mcv", 72, "risk", [83, 101], "fL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("ferritin", 420, "risk", [45, 200], "ng/mL"),
+        row("hemoglobin", 12.8, "optimal", [12, 16], "g/dL"),
+        row("mcv", 85, "optimal", [83, 101], "fL"),
+      ]),
+    ];
+    expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("cleared");
+  });
+
+  test("reversing TSH and free T4 clears hyperthyroidism and adds overt hypothyroidism", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("tsh", 0.02, "risk", [0.45, 4.12], "µIU/mL"),
+        row("free_t4", 2.4, "risk", [0.9, 1.7], "ng/dL"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("tsh", 18, "risk", [0.45, 4.12], "µIU/mL"),
+        row("free_t4", 0.6, "risk", [0.9, 1.7], "ng/dL"),
+      ]),
+    ];
+    expect(trend(visits, "hyperthyroidism")?.change).toBe("cleared");
+    expect(trend(visits, "overt_hypothyroidism")?.change).toBe("new");
+  });
+
+  test.each([
+    [50, "worsening"],
+    [44, "worsening"],
+    [125.4, "stable"],
+  ] as const)("glucose from 125 watch to %s risk makes prediabetes %s", (value, expected) => {
+    const steady = { ...watchA1c, value: 6 };
+    const visits = [
+      visit("a", "2026-01-05", [steady, { ...watchGlucose, value: 125 }]),
+      visit("b", "2026-03-05", [steady, { ...watchGlucose, value, status: "risk" }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe(expected);
+  });
+
+  test("prediabetes stays stable when glucose recovers but HbA1c worsens within watch", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        { ...watchA1c, value: 5.9 },
+        { ...watchGlucose, value: 105 },
+      ]),
+      visit("b", "2026-03-05", [
+        { ...watchA1c, value: 6.3 },
+        { ...watchGlucose, value: 95, status: "optimal" },
+      ]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
+  test("HbA1c leaving the watch band upward worsens prediabetes while glucose stays high", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [riskA1c]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+  });
+
+  test("a worse calcium exit outweighs an improving ALP exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        lowVitaminD,
+        highPth,
+        row("calcium", 8.3, "watch", [8.6, 10.2], "mg/dL"),
+        row("alp", 420, "risk", [null, 400], "U/L"),
+      ]),
+      visit("b", "2026-03-05", [
+        row("calcium", 14, "risk", [8.6, 10.2], "mg/dL"),
+        row("alp", 350, "optimal", [null, 400], "U/L"),
+      ]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test.each([
+    { glucose: "absent", before: [], after: [] },
+    {
+      glucose: "improving",
+      before: [watchGlucose],
+      after: [row("glucose_fasting", 90, "optimal", [70, 99], "mg/dL")],
+    },
+  ])("only worsening HbA1c is linked when glucose is $glucose", ({ before, after }) => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, ...before]),
+      visit("b", "2026-03-05", [riskA1c, ...after]),
+    ];
+    expect(trend(visits, "prediabetes")).toMatchObject({
+      change: "worsening",
+      matched: [{ markerKey: "hba1c", value: 7, reportId: "b" }],
+    });
+  });
+
+  test("worsening homocysteine still holds its condition when B12 clears the pattern", () => {
+    const visits = [
+      visit("a", "2026-01-05", [homocysteine(18), b12(300)]),
+      visit("b", "2026-03-05", [homocysteine(22), b12(520)]),
+    ];
+    expect(trend(visits, "b12_deficiency")?.change).toBe("cleared");
+  });
+
+  test("a wider ALP range leaves the bone pattern stable with PTH and cleared without it", () => {
+    const alp = row("alp", 420, "risk", [null, 400], "U/L");
+    const later = visit("b", "2026-03-05", [row("alp", 430, "optimal", [null, 500], "U/L")]);
+    const before = (...extra: VisitMarker[]) =>
+      visit("a", "2026-01-05", [lowVitaminD, alp, ...extra]);
+    expect(trend([before(highPth), later], "vitamin_d_bone")?.change).toBe("stable");
+    expect(trend([before(), later], "vitamin_d_bone")).toMatchObject({
+      change: "cleared",
+      matched: [{ markerKey: "vitamin_d" }, { markerKey: "alp", value: 420, reportId: "a" }],
+    });
+  });
+
+  test("an exit in a different unit does not count as improvement", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [row("glucose_fasting", 5, "optimal", [4, 6], "mmol/L")]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
+  test.each([
+    [true, "worsening"],
+    [false, "new"],
+  ] as const)("uses flagged PTH as the baseline with ALP present = %s", (withAlp, expected) => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("vitamin_d", 12, "risk", [30, 60], "ng/mL"),
+        { ...highPth, value: 80 },
+        ...(withAlp ? [row("alp", 150, "watch", [40, 130], "U/L")] : []),
+      ]),
+      visit("b", "2026-02-05", [
+        row("vitamin_d", 40, null, [30, 60], "ng/mL"),
+        { ...highPth, value: 60, status: null },
+      ]),
+      visit("c", "2026-03-05", [highPth]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe(expected);
+  });
+
+  test("B12 recovery clears the pattern even when homocysteine is flagged", () => {
+    const visits = [
+      visit("a", "2026-01-05", [homocysteine(18), b12(300)]),
+      visit("b", "2026-02-05", [{ ...homocysteine(8), status: null }, b12(520)]),
+    ];
+    expect(trend(visits, "b12_deficiency")?.change).toBe("cleared");
+  });
+
+  test.each([
+    [100, "optimal", "cleared"],
+    [200, "watch", "improving"],
+  ] as const)("after flagged HDL, triglycerides at %i (%s) give %s", (value, status, expected) => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("triglycerides", 300, "risk", [null, 150], "mg/dL"),
+        row("hdl_cholesterol", 44, "optimal", [40, null], "mg/dL"),
+      ]),
+      visit("b", "2026-02-05", [row("hdl_cholesterol", 45, null, [40, null], "mg/dL")]),
+      visit("c", "2026-03-05", [row("triglycerides", value, status, [null, 150], "mg/dL")]),
+    ];
+    expect(trend(visits, "insulin_resistance")?.change).toBe(expected);
+  });
+
+  test("a flagged glucose exit cannot improve a continuing prediabetes pattern", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [{ ...watchGlucose, value: 90, status: null }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("stable");
+  });
+
+  test("an intervening flag cannot erase the baseline for a worsening exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c]),
+      visit("b", "2026-02-05", [{ ...watchA1c, value: 5.5, status: null }]),
+      visit("c", "2026-03-05", [riskA1c]),
+    ];
+    expect(trend(visits, "prediabetes")).toMatchObject({
+      change: "worsening",
+      matched: [{ markerKey: "hba1c", value: 7, reportId: "c" }],
+    });
+  });
+
+  test("a flagged glucose reading cannot hide a worsening HbA1c exit", () => {
+    const visits = [
+      visit("a", "2026-01-05", [watchA1c, watchGlucose]),
+      visit("b", "2026-03-05", [riskA1c, { ...watchGlucose, value: 90, status: null }]),
+    ];
+    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+  });
+
   test("a retained risk precedes watch patterns without changing their order", () => {
     const visits = [
       visit("a", "2026-01-01", [homocysteine(18), b12(300)]),
@@ -174,6 +376,15 @@ describe("buildPatternTrends", () => {
         row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL"),
       ]),
       visit("b", "2026-03-05", [row("calcium", 5.5, "risk", [null, null], "mg/dL")]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
+  });
+
+  test("a further fall in critical calcium worsens a retained low calcium match", () => {
+    const calcium = (value: number) => row("calcium", value, "risk", [null, null], "mg/dL");
+    const visits = [
+      visit("a", "2026-01-05", [lowVitaminD, calcium(5.5)]),
+      visit("b", "2026-03-05", [calcium(5)]),
     ];
     expect(trend(visits, "vitamin_d_bone")?.change).toBe("worsening");
   });
