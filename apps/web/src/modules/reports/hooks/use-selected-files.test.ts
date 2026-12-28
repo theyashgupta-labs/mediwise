@@ -17,6 +17,7 @@ test("HEIC photos are refused with or without a browser type", () => {
 });
 
 test("PDFs and photos in one upload have no errors", () => {
+  expect(fileErrors([])).toEqual([]);
   expect(fileErrors([file("a.pdf", "application/pdf")])).toEqual([]);
   expect(
     fileErrors([
