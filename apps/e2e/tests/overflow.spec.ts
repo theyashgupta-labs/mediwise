@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { adminUserId, apiEnv, apiPort, webOrigin } from "../local-env";
 import { runCommand } from "../run-command";
+import { callApi, newEmail, signUp } from "./report-setup";
 
 type Failure = { key?: string; message: string };
 
@@ -404,6 +405,42 @@ async function sweep(page: Page, width: number, failures: Failure[]) {
     if (!covered.has(route) && !unreachable.has(route))
       failures.push({ message: `${width}px missing case for ${route}` });
 }
+
+test("phone settings show both labels and the full email for long values", async ({ page }) => {
+  const email = `very.long.identity.address.for.testing.${newEmail()}`;
+  const name = "Alexandria Winterberry Meadowbrook Silverleaf Greenwood Summerfield";
+  const { token } = await signUp(page, 0, email);
+  const response = await callApi("PATCH", "/me", token, { name });
+  expect(response.status).toBe(200);
+
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/settings");
+  const identity = page.getByRole("region", { name: "Identity" });
+  await settled(page, "/settings", identity.getByText(email, { exact: true }));
+  for (const [label, value] of Object.entries({ Name: name, Email: email })) {
+    const caption = identity.getByText(label, { exact: true });
+    const field = identity.getByText(value, { exact: true });
+    await expect(field).toBeInViewport({ ratio: 1 });
+    const left = await field.evaluate((node) => node.getBoundingClientRect().left);
+    const box = await caption.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      return { right: rect.right, textRight: text.right, fits: text.width <= rect.width + 0.5 };
+    });
+    expect.soft(box.fits, label).toBe(true);
+    expect.soft(Math.max(box.right, box.textRight), label).toBeLessThanOrEqual(left);
+    if (label === "Email") {
+      const fits = await field.evaluate(
+        (node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
+      );
+      expect(fits).toBe(true);
+    }
+  }
+  const root = page.locator("html");
+  expect(await root.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
 
 test("every phone route and edit form fits its viewport and cards", async ({ browser }) => {
   test.setTimeout(480_000);

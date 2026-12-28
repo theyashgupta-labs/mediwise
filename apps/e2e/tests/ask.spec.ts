@@ -1,29 +1,8 @@
 import { expect, type Locator, type Page, type Request, test } from "@playwright/test";
 import { apiPort } from "../local-env";
-import { callApi, createMember, readReport, sample, signUp } from "./report-setup";
+import { prepareChat, sample, signUp } from "./report-setup";
 
 const member = "Ask Member";
-
-async function prepareChat(page: Page, previous: string[]) {
-  const { token, profileId } = await createMember(page, 3, {
-    name: member,
-    dateOfBirth: "1965-04-12",
-    sex: "male",
-  });
-  const reportId = await readReport(token, profileId);
-  for (const question of previous) {
-    const reply = await callApi("POST", `/profiles/${profileId}/questions`, token, {
-      question,
-      reportId,
-    });
-    expect(reply.status).toBe(201);
-  }
-  const account = await callApi("GET", "/me", token);
-  expect(account.status).toBe(200);
-  expect(await account.json()).toMatchObject({ credits: 2, questionsLeft: 5 - previous.length });
-  await page.evaluate((id) => localStorage.setItem("activeProfileId", id), profileId);
-  return reportId;
-}
 
 async function expectReply(reportId: string, scope: Page | Locator, question: string) {
   const item = scope.getByTestId("assistant-item").filter({ hasText: question });
