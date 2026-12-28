@@ -23,13 +23,17 @@ type Latest = Map<
   { reportId: string; row: VisitMarker & { value: number }; flagged: boolean }
 >;
 
-/** Apply the fallback's preference for assessed points at the cutoff as well as at the end. */
-function latestOf(series: ReturnType<typeof seriesOf>, before?: string): Latest {
+function latestOf(
+  series: ReturnType<typeof seriesOf>,
+  before?: string,
+  preferAssessed = false,
+): Latest {
   const latest: Latest = new Map();
   for (const [markerKey, points] of series) {
-    const last =
-      points.findLast(({ date, flagged }) => !flagged && (!before || date < before)) ??
-      points.findLast(({ date }) => !before || date < before);
+    const assessed = preferAssessed
+      ? points.findLast(({ date, flagged }) => !flagged && (!before || date < before))
+      : undefined;
+    const last = assessed ?? points.findLast(({ date }) => !before || date < before);
     if (last) {
       latest.set(markerKey, {
         reportId: last.reportId,
@@ -83,11 +87,25 @@ function directionOf(comparison: ReturnType<typeof comparisonOf>) {
     : trendDirection(entry.direction, from, to, entry.precision, { low: null, high: null });
 }
 
-function flaggedCondition(condition: MatchedCondition, latest: Latest) {
-  return (
-    latest.get(condition.markerKey)?.flagged ||
-    (condition.unit === "ratio" && latest.get("hdl_cholesterol")?.flagged)
-  );
+function flaggedMove(condition: MatchedCondition, previous: Latest, latest: Latest) {
+  const moved = (key: string) => {
+    const point = latest.get(key);
+    return point?.flagged && point.row.value !== previous.get(key)?.row.value;
+  };
+  return moved(condition.markerKey) || (condition.unit === "ratio" && moved("hdl_cholesterol"));
+}
+
+/** Would the pattern still hold if only the assessed readings had changed? */
+function matchesWithoutNewFlags(previous: Latest, latest: Latest) {
+  let assessed: Latest | undefined;
+  for (const [marker, point] of latest) {
+    const prior = previous.get(marker);
+    if (!point.flagged || point.row === prior?.row) continue;
+    assessed ??= new Map(latest);
+    if (prior) assessed.set(marker, prior);
+    else assessed.delete(marker);
+  }
+  return assessed && new Set(evaluate(assessed).matches.map((match) => match.key));
 }
 
 function exitDirection(condition: MatchedCondition, previous: Latest, latest: Latest) {
@@ -95,7 +113,7 @@ function exitDirection(condition: MatchedCondition, previous: Latest, latest: La
   const move = directionOf(comparison);
   if (move === "worsening") return move;
   // The restored status is for pattern matching only. It cannot establish recovery.
-  if (flaggedCondition(condition, latest)) return "stable";
+  if (flaggedMove(condition, previous, latest)) return "stable";
   if (!comparison?.row) return move;
   if (roundsToNoChange(comparison.from, comparison.to, comparison.entry.precision)) return move;
   const from = previous.get(condition.markerKey)!.row.status;
@@ -110,7 +128,7 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   for (const condition of now.matched) {
     if (left.delete(condition.name)) {
       const move = directionOf(comparisonOf(condition, previous, latest));
-      if (move === "improving" && flaggedCondition(condition, latest)) continue;
+      if (move === "improving" && flaggedMove(condition, previous, latest)) continue;
       if (move) moves.add(move);
     } else {
       entered.push(condition);
@@ -142,7 +160,7 @@ function matchesOf(history: ReturnType<typeof seriesOf>, newest: string) {
   const latest = latestOf(history);
   const before = new Map(evaluate(previous).matches.map((match) => [match.key, match]));
   const { matches, partial } = evaluate(latest);
-  return { previous, latest, before, matches, partial };
+  return { previous, latest, before, matches, partial, warningsOnly: false };
 }
 
 function withReports(match: PatternMatch, latest: Latest) {
@@ -177,6 +195,13 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const newest = visits.at(-1)?.date ?? "";
   const hasPrevious = visits.some(({ date }) => date < newest);
   const sources = histories.map((history) => matchesOf(history, newest));
+  // An intervening flag is a valid baseline, but cannot hide a worsening assessed exit.
+  const fallback = sources[1];
+  if (fallback && [...fallback.previous.values()].some((point) => point.flagged)) {
+    const previous = latestOf(histories[1]!, newest, true);
+    const before = new Map(evaluate(previous).matches.map((match) => [match.key, match]));
+    sources.push({ ...fallback, previous, before, warningsOnly: true });
+  }
   const full = sources[0]!;
   const current = new Map<string, PatternTrend>();
   const cleared = new Map<string, PatternTrend>();
@@ -201,7 +226,8 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
     }
   }
 
-  for (const { before, latest, previous, partial } of sources) {
+  for (const { before, latest, previous, partial, warningsOnly } of sources) {
+    const withoutFlags = warningsOnly ? undefined : matchesWithoutNewFlags(previous, latest);
     for (const match of before.values()) {
       const remaining = partial.get(match.key);
       const selected = current.get(match.key);
@@ -224,9 +250,11 @@ export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
           ...withReports({ ...match, matched }, latest),
           change: "worsening",
         });
-      } else if (!selected && exited.some((item) => flaggedCondition(item, latest))) {
+      } else if (selected || warningsOnly) {
+        continue;
+      } else if (withoutFlags?.has(match.key)) {
         current.set(match.key, { ...withReports(match, previous), change: "stable" });
-      } else if (!selected && !cleared.has(match.key)) {
+      } else if (!cleared.has(match.key)) {
         cleared.set(match.key, { ...withReports(match, previous), change: "cleared" });
       }
     }

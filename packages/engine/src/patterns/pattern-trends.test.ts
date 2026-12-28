@@ -166,6 +166,48 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "prediabetes")?.change).toBe("stable");
   });
 
+  test.each([
+    [true, "worsening"],
+    [false, "new"],
+  ] as const)("uses flagged PTH as the baseline with ALP present = %s", (withAlp, expected) => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("vitamin_d", 12, "risk", [30, 60], "ng/mL"),
+        { ...highPth, value: 80 },
+        ...(withAlp ? [row("alp", 150, "watch", [40, 130], "U/L")] : []),
+      ]),
+      visit("b", "2026-02-05", [
+        row("vitamin_d", 40, null, [30, 60], "ng/mL"),
+        { ...highPth, value: 60, status: null },
+      ]),
+      visit("c", "2026-03-05", [highPth]),
+    ];
+    expect(trend(visits, "vitamin_d_bone")?.change).toBe(expected);
+  });
+
+  test("B12 recovery clears the pattern even when homocysteine is flagged", () => {
+    const visits = [
+      visit("a", "2026-01-05", [homocysteine(18), b12(300)]),
+      visit("b", "2026-02-05", [{ ...homocysteine(8), status: null }, b12(520)]),
+    ];
+    expect(trend(visits, "b12_deficiency")?.change).toBe("cleared");
+  });
+
+  test.each([
+    [100, "optimal", "cleared"],
+    [200, "watch", "improving"],
+  ] as const)("after flagged HDL, triglycerides at %i (%s) give %s", (value, status, expected) => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("triglycerides", 300, "risk", [null, 150], "mg/dL"),
+        row("hdl_cholesterol", 44, "optimal", [40, null], "mg/dL"),
+      ]),
+      visit("b", "2026-02-05", [row("hdl_cholesterol", 45, null, [40, null], "mg/dL")]),
+      visit("c", "2026-03-05", [row("triglycerides", value, status, [null, 150], "mg/dL")]),
+    ];
+    expect(trend(visits, "insulin_resistance")?.change).toBe(expected);
+  });
+
   test("a flagged glucose exit cannot improve a continuing prediabetes pattern", () => {
     const visits = [
       visit("a", "2026-01-05", [watchA1c, watchGlucose]),
