@@ -127,8 +127,10 @@ const numberWords = new RegExp(
   "g",
 );
 
+const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
+const bracket = new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g");
+
 function writtenSizesToDigits(sentence: string) {
-  const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
   const values = (text: string) => text.split(/[x×*]/).map(Number).join("x");
   return sentence
     .toLowerCase()
@@ -153,7 +155,7 @@ function writtenSizesToDigits(sentence: string) {
     .replace(/\bhalf a\b/g, "0.5")
     .replace(/-?\b(?:by|into|cross)\b-?/g, "x")
     .replace(
-      new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g"),
+      bracket,
       (text, first, repeat) => (repeat && values(first) === values(repeat) ? first : text),
     )
     .replace(/(?<![a-z])-?(cm|mm|(?:centi|milli)met(?:re|er))s?\b/g, (_, unit) => unit[0] + "m");
@@ -182,6 +184,10 @@ function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
   });
 }
 
+export function alertsAsPrinted(sentence: string) {
+  return studyAlertRules.some((rule) => saysPositive(rule, sentence, false));
+}
+
 /**
  * Finds the first printed sentence that marks a study as one to ask the doctor about, or undefined.
  *
@@ -192,11 +198,10 @@ function saysPositive(rule: AlertRule, sentence: string, readWords = true) {
  */
 export function alertLine(texts: (string | null | undefined)[]) {
   const sentences = sentencesOf(texts);
-  const firstAlert = (readWords: boolean) =>
-    sentences.find((sentence) =>
-      studyAlertRules.some((rule) => saysPositive(rule, sentence, readWords)),
-    );
-  return firstAlert(false) ?? firstAlert(true);
+  return (
+    sentences.find(alertsAsPrinted) ??
+    sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
+  );
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;

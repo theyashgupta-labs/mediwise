@@ -382,6 +382,33 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     });
   });
 
+  function twoReports(first: string, second: string, region = earlier.studies[0]!.bodyRegion) {
+    const base = { ...earlier.studies[0]!, bodyRegion: region, result: null };
+    const report = (impression: string) => ({ ...base, impression });
+    const current = { ...earlier, studies: [report(first)] };
+    const finding = { ...alert, citedStudyIds: [current.studies[0]!.id] };
+    return settleFinding(finding, current, [laterWith({ studies: [report(second)] })]);
+  }
+
+  const goneThenReason = "Left ovarian mass is no longer seen.\ndue to bowel gas.";
+
+  test.each([goneThenReason, `${goneThenReason}\nRight renal cyst of four cm.`])(
+    "a normal scan does not settle %j",
+    (first) => {
+      expect(twoReports(first, "Normal study.")?.state).not.toBe("settled");
+    },
+  );
+
+  test("a size in words between two masses does not take the earlier quote", () => {
+    const [left, right] = ["Mass in left kidney.", "Mass in right kidney."];
+    const result = twoReports(
+      `${left} Right renal cyst of four cm. ${right}`,
+      `Right renal cyst of 4 cm. ${right}`,
+      "Right kidney",
+    );
+    expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
+  });
+
   test.each(["4 cm", "four cm"])("a cyst of %s stated as gone still raises the alert", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
     expect(alertLine([line])).toBe(line);
