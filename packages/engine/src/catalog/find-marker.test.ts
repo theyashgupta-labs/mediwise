@@ -10,6 +10,29 @@ test("normalizeName lower-cases, strips punctuation and unit parentheses, and co
 });
 
 test.each([
+  "Insulin (PP)",
+  "Insulin PP",
+  "PP Insulin",
+  "Insulin - PP",
+  "Insulin (Post Prandial)",
+  "Insulin (Postprandial)",
+  "Cortisol (PM)",
+  "Cortisol PM",
+  "PM Cortisol",
+  "Cortisol - PM",
+  "Cortisol (4pm)",
+  "Cortisol (P.M.)",
+])("%j has no matching range in the catalog", (rawName) => {
+  expect(findMarker(rawName)).toBeUndefined();
+});
+
+test.each([
+  ["Insulin", "insulin_fasting"],
+  ["Insulin (Fasting)", "insulin_fasting"],
+  ["Cortisol", "cortisol"],
+  ["Cortisol (AM)", "cortisol"],
+  ["Cortisol (Random)", "cortisol"],
+  ["Vitamin D3", "vitamin_d"],
   ["Glycémie à jeun", "glucose_fasting"],
   ["Glukose nüchtern", "glucose_fasting"],
   ["Glucosa en ayunas", "glucose_fasting"],

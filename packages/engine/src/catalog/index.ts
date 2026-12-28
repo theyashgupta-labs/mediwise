@@ -97,6 +97,14 @@ export function fitsPanel(markerKey: string, panel?: string): boolean {
   return !isUrinePanel(panel) || markerKey.startsWith("urine_");
 }
 
+export function fitsName(markerKey: string, rawName: string): boolean {
+  if (markerKey === "insulin_fasting") {
+    return !/\b(pp|post ?prandial)\b/.test(normalizeName(rawName));
+  }
+  if (markerKey === "cortisol") return !/\b\d*p ?m\b/.test(normalizeName(rawName));
+  return true;
+}
+
 /**
  * Finds the catalog entry for a printed test name, inside its panel when the panel is known.
  *
@@ -115,6 +123,7 @@ export function findMarker(
       .find((entry) => entry !== undefined);
   }
   const entry = findAnyMarker(rawName) ?? findLabEcg(rawName);
+  if (entry && !fitsName(entry.key, rawName)) return undefined;
   if (typeof value !== "string" || !/smear/i.test(panel ?? "") || entry?.unit === "text") {
     return entry;
   }

@@ -346,8 +346,13 @@ describe("vitals and study measurements", () => {
   const cholesterol = { rawName: "Total cholesterol to HDL ratio", value: 3 };
   const acr = { rawName: "Urine albumin to creatinine ratio", value: 10, unit: "mg/g" };
   const egfr = { rawName: "eGFR", value: 95, unit: "mL/min/1.73m²" };
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
 
   test.each([
+    { first: glucose, value: 160, verdict: verdicts.outside },
+    { first: glucose, value: ">150", verdict: verdicts.unchecked },
+    { first: glucose, value: 95, verdict: verdicts.clear },
+    { first: glucose, value: 5, unit: "mmol/L", verdict: verdicts.clear },
     { first: homa, value: 4, verdict: verdicts.outside },
     { first: cholesterol, value: 6, verdict: verdicts.outside },
     { first: acr, value: 400, verdict: verdicts.outside },
@@ -376,15 +381,15 @@ describe("vitals and study measurements", () => {
     }
   });
 
-  test("post-meal insulin after optimal fasting insulin keeps the all-clear", () => {
+  test("post-meal insulin stays unmapped after fasting insulin", () => {
+    const postMeal = { rawName: "Insulin (PP)", value: 45, unit: "µIU/mL" };
     const output = runEngine({
       profile,
-      values: [
-        { rawName: "Insulin (Fasting)", value: 6, unit: "µIU/mL" },
-        { rawName: "Insulin (PP)", value: 45, unit: "µIU/mL" },
-      ],
+      values: [{ rawName: "Insulin Fasting", value: 6, unit: "µIU/mL" }, postMeal],
     });
-    expect(output.verdict).toBe(verdicts.clear);
+    expect(output.markers).toMatchObject([{ markerKey: "insulin_fasting", status: "optimal" }]);
+    expect(output.unmapped).toEqual([postMeal]);
+    expect(output.verdict).toBe(verdicts.unchecked);
   });
 
   test("a computed HOMA-IR in the risk band blocks the all-clear with optimal inputs", () => {

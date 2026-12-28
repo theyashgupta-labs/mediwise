@@ -3,6 +3,7 @@ import {
   catalogByKey,
   derived,
   findMarker,
+  fitsName,
   fitsPanel,
   markers,
   toCanonical,
@@ -523,7 +524,10 @@ export async function mapMarkers(
       marker.unit !== undefined &&
       entry !== undefined &&
       toCanonical(entry, 1, marker.unit) === undefined;
-    return entry && !unitMismatch && fitsPanel(entry.key, marker.panel)
+    return entry &&
+      !unitMismatch &&
+      fitsPanel(entry.key, marker.panel) &&
+      fitsName(entry.key, marker.rawName)
       ? { markerKey: entry.key, suggested: true }
       : { markerKey: null, suggested: false };
   });
