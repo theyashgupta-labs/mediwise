@@ -130,8 +130,13 @@ const auth = vi.hoisted(() => {
 
 vi.mock("@/lib/supabase", () => ({ supabase: { auth } }));
 
+const startTransitionWithoutProvider = router.startTransition;
+
 afterEach(() => {
   cleanup();
+  router.startTransition = startTransitionWithoutProvider;
+  document.documentElement.style.opacity = "";
+  localStorage.removeItem(auth.sessionStorageKey);
   auth.reset();
   signInUnavailable.set(undefined);
   vi.unstubAllGlobals();
@@ -290,6 +295,114 @@ test.each([
     expect(reload).toHaveBeenCalledOnce();
     expect(replace).not.toHaveBeenCalled();
   }
+});
+
+function pageTransition(type: "pagehide" | "pageshow", persisted = true) {
+  const event = new Event(type);
+  Object.defineProperty(event, "persisted", { value: persisted });
+  window.dispatchEvent(event);
+  return document.documentElement.style.opacity;
+}
+
+test.each(["removed", "malformed", "missing user", "blocked"])(
+  "a cached account stays hidden until login when the session is %s",
+  async (state) => {
+    auth.enter("A");
+    familyNetwork({
+      "GET /reports": () => ({
+        items: [{ id: "sample", status: "done", title: "Sample panel", fileNames: [] }],
+        nextCursor: null,
+      }),
+    });
+    await renderApp("/reports", { signedIn: false });
+    await screen.findByText("Sample panel");
+    localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "A" } }));
+    const storage = shareStorage();
+    storage.share("sample.pdf", Date.now());
+    queryClient.setQueryData(["owner"], "A");
+    expect(pageTransition("pagehide")).toBe("0");
+    auth.reset();
+    if (state === "malformed") localStorage.setItem(auth.sessionStorageKey, "{");
+    if (state === "missing user") localStorage.setItem(auth.sessionStorageKey, "{}");
+    if (state === "removed") localStorage.removeItem(auth.sessionStorageKey);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const session = vi.spyOn(auth, "getSession").mockImplementation(async () => {
+      await pending;
+      return { data: { session: null }, error: null };
+    });
+    const read = vi.spyOn(Storage.prototype, "getItem");
+    if (state === "blocked") {
+      read.mockImplementationOnce(() => {
+        throw new Error("Storage unavailable");
+      });
+    }
+    try {
+      act(() => {
+        expect(pageTransition("pageshow")).toBe("0");
+        expect(queryClient.getQueryData(["owner"])).toBeUndefined();
+        expect(storage.names()).toEqual([]);
+      });
+      await waitFor(() => expect(session).toHaveBeenCalled());
+      expect(document.documentElement.style.opacity).toBe("0");
+      expect(screen.queryByTestId("auth-password")).toBeNull();
+    } finally {
+      read.mockRestore();
+      session.mockRestore();
+      release();
+    }
+    await screen.findByTestId("auth-password");
+    expect(router.state.location.pathname).toBe("/login");
+    await waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+    expect(screen.queryByText("Sample panel")).toBeNull();
+    expect(queryClient.getQueryState(["owner"])).toBeUndefined();
+  },
+  15_000,
+);
+
+test("a cached account stays hidden through a reload for another account", async () => {
+  const reload = vi.fn(() => document.documentElement.style.opacity);
+  vi.stubGlobal("location", { ...location, pathname: "/reports", reload });
+  auth.enter("A");
+  reload.mockClear();
+  const storage = shareStorage();
+  storage.share("sample.pdf", Date.now());
+  queryClient.setQueryData(["owner"], "A");
+  expect(pageTransition("pagehide")).toBe("0");
+  localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "B" } }));
+  expect(pageTransition("pageshow")).toBe("0");
+  expect(reload).toHaveBeenCalledOnce();
+  expect(reload).toHaveReturnedWith("0");
+  expect(storage.names()).toEqual([]);
+  expect(queryClient.getQueryState(["owner"])).toBeUndefined();
+  await Promise.resolve();
+  expect(document.documentElement.style.opacity).toBe("0");
+});
+
+test.each(["same account", "no prior account"])(
+  "a cached page with %s is visible immediately after restore",
+  async (state) => {
+    if (state === "no prior account") await signOut();
+    else auth.enter("A");
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...location, pathname: "/reports", reload });
+    queryClient.setQueryData(["retained"], "sample");
+    expect(pageTransition("pagehide")).toBe("0");
+    localStorage.setItem(auth.sessionStorageKey, JSON.stringify({ user: { id: "A" } }));
+    expect(pageTransition("pageshow")).toBe("");
+    await Promise.resolve();
+    expect(document.documentElement.style.opacity).toBe("");
+    expect(queryClient.getQueryData(["retained"])).toBe("sample");
+    expect(reload).not.toHaveBeenCalled();
+  },
+);
+
+test("ordinary page transitions leave the document opacity alone", () => {
+  document.documentElement.style.opacity = "0.5";
+  expect(pageTransition("pagehide", false)).toBe("0.5");
+  expect(pageTransition("pageshow", false)).toBe("0.5");
 });
 
 test("removing the stored session signs out and forgets the last account", async () => {

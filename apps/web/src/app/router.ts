@@ -5,6 +5,7 @@ import { RouteError, RouteNotFound } from "@/common/components/route-error";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { adoptLangParam, clearLocaleSaveError, syncLocale } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { tryStorage } from "@/common/utils/try-storage";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
 import { clearAskDraft } from "@/modules/assistant";
@@ -76,16 +77,45 @@ supabase.auth.onAuthStateChange((event, session) => {
   void clearExpiredShare();
 });
 
+function storedUserId(value: string | null) {
+  if (!value) return;
+  const id: unknown = tryStorage(() => JSON.parse(value)?.user?.id, undefined);
+  return typeof id === "string" && id ? id : undefined;
+}
+
 window.addEventListener("storage", ({ key, newValue }) => {
   if (key !== supabase.auth.sessionStorageKey) return;
   if (newValue === null) return signedOut();
-  let id: unknown;
-  try {
-    id = JSON.parse(newValue)?.user?.id;
-  } catch {
+  const id = storedUserId(newValue);
+  if (id) changeAccount(id);
+});
+
+let cachedUserId: string | undefined;
+
+window.addEventListener("pagehide", ({ persisted }) => {
+  if (!persisted) return;
+  cachedUserId = lastUserId;
+  document.documentElement.style.opacity = "0";
+});
+
+window.addEventListener("pageshow", ({ persisted }) => {
+  if (!persisted) return;
+  const stored = tryStorage(() => localStorage.getItem(supabase.auth.sessionStorageKey), null);
+  const id = storedUserId(stored);
+  if (!cachedUserId || (id === cachedUserId && id === lastUserId)) {
+    document.documentElement.style.opacity = "";
     return;
   }
-  if (typeof id === "string" && id) changeAccount(id);
+  if (id && lastUserId) return changeAccount(id);
+
+  const fallback = window.setTimeout(() => location.replace("/login"), 10_000);
+  const unsubscribe = router.subscribe("onResolved", ({ toLocation }) => {
+    if (toLocation.pathname !== "/login") return;
+    unsubscribe();
+    window.clearTimeout(fallback);
+    document.documentElement.style.opacity = "";
+  });
+  signedOut();
 });
 
 declare module "@tanstack/react-router" {

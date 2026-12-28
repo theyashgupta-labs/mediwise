@@ -1,9 +1,9 @@
-let draft: string | undefined;
+let draft: { profileId: string; value: string } | undefined;
 
 export const askDraft = {
   get: () => draft,
-  set(value: string) {
-    draft = value;
+  set(value: string, profileId: string | undefined) {
+    draft = profileId ? { profileId, value } : undefined;
   },
 };
 

@@ -24,6 +24,7 @@ type AskThreadLayoutProps = {
   left: number;
   mascot: MascotState;
   reportId?: string;
+  profileId?: string;
   draft: string;
   canClear: boolean;
   onClear: () => void;
@@ -41,6 +42,7 @@ export function AskThreadLayout({
   left,
   mascot,
   reportId,
+  profileId,
   draft,
   canClear,
   onClear,
@@ -94,7 +96,7 @@ export function AskThreadLayout({
               search={{ report: reportId }}
               onClick={({ button, metaKey, ctrlKey, shiftKey, altKey }) => {
                 if (button === 0 && !metaKey && !ctrlKey && !shiftKey && !altKey) {
-                  askDraft.set(draft);
+                  askDraft.set(draft, profileId);
                 }
               }}
             >
