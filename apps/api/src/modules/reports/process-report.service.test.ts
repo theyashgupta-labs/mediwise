@@ -4659,7 +4659,8 @@ test.each([
   { value: 130, unit: "mm", range: "< 12 cm", expected: "< 12 cm" },
   { value: 13, unit: "cm", range: "up to 120 mm", expected: "up to 12 cm" },
   { value: 13, unit: "cm", range: "90mm \u2013 125.5mm", expected: "9cm \u2013 12.55cm" },
-  { value: 13, unit: "cm", range: "90 mm to 12 cm", expected: null },
+  { value: 13, unit: "cm", range: "90 mm to 12 cm", expected: "9 to 12 cm" },
+  { value: 13, unit: "cm", range: "90-120", expected: null },
   { value: 13, unit: "cm", range: "below 120 mm for adults", expected: null },
 ])("a $unit scan saves $range in cm or omits it", async ({ value, unit, range, expected }) => {
   const input = studyResult(1);
@@ -4673,6 +4674,10 @@ test.each([
 
 test.each([
   ["spleen_length", 120.4, "mm", "up to 120 mm", 12.04, "cm", "up to 12 cm", null],
+  ["qtc_interval", 450.4, "ms", "350 ms - 0.45 sec", 450.4, "ms", "350 - 450 ms", null],
+  ["spleen_length", 120.4, "mm", "90 mm to 12 cm", 12.04, "cm", "9 to 12 cm", null],
+  ["spleen_length", 39.6, "mm", "4-12 cm", 3.96, "cm", "4-12 cm", null],
+  ["spleen_length", 13, "mm", "< 12", 1.3, "cm", "< 1.2", null],
   ["right_kidney_length", 12.04, "cm", "9-12 cm", 120.4, "mm", "90-120 mm", null],
   ["spleen_length", "89.6 x 50", "mm", "90-120 mm", 8.96, "cm", "9-12 cm", "9 x 5"],
   ["spleen_length", 119.6, "mm", "up to 120 mm", 12, "cm", "up to 12 cm", null],

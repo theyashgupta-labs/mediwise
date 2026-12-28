@@ -1331,6 +1331,7 @@ async function readReportFiles(
           measurement.printedRange,
           measurement.unit,
           unit,
+          measurement.value,
         );
         return [
           {
