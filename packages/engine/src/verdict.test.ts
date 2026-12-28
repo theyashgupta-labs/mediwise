@@ -48,10 +48,10 @@ test.each([
   );
 });
 
-test.each([0, 2])("unreadable ranges precede the warning for %i unchecked pages", (pages) => {
+test.each([0, 2])("duplicate ranges count once with %i unchecked pages", (pages) => {
   const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
   const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
-  const hemoglobin = { rawName: "Hemoglobin", value: 10, unit: "g/dL" };
+  const hemoglobin = { rawName: "Hemoglobin", value: 15, unit: "g/dL" };
   const reversed = { ...hemoglobin, labLow: 17, labHigh: 13 };
   const { verdict } = runEngine({
     profile,
@@ -72,6 +72,23 @@ test.each([0, 2])("unreadable ranges precede the warning for %i unchecked pages"
   const missing = runEngine({ profile, values: [glucose, hemoglobin] });
   expect(missing.verdict).toBe(`${summary} ${markers}`);
   expect(hasUncheckedPages(missing.verdict)).toBe(false);
+});
+
+test("outside and between readings count as two unreadable ranges but only one unchecked marker", () => {
+  const { verdict } = runEngine({
+    profile: { ageYears: 30, sex: "other", ancestry: "unknown" },
+    values: [
+      { rawName: "Ferritin", value: 5, unit: "ng/mL", labLow: 30, labHigh: 13 },
+      { rawName: "Ferritin", value: 50, unit: "ng/mL", labLow: 30, labHigh: 13 },
+      { rawName: "Hemoglobin", value: 15, unit: "g/dL", labLow: 17, labHigh: 13 },
+    ],
+    uncheckedStudyPages: 1,
+  });
+  expect(verdictCaveats(verdict)).toEqual([
+    "Markers that we could not check: 1.",
+    "Lab ranges that we could not read: 2.",
+    "We could not check 1 page.",
+  ]);
 });
 
 test("the Hindi verdict keeps unreadable ranges even when no marker was checked", () => {

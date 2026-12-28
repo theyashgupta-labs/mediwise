@@ -14,6 +14,7 @@ type Download = Awaited<ReturnType<typeof exportByOwner>>["data"];
 
 const store = vi.hoisted(() => {
   const state = {
+    markers: [] as object[],
     queued: [] as string[],
     names: new Map<string, string>(),
     paths: new Map<string, string[]>(),
@@ -57,7 +58,7 @@ const store = vi.hoisted(() => {
           profiles: [{ name: state.names.get(owner) }],
           episodes: [],
           reports: [],
-          markers: [],
+          markers: state.markers,
           reportFiles: [],
           studies: [],
           studyMeasurements: [],
@@ -227,6 +228,7 @@ beforeEach(() => {
   store.state.purchases.clear();
   store.state.names.clear();
   store.state.paths.clear();
+  store.state.markers.length = 0;
   store.state.queued.length = 0;
   store.state.removeCalls.length = 0;
   store.state.deletedUsers.length = 0;
@@ -498,6 +500,34 @@ test("DELETE /me answers a problem when Supabase keeps the sign-in", async () =>
   expect(res.status).toBe(502);
   expect(store.state.names.has("alice")).toBe(false);
   deleteUser.mockRestore();
+});
+
+test("the account export keeps the printed range and clears reversed calibrated bounds", async () => {
+  store.state.markers.push({
+    reportId: "r1",
+    markerKey: "ferritin",
+    value: 5,
+    unit: "ng/mL",
+    status: "risk",
+    labRangeLow: 30,
+    labRangeHigh: 13,
+    calibratedLow: 30,
+    calibratedHigh: 13,
+  });
+  const res = await call("GET", "/me/export");
+  expect(await res.json()).toMatchObject({
+    markers: [
+      {
+        markerKey: "ferritin",
+        value: 5,
+        status: "risk",
+        labRangeLow: 30,
+        labRangeHigh: 13,
+        calibratedLow: null,
+        calibratedHigh: null,
+      },
+    ],
+  });
 });
 
 test("GET /me/export answers a JSON attachment with the user's data", async () => {

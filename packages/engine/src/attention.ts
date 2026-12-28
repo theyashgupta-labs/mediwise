@@ -1,4 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
+import { isReversedRange } from "./normalise.js";
 import { storedDeviation, trendDirection } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -23,6 +24,7 @@ export type AttentionMarker = {
   unit: string | null;
   status: FindingSeverity;
   deviation: number;
+  unreadableLabRange?: boolean;
   direction: TrendDirection;
   precision: number;
   previous: { reportId: string; date: string; value: number } | null;
@@ -93,6 +95,7 @@ function toItem(markerKey: string, all: Point[]) {
     unit: last.row.unit,
     status: last.row.status,
     deviation: storedDeviation(last.row, last.row.value),
+    ...(isReversedRange(optimal.low, optimal.high) && { unreadableLabRange: true }),
     direction,
     precision: entry?.precision ?? 2,
     previous: previous

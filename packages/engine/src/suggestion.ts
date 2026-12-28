@@ -1,5 +1,6 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
 import type { TextLocale } from "./catalog/text.js";
+import { isReversedRange } from "./normalise.js";
 import { storedDeviation } from "./status.js";
 import type { MarkerStatus, TrendDirection } from "./types.js";
 
@@ -53,7 +54,7 @@ function pickRule(
 ): Rule {
   if (status === "unknown") return "measure";
   const row = { markerKey, status, calibratedLow: optimalLow, calibratedHigh: optimalHigh };
-  const low = storedDeviation(row, value) < 0;
+  const low = !isReversedRange(optimalLow, optimalHigh) && storedDeviation(row, value) < 0;
   if (status !== "optimal" && low && supplementable) return "supplement";
   if (status === "risk") return "retest";
   if (direction === "worsening") return status === "watch" ? "retestChange" : "measureChange";

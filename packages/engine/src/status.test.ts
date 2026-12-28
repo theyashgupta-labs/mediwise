@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
+import { normaliseValues } from "./normalise.js";
 import { assess, deviation, matchRange, selectRange, trendDirection } from "./status.js";
 import type { CalibratedRange, EngineProfile, MarkerStatus } from "./types.js";
 
@@ -15,6 +16,20 @@ function status(rawName: string, value: number, profile = adult, labRange?: Cali
     profile,
   ).result;
 }
+
+test("a reversed lab range preserves a text rule's watch status", () => {
+  const reading = { rawName: "Anti Hbs Titre", value: "<2.0" };
+  // Exercise the text rule without a catalog range taking precedence.
+  const entry = { ...findMarker(reading.rawName)!, ranges: [] };
+  const baseline = normaliseValues([reading]).normalised[0]!;
+  const reversed = normaliseValues([{ ...reading, labLow: 30, labHigh: 13 }]).normalised[0]!;
+  const expected = assess({ ...baseline, entry }, adult).result.status;
+  expect(expected).toBe("watch");
+  expect(assess({ ...reversed, entry }, adult)).toMatchObject({
+    unreadableLabRange: true,
+    result: { status: expected },
+  });
+});
 
 describe("selectRange", () => {
   test("an ancestry range wins over the general range", () => {
@@ -138,11 +153,12 @@ describe("deviation", () => {
 
   test.each([
     [20, 30, 13, 0.588],
-    [50, 30, 13, -2.176],
+    [5, 30, 13, -1.471],
+    [50, 30, 13, 2.176],
     [0.5, 0, 0, Infinity],
     [-0.5, 0, 0, -Infinity],
   ])(
-    "a range with reversed or equal bounds keeps the plain quotient for %s (%s to %s)",
+    "deviation preserves magnitude and the outside direction for %s (%s to %s)",
     (value, optimalLow, optimalHigh, expected) => {
       expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
     },

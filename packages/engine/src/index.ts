@@ -158,7 +158,7 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { normaliseUnit, toCanonical } from "./normalise.js";
+export { isReversedRange, normaliseUnit, toCanonical } from "./normalise.js";
 export {
   hasUncheckedPages,
   hasUnreadableLabRanges,

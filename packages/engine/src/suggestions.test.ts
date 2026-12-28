@@ -31,16 +31,26 @@ test("a lab QTc at risk contributes to the doctor suggestion", () => {
   expect(kinds([report])).toEqual(["doctor_soon:qtc_interval"]);
 });
 
+test.each([5, 50])("stored ferritin %i with reversed bounds gives only doctor-soon", (value) => {
+  const ferritin = row("ferritin", value, "risk", [30, 13], "ng/mL");
+  expect(kinds([visit("2026-01-01", [ferritin])])).toEqual(["doctor_soon:ferritin"]);
+});
+
 describe("urgent limits with unreadable ranges", () => {
   const adult = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
   const child = { ageYears: 3, sex: "female", ancestry: "unknown" } as const;
   const reversed = { labLow: 17, labHigh: 13 };
 
-  function report(value: number, markerKey = "hemoglobin", profile: EngineProfile = adult) {
+  function report(
+    value: number,
+    markerKey = "hemoglobin",
+    profile: EngineProfile = adult,
+    bounds = reversed,
+  ) {
     const { name, unit } = catalogByKey.get(markerKey)!;
     const output = runEngine({
       profile,
-      values: [{ markerKey, rawName: name, value, unit, ...reversed }],
+      values: [{ markerKey, rawName: name, value, unit, ...bounds }],
     });
     const result = output.markers[0]!;
     const stored = row(
@@ -53,11 +63,37 @@ describe("urgent limits with unreadable ranges", () => {
     return { output, result, suggestions: kinds([visit("2026-01-01", [stored])]) };
   }
 
+  test.each([5, 50])("ferritin %i keeps only doctor-soon after storage", (value) => {
+    const { suggestions } = report(value, "ferritin", adult, { labLow: 30, labHigh: 13 });
+    expect(suggestions).toEqual(["doctor_soon:ferritin"]);
+  });
+
+  test("an urgent reading between the printed ends still gives doctor-now", () => {
+    const bounds = { labLow: 8, labHigh: 4 };
+    const { output, result, suggestions } = report(6, "hemoglobin", adult, bounds);
+    expect(result).toMatchObject({
+      status: "risk",
+      calibrated: null,
+      deviation: -Number.MAX_SAFE_INTEGER,
+    });
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+  });
+
+  test("an unreadable HbA1c range keeps the retest and doctor warning without a habit", () => {
+    const { suggestions } = report(8, "hba1c", child, { labLow: 6, labHigh: 4 });
+    expect(suggestions).toContain("doctor_soon:hba1c");
+    expect(suggestions).toContain("retest:hba1c");
+    expect(suggestions).not.toContain("habit:hba1c");
+  });
+
   test.each([6, 21])("hemoglobin %i keeps the urgent warning without a range", (value) => {
     const { output, result, suggestions } = report(value);
     expect(result).toMatchObject({ status: "risk", calibrated: null });
     expect(result).not.toHaveProperty("labRange");
     expect(result.deviation).toBe((value === 6 ? -1 : 1) * Number.MAX_SAFE_INTEGER);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
     expect(suggestions).toContain("doctor_now:hemoglobin");
     const reason = output.moveFirst[0]!.reason;
     expect(reason).toBe(`Hemoglobin is ${value} g/dL.`);
@@ -82,12 +118,17 @@ describe("urgent limits with unreadable ranges", () => {
     },
   );
 
-  test.each([6.6, 10, 19.9])("hemoglobin %s stays unchecked within the limits", (value) => {
+  test.each([6.6, 10, 19.9])("hemoglobin %s outside both ends keeps doctor-soon", (value) => {
     const { output, result, suggestions } = report(value);
-    expect(result).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
-    expect(suggestions).toEqual([]);
+    expect(result).toMatchObject({
+      status: "risk",
+      calibrated: { optimalLow: 17, optimalHigh: 13 },
+    });
+    expect(suggestions).toContain("doctor_soon:hemoglobin");
+    expect(suggestions).not.toContain("doctor_now:hemoglobin");
     expect(output.followUps.some(({ kind }) => kind === "supplement")).toBe(false);
     expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Markers that we could not check:");
     expect(hasUncheckedPages(output.verdict)).toBe(true);
   });
 

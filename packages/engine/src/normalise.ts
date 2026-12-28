@@ -8,7 +8,12 @@ export type Normalised = {
   canonical: boolean;
   labRange?: LabRange;
   unreadableLabRange?: boolean;
+  outsideLabRange?: { low: number; high: number; value: number };
 };
+
+export function isReversedRange(low?: number | null, high?: number | null) {
+  return low != null && high != null && low > high;
+}
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
 
@@ -42,16 +47,36 @@ export function normaliseUnit(unit: string): string {
  * A missing unit counts as canonical only for unitless markers such as ratios and urine grades. Anywhere else it is a guess.
  */
 export function toCanonical(entry: Marker, value: number, unit?: string): number | undefined {
+  return convert(entry, value, unit, true);
+}
+
+function convert(entry: Marker, value: number, unit: string | undefined, rounded: boolean) {
   if (!unit) return unitlessUnits.has(entry.unit) ? value : undefined;
   const key = normaliseUnit(unit);
   if (key === normaliseUnit(entry.unit)) return value;
   const conversion = entry.conversions.find((c) => normaliseUnit(c.from) === key);
   if (!conversion) return undefined;
-  return round(value * conversion.factor + (conversion.offset ?? 0), entry.precision);
+  const converted = value * conversion.factor + (conversion.offset ?? 0);
+  return rounded ? round(converted, entry.precision) : converted;
 }
 
 function convertLabBound(entry: Marker, bound: number | undefined, unit?: string): number | null {
   return bound === undefined ? null : (toCanonical(entry, bound, unit) ?? null);
+}
+
+/** Keep full precision if rounding would erase the reversed pair used to identify stored readings. */
+function outsideReading(entry: Marker, input: EngineValue, value: number) {
+  const { labLow, labHigh, unit } = input;
+  if (labLow === undefined || labHigh === undefined || typeof input.value !== "number") return;
+  if (input.value >= labHigh && input.value <= labLow) return;
+  const low = toCanonical(entry, labLow, unit)!;
+  const high = toCanonical(entry, labHigh, unit)!;
+  if (low !== high) return { low, high, value };
+  return {
+    low: convert(entry, labLow, unit, false)!,
+    high: convert(entry, labHigh, unit, false)!,
+    value: convert(entry, input.value, unit, false)!,
+  };
 }
 
 /**
@@ -84,7 +109,7 @@ export function normaliseValues(values: EngineValue[]): {
       typeof input.value === "number" ? toCanonical(entry, input.value, input.unit) : undefined;
     const earlier = seen.get(entry.key);
     const { labLow, labHigh } = input;
-    const unreadableLabRange = labLow !== undefined && labHigh !== undefined && labLow > labHigh;
+    const unreadableLabRange = isReversedRange(labLow, labHigh);
     const hasLabRange = !unreadableLabRange && (labLow !== undefined || labHigh !== undefined);
     const item: Normalised =
       value === undefined
@@ -109,7 +134,10 @@ export function normaliseValues(values: EngineValue[]): {
               },
             }),
           };
-    if (unreadableLabRange) item.unreadableLabRange = true;
+    if (unreadableLabRange) {
+      item.unreadableLabRange = true;
+      if (value !== undefined) item.outsideLabRange = outsideReading(entry, input, value);
+    }
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);

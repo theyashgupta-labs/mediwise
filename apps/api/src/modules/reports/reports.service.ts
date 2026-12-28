@@ -9,6 +9,7 @@ import {
   derived,
   hedgeStoredQuestion,
   isLabEcg,
+  isReversedRange,
   localizeAlertText,
   localizeFollowUp,
   localizeSharedText,
@@ -521,6 +522,7 @@ export function preference(row: Pick<StoredMarker, "status" | "value">) {
 }
 
 export function toRange(low: number | null, high: number | null) {
+  if (isReversedRange(low, high)) return null;
   return low === null && high === null ? null : { low, high };
 }
 

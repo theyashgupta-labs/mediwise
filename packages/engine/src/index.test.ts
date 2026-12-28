@@ -17,6 +17,7 @@ import {
   localizeVerdict,
   markers,
   runEngine,
+  storedDeviation,
   verdictCaveats,
   type EngineInput,
 } from "./index.js";
@@ -167,7 +168,7 @@ describe("printed ferritin ranges", () => {
   const ferritin = { rawName: "Ferritin", value: 50, unit: "ng/mL" };
   const reversed = { labLow: 30, labHigh: 13 };
 
-  test.each([5, 20, 50])("a reversed range leaves ferritin %d unchecked", (value) => {
+  test.each([13, 20, 30])("a reversed range leaves ferritin %d unchecked", (value) => {
     const reading = { ...ferritin, value };
     const baseline = runEngine({ profile, values: [reading] });
     expect(baseline.markers[0]!.calibrated).toBeNull();
@@ -182,6 +183,82 @@ describe("printed ferritin ranges", () => {
     expect(output.markers[0]).not.toHaveProperty("labRange");
     expect(output.followUps.every(({ kind }) => kind === "measure")).toBe(true);
     expect(output.verdict).toBe(`${baseline.verdict} Lab ranges that we could not read: 1.`);
+  });
+
+  test.each([
+    [5, -1],
+    [50, 1],
+  ])("ferritin %d outside both printed ends keeps its risk warning", (value, sign) => {
+    const output = runEngine({ profile, values: [{ ...ferritin, value, ...reversed }] });
+    const result = output.markers[0]!;
+    expect(result.status).toBe("risk");
+    expect(result.calibrated).toEqual({
+      optimalLow: 30,
+      optimalHigh: 13,
+      watchLow: 30,
+      watchHigh: 13,
+      source: "lab",
+    });
+    expect(result).not.toHaveProperty("labRange");
+    expect(result.deviation * sign).toBeGreaterThanOrEqual(0.001);
+    expect(output.moveFirst[0]?.reason).toBe(`Ferritin is ${value} ng/mL.`);
+    const followUps = output.followUps.filter(({ markerKey }) => markerKey === "ferritin");
+    expect(followUps.map(({ kind }) => kind)).toEqual(["retest"]);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(output.verdict).not.toContain("Markers that we could not check:");
+  });
+
+  test.each([
+    [12.9, 13, -1],
+    [30.1, 30, 1],
+  ])("ferritin %s µg/L stays outside after rounding to %i ng/mL", (value, rounded, sign) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, ...reversed }],
+    });
+    const result = output.markers[0]!;
+    expect(result).toMatchObject({ status: "risk", value: rounded, unit: "ng/mL" });
+    expect(result.deviation * sign).toBeGreaterThanOrEqual(0.001);
+    const stored = {
+      markerKey: result.markerKey,
+      status: "risk" as const,
+      calibratedLow: result.calibrated!.optimalLow,
+      calibratedHigh: result.calibrated!.optimalHigh,
+    };
+    expect(storedDeviation(stored, rounded) * sign).toBeGreaterThanOrEqual(0.001);
+  });
+
+  test("a converted iron result retains the reversed bounds in the catalog unit", () => {
+    const output = runEngine({
+      profile,
+      values: [{ rawName: "Iron", value: 10, unit: "µmol/L", ...reversed }],
+    });
+    expect(output.markers[0]).toMatchObject({
+      value: 56,
+      unit: "µg/dL",
+      status: "risk",
+      calibrated: { optimalLow: 168, optimalHigh: 73, watchLow: 168, watchHigh: 73, source: "lab" },
+    });
+    expect(output.markers[0]).not.toHaveProperty("labRange");
+  });
+
+  test.each([30, 30.3])("ferritin %s stays at risk when both bounds round to 30", (value) => {
+    const { markers } = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, labLow: 30.2, labHigh: 30.1 }],
+    });
+    const result = markers[0]!;
+    expect(result.status).toBe("risk");
+    expect(result.calibrated!.optimalLow).toBeGreaterThan(result.calibrated!.optimalHigh!);
+    expect(Math.sign(result.deviation)).toBe(value === 30 ? -1 : 1);
+  });
+
+  test.each([13.1, 29.9])("rounding ferritin %s onto an end cannot create risk", (value) => {
+    const output = runEngine({
+      profile,
+      values: [{ ...ferritin, unit: "µg/L", value, ...reversed }],
+    });
+    expect(output.markers[0]).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
   });
 
   test("a reversed range leaves the catalog assessment unchanged", () => {

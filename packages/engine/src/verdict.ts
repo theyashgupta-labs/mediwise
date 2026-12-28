@@ -82,12 +82,12 @@ export function writeVerdict(
   const unreadableKeys = new Set<string>();
   if (uncheckedBmi) uncheckedKeys.add("bmi");
   for (const { entry, result, unreadableLabRange } of assessed) {
+    if (unreadableLabRange) unreadableKeys.add(entry.key);
     const lab = countsInScore(entry);
     if (!lab && !String(result.value).trim()) continue;
     if (result.status === "unknown") {
       if (!lab && !entry.ranges.length && !unreadableLabRange) continue;
       uncheckedKeys.add(entry.key);
-      if (unreadableLabRange) unreadableKeys.add(entry.key);
     } else if (lab || statusOnly) {
       checked.set(entry.key, result);
     }
@@ -100,12 +100,12 @@ export function writeVerdict(
     }
   }
   for (const { entry, result, unreadableLabRange } of labAndRatioReadings) {
+    if (unreadableLabRange) unreadableKeys.add(entry.key);
     if (result.status !== "unknown") continue;
     const printed = String(result.value).trim();
     const inReadings = !countsInScore(entry) && entry.ranges.length > 0 && printed.length > 0;
     if (!inReadings && !/\d/.test(printed)) continue;
     uncheckedKeys.add(result.markerKey);
-    if (unreadableLabRange) unreadableKeys.add(result.markerKey);
   }
   const outside =
     labAndRatioReadings.some(({ result }) => outsideRange(result)) ||

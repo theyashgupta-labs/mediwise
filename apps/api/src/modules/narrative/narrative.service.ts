@@ -4,6 +4,7 @@ import {
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
+  isReversedRange,
   verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
@@ -210,6 +211,7 @@ function toNarrative(sentences: DraftSentence[]): Narrative {
 }
 
 function range(low: number | null | undefined, high: number | null | undefined) {
+  if (isReversedRange(low, high)) return "no range";
   if (low == null && high == null) return "no range";
   if (low == null) return `${high} or less`;
   if (high == null) return `${low} or more`;

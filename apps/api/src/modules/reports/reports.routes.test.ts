@@ -971,6 +971,38 @@ test("a core marker printed as text counts as measured, so the score is not show
   });
 });
 
+test.each([false, true])(
+  "report detail hides reversed bounds with stored lab range %s",
+  async (legacy) => {
+    const { body } = await create([pdf]);
+    const report = store.reports.find((r) => r.id === body.id);
+    if (report) report.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "ferritin",
+        value: 5,
+        unit: "ng/mL",
+        status: "risk",
+        calibratedLow: 30,
+        calibratedHigh: 13,
+        ...(legacy && { labRangeLow: 30, labRangeHigh: 13 }),
+      }),
+    );
+    const detail = await (await call("GET", `/reports/${body.id}`)).json();
+    const expected = {
+      markerKey: "ferritin",
+      status: "risk",
+      deviation: -1.471,
+      labRange: null,
+      calibratedRange: null,
+    };
+    expect(detail).toMatchObject({
+      moveFirst: [expected],
+      categories: [{ key: "iron", markers: [expected] }],
+    });
+  },
+);
+
 test("report detail ranks critical hemoglobin without a range before other risks", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
