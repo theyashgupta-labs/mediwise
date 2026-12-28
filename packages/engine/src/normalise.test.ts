@@ -94,30 +94,34 @@ describe("printed hemoglobin and ESR units", () => {
 
   test("flagged hemoglobin and ESR stay unchecked with or without a printed range", () => {
     for (const withRange of [true, false]) {
-      const { markers, verdict } = runEngine({
-        profile,
-        values: [
-          {
-            rawName: "Hb",
-            value: 14,
-            unit: "gm%",
-            flag: "high",
-            ...(withRange && { labLow: 13, labHigh: 17 }),
-          },
-          {
-            rawName: "ESR",
-            value: 5,
-            unit: "mm/1st hr",
-            flag: "abnormal",
-            ...(withRange && { labLow: 0, labHigh: 20 }),
-          },
-        ],
-      });
+      const values: EngineValue[] = [
+        {
+          rawName: "Hb",
+          value: 14,
+          unit: "gm%",
+          flag: "high",
+          ...(withRange && { labLow: 13, labHigh: 17 }),
+        },
+        {
+          rawName: "ESR",
+          value: 5,
+          unit: "mm/1st hr",
+          flag: "abnormal",
+          ...(withRange && { labLow: 0, labHigh: 20 }),
+        },
+      ];
+      const { markers, verdict } = runEngine({ profile, values });
       expect(markers).toMatchObject([
         { markerKey: "hemoglobin", status: "unknown" },
         { markerKey: "esr", status: "unknown" },
       ]);
       expect(verdict).toContain("could not check");
+      if (withRange) {
+        const twin = results({ ...values[0]!, unit: "g/dL" }, { ...values[1]!, unit: "mm/hr" });
+        expect(markers).toEqual(twin.map((marker, i) => ({ ...marker, unit: values[i]!.unit })));
+      } else {
+        expect(markers.map((marker) => marker.calibrated)).toEqual([null, null]);
+      }
     }
   });
 

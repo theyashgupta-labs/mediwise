@@ -81,11 +81,24 @@ describe("attention across printed unit spellings", () => {
     ]);
   });
 
+  test("hemoglobin worsens from the flagged 14 g% baseline to 18 g/dL", () => {
+    const visits = history("Hemoglobin", [8, "g/dL"], [14, "g%", "high"], [18, "g/dL"]);
+    const twin = history("Hemoglobin", [8, "g/dL"], [14, "g/dL", "high"], [18, "g/dL"]);
+    expect(buildAttention(visits)).toMatchObject([
+      { markerKey: "hemoglobin", direction: "worsening", previous: { value: 14 } },
+    ]);
+    expect(buildAttention(visits)).toEqual(buildAttention(twin));
+  });
+
   test.each(["high", "low"] as const)(
     "a %s flag withholds optimal status and preserves the earlier warning",
     (flag) => {
       const hemoglobin = history("Hemoglobin", [12, "g%"], [14, "gms%", flag]);
       const esr = history("ESR", [28, "mm/hour"], [10, "mm/h", flag]);
+      const hbTwin = history("Hemoglobin", [12, "g/dL"], [14, "g/dL", flag]);
+      const esrTwin = history("ESR", [28, "mm/hr"], [10, "mm/hr", flag]);
+      expect(hemoglobin[1]!.markers).toEqual([{ ...hbTwin[1]!.markers[0], unit: "gms%" }]);
+      expect(esr[1]!.markers).toEqual([{ ...esrTwin[1]!.markers[0], unit: "mm/h" }]);
       expect(hemoglobin[1]!.markers[0]!.status).toBeNull();
       expect(esr[1]!.markers[0]!.status).toBeNull();
       expect(buildAttention(hemoglobin)).toMatchObject([{ markerKey: "hemoglobin", value: 12 }]);

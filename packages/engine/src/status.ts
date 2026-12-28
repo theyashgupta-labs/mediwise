@@ -325,16 +325,15 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    if (
-      item.printed &&
-      status === "optimal" &&
-      (calibrated.source === "lab" || !labRange || item.doubtfulRange)
-    ) {
-      status = "unknown";
-      calibrated = null;
-    } else {
-      offset = deviation(value, calibrated);
+    if (item.printed && status === "optimal") {
+      if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
+        status = "unknown";
+        calibrated = null;
+      } else if (item.flagged) {
+        status = "unknown";
+      }
     }
+    if (calibrated) offset = deviation(value, calibrated);
   } else if (item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
