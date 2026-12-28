@@ -4844,3 +4844,55 @@ test("a first zero keeps its print when normalization selects a convertible Hb",
     { rawName: "Hemoglobin", printedValue: 0, printedUnit: "cups", value: 5, note: "5 g/dL" },
   ]);
 });
+
+test("a promoted critical hemoglobin keeps its own printed value, unit and range", async () => {
+  const read = await readLabRows(
+    [
+      ["Hb", 14, "g/dL", "17 - 13", 1],
+      ["Hemoglobin", 5, "gm%", null, 1],
+    ],
+    [],
+    undefined,
+    null,
+  );
+  expect(read.markerRows).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      rawName: "Hemoglobin",
+      value: 5,
+      unit: "gm%",
+      printedValue: 5,
+      printedUnit: "gm%",
+      labRangeLow: null,
+      labRangeHigh: null,
+      status: "risk",
+      note: "14 g/dL",
+    },
+  ]);
+});
+
+test("a suggested fluid name cannot displace a later blood hemoglobin at risk", async () => {
+  const read = await readLabRows(
+    [
+      ["Pleural Fluid Hemoglobin", 1, "gm%", null, 1],
+      ["Hemoglobin", 8, "gm%", "13 - 17", 1],
+    ],
+    [{ index: 0, markerKey: "hemoglobin" }],
+  );
+  expect(read.markerRows).toMatchObject([
+    { markerKey: null, value: 1, status: null },
+    { markerKey: "hemoglobin", value: 8, status: "risk" },
+  ]);
+});
+
+test.each([0, 1])("a suggested gm%% row at index %i cannot hide a blood risk", async (index) => {
+  const rows = [["Hemoglobin", 8, "gm%", "13 - 17", 1]];
+  rows.splice(index, 0, ["Hb estimation", 14, "gm%", "13 - 17", 1]);
+  const read = await readLabRows(rows, [{ index, markerKey: "hemoglobin" }]);
+  expect(read.markerRows[index]).toMatchObject({ markerKey: null, value: 14, status: null });
+  expect(read.markerRows[1 - index]).toMatchObject({
+    markerKey: "hemoglobin",
+    value: 8,
+    status: "risk",
+  });
+});

@@ -1505,9 +1505,9 @@ describe("urgent repeats", () => {
         [normal, ...middle, critical],
         [critical, ...middle, normal],
       ]) {
-        const { output, takeoverIndexes } = assessReport({ profile, values });
+        const { output, promotedPrints } = assessReport({ profile, values });
         const takeover = values[0] === normal && critical.rawName === normal.rawName;
-        expect([...takeoverIndexes]).toEqual(takeover ? [["hemoglobin", 3]] : []);
+        expect([...promotedPrints]).toEqual(takeover ? [["hemoglobin", 3]] : []);
         const shown = takeover || values[0] === critical;
         expect(output.markers[0]).toMatchObject({
           value: shown ? 5 : 14,
@@ -1524,8 +1524,8 @@ describe("urgent repeats", () => {
       { rawName: "Hemoglobin", value: 14, unit },
       { rawName: "Hemoglobin", value: 5, unit: "gm%" },
     ];
-    const { output, takeoverIndexes } = assessReport({ profile, values });
-    expect(takeoverIndexes.get("hemoglobin")).toBe(1);
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(promotedPrints.get("hemoglobin")).toBe(1);
     expect(output.markers[0]).toMatchObject({ value: 5, unit: "gm%", status: "risk" });
     expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
   });
@@ -1546,8 +1546,8 @@ describe("urgent repeats", () => {
     { rawName: "Hemoglobin", panel: "Pleural Fluid" },
   ])("a blocked printed repeat of $rawName in $panel stays unchecked", (labels) => {
     const values = [normal, { ...urgent, ...labels, unit: "gm%" }];
-    const { output, takeoverIndexes } = assessReport({ profile, values });
-    expect(takeoverIndexes.size).toBe(0);
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(promotedPrints.size).toBe(0);
     expect(output.markers[0]?.value).toBe(14);
     expect(output.verdict).toBe(
       "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
@@ -1563,9 +1563,9 @@ describe("urgent repeats", () => {
       { ...normal, rawName: "Hb", value: 10 },
       { ...urgent, rawName, unit: "gm%" },
     ];
-    const { output, takeoverIndexes } = assessReport({ profile, values });
+    const { output, promotedPrints } = assessReport({ profile, values });
     expect(output.markers[0]?.value).toBe(expected);
-    expect(takeoverIndexes.get("hemoglobin")).toBe(expected === 5 ? 2 : undefined);
+    expect(promotedPrints.get("hemoglobin")).toBe(expected === 5 ? 2 : undefined);
   });
 
   test("printed names ignore case and repeated whitespace", () => {
@@ -1573,7 +1573,7 @@ describe("urgent repeats", () => {
       { rawName: "Fasting glucose", value: 90, unit: "mg/dL" },
       { rawName: " FASTING   Glucose ", value: 30, unit: "mg/dL", panel: "Blood Sugar" },
     ];
-    expect(assessReport({ profile, values }).takeoverIndexes.get("glucose_fasting")).toBe(1);
+    expect(assessReport({ profile, values }).promotedPrints.get("glucose_fasting")).toBe(1);
   });
 
   test("an unrecognized unit cannot trigger a takeover", () => {
@@ -1672,4 +1672,46 @@ test("the lower risk-band eGFR survives creatinine promotion", () => {
     runEngine({ profile, values }).derived.find(({ markerKey }) => markerKey === "egfr");
   expect(egfr([second])).toMatchObject({ status: "risk" });
   expect(egfr([first, second])).toEqual(egfr([second]));
+});
+
+test("an unreadable first hemoglobin cannot hide a critical blood repeat", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const first = { rawName: "Hb", value: 14, unit: "g/dL", labLow: 17, labHigh: 13 };
+  const repeat = { rawName: "Hb", value: 5, unit: "gm%" };
+  const read = (panel: string) =>
+    runEngine({ profile, values: [first, { ...repeat, panel }] }).markers[0];
+  expect(read("Blood")).toMatchObject({ value: 5, status: "risk", unit: "gm%" });
+  expect(read("Pleural Fluid")).toMatchObject({ value: 14, status: "unknown" });
+});
+
+test("conflicting printed hemoglobin repeats remove lab-only bounds from the primary", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const first = { rawName: "Hb", unit: "gm%", value: 14, labLow: 13, labHigh: 17 };
+  const read = (value: number) =>
+    runEngine({ profile, values: [first, { ...first, value }] }).markers[0];
+  expect(read(9)).toMatchObject({ value: 14, status: "unknown", calibrated: null });
+  expect(read(14)).toMatchObject({
+    value: 14,
+    status: "unknown",
+    calibrated: { optimalLow: 13, optimalHigh: 17, source: "lab" },
+  });
+});
+
+test("a critical printed repeat preserves the abnormal reading after an unreadable range", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const rawName = "Hemoglobin";
+  const values = [
+    { rawName, value: 5, unit: "gm%" },
+    { rawName, value: 14, unit: "g/dL", labLow: 17, labHigh: 13 },
+    { rawName, value: 10, unit: "g/dL", labLow: 13, labHigh: 17 },
+  ];
+  const { output, readings } = assessReport({ profile, values });
+  expect(output.markers[0]).toMatchObject({ value: 5, status: "risk" });
+  expect(output.verdict).toContain(
+    "Ask your doctor about each other value outside its calibrated range.",
+  );
+  expect(output.verdict).toContain("We could not check every value on this report.");
+  expect(readings).toContainEqual(
+    expect.objectContaining({ markerKey: "hemoglobin", value: 10, status: "risk" }),
+  );
 });

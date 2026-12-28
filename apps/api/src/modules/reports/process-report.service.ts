@@ -119,7 +119,7 @@ function foldRepeats<
     printedUnit: string | null;
     note: string | null;
   },
->(rows: Row[], takeoverIndexes: ReadonlyMap<string, number>) {
+>(rows: Row[], promotedPrints: Map<string, number>) {
   const first = new Map<string, Row>();
   const rounded = (value: number | null) => (value === null ? null : round(value, 2));
   const matches = (a: Row, b: Row) =>
@@ -127,7 +127,7 @@ function foldRepeats<
     rounded(a.value) === rounded(b.value) &&
     a.unit === b.unit &&
     a.status === b.status;
-  for (const [key, index] of takeoverIndexes) {
+  for (const [key, index] of promotedPrints) {
     const row = rows[index];
     if (row?.markerKey === key) first.set(key, row);
   }
@@ -771,7 +771,7 @@ export async function readReport(
   const cited = new Set(extracted.map((marker) => marker.pageIndex));
   if (pages.length === 1 && extracted.length > 0) cited.add(0);
   const uncheckedLabPages = pages.filter((_, index) => !cited.has(index)).length;
-  const { output, readings, whiteCells, flaggedKeys, takeoverIndexes } = assessReport({
+  const { output, readings, whiteCells, promotedPrints, flaggedKeys } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
@@ -792,8 +792,8 @@ export async function readReport(
     const cell = whiteCells.get(i);
     const markerKey = cell?.markerKey ?? mappings[i]?.markerKey ?? null;
     const numeric = typeof marker.value === "number" ? marker.value : null;
-    const owner = markerKey ? (takeoverIndexes.get(markerKey) ?? i) : i;
-    const result = cell ?? (markerKey && owner === i ? results.get(markerKey) : undefined);
+    const source = markerKey ? promotedPrints.get(markerKey) : undefined;
+    const result = cell ?? (markerKey && (source ?? i) === i ? results.get(markerKey) : undefined);
     if (markerKey && result) results.delete(markerKey);
     const usePrinted =
       !result || (!result.labRange && isReversedRange(marker.referenceLow, marker.referenceHigh));
@@ -818,7 +818,7 @@ export async function readReport(
       note: null as string | null,
     };
   });
-  const markerRows = foldRepeats(printedRows, takeoverIndexes);
+  const markerRows = foldRepeats(printedRows, promotedPrints);
   const derivedRows = output.derived.map((result) => ({
     reportId,
     markerKey: result.markerKey,

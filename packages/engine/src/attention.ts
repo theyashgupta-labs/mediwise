@@ -33,7 +33,12 @@ export type AttentionMarker = {
 export type AttentionItem =
   AttentionMarker | { kind: "alert"; group: "risk"; reportId: string; date: string; title: string };
 
-/** Withheld text results have no bounds, so only a matching optimal rule identifies them. */
+/**
+ * Withheld text results have no bounds, so only a matching optimal rule identifies them.
+ *
+ * @remarks
+ * No column stores the flag. Lab-only ranges can also leave calibrated bounds with a null status.
+ */
 export function isFlaggedOptimal(
   row: Pick<VisitMarker, "value" | "valueText" | "status" | "calibratedLow" | "calibratedHigh"> & {
     markerKey: string | null;
