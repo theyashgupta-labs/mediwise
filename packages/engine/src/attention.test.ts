@@ -33,6 +33,13 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+test("attention keeps the more distant risk when one report has two counts", () => {
+  const counts = [12, 0.8].map((value) => row("neutrophils_abs", value, "risk", [2, 7]));
+  expect(buildAttention([visit("one", "2026-02-01", counts)])).toMatchObject([
+    { markerKey: "neutrophils_abs", value: 12, previous: null },
+  ]);
+});
+
 test("attention uses the ECG direction and precision for lab QTc readings", () => {
   const visits = [
     visit("first", "2026-02-01", [row("qtc_interval", 420, "optimal", [null, 449], "ms")]),

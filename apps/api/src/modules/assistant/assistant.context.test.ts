@@ -181,6 +181,24 @@ function snapshot(): Snapshot {
 }
 
 describe("buildContext", () => {
+  test("two flagged counts share a report citation and do not imply a change over time", () => {
+    const data = snapshot();
+    const count = {
+      ...marker(yearlyId, "neutrophils_abs", 0.8, "risk"),
+      unit: "10^3/µL",
+      calibratedLow: 2,
+      calibratedHigh: 7,
+    };
+    data.markers = [count, { ...count, value: 12 }];
+    const { text, refs } = buildContext(data);
+    expect(text).toContain("0.8 10^3/µL risk");
+    expect(text).toContain("12 10^3/µL risk");
+    expect(text).not.toContain("Change between the last two values");
+    expect(refs.get("R3:neutrophils_abs")?.numbers).toEqual(expect.arrayContaining([0.8, 12]));
+    data.markers.push({ ...count, reportId: earlierId, value: 5, status: "optimal" });
+    expect(buildContext(data).text).toContain("Change between the last two values: +7 10^3/µL");
+  });
+
   test("reports are numbered oldest first and every reference kind maps to its source", () => {
     const { text, refs } = buildContext(snapshot());
     expect(text).toContain("R1: 10 Feb 2025, Lakeview Imaging.");

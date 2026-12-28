@@ -10,6 +10,7 @@ import {
   deviation,
   hedgeStoredQuestion,
   isLabEcg,
+  isWhiteCell,
   localizeAlertText,
   localizeFollowUp,
   localizeSharedText,
@@ -31,6 +32,7 @@ import {
   scoreFormula,
   studyMarkers,
   type TextLocale,
+  whiteCellRank,
 } from "@mediwise/engine";
 import {
   type CreateReportInput,
@@ -514,9 +516,10 @@ const catalog = new Map(
   [...markers, ...derived, ...studyMarkers].map((entry, order) => [entry.key, { entry, order }]),
 );
 
-/** Only the first duplicate receives an engine status, so prefer it to match the report page. */
-export function preference(row: Pick<StoredMarker, "status" | "value">) {
-  if (row.status) return 0;
+export function preference(
+  row: Pick<StoredMarker, "status" | "value"> & { markerKey?: string | null },
+) {
+  if (row.status) return -whiteCellRank(row.markerKey ?? null, row);
   return row.value === null ? 2 : 1;
 }
 
@@ -609,7 +612,8 @@ function buildReportDetail(
       derivedRows.push({ row: toMarkerRow(row, known.entry, locale), order: known.order });
       continue;
     }
-    if (seen.has(known.entry.key)) continue;
+    const flagged = row.status === "risk" || row.status === "watch";
+    if (seen.has(known.entry.key) && !(flagged && isWhiteCell(known.entry.key))) continue;
     seen.add(known.entry.key);
     mapped.push({
       row: toMarkerRow(row, known.entry, locale),
@@ -730,20 +734,19 @@ export async function getMarkerDetail(
           },
         )
       : undefined;
-  const history = new Map<string, HistoryPoint>();
+  const history = new Map<string, { point: HistoryPoint; rank: number }>();
   for (const row of await repo.listMarkerHistory(userId, profile.id, markerKey)) {
     if (row.value === null || row.unit !== marker.unit) continue;
     const { reportId, collectedAt, createdAt, value } = row;
     const date = collectedAt ?? createdAt.toISOString().slice(0, 10);
     const kept = history.get(date);
-    if (kept?.reportId === reportId && kept.status !== "unknown") continue;
-    if (kept?.reportId === id && reportId !== id) continue;
+    const rank = whiteCellRank(markerKey, row);
+    if (kept?.point.reportId === reportId && kept.point.status !== "unknown" && kept.rank >= rank)
+      continue;
+    if (kept?.point.reportId === id && reportId !== id) continue;
     history.set(date, {
-      reportId,
-      collectedAt,
-      createdAt,
-      value,
-      status: row.status ?? "unknown",
+      rank,
+      point: { reportId, collectedAt, createdAt, value, status: row.status ?? "unknown" },
     });
   }
   const neighbour = (row: MarkerRow | undefined) =>
@@ -763,7 +766,7 @@ export async function getMarkerDetail(
     calibratedSource: range
       ? (entry.sources.find((source) => source.id === range.source) ?? null)
       : null,
-    history: [...history.values()],
+    history: [...history.values()].map(({ point }) => point),
     knowledge: {
       whatItIs: text.whatItIs,
       whyItMatters: text.whyItMatters,
@@ -773,7 +776,7 @@ export async function getMarkerDetail(
     sources: entry.sources,
     followUps: detail.followUps.filter((followUp) => followUp.markerKey === markerKey),
     previous: neighbour(ordered[index - 1]),
-    next: neighbour(ordered[index + 1]),
+    next: neighbour(ordered.slice(index + 1).find((row) => row.markerKey !== markerKey)),
   };
 }
 

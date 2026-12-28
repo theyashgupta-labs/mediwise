@@ -3368,6 +3368,75 @@ function readLabRows(
   );
 }
 
+test("a child's identical neutrophil percentages keep both statuses from different lab ranges", async () => {
+  const read = await readLabRows(
+    [
+      ["Neutrophils", 65, "%", "40 - 70", 1],
+      ["Neutrophils", 65, "%", "30 - 60", 1],
+    ],
+    [],
+    { vitals: [], hasStudies: false, performedAt: "1998-01-01" },
+  );
+  expect(read.profile.ageYears).toBe(10);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "neutrophils_pct", value: 65, unit: "%", status: "optimal" },
+    { markerKey: "neutrophils_pct", value: 65, unit: "%", status: "risk" },
+  ]);
+});
+
+test("a checked percentage replaces an earlier unitless print", async () => {
+  const read = await readLabRows([
+    ["Neutrophils", 60, null, null, 1],
+    ["Neutrophils", 60, "%", null, 1],
+  ]);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "neutrophils_pct", value: 60, printedUnit: "%", status: "optimal" },
+  ]);
+});
+
+test("different abnormal white cell prints retain their own values and statuses", async () => {
+  const low = ["Neutrophils", 800, "cells/cumm", null, 1];
+  const high = ["Absolute neutrophil count", 12, "10^3/uL", null, 1];
+  for (const rows of [
+    [low, high],
+    [high, low],
+  ]) {
+    const read = await readLabRows(rows);
+    expect(read.markerRows).toMatchObject(
+      rows.map((row) => ({
+        markerKey: "neutrophils_abs",
+        value: row === low ? 0.8 : 12,
+        status: "risk",
+      })),
+    );
+  }
+  const normal = ["Neutrophils", 4.2, "10^3/uL", null, 1];
+  expect((await readLabRows([normal, high])).markerRows).toMatchObject([
+    { value: 4.2, status: "optimal" },
+    { value: 12, status: "risk" },
+  ]);
+  const normals = await readLabRows([normal, ["Neutrophils", 5, "10^3/uL", null, 1]]);
+  expect(normals.markerRows).toHaveLength(1);
+  const equivalent = await readLabRows([low, ["ANC", 0.8, "10^3/uL", null, 1]]);
+  expect(equivalent.markerRows).toHaveLength(1);
+  const percentages = await readLabRows([
+    ["Neutrophils", 60, "%", null, 1],
+    ["Neutrophils", 90, "%", null, 1],
+  ]);
+  expect(percentages.markerRows).toMatchObject([
+    { value: 60, status: "optimal" },
+    { value: 90, status: "risk" },
+  ]);
+});
+
+test("a moved count outside its printed range is stored without a status", async () => {
+  const read = await readLabRows([["Neutrophils", 4.2, "10^3/uL", "2 - 4", 1]]);
+  expect(read.markerRows).toMatchObject([
+    { markerKey: "neutrophils_abs", value: 4.2, status: null, calibratedLow: null },
+  ]);
+  expect(read.output.verdict).not.toContain("Nothing needs to move first");
+});
+
 test.each(["Heart rate", "HR"])("a lab %s can share the wrist pulse key", async (name) => {
   const read = await readLabRows(
     [

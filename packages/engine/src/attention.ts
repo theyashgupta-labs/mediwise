@@ -1,5 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { deviation, trendDirection } from "./status.js";
+import { deviation, trendDirection, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
 export type AttentionVisit = Pick<Visit, "date" | "markers"> & { reportId: string };
@@ -51,7 +51,15 @@ export function seriesOf(visits: AttentionVisit[]) {
     for (const row of rows) {
       if (row.value === null || row.status === null) continue;
       const points = series.get(row.markerKey) ?? [];
-      if (points.at(-1)?.date === date) points.pop();
+      const last = points.at(-1);
+      if (last?.date === date) {
+        if (
+          last.reportId === reportId &&
+          whiteCellRank(row.markerKey, last.row) > whiteCellRank(row.markerKey, row)
+        )
+          continue;
+        points.pop();
+      }
       points.push({ reportId, date, row: { ...row, value: row.value, status: row.status } });
       series.set(row.markerKey, points);
     }

@@ -1,5 +1,5 @@
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { round, type Normalised } from "./normalise.js";
+import { isWhiteCell, round, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -129,6 +129,30 @@ export function deviation(
   calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
 ): number {
   return roundedDistance(value, calibrated, 0.001);
+}
+
+/** Keep distance within a single status band so even a large deviation cannot outrank a risk. */
+export function whiteCellRank(
+  key: string | null,
+  row: {
+    status: MarkerStatus | null;
+    value: number | string | null;
+    deviation?: number;
+    calibratedLow?: number | null;
+    calibratedHigh?: number | null;
+  },
+) {
+  if (!key || !isWhiteCell(key) || !row.status || row.status === "unknown") return 0;
+  const band = row.status === "risk" ? 3 : row.status === "watch" ? 2 : 1;
+  const distance =
+    row.deviation ??
+    (typeof row.value === "number"
+      ? deviation(row.value, {
+          optimalLow: row.calibratedLow ?? null,
+          optimalHigh: row.calibratedHigh ?? null,
+        })
+      : 0);
+  return band - 1 / (2 + Math.abs(distance));
 }
 
 /**

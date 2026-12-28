@@ -8,10 +8,16 @@ export type Normalised = {
   unit: string;
   canonical: boolean;
   labRange?: LabRange;
+  outsideLabRange?: boolean;
+  whiteCell?: { index: number; moved: boolean };
 };
 
 const unitlessUnits = new Set(["ratio", "grade", "pH", "index"]);
 const whiteCellKey = /^(neutrophils|lymphocytes|monocytes|eosinophils|basophils)_(pct|abs)$/;
+
+export function isWhiteCell(key: string) {
+  return whiteCellKey.test(key);
+}
 
 export function round(value: number, digits: number): number {
   const factor = 10 ** digits;
@@ -93,7 +99,7 @@ export function normaliseValues(values: EngineValue[]): {
   const repeats: Normalised[] = [];
   const unmapped: UnmappedValue[] = [];
   const seen = new Map<string, number>();
-  for (const input of values) {
+  for (const [index, input] of values.entries()) {
     const resolved =
       (input.markerKey &&
         fitsName(input.markerKey, input.rawName) &&
@@ -131,6 +137,18 @@ export function normaliseValues(values: EngineValue[]): {
               },
             }),
           };
+    item.outsideLabRange =
+      typeof input.value === "number" &&
+      ((input.labLow !== undefined && input.value < input.labLow) ||
+        (input.labHigh !== undefined && input.value > input.labHigh));
+    const cell = whiteCellKey.exec(entry.key);
+    if (cell) {
+      const named = input.markerKey
+        ? findMarker(input.rawName, input.panel, input.value)
+        : resolved;
+      const sibling = `${cell[1]}_${cell[2] === "pct" ? "abs" : "pct"}`;
+      item.whiteCell = { index, moved: named?.key === sibling };
+    }
     if (earlier === undefined) {
       seen.set(entry.key, normalised.length);
       normalised.push(item);

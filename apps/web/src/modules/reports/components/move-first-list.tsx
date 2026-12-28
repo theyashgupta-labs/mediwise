@@ -59,7 +59,12 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
       <div data-card className="overflow-hidden rounded-xl border bg-card">
         <ol className="divide-y">
           {items.slice(0, shownFirst).map((item, index) => (
-            <MoveFirstRow key={item.markerKey} reportId={reportId} item={item} rank={index + 1} />
+            <MoveFirstRow
+              key={`${item.markerKey}-${index}`}
+              reportId={reportId}
+              item={item}
+              rank={index + 1}
+            />
           ))}
         </ol>
         {rest.length > 0 && (
@@ -74,7 +79,7 @@ export function MoveFirstList({ reportId, items }: MoveFirstListProps) {
             <ol className="divide-y border-t">
               {rest.map((item, index) => (
                 <MoveFirstRow
-                  key={item.markerKey}
+                  key={`${item.markerKey}-${index}`}
                   reportId={reportId}
                   item={item}
                   rank={shownFirst + index + 1}

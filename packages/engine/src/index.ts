@@ -6,7 +6,7 @@ import { type Normalised, normaliseValues, round } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
 import { rankMoveFirst, toMoveFirst } from "./rank.js";
 import { scorePanel } from "./score.js";
-import { assess } from "./status.js";
+import { assess, whiteCellRank } from "./status.js";
 import type {
   EngineInput,
   EngineOutput,
@@ -74,20 +74,55 @@ export function runEngine(input: EngineInput): EngineOutput {
   return assessReport(input).output;
 }
 
-export function assessReport(input: EngineInput) {
+/** Check printed flags across the entire lab panel before choosing one result per marker. */
+function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats } = normaliseValues(input.values);
-  const assessed = normalised.map((item) => assess(item, input.profile));
+  const evaluate = (item: Normalised) => {
+    const row = assess(item, input.profile);
+    const hiddenFlag = item.outsideLabRange && row.result.status === "optimal";
+    return { ...row, whiteCell: item.whiteCell, hiddenFlag };
+  };
+  const assessed = normalised.map(evaluate);
+  const repeated = repeats.map(evaluate);
+  const whiteCells = new Map<number, MarkerResult>();
+  const all = [...assessed, ...repeated];
+  const flagged = all.some(({ hiddenFlag }) => hiddenFlag);
+  for (const { whiteCell, result } of all) {
+    if (!whiteCell) continue;
+    if (flagged && whiteCell.moved && result.status === "optimal") {
+      result.status = "unknown";
+      result.calibrated = null;
+      result.deviation = 0;
+    }
+    whiteCells.set(whiteCell.index, result);
+  }
+  for (const [index, row] of repeated.entries()) {
+    if (!row.whiteCell) continue;
+    const key = row.entry.key;
+    const position = assessed.findIndex(({ entry }) => entry.key === key);
+    const kept = assessed[position]!;
+    if (whiteCellRank(key, row.result) > whiteCellRank(key, kept.result)) {
+      assessed[position] = row;
+      repeated[index] = kept;
+    }
+  }
+  return { assessed, repeated, whiteCells, normalised, repeats, unmapped };
+}
+
+export function assessReport(input: EngineInput) {
+  const { assessed, repeated, whiteCells, normalised, repeats, unmapped } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
   const derivedResults = deriveMarkers(assessed, input.profile);
   const studies = normaliseValues(input.measurements ?? []);
-  const extra = [...repeats, ...studies.normalised, ...studies.repeats];
-  const bodyMass = bmiReadings([...normalised, ...extra], input.profile);
+  const measurements = [...studies.normalised, ...studies.repeats];
+  const bodyMass = bmiReadings([...normalised, ...repeats, ...measurements], input.profile);
+  const extra = [...repeated, ...measurements.map((item) => assess(item, input.profile))];
   const readings = extra
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
-    .map((item) => assess(item, input.profile).result);
+    .map(({ result }) => result);
   const additional = [...readings, ...bodyMass.results];
   const patterns = runPatterns({ markers: results, derived: derivedResults });
   const output: EngineOutput = {
@@ -106,7 +141,7 @@ export function assessReport(input: EngineInput) {
           ({ entry }) =>
             countsInScore(entry) || "formula" in entry || /\bratio\b/i.test(entry.name),
         )
-        .map((item) => assess(item, input.profile).result),
+        .map(({ result }) => result),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
@@ -128,6 +163,7 @@ export function assessReport(input: EngineInput) {
   const derivedBmi = derivedResults.find(({ markerKey }) => markerKey === "bmi");
   return {
     output,
+    whiteCells,
     readings: additional.filter(
       (result) =>
         result.markerKey !== "bmi" ||
@@ -155,7 +191,7 @@ export * from "./catalog/index.js";
 export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
-export { fitUnit, normaliseUnit, toCanonical } from "./normalise.js";
+export { fitUnit, isWhiteCell, normaliseUnit, toCanonical } from "./normalise.js";
 export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
@@ -170,7 +206,7 @@ export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
 export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
-export { deviation, matchRange, trendDirection } from "./status.js";
+export { deviation, matchRange, trendDirection, whiteCellRank } from "./status.js";
 export type * from "./types.js";
 export {
   alertHeadline,

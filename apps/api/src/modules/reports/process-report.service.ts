@@ -8,6 +8,7 @@ import {
   type EngineProfile,
   type EngineValue,
   isPopulationRow,
+  isWhiteCell,
   joinWrappedNames,
   rankReportFindings,
   restoreMissingRisks,
@@ -97,10 +98,13 @@ const derivedNames = new Map(derived.map((entry) => [entry.key, entry.name]));
 
 sharp.cache(false);
 
-/** Score only the first print because two HbA1c units can represent one result. */
+/** Fold alternate prints while preserving distinct flagged white cell readings. */
 function foldRepeats<
   Row extends {
     markerKey: string | null;
+    value: number | null;
+    unit: string | null;
+    status: "optimal" | "watch" | "risk" | null;
     printedValue: number | null;
     valueText: string | null;
     printedUnit: string | null;
@@ -108,11 +112,30 @@ function foldRepeats<
   },
 >(rows: Row[]) {
   const first = new Map<string, Row>();
+  for (const row of rows) {
+    const key = row.markerKey;
+    if (key && isWhiteCell(key) && row.status && !first.has(key)) first.set(key, row);
+  }
+  const additional: Row[] = [];
   return rows.filter((row) => {
-    const kept = row.markerKey ? first.get(row.markerKey) : undefined;
+    let kept = row.markerKey ? first.get(row.markerKey) : undefined;
+    if (kept === row) return true;
     if (!kept) {
       if (row.markerKey) first.set(row.markerKey, row);
       return true;
+    }
+    const flagged = row.status === "watch" || row.status === "risk";
+    if (row.markerKey && isWhiteCell(row.markerKey) && flagged) {
+      const matches = (other: Row) =>
+        other.markerKey === row.markerKey &&
+        other.value === row.value &&
+        other.unit === row.unit &&
+        other.status === row.status;
+      if (!matches(kept)) kept = additional.find(matches);
+      if (!kept) {
+        additional.push(row);
+        return true;
+      }
     }
     const printed = [row.printedValue ?? row.valueText, row.printedUnit].filter(Boolean).join(" ");
     kept.note = kept.note ? `${kept.note}, ${printed}` : printed;
@@ -728,7 +751,7 @@ export async function readReport(
   const cited = new Set(extracted.map((marker) => marker.pageIndex));
   if (pages.length === 1 && extracted.length > 0) cited.add(0);
   const uncheckedLabPages = pages.filter((_, index) => !cited.has(index)).length;
-  const { output, readings } = assessReport({
+  const { output, readings, whiteCells } = assessReport({
     profile,
     values,
     measurements: facts.measurements,
@@ -746,9 +769,10 @@ export async function readReport(
 
   const results = new Map(output.markers.map((result) => [result.markerKey, result]));
   const printedRows = rows.map((marker, i) => {
-    const markerKey = mappings[i]?.markerKey ?? null;
+    const cell = whiteCells.get(i);
+    const markerKey = cell?.markerKey ?? mappings[i]?.markerKey ?? null;
     const numeric = typeof marker.value === "number" ? marker.value : null;
-    const result = markerKey ? results.get(markerKey) : undefined;
+    const result = cell ?? (markerKey ? results.get(markerKey) : undefined);
     if (markerKey && result) results.delete(markerKey);
     const converted =
       typeof result?.value === "number" ? { value: result.value, unit: result.unit } : undefined;

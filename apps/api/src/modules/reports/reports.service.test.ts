@@ -17,6 +17,7 @@ import {
   createReport,
   deleteDraftReport,
   deleteReport,
+  getMarkerDetail,
   getReportDetail,
   isUnfinished,
   markReportUploaded,
@@ -145,7 +146,36 @@ vi.mock("./reports.repo.js", () => ({
   findReportById: async () => ({ profileId: "profile", ...(await edge.findReportById()) }),
   listReportFiles: edge.listReportFiles,
   listStudies: async (id: string) => (id === "reopened" ? [study] : []),
+  findReportProfile: async () => ({ id: "profile", sex: "male", ancestry: "unknown" }),
+  listMarkerHistory: async () =>
+    [
+      { value: 4.2, status: "optimal" },
+      { value: 0.8, status: "risk" },
+      { value: 12, status: "risk" },
+      { value: 8, status: "watch" },
+    ].map((row) => ({
+      ...row,
+      reportId: "counts",
+      collectedAt: "2025-01-01",
+      unit: "10^3/µL",
+      calibratedLow: 2,
+      calibratedHigh: 7,
+    })),
   listReportMarkers: async (id: string) => {
+    if (id === "counts") {
+      const count = {
+        markerKey: "neutrophils_abs",
+        unit: "10^3/µL",
+        calibratedLow: 2,
+        calibratedHigh: 7,
+      };
+      return [
+        { ...count, value: 4.2, status: "optimal" },
+        { ...count, value: 8, status: "watch" },
+        { ...count, value: 0.8, status: "risk" },
+        { ...count, value: 12, status: "risk" },
+      ];
+    }
     if (id === "ecg") {
       return [{ markerKey: "qtc_interval", value: 410, unit: "ms", status: "optimal" }];
     }
@@ -205,6 +235,23 @@ vi.mock("../../lib/storage.js", () => ({
   download: edge.download,
   createSignedUploadUrl: async () => ({ signedUrl: "https://storage/upload" }),
 }));
+
+test("report detail shows each flagged count and marker detail skips repeats", async () => {
+  const done = { status: "done", collectedAt: "2025-01-01" };
+  edge.findReportById.mockResolvedValueOnce(done).mockResolvedValueOnce(done);
+  const detail = await getReportDetail("owner", "counts");
+  expect(detail.categories.flatMap((group) => group.markers)).toMatchObject([
+    { value: 12, status: "risk" },
+    { value: 0.8, status: "risk" },
+    { value: 8, status: "watch" },
+  ]);
+  expect(await getMarkerDetail("owner", "counts", "neutrophils_abs")).toMatchObject({
+    marker: { value: 12, status: "risk" },
+    history: [{ value: 12, status: "risk" }],
+    previous: null,
+    next: null,
+  });
+});
 
 beforeEach(() => {
   edge.monthCents = 0;

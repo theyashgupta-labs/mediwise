@@ -1,6 +1,7 @@
 import { catalogWithStudiesByKey, type Marker } from "./catalog/index.js";
 import { toCanonical } from "./normalise.js";
 import { withUnit } from "./rank.js";
+import { whiteCellRank } from "./status.js";
 import type { FindingDraft, VisitMarker } from "./types.js";
 
 export type Lab = Pick<VisitMarker, "value" | "unit" | "status"> & { markerKey: string | null };
@@ -11,7 +12,7 @@ export type Picked<M extends Lab = VisitMarker> = {
 };
 
 function preference({ row, value }: Picked<Lab>) {
-  if (row.status) return 0;
+  if (row.status) return -whiteCellRank(row.markerKey, row);
   return value === undefined ? 2 : 1;
 }
 
