@@ -64,8 +64,7 @@ function comparisonOf({ markerKey, unit }: MatchedCondition, previous: Latest, l
   return { entry, from: earlier.value, to: row.value, row };
 }
 
-function directionOf(condition: MatchedCondition, previous: Latest, latest: Latest) {
-  const comparison = comparisonOf(condition, previous, latest);
+function directionOf(comparison: ReturnType<typeof comparisonOf>) {
   if (!comparison) return undefined;
   const { entry, from, to, row } = comparison;
   return row
@@ -74,10 +73,12 @@ function directionOf(condition: MatchedCondition, previous: Latest, latest: Late
 }
 
 function exitDirection(condition: MatchedCondition, previous: Latest, latest: Latest) {
-  const move = directionOf(condition, previous, latest);
-  if (move !== "improving" || condition.unit === "ratio") return move;
+  const comparison = comparisonOf(condition, previous, latest);
+  const move = directionOf(comparison);
+  if (!comparison?.row || move === "worsening") return move;
+  if (roundsToNoChange(comparison.from, comparison.to, comparison.entry.precision)) return move;
   const from = previous.get(condition.markerKey)!.row.status;
-  const to = latest.get(condition.markerKey)!.row.status;
+  const to = comparison.row.status;
   return from !== to && (from === "optimal" || to === "risk") ? "worsening" : move;
 }
 
@@ -87,7 +88,7 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   const entered: MatchedCondition[] = [];
   for (const condition of now.matched) {
     if (left.delete(condition.name)) {
-      const move = directionOf(condition, previous, latest);
+      const move = directionOf(comparisonOf(condition, previous, latest));
       if (move) moves.add(move);
     } else {
       entered.push(condition);

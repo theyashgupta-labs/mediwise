@@ -69,13 +69,17 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "overt_hypothyroidism")?.change).toBe("new");
   });
 
-  test("a glucose exit from watch to risk worsens prediabetes even closer to range", () => {
+  test.each([
+    [50, "worsening"],
+    [44, "worsening"],
+    [125.4, "stable"],
+  ] as const)("glucose from 125 watch to %s risk makes prediabetes %s", (value, expected) => {
     const steady = { ...watchA1c, value: 6 };
     const visits = [
       visit("a", "2026-01-05", [steady, { ...watchGlucose, value: 125 }]),
-      visit("b", "2026-03-05", [steady, { ...watchGlucose, value: 50, status: "risk" }]),
+      visit("b", "2026-03-05", [steady, { ...watchGlucose, value, status: "risk" }]),
     ];
-    expect(trend(visits, "prediabetes")?.change).toBe("worsening");
+    expect(trend(visits, "prediabetes")?.change).toBe(expected);
   });
 
   test("prediabetes stays stable when glucose recovers but HbA1c worsens within watch", () => {

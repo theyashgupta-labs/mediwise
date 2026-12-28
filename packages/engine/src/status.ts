@@ -247,7 +247,7 @@ export function trendDirection(
 }
 
 /**
- * Checks for a visible move further past an urgent limit or across both limits on a risk row.
+ * Checks for visible worsening beyond urgent limits on a risk row with no stored range.
  *
  * @remarks
  * Without bounds, the catalog direction alone can miss a worsening value on a two-sided marker.
