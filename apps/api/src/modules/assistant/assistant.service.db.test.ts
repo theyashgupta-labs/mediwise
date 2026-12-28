@@ -7,6 +7,9 @@ import { db } from "../../db/client.js";
 import { lockUserCredits } from "../../db/deleted-accounts.js";
 import * as schema from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
+import { hasUncheckedReports } from "../dashboard/index.js";
+import { getReportDetail } from "../reports/index.js";
+import { buildContext } from "./assistant.context.js";
 import * as repo from "./assistant.repo.js";
 import { askQuestionSchema } from "./assistant.schemas.js";
 
@@ -210,6 +213,55 @@ test("the assistant receives a film warning instead of a saved all-clear", async
   expect(sent).toContain("R1:hba1c 5.1 %");
   expect(sent).not.toContain("Nothing needs to move first.");
   expect(sent).toContain("We could not check 1 page.");
+});
+
+test("an examination with a checked pulse and no verdict keeps the page warning", async () => {
+  const owner = randomUUID();
+  const profile = await insertProfile(owner, "Asker");
+  const reportId = randomUUID();
+  const reportFileId = randomUUID();
+  await db.insert(schema.reports).values({
+    id: reportId,
+    profileId: profile,
+    sourceKind: "pdf",
+    status: "done",
+    collectedAt: "2026-08-04",
+    score: 80,
+    verdict: null,
+  });
+  await db.insert(schema.reportFiles).values({
+    id: reportFileId,
+    reportId,
+    storagePath: "exam.pdf",
+    mime: "application/pdf",
+    size: 1,
+    name: "exam.pdf",
+    pageClasses: ["examination_form"],
+  });
+  await db
+    .insert(schema.studies)
+    .values({ reportId, reportFileId, pageIndex: 0, kind: "examination" });
+  await db.insert(schema.reportMarkers).values({
+    reportId,
+    markerKey: "pulse",
+    rawName: "Pulse",
+    value: 70,
+    unit: "bpm",
+    status: "optimal",
+  });
+
+  const snapshot = (await repo.findSnapshot(profile))!;
+  expect(snapshot.markers).toMatchObject([{ markerKey: "pulse", status: "optimal" }]);
+  expect(hasUncheckedReports(snapshot.reports)).toBe(true);
+  expect((await getReportDetail(owner, reportId)).verdict).toBeNull();
+  const { text } = buildContext({
+    ...snapshot,
+    person: { ...snapshot.person, ageYears: 40 },
+    episodes: [],
+  });
+  expect(text).toContain("MediWise summary of R1");
+  expect(text).toContain("We could not check every page of this report.");
+  expect(text).not.toContain("could not check any marker");
 });
 
 test("the assistant snapshot preserves sample adequacy for the engine", async () => {

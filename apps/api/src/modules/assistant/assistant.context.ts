@@ -331,6 +331,7 @@ function render(
   );
   const episodeNumber = new Map(episodes.map((episode, index) => [episode.id, `E${index + 1}`]));
   const engine = engineReport(ordered);
+  const enginePages = engine && savedReportPages(engine);
   lines.push("", `Reports, oldest first (${ordered.length} in total):`);
   for (const report of ordered) {
     const ref = number.get(report.id)!;
@@ -339,8 +340,10 @@ function render(
         ? "No score."
         : `Score ${report.score}${report.tier ? ` (${report.tier})` : ""}, coverage ${report.coverage ?? 100}%.`;
     const episode = report.episodeId ? ` Part of ${episodeNumber.get(report.episodeId)}.` : "";
+    const { verdict, unchecked } =
+      report === engine && enginePages ? enginePages : savedReportPages(report);
     const warning =
-      report !== engine && savedReportPages(report).unchecked
+      (report !== engine || !verdict) && unchecked
         ? " We could not check every page of this report."
         : "";
     const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}${warning}`;
@@ -391,7 +394,7 @@ function render(
   if (engine) {
     const ref = number.get(engine.id)!;
     lines.push("", `MediWise summary of ${ref} (${day(engine.date)}):`);
-    const { verdict } = savedReportPages(engine);
+    const verdict = enginePages?.verdict;
     if (verdict) {
       const open = snapshot.findings.filter(
         (row) => row.reportId === engine.id && settlements.get(row)?.state !== "settled",

@@ -1,9 +1,4 @@
-import {
-  alertHeadlineStart,
-  hasUncheckedPages,
-  uncheckedVerdict,
-  withPageWarning,
-} from "@mediwise/engine";
+import { alertHeadlineStart, hasUncheckedPages, withPageWarning } from "@mediwise/engine";
 import type { Narrative, PageClass } from "@mediwise/shared";
 import type { SavedPageFile } from "../../db/fragments.js";
 
@@ -41,9 +36,9 @@ export function savedReportPages({
     pages.push(...(pageClasses ?? []));
   }
   const count = dropped + unreadPageCount(pages);
-  const base = verdict ?? (pages.length ? uncheckedVerdict() : null);
-  const corrected = count ? withPageWarning(base ?? "", count) : base;
-  const unchecked = count > 0 || hasUncheckedPages(corrected ?? "");
+  const corrected = count ? withPageWarning(verdict ?? "", count) : verdict;
+  const unchecked =
+    count > 0 || (verdict === null ? pages.length > 0 : hasUncheckedPages(verdict ?? ""));
   if (narrative && corrected && corrected !== verdict) {
     narrative = {
       sections: narrative.sections.map((section) => {
