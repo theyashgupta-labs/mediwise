@@ -110,6 +110,53 @@ test.each(["cancel", "replace", "replace then cancel"])(
   },
 );
 
+test.each([
+  { status: 401, save: "before", replacement: "fails", outcome: "clears" },
+  { status: 401, save: "after", replacement: "is cancelled", outcome: "clears" },
+  { status: 429, save: "none", replacement: "is cancelled", outcome: "keeps" },
+])(
+  "a late $status $outcome the data when the replacement $replacement",
+  async ({ status, save, replacement }) => {
+    const queryKey = ["reports", "one"];
+    const filters = { queryKey, exact: true };
+    const saved = { title: "Edited panel" };
+    const original = { title: "Original panel" };
+    queryClient.setQueryData(queryKey, original);
+    let refuse!: (error: Error) => void;
+    const held = new Promise<typeof saved>((_, reject) => {
+      refuse = reject;
+    });
+    let fail!: (error: Error) => void;
+    const next = new Promise<typeof saved>((_, reject) => {
+      fail = reject;
+    });
+    const load = vi.fn(() => next).mockReturnValueOnce(held);
+    const queryFn = vi.fn(() => dropRefused(queryClient, queryKey, load()));
+    const first = queryClient
+      .fetchQuery({ queryKey, queryFn, staleTime: 0, retry: false })
+      .catch((error: unknown) => error);
+    if (save === "before") queryClient.setQueryData(queryKey, saved);
+    const pending = queryClient.refetchQueries(filters);
+    expect(load).toHaveBeenCalledTimes(2);
+    if (save === "after") queryClient.setQueryData(queryKey, saved);
+    expect(queryClient.getQueryData(queryKey)).toEqual(save === "none" ? original : saved);
+
+    const error = Object.assign(new Error("Request refused"), { status });
+    refuse(error);
+    await expect(queryFn.mock.results[0]?.value).rejects.toBe(error);
+    const expected = status === 429 ? original : undefined;
+    expect(queryClient.getQueryData(queryKey)).toEqual(expected);
+    if (replacement === "fails") {
+      fail(Object.assign(new Error("Unavailable"), { status: 500 }));
+    } else {
+      await queryClient.cancelQueries(filters);
+    }
+    await pending;
+    await first;
+    expect(queryClient.getQueryData(queryKey)).toEqual(expected);
+  },
+);
+
 test("a late 401 from a cancelled refresh leaves the newer result intact", async () => {
   const queryKey = ["page"];
   queryClient.setQueryData(queryKey, "old");

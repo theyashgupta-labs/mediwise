@@ -17,7 +17,8 @@ function markQueriesStale(meta: MutationMeta | undefined) {
 
 const nonRetryableStatuses = new Set([400, 403, 404, 409, 422, 429]);
 const refusedErrors = new WeakSet<object>();
-const droppedData = new WeakSet<object>();
+const serverResults = new WeakMap<Query, number>();
+const droppedQueries = new WeakSet<Query>();
 
 function errorStatus(error: unknown) {
   if (typeof error !== "object" || error === null || !("status" in error)) return;
@@ -47,8 +48,10 @@ const loaderQueries = new WeakSet<Query>();
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type !== "updated") return;
   const { query } = event;
-  const { data } = query.state;
-  if (typeof data === "object" && data !== null && droppedData.has(data)) {
+  if (event.action.type === "success" && !event.action.manual) {
+    serverResults.set(query, (serverResults.get(query) ?? 0) + 1);
+    droppedQueries.delete(query);
+  } else if (droppedQueries.has(query) && query.state.data !== undefined) {
     query.setState({ data: undefined, status: "error" });
   }
   if (event.action.type === "error" && isRefused(event.action.error)) {
@@ -87,8 +90,8 @@ export async function dropRefused<T>(
   queryKey: QueryKey,
   load: Promise<T>,
 ): Promise<T> {
-  const query = client.getQueryCache().find<unknown, unknown>({ queryKey, exact: true });
-  const count = query?.state.dataUpdateCount;
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  const count = query && serverResults.get(query);
   try {
     return await load;
   } catch (error) {
@@ -102,10 +105,9 @@ export async function dropRefused<T>(
       client.getQueryData(queryKey) !== undefined
     ) {
       refusedErrors.add(error);
-      if (query && query.state.dataUpdateCount === count && query.state.data !== undefined) {
-        const { data } = query.state;
-        if (typeof data === "object" && data !== null) droppedData.add(data);
-        query.setState({ data: undefined, status: "error", error });
+      if (status !== 429 && query && serverResults.get(query) === count) {
+        droppedQueries.add(query);
+        query.setState({ data: undefined, status: "error", error: error as Error });
         clearCrumbLabels();
       }
     }

@@ -10,6 +10,7 @@ import {
   familyNetwork,
   me,
   memberProfile,
+  never,
   problem,
   renderApp,
   resetApp,
@@ -975,6 +976,31 @@ test("a failed retry after the 15 minute wait keeps the load error visible", asy
   await waitFor(() => {
     expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
   });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  expect(screen.queryByText(messages.en.report.reading)).toBeNull();
+});
+
+test("cancelling a retry after the wait expires keeps the load error visible", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const retry = vi.fn(never);
+  let expired = false;
+  familyNetwork({
+    [`GET /reports/${report.id}`]: () => (expired ? retry() : { ...report, status: "processing" }),
+  });
+  await renderApp(`/reports/${report.id}`);
+  await screen.findByText(messages.en.report.reading);
+  await act(async () => {
+    vi.advanceTimersByTime(15 * 60_000);
+  });
+  expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
+  const filters = { queryKey: ["reports", report.id], exact: true };
+  await waitFor(() => expect(queryClient.isFetching(filters)).toBe(0));
+
+  expired = true;
+  await userEvent.click(screen.getByRole("button", { name: messages.en.common.retry }));
+  await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+  await act(() => queryClient.cancelQueries(filters));
+  expect(queryClient.getQueryState(filters.queryKey)?.status).toBe("success");
   expect(screen.getByText(messages.en.report.loadError)).toBeTruthy();
   expect(screen.queryByText(messages.en.report.reading)).toBeNull();
 });
