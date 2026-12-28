@@ -1,8 +1,8 @@
-import { alertKeys, modality, modalityWords, sameStudy, sitesOf } from "@mediwise/engine";
+import { alertKeys, modality, modalityWords, sameStudy } from "@mediwise/engine";
 import { assistantRefusalKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { absentMarkerNames, statesSettledAsCurrent } from "../findings/index.js";
-import type { AssistantContext, ContextRef } from "./assistant.context.js";
+import type { AssistantContext, ContextRef, SnapshotStudy } from "./assistant.context.js";
 
 export const answerInputSchema = z.object({
   kind: z.enum(["answer", "refuse"]).describe("answer, or refuse with a refuseKind"),
@@ -199,72 +199,60 @@ export function shownSentences(input: AnswerInput) {
   return input.refuseKind && refusalsWithFacts.has(input.refuseKind) ? input.sentences : [];
 }
 
-function citedStudy(refs: ContextRef[]) {
+const excludedProof =
+  /\?|\b(no|not|nil|none|neither|without|absent|negative|free|resolved|resolving|resolution|disappeared|removed|excised|treated|gone|cleared|ruled|exclude[ds]?|unlikely|likely|possible|possibly|probable|suspected|may|might|could|query|previous|previously|prior|earlier|history|comparison|old|known|follow|effect)\b/;
+const studyObject =
+  /^(?:an? )?((?:[a-z]+ )*(?:mass|lesion|nodule|cyst|stone|gallstone|calculus|effusion|consolidation|hydronephrosis|cardiomegaly))$/;
+const studyDate = String.raw`(?: of \d{1,2} (?:${monthNames.join("|")}) \d{4})?`;
+
+function proven(text: string, refs: (ContextRef | undefined)[]) {
   const study = refs[0]?.studies?.[0];
-  if (!study) return undefined;
-  const single = refs.every(
-    (ref) =>
-      (ref.cite.kind === "finding" || ref.cite.kind === "study") &&
-      ref.studies?.length === 1 &&
-      ref.studies[0] === study,
+  if (!study) return;
+  for (const ref of refs) {
+    if (!ref || (ref.cite.kind !== "finding" && ref.cite.kind !== "study")) return;
+    if (ref.studies?.length !== 1 || ref.studies[0] !== study) return;
+  }
+  const kind = modality(study);
+  if (!kind || !["x-ray", "ct", "mri", "ultrasound"].includes(kind)) return;
+  const area = escape(normalize(study.bodyRegion ?? ""));
+  const shape = new RegExp(
+    `^(?:your|the)( ${area})? ${kind}( ${area})?(?: scan)?(?: report)?${studyDate} (?:prints|reads|shows|says:?) (.+)$`,
   );
-  return single ? study : undefined;
+  const match = shape.exec(normalize(text));
+  if (!match) return;
+  const claim = match[3]!;
+  const quoted = /^(?:"([^"“”]+)"|“([^"“”]+)”)$/.exec(claim);
+  const quote = quoted?.[1] ?? quoted?.[2];
+  const object = studyObject.exec(claim)?.[1];
+  if (!quote && !object) return;
+
+  const sentences = [study.impression, study.result].flatMap((line) =>
+    sentencesOf((line ?? "").replace(/\s+/g, " ")),
+  );
+  const sentence = sentences.find((line) => {
+    if (excludedProof.test(line)) return false;
+    const words = line.replace(/[-‐‑]/g, " ");
+    if (modalityWords.some(([name, pattern]) => name !== kind && pattern.test(words))) return false;
+    if (quote) return normalize(quote) === line;
+    return ` ${line.replace(/[^a-z]+/g, " ")} `.includes(` ${object} `);
+  });
+  if (sentence) return { study, sentence, namesArea: Boolean(match[1] || match[2]) };
 }
 
-function unexcusedSettlements(
-  text: string,
-  bare: string,
-  study: ReturnType<typeof citedStudy>,
-  settlements: AssistantContext["settled"],
-) {
-  if (!study || !settlements.length) return settlements;
-  const kind = modality(study);
-  if (!kind || !["x-ray", "ct", "mri", "ultrasound"].includes(kind)) return settlements;
+type Proof = NonNullable<ReturnType<typeof proven>>;
 
-  const words = bare.toLowerCase().replace(/\s+/g, " ");
-  const ambiguous =
-    /\b(earlier|older|previous|prior|another|both|also|same|other|again|too|before|old|first|last|sonograms?|films?|mr|echo\w*)\b/;
-  if (ambiguous.test(words)) return settlements;
-  const normalizeModality = (part: string) => part.replace(/[-‐‑]/g, " ");
-  const normalized = normalizeModality(words);
-  const named = modalityWords.filter(([, pattern]) => pattern.test(normalized));
-  if (named.length !== 1 || named[0]![0] !== kind) return settlements;
-
-  const stated = alertKeys([text]);
-  const matching = study.lines
-    .flatMap(sentencesOf)
-    .filter((sentence) => [...alertKeys([sentence])].some((key) => stated.has(key)));
-  const evidence = [study.bodyRegion ?? "", ...matching];
-  const sides = /\b(left|right|lt|rt|bilateral|both)\b/g;
-  const printedSides = new Set(evidence.join(" ").toLowerCase().match(sides));
-  if (words.match(sides)?.some((side) => !printedSides.has(side))) return settlements;
-
-  const siteNames = (line: string) => sitesOf(line).map(({ site }) => site);
-  const sites = siteNames(words);
-  const available = new Set(evidence.flatMap(siteNames));
-  if (sites.some((site) => !available.has(site))) return settlements;
-
-  const pattern = named[0]![1];
-  const unsupported = new Set<string>();
-  for (const clause of words.split(/[:,]|\b(?:and|but|while|with|as well as)\b/)) {
-    if (pattern.test(normalizeModality(clause))) continue;
-    for (const key of alertKeys([clause])) unsupported.add(key);
-  }
-  const printed = alertKeys(study.lines);
-  for (const key of stated) {
-    if (!printed.has(key)) unsupported.add(key);
-  }
-
-  return settlements.filter(({ study: previous, alertKeys: keys }) => {
-    if (!previous || sameStudy(study, previous) || keys.some((key) => unsupported.has(key))) {
-      return true;
-    }
-    const earlierKind = modality(previous);
-    if (!earlierKind) return true;
-    if (kind !== earlierKind) return false;
-    const earlierSites = siteNames(previous.bodyRegion ?? "");
-    return !earlierSites.length || sites.every((site) => earlierSites.includes(site));
-  });
+function distinctStudy(proof: Proof, previous?: SnapshotStudy) {
+  if (!previous || sameStudy(proof.study, previous)) return false;
+  const earlierKind = modality(previous);
+  if (!earlierKind) return false;
+  if (modality(proof.study) !== earlierKind) return true;
+  return (
+    proof.namesArea &&
+    [proof.study, previous].every(({ bodyRegion }) => {
+      const area = normalize(bodyRegion ?? "");
+      return area && !/\bwhole[ -]body\b/.test(area);
+    })
+  );
 }
 
 /**
@@ -276,7 +264,7 @@ function unexcusedSettlements(
 function checkSentence(
   text: string,
   cited: ContextRef[],
-  allRefsKnown: boolean,
+  proof: Proof | undefined,
   presentKeys: Set<string>,
   context: Pick<AssistantContext, "refs" | "settled">,
 ): AnswerProblem[] {
@@ -393,11 +381,15 @@ function checkSentence(
       `"${text}" says that a report settles a result, but cites no settled result. Use "settles" only with its L reference.`,
     );
   }
+  const supported = proof && alertKeys([proof.sentence]);
+  const covered = supported && [...alertKeys([text])].every((key) => supported.has(key));
   const open = context.settled.filter(
-    (settlement) => !settlement.markerKey && !cited.some((ref) => ref.settlement === settlement),
+    (settlement) =>
+      !settlement.markerKey &&
+      !cited.some((ref) => ref.settlement === settlement) &&
+      !(proof && covered && distinctStudy(proof, settlement.study)),
   );
-  const study = allRefsKnown && !badQuotes.length ? citedStudy(cited) : undefined;
-  if (statesSettledAsCurrent(text, unexcusedSettlements(text, bare, study, open))) {
+  if (statesSettledAsCurrent(text, open)) {
     add(
       "settled_as_current",
       `"${text}" states a settled result as current. Say that the later report settles it.`,
@@ -457,9 +449,16 @@ export function validateAnswer(
     ]),
   );
   const shown = shownSentences(input);
-  const pieces = shown.flatMap(({ text, cites }) =>
-    splitSentences(text).map((piece) => ({ ...piece, cites })),
-  );
+  const pieces = shown.flatMap(({ text, cites }) => {
+    const refs = cites.map((id) => context.refs.get(id));
+    const cited = refs.filter((ref) => ref !== undefined);
+    return splitSentences(text).map((piece) => ({
+      ...piece,
+      cited,
+      proof: context.settled.length ? proven(piece.text, refs) : undefined,
+    }));
+  });
+  const allSupported = pieces.every(({ text, proof }) => proof || fixedLines.has(normalize(text)));
   if (pieces.length > maxSentences) {
     problems.push({
       rule: "too_many_sentences",
@@ -474,16 +473,15 @@ export function validateAnswer(
       });
     }
   }
-  for (const { text, wordCount, cites } of pieces) {
+  for (const { text, wordCount, cited, proof } of pieces) {
     if (wordCount > maxWords) {
       problems.push({
         rule: "long_sentence",
         message: `"${text}" has ${wordCount} words. Use ${maxWords} or fewer.`,
       });
     }
-    const cited = cites.flatMap((ref) => context.refs.get(ref) ?? []);
     problems.push(
-      ...checkSentence(text, cited, cites.length === cited.length, presentKeys, context),
+      ...checkSentence(text, cited, allSupported ? proof : undefined, presentKeys, context),
     );
   }
   return { input, problems };

@@ -215,7 +215,6 @@ export {
   type PatternChange,
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
-export { sitesOf } from "./patterns/study-sites.js";
 export { alertKeys } from "./patterns/study-alerts.js";
 export {
   categoryLabel,

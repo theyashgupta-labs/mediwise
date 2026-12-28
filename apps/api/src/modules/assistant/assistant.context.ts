@@ -123,9 +123,7 @@ export type Snapshot = {
   episodes: SnapshotEpisode[];
 };
 
-type Study = Pick<SnapshotStudy, "kind" | "bodyRegion">;
-type PrintedStudy = Study & { lines: string[] };
-type ContextSettlement = Settlement & { study?: Study };
+type ContextSettlement = Settlement & { study?: SnapshotStudy };
 
 export type ContextRef = {
   cite: AssistantCite;
@@ -136,7 +134,7 @@ export type ContextRef = {
   keys?: string[];
   text?: string;
   quotes?: string[];
-  studies?: PrintedStudy[];
+  studies?: SnapshotStudy[];
   settlement?: ContextSettlement;
 };
 export type AssistantContext = {
@@ -389,18 +387,9 @@ function render(
     (a, b) =>
       byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
   );
-  const sources = new Map<string, PrintedStudy>();
+  const studyById = new Map(studies.map((study) => [study.id, study]));
   const perReport = new Map<string, number>();
   for (const study of studies) {
-    sources.set(study.id, {
-      kind: study.kind,
-      bodyRegion: study.bodyRegion,
-      lines: [
-        ...quoted(study.impression),
-        ...quoted(study.result),
-        ...quoted(study.findingsText?.slice(0, studyFindingsChars) ?? null),
-      ],
-    });
     const count = (perReport.get(study.reportId) ?? 0) + 1;
     perReport.set(study.reportId, count);
     studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
@@ -545,7 +534,7 @@ function render(
         .filter((ref) => refs.has(ref)),
       ...finding.citedStudyIds.flatMap((studyId) => studyRef.get(studyId) ?? []),
     ];
-    const citedStudies = finding.citedStudyIds.flatMap((id) => sources.get(id) ?? []);
+    const citedStudies = finding.citedStudyIds.flatMap((id) => studyById.get(id) ?? []);
     const confirmed = settlements.get(finding);
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
@@ -568,7 +557,6 @@ function render(
   if (studies.length > 0) lines.push("", "Studies, as printed:");
   for (const study of studies) {
     const id = studyRef.get(study.id)!;
-    const source = sources.get(study.id)!;
     const report = reportOf.get(study.reportId)!;
     const date = study.performedAt ?? report.date;
     const block = [
@@ -601,8 +589,12 @@ function render(
       ],
       names: [study.kind, study.bodyRegion ?? "", study.labName ?? report.labName ?? ""],
       keys: study.measurements.map(({ key }) => key),
-      quotes: source.lines,
-      studies: [source],
+      studies: [study],
+      quotes: [
+        ...quoted(study.impression),
+        ...quoted(study.result),
+        ...quoted(study.findingsText?.slice(0, studyFindingsChars) ?? null),
+      ],
     });
   }
 
@@ -621,10 +613,8 @@ function render(
     const settlement = settlements.get(finding);
     if (settlement?.state !== "settled") return [];
     const [id] = finding.citedStudyIds;
-    const source = id && !settlement.markerKey ? sources.get(id) : undefined;
-    if (!source) return [{ finding, settlement }];
-    const study = { kind: source.kind, bodyRegion: source.bodyRegion };
-    return [{ finding, settlement: { ...settlement, study } }];
+    const study = id && !settlement.markerKey ? studyById.get(id) : undefined;
+    return [{ finding, settlement: study ? { ...settlement, study } : settlement }];
   });
   if (links.length + settled.length > 0) lines.push("", "Linked reports and settled results:");
   let linkCount = 0;
