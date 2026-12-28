@@ -144,11 +144,15 @@ export function isCountMarker(key: string) {
   );
 }
 
+export function isPrintedCountUnit(unit?: string | null) {
+  return /^[x×]10\^|\/cu\.mm$/.test(normaliseUnit(unit ?? ""));
+}
+
 function countTwin(entry: Marker, unit?: string | null) {
-  if (!unit || !isCountMarker(entry.key)) return;
+  if (!unit || !isCountMarker(entry.key) || !isPrintedCountUnit(unit)) return;
   const spelling = normaliseUnit(unit);
   const twin = spelling.replace(/^[x×](?=10\^)/, "").replace(/\/cu\.mm$/, "/cumm");
-  if (twin === spelling || toCanonical(entry, 1, twin) === undefined) return;
+  if (toCanonical(entry, 1, twin) === undefined) return;
   return twin;
 }
 

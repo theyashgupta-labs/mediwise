@@ -1945,6 +1945,58 @@ test.each([
   });
 });
 
+test.each([
+  ["/cu.mm", 6000, false],
+  ["x10^3/µL", 6, false],
+  ["/cumm", 6000, true],
+] as const)(
+  "the WBC flag explanation depends on the printed unit %s when the lab range is missing",
+  async (printedUnit, printedValue, withheld) => {
+    const { body } = await create([pdf]);
+    store.reports.find((report) => report.id === body.id)!.status = "done";
+    store.markerRows.push(
+      stored({
+        markerKey: "wbc_count",
+        value: 6,
+        unit: "10^3/µL",
+        printedUnit,
+        printedValue,
+        calibratedLow: 4,
+        calibratedHigh: 10,
+      }),
+    );
+    const res = await call("GET", `/reports/${body.id}/markers/wbc_count`);
+    const detail = await res.json();
+    expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+    if (withheld) expect(detail).toHaveProperty("marker.withheld", true);
+    else expect(detail).not.toHaveProperty("marker.withheld");
+  },
+);
+
+test("a held neutrophil row suppresses the flag explanation only for its own family", async () => {
+  const { body } = await create([pdf]);
+  store.reports.find((report) => report.id === body.id)!.status = "done";
+  const count = { unit: "10^3/µL", printedUnit: "/cumm", calibratedLow: 2, calibratedHigh: 7 };
+  store.markerRows.push(
+    stored({ ...count, markerKey: "neutrophils_abs", value: 4.2, printedValue: 4200 }),
+    stored({
+      markerKey: "neutrophils_pct",
+      value: 7500,
+      unit: "/cu.mm",
+      printedUnit: "/cu.mm",
+      printedValue: 7500,
+    }),
+    stored({ ...count, markerKey: "lymphocytes_abs", value: 2.5, printedValue: 2500 }),
+  );
+  const path = `/reports/${body.id}/markers`;
+  const detail = await (await call("GET", `${path}/neutrophils_abs`)).json();
+  expect(detail).toMatchObject({ marker: { status: "unknown", calibratedRange: null } });
+  expect(detail).not.toHaveProperty("marker.withheld");
+  expect(await (await call("GET", `${path}/lymphocytes_abs`)).json()).toMatchObject({
+    marker: { status: "unknown", withheld: true },
+  });
+});
+
 test("a withheld ferritin reading shows its history without a range", async () => {
   const { body } = await create([pdf]);
   store.reports.find((report) => report.id === body.id)!.status = "done";

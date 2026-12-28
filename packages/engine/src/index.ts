@@ -401,6 +401,7 @@ export {
   fitsSeries,
   fitUnit,
   isCountMarker,
+  isPrintedCountUnit,
   isReversedRange,
   isWhiteCell,
   labRangeUnitChanged,

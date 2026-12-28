@@ -7,6 +7,7 @@ import {
   buildPatternTrends,
   buildSuggestions,
   type EngineValue,
+  isPrintedCountUnit,
   localizeSharedText,
   localizeVerdict,
   runEngine,
@@ -17,6 +18,15 @@ import { labRangeUnitChanged, normaliseUnit, normaliseValues, toCanonical } from
 
 const glucose = findMarker("glucose fasting")!;
 const ratio = findMarker("tg hdl ratio")!;
+
+test("printed count spellings match after folding case, spaces and superscripts", () => {
+  for (const unit of ["/cu.mm", "Lakhs / Cu.mm", "cells/cu.mm", "X 10^3/µL", "×10³/µL"]) {
+    expect(isPrintedCountUnit(unit)).toBe(true);
+  }
+  for (const unit of [null, undefined, "/cumm", "10^3/µL", "x1000/µL", "/cu.mm extra"]) {
+    expect(isPrintedCountUnit(unit)).toBe(false);
+  }
+});
 
 test("a multiplication sign before the power of ten keeps the lab range unit", () => {
   const printedValue = 6;
