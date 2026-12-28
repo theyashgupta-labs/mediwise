@@ -708,6 +708,84 @@ describe("study alerts", () => {
     expect(findings[0]?.kind).toBe("study_alert");
   });
 
+  function hasStudyAlert(study: Partial<Visit["studies"][number]>) {
+    const { findings } = buildFindings(withStudy(study), [], []);
+    return findings.some((row) => row.kind === "study_alert");
+  }
+
+  const gone = "The cyst of 4 cm is no longer seen.";
+
+  test.each([
+    gone,
+    "The cyst of 4 to 2 cm has resolved.",
+    `${gone} No free fluid.`,
+    "cyst of four cm has resolved",
+    "The cyst of four cm is not seen now.",
+    "4 cm cyst in the right ovary has resolved.",
+    "The previously seen right ovarian cyst measuring 4 x 3 cm has completely disappeared.",
+    "Impression: Left renal cysts of forty millimetres are not seen now.",
+    "The 4 cm cyst is no longer visible. No free fluid.",
+  ])("a clear report gives no alert for %j", (line) => {
+    expect(hasStudyAlert({ impression: line })).toBe(false);
+  });
+
+  test.each([
+    "has partially resolved.",
+    "is no longer seen due to bowel gas.",
+    "is no longer seen\ndue to bowel gas.",
+    "has almost resolved.",
+    "has likely resolved.",
+    "has not resolved.",
+    "is not seen.",
+    "has resolved but a second cyst remains.",
+    "has resolved. A second cyst remains.",
+    "has resolved. Review advised.",
+  ])("the report retains the alert when the cyst of 4 cm %s", (ending) => {
+    const line = "The cyst of 4 cm " + ending;
+    expect(hasStudyAlert({ impression: line })).toBe(true);
+  });
+
+  const wrapped = [
+    "The cyst of 4 cm is no longer seen\ndue to bowel gas.",
+    "The cyst of 4 cm has resolved\npartially.",
+    "The cyst of 4 cm is no longer seen\nbecause the view is limited.",
+    "The cyst of 4 cm has resolved\nonly\nin part",
+    "The cyst of 4 cm is no longer seen\nwith poor bladder filling.",
+    "The cyst of 4 cm has resolved. It measures thirty\nmm.",
+  ];
+
+  test.each([
+    ...wrapped,
+    "Limited view.",
+    "A new one is seen.",
+    "The left one persists.",
+    "Endometrioma in the left ovary.",
+    "A 2 cm solid mass in the left ovary.",
+    "only\nin part",
+    "with poor bladder filling.",
+    "thirty\nmm.",
+    "Insufficient material",
+    "No cyst. It measures 29 mm.",
+    "Uterus measures 72 mm.",
+    "A 5 cm one is seen now.",
+    "Another is seen in the liver.",
+    "A similar cyst.",
+    "Small cyst.",
+    "It measures thirty mm.",
+  ])("the alert stays when findings say %j", (findings) => {
+    expect(hasStudyAlert({ impression: gone, findings })).toBe(true);
+  });
+
+  test.each(wrapped)("the alert stays for a wrapped impression of %j", (impression) => {
+    expect(hasStudyAlert({ impression })).toBe(true);
+  });
+
+  test("only an adequate report can suppress a cyst alert", () => {
+    expect(hasStudyAlert({ impression: gone, adequacy: "Insufficient material" })).toBe(true);
+    const adequate = { impression: gone, adequacy: "Adequate", findings: "No cyst." };
+    expect(hasStudyAlert(adequate)).toBe(false);
+  });
+
   test("a pathology result line is checked with its impression", () => {
     const { findings } = buildFindings(
       withStudy({

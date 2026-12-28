@@ -5,9 +5,11 @@ import quotes from "../fixtures/repeat-study-quotes.json";
 import scans from "../fixtures/repeat-study-scans.json";
 import split from "../fixtures/repeat-study-split.json";
 import fixture from "../fixtures/repeat-study.json";
+import { buildEpisode } from "./episode.js";
 import { alertHeadlineStart, buildFindings } from "./findings.js";
 import { alertKeys, alertLine, sentencesOf } from "./patterns/study-alerts.js";
 import {
+  cystGone,
   openQuestions,
   repeatGap,
   repeatsMarker,
@@ -474,9 +476,144 @@ describe("a cyst size in words or with the unit in full in a first report", () =
     expect(result).toMatchObject({ state: "confirmed", subject: left, earlier: right });
   });
 
-  test.each(["4 cm", "four cm"])("a cyst of %s stated as gone still raises the alert", (size) => {
+  const range = "Left ovarian cyst reduced from 4 to 2 cm.";
+  const right = "Right ovarian cyst of 4 cm.";
+  const written = "Right ovarian cyst of four cm.";
+  const repeat = "Right ovarian cyst of 5 cm.";
+  const mass = "Solid mass in the right ovary.";
+  const mixed = `${mass} ${range}`;
+  const scan = (impression: string, bodyRegion = "Pelvis", findings = "") => ({
+    ...laterStudy!,
+    impression,
+    bodyRegion,
+    findings,
+  });
+  const firstRepeat = {
+    reportId: later.reportId,
+    date: later.date,
+    earlierDate: earlier.date,
+    earlierLabName: earlier.labName,
+    labName: later.labName,
+  };
+  const settledMass = {
+    ...firstRepeat,
+    state: "settled",
+    earlier: mass,
+    subject: mass,
+    alertKeys: ["mass"],
+  };
+
+  test.each([
+    ...[range, "Cyst of four to two cm.", "Cyst of 4 or 2 cm.", "Cyst of four or two cm."].map(
+      (line) => ({ report: line, line, scans: [scan(right)] }),
+    ),
+    { report: `${range} ${written}`, line: written, scans: [] },
+    { report: `${range} ${mass}`, line: mass, scans: [] },
+    {
+      report: "Mass in the liver. Left renal cyst reduced from 4 to 2 cm.",
+      region: "Right kidney",
+      line: "Mass in the liver.",
+      scans: [
+        scan("Normal study.", "Abdomen and both kidneys"),
+        scan("", "Right kidney", "6 mm calculus is seen."),
+      ],
+      expected: undefined,
+    },
+    {
+      report: right,
+      line: right,
+      scans: [scan(repeat), scan("Right ovarian cyst reduced from 4 to 2 cm.")],
+      expected: {
+        ...firstRepeat,
+        state: "confirmed",
+        earlier: right,
+        later: repeat,
+        subject: right,
+        alertKeys: ["cyst"],
+      },
+    },
+    {
+      report: mixed,
+      line: mass,
+      scans: [scan("No cyst is seen. No mass is seen. Normal study.")],
+      expected: { ...settledMass, later: "No mass is seen." },
+    },
+    {
+      report: mixed,
+      line: mass,
+      scans: [scan("No ovarian mass is seen.")],
+      expected: { ...settledMass, later: "No ovarian mass is seen." },
+    },
+  ])("a range preserves the alert quote and settlement for $report (case $#)", (row) => {
+    const bodyRegion = "region" in row ? (row.region ?? "Pelvis") : "Pelvis";
+    const study = { ...earlierStudy!, impression: row.report, bodyRegion };
+    const current = { ...earlier, studies: [study] };
+    const { findings } = buildFindings(current, [], []);
+    const finding = findings.find(({ kind }) => kind === "study_alert");
+    expect(finding?.facts[0]).toBe(`The ultrasound report prints this line: ${row.line}`);
+    const episode = buildEpisode([{ ...current, reportId: "first" }]);
+    expect(episode.outstanding.studies[0]?.line).toBe(row.line);
+    const visits = row.scans.map((match, index) =>
+      laterWith({
+        studies: [match],
+        date: index ? "2025-04-01" : later.date,
+        reportId: index ? "last" : later.reportId,
+      }),
+    );
+    const expected = "expected" in row ? row.expected : undefined;
+    expect(settleFinding(alert, current, visits)).toEqual(expected);
+  });
+
+  test.each(["4 cm", "four cm", "4 to 2 cm"])("a clear study suppresses a cyst of %s", (size) => {
     const line = `Right renal cyst of ${size} is no longer seen.`;
-    expect(alertLine([line])).toBe(line);
+    const study = { ...earlierStudy!, result: null, impression: line };
+    expect(cystGone(study)).toBe(true);
+  });
+
+  test("a later normal study still settles a stored alert for a resolved cyst", () => {
+    const result = twoReports("The cyst of 4 cm is no longer seen.", "Normal study.");
+    expect(result?.state).toBe("settled");
+  });
+
+  test("a gone cyst can appear in findings but a normal study alone is insufficient", () => {
+    const study = { ...earlierStudy!, impression: "Normal study.", result: null };
+    expect(cystGone(study)).toBe(false);
+    expect(cystGone({ ...study, findings: "The cyst of 4 cm has resolved." })).toBe(true);
+  });
+
+  test.each(["The cyst of 4 cm is no longer seen.", "cyst of four cm has resolved"])(
+    "%j neither confirms nor settles an earlier alert",
+    (line) => {
+      expect(twoReports("4 cm cyst.", line)).toBeUndefined();
+    },
+  );
+
+  test("a second cyst in either section preserves the earlier and later alerts", () => {
+    const result = "The cyst of 4 cm is no longer seen.";
+    const other = "A second cyst remains.";
+    for (const detail of [{ impression: other }, { findings: other }]) {
+      const study = { ...earlierStudy!, result, impression: null, ...detail };
+      const current = { ...earlier, studies: [study] };
+      const visit = laterWith({ studies: [study] });
+      expect(settleFinding(alert, current, [visit])).toMatchObject({
+        state: "confirmed",
+        earlier: result,
+        later: result,
+      });
+    }
+  });
+
+  test("a sized resolution after a normal scan cannot leave a new settlement", () => {
+    const study = { ...earlierStudy!, impression: "4 cm cyst." };
+    const current = { ...earlier, studies: [study] };
+    const normal = laterWith({
+      date: "2025-03-01",
+      studies: [{ ...study, impression: "Normal." }],
+    });
+    const impression = "The cyst of 4 cm has resolved.";
+    const repeat = laterWith({ studies: [{ ...study, impression }] });
+    expect(settleFinding(alert, current, [normal])?.state).toBe("settled");
+    expect(settleFinding(alert, current, [normal, repeat])).toBeUndefined();
   });
 
   test.each(["four ", "four and a half ", "four-", "4 by ", "1".repeat(50) + " "])(
