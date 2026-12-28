@@ -49,7 +49,7 @@ test("getTrend asks if worsening continues only for a visible change", async () 
   }
 
   const hidden = await trend(2.346);
-  expect(hidden.direction).toBe("worsening");
+  expect(hidden.direction).toBe("stable");
   expect(hidden.suggestion).toContain("Retest");
   expect(hidden.suggestion).not.toContain("continues");
 

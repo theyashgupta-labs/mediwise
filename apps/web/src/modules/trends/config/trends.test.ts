@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { ReportHeader, TrendItem } from "../types";
 import {
   activeFilterCount,
+  displayDirection,
   formatChange,
   formatShortChange,
   matchesTrend,
@@ -99,6 +100,23 @@ test("a trend row shows only when it passes every active filter", () => {
 test("a short change hides the percent when the absolute change rounds to zero", () => {
   const change = { absolute: 2.344 - 2.341, percent: 0.1 };
   expect(formatShortChange(change, 2, "µIU/mL")).toBe("No change");
+});
+
+test("the direction and filter use the marker precision for a decimal change", () => {
+  const row: TrendItem = {
+    ...item("LDL", null),
+    change: { absolute: 0.3, percent: null },
+    precision: 0,
+    direction: "worsening",
+  };
+  expect(displayDirection(row)).toBe("stable");
+  expect(matchesTrend(row, { direction: "stable" })).toBe(true);
+  expect(matchesTrend(row, { direction: "worsening" })).toBe(false);
+  expect(formatChange(row.change, row.precision, "mg/dL")).toBe("+0.3 mg/dL");
+
+  const larger = { ...row, change: { absolute: 0.6, percent: null } };
+  expect(displayDirection(larger)).toBe("worsening");
+  expect(matchesTrend(larger, { direction: "worsening" })).toBe(true);
 });
 
 test("the direction filter matches the word shown for the rounded change", () => {

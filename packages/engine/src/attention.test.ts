@@ -43,6 +43,23 @@ test("attention uses the ECG direction and precision for lab QTc readings", () =
   ]);
 });
 
+test("a watch marker whose change rounds to zero comes after worsening markers", () => {
+  const visits = [
+    visit("first", "2026-02-01", [
+      row("vitamin_b12", 280.8, "watch", [400, 900]),
+      row("tsh", 4.2, "watch", [0.45, 4.12]),
+    ]),
+    visit("last", "2026-02-10", [
+      row("vitamin_b12", 280.4, "watch", [400, 900]),
+      row("tsh", 4.6, "watch", [0.45, 4.12]),
+    ]),
+  ];
+  expect(buildAttention(visits)).toMatchObject([
+    { markerKey: "tsh", group: "worsening", direction: "worsening" },
+    { markerKey: "vitamin_b12", group: "watch", direction: "stable" },
+  ]);
+});
+
 describe("buildAttention on the dense history", () => {
   const attention = buildAttention(dense);
   const keys = attention.flatMap((item) => (item.kind === "marker" ? [item.markerKey] : []));

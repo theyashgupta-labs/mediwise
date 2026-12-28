@@ -39,8 +39,13 @@ export function roundedChange(change: Change, precision: number) {
   return roundedTrendChange(change?.absolute ?? 0, precision);
 }
 
+/** Rounds the change at the marker precision to determine whether it is zero. */
+export function roundsToNoChange(delta: number, precision: number) {
+  return Number(delta.toFixed(precision)) === 0;
+}
+
 export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {
-  return change && roundedChange(change, precision).absolute === 0 ? "stable" : direction;
+  return change && roundsToNoChange(change.absolute, precision) ? "stable" : direction;
 }
 
 /**
