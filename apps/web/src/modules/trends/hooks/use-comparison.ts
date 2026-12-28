@@ -1,11 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
+import { dropCachedCopies, dropRefused } from "@/config/query-client";
 import { getComparison, getEarlierValues } from "../api";
 import type { ComparisonQuery } from "../types";
 
 export function useComparison(query: ComparisonQuery) {
   return useQuery({
     queryKey: ["trends", "compare", query],
-    queryFn: () => getComparison(query),
+    queryFn: ({ client, queryKey }) => {
+      const load = dropCachedCopies(client, queryKey, getComparison(query));
+      return dropRefused(client, queryKey, load);
+    },
     enabled: Boolean(query.b ?? query.profileId),
   });
 }
