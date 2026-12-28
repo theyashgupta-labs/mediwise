@@ -400,3 +400,159 @@ describe("validateAnswer", () => {
     expect(rules("Ask your doctor about rosuvastatin.", ["R6:hba1c"])).toContain("treatment_word");
   });
 });
+
+describe("study alerts with a shared word", () => {
+  const ct = { kind: "ct", bodyRegion: "Chest", lines: ["A left lung mass."] };
+  const xray = { kind: "xray", bodyRegion: "Chest", lines: ["A chest mass."] };
+  const resolved = {
+    ...settled[0]!,
+    earlier: xray.lines[0]!,
+    later: "No chest mass.",
+    subject: "mass",
+    study: xray,
+  };
+  const finding: ContextRef = {
+    cite: { kind: "finding", reportId: "r6", target: "f1" },
+    dates: [],
+    numbers: [],
+    fact: "CT chest mass",
+    studies: [ct],
+  };
+  const scans = new Map<string, ContextRef>([
+    ["F1", finding],
+    ["F2", { ...finding, studies: [{ ...ct, bodyRegion: "Pelvis", lines: ["A mass."] }] }],
+    ["F3", { ...finding, studies: [{ ...ct, lines: ["A nodule."] }] }],
+    ["F4", { ...finding, studies: [ct, xray] }],
+    [
+      "F5",
+      {
+        ...finding,
+        studies: [
+          {
+            ...ct,
+            lines: ["A chest mass. Liver is normal. No right lung mass.", "A left lung nodule."],
+          },
+        ],
+      },
+    ],
+    ["F6", { ...finding, studies: [{ ...ct, bodyRegion: "Right chest", lines: ["A mass."] }] }],
+    ["R6", refs.get("R6")!],
+    ["L2", refs.get("L2")!],
+    [
+      "L1",
+      {
+        ...refs.get("L2")!,
+        settlement: resolved,
+        quotes: [resolved.earlier, resolved.later],
+      },
+    ],
+  ]);
+  const studyRefs = [
+    ["R1:S1", xray],
+    ["R6:S1", ct],
+  ] as const;
+  for (const [id, study] of studyRefs) {
+    scans.set(id, {
+      ...finding,
+      cite: { kind: "study", reportId: id.slice(0, 2), target: study.kind },
+      studies: [study],
+      quotes: study.lines,
+    });
+  }
+
+  function check(text: string, cites: string[], results = [resolved]) {
+    return validateAnswer(
+      { kind: "answer", sentences: [{ text, cites }] },
+      { refs: scans, settled: results },
+    ).problems.map(({ rule }) => rule);
+  }
+
+  test("a finding can name the mass on the open CT", () => {
+    expect(check("Your CT chest report prints a mass.", ["F1"])).toEqual([]);
+  });
+
+  test.each([
+    "Your CT prints a liver mass.",
+    "Your CT prints a right chest mass.",
+    "Your CT prints a left chest mass.",
+  ])("ignores unrelated and negated evidence for %s", (text) => {
+    const ultrasound = {
+      ...resolved,
+      earlier: "A liver mass.",
+      later: "No liver mass.",
+      study: { kind: "ultrasound", bodyRegion: "Liver", lines: ["A liver mass."] },
+    };
+    expect(check(text, ["F5"], [ultrasound])).toContain("settled_as_current");
+  });
+
+  test("the body region and a positive mass sentence can each supply a side", () => {
+    expect(check("Your CT prints a left lung mass.", ["F1"])).toEqual([]);
+    expect(check("Your CT prints a right chest mass.", ["F6"])).toEqual([]);
+  });
+
+  test("the CT study can quote its whole printed line", () => {
+    expect(check('The CT report prints "A left lung mass."', ["R6:S1"])).toEqual([]);
+  });
+
+  test.each([
+    ["Your scan prints a mass.", ["F1"]],
+    ["Your CT shows the sonogram mass.", ["F1"]],
+    ["Your CT shows the mass too.", ["F1"]],
+    ["Your CT showed a mass before.", ["F1"]],
+    ["Your old CT shows a mass.", ["F1"]],
+    ["Your first CT shows a mass.", ["F1"]],
+    ["Your last CT shows a mass.", ["F1"]],
+    ["Your CT shows a mass on sonograms.", ["F1"]],
+    ["Your CT film shows a mass.", ["F1"]],
+    ["Your CT films show a mass.", ["F1"]],
+    ["Your CT shows the MR mass.", ["F1"]],
+    ["Your X-ray prints a mass.", ["F1"]],
+    ["Your CT and X-ray print a mass.", ["F1"]],
+    ["Your CT prints a mass with an X-ray finding.", ["F1"]],
+    ["Your CT prints a mass while the scan prints a mass.", ["F1"]],
+    ["Your CT prints a mass in both lungs.", ["F1"]],
+    ["Your CT prints an adnexal mass.", ["F1"]],
+    ["Your CT prints a mass, and your scan shows a mass.", ["F1"]],
+    ["Your CT prints a right lung mass.", ["F1"]],
+    ["Your CT prints a mass.", ["R1:S1"]],
+    ["Your CT prints a mass.", ["F1", "L2"]],
+    ["The earlier CT mass appears here.", ["F1"]],
+    ["Your CT prints a mass.", ["R6"]],
+    ["The CT mass is settled.", ["F1"]],
+    ["Your CT prints a mass.", ["F3"]],
+    ["Your CT prints a mass.", ["F4"]],
+    ["Your CT prints a mass.", ["F1", "F2"]],
+    ["Your CT prints a mass.", ["F1", "F9"]],
+  ] as [string, string[]][])("rejects %s citing %j", (text, cites) => {
+    expect(check(text, cites)).toContain("settled_as_current");
+  });
+
+  test("two references to the same CT support its printed quote", () => {
+    expect(check('The CT report prints "A left lung mass."', ["F1", "R6:S1"])).toEqual([]);
+  });
+
+  test("a settlement without a known study still blocks a matching alert", () => {
+    const sentences = [{ text: "Your CT prints a mass.", cites: ["F1"] }];
+    const result = validateAnswer({ kind: "answer", sentences }, { refs: scans, settled });
+    expect(result.problems).toContainEqual(expect.objectContaining({ rule: "settled_as_current" }));
+  });
+
+  test("citing the settling link still rejects an unquoted paraphrase", () => {
+    expect(check("Your CT prints a mass.", ["F1", "L1"])).toContain("paraphrased_study");
+  });
+
+  test.each([
+    ["Your CT prints a mass.", "F2"],
+    ["Your CT chest prints a mass.", "F1"],
+  ])("keeps a second CT settlement for %s citing %s", (text, ref) => {
+    expect(check(text, [ref], [resolved, { ...resolved, study: ct }])).toContain(
+      "settled_as_current",
+    );
+  });
+
+  test("a named distinct region distinguishes two CT studies", () => {
+    expect(check("Your CT pelvis prints a mass.", ["F2"], [{ ...resolved, study: ct }])).toEqual(
+      [],
+    );
+  });
+});

@@ -1,3 +1,4 @@
+import { alertKeys, modality, modalityWords, sameStudy, sitesOf } from "@mediwise/engine";
 import { assistantRefusalKinds } from "@mediwise/shared";
 import { z } from "zod";
 import { absentMarkerNames, statesSettledAsCurrent } from "../findings/index.js";
@@ -198,6 +199,74 @@ export function shownSentences(input: AnswerInput) {
   return input.refuseKind && refusalsWithFacts.has(input.refuseKind) ? input.sentences : [];
 }
 
+function citedStudy(refs: ContextRef[]) {
+  const study = refs[0]?.studies?.[0];
+  if (!study) return undefined;
+  const single = refs.every(
+    (ref) =>
+      (ref.cite.kind === "finding" || ref.cite.kind === "study") &&
+      ref.studies?.length === 1 &&
+      ref.studies[0] === study,
+  );
+  return single ? study : undefined;
+}
+
+function unexcusedSettlements(
+  text: string,
+  bare: string,
+  study: ReturnType<typeof citedStudy>,
+  settlements: AssistantContext["settled"],
+) {
+  if (!study || !settlements.length) return settlements;
+  const kind = modality(study);
+  if (!kind || !["x-ray", "ct", "mri", "ultrasound"].includes(kind)) return settlements;
+
+  const words = bare.toLowerCase().replace(/\s+/g, " ");
+  const ambiguous =
+    /\b(earlier|older|previous|prior|another|both|also|same|other|again|too|before|old|first|last|sonograms?|films?|mr|echo\w*)\b/;
+  if (ambiguous.test(words)) return settlements;
+  const normalizeModality = (part: string) => part.replace(/[-‐‑]/g, " ");
+  const normalized = normalizeModality(words);
+  const named = modalityWords.filter(([, pattern]) => pattern.test(normalized));
+  if (named.length !== 1 || named[0]![0] !== kind) return settlements;
+
+  const stated = alertKeys([text]);
+  const matching = study.lines
+    .flatMap(sentencesOf)
+    .filter((sentence) => [...alertKeys([sentence])].some((key) => stated.has(key)));
+  const evidence = [study.bodyRegion ?? "", ...matching];
+  const sides = /\b(left|right|lt|rt|bilateral|both)\b/g;
+  const printedSides = new Set(evidence.join(" ").toLowerCase().match(sides));
+  if (words.match(sides)?.some((side) => !printedSides.has(side))) return settlements;
+
+  const siteNames = (line: string) => sitesOf(line).map(({ site }) => site);
+  const sites = siteNames(words);
+  const available = new Set(evidence.flatMap(siteNames));
+  if (sites.some((site) => !available.has(site))) return settlements;
+
+  const pattern = named[0]![1];
+  const unsupported = new Set<string>();
+  for (const clause of words.split(/[:,]|\b(?:and|but|while|with|as well as)\b/)) {
+    if (pattern.test(normalizeModality(clause))) continue;
+    for (const key of alertKeys([clause])) unsupported.add(key);
+  }
+  const printed = alertKeys(study.lines);
+  for (const key of stated) {
+    if (!printed.has(key)) unsupported.add(key);
+  }
+
+  return settlements.filter(({ study: previous, alertKeys: keys }) => {
+    if (!previous || sameStudy(study, previous) || keys.some((key) => unsupported.has(key))) {
+      return true;
+    }
+    const earlierKind = modality(previous);
+    if (!earlierKind) return true;
+    if (kind !== earlierKind) return false;
+    const earlierSites = siteNames(previous.bodyRegion ?? "");
+    return !earlierSites.length || sites.every((site) => earlierSites.includes(site));
+  });
+}
+
 /**
  * Only a quote of whole printed sentences from a cited study skips the word lists.
  *
@@ -207,6 +276,7 @@ export function shownSentences(input: AnswerInput) {
 function checkSentence(
   text: string,
   cited: ContextRef[],
+  allRefsKnown: boolean,
   presentKeys: Set<string>,
   context: Pick<AssistantContext, "refs" | "settled">,
 ): AnswerProblem[] {
@@ -326,7 +396,8 @@ function checkSentence(
   const open = context.settled.filter(
     (settlement) => !settlement.markerKey && !cited.some((ref) => ref.settlement === settlement),
   );
-  if (statesSettledAsCurrent(text, open)) {
+  const study = allRefsKnown && !badQuotes.length ? citedStudy(cited) : undefined;
+  if (statesSettledAsCurrent(text, unexcusedSettlements(text, bare, study, open))) {
     add(
       "settled_as_current",
       `"${text}" states a settled result as current. Say that the later report settles it.`,
@@ -411,7 +482,9 @@ export function validateAnswer(
       });
     }
     const cited = cites.flatMap((ref) => context.refs.get(ref) ?? []);
-    problems.push(...checkSentence(text, cited, presentKeys, context));
+    problems.push(
+      ...checkSentence(text, cited, cites.length === cited.length, presentKeys, context),
+    );
   }
   return { input, problems };
 }

@@ -190,11 +190,14 @@ export {
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {
   daysBetween,
+  modality,
+  modalityWords,
   openQuestions,
   repeatMarkerDays,
   repeatStudyDays,
   repeatsMarker,
   repeatGap,
+  sameStudy,
   settleFinding,
   typicalGapDays,
 } from "./sequence.js";
@@ -212,6 +215,7 @@ export {
   type PatternChange,
   type PatternTrend,
 } from "./patterns/pattern-trends.js";
+export { sitesOf } from "./patterns/study-sites.js";
 export { alertKeys } from "./patterns/study-alerts.js";
 export {
   categoryLabel,

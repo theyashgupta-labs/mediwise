@@ -80,7 +80,7 @@ export function repeatsMarker(
   );
 }
 
-const modalityWords: [string, RegExp][] = [
+export const modalityWords: [string, RegExp][] = [
   ["mammogram", /mammo/],
   ["ultrasound", /\b(usg|ultra ?sound|sonography|tvs|tas|doppler|echo)/],
   ["ct", /\b(ct|cect|ncct|hrct)\b|computed tomography/],
@@ -119,7 +119,7 @@ function printed(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Names the modality of a study from its printed name, else from its kind, or null for a kind that is not imaging. */
-function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
+export function modality(study: Pick<VisitStudy, "kind" | "bodyRegion">) {
   const name = printed(study);
   return (
     modalityWords.find(([, words]) => words.test(name))?.[0] ?? kindModality[study.kind] ?? null
@@ -139,7 +139,10 @@ function regions(study: Pick<VisitStudy, "bodyRegion">) {
 }
 
 /** Tells whether two studies have the same modality and cover at least one same body region. */
-export function sameStudy(a: VisitStudy, b: VisitStudy) {
+export function sameStudy(
+  a: Pick<VisitStudy, "kind" | "bodyRegion">,
+  b: Pick<VisitStudy, "kind" | "bodyRegion">,
+) {
   const kind = modality(a);
   if (!kind || kind !== modality(b)) return false;
   const other = regions(b);
