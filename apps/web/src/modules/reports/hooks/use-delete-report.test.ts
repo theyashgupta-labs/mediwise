@@ -17,6 +17,7 @@ import {
   selfProfile,
 } from "@/test/render-app";
 import { useDeleteReport } from "./use-delete-report";
+import { useReports } from "./use-reports";
 
 afterEach(resetApp);
 
@@ -211,3 +212,41 @@ test.each([false, true])(
   },
   15_000,
 );
+
+test("an inactive list cannot restore a deleted row from a late response", async () => {
+  const page = { items: [{ id: "sample", status: "done" }], nextCursor: null };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  fakeNetwork({
+    "GET /reports": async () => {
+      if (++reads > 1) await held;
+      return page;
+    },
+    "DELETE /reports/sample": () => new Response(null, { status: 204 }),
+  });
+  const list = renderHook(() => useReports(selfProfile.id), {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  await waitFor(() => expect(list.result.current.data?.pages).toEqual([page]));
+  list.unmount();
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+  const refresh = queryClient.refetchQueries({ queryKey: listKey, exact: true, type: "inactive" });
+  try {
+    await waitFor(() => expect(reads).toBe(2));
+    await act(async () => {
+      await result.current.mutateAsync("sample");
+    });
+    expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
+  } finally {
+    release();
+    await refresh;
+  }
+  expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
+});

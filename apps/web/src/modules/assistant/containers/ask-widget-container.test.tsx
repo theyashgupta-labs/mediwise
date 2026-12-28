@@ -4,7 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
 import { queryClient } from "@/config/query-client";
-import { fakeNetwork, me, never, renderApp, resetApp, selfProfile } from "@/test/render-app";
+import {
+  fakeNetwork,
+  me,
+  memberProfile,
+  never,
+  renderApp,
+  resetApp,
+  selfProfile,
+  switchProfile,
+} from "@/test/render-app";
 import type { Question } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -176,11 +185,18 @@ test("the mascot listens while the user types, thinks while the question runs, t
   expect(mascotIn(panel)?.getAttribute("data-state")).toBe("idle");
 });
 
-test("closing a chat opened from Home returns focus to the chosen question", async () => {
+const reportId = "00000000-0000-4000-8000-0000000000c1";
+
+async function openHomeQuestion() {
   network({
+    "GET /profiles": () => [
+      selfProfile,
+      { ...memberProfile, permissionConfirmedAt: "2026-08-01T00:00:00Z" },
+    ],
+    [`GET /profiles/${memberProfile.id}/questions`]: () => [],
     "GET /dashboard": () => ({
       latest: {
-        id: "report-a",
+        id: reportId,
         date: "2026-08-04",
         score: null,
         coverage: null,
@@ -203,6 +219,33 @@ test("closing a chat opened from Home returns focus to the chosen question", asy
   });
   await userEvent.click(question);
   await screen.findByRole("textbox", { name: t.inputLabel });
+  return question;
+}
+
+test("closing a chat opened from Home returns focus to the chosen question", async () => {
+  const question = await openHomeQuestion();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(question));
+});
+
+test("Back after a profile switch keeps the Home suggestion and report out of the panel", async () => {
+  await openHomeQuestion();
+  const suggestion = messages.en.dashboard.ask.finding("Sample finding");
+  expect(screen.getByTestId("assistant-input")).toHaveProperty("value", suggestion);
+  await userEvent.click(screen.getByRole("link", { name: t.widget.fullPage }));
+  await screen.findByRole("heading", { name: t.titleFor(selfProfile.name) });
+  expect(location.search).toBe(`?report=${reportId}`);
+  await switchProfile(/Ravi Rao/);
+  await screen.findByRole("heading", { name: t.titleFor(memberProfile.name) });
+  await waitFor(() => expect(location.search).toBe(""));
+
+  history.back();
+  const launcher = await screen.findByTestId("ask-launcher");
+  expect(location.pathname).toBe("/");
+  expect(screen.queryByTestId("ask-panel")).toBeNull();
+  await userEvent.click(launcher);
+  const panel = await screen.findByRole("dialog", { name: t.titleFor(memberProfile.name) });
+  expect(within(panel).getByTestId("assistant-input")).toHaveProperty("value", "");
+  const link = within(panel).getByRole("link", { name: t.widget.fullPage });
+  expect(link.getAttribute("href")).toBe("/ask");
 });

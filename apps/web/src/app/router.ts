@@ -92,9 +92,14 @@ window.addEventListener("storage", ({ key, newValue }) => {
 
 let cachedUserId: string | undefined;
 
+function showPage() {
+  cachedUserId = undefined;
+  document.documentElement.style.opacity = "";
+}
+
 window.addEventListener("pagehide", ({ persisted }) => {
   if (!persisted) return;
-  cachedUserId = lastUserId;
+  cachedUserId ??= lastUserId;
   document.documentElement.style.opacity = "0";
 });
 
@@ -102,19 +107,26 @@ window.addEventListener("pageshow", ({ persisted }) => {
   if (!persisted) return;
   const stored = tryStorage(() => localStorage.getItem(supabase.auth.sessionStorageKey), null);
   const id = storedUserId(stored);
-  if (!cachedUserId || (id === cachedUserId && id === lastUserId)) {
-    document.documentElement.style.opacity = "";
-    return;
-  }
+  if (!cachedUserId || (id === cachedUserId && id === lastUserId)) return showPage();
+  if (id && id !== cachedUserId) lastUserId = cachedUserId;
   if (id && lastUserId) return changeAccount(id);
 
-  const fallback = window.setTimeout(() => location.replace("/login"), 10_000);
-  const unsubscribe = router.subscribe("onResolved", ({ toLocation }) => {
-    if (toLocation.pathname !== "/login") return;
+  function stopWaiting() {
     unsubscribe();
     window.clearTimeout(fallback);
-    document.documentElement.style.opacity = "";
+    window.removeEventListener("pagehide", stopWaiting);
+  }
+
+  const fallback = window.setTimeout(() => {
+    stopWaiting();
+    location.replace("/login");
+  }, 10_000);
+  const unsubscribe = router.subscribe("onResolved", ({ toLocation }) => {
+    stopWaiting();
+    if (toLocation.pathname === "/login") showPage();
+    else location.replace("/login");
   });
+  window.addEventListener("pagehide", stopWaiting);
   signedOut();
 });
 

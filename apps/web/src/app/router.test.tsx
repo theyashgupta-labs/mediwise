@@ -17,6 +17,7 @@ import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
+import { messages as testMessages } from "@/test/messages";
 import {
   fakeNetwork,
   familyNetwork,
@@ -132,12 +133,16 @@ vi.mock("@/lib/supabase", () => ({ supabase: { auth } }));
 
 const startTransitionWithoutProvider = router.startTransition;
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   router.startTransition = startTransitionWithoutProvider;
-  document.documentElement.style.opacity = "";
   localStorage.removeItem(auth.sessionStorageKey);
   auth.reset();
+  if (document.documentElement.style.opacity === "0") {
+    pageTransition("pageshow");
+    await vi.waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
+  }
+  document.documentElement.style.opacity = "";
   signInUnavailable.set(undefined);
   vi.unstubAllGlobals();
   queryClient.clear();
@@ -304,7 +309,7 @@ function pageTransition(type: "pagehide" | "pageshow", persisted = true) {
   return document.documentElement.style.opacity;
 }
 
-test.each(["removed", "malformed", "missing user", "blocked"])(
+test.each(["removed", "removed before two restores", "malformed", "missing user", "blocked"])(
   "a cached account stays hidden until login when the session is %s",
   async (state) => {
     auth.enter("A");
@@ -324,7 +329,7 @@ test.each(["removed", "malformed", "missing user", "blocked"])(
     auth.reset();
     if (state === "malformed") localStorage.setItem(auth.sessionStorageKey, "{");
     if (state === "missing user") localStorage.setItem(auth.sessionStorageKey, "{}");
-    if (state === "removed") localStorage.removeItem(auth.sessionStorageKey);
+    if (state.startsWith("removed")) localStorage.removeItem(auth.sessionStorageKey);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => {
       release = resolve;
@@ -346,6 +351,12 @@ test.each(["removed", "malformed", "missing user", "blocked"])(
         expect(storage.names()).toEqual([]);
       });
       await waitFor(() => expect(session).toHaveBeenCalled());
+      if (state === "removed before two restores") {
+        act(() => {
+          expect(pageTransition("pagehide")).toBe("0");
+          expect(pageTransition("pageshow")).toBe("0");
+        });
+      }
       expect(document.documentElement.style.opacity).toBe("0");
       expect(screen.queryByTestId("auth-password")).toBeNull();
     } finally {
@@ -375,11 +386,35 @@ test("a cached account stays hidden through a reload for another account", async
   expect(pageTransition("pageshow")).toBe("0");
   expect(reload).toHaveBeenCalledOnce();
   expect(reload).toHaveReturnedWith("0");
+  expect(pageTransition("pagehide")).toBe("0");
+  expect(pageTransition("pageshow")).toBe("0");
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(reload).toHaveLastReturnedWith("0");
   expect(storage.names()).toEqual([]);
   expect(queryClient.getQueryState(["owner"])).toBeUndefined();
   await Promise.resolve();
   expect(document.documentElement.style.opacity).toBe("0");
 });
+
+test("a session held only in memory forces a fresh login as soon as navigation redirects", async () => {
+  auth.enter("A");
+  familyNetwork({ "GET /dashboard": never, "GET /dashboard/family": never });
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const replace = vi.fn(() => ({
+    path: router.state.location.pathname,
+    opacity: document.documentElement.style.opacity,
+  }));
+  vi.stubGlobal("location", { ...location, replace });
+  expect(pageTransition("pagehide")).toBe("0");
+  localStorage.removeItem(auth.sessionStorageKey);
+  act(() => {
+    expect(pageTransition("pageshow")).toBe("0");
+  });
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith("/login"));
+  expect(replace).toHaveReturnedWith({ path: "/", opacity: "0" });
+  expect(document.documentElement.style.opacity).toBe("0");
+}, 15_000);
 
 test.each(["same account", "no prior account"])(
   "a cached page with %s is visible immediately after restore",
