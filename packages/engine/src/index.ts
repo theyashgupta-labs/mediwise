@@ -77,6 +77,11 @@ export function runEngine(input: EngineInput): EngineOutput {
 export function assessReport(input: EngineInput) {
   const { normalised, unmapped, repeats } = normaliseValues(input.values);
   const assessed = normalised.map((item) => assess(item, input.profile));
+  const derivedResults = deriveMarkers(assessed, input.profile);
+  const patterns = runPatterns({
+    markers: assessed.map(({ result }) => result),
+    derived: derivedResults,
+  });
   for (const [i, kept] of assessed.entries()) {
     if (!kept.unreadableLabRange || kept.result.status !== "unknown") continue;
     for (const [j, repeat] of repeats.entries()) {
@@ -93,7 +98,6 @@ export function assessReport(input: EngineInput) {
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
   const results = assessed.map(({ result }) => result);
-  const derivedResults = deriveMarkers(assessed, input.profile);
   const studies = normaliseValues(input.measurements ?? []);
   const extra = [...repeats, ...studies.normalised, ...studies.repeats];
   const bodyMass = bmiReadings([...normalised, ...extra], input.profile);
@@ -101,7 +105,6 @@ export function assessReport(input: EngineInput) {
     .filter(({ entry }) => !countsInScore(entry) && entry.ranges.length > 0)
     .map((item) => assess(item, input.profile).result);
   const additional = [...readings, ...bodyMass.results];
-  const patterns = runPatterns({ markers: results, derived: derivedResults });
   const output: EngineOutput = {
     markers: results,
     derived: derivedResults,

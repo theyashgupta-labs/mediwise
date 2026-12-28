@@ -163,6 +163,39 @@ describe("printed weight and height ranges", () => {
   });
 });
 
+test("the TG/HDL ratio keeps the first HDL reading when a risk repeat replaces it", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const hdl = { rawName: "HDL cholesterol", unit: "mg/dL", labLow: 60, labHigh: 35 };
+  const values = [
+    { rawName: "Triglycerides", value: 120, unit: "mg/dL" },
+    { ...hdl, value: 38 },
+  ];
+  const baseline = runEngine({ profile, values });
+  const output = runEngine({ profile, values: [...values, { ...hdl, value: 75 }] });
+  const ratio = baseline.derived.find(({ markerKey }) => markerKey === "tg_hdl_ratio");
+  expect(ratio?.status).toBe("risk");
+  expect(output.derived).toContainEqual(ratio);
+  expect(output.markers).toContainEqual(
+    expect.objectContaining({ markerKey: "hdl_cholesterol", value: 75, status: "risk" }),
+  );
+});
+
+test("the B12 deficiency pattern keeps the first B12 reading when a risk repeat replaces it", () => {
+  const b12 = { rawName: "Vitamin B12", unit: "pg/mL", labLow: 900, labHigh: 200 };
+  const output = runEngine({
+    profile: { ageYears: 12, sex: "other", ancestry: "unknown" },
+    values: [
+      { rawName: "Homocysteine", value: 20, unit: "µmol/L", labLow: 5, labHigh: 15 },
+      { ...b12, value: 350 },
+      { ...b12, value: 1000 },
+    ],
+  });
+  expect(output.patterns.map(({ key }) => key)).toContain("b12_deficiency");
+  expect(output.markers).toContainEqual(
+    expect.objectContaining({ markerKey: "vitamin_b12", value: 1000, status: "risk" }),
+  );
+});
+
 describe("printed ferritin ranges", () => {
   const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
   const ferritin = { rawName: "Ferritin", value: 50, unit: "ng/mL" };
