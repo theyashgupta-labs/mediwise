@@ -231,6 +231,7 @@ const strictForm = new RegExp(
   "i",
 );
 const rangeNote = /\s*\((?:bazett'?s?|fridericia|adults?|men|women|males?|females?)\)\.?$/i;
+const paperSpeed = /\s*\((?:25|50)\s*mm\/s(?:ec)?\)$/i;
 const tilde = /[~\u301c\uff5e]/;
 
 function strictRange(text: string, allowPrefixedPair = false) {
@@ -353,7 +354,7 @@ export function rangeInUnit(
   const entry = catalogWithStudiesByKey.get(key);
   if (!range || !unit || !entry) return originalRangeInUnit(key, range, printedUnit, unit);
   if (entry.unit === "ms" && strictUnit(unit) === "ms") {
-    const note = /\s*\((?:25|50)\s*mm\/s(?:ec)?\)$/i.exec(range)?.[0] ?? "";
+    const note = paperSpeed.exec(range)?.[0] ?? "";
     let cleaned = range.slice(0, range.length - note.length);
     const colon = cleaned.indexOf(":");
     if (colon >= 0) {
@@ -372,18 +373,64 @@ export function rangeInUnit(
       if (typeof converted === "string") return converted + note;
     }
   }
+  if ((key === "portal_vein_diameter" || key === "cbd_diameter") && range.includes(",")) {
+    const decimal = range.replace(/(\d),(?=\d)/g, "$1.");
+    const match = strictRange(decimal);
+    if (
+      match &&
+      !match.first &&
+      !match.second &&
+      strictRangeInUnit(key, decimal, printedUnit, unit, value) === null
+    )
+      return null;
+  }
   const strict = strictRangeInUnit(key, range, printedUnit, unit, value);
   if (strict !== undefined) return strict;
   return originalRangeInUnit(key, range, printedUnit, unit) ?? matchingRangePart(range, unit);
 }
 
-export function doubtfulStudyRange(measurement: StudyMeasurement) {
+function cleanPrintedRange({ key, value, unit, printedRange: range }: StudyMeasurement) {
+  if (value === null || !range) return null;
+  if (catalogWithStudiesByKey.get(key)?.unit === "ms") range = range.replace(paperSpeed, "");
+  const converted = rangeInUnit(key, range, unit, unit, value);
+  if (converted === null) return null;
+  const bounds = printedRange(converted);
+  return bounds.referenceLow === undefined && bounds.referenceHigh === undefined ? null : bounds;
+}
+
+export function outsidePrintedRange(
+  measurement: StudyMeasurement,
+  bounds = cleanPrintedRange(measurement),
+) {
+  const { value } = measurement;
+  if (value === null || !bounds) return false;
+  const { referenceLow, referenceHigh } = bounds;
+  return (
+    (referenceLow !== undefined && value < referenceLow) ||
+    (referenceHigh !== undefined && value > referenceHigh)
+  );
+}
+
+export function doubtfulStudyRange(
+  measurement: StudyMeasurement,
+  bounds = cleanPrintedRange(measurement),
+) {
   const { key, value, unit, printedRange: range } = measurement;
+  if (outsidePrintedRange(measurement, bounds)) return true;
   if (!doubtfulRange(value, range)) return false;
-  if (catalogWithStudiesByKey.get(key)?.unit !== "ms" || value === null) return true;
+  if (!bounds || catalogWithStudiesByKey.get(key)?.unit !== "ms" || value === null) return true;
   const ms = strictUnit(unit ?? "") === "s" ? value * 1000 : value;
-  if (!plausibleSize(key, "ms", ms)) return true;
-  return doubtfulRange(value, rangeInUnit(key, range, unit, unit, value) ?? range);
+  return !plausibleSize(key, "ms", ms);
+}
+
+export function studyRangeFields(measurement: StudyMeasurement) {
+  const bounds = cleanPrintedRange(measurement);
+  const unit = strictUnit(measurement.unit ?? "");
+  return {
+    unit: bounds && (unit === "ms" || unit === "bpm") ? unit : (measurement.unit ?? undefined),
+    outsidePrintedRange: outsidePrintedRange(measurement, bounds),
+    doubtfulRange: doubtfulStudyRange(measurement, bounds),
+  };
 }
 
 function originalRangeInUnit(
@@ -467,9 +514,16 @@ export function shownRange(range: string | null) {
   const match = strictRange(range.replace(/\u00b0/g, "deg"), true);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;
+  const singleUnit = first ?? second;
+  if (
+    match.prefix &&
+    !(first && second) &&
+    match.low > match.high &&
+    (!singleUnit || /^(mm|cm|ms|deg|degrees|bpm)$/.test(studyUnit(singleUnit)))
+  )
+    return null;
   if (match.prefix && studyUnit(first ?? "") !== studyUnit(second ?? ""))
     return originalShownRange(range);
-  const singleUnit = first ?? second;
   if (
     singleUnit &&
     !(first && second) &&
@@ -635,8 +689,7 @@ export function vitalValues(studies: StudyDraft[]): EngineValue[] {
             measurement.key,
           markerKey: measurement.key,
           value: measurement.value,
-          unit: measurement.unit ?? undefined,
-          doubtfulRange: doubtfulRange(measurement.value, measurement.printedRange),
+          ...studyRangeFields(measurement),
         },
       ];
     }),

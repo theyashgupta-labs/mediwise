@@ -1,6 +1,5 @@
 export {
   assertStudyPageLength,
-  doubtfulStudyRange,
   isVital,
   rangeInUnit,
   readStudies,
@@ -9,6 +8,7 @@ export {
   type StudyDraft,
   type StudyMeasurement,
   type StudyPage,
+  studyRangeFields,
   studyRequest,
   vitalValues,
 } from "./studies.service.js";

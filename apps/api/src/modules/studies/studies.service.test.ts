@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { stepUsage } from "../extraction/index.js";
 import {
   doubtfulStudyRange,
+  outsidePrintedRange,
   rangeInUnit,
   readStudies,
   shownRange,
@@ -415,6 +416,10 @@ test.each([
   ["spleen_length", 10, "cm", "80-120", null],
   ["portal_vein_diameter", 10, "mm", "< 31", null],
   ["cbd_diameter", 5, "mm", "< 0.6", null],
+  ["portal_vein_diameter", 11, "mm", "< 1,3", null],
+  ["cbd_diameter", 6, "mm", "< 1,3", null],
+  ["portal_vein_diameter", 1.4, "mm", "< 1,3", "< 1,3"],
+  ["portal_vein_diameter", 11, "mm", "< 1,3 mm", "< 1,3 mm"],
   ["portal_vein_diameter", 11, "mm", "< 1.3", null],
   ["portal_vein_diameter", 1.4, "mm", "< 1.3", "< 1.3"],
   ["portal_vein_diameter", 11, "mm", "0.7-1.3", null],
@@ -441,12 +446,31 @@ test.each([
 );
 
 test.each([
+  ["liver_length", 13, "cm", "100-120 mm", true],
+  ["liver_length", 13, "cm", "130-150 mm", false],
+  ["liver_length", 13, "cm", "100-130 mm", false],
+  ["liver_length", 13, "cm", "90-120", false],
+  ["qtc_interval", 400, "ms", "440-520 (50 mm/s)", true],
+  ["qtc_interval", 400, "ms", "350-450 or 460-500", false],
+  ["qtc_interval", null, "ms", "440-520", false],
+] as const)(
+  "%s compares %s %s only with clean bounds in %s",
+  (key, value, unit, printedRange, expected) => {
+    expect(outsidePrintedRange({ key, value, unit, printedRange, valueText: null })).toBe(expected);
+  },
+);
+
+test.each([
   ["qtc_interval", null, "ms", null, false],
   ["qtc_interval", null, "ms", "< 0.45 s", false],
   ["qtc_interval", 410, "ms", "0.35 - 0.45 s", false],
   ["qtc_interval", 480, "ms", "0.35 - 0.45 s", true],
   ["qtc_interval", 410, "ms", "0.35 - 0.45", true],
   ["qtc_interval", 0.48, "ms", "< 0.45 s", true],
+  ["pr_interval", 90, "ms", "> 0.12 s", true],
+  ["qtc_interval", 0.4, "ms", "0.35-0.45 (25 mm/s)", true],
+  ["qtc_interval", 400, "ms", "350-450 (25 mm/s)", false],
+  ["qtc_interval", 400, "ms", "0.35-0.45 s (50 mm/s)", false],
   ["pr_interval", 100, "s", "> 120 ms", true],
   ["qtc_interval", 0.41, "s", "350-450 ms", false],
   ["portal_vein_diameter", 11, "mm", "< 1.3 cm", true],
@@ -464,10 +488,19 @@ test.each([
   ["120~90 deg", null],
   ["120~90 degrees", null],
   ["0.45~0.35 sec", null],
-  ["< 13 mm ~ 1.3", "< 13 mm ~ 1.3"],
-  ["< 450 ms ~ 0.45", "< 450 ms ~ 0.45"],
+  ["< 13 mm ~ 1.3", null],
+  ["< 450 ms ~ 0.45", null],
+  ["< 12 cm ~ 9", null],
+  ["< 450 ~ 350 msec", null],
+  ["< 120 degrees ~ 90", null],
+  ["< 100 ~ 60 bpm", null],
+  ["< 60 bpm ~ 100", "< 60 bpm ~ 100"],
   ["120~90\u00b0", null],
   ["< 120~90", null],
+  ["< 120~90 mm", null],
+  ["< 120~90 deg", null],
+  ["< 90~120 mm", "< 90~120 mm"],
+  ["< 90~120 deg", "< 90~120 deg"],
   ["< 35 ~ 3.5 mV", "< 35 ~ 3.5 mV"],
   ["< 450 ~ 0.45 s", "< 450 ~ 0.45 s"],
   ["< 455 ms ~ 0.45 s", "< 455 ms ~ 0.45 s"],

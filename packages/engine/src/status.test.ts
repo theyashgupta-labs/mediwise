@@ -89,6 +89,19 @@ describe("assess", () => {
     expect(status("ldl", 140, southAsian).status).toBe("risk");
   });
 
+  test("a value outside its printed range loses only an optimal assessment", () => {
+    const reading = (value: number, outsidePrintedRange = true, profile = adult) => {
+      const { normalised } = normaliseValues([
+        { rawName: "LDL cholesterol", value, unit: ldl.unit, outsidePrintedRange },
+      ]);
+      return assess(normalised[0]!, profile).result;
+    };
+    expect(reading(90)).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
+    expect(reading(90, false).status).toBe("optimal");
+    expect(reading(140)).toEqual(reading(140, false));
+    expect(reading(140, true, southAsian)).toEqual(reading(140, false, southAsian));
+  });
+
   test("a value with no calibrated range uses the lab range", () => {
     const lab = { optimalLow: 0, optimalHigh: 130, watchLow: 0, watchHigh: 130, source: "lab" };
     const child = { ...adult, ageYears: 10 };

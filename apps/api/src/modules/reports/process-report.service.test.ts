@@ -4583,6 +4583,62 @@ test("a zero repeat supplies the unit but keeps the first reversed bounds", asyn
   expect(engine.labRangeUnitChanged(read.markerRows[0]!)).toBe(true);
 });
 
+test.each([
+  ["14.3-16.9", "ms", "440-520", "bpm", "82.5-97.5", "121-143", null],
+  ["12-14", "milliseconds", "350-450 (25 mm/s)", "beats/minute", "60-90", "100-120", "optimal"],
+  ["13-14", "msec", "0.35-0.4 s", "beats per minute", "60-75", "100-110", "optimal"],
+  ["10-12", "milliseconds", "440-520", "beats/minute", "80-100", "90-100", null],
+] as const)(
+  "studies and vitals respect printed ranges with liver range %s and QTc in %s",
+  async (liver, ms, qtc, bpm, pulse, pressure, status) => {
+    const input = studyResult(1);
+    const scan = input.studies[0]!;
+    scan.measurements = [["liver_length", 13, "cm", liver]];
+    input.studies.push(
+      { ...scan, kind: "ecg", measurements: [["qtc_interval", 400, ms, qtc]] },
+      {
+        ...scan,
+        kind: "examination",
+        measurements: [
+          ["pulse", 75, bpm, pulse],
+          ["systolic_bp", 110, "mmHg", pressure],
+        ],
+      },
+    );
+    await labWithoutBirthDate(true, 34, input);
+    await processReport("r", reportUsage());
+    const [, , markers, , , studies] = files.saveResult.mock.calls[0]!;
+    expect(studies).toMatchObject([
+      { measurements: [{ key: "liver_length", status }] },
+      { measurements: [{ key: "qtc_interval", unit: "ms", status }] },
+      { measurements: [] },
+    ]);
+    expect(markers).toContainEqual(
+      expect.objectContaining({ markerKey: "pulse", unit: "bpm", status }),
+    );
+    expect(markers).toContainEqual(expect.objectContaining({ markerKey: "systolic_bp", status }));
+  },
+);
+
+test("study and vital units keep their spelling without clean bounds", async () => {
+  const input = studyResult(1);
+  const scan = input.studies[0]!;
+  scan.kind = "ecg";
+  scan.measurements = [["qtc_interval", 400, "milliseconds", null]];
+  input.studies.push({
+    ...scan,
+    kind: "examination",
+    measurements: [["pulse", 75, "beats/minute", "60-90 or 70-100"]],
+  });
+  await labWithoutBirthDate(true, 34, input);
+  await processReport("r", reportUsage());
+  const [, , markers, , , studies] = files.saveResult.mock.calls[0]!;
+  expect(studies[0]).toMatchObject({ measurements: [{ unit: "milliseconds", status: null }] });
+  expect(markers).toContainEqual(
+    expect.objectContaining({ markerKey: "pulse", unit: "beats/minute", status: null }),
+  );
+});
+
 test("a converted scan keeps the converted range but still flags a doubtful reading", async () => {
   const input = studyResult(1);
   input.studies[0]!.measurements = [["liver_length", 130, "mm", "100-120"]];
@@ -4593,10 +4649,10 @@ test("a converted scan keeps the converted range but still flags a doubtful read
   await processReport("r", reportUsage());
   const [, report, markers, , , studies] = files.saveResult.mock.calls[0]!;
   expect(studies).toMatchObject([
-    { measurements: [{ value: 13, unit: "cm", printedRange: "10-12", status: "optimal" }] },
+    { measurements: [{ value: 13, unit: "cm", printedRange: "10-12", status: null }] },
   ]);
   expect(markers[0]).toMatchObject({ value: 4.2, status: null });
-  expect(report.verdict).toContain("Markers that we could not check: 1.");
+  expect(report.verdict).toContain("Markers that we could not check: 2.");
   expect(report.verdict).not.toContain("Nothing needs to move first");
 });
 
@@ -4688,6 +4744,7 @@ test.each([
 test.each([
   ["spleen_length", 120.4, "mm", "up to 120 mm", 12.04, "cm", "up to 12 cm", null],
   ["qtc_interval", 450.4, "ms", "350 ms - 0.45 sec", 450.4, "ms", "350 - 450 ms", null],
+  ["qtc_interval", 450.4, "milliseconds", "350-450", 450.4, "ms", "350-450", null],
   ["spleen_length", 120.4, "mm", "90 mm to 12 cm", 12.04, "cm", "9 to 12 cm", null],
   ["spleen_length", 39.6, "mm", "4-12 cm", 3.96, "cm", "4-12 cm", null],
   ["spleen_length", 13, "mm", "< 12", 1.3, "cm", "< 1.2", null],

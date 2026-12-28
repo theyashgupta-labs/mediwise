@@ -347,7 +347,10 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
-    if (item.printed && status === "optimal") {
+    if (item.outsidePrintedRange && status === "optimal") {
+      status = "unknown";
+      calibrated = null;
+    } else if (item.printed && status === "optimal") {
       if (!labRange || calibrated.source === "lab" || (item.doubtfulRange && !item.flagged)) {
         status = "unknown";
         if (calibrated.source === "lab" || !isCountMarker(entry.key)) calibrated = null;

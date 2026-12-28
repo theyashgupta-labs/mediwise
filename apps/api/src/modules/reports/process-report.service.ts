@@ -75,13 +75,13 @@ import { withHeadline, writeNarrative } from "../narrative/index.js";
 import { pendingSave, retryAfterPause, stepCostCents } from "../spend/index.js";
 import {
   assertStudyPageLength,
-  doubtfulStudyRange,
   rangeInUnit,
   readStudies,
   sizeInUnit,
   type StudyDraft,
   type StudyMeasurement,
   type StudyPage,
+  studyRangeFields,
   studyRequest,
   vitalValues,
 } from "../studies/index.js";
@@ -1184,6 +1184,7 @@ export async function processReport(
 
 function storedStudyValue(
   measurement: StudyMeasurement,
+  sourceUnit: string | null,
   rounded: number | null,
   unit: string | null,
   range: string | null,
@@ -1191,21 +1192,22 @@ function storedStudyValue(
   if (rounded === null || measurement.value === null || !range || doubtfulRange(rounded, range)) {
     return rounded;
   }
-  const text = rangeInUnit(measurement.key, String(measurement.value), measurement.unit, unit);
+  const text = rangeInUnit(measurement.key, String(measurement.value), sourceUnit, unit);
   if (text === null) return rounded;
   const exact = Number(text);
   return doubtfulRange(exact, range) ? exact : rounded;
 }
 
 function studyValue(measurement: StudyMeasurement): EngineValue {
+  const fields = studyRangeFields(measurement);
   return {
     rawName: measurement.key,
     markerKey: measurement.key,
     value: measurement.value ?? measurement.valueText ?? "",
-    unit: measurement.unit ?? undefined,
+    ...fields,
     doubtfulRange:
       (measurement.valueText !== null && /\d/.test(measurement.printedRange ?? "")) ||
-      doubtfulStudyRange(measurement),
+      fields.doubtfulRange,
   };
 }
 
@@ -1327,17 +1329,19 @@ async function readReportFiles(
         const converted = typeof result?.value === "number" ? result.value : undefined;
         const rounded = converted ?? measurement.value;
         const unit = converted === undefined ? measurement.unit : (result?.unit ?? null);
+        const sourceUnit =
+          converted === undefined ? measurement.unit : (studyRangeFields(measurement).unit ?? null);
         const printedRange = rangeInUnit(
           measurement.key,
           measurement.printedRange,
-          measurement.unit,
+          sourceUnit,
           unit,
           measurement.value,
         );
         return [
           {
             key: measurement.key,
-            value: storedStudyValue(measurement, rounded, unit, printedRange),
+            value: storedStudyValue(measurement, sourceUnit, rounded, unit, printedRange),
             valueText: sizeInUnit(measurement.key, measurement.valueText, rounded),
             unit,
             printedRange,
