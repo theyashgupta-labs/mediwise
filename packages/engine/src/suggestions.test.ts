@@ -45,7 +45,7 @@ describe("urgent limits with unreadable ranges", () => {
     readings: number | number[],
     markerKey = "hemoglobin",
     profile: EngineProfile = adult,
-    bounds = reversed,
+    bounds: Partial<typeof reversed> = reversed,
   ) {
     const { name, unit } = catalogByKey.get(markerKey)!;
     const values = Array.isArray(readings) ? readings : [readings];
@@ -169,10 +169,34 @@ describe("urgent limits with unreadable ranges", () => {
     expect(hasUncheckedPages(output.verdict)).toBe(true);
   });
 
-  test("a missing range or an unknown unit cannot trigger the urgent fallback", () => {
+  test.each(cases)(
+    "$markerKey $side its urgent limit without printed bounds gives doctor-now at age $profile.ageYears",
+    ({ markerKey, profile, value, side }) => {
+      const { result, suggestions, output } = report(value, markerKey, profile, {});
+      expect(suggestions).toContain(`doctor_now:${markerKey}`);
+      if (result.calibrated) return;
+      expect(result.status).toBe("risk");
+      expect(result.deviation).toBe((side === "below" ? -1 : 1) * Number.MAX_SAFE_INTEGER);
+      expect(output.followUps.some(({ kind }) => kind === "supplement")).toBe(false);
+    },
+  );
+
+  test("critical hemoglobin without printed bounds ranks first and gets a retest", () => {
+    const { output, result, suggestions } = report(5, "hemoglobin", adult, {});
+    expect(result).toMatchObject({ status: "risk", calibrated: null });
+    expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+    expect(output.followUps[0]).toMatchObject({ markerKey: "hemoglobin", kind: "retest" });
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+  });
+
+  test("only numeric hemoglobin past a limit in a known unit triggers the fallback", () => {
     const reading = { rawName: "Hemoglobin", value: 6 };
     for (const item of [
-      { ...reading, unit: "g/dL" },
+      reading,
+      { ...reading, value: "5", unit: "g/dL" },
+      { ...reading, value: 14, unit: "g/dL" },
+      { ...reading, value: 6.6, unit: "g/dL" },
+      { ...reading, value: 19.9, unit: "g/dL" },
       { ...reading, unit: "cups", ...reversed },
     ]) {
       expect(runEngine({ profile: adult, values: [item] }).markers[0]!.status).toBe("unknown");

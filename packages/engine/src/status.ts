@@ -320,7 +320,7 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     offset = deviation(value, calibrated);
-  } else if (unreadable && item.canonical && typeof value === "number") {
+  } else if (item.canonical && typeof value === "number") {
     offset = urgentDeviation(entry.key, value);
     if (offset !== 0) {
       status = "risk";
