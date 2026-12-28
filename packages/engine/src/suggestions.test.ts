@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { AttentionAlert, AttentionVisit } from "./attention.js";
+import { catalogByKey, urgentLimits } from "./catalog/index.js";
+import { hasUncheckedPages, localizeSharedText, runEngine } from "./index.js";
 import { buildSuggestions } from "./suggestions.js";
-import type { VisitMarker } from "./types.js";
+import type { EngineProfile, VisitMarker } from "./types.js";
 
 const disclaimer = "MediWise is for information. Ask your doctor before you act on this.";
 const headline = "Ask your doctor about a line in your ultrasound report.";
@@ -27,6 +29,77 @@ const kinds = (visits: AttentionVisit[], alerts: AttentionAlert[] = []) =>
 test("a lab QTc at risk contributes to the doctor suggestion", () => {
   const report = visit("2026-02-01", [row("qtc_interval", 520, "risk", [null, 449], "ms")]);
   expect(kinds([report])).toEqual(["doctor_soon:qtc_interval"]);
+});
+
+describe("urgent limits with unreadable ranges", () => {
+  const adult = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const child = { ageYears: 3, sex: "female", ancestry: "unknown" } as const;
+  const reversed = { labLow: 17, labHigh: 13 };
+
+  function report(value: number, markerKey = "hemoglobin", profile: EngineProfile = adult) {
+    const { name, unit } = catalogByKey.get(markerKey)!;
+    const output = runEngine({
+      profile,
+      values: [{ markerKey, rawName: name, value, unit, ...reversed }],
+    });
+    const result = output.markers[0]!;
+    const stored = row(
+      result.markerKey,
+      Number(result.value),
+      result.status === "unknown" ? null : result.status,
+      [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+      result.unit,
+    );
+    return { output, result, suggestions: kinds([visit("2026-01-01", [stored])]) };
+  }
+
+  test.each([6, 21])("hemoglobin %i keeps the urgent warning without a range", (value) => {
+    const { output, result, suggestions } = report(value);
+    expect(result).toMatchObject({ status: "risk", calibrated: null });
+    expect(result).not.toHaveProperty("labRange");
+    expect(result.deviation).toBe((value === 6 ? -1 : 1) * Number.MAX_SAFE_INTEGER);
+    expect(suggestions).toContain("doctor_now:hemoglobin");
+    const reason = output.moveFirst[0]!.reason;
+    expect(reason).toBe(`Hemoglobin is ${value} g/dL.`);
+    expect(localizeSharedText(reason)).toBe(`Hemoglobin का नतीजा ${value} g/dL है।`);
+  });
+
+  const cases = Object.entries(urgentLimits).flatMap(([markerKey, limit]) =>
+    [adult, child].flatMap((profile) =>
+      (["below", "above"] as const).flatMap((side) => {
+        const bound = limit[side];
+        if (!bound) return [];
+        const value = bound.value + (side === "below" ? -1 : 1);
+        return [{ markerKey, profile, side, value }];
+      }),
+    ),
+  );
+
+  test.each(cases)(
+    "$markerKey $side its urgent limit at age $profile.ageYears gives doctor-now",
+    ({ markerKey, profile, value }) => {
+      expect(report(value, markerKey, profile).suggestions).toContain(`doctor_now:${markerKey}`);
+    },
+  );
+
+  test.each([6.6, 10, 19.9])("hemoglobin %s stays unchecked within the limits", (value) => {
+    const { output, result, suggestions } = report(value);
+    expect(result).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
+    expect(suggestions).toEqual([]);
+    expect(output.followUps.some(({ kind }) => kind === "supplement")).toBe(false);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+    expect(hasUncheckedPages(output.verdict)).toBe(true);
+  });
+
+  test("a missing range or an unknown unit cannot trigger the urgent fallback", () => {
+    const reading = { rawName: "Hemoglobin", value: 6 };
+    for (const item of [
+      { ...reading, unit: "g/dL" },
+      { ...reading, unit: "cups", ...reversed },
+    ]) {
+      expect(runEngine({ profile: adult, values: [item] }).markers[0]!.status).toBe("unknown");
+    }
+  });
 });
 
 describe("doctor-now", () => {

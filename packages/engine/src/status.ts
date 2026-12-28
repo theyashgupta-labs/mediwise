@@ -1,3 +1,4 @@
+import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
 import { round, type Normalised } from "./normalise.js";
 import type {
@@ -7,6 +8,7 @@ import type {
   MarkerResult,
   MarkerStatus,
   TrendDirection,
+  VisitMarker,
 } from "./types.js";
 
 export type Assessed = { entry: Marker; result: MarkerResult; unreadableLabRange?: boolean };
@@ -131,6 +133,29 @@ export function deviation(
   return roundedDistance(value, calibrated, 0.001);
 }
 
+/** Urgent values without a range must rank first. A finite magnitude survives JSON serialization. */
+function urgentDeviation(markerKey: string, value: number): number {
+  const limit = urgentLimits[markerKey];
+  if (!limit) return 0;
+  const distance = deviation(value, {
+    optimalLow: limit.below?.value ?? null,
+    optimalHigh: limit.above?.value ?? null,
+  });
+  return Math.sign(distance) * Number.MAX_SAFE_INTEGER;
+}
+
+type StoredRange = Pick<VisitMarker, "status" | "calibratedLow" | "calibratedHigh"> & {
+  markerKey: string | null;
+};
+
+export function storedDeviation(row: StoredRange, value: number): number {
+  const { calibratedLow: optimalLow, calibratedHigh: optimalHigh } = row;
+  if (row.markerKey && row.status === "risk" && optimalLow === null && optimalHigh === null) {
+    return urgentDeviation(row.markerKey, value);
+  }
+  return deviation(value, { optimalLow, optimalHigh });
+}
+
 /**
  * Tells whether the last move of a marker is good, bad or none, from the catalog direction.
  *
@@ -188,6 +213,9 @@ export function assess(item: Normalised, profile: EngineProfile): Assessed {
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     offset = deviation(value, calibrated);
+  } else if (item.unreadableLabRange && item.canonical && typeof value === "number") {
+    offset = urgentDeviation(entry.key, value);
+    if (offset !== 0) status = "risk";
   }
   return {
     entry,

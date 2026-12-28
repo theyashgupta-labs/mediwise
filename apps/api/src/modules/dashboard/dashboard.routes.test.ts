@@ -514,6 +514,18 @@ function banded(
   return { ...marker(markerKey, value, status), calibratedLow, calibratedHigh };
 }
 
+test("Home ranks critical hemoglobin without a range first in its top three", async () => {
+  store.reports.push(done("r", "2026-09-01", 60));
+  store.markers.set("r", [
+    marker("tsh", 30, "risk"),
+    marker("hba1c", 40, "risk"),
+    marker("ferritin", 2, "risk"),
+    { ...banded("hemoglobin", 6, "risk", [null, null]), unit: "g/dL" },
+  ]);
+  const data = await body();
+  expect(data.moveFirst.map((row) => row.markerKey)).toEqual(["hemoglobin", "hba1c", "tsh"]);
+});
+
 test("attention lists a worsening marker of the latest report and a risk marker measured only on an older one", async () => {
   store.reports.push(done("older", "2026-08-04", 70), done("latest", "2026-09-15", 74));
   store.markers.set("older", [
@@ -677,6 +689,23 @@ test("patterns match on the latest value of each marker across reports and say h
       ],
     }),
   );
+});
+
+test("an unreadable lab range on an older report hides only cleared patterns", async () => {
+  b12History();
+  store.markers.get("old")!.push(banded("uric_acid", 9, "risk", [3, 6]));
+  store.markers.get("new")!.push(banded("uric_acid", 5, "optimal", [3, 6]));
+  const older = store.reports[0]!;
+  older.verdict = "Markers that we could not check: 1. We could not check 1 page.";
+  const { patterns } = await body();
+  expect(patterns).toContainEqual(expect.objectContaining({ key: "gout_risk", change: "cleared" }));
+  expect(patterns).toContainEqual(
+    expect.objectContaining({ key: "b12_deficiency", change: "worsening" }),
+  );
+
+  older.verdict =
+    "Markers that we could not check: 1. Lab ranges that we could not read: 1. We could not check 1 page.";
+  expect((await body()).patterns).toEqual(patterns.filter(({ change }) => change !== "cleared"));
 });
 
 test("Accept-Language hi gives the suggestions and the pattern text in Hindi", async () => {

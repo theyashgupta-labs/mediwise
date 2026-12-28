@@ -109,7 +109,7 @@ export function assessReport(input: EngineInput) {
             "formula" in entry ||
             /\bratio\b/i.test(entry.name),
         )
-        .map((item) => assess(item, input.profile).result),
+        .map((item) => assess(item, input.profile)),
       bodyMass.unchecked,
       input.uncheckedStudyPages,
     ),
@@ -159,7 +159,13 @@ export { mergeEcg, otherEcgReadings } from "./ecg.js";
 export * from "./printed-check.js";
 export { isPopulationRow, joinWrappedNames } from "./printed-names.js";
 export { normaliseUnit, toCanonical } from "./normalise.js";
-export { hasUncheckedPages, uncheckedVerdict, verdictCaveats, withPageWarning } from "./verdict.js";
+export {
+  hasUncheckedPages,
+  hasUnreadableLabRanges,
+  uncheckedVerdict,
+  verdictCaveats,
+  withPageWarning,
+} from "./verdict.js";
 export { rankMoveFirst } from "./rank.js";
 export {
   type AttentionAlert,
@@ -173,7 +179,7 @@ export { retestDueDate } from "./retest.js";
 export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
 export { coverageCap, sameScoreScale, scoreFormula } from "./score.js";
-export { deviation, matchRange, trendDirection } from "./status.js";
+export { deviation, matchRange, storedDeviation, trendDirection } from "./status.js";
 export type * from "./types.js";
 export {
   alertHeadline,

@@ -1,7 +1,22 @@
 import { expect, test } from "vitest";
 import { forbiddenWords } from "./forbidden-words.js";
+import { runEngine } from "./index.js";
 import { localizeVerdict } from "./localize.js";
-import { hasUncheckedPages, uncheckedVerdict, verdictCaveats } from "./verdict.js";
+import {
+  hasUncheckedPages,
+  hasUnreadableLabRanges,
+  uncheckedVerdict,
+  verdictCaveats,
+} from "./verdict.js";
+
+test("unreadable lab ranges are distinct from unchecked markers and pages", () => {
+  const markers = "Markers that we could not check: 3.";
+  const pages = "We could not check 1 page.";
+  const ranges = "Lab ranges that we could not read: 2.";
+  expect(hasUnreadableLabRanges(`${markers} ${ranges} ${pages}`)).toBe(true);
+  expect(hasUnreadableLabRanges(`${markers} ${pages}`)).toBe(false);
+  expect(hasUnreadableLabRanges(uncheckedVerdict())).toBe(false);
+});
 
 test.each([
   [1, "We could not check 1 page.", "हम रिपोर्ट का 1 पेज नहीं जाँच सके।"],
@@ -30,5 +45,39 @@ test.each([
   }
   expect(localizeVerdict(`${summary} ${current}`, "hi")).toBe(
     localizeVerdict(`${summary} ${saved}`, "hi"),
+  );
+});
+
+test.each([0, 2])("unreadable ranges precede the warning for %i unchecked pages", (pages) => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
+  const hemoglobin = { rawName: "Hemoglobin", value: 10, unit: "g/dL" };
+  const reversed = { ...hemoglobin, labLow: 17, labHigh: 13 };
+  const { verdict } = runEngine({
+    profile,
+    values: [glucose, reversed, reversed],
+    uncheckedStudyPages: pages,
+  });
+  const summary = "1 of 1 markers sit in your calibrated ranges.";
+  const markers = "Markers that we could not check: 1.";
+  const ranges = "Lab ranges that we could not read: 1.";
+  const warnings = [markers, ranges, ...(pages ? ["We could not check 2 pages."] : [])];
+  expect(verdict).toBe([summary, ...warnings].join(" "));
+  expect(verdictCaveats(verdict)).toEqual(warnings);
+  expect(hasUncheckedPages(verdict)).toBe(true);
+  expect(localizeVerdict(verdict, "hi")).toBe(
+    "1 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं। हम 1 मार्कर नहीं जाँच सके। हम लैब की 1 रेंज नहीं पढ़ सके।" +
+      (pages ? " हम रिपोर्ट के 2 पेज नहीं जाँच सके।" : ""),
+  );
+  const missing = runEngine({ profile, values: [glucose, hemoglobin] });
+  expect(missing.verdict).toBe(`${summary} ${markers}`);
+  expect(hasUncheckedPages(missing.verdict)).toBe(false);
+});
+
+test("the Hindi verdict keeps unreadable ranges even when no marker was checked", () => {
+  const warning = "Lab ranges that we could not read: 2.";
+  expect(localizeVerdict(warning, "hi")).toBe("हम लैब की 2 रेंज नहीं पढ़ सके।");
+  expect(localizeVerdict(`${uncheckedVerdict()} ${warning}`, "hi")).toBe(
+    "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। हम लैब की 2 रेंज नहीं पढ़ सके।",
   );
 });

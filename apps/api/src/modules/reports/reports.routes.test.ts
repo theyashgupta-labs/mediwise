@@ -971,6 +971,30 @@ test("a core marker printed as text counts as measured, so the score is not show
   });
 });
 
+test("report detail ranks critical hemoglobin without a range before other risks", async () => {
+  const { body } = await create([pdf]);
+  const report = store.reports.find((r) => r.id === body.id);
+  if (report) report.status = "done";
+  store.markerRows.push(
+    stored({
+      markerKey: "glucose_fasting",
+      value: 160,
+      unit: "mg/dL",
+      status: "risk",
+      calibratedLow: 70,
+      calibratedHigh: 99,
+    }),
+    stored({ markerKey: "hemoglobin", value: 6, unit: "g/dL", status: "risk" }),
+  );
+  const detail = await (await call("GET", `/reports/${body.id}`)).json();
+  expect(detail).toMatchObject({
+    moveFirst: [
+      { markerKey: "hemoglobin", deviation: -Number.MAX_SAFE_INTEGER, calibratedRange: null },
+      { markerKey: "glucose_fasting", deviation: 2.103 },
+    ],
+  });
+});
+
 test("a done report groups markers by catalog category with catalog copy, ranks move first and lists ratios, unmapped and unmeasured", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);

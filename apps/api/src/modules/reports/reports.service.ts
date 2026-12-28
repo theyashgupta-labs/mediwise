@@ -7,7 +7,6 @@ import {
   countsInScore,
   coverageCap,
   derived,
-  deviation,
   hedgeStoredQuestion,
   isLabEcg,
   localizeAlertText,
@@ -29,6 +28,7 @@ import {
   restoreStoredRepeats,
   reviewStoredAlert,
   scoreFormula,
+  storedDeviation,
   studyMarkers,
   type TextLocale,
 } from "@mediwise/engine";
@@ -558,10 +558,7 @@ function toMarkerRow(row: StoredMarker, entry: Marker, locale: TextLocale) {
     equation: entry.key === "egfr" && !row.derived ? egfrEquation(row.rawName) : null,
     precision: entry.precision,
     status: row.status ?? ("unknown" as const),
-    deviation:
-      row.status && row.value !== null
-        ? deviation(row.value, { optimalLow: row.calibratedLow, optimalHigh: row.calibratedHigh })
-        : null,
+    deviation: row.status && row.value !== null ? storedDeviation(row, row.value) : null,
     labRange: toRange(row.labRangeLow, row.labRangeHigh),
     calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
     labName: row.labName,

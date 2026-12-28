@@ -1,5 +1,5 @@
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { deviation, trendDirection } from "./status.js";
+import { storedDeviation, trendDirection } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
 export type AttentionVisit = Pick<Visit, "date" | "markers"> & { reportId: string };
@@ -92,7 +92,7 @@ function toItem(markerKey: string, all: Point[]) {
     value: last.row.value,
     unit: last.row.unit,
     status: last.row.status,
-    deviation: deviation(last.row.value, { optimalLow: optimal.low, optimalHigh: optimal.high }),
+    deviation: storedDeviation(last.row, last.row.value),
     direction,
     precision: entry?.precision ?? 2,
     previous: previous

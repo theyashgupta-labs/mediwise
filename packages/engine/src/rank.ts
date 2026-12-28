@@ -33,12 +33,12 @@ function describeRange({ optimalLow: low, optimalHigh: high }: CalibratedRange, 
 /** Turns a ranked marker into a move-first entry with a one-sentence reason. */
 export function toMoveFirst({ entry, result }: Assessed): MoveFirst {
   const severity = result.status === "risk" ? "critical" : "out_of_optimal";
-  if (typeof result.value === "string") {
+  if (typeof result.value === "string" || !result.calibrated) {
     const printed = [result.value, result.unit].filter(Boolean).join(" ");
     return { markerKey: entry.key, severity, reason: `${entry.name} is ${printed}.` };
   }
   const side = result.deviation < 0 ? "below" : "above";
-  const range = result.calibrated ? describeRange(result.calibrated, result.unit) : "";
+  const range = describeRange(result.calibrated, result.unit);
   return {
     markerKey: entry.key,
     severity,

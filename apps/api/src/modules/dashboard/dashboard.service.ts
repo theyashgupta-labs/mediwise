@@ -5,7 +5,7 @@ import {
   buildPatternTrends,
   buildSuggestions,
   catalogWithStudiesByKey,
-  deviation,
+  hasUnreadableLabRanges,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -15,6 +15,7 @@ import {
   reviewStoredAlert,
   sameScoreScale,
   settleFinding,
+  storedDeviation,
   type TextLocale,
   typicalGapDays,
   type Visit,
@@ -35,12 +36,13 @@ const newSinceLimit = 3;
 type AssessedMarker = Awaited<ReturnType<typeof repo.listAssessedMarkers>>[number];
 type LatestByMarker = Awaited<ReturnType<typeof repo.listLatestAssessedByMarker>>[number];
 
-type Ranked = Pick<AssessedMarker, "status" | "value" | "calibratedLow" | "calibratedHigh">;
+type Ranked = Pick<
+  AssessedMarker,
+  "markerKey" | "status" | "value" | "calibratedLow" | "calibratedHigh"
+>;
 
-function distance({ value, calibratedLow, calibratedHigh }: Ranked) {
-  return value === null
-    ? 0
-    : Math.abs(deviation(value, { optimalLow: calibratedLow, optimalHigh: calibratedHigh }));
+function distance(row: Ranked) {
+  return row.value === null ? 0 : Math.abs(storedDeviation(row, row.value));
 }
 
 /** Match the engine's risk-before-watch order, then greatest distance from optimal. */
@@ -247,6 +249,9 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     markers: mergeEcg(visit.markers, studiesOf(visit.reportId), visit.date).markers,
   }));
   const overview = buildOverview(visits, findings.alerts, locale);
+  if (allDone.some(({ verdict }) => hasUnreadableLabRanges(verdict ?? ""))) {
+    overview.patterns = overview.patterns.filter(({ change }) => change !== "cleared");
+  }
   if (!latest)
     return {
       latest: null,

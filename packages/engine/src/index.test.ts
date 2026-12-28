@@ -113,6 +113,25 @@ describe("fixtures", () => {
   });
 });
 
+test.each([6, 21])("critical hemoglobin %i ranks ahead of six other risks", (value) => {
+  const output = runEngine({
+    profile: { ageYears: 30, sex: "other", ancestry: "unknown" },
+    values: [
+      { rawName: "Fasting glucose", value: 160, unit: "mg/dL" },
+      { rawName: "HbA1c", value: 8, unit: "%" },
+      { rawName: "Sodium", value: 130, unit: "mmol/L" },
+      { rawName: "Potassium", value: 5.9, unit: "mmol/L" },
+      { rawName: "Chloride", value: 115, unit: "mmol/L" },
+      { rawName: "Calcium", value: 11, unit: "mg/dL" },
+      { rawName: "Hemoglobin", value, unit: "g/dL", labLow: 17, labHigh: 13 },
+    ],
+  });
+  expect(output.markers.filter(({ status }) => status === "risk")).toHaveLength(7);
+  expect(output.moveFirst).toHaveLength(5);
+  expect(output.moveFirst[0]?.markerKey).toBe("hemoglobin");
+  expect(output.verdict).toContain("Hemoglobin is the one to move first.");
+});
+
 describe("printed weight and height ranges", () => {
   const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
   const glucose = { rawName: "Fasting glucose", value: 90, unit: "mg/dL" };
@@ -129,6 +148,7 @@ describe("printed weight and height ranges", () => {
   ])("a reversed range on $order prevents an all-clear", ({ rows }) => {
     const { verdict } = runEngine({ profile, values: [glucose, ...rows] });
     expect(verdict).toContain("Markers that we could not check: 1.");
+    expect(verdict).toContain("Lab ranges that we could not read: 1.");
     expect(verdict).not.toContain("Nothing needs to move first");
   });
 
@@ -161,7 +181,7 @@ describe("printed ferritin ranges", () => {
     });
     expect(output.markers[0]).not.toHaveProperty("labRange");
     expect(output.followUps.every(({ kind }) => kind === "measure")).toBe(true);
-    expect(output.verdict).toBe(baseline.verdict);
+    expect(output.verdict).toBe(`${baseline.verdict} Lab ranges that we could not read: 1.`);
   });
 
   test("a reversed range leaves the catalog assessment unchanged", () => {

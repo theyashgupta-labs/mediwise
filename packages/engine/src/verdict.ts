@@ -5,6 +5,7 @@ import type { DerivedResult, MarkerResult } from "./types.js";
 export const doctorAdvice = "Ask your doctor about each other value outside its calibrated range.";
 const noneChecked = "We could not check any marker on this report against a calibrated range.";
 
+export const unreadableRangeWarning = /^Lab ranges that we could not read: (\d+)\.$/;
 export const studyPageWarning = /^We could not check (\d+) (?:study )?pages?\.$/;
 
 function pageWarning(count: number) {
@@ -37,6 +38,7 @@ export function verdictCaveats(verdict: string): string[] {
     (sentence) =>
       sentence === noneChecked ||
       sentence === doctorAdvice ||
+      unreadableRangeWarning.test(sentence) ||
       studyPageWarning.test(sentence) ||
       /^Markers that we could not check: \d+\.$/.test(sentence),
   );
@@ -44,8 +46,15 @@ export function verdictCaveats(verdict: string): string[] {
 
 export function hasUncheckedPages(verdict: string) {
   return verdictCaveats(verdict).some(
-    (sentence) => sentence === noneChecked || studyPageWarning.test(sentence),
+    (sentence) =>
+      sentence === noneChecked ||
+      unreadableRangeWarning.test(sentence) ||
+      studyPageWarning.test(sentence),
   );
+}
+
+export function hasUnreadableLabRanges(verdict: string) {
+  return hindiSentences(verdict).some((sentence) => unreadableRangeWarning.test(sentence));
 }
 
 function outsideRange({ status }: MarkerResult) {
@@ -59,7 +68,7 @@ export function writeVerdict(
   top: Assessed | undefined,
   unmappedCount: number,
   readings: MarkerResult[],
-  labAndRatioReadings: MarkerResult[],
+  labAndRatioReadings: Assessed[],
   uncheckedBmi: boolean,
   uncheckedStudyPages = 0,
 ): string {
@@ -70,6 +79,7 @@ export function writeVerdict(
   });
   const checked = new Map<string, MarkerResult>();
   const uncheckedKeys = new Set<string>();
+  const unreadableKeys = new Set<string>();
   if (uncheckedBmi) uncheckedKeys.add("bmi");
   for (const { entry, result, unreadableLabRange } of assessed) {
     const lab = countsInScore(entry);
@@ -77,6 +87,7 @@ export function writeVerdict(
     if (result.status === "unknown") {
       if (!lab && !entry.ranges.length && !unreadableLabRange) continue;
       uncheckedKeys.add(entry.key);
+      if (unreadableLabRange) unreadableKeys.add(entry.key);
     } else if (lab || statusOnly) {
       checked.set(entry.key, result);
     }
@@ -88,21 +99,28 @@ export function writeVerdict(
       checked.set(result.markerKey, result);
     }
   }
-  for (const result of labAndRatioReadings) {
-    if (result.status === "unknown" && /\d/.test(String(result.value))) {
-      uncheckedKeys.add(result.markerKey);
-    }
+  for (const { entry, result, unreadableLabRange } of labAndRatioReadings) {
+    if (result.status !== "unknown") continue;
+    const printed = String(result.value).trim();
+    const inReadings = !countsInScore(entry) && entry.ranges.length > 0 && printed.length > 0;
+    if (!inReadings && !/\d/.test(printed)) continue;
+    uncheckedKeys.add(result.markerKey);
+    if (unreadableLabRange) unreadableKeys.add(result.markerKey);
   }
   const outside =
-    labAndRatioReadings.some(outsideRange) ||
+    labAndRatioReadings.some(({ result }) => outsideRange(result)) ||
     readings.some(outsideRange) ||
     assessed.some(({ result }) => outsideRange(result)) ||
     derived.some(outsideRange);
-  if (checked.size === 0) return uncheckedVerdict(uncheckedStudyPages, outside);
+  const rangeWarning = unreadableKeys.size
+    ? ` Lab ranges that we could not read: ${unreadableKeys.size}.`
+    : "";
+  const warnings = rangeWarning + pageWarning(uncheckedStudyPages);
+  if (checked.size === 0) return uncheckedVerdict(0, outside) + warnings;
   const optimal = [...checked.values()].filter((result) => result.status === "optimal").length;
   const unknown = unmappedCount + uncheckedKeys.size;
   const markerWarning = unknown ? ` Markers that we could not check: ${unknown}.` : "";
-  const unchecked = markerWarning + pageWarning(uncheckedStudyPages);
+  const unchecked = markerWarning + warnings;
   if (statusOnly) {
     return `Markers in your calibrated ranges: ${optimal} of ${checked.size}. Ask your doctor to read the full report.${unchecked}`;
   }
