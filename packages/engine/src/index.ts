@@ -119,7 +119,11 @@ function assessLabs(input: EngineInput) {
       whiteCells.set(whiteCell.index, stored);
       continue;
     }
-    if (whiteCell.moved && result.status === "optimal" && (flagged || !result.labRange)) {
+    if (
+      whiteCell.moved &&
+      result.status === "optimal" &&
+      (flagged || !result.labRange || result.calibrated?.source === "lab")
+    ) {
       uncheck(result);
     }
     whiteCells.set(whiteCell.index, result);

@@ -3401,6 +3401,7 @@ test.each([
   { name: "text measurement", measurement: ["cbd_diameter", "8-9", "mm", "<7"] },
   { name: "no catalog range", measurement: ["p_axis", 65, "deg", "10-60"] },
   { name: "unknown measurement", unknown: true },
+  { name: "child with only a printed range", age: 8, range: "2-5" },
   { name: "child scale", age: 8, row: ["Eosinophils", 4.5, "10^3/uL", "0-500", 1] },
   {
     name: "converted",

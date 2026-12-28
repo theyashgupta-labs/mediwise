@@ -503,6 +503,20 @@ describe("white cell percentages and counts", () => {
     },
   );
 
+  test.each([
+    [8, 4.2, 5, "unknown"],
+    [8, 6, 5, "risk"],
+    [34, 4.2, 7, "optimal"],
+  ] as const)(
+    "at age %i a moved neutrophil count of %f with upper bound %i is %s",
+    (ageYears, value, labHigh, status) => {
+      const values = [{ ...count, value, labLow: 2, labHigh }];
+      const output = runEngine({ profile: { ...profile, ageYears }, values });
+      expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", status }]);
+      expect(output.verdict.includes("Nothing needs to move first")).toBe(status === "optimal");
+    },
+  );
+
   test("a child keeps both neutrophil results with their printed ranges", () => {
     const rawName = "Neutrophils";
     const values = [
@@ -511,8 +525,8 @@ describe("white cell percentages and counts", () => {
     ];
     const output = runEngine({ profile: { ...profile, ageYears: 8 }, values });
     expect(output.markers).toMatchObject([
-      { markerKey: "neutrophils_pct", labRange: { low: 30, high: 70 } },
-      { markerKey: "neutrophils_abs", labRange: { low: 2, high: 5 } },
+      { markerKey: "neutrophils_pct", status: "optimal", labRange: { low: 30, high: 70 } },
+      { markerKey: "neutrophils_abs", status: "unknown", labRange: { low: 2, high: 5 } },
     ]);
   });
 
