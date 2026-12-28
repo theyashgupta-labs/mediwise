@@ -8,6 +8,8 @@ import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
 import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
+import { RouteNotFound } from "@/common/components/route-error";
+import { ProblemError } from "@/common/utils/problem-error";
 import { ReportEpisodeContainer } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
 import { useEntityProfile } from "@/modules/profiles";
@@ -58,6 +60,7 @@ export function ReportContainer() {
   const hash = useLocation({ select: (location) => location.hash });
   if (renamingId && !renaming) setRenamingId(undefined);
   if (report.isPending) return <LoadingState variant="page" />;
+  if (report.error instanceof ProblemError && report.error.status === 404) return <RouteNotFound />;
   if (report.isError || timedOut) {
     return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
   }
@@ -70,7 +73,6 @@ export function ReportContainer() {
       id: item.id,
       label: item.title ?? formatReportDate(item.collectedAt, item.createdAt),
     }));
-
   function setFilter(next: MarkerFilter) {
     void navigate({
       to: "/reports/$reportId",
@@ -80,7 +82,6 @@ export function ReportContainer() {
       resetScroll: false,
     });
   }
-
   function confirmDelete() {
     remove.mutate(reportId, {
       onSuccess: () => {
@@ -89,7 +90,6 @@ export function ReportContainer() {
       },
     });
   }
-
   function changeEditing(editing: boolean) {
     if (saveTitle.isError) saveTitle.reset();
     setRenamingId(editing ? reportId : undefined);

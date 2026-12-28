@@ -5,6 +5,7 @@ import {
   alertKeys,
   alertLine,
   alertsAsPrinted,
+  goneCyst,
   knownAlert,
   largestMm,
   normalOrgans,
@@ -492,23 +493,39 @@ function findingCandidates(text: string) {
   return candidates;
 }
 
+function clearStatement(text: string, type: string | null) {
+  return (
+    resolved.test(text) ||
+    absent.test(text) ||
+    normalStudy.test(text) ||
+    normalOrgans.test(text) ||
+    otherClear.test(text) ||
+    (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
+    (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
+  );
+}
+
+/** Another sentence can qualify the resolution or describe a second cyst anywhere in the report. */
+export function cystGone(study: VisitStudy) {
+  if (!adequateSample(study)) return false;
+  const type = modality(study);
+  let gone = false;
+  for (const sentence of sentencesOf([study.impression, study.result, study.findings])) {
+    const text = statement(sentence);
+    if (/\bcysts?\b/.test(text) && goneCyst.test(writtenSizesToDigits(text))) gone = true;
+    else if (!clearStatement(text, type)) return false;
+  }
+  return gone;
+}
+
 export function clearStudy(study: VisitStudy) {
   if (!adequateSample(study)) return false;
   const sentences = sentencesOf([study.impression, study.result]);
   if (!sentences.length) return false;
   const type = modality(study);
-  return [...sentences, ...sentencesOf([study.findings])].every((sentence) => {
-    const text = statement(sentence);
-    return (
-      resolved.test(text) ||
-      absent.test(text) ||
-      normalStudy.test(text) ||
-      normalOrgans.test(text) ||
-      otherClear.test(text) ||
-      (type === "ecg" && /^normal sinus rhythm\.?$/.test(text)) ||
-      (type === "x-ray" && /^normal chest (?:x-ray|radiograph)\.?$/.test(text))
-    );
-  });
+  return [...sentences, ...sentencesOf([study.findings])].every((sentence) =>
+    clearStatement(statement(sentence), type),
+  );
 }
 
 const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
@@ -749,9 +766,10 @@ function settleAlert(
         type === "ecg" ||
         (wanted.some((key) => covered.has(key)) &&
           alertSides.some((side) => scanSides.includes(side)));
-      const found = alertKeys(sentences);
-      const repeats = rules.some((key) => found.has(key));
-      if (found.size && !conflict && !overlaps && !repeats) continue;
+      const stated = alertKeys(sentences);
+      const repeats = rules.some((key) => stated.has(key));
+      if (stated.size && !conflict && !overlaps && !repeats) continue;
+      const found = cystGone(match) ? new Set<string>() : stated;
       const day: ScanDay = days.get(date) ?? {};
       const earlier =
         overlaps &&
@@ -769,7 +787,7 @@ function settleAlert(
           [...alertKeys([sentence])].some((key) => earlierKeys.has(key)),
         )!;
         day.confirmed = { visit, match, earlier, later: quote };
-      } else if (found.size || conflict) {
+      } else if (stated.size || conflict) {
         day.blocksSettlement = true;
       } else if (saysClear(match, sentences)) {
         day.normal = { visit, match };

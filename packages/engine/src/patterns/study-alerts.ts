@@ -90,7 +90,8 @@ export function knownAlert(sentence: string) {
     .trim();
 }
 
-const findingNoun = `(?:(?:focal|${side}|${anatomy}) )*${noun}`;
+const modifiers = `(?:(?:focal|${side}|${anatomy}) )*`;
+const findingNoun = `${modifiers}${noun}`;
 const findings = `${findingNoun}(?:(?:, ?| )(?:and |or )?${findingNoun})*`;
 const observed = " (?:is |was )?(?:seen|noted|detected|identified)";
 export const absent = new RegExp(
@@ -134,6 +135,13 @@ const decimal = new RegExp(
   "g",
 );
 const dimensions = String.raw`\d+(?:\.\d+)?(?: ?[x×*] ?\d+(?:\.\d+)?)*`;
+const cystSize = `${dimensions}(?: (?:to|or) ${dimensions})? ?(?:cm|mm)`;
+export const goneCyst = new RegExp(
+  "^(?:the )?(?:previously (?:seen|noted) )?" +
+    `(?:${cystSize} ${modifiers}cysts?|${modifiers}cysts?(?: (?:of|measuring) ${cystSize})?)` +
+    `(?:${place})? ` +
+    "(?:(?:has|have) (?:completely )?(?:resolved|disappeared)|(?:is|are) (?:no longer (?:seen|present|visible)|not seen now))\\.?$",
+);
 const bracket = new RegExp(`\\b(${dimensions})(?: ?\\((${dimensions})\\))?`, "g");
 
 export function writtenSizesToDigits(sentence: string) {
@@ -207,6 +215,18 @@ export function alertLine(texts: (string | null | undefined)[]) {
     sentences.find(alertsAsPrinted) ??
     sentences.find((sentence) => studyAlertRules.some((rule) => saysPositive(rule, sentence)))
   );
+}
+
+/** A range can raise a missed alert without changing the evidence used to settle one. */
+export function rangeAlertLine(texts: (string | null | undefined)[]) {
+  return sentencesOf(texts).find((sentence) => {
+    const digits = writtenSizesToDigits(sentence);
+    const joined = digits.replace(
+      /(?<![\d.]|\w[/-])(?<!\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) )(\d{1,3}(?:\.\d+)?) (?:to|or) (?=\d)/g,
+      "$1x",
+    );
+    return joined !== digits && !alertLine([sentence]) && alertLine([joined]);
+  });
 }
 
 const continuation = /^(?:due to|because|secondary to|owing to|separately|partially|as|on)\b/i;
