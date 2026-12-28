@@ -343,6 +343,10 @@ const cystReference =
 
 function referencedCystCandidates(text: string, says: RegExp, limit: number) {
   if (!cystReference.test(text.replace(/\s+/g, " "))) return [];
+  function hasLargeSize(value: string) {
+    return value.length > 0 && largestMm(writtenSizesToDigits(value)) >= limit;
+  }
+
   const normalized = text.replace(/\b(seg|max|dia|diam)\./gi, "$1");
   const organs = new Set<string>();
   const candidates = [];
@@ -393,9 +397,11 @@ function referencedCystCandidates(text: string, says: RegExp, limit: number) {
         if (afterOrgan < part) extended = rest.slice(afterOrgan);
       }
     }
+    const widest = extended || sizeText;
     if (
-      (sizeText && largestMm(writtenSizesToDigits(sizeText)) >= limit) ||
-      (extended && largestMm(writtenSizesToDigits(extended)) >= limit)
+      hasLargeSize(sizeText) ||
+      hasLargeSize(extended) ||
+      (/,| and /i.test(widest) && widest.split(/,| and /i).some(hasLargeSize))
     ) {
       const found = new Set(["cyst"]);
       candidates.push({ sentence, found });

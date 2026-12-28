@@ -782,6 +782,7 @@ describe("linked scans", () => {
     "A larger, 45 x 30 mm one is seen in the liver.",
     "A larger (45 x 30 mm) one is seen in the liver.",
     "Many more are seen in the liver. The largest measures 45 mm.",
+    "Many more, a hundred and 45 (45) mm similar one.",
     "A couple more are seen in the liver, largest 45 mm.",
     "A 45 mm in the liver, thin walled, similar one.",
     "A 45 mm, in the liver, similar one.",
