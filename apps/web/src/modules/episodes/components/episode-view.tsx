@@ -3,7 +3,7 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { episodesMessages } from "@/config/messages/episodes";
 import { trendsMessages } from "@/config/messages/trends";
 import type { Status } from "@/common/utils/status";
@@ -82,7 +82,9 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
   return (
     <div className="space-y-8 lg:space-y-10">
       <div className="space-y-6">
-        {episode.unchecked && <p>{trendsMessages(t).watch.unchecked}</p>}
+        {episode.unchecked && (
+          <p>{uncheckedMessage(trendsMessages(t).watch, episode.uncheckedCause)}</p>
+        )}
         <section aria-label={text.summary}>
           <p className="max-w-measure text-lg text-pretty" data-testid="episode-summary">
             {episode.summary.join(" ")}

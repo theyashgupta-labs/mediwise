@@ -6,9 +6,9 @@ import { AppError } from "../../common/errors.js";
 import { redraft } from "../../common/redraft.js";
 import { env } from "../../config/env.js";
 import { log } from "../../middleware/logger.js";
-import { hasUncheckedReports } from "../dashboard/index.js";
 import { callTool, reportUsage, type StepUsage, stepUsage } from "../extraction/index.js";
 import { type NarrativeProblem, validateNarrative } from "../narrative/index.js";
+import { reportChecks } from "../reports/index.js";
 import {
   isDraftLimited,
   pendingRequest,
@@ -86,11 +86,12 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
     }
   }
 
+  const checks = reportChecks(inWindow);
   return {
     from,
     to,
     reportCount: inWindow.length,
-    ...(hasUncheckedReports(inWindow) && { unchecked: true }),
+    ...(checks.unchecked && checks),
     labCount: labs.size,
     score: {
       from: twoDates ? firstBroad.score : null,

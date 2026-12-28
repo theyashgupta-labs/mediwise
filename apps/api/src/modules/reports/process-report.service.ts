@@ -2,6 +2,7 @@ import {
   assessMeasurements,
   assessReport,
   buildFindings,
+  catalogWithStudiesByKey,
   derived,
   type FindingDraft,
   type EngineOutput,
@@ -11,6 +12,7 @@ import {
   isReversedRange,
   isWhiteCell,
   joinWrappedNames,
+  normaliseUnit,
   rankReportFindings,
   restoreMissingRisks,
   restoreReportFindings,
@@ -1179,6 +1181,15 @@ export async function processReport(
   }
 }
 
+function studyScaleChanged(measurement: StudyMeasurement, unit: string | null) {
+  if (!measurement.unit || !unit) return false;
+  const from = normaliseUnit(measurement.unit);
+  if (from === normaliseUnit(unit)) return false;
+  const entry = catalogWithStudiesByKey.get(measurement.key);
+  const conversion = entry?.conversions.find((item) => normaliseUnit(item.from) === from);
+  return conversion !== undefined && (conversion.factor !== 1 || (conversion.offset ?? 0) !== 0);
+}
+
 function studyValue(measurement: StudyMeasurement): EngineValue {
   return {
     rawName: measurement.key,
@@ -1307,13 +1318,14 @@ async function readReportFiles(
         const status = result?.status;
         const flagged = status === "optimal" && read?.flaggedKeys.has(measurement.key);
         const converted = typeof result?.value === "number" ? result.value : undefined;
+        const unit = converted === undefined ? measurement.unit : (result?.unit ?? null);
         return [
           {
             key: measurement.key,
             value: converted ?? measurement.value,
             valueText: measurement.valueText,
-            unit: converted === undefined ? measurement.unit : (result?.unit ?? null),
-            printedRange: measurement.printedRange,
+            unit,
+            printedRange: studyScaleChanged(measurement, unit) ? null : measurement.printedRange,
             status: status && status !== "unknown" && !flagged ? status : null,
           },
         ];

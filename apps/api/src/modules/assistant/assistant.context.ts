@@ -347,12 +347,13 @@ function render(
         ? "No score."
         : `Score ${report.score}${report.tier ? ` (${report.tier})` : ""}, coverage ${report.coverage ?? 100}%.`;
     const episode = report.episodeId ? ` Part of ${episodeNumber.get(report.episodeId)}.` : "";
-    const { verdict, unchecked } =
+    const { verdict, unchecked, uncheckedCause } =
       report === engine && enginePages ? enginePages : savedReportPages(report);
-    const warning =
-      (report !== engine || !verdict) && unchecked
-        ? " We could not check every page of this report."
-        : "";
+    let warning = "";
+    if ((report !== engine || !verdict) && unchecked) {
+      if (uncheckedCause) warning += " We could not read every lab range in this report.";
+      if (uncheckedCause !== "range") warning += " We could not check every page of this report.";
+    }
     const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}${warning}`;
     lines.push(fact);
     add(ref, {

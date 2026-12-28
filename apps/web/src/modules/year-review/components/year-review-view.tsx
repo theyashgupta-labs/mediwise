@@ -4,7 +4,7 @@ import { FormError } from "@/common/components/form-error";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
-import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { getIntlTag, uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
@@ -115,7 +115,9 @@ export function YearReviewView({
   return (
     <div className="space-y-10 print:space-y-6">
       <div className="space-y-6">
-        {review.unchecked && <p>{trendsMessages(catalog).watch.unchecked}</p>}
+        {review.unchecked && (
+          <p>{uncheckedMessage(trendsMessages(catalog).watch, review.uncheckedCause)}</p>
+        )}
         {review.intro ? (
           <p className="max-w-measure text-lg text-pretty">{review.intro.join(" ")}</p>
         ) : (

@@ -375,6 +375,7 @@ export {
   fitUnit,
   isReversedRange,
   isWhiteCell,
+  labRangeUnitChanged,
   normaliseUnit,
   round,
   toCanonical,

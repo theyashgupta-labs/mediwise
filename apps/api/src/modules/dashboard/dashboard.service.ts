@@ -23,7 +23,7 @@ import { pageLimitMessage, problemText } from "../../common/problem-copy.js";
 import { listFindings } from "../findings/index.js";
 import { loadSequences, settleReport } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { reportChecks, savedReportPages } from "../reports/index.js";
+import { reportChecks } from "../reports/index.js";
 import * as repo from "./dashboard.repo.js";
 
 const recentLimit = 5;
@@ -190,10 +190,6 @@ function buildOverview(visits: AttentionVisit[], alerts: AttentionAlert[], local
     return { key, severity, change, matched, name, description };
   });
   return { attention, suggestions, patterns };
-}
-
-export function hasUncheckedReports(reports: readonly Parameters<typeof savedReportPages>[0][]) {
-  return reports.some((report) => savedReportPages(report).unchecked);
 }
 
 export async function getDashboardStatus(userId: string, profileId: string) {
