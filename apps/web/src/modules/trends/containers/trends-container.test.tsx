@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -173,4 +174,101 @@ test("a failed profile request offers a retry on /trends", async () => {
   const heading = screen.getByRole("heading", { level: 1 });
   expect(heading.textContent).toBe(messages.en.trends.list.title);
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+const list = {
+  reportCount: 2,
+  categories: [{ key: "kidney", label: "Kidney" }],
+  markers: [marker(2)],
+  attention: [],
+};
+
+test.each([404, 403])(
+  "a trend that returns %i stays out of the list after a 500",
+  async (status) => {
+    let failed = false;
+    familyNetwork({
+      "GET /trends": () => (failed ? problem(500) : list),
+      "GET /trends/marker_2": () => problem(status),
+    });
+    const { navigate } = await renderApp("/trends");
+    expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+    await navigate("/trends/marker_2");
+    const title = status === 404 ? text.detail.emptyTitle : text.detail.loadError;
+    expect(await screen.findByText(title)).toBeTruthy();
+
+    failed = true;
+    await navigate("/trends");
+    expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+    const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+    expect(trends?.error).toMatchObject({ status: 500 });
+    expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+    expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+  },
+);
+
+async function loadTrends() {
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : list;
+  };
+  familyNetwork({ "GET /trends": reply });
+  await renderApp("/trends");
+  expect(await screen.findByText(text.list.facts(1, 2))).toBeTruthy();
+  expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the trends list stays visible when a background refresh fails", async () => {
+  const refresh = await loadTrends();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(text.list.loadError)).toBeNull();
+  expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+});
+
+test("the trends list shows a load error and hides a removed profile's markers after a 404 refresh", async () => {
+  const refresh = await loadTrends();
+  await refresh(404);
+
+  expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+});
+
+test("the trends list stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadTrends();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
 });

@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
-import { isCancelledError, QueryObserver, queryOptions } from "@tanstack/react-query";
+import { isCancelledError, QueryClient, QueryObserver, queryOptions } from "@tanstack/react-query";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
+import { ProblemError } from "@/common/utils/problem-error";
+import { dropCachedCopies, dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
 
@@ -15,6 +16,182 @@ afterEach(() => {
   queryClient.clear();
   queryClient.setDefaultOptions(defaults);
 });
+
+test.each([
+  ["missing marker", null, true],
+  ["401", new ProblemError("Unauthorized", 401), true],
+  ["outage 401", Object.assign(new Error("Unavailable"), { status: 401 }), true],
+  ["403", new ProblemError("Forbidden", 403), true],
+  ["404", new ProblemError("Not found", 404), true],
+  ["loaded marker", { value: 3 }, false],
+  ["500", new ProblemError("Server error", 500), false],
+  ["408", new ProblemError("Timeout", 408), false],
+  ["network error", new Error("Offline"), false],
+] as const)(
+  "%s preserves the source query and clears other cached copies only on refusal",
+  async (_, outcome, remove) => {
+    const client = new QueryClient();
+    const sourceKey = ["markers", "r1", "tsh"];
+    const otherKeys = [
+      ["trends", "p1"],
+      ["trends", "p2"],
+      ["trends", "p1", "tsh"],
+      ["trends", "compare", { profileId: "p1" }],
+      ["trends", "earlier", "r1"],
+      ["markers", "r2", "tsh"],
+    ];
+    client.setQueryData(sourceKey, [2]);
+    client.setQueryData(["reports", "r1"], [1]);
+    for (const key of otherKeys) client.setQueryData(key, [3]);
+
+    if (outcome instanceof Error) {
+      await expect(dropCachedCopies(client, sourceKey, Promise.reject(outcome))).rejects.toBe(
+        outcome,
+      );
+    } else {
+      await expect(dropCachedCopies(client, sourceKey, Promise.resolve(outcome))).resolves.toBe(
+        outcome,
+      );
+    }
+
+    expect(client.getQueryData(sourceKey)).toEqual([2]);
+    expect(client.getQueryData(["reports", "r1"])).toEqual([1]);
+    for (const key of otherKeys) {
+      if (remove) expect(client.getQueryState(key)).toBeUndefined();
+      else expect(client.getQueryData(key)).toEqual([3]);
+    }
+  },
+);
+
+test("two observed trends lists finish their outage 401 retries without a loop", async () => {
+  function observe(profileId: string) {
+    const queryKey = ["trends", profileId];
+    let calls = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      retry: 2,
+      retryDelay: 0,
+      queryFn: async () => {
+        calls += 1;
+        if (calls > 4) throw new Error("Too many requests");
+        await new Promise((resolve) => setTimeout(resolve));
+        const error = Object.assign(new Error("Unavailable"), { status: 401 });
+        const load = dropCachedCopies(queryClient, queryKey, Promise.reject(error));
+        return dropRefused(queryClient, queryKey, load);
+      },
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { observer, unsubscribe, calls: () => calls };
+  }
+
+  const lists = [observe("p1"), observe("p2")];
+  try {
+    await vi.waitFor(() => {
+      for (const { observer } of lists) {
+        expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+      }
+    });
+    for (const list of lists) {
+      expect(list.calls()).toBeGreaterThanOrEqual(3);
+      expect(list.calls()).toBeLessThanOrEqual(4);
+      expect(list.observer.getCurrentResult()).toMatchObject({
+        status: "error",
+        error: { status: 401 },
+      });
+    }
+  } finally {
+    for (const list of lists) list.unsubscribe();
+  }
+});
+
+test("a refused marker restarts a trends list retrying its first load after a 500", async () => {
+  const queryKey = ["trends", "p1"];
+  const failure = new ProblemError("Server error", 500);
+  let finishRetry!: (values: number[]) => void;
+  const retry = new Promise<number[]>((resolve) => {
+    finishRetry = resolve;
+  });
+  const queryFn = vi
+    .fn(async () => [7])
+    .mockRejectedValueOnce(failure)
+    .mockReturnValueOnce(retry);
+  vi.useFakeTimers();
+  const observer = new QueryObserver(queryClient, {
+    queryKey,
+    queryFn,
+    retry: 1,
+    retryDelay: 1_000,
+  });
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(observer.getCurrentResult()).toMatchObject({
+      data: undefined,
+      fetchStatus: "fetching",
+      failureCount: 1,
+      failureReason: failure,
+    });
+
+    const refused = new ProblemError("Forbidden", 403);
+    await expect(
+      dropCachedCopies(queryClient, ["markers", "r1", "tsh"], Promise.reject(refused)),
+    ).rejects.toBe(refused);
+    expect(queryFn).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observer.getCurrentResult().data).toEqual([7]);
+
+    finishRetry([3]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryClient.getQueryData(queryKey)).toEqual([7]);
+  } finally {
+    unsubscribe();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["loaded", "pending"])(
+  "a refused marker clears and refetches a %s trends list for its observer",
+  async (state) => {
+    const queryKey = ["trends", "p1"];
+    let finishFirst!: (values: number[]) => void;
+    let finishRefresh!: (values: number[]) => void;
+    const first = new Promise<number[]>((resolve) => {
+      finishFirst = resolve;
+    });
+    const refresh = new Promise<number[]>((resolve) => {
+      finishRefresh = resolve;
+    });
+    const queryFn = vi.fn(() => refresh).mockReturnValueOnce(first);
+    const observer = new QueryObserver(queryClient, { queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      if (state === "loaded") {
+        finishFirst([3]);
+        await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([3]));
+      } else {
+        expect(observer.getCurrentResult().isPending).toBe(true);
+      }
+
+      const error = new ProblemError("Forbidden", 403);
+      await expect(
+        dropCachedCopies(queryClient, ["markers", "r1", "tsh"], Promise.reject(error)),
+      ).rejects.toBe(error);
+      expect(observer.getCurrentResult().data).toBeUndefined();
+      expect(queryFn).toHaveBeenCalledTimes(2);
+
+      if (state === "pending") finishFirst([3]);
+      finishRefresh([7]);
+      await vi.waitFor(() =>
+        expect(observer.getCurrentResult()).toMatchObject({ status: "success", data: [7] }),
+      );
+    } finally {
+      unsubscribe();
+    }
+  },
+);
 
 test.each([
   { failure: "network", keep: true },

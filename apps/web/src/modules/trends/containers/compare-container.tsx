@@ -28,7 +28,7 @@ function Content() {
 
   if (!b && profileError) return <ErrorState {...profileError} />;
   if (comparison.isPending) return <LoadingState variant="list" />;
-  if (comparison.isError) {
+  if (comparison.isError && comparison.data === undefined) {
     return (
       <ErrorState message={trendsText.compare.loadError} onRetry={() => comparison.refetch()} />
     );

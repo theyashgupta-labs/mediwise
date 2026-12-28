@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { compile } from "tailwindcss";
 import { afterEach, expect, test, vi } from "vitest";
+import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import {
   familyNetwork,
@@ -180,6 +181,87 @@ test("a failed profile request offers a retry on /trends/tsh", async () => {
     await screen.findByRole("heading", { level: 1, name: messages.en.profiles.page.loadError }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+test("a refused comparison keeps the old trend hidden when the next trend request fails", async () => {
+  let failed = false;
+  familyNetwork({
+    "GET /trends/tsh": () => (failed ? problem(500) : trend),
+    "GET /compare": () => problem(403),
+  });
+  const { navigate } = await renderApp("/trends/tsh");
+  expect(await screen.findByRole("heading", { name: trend.name })).toBeTruthy();
+
+  await navigate("/compare");
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+
+  failed = true;
+  await navigate("/trends/tsh");
+  expect(await screen.findByText(text.loadError)).toBeTruthy();
+  const state = queryClient.getQueryState(["trends", selfProfile.id, "tsh"]);
+  expect(state?.error).toMatchObject({ status: 500 });
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+});
+
+async function loadTrend() {
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : trend;
+  };
+  network(reply, missing);
+  await renderApp("/trends/tsh");
+  expect(await screen.findByRole("heading", { name: trend.name })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id, "tsh"];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the trend stays visible when a background refresh fails", async () => {
+  const refresh = await loadTrend();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(text.loadError)).toBeNull();
+  expect(screen.getByRole("heading", { name: trend.name })).toBeTruthy();
+});
+
+test("the trend shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadTrend();
+  await refresh(404);
+
+  expect(await screen.findByText(text.emptyTitle)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+});
+
+test("the trend stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadTrend();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(text.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(text.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: trend.name })).toBeNull();
 });
 
 test("a change that rounds to zero shows Stable and a neutral change label", async () => {

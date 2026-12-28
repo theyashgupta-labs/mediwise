@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { queryClient } from "@/config/query-client";
@@ -28,7 +28,7 @@ test("a fact offers retry on failure and shows missing only after a 404", async 
   expect(await screen.findByText(messages.en.assistant.fact.missing)).toBeTruthy();
 });
 
-test("a failed refresh keeps the marker value in the open fact card", async () => {
+async function openFactCard() {
   const cite = { kind: "value", reportId: "r1", target: "tsh", label: "TSH" };
   const question = {
     id: "q1",
@@ -48,19 +48,43 @@ test("a failed refresh keeps the marker value in the open fact card", async () =
       calibratedRange: null,
     },
   };
-  let failed = false;
+  let status = 0;
   familyNetwork({
     "GET /me": () => ({ ...me, assistant: { ...me.assistant, enabled: true } }),
     [`GET /profiles/${selfProfile.id}/questions`]: () => [question],
-    "GET /reports/r1/markers/tsh": () => (failed ? problem(500) : detail),
+    "GET /reports/r1/markers/tsh": () => (status ? problem(status) : detail),
   });
   await renderApp("/ask");
   await userEvent.click(await screen.findByTestId("assistant-chip"));
   expect(within(await screen.findByTestId("assistant-fact")).getByText("3")).toBeTruthy();
-  failed = true;
-  await act(async () => {
-    await queryClient.refetchQueries({ queryKey: ["markers"] });
-    await new Promise((resolve) => setTimeout(resolve));
-  });
+  const queryKey = ["markers", "r1", "tsh"];
+  return async (nextStatus: number) => {
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        error: { status: nextStatus },
+        fetchStatus: "idle",
+      }),
+    );
+  };
+}
+
+test("a 500 refresh keeps the marker value in the open fact card", async () => {
+  const refresh = await openFactCard();
+  await refresh(500);
   expect(within(screen.getByTestId("assistant-fact")).getByText("3")).toBeTruthy();
+  expect(screen.queryByText(messages.en.markers.page.loadError)).toBeNull();
+});
+
+test("a fact card hides the marker after a 403 and keeps it hidden after a 500", async () => {
+  const refresh = await openFactCard();
+  for (const status of [403, 500]) {
+    await refresh(status);
+    expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+    expect(screen.queryByTestId("assistant-fact")).toBeNull();
+  }
 });
