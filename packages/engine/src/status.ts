@@ -306,6 +306,7 @@ export function rowTrendDirection(
   }
   const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
   if (
+    entry.category === "vitals" &&
     direction === "improving" &&
     (row.status === null || row.status === "unknown") &&
     row.calibratedLow === null &&

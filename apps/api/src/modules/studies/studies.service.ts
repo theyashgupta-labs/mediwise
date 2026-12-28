@@ -392,7 +392,11 @@ export function rangeInUnit(
 function cleanPrintedRange({ key, value, unit, printedRange: range }: StudyMeasurement) {
   if (value === null || !range) return null;
   if (catalogWithStudiesByKey.get(key)?.unit === "ms") range = range.replace(paperSpeed, "");
-  range = range.replace(/[\u2212\u2014]/g, "-").replace(/(\d),(?=\d{1,2}(?!\d))/g, "$1.");
+  if (/\d,\d{1,2}(?!\d)/.test(range)) range = range.replace(/(\d),(?=\d)/g, "$1.");
+  range = range
+    .replace(/[\u2010-\u2014\u2212]/g, "-")
+    .replace(/mm\s*Hg|kg\/m[2²]/gi, "")
+    .replace(/beats(?:\s+per\s+|\/)minute/gi, "bpm");
   if (unit) range = matchingRangePart(range, unit) ?? range;
   const converted = rangeInUnit(key, range, unit, unit, value);
   if (converted === null) return null;

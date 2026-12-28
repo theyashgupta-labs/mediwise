@@ -223,6 +223,11 @@ test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () =>
   ]);
 });
 
+test("unassessed ESR can improve without bounds", () => {
+  const row = { status: null, unit: "mm/hr", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(findMarker("esr")!, 60, 10, row)).toBe("improving");
+});
+
 test("unassessed pressure needs bounds to show improvement", () => {
   const entry = findMarker("systolic")!;
   const row = { status: null, unit: "mmHg", calibratedLow: null, calibratedHigh: null };
