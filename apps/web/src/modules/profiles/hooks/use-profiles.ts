@@ -30,9 +30,20 @@ export function useProfileMutations() {
       queryClient.invalidateQueries({ queryKey: ["me"] }),
     ]);
   return {
-    create: useMutation({ mutationFn: (input: ProfileInput) => createProfile(input), onSuccess }),
+    create: useMutation({
+      mutationFn: (input: ProfileInput) => {
+        if (navigator.onLine === false) requestFailed();
+        return createProfile(input);
+      },
+      networkMode: "always",
+      onSuccess,
+    }),
     update: useMutation({
-      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => updateProfile(id, input),
+      mutationFn: ({ id, input }: { id: string; input: ProfileUpdate }) => {
+        if (navigator.onLine === false) requestFailed();
+        return updateProfile(id, input);
+      },
+      networkMode: "always",
       onSuccess,
     }),
     remove: useMutation({
