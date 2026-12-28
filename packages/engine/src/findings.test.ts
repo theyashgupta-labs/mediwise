@@ -198,6 +198,21 @@ describe("buildFindings rules", () => {
     expect(findings[0]?.facts).toContainEqual(expect.stringContaining("is <2 µIU/mL"));
   });
 
+  test.each([20, 12])("ferritin from %i to 5 with reversed bounds shows worsening", (from) => {
+    const before =
+      from === 20
+        ? marker("ferritin", from, "ng/mL", null)
+        : marker("ferritin", from, "ng/mL", "risk", [30, 13]);
+    const { findings } = buildFindings(
+      visit("2025-02-01", [marker("ferritin", 5, "ng/mL", "risk", [30, 13])]),
+      [visit("2024-01-13", [before])],
+      [],
+    );
+    expect(findings).toContainEqual(
+      expect.objectContaining({ kind: "change", direction: "worsening", citedKeys: ["ferritin"] }),
+    );
+  });
+
   test("a value in a unit the catalog cannot convert gives no change finding", () => {
     const { findings } = buildFindings(
       visit("2025-02-01", [marker("alt", 80, "mg/dL", null)]),

@@ -47,7 +47,8 @@ function textFollowUp({ entry, result }: Assessed): FollowUpCopy | undefined {
 export function buildFollowUps(assessed: Assessed[], unmeasured: Marker[]): FollowUp[] {
   const ranked = [...assessed].sort(bySeverity);
   const supplements = ranked.filter(
-    ({ entry, result }) => entry.supplementable && result.deviation < 0,
+    ({ entry, result, unreadableLabRange }) =>
+      !unreadableLabRange && entry.supplementable && result.deviation < 0,
   );
   const retests = ranked.filter((item) => item.result.status === "risk" || textFollowUp(item));
   const items: { kind: FollowUpKind; marker: Marker; copy?: FollowUpCopy }[] = [

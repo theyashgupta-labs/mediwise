@@ -33,6 +33,18 @@ function visit(reportId: string, date: string, markers: VisitMarker[]): Attentio
   return { reportId, date, markers };
 }
 
+test("attention puts critical hemoglobin without a range first among risks", () => {
+  const report = visit("a", "2026-02-01", [
+    row("glucose_fasting", 160, "risk", [70, 99], "mg/dL"),
+    row("hemoglobin", 6, "risk", [null, null], "g/dL"),
+  ]);
+  expect(buildAttention([report])[0]).toMatchObject({
+    markerKey: "hemoglobin",
+    group: "risk",
+    deviation: -Number.MAX_SAFE_INTEGER,
+  });
+});
+
 test("attention uses the ECG direction and precision for lab QTc readings", () => {
   const visits = [
     visit("first", "2026-02-01", [row("qtc_interval", 420, "optimal", [null, 449], "ms")]),

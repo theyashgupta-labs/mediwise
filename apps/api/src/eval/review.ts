@@ -1,3 +1,4 @@
+import { isReversedRange } from "@mediwise/engine";
 import { createHash } from "node:crypto";
 import type { AssistantReviewVerdict } from "../db/schema.js";
 import type { loadReviewDay } from "../modules/assistant/index.js";
@@ -26,6 +27,7 @@ function plain(text: string) {
 }
 
 function rangeText({ low, high }: Range) {
+  if (isReversedRange(low, high)) return "none";
   if (low !== null && high !== null) return `${low} to ${high}`;
   if (high !== null) return `up to ${high}`;
   if (low !== null) return `${low} or more`;

@@ -32,6 +32,12 @@ function trend(visits: AttentionVisit[], key: string) {
 }
 
 describe("buildPatternTrends", () => {
+  test("critical hemoglobin without calibrated bounds matches the low hemoglobin condition", () => {
+    const critical = row("hemoglobin", 6, "risk", [null, null], "g/dL");
+    const report = visit("a", "2026-01-05", [critical, ferritin, highCrp]);
+    expect(trend([report], "anaemia_of_inflammation")).toBeDefined();
+  });
+
   test("a pattern matches on markers from different reports, each linked to the report of its latest value", () => {
     const visits = [
       visit("a", "2026-01-05", [homocysteine(18)]),

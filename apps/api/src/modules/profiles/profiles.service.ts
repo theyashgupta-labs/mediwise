@@ -1,4 +1,4 @@
-import { catalogWithStudiesByKey } from "@mediwise/engine";
+import { catalogWithStudiesByKey, isReversedRange } from "@mediwise/engine";
 import {
   guardianMessage,
   isMinor,
@@ -146,6 +146,7 @@ function csvField(cell: Cell) {
 }
 
 function rangeText(low: number | null, high: number | null) {
+  if (isReversedRange(low, high)) return null;
   if (low !== null && high !== null) return `${low} to ${high}`;
   if (low !== null) return `> ${low}`;
   if (high !== null) return `< ${high}`;

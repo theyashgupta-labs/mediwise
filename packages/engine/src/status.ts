@@ -1,5 +1,6 @@
+import { urgentLimits } from "./catalog/advice.js";
 import type { Direction, Marker, Range, TextRule } from "./catalog/index.js";
-import { round, type Normalised } from "./normalise.js";
+import { isReversedRange, round, type Normalised } from "./normalise.js";
 import type {
   CalibratedRange,
   EngineProfile,
@@ -7,9 +8,10 @@ import type {
   MarkerResult,
   MarkerStatus,
   TrendDirection,
+  VisitMarker,
 } from "./types.js";
 
-export type Assessed = { entry: Marker; result: MarkerResult };
+export type Assessed = { entry: Marker; result: MarkerResult; unreadableLabRange?: boolean };
 
 function specificity(range: Range): number {
   const aged = range.ageMin !== undefined || range.ageMax !== undefined;
@@ -96,7 +98,7 @@ function within(value: number, low: number | null, high: number | null): boolean
  * Rounds the signed distance to three decimals with an optional magnitude floor.
  *
  * @remarks
- * Reversed or equal bounds keep the plain quotient to preserve existing follow-ups and suggestions.
+ * Equal bounds retain the original quotient.
  */
 function roundedDistance(
   value: number,
@@ -128,7 +130,40 @@ export function deviation(
   value: number,
   calibrated: Pick<CalibratedRange, "optimalLow" | "optimalHigh">,
 ): number {
-  return roundedDistance(value, calibrated, 0.001);
+  const distance = roundedDistance(value, calibrated, 0.001);
+  const { optimalLow, optimalHigh } = calibrated;
+  if (isReversedRange(optimalLow, optimalHigh)) {
+    if (value < optimalHigh!) return -Math.max(0.001, Math.abs(distance));
+    if (value > optimalLow!) return Math.max(0.001, Math.abs(distance));
+  }
+  return distance;
+}
+
+/** Urgent values without a range must rank first. A finite magnitude survives JSON serialization. */
+function urgentDeviation(markerKey: string, value: number): number {
+  const limit = urgentLimits[markerKey];
+  if (!limit) return 0;
+  const distance = deviation(value, {
+    optimalLow: limit.below?.value ?? null,
+    optimalHigh: limit.above?.value ?? null,
+  });
+  return Math.sign(distance) * Number.MAX_SAFE_INTEGER;
+}
+
+type StoredRange = Pick<VisitMarker, "status" | "calibratedLow" | "calibratedHigh"> & {
+  markerKey: string | null;
+};
+
+export function storedDeviation(row: StoredRange, value: number): number {
+  const { calibratedLow: optimalLow, calibratedHigh: optimalHigh } = row;
+  if (row.status === "risk" && isReversedRange(optimalLow, optimalHigh)) {
+    if (value === optimalHigh) return -1;
+    if (value === optimalLow) return 1;
+  }
+  if (row.markerKey && row.status === "risk" && optimalLow === null && optimalHigh === null) {
+    return urgentDeviation(row.markerKey, value);
+  }
+  return deviation(value, { optimalLow, optimalHigh });
 }
 
 /**
@@ -152,9 +187,11 @@ export function trendDirection(
   if (unbounded && direction === "high_is_bad")
     return latest < previous ? "improving" : "worsening";
   if (unbounded && direction === "low_is_bad") return latest > previous ? "improving" : "worsening";
+  if (unbounded) return "stable";
   const range = { optimalLow: optimal.low, optimalHigh: optimal.high };
   const before = Math.abs(roundedDistance(previous, range));
   const after = Math.abs(roundedDistance(latest, range));
+  if (isReversedRange(optimal.low, optimal.high)) return after > before ? "worsening" : "stable";
   if (after === before) return "stable";
   return after < before ? "improving" : "worsening";
 }
@@ -184,16 +221,40 @@ function classify(
 
 /** Gives a normalised value its calibrated range, status and deviation. */
 export function assess(item: Normalised, profile: EngineProfile): Assessed {
-  const { entry, value, unit, labRange } = item;
-  const calibrated = item.canonical ? calibrate(entry, profile, labRange) : null;
+  const { entry, unit, labRange, outsideLabRange } = item;
+  let { value } = item;
+  let calibrated = item.canonical ? calibrate(entry, profile, labRange) : null;
+  const unreadable =
+    item.unreadableLabRange && !(item.canonical ? calibrated : selectRange(entry, profile));
   let status: MarkerStatus = typeof value === "string" ? textStatus(entry, value) : "unknown";
   let offset = 0;
   if (calibrated && typeof value === "number") {
     status = classify(value, calibrated);
     offset = deviation(value, calibrated);
+  } else if (unreadable && item.canonical && typeof value === "number") {
+    offset = urgentDeviation(entry.key, value);
+    if (offset !== 0) {
+      status = "risk";
+    } else if (outsideLabRange) {
+      const { low, high } = outsideLabRange;
+      value = outsideLabRange.value;
+      status = "risk";
+      calibrated = {
+        optimalLow: low,
+        optimalHigh: high,
+        watchLow: low,
+        watchHigh: high,
+        source: "lab",
+      };
+      offset = storedDeviation(
+        { markerKey: entry.key, status, calibratedLow: low, calibratedHigh: high },
+        value,
+      );
+    }
   }
   return {
     entry,
+    ...(unreadable && { unreadableLabRange: true }),
     result: {
       markerKey: entry.key,
       value,

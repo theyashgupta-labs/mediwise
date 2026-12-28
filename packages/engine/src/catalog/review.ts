@@ -3,6 +3,7 @@ import {
   categoryLabel,
   localizeAlertText,
   localizeFollowUp,
+  localizeSharedText,
   localizeVerdict,
 } from "../localize.js";
 import { alertHeadlineStart } from "../findings.js";
@@ -100,12 +101,16 @@ export function hindiReviewMarkdown(): string {
     "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range.",
     "2 of 2 markers sit in your calibrated ranges. Ask your doctor about each other value outside its calibrated range. Markers that we could not check: 1.",
     "2 of 2 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+    "Lab ranges that we could not read: 1.",
     "1 of 3 markers sit in your calibrated ranges. LDL cholesterol is the one to move first. Markers that we could not check: 2.",
     "Markers in your calibrated ranges: 1 of 2. Ask your doctor to read the full report.",
     "Markers in your calibrated ranges: 0 of 2. Ask your doctor to read the full report. Markers that we could not check: 3.",
   ]) {
     out.push(...pair("Verdict", verdict, localizeVerdict(verdict, "hi")));
   }
+  const reason = "Hemoglobin is 6 g/dL.";
+  out.push("### Move first", "", "- [ ] Move-first reason", "");
+  out.push(...pair("Reason", reason, localizeSharedText(reason)));
   out.push("### Follow-ups", "", "- [ ] Follow-up templates", "");
   for (const [kind, key] of [
     ["supplement", "vitamin_d"],
