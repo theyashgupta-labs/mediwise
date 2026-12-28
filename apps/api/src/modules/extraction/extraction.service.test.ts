@@ -16,6 +16,7 @@ import {
   jobCostLimit,
   mapMarkers,
   mappingAllowance,
+  markerAliases,
   printedAge,
   printedRange,
   printedValue,
@@ -376,6 +377,20 @@ test("the extraction allowance matches the request with a header, text and a sca
   const expected = stepUsage(usage.model);
   addUnrecordedCall(expected, edge.create.mock.calls[0]![0]);
   expect(planned).toEqual(expected);
+});
+
+test("neutrophil percentages and counts get separate keys without Claude", () => {
+  const aliases = markerAliases([
+    { rawName: "Neutrophils", value: 60, unit: "%", pageIndex: 0 },
+    { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL", pageIndex: 0 },
+    { rawName: "Neutrophil count", value: 60, unit: "%", pageIndex: 0 },
+    { rawName: "Neutrophils", value: 2500, unit: "cells/cumm", panel: "CSF", pageIndex: 0 },
+  ]);
+  expect(aliases).toEqual({
+    byAlias: ["neutrophils_pct", "neutrophils_abs", "neutrophils_pct", "neutrophils_pct"],
+    needsMapping: false,
+  });
+  expect(edge.create).not.toHaveBeenCalled();
 });
 
 test("mapping rejects suggested keys that conflict with the printed timing", async () => {

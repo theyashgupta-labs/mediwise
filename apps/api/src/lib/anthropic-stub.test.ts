@@ -28,6 +28,19 @@ test("the stubbed read of the 2025 sample returns its golden values and mapping"
   expect(mapping.filter(({ markerKey }) => markerKey).length).toBe(want.mapped);
 });
 
+test("the repeat sample keeps both counts and uses the printed collection date", async () => {
+  const text = "Made-up Labs\nLab ID : CBC/2031\nCollection Date : 01/Mar/2025";
+  const report = await extractReport([{ text }], stepUsage("stub"));
+  expect(report.lab?.name).toBe("Made-up Labs");
+  expect(report.collectedAt).toBe("2025-03-01");
+  expect(report.markers).toMatchObject([
+    { rawName: "Neutrophils", value: 0.8, unit: "10^3/uL" },
+    { rawName: "Absolute neutrophil count", value: 12, unit: "10^3/uL" },
+  ]);
+  const mapping = await mapMarkers(report.markers, stepUsage("stub"));
+  expect(mapping.map(({ markerKey }) => markerKey)).toEqual(["neutrophils_abs", "neutrophils_abs"]);
+});
+
 test("the stubbed read of a study fixture classifies its page and returns its study", async () => {
   const { classifyPages } = await import("../modules/classification/index.js");
   const { readStudies } = await import("../modules/studies/index.js");

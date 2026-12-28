@@ -499,6 +499,332 @@ describe("runEngine", () => {
   });
 });
 
+describe("white cell percentages and counts", () => {
+  const profile = full.profile;
+  const count = { rawName: "Neutrophils", value: 4.2, unit: "10^3/uL" };
+  const percent = { rawName: "Neutrophils", value: 60, unit: "%" };
+  const high = { ...count, rawName: "Absolute neutrophil count", value: 12 };
+  const low = { ...count, value: 0.8 };
+
+  test("an unchecked first percentage keeps a child's optimal repeat unchecked", () => {
+    const values = [
+      { ...percent, value: 55, labLow: 70, labHigh: 40 },
+      { ...percent, labLow: 40, labHigh: 70 },
+    ];
+    const { output, whiteCells } = assessReport({ profile: { ...profile, ageYears: 8 }, values });
+    expect(output.markers).toMatchObject([{ value: 55, status: "unknown" }]);
+    expect(whiteCells.get(0)).toMatchObject({ value: 55, status: "unknown" });
+    expect(whiteCells.get(1)).toMatchObject({ value: 60, status: "unknown", calibrated: null });
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+  });
+
+  test.each([
+    { ...count, value: 5, labLow: 2, labHigh: 7 },
+    { ...count, rawName: "ANC", value: 5 },
+  ])("an unchecked moved count still allows an optimal $rawName repeat", (repeat) => {
+    const values = [{ ...count, value: 6.8 }, repeat];
+    const { output, whiteCells } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ value: 5, status: "optimal" }]);
+    expect(whiteCells.get(0)?.status).toBe("unknown");
+    expect(whiteCells.get(1)?.status).toBe("optimal");
+  });
+
+  const hemoglobin = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+
+  test.each([
+    ["other", "unknown"],
+    ["male", "optimal"],
+  ] as const)("a moved count needs a catalog range for hemoglobin with sex %s", (sex, status) => {
+    const values = [hemoglobin, { ...count, labLow: 2, labHigh: 7 }];
+    const output = runEngine({ profile: { ...profile, sex }, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: "hemoglobin", status: "optimal" },
+      { markerKey: "neutrophils_abs", status },
+    ]);
+    expect(output.verdict.includes("Nothing needs to move first")).toBe(status === "optimal");
+  });
+
+  test("lab-only optimal hemoglobin keeps its all-clear without a moved count", () => {
+    const output = runEngine({ profile: { ...profile, sex: "other" }, values: [hemoglobin] });
+    expect(output.markers).toMatchObject([{ status: "optimal", calibrated: { source: "lab" } }]);
+    expect(output.verdict).toContain("Nothing needs to move first");
+  });
+
+  test.each([undefined, "neutrophils_abs"])(
+    "a moved count with stored key %s stays unchecked when a printed flag is hidden",
+    (markerKey) => {
+      const clean = { ...count, markerKey, labLow: 2, labHigh: 7 };
+      const flagged = { ...clean, labLow: 2, labHigh: 4 };
+      const hemoglobin = { rawName: "Hemoglobin", value: 140, unit: "g/L", labLow: 145 };
+      for (const values of [
+        [flagged],
+        [percent, flagged],
+        [{ ...percent, value: 42, labLow: 45, labHigh: 75 }, clean],
+        [hemoglobin, clean],
+        [clean, { ...hemoglobin, value: 150 }, hemoglobin],
+      ]) {
+        const { output, whiteCells } = assessReport({ profile, values });
+        const moved = values.findIndex((row) => row.unit === count.unit);
+        expect(whiteCells.get(moved)).toMatchObject({
+          markerKey: "neutrophils_abs",
+          status: "unknown",
+          calibrated: null,
+          deviation: 0,
+        });
+        const primary = output.markers.find((row) => row.markerKey === "neutrophils_abs");
+        expect(primary).toEqual(whiteCells.get(moved));
+        expect(output.verdict).not.toContain("Nothing needs to move first");
+      }
+      const values = [percent, { ...flagged, labHigh: 5 }];
+      expect(runEngine({ profile, values }).verdict).toContain("Nothing needs to move first");
+    },
+  );
+
+  test("a hidden flag leaves moved watch and risk rows intact", () => {
+    const values = [{ ...percent, value: 42, labLow: 45 }, { ...count, value: 8 }, low];
+    const { output, whiteCells } = assessReport({ profile, values });
+    expect(whiteCells.get(1)?.status).toBe("watch");
+    expect(whiteCells.get(2)?.status).toBe("risk");
+    expect(output.markers).toMatchObject([{ status: "optimal" }, { value: 0.8, status: "risk" }]);
+  });
+
+  test.each([
+    "Atypical",
+    "Reactive",
+    "Band",
+    "Immature",
+    "Variant",
+    "Abnormal",
+    "Large",
+    "Plasmacytoid",
+  ])("%s lymphocytes neither move nor replace the differential", (qualifier) => {
+    const rawName = `Lymphocytes (${qualifier})`;
+    const values = [
+      { rawName: "Lymphocytes", value: 30, unit: "%" },
+      { rawName, value: 3, unit: "%" },
+      { rawName, value: 2, unit: "10^3/uL" },
+    ];
+    expect(runEngine({ profile, values }).markers).toMatchObject([
+      { markerKey: "lymphocytes_pct", value: 30, status: "optimal" },
+    ]);
+  });
+
+  test.each([
+    [{ ...percent, value: 82 }, { ...percent, value: 97 }, "risk"],
+    [{ ...high, value: 8.1 }, { ...high, value: 0.1 }, "risk"],
+    [low, high, "risk"],
+    [{ ...count, labHigh: 4 }, { ...high, value: 4.2 }, "optimal"],
+  ] as const)(
+    "status then distance selects the primary in both orders (case $#)",
+    (other, best, status) => {
+      for (const values of [
+        [other, best],
+        [best, other],
+      ]) {
+        const output = runEngine({ profile, values });
+        expect(output.markers).toMatchObject([{ value: best.value, status }]);
+      }
+    },
+  );
+
+  test("both risk counts keep their own status in either order", () => {
+    for (const values of [
+      [low, high],
+      [high, low],
+    ]) {
+      const { output, whiteCells } = assessReport({ profile, values });
+      expect(output.markers).toMatchObject([{ value: 12, status: "risk" }]);
+      expect(output.verdict).toContain("Absolute neutrophil count is the one to move first");
+      expect(output.moveFirst).toMatchObject([{ markerKey: "neutrophils_abs" }]);
+      values.forEach(({ value }, index) => {
+        expect(whiteCells.get(index)).toMatchObject({ value, status: "risk" });
+      });
+    }
+  });
+
+  test("the worst repeat is primary and two normal counts keep the first", () => {
+    for (const values of [
+      [count, high],
+      [percent, { ...percent, value: 90 }],
+    ]) {
+      expect(runEngine({ profile, values }).markers).toMatchObject([
+        { value: values[1]!.value, status: "risk" },
+      ]);
+    }
+    const values = [count, { ...count, value: 5 }].map((row) => ({ ...row, labHigh: 7 }));
+    expect(runEngine({ profile, values }).markers).toMatchObject([{ value: 4.2 }]);
+  });
+
+  const cells = [
+    ["Neutrophils", 60, 4.2],
+    ["Lymphocytes", 30, 2],
+    ["Monocytes", 6, 0.4],
+    ["Eosinophils", 3, 0.2],
+    ["Basophils", 0.5, 0.04],
+  ] as const;
+
+  test.each(cells)("%s keeps both normal results in either order", (rawName, pct, abs) => {
+    const percent = { rawName, value: pct, unit: "%" };
+    const count = { rawName, value: abs, unit: "10^3/uL", labLow: 0 };
+    for (const values of [
+      [percent, count],
+      [count, percent],
+    ]) {
+      const output = runEngine({ profile, values });
+      expect(output.markers).toMatchObject(
+        values.map(({ value, unit }) => ({
+          markerKey: `${rawName.toLowerCase()}_${unit === "%" ? "pct" : "abs"}`,
+          value,
+        })),
+      );
+      expect(output.verdict).toContain("Nothing needs to move first");
+    }
+  });
+
+  test.each(cells)("high %s block the all-clear even on a repeat", (rawName, pct, abs) => {
+    const percent = { rawName, value: pct, unit: "%" };
+    const count = { rawName, value: abs, unit: "10^3/uL" };
+    for (const first of [percent, count]) {
+      for (const high of [
+        { ...percent, value: 90 },
+        { ...count, value: 10 },
+      ]) {
+        const output = runEngine({ profile, values: [first, high] });
+        expect(output.markers).toHaveLength(first.unit === high.unit ? 1 : 2);
+        expect(output.verdict).not.toContain("Nothing needs to move first");
+      }
+    }
+  });
+
+  test.each([
+    ["Neutrophils %", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils PERCENT", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils Pct", "10^3/uL", "neutrophils_pct"],
+    ["neutrophils_pct", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils (Relative)", "10^3/uL", "neutrophils_pct"],
+    ["Neutrophils", "thou/uL", "neutrophils_pct"],
+    ["Neutrophils", undefined, "neutrophils_pct"],
+    ["Absolute neutrophil count", "%", "neutrophils_abs"],
+    ["Neutrophil Count (Absolute)", "%", "neutrophils_abs"],
+    ["Neutrophil (Abs) count", "%", "neutrophils_abs"],
+    ["ANC", "%", "neutrophils_abs"],
+    ["Immature granulocytes", "%", "immature_granulocytes_abs"],
+  ] as const)("%s with unit %s stays unchecked", (rawName, unit, markerKey) => {
+    const output = runEngine({ profile, values: [{ rawName, value: 4.2, unit }] });
+    expect(output.markers).toMatchObject([{ markerKey, status: "unknown" }]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each([
+    ["Neutrophils", "Ascitic fluid"],
+    ["Neutrophils", "CSF"],
+    ["Neutrophils", "Pleural fluid"],
+    ["Neutrophils", "BAL"],
+    ["Neutrophils", "Bronchoalveolar lavage"],
+    ["Neutrophils", "Ascites cell count"],
+    ["Neutrophils", "Pericardial"],
+    ["Neutrophils", "Effusion"],
+    ["Neutrophils", "Joint"],
+    ["Neutrophils", "Aspirate"],
+    ["Neutrophils", "Drain"],
+    ["Neutrophils", "Dialysis"],
+    ["Neutrophils", "Dialysate"],
+    ["Neutrophils", "Pus"],
+    ["Neutrophils", "Paracentesis"],
+    ["Neutrophils", "Thoracentesis"],
+    ["Neutrophils", "Drainage"],
+    ["Neutrophils", "Wound"],
+    ["Neutrophils", "Abscess"],
+    ["Neutrophils", "Swab"],
+    ["Neutrophils", "Exudate"],
+    ["Neutrophils", "Transudate"],
+    ["Neutrophils", "Amniotic"],
+    ["Neutrophils", "Cyst"],
+    ["Neutrophils", "C.S.F. Examination"],
+    ["Neutrophils", "Bone marrow"],
+    ["Neutrophils (CSF)", undefined],
+    ["Neutrophils (BAL)", undefined],
+    ["Neutrophils (Pleural fluid)", undefined],
+  ] as const)("%s in %s stays unchecked", (rawName, panel) => {
+    const values = [{ rawName, value: 2500, unit: "cells/cumm", panel }];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([{ markerKey: "neutrophils_pct", status: "unknown" }]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test.each(["CBC", "Differential count", "Differential Leucocyte Count", "Peripheral smear"])(
+    "%s keeps the blood count conversion",
+    (panel) => {
+      const values = [{ rawName: "Neutrophils", value: 2500, unit: "cells/cumm", panel }];
+      expect(runEngine({ profile, values }).markers).toMatchObject([
+        { markerKey: "neutrophils_abs", value: 2.5 },
+      ]);
+    },
+  );
+
+  test.each(["Neutrophil count (%)", "Neutrophil count %"])(
+    "%s maps to a percentage",
+    (rawName) => {
+      const values = [{ rawName, value: 60, unit: "%" }];
+      expect(runEngine({ profile, values }).markers).toMatchObject([
+        { markerKey: "neutrophils_pct", value: 60 },
+      ]);
+    },
+  );
+
+  test.each([
+    [8, 4.2, 5, "unknown"],
+    [8, 6, 5, "risk"],
+    [34, 4.2, 7, "optimal"],
+  ] as const)(
+    "at age %i a moved neutrophil count of %f with upper bound %i is %s",
+    (ageYears, value, labHigh, status) => {
+      const values = [{ ...count, value, labLow: 2, labHigh }];
+      const output = runEngine({ profile: { ...profile, ageYears }, values });
+      expect(output.markers).toMatchObject([{ markerKey: "neutrophils_abs", status }]);
+      expect(output.verdict.includes("Nothing needs to move first")).toBe(status === "optimal");
+    },
+  );
+
+  test("a child keeps both neutrophil results with their printed ranges", () => {
+    const rawName = "Neutrophils";
+    const values = [
+      { rawName, value: 60, unit: "%", labLow: 30, labHigh: 70 },
+      { rawName, value: 4.2, unit: "10^3/uL", labLow: 2, labHigh: 5 },
+    ];
+    const output = runEngine({ profile: { ...profile, ageYears: 8 }, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: "neutrophils_pct", status: "optimal", labRange: { low: 30, high: 70 } },
+      { markerKey: "neutrophils_abs", status: "unknown", labRange: { low: 2, high: 5 } },
+    ]);
+  });
+
+  test.each(cells)("%s can label both results with 'count'", (cell, pct, abs) => {
+    const rawName = `${cell.slice(0, -1)} count`;
+    const values = [
+      { rawName, value: pct, unit: "%" },
+      { rawName, value: abs, unit: "10^3/uL" },
+    ];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: `${cell.toLowerCase()}_pct`, value: pct, status: "unknown" },
+      { markerKey: `${cell.toLowerCase()}_abs`, value: abs, status: "optimal" },
+    ]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+
+  test("a convertible count unit corrects a stored percentage key", () => {
+    const values = [
+      { rawName: "Neutrophils", markerKey: "neutrophils_pct", value: 4200, unit: "cells/uL" },
+    ];
+    const output = runEngine({ profile, values });
+    expect(output.markers).toMatchObject([
+      { markerKey: "neutrophils_abs", value: 4.2, status: "unknown" },
+    ]);
+    expect(output.verdict).not.toContain("Nothing needs to move first");
+  });
+});
+
 /** Mulberry32: a seeded generator, so the property test is itself repeatable. */
 function seeded(seed: number): () => number {
   let state = seed;
