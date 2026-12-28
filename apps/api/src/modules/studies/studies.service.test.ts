@@ -8,6 +8,7 @@ import {
   shownRange,
   sizeInUnit,
   type StudyPage,
+  studyRangeFields,
   studyRequest,
 } from "./studies.service.js";
 
@@ -445,7 +446,47 @@ test.each([
   },
 );
 
+test("implausible milliseconds count as outside and keep their printed unit", () => {
+  const measurement = {
+    key: "qtc_interval",
+    value: 0.48,
+    unit: "msec",
+    printedRange: "< 0.45 s",
+    valueText: null,
+  };
+  expect(studyRangeFields(measurement)).toEqual({
+    unit: "msec",
+    outsidePrintedRange: true,
+    doubtfulRange: true,
+  });
+});
+
 test.each([
+  ["liver_length", "cm", 15.5, 13, "10 cm - 15 cm"],
+  ["liver_length", "cm", 15.5, 13, "10~15 cm"],
+  ["liver_length", "cm", 15.5, 13, "less than 15 cm"],
+  ["liver_length", "cm", 15.5, 13, "below 15 cm"],
+  ["liver_length", "cm", 13, 15.5, "above 15 cm"],
+  ["qtc_interval", "ms", 445, 400, "350 ms - 440 ms"],
+  ["qtc_interval", "ms", 445, 400, "below 440 ms"],
+  ["qtc_interval", "ms", 445, 400, "350-440 ms (0.35-0.44 s)"],
+  ["pulse", "bpm", 75, 65, "60~70"],
+  ["pulse", "bpm", 75, 65, "60\u221270"],
+  ["pulse", "bpm", 75, 65, "60\u201470"],
+  ["systolic_bp", "mmHg", 88, 110, "90 mmHg - 120 mmHg"],
+  ["liver_length", "mm", 155, 130, "10,5-15,0 cm"],
+  ["qtc_interval", "ms", 1250, 1100, "900-1,200"],
+] as const)("%s in %s compares %s and %s with %s", (key, unit, outside, inside, printedRange) => {
+  const row = { key, unit, printedRange, valueText: null };
+  expect(outsidePrintedRange({ ...row, value: outside })).toBe(true);
+  expect(outsidePrintedRange({ ...row, value: inside })).toBe(false);
+});
+
+test.each([
+  ["pulse", 75, "bpm", "100-60", false],
+  ["pulse", 75, "bpm", "70", false],
+  ["qtc_interval", 400, "ms", "0,35-0,44", false],
+  ["liver_length", 130, "mm", "10,5-15,5", false],
   ["liver_length", 13, "cm", "100-120 mm", true],
   ["liver_length", 13, "cm", "130-150 mm", false],
   ["liver_length", 13, "cm", "100-130 mm", false],
@@ -494,6 +535,8 @@ test.each([
   ["< 450 ~ 350 msec", null],
   ["< 120 degrees ~ 90", null],
   ["< 100 ~ 60 bpm", null],
+  ["< 100~60 /min", null],
+  ["< 100~60 beats/min", null],
   ["< 60 bpm ~ 100", "< 60 bpm ~ 100"],
   ["120~90\u00b0", null],
   ["< 120~90", null],

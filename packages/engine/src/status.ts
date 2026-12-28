@@ -290,7 +290,9 @@ export function rowTrendDirection(
   entry: Marker,
   previous: number,
   latest: number,
-  row: Pick<VisitMarker, "status" | "unit" | "calibratedLow" | "calibratedHigh">,
+  row: Pick<VisitMarker, "unit" | "calibratedLow" | "calibratedHigh"> & {
+    status: MarkerStatus | null;
+  },
   optimal = { low: row.calibratedLow, high: row.calibratedHigh },
 ): TrendDirection {
   if (row.status === "risk" && sameScale(entry, row.unit, entry.unit)) {
@@ -302,7 +304,18 @@ export function rowTrendDirection(
         return "worsening";
     }
   }
-  return trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
+  if (
+    direction === "improving" &&
+    (row.status === null || row.status === "unknown") &&
+    row.calibratedLow === null &&
+    row.calibratedHigh === null &&
+    optimal.low === null &&
+    optimal.high === null &&
+    entry.ranges.length > 0
+  )
+    return "stable";
+  return direction;
 }
 
 /** Finds the first catalog text rule that matches a printed text result. */

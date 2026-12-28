@@ -223,6 +223,15 @@ test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () =>
   ]);
 });
 
+test("unassessed pressure needs bounds to show improvement", () => {
+  const entry = findMarker("systolic")!;
+  const row = { status: null, unit: "mmHg", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 118, 88, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 88, { ...row, status: "unknown" })).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 130, row)).toBe("worsening");
+  expect(rowTrendDirection(entry, 130, 118, row, { low: null, high: 119 })).toBe("improving");
+});
+
 test.each([
   ["calcium", 9.5, 14, "risk", "mg/dL", null, "worsening"],
   ["calcium", 9.5, 5.5, "risk", "mg/dL", null, "worsening"],
