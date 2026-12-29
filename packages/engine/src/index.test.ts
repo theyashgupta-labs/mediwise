@@ -1892,10 +1892,13 @@ describe("critical rows in the report verdict", () => {
   test.each([
     ["Potassium", "Potassium (U)", 4.2, 40, "mmol/L"],
     ["Calcium", "Calcium (Ionic)", 9.2, 4.8, "mg/dL"],
-  ] as const)("%s keeps a separate test out of its warning", (name, rawName, normal, value, unit) => {
-    const output = read({ rawName: name, value: normal, unit }, { rawName, value, unit });
-    expect(output.verdict).not.toContain("See a doctor today");
-  });
+  ] as const)(
+    "%s keeps a separate test out of its warning",
+    (name, rawName, normal, value, unit) => {
+      const output = read({ rawName: name, value: normal, unit }, { rawName, value, unit });
+      expect(output.verdict).not.toContain("See a doctor today");
+    },
+  );
 
   test("a high potassium repeat names its own row", () => {
     const first = { rawName: "Potassium", value: 4.2, unit: "mmol/L" };
