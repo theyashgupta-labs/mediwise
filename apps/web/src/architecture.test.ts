@@ -1270,7 +1270,7 @@ test("the router session check cannot acquire a second Supabase import", () => {
 });
 
 const knipPins = {
-  $schema: "https://unpkg.com/knip@5/schema.json",
+  $schema: "https://unpkg.com/knip@6/schema.json",
   workspaces: {
     "apps/web": {
       entry: [
@@ -1279,12 +1279,15 @@ const knipPins = {
         "src/**/*.test.{ts,tsx}",
         "src/test/setup.ts",
         "scripts/*.ts!",
-        "vite.config.ts!",
         "eslint.config.test.js",
       ],
-      project: ["src/**/*.{ts,tsx}!", "scripts/*.ts!", "!src/**/*.test.{ts,tsx}!", "!src/test/**!"],
-      ignore: ["src/routeTree.gen.ts"],
-      ignoreDependencies: ["tailwindcss", "tw-animate-css", "shadcn", "@mediwise/design-tokens"],
+      project: [
+        "src/**/*.{ts,tsx,css}!",
+        "scripts/*.ts!",
+        "!src/**/*.test.{ts,tsx}!",
+        "!src/test/**!",
+      ],
+      "tanstack-router": { entry: ["vite.config.ts"] },
       vite: false,
       vitest: false,
     },
@@ -1304,7 +1307,8 @@ test("web Knip coverage cannot shrink through config edits", () => {
   const { workspaces, ignoreIssues } = knipPins;
   const web = workspaces["apps/web"];
   for (const key of ["ignore", "entry", "project"] as const) {
-    const changed = { ...web, [key]: [...web[key], "!src/modules/**"] };
+    const patterns = key === "ignore" ? [] : web[key];
+    const changed = { ...web, [key]: [...patterns, "!src/modules/**"] };
     expect(() => verifyKnip({ ...knipPins, workspaces: { "apps/web": changed } })).toThrow();
   }
   expect(() =>
