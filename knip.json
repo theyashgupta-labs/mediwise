@@ -1,15 +1,8 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     "apps/api": {
-      "entry": [
-        "src/index.ts",
-        "src/app.ts",
-        "src/db/schema.ts",
-        "src/**/*.test.ts",
-        "vitest.*.ts",
-        "eslint.config.test.js"
-      ],
+      "entry": ["src/**/*.test.ts", "vitest.*.ts", "eslint.config.test.js"],
       "project": ["src/**/*.ts"],
       "vitest": false
     },
@@ -20,17 +13,15 @@
         "src/**/*.test.{ts,tsx}",
         "src/test/setup.ts",
         "scripts/*.ts!",
-        "vite.config.ts!",
         "eslint.config.test.js"
       ],
       "project": [
-        "src/**/*.{ts,tsx}!",
+        "src/**/*.{ts,tsx,css}!",
         "scripts/*.ts!",
         "!src/**/*.test.{ts,tsx}!",
         "!src/test/**!"
       ],
-      "ignore": ["src/routeTree.gen.ts"],
-      "ignoreDependencies": ["tailwindcss", "tw-animate-css", "shadcn", "@mediwise/design-tokens"],
+      "tanstack-router": { "entry": ["vite.config.ts"] },
       "vite": false,
       "vitest": false
     }
