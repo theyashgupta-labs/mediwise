@@ -4,6 +4,7 @@
     "apps/api": {
       "entry": ["src/**/*.test.ts", "vitest.*.ts", "eslint.config.test.js"],
       "project": ["src/**/*.ts"],
+      "ignoreBinaries": ["supabase"],
       "vitest": false
     },
     "apps/web": {
