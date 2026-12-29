@@ -36,16 +36,8 @@ router.subscribe("onBeforeNavigate", ({ toLocation }) => {
   if (toLocation.pathname !== "/ask") clearAskDraft();
 });
 
-router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-  if (document.documentElement.style.opacity === "0" && toLocation.pathname !== "/login") return;
-  if (
-    watchAccount().signal.aborted &&
-    (toLocation.pathname === "/login" || fromLocation?.pathname !== toLocation.pathname)
-  ) {
-    dismissAccountToasts();
-    startNewAccount(accountOwner);
-    if (toLocation.pathname !== "/login") void queryClient.resetQueries();
-  }
+router.subscribe("onResolved", () => {
+  if (watchAccount().signal.aborted) dismissAccountToasts();
 });
 
 export function showStartupLoading(app: typeof router) {
@@ -112,6 +104,7 @@ function waitForSignIn(dismissed: (string | number)[]) {
       return;
     }
     stopWaiting();
+    if (watchAccount().signal.aborted) startNewAccount(accountOwner);
     showPage();
   }
 

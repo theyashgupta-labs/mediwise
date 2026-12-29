@@ -1226,3 +1226,22 @@ test("an old view cannot use the new session while a reload is stalled", async (
   auth.enter("B");
   await expect(queryClient.fetchQuery(meQuery)).resolves.toMatchObject({ userId: me.userId });
 });
+
+test("navigation during a switch cannot resume requests with the next account", async () => {
+  auth.enter("A");
+  familyNetwork();
+  const { navigate } = await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const reload = vi.fn();
+  const original = location;
+  vi.stubGlobal("location", { ...location, reload });
+  act(() => auth.enter("B"));
+  vi.stubGlobal("location", original);
+  const requests = familyNetwork();
+  await navigate("/credits");
+  await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests).toEqual([]);
+  expect(reload).toHaveBeenCalledOnce();
+}, 15_000);
