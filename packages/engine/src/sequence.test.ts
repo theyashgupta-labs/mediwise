@@ -906,6 +906,9 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "The collection in the right kidney has partly resolved; right kidney measures 98 x 42 mm, new collection in the lower pole.",
+    "The collection in the right kidney has partly resolved, right kidney measures 98 x 42 mm collection.",
+    "Loss of normal structure, right kidney measures 98 x 42 mm, collection seen.",
     "The collection in the right kidney has partly resolved and measures 45 mm.",
     "The collection in the right kidney has partially resolved and measures 45 mm.",
     "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 45 mm.",

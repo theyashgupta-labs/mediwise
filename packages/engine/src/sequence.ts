@@ -638,7 +638,7 @@ function hasLargeReportedFinding(text: string) {
     }
 
     let start = 0;
-    let finding = -1;
+    const found: number[] = [];
     for (const separator of digits.matchAll(findingBreak)) {
       const part = digits.slice(start, separator.index);
       for (const noun of part.matchAll(sized ? measuredFinding : unsizedFinding)) {
@@ -658,15 +658,17 @@ function hasLargeReportedFinding(text: string) {
         const after = part.slice(noun.index + noun[0].length);
         if (absentFinding.test(after) || resolvedFinding.test(after)) continue;
         if (!sized) allowLargest = !!noun[0].match(measuredFinding);
-        finding = start + noun.index;
-        break;
+        found.push(start + noun.index);
+        if (!sized) break;
       }
-      if (finding !== -1) break;
+      if (!sized && found.length) break;
       start = separator.index + separator[0].length;
     }
-    if (finding === -1) continue;
-    if (!sized) pending = true;
-    else {
+    if (!sized) {
+      if (found.length) pending = true;
+      continue;
+    }
+    for (const finding of found) {
       const before = digits.slice(0, finding).replace(separateOrganSize, " ");
       const after = digits
         .slice(finding)
