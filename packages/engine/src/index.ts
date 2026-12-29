@@ -232,19 +232,20 @@ const warningPanels = new Set([
 
 function canWarn({ rawName, panel }: EngineValue, key: string) {
   if (!isBloodSample(rawName, panel)) return false;
-  if (/\b(?:u|ur|spot|excretion|24[\s-]*(?:hrs?|hours?|h))\b/i.test(rawName)) return false;
-  if (!key.startsWith("glucose_") && /\brandom\b/i.test(rawName)) return false;
-  if (
-    key === "calcium" &&
-    /\b(?:i|ica|free|ion|ionic|ionized|ionised)\b|\bca\s*(?:2\s*\+|\+\s*[2+])/i.test(rawName)
-  ) {
-    return false;
+  if (key !== "systolic_bp" && key !== "diastolic_bp") {
+    if (/\b(?:u|ur|excretion|24[\s-]*(?:hrs?|hours?|h))\b/i.test(rawName)) return false;
+    if (!key.startsWith("glucose_") && /\b(?:random|spot)\b/i.test(rawName)) return false;
+  }
+  if (key === "calcium") {
+    const name = rawName.normalize("NFKC");
+    const ionised = /\b(?:i|ica|free|ion|ionic|ionized|ionised)\b|\bi?ca\s*(?:2\s*\+|\+\s*[2+])/i;
+    if (!/\btotal\b/i.test(name) && ionised.test(name)) return false;
   }
   if (!panel?.trim()) return true;
   const heading = panel
     .trim()
     .toLowerCase()
-    .replace(/\(\s*(?:cbc|kft|rft|lft|serum|blood)\s*\)$/, "")
+    .replace(/(?<=.)\(\s*(?:cbc|kft|rft|lft|serum|blood)\s*\)$/, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
   return warningPanels.has(heading);

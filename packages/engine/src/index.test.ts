@@ -2012,3 +2012,53 @@ describe("critical repeat labels", () => {
     );
   });
 });
+
+describe("critical repeat specimen qualifiers", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const glucose = { rawName: "RBS", value: 90, unit: "mg/dL" };
+  const calcium = { rawName: "Calcium", value: 9.2, unit: "mg/dL" };
+  const read = (...values: EngineInput["values"]) => runEngine({ profile, values }).verdict;
+
+  test.each(["Spot glucose", "Blood glucose (Spot)", "GRBS (spot)"])(
+    "%s keeps the critical glucose warning",
+    (rawName) => {
+      const row = { ...glucose, rawName, markerKey: "glucose_random", value: 30 };
+      expect(read(glucose, row)).toContain(`See a doctor today about ${rawName} 30 mg/dL.`);
+    },
+  );
+
+  test.each(["U", "Ur", "excretion", "24 h"])("glucose (%s) stays separate", (qualifier) => {
+    const rawName = `Glucose (${qualifier})`;
+    const row = { ...glucose, rawName, markerKey: "glucose_random", value: 30 };
+    expect(read(glucose, row)).not.toContain("See a doctor today");
+  });
+
+  test.each(["Random systolic BP", "Spot systolic BP", "24 h systolic BP"])(
+    "%s keeps the critical pressure warning",
+    (rawName) => {
+      const first = { rawName: "Systolic", value: 118, unit: "mmHg" };
+      const row = { ...first, rawName, markerKey: "systolic_bp", value: 190 };
+      expect(read(first, row)).toContain(`See a doctor today about ${rawName} 190 mmHg.`);
+    },
+  );
+
+  test.each(["(CBC)", "(Blood)", "(Serum)"])("%s alone identifies a blood panel", (panel) => {
+    const first = { rawName: "Hemoglobin", value: 14, unit: "g/dL" };
+    const row = { ...first, rawName: "Hb", panel, value: 5 };
+    expect(read(first, row)).toContain("See a doctor today about Hb 5 g/dL.");
+  });
+
+  test.each([
+    { rawName: "Ca²⁺" },
+    { rawName: "Ca²⁺", markerKey: "calcium" },
+    { rawName: "iCa2+", markerKey: "calcium" },
+  ])("$rawName stays separate from total calcium (case $#)", (label) => {
+    const row = { ...label, unit: "mmol/L", value: 1.15 };
+    expect(read(calcium, row)).not.toContain("See a doctor today");
+  });
+
+  test("an explicit total calcium label keeps the critical warning", () => {
+    const row = { ...calcium, rawName: "Total Ca2+", markerKey: "calcium", value: 5 };
+    expect(read(calcium, row)).toContain("See a doctor today about Total Ca2+ 5 mg/dL.");
+  });
+});
