@@ -562,6 +562,22 @@ function sizedSummary(text: string, cystAlert: boolean) {
   return organs.size > 0 && large(sentences.map((s) => withoutOtherOrganSize(s, organs)).join(" "));
 }
 
+const negativeRenalList = "no calculus, hydronephrosis or collection";
+const renalDimensions = String.raw`(${dimension} ?[x×] ?${dimension} ?[mc]m)`;
+const negativeRenalReports = [
+  new RegExp(`^${negativeRenalList} is seen in the right kidney and it measures ${renalDimensions}$`),
+  new RegExp(
+    `^right kidney measures ${renalDimensions} ${negativeRenalList} is seen ` +
+      `left kidney measures ${renalDimensions}$`,
+  ),
+  new RegExp(String.raw`^1\) ${negativeRenalList} 2\) right kidney measures ${renalDimensions}$`),
+];
+
+function hasOnlyNegativeRenalList(text: string) {
+  const line = text.trim().toLowerCase().replace(/\s+/g, " ").replace(/\.$/, "");
+  return negativeRenalReports.some((pattern) => pattern.exec(line)?.slice(1).every(isKidneySize));
+}
+
 const measuredFinding = /\b(?:collections?|sols?|structures?|(?<!body )mass(?:es)?|lesions?)\b/g;
 const unsizedFinding = new RegExp(`${cystFinding.source}|${measuredFinding.source}`, "g");
 const anatomicalStructure =
@@ -597,6 +613,7 @@ const resolvedFinding =
 
 /** A finding can have several sentences of description before its dimensions. */
 function hasLargeReportedFinding(text: string) {
+  if (hasOnlyNegativeRenalList(text)) return false;
   let pending = false;
   let allowLargest = false;
   const normalized = text.replace(/\b(approx|appx|rt|lt|meas|max|dia|diam)\./gi, "$1");

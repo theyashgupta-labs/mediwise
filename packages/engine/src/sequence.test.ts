@@ -862,6 +862,32 @@ describe("linked scans", () => {
     expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
   });
 
+  const negativeList = "No calculus, hydronephrosis or collection";
+  const betweenKidneys =
+    "right kidney measures 102 x 44 mm\nno calculus, hydronephrosis or collection is seen\nleft kidney measures 101 x 45 mm";
+  const numberedList =
+    "1) No calculus, hydronephrosis or collection\n2) Right kidney measures 102 x 44 mm";
+  test.each([
+    negativeList + " is seen in the right kidney and it measures 102 x 44 mm.",
+    negativeList + " is seen in the right kidney and it measures 10.2 x 4.4 cm.",
+    betweenKidneys,
+    betweenKidneys.replaceAll("\n", "\r\n"),
+    numberedList,
+    numberedList.replace(" x ", " × "),
+  ])("a negative list with kidney dimensions settles the cyst alert for %j", (findings) => {
+    expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
+  });
+
+  test.each([
+    negativeList + " is seen in the right kidney and it measures 160 x 44 mm.",
+    betweenKidneys.replace("101", "161"),
+    betweenKidneys.replace("102", "162"),
+    numberedList.replace("102", "160"),
+    numberedList + "\n3) A 45 mm collection is seen.",
+  ])("an abnormal measurement keeps the renal cyst alert open for %j", (findings) => {
+    expect(kidneySettlement(findings, cystAlert)?.state).not.toBe("settled");
+  });
+
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
   const collectionSeen = "A collection is seen in the upper pole. ";
