@@ -1263,3 +1263,33 @@ test("navigation during a switch cannot resume requests with the next account", 
   expect(requests).toEqual([]);
   expect(reload).toHaveBeenCalledOnce();
 }, 15_000);
+
+test("a stalled final login load offers manual retry after one replacement", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const replace = vi.fn();
+  vi.stubGlobal("location", { ...location, replace });
+  fakeReloadClock();
+  pageTransition("pagehide");
+  auth.reset();
+  const unblock = router.history.block({
+    blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+  });
+  try {
+    await act(async () => {
+      pageTransition("pageshow");
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+    expect(document.documentElement.style.opacity).toBe("");
+    expect(document.body.hasAttribute("data-account-paused")).toBe(true);
+    expect(screen.getByText("The sign-in page did not load.")).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "Reload page" }).click());
+    expect(replace).toHaveBeenCalledTimes(2);
+    expect(replace).toHaveBeenLastCalledWith("/login");
+  } finally {
+    unblock();
+  }
+}, 15_000);

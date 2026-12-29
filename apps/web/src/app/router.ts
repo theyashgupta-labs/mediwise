@@ -94,7 +94,12 @@ function waitForSignIn(dismissed: (string | number)[]) {
 
   function replace() {
     stopWaiting();
-    location.replace("/login");
+    const retry = () => location.replace("/login");
+    reloadTimer = window.setTimeout(() => {
+      setAccountRecovery({ message: "loginStalled", retry });
+      document.documentElement.style.opacity = "";
+    }, 10_000);
+    retry();
   }
 
   function reveal() {
@@ -139,7 +144,7 @@ function reloadAccount(id: string) {
   if (document.documentElement.style.opacity === "0") {
     reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
   } else {
-    setAccountRecovery(reloadPage);
+    setAccountRecovery({ message: "accountChanged", retry: reloadPage });
   }
   reloadPage();
 }
@@ -200,6 +205,7 @@ function showPage() {
 
 window.addEventListener("pagehide", ({ persisted }) => {
   cancelWait?.();
+  window.clearTimeout(reloadTimer);
   if (!persisted) return;
   cachedUserId ??= accountOwner ?? undefined;
   document.documentElement.style.opacity = "0";

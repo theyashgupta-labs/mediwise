@@ -5,25 +5,26 @@ import { useT } from "@/common/hooks/use-locale";
 import { createListeners } from "@/common/utils/listeners";
 
 const { subscribe, notify } = createListeners();
-let retry: (() => void) | undefined;
+type Recovery = { message: "accountChanged" | "loginStalled"; retry: () => void };
+let recovery: Recovery | undefined;
 
-export function setAccountRecovery(action?: () => void) {
-  document.body.toggleAttribute("data-account-paused", Boolean(action));
-  retry = action;
+export function setAccountRecovery(next?: Recovery) {
+  document.body.toggleAttribute("data-account-paused", Boolean(next));
+  recovery = next;
   notify();
 }
 
 export function AccountRecovery() {
-  const action = useSyncExternalStore(subscribe, () => retry);
+  const state = useSyncExternalStore(subscribe, () => recovery);
   const t = useT().common;
-  if (!action) return null;
+  if (!state) return null;
   return createPortal(
     <main
       data-account-recovery=""
       className="grid min-h-dvh place-content-center justify-items-center gap-4 bg-background p-6 text-center"
     >
-      <p role="alert">{t.accountChanged}</p>
-      <Button onClick={action}>{t.reloadPage}</Button>
+      <p role="alert">{t[state.message]}</p>
+      <Button onClick={state.retry}>{t.reloadPage}</Button>
     </main>,
     document.body,
   );
