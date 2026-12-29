@@ -28,7 +28,7 @@ export type ShareLink = InferResponseType<
   200
 >[number];
 
-export type SharedReport = InferResponseType<(typeof api.share)[":token"]["$get"], 200>;
+type SharedReport = InferResponseType<(typeof api.share)[":token"]["$get"], 200>;
 
 export type EarlierValue = InferResponseType<typeof api.compare.earlier.$get, 200>[number];
 

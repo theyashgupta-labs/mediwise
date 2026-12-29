@@ -21,13 +21,13 @@ const legacy = {
     "Tests import the validator used locally by the file selection hook.",
 };
 
-function findings({ files, issues }) {
-  return [
-    ...files,
-    ...issues.flatMap(({ file, exports = [] }) =>
-      exports.map(({ name }) => file.replace(/^apps\/web\/src\//, "") + "#" + name),
-    ),
-  ].sort();
+function findings({ issues }) {
+  return issues
+    .flatMap(({ file, files, exports }) => [
+      ...files.map(({ name }) => name),
+      ...exports.map(({ name }) => file.replace(/^apps\/web\/src\//, "") + "#" + name),
+    ])
+    .sort();
 }
 
 function referenced(file, name) {
@@ -138,6 +138,8 @@ assert.throws(() => verify(moved, [], moved), /stale/);
 withWorkspace((fixture, src) => {
   writeFileSync(join(src, "main.tsx"), 'import { live } from "./live";live();');
   writeFileSync(join(src, "live.ts"), "export function live(){} export function testOnly(){}");
+  writeFileSync(join(src, "../vite.config.ts"), 'import { build } from "./src/build";build();');
+  writeFileSync(join(src, "build.ts"), "export function build(){}");
   writeFileSync(join(src, "health.ts"), "export function getHealth(){}");
   writeFileSync(
     join(src, "health.test.ts"),
