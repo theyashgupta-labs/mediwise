@@ -960,3 +960,17 @@ test.each(["password", "language"])(
     expect(stored()).toEqual(freshSession);
   },
 );
+
+test("a session stored immediately after sign-out starts survives local cleanup", async () => {
+  const { auth } = await prepareSignOut();
+  const { identifyAccount } = await import("@/common/utils/account-generation");
+  identifyAccount(session.user.id);
+  localStorage.setItem(key, JSON.stringify(session));
+  const pending = auth.signOutThisDevice();
+  localStorage.setItem(key, JSON.stringify(otherSession));
+  await pending;
+  expect(stored()).toEqual(otherSession);
+  expect(requests.some((call) => call.headers.get("Authorization") === "Bearer other-access")).toBe(
+    false,
+  );
+});

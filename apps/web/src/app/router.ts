@@ -10,6 +10,7 @@ import {
   accountOwner,
   identifyAccount,
   startNewAccount,
+  storedUserId,
   watchAccount,
 } from "@/common/utils/account-generation";
 import { tryStorage } from "@/common/utils/try-storage";
@@ -185,12 +186,6 @@ supabase.auth.onAuthStateChange((event, session) => {
   }
   void clearExpiredShare();
 });
-
-function storedUserId(value: string | null) {
-  if (!value) return;
-  const id: unknown = tryStorage(() => JSON.parse(value)?.user?.id, undefined);
-  return typeof id === "string" && id ? id : undefined;
-}
 
 window.addEventListener("storage", ({ key, newValue }) => {
   if (key !== supabase.auth.sessionStorageKey) return;

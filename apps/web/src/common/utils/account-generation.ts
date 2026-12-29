@@ -1,7 +1,14 @@
 import { getT } from "@/common/hooks/use-locale";
+import { tryStorage } from "./try-storage";
 
 let account = new AbortController();
 export let accountOwner: string | null | undefined;
+
+export function storedUserId(value: string | null) {
+  if (!value) return;
+  const id: unknown = tryStorage(() => JSON.parse(value)?.user?.id, undefined);
+  return typeof id === "string" && id ? id : undefined;
+}
 
 export function identifyAccount(id: string) {
   accountOwner ??= id;

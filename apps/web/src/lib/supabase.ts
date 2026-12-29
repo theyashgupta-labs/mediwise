@@ -6,7 +6,12 @@ import {
   type Session,
 } from "@supabase/auth-js";
 import { getT } from "@/common/hooks/use-locale";
-import { AccountChangedError, accountOwner, watchAccount } from "@/common/utils/account-generation";
+import {
+  AccountChangedError,
+  accountOwner,
+  storedUserId,
+  watchAccount,
+} from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
 
@@ -52,15 +57,6 @@ async function isRefreshOutage(input: string, method: string | undefined, respon
   return ![body.message, body.msg, body.error_description].some(
     (text) => typeof text === "string" && /refresh token/i.test(text),
   );
-}
-
-function storedUserId(stored: string) {
-  try {
-    const id: unknown = JSON.parse(stored)?.user?.id;
-    return typeof id === "string" ? id : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 class BrowserAuthClient extends AuthClient {
@@ -197,7 +193,8 @@ class BrowserAuthClient extends AuthClient {
 
   async signOutThisDevice() {
     const { signal } = watchAccount();
-    const stored = await this.storage.getItem(this.storageKey);
+    const value = this.storage.getItem(this.storageKey);
+    const stored = typeof value === "string" || value === null ? value : await value;
     if (signal.aborted) return;
     if (stored && accountOwner !== undefined) {
       const id = storedUserId(stored);
