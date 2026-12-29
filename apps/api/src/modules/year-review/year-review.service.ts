@@ -67,7 +67,8 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
   const moved = [];
   const stillAtRisk = [];
   const measuredOnce = [];
-  for (const { markerKey, name, unit, precision, points: all, textPoints = [] } of series) {
+  for (const item of series) {
+    const { markerKey, name, unit, precision, points: all, textPoints = [] } = item;
     const texts = textPoints.filter((point) => ids.has(point.reportId));
     const start = texts[0];
     const end = texts.at(-1);
@@ -108,6 +109,17 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
     const values = { from: reading(first), to: reading(latest) };
     if (change === "improved" || change === "worsened") {
       moved.push({ ...marker, direction: change, ...values });
+    } else if (
+      latest.status === "risk" &&
+      first.status === "risk" &&
+      item.direction === "worsening"
+    ) {
+      moved.push({
+        ...marker,
+        direction: "worsened" as const,
+        from: reading(points.at(-2)!),
+        to: reading(latest),
+      });
     } else if (latest.status === "risk") {
       stillAtRisk.push({ ...marker, ...values });
     }

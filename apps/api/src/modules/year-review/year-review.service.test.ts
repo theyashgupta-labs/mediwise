@@ -261,3 +261,50 @@ test("two lab-only ESR readings stay stable and count twice when sex is unset", 
     measuredOnce: [],
   });
 });
+
+test.each([
+  [14, 5.5, "risk", "worsened"],
+  [14, 15, "risk", "worsened"],
+  [14, 14, "risk", "same"],
+  [14, 13, "risk", "same"],
+  [10.3, 10.6, "watch", "worsened"],
+] as const)("calcium %s to %s within %s is %s", async (from, to, status, change) => {
+  listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const calcium = {
+    markerKey: "calcium",
+    unit: "mg/dL",
+    calibratedLow: 8.6,
+    calibratedHigh: 10.2,
+    status,
+  };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...calcium, reportId: "a", value: from },
+    { ...calcium, reportId: "b", value: to },
+  ]);
+  const review = await getYearReview("owner", "p");
+  if (change === "same") {
+    expect(review.moved).toEqual([]);
+    expect(review.stillAtRisk).toMatchObject([{ markerKey: "calcium" }]);
+  } else {
+    expect(review.moved).toMatchObject([{ markerKey: "calcium", direction: change }]);
+    expect(review.stillAtRisk).toEqual([]);
+  }
+});
+
+test("a recent rise within risk uses the same two readings as Trends", async () => {
+  listDoneReports.mockResolvedValueOnce([
+    first,
+    { ...first, id: "b", collectedAt: "2025-04-01" },
+    { ...first, id: "c", collectedAt: "2025-05-01" },
+  ]);
+  const calcium = { markerKey: "calcium", unit: "mg/dL", calibratedLow: 8.6, calibratedHigh: 10.2 };
+  listMarkerRows.mockResolvedValueOnce([
+    { ...calcium, reportId: "a", value: 15, status: "risk" },
+    { ...calcium, reportId: "b", value: 12, status: "risk" },
+    { ...calcium, reportId: "c", value: 14, status: "risk" },
+  ]);
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    moved: [{ direction: "worsened", from: { value: 12 }, to: { value: 14 } }],
+    stillAtRisk: [],
+  });
+});
