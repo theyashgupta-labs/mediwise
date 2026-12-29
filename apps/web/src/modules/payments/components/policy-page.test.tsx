@@ -2,7 +2,7 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import { contact } from "../config/policies";
 import { fakeNetwork, renderApp, resetApp } from "@/test/render-app";
 
@@ -130,9 +130,8 @@ test("a policy page has one footer with the disclaimer, the policy links and the
   expect(footers).toHaveLength(1);
   expect(within(footers[0]!).getByText(t.common.disclaimer)).toBeTruthy();
   for (const page of ["terms", "privacy", "refunds", "contact"] as const) {
-    expect(
-      within(footers[0]!).getByRole("link", { name: t.payments.policyLinks[page] }),
-    ).toBeTruthy();
+    const link = within(footers[0]!).getByRole("link", { name: t.payments.policyLinks[page] });
+    expect(link.getAttribute("aria-current")).toBe(page === "terms" ? "page" : null);
   }
   expect(
     within(footers[0]!).getByText(

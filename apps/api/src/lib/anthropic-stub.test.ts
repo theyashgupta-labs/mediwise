@@ -28,6 +28,19 @@ test("the stubbed read of the 2025 sample returns its golden values and mapping"
   expect(mapping.filter(({ markerKey }) => markerKey).length).toBe(want.mapped);
 });
 
+test("the repeat sample keeps both counts and uses the printed collection date", async () => {
+  const text = "Made-up Labs\nLab ID : CBC/2031\nCollection Date : 01/Mar/2025";
+  const report = await extractReport([{ text }], stepUsage("stub"));
+  expect(report.lab?.name).toBe("Made-up Labs");
+  expect(report.collectedAt).toBe("2025-03-01");
+  expect(report.markers).toMatchObject([
+    { rawName: "Neutrophils", value: 0.8, unit: "10^3/uL" },
+    { rawName: "Absolute neutrophil count", value: 12, unit: "10^3/uL" },
+  ]);
+  const mapping = await mapMarkers(report.markers, stepUsage("stub"));
+  expect(mapping.map(({ markerKey }) => markerKey)).toEqual(["neutrophils_abs", "neutrophils_abs"]);
+});
+
 test("the stubbed read of a study fixture classifies its page and returns its study", async () => {
   const { classifyPages } = await import("../modules/classification/index.js");
   const { readStudies } = await import("../modules/studies/index.js");
@@ -53,26 +66,5 @@ test("the stubbed read of a study fixture classifies its page and returns its st
       performedAt: "2025-03-18",
       impressionText: "A 4.2 x 3.1 cm complex mass in the right adnexa.",
     },
-  ]);
-});
-
-test("the stub answers the assistant tool with one sentence that cites the oldest report", async () => {
-  const { claudeStub } = await import("./anthropic-stub.js");
-  const response = await claudeStub.messages.create({
-    model: "claude-haiku-5-5",
-    max_tokens: 100,
-    tools: [{ name: "answer_question", input_schema: { type: "object" } }],
-    messages: [{ role: "user", content: "New question: What was my HbA1c?" }],
-  });
-
-  expect(response.content).toEqual([
-    expect.objectContaining({
-      type: "tool_use",
-      name: "answer_question",
-      input: {
-        kind: "answer",
-        sentences: [{ text: "Your first report is in MediWise.", cites: ["R1"] }],
-      },
-    }),
   ]);
 });

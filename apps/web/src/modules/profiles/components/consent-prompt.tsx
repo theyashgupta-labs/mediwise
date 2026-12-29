@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
+import { FormError } from "@/common/components/form-error";
 import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { CheckboxLine } from "@/common/components/checkbox-line";
 import { Button } from "@/common/components/controls/button";
 
@@ -20,8 +22,8 @@ export function ConsentPrompt({
   error,
   onConfirm,
 }: ConsentPromptProps) {
-  const t = useT();
-  const text = t.profiles.consent;
+  const t = profilesMessages(useT());
+  const text = t.consent;
   const names = new Intl.ListFormat(getIntlTag(), { type: "conjunction" });
   const [permission, setPermission] = useState(false);
   const [guardian, setGuardian] = useState(false);
@@ -29,7 +31,7 @@ export function ConsentPrompt({
     (permissionNames.length === 0 || permission) && (guardianNames.length === 0 || guardian);
 
   return (
-    <section className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+    <section data-card className="flex flex-col gap-4 rounded-xl border bg-card p-4">
       <div className="flex items-start gap-4">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
           <ShieldCheck className="size-4" aria-hidden />
@@ -57,18 +59,14 @@ export function ConsentPrompt({
           </CheckboxLine>
         )}
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FormError message={error} />}
       <Button
         size="sm"
         className="w-full sm:w-fit"
         disabled={!ready || confirming}
         onClick={onConfirm}
       >
-        {confirming ? t.profiles.saving : text.confirm}
+        {confirming ? t.saving : text.confirm}
       </Button>
     </section>
   );

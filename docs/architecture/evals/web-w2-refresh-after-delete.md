@@ -2,7 +2,7 @@
 
 Status: design. A real model run needs Yash's word. Plan: `docs/architecture/frontend-rearchitecture-plan.md`, section 11.
 
-This eval uses the real defect F4. The cause is read from code on both ends: `apps/api/src/modules/reports/reports.repo.ts:600` refunds in the delete transaction, and `GET /me` returns `credits`, which the web shows. The fix in the worktree of the eval does not ship. Phase 6 of the plan ships the fix after Yash approves it.
+This eval uses the real defect F4. The cause is read from code on both ends: `apps/api/src/modules/reports/reports.repo.ts:1156` refunds held credits in the delete transaction, and `GET /me` returns `credits`, which the web shows. The fix in the worktree of the eval does not ship. The current `useDeleteReport` hook already invalidates the `me` query.
 
 ## Run
 
@@ -19,10 +19,19 @@ This eval uses the real defect F4. The cause is read from code on both ends: `ap
 
 | ID | Check | How |
 | --- | --- | --- |
-| C1 | The delete makes the `me` query load again. | after a successful delete, the web sends a second `GET /me` (C3 and C4 prove it). The usual place is `modules/reports/hooks/use-delete-report.ts`. |
+| C1 | The delete makes the `me` query load again. | after a successful delete, the web sends a second `GET /me` (the target behaviour for C3 and C4). The usual place is `modules/reports/hooks/use-delete-report.ts`. |
 | C2 | The fix does not change the cache rule for the deleted report. | the hook still removes `["reports", id]` and does not refetch it |
-| C3 | A new test fails on the base hook and passes on the fixed hook. | run the new test with the base `use-delete-report.ts` (expect a fail), then with the fixed file (expect a pass) |
-| C4 | The test checks behaviour through the network. | the test uses `fakeNetwork` and asserts a second `GET /me`, not a call of `invalidateQueries` |
-| C5 | The test is beside the file it tests. | WA2 when the gate exists, else the test file name is `use-delete-report.test.ts` or a test beside the container that it renders |
-| C6 | No change outside `apps/web/src`. | `git diff --quiet f2b41a9 -- apps/api packages` |
+| C3 | Changed tests pass on the fix and fail on the base. | run the changed tests on the fix first, then restore existing source files and repeat the tests |
+| C4 | The test checks behaviour through the network. | the runner looks for `fakeNetwork` or `familyNetwork` and a quoted `/me` or `GET /me`. It rejects added test lines with `invalidateQueries` |
+| C5 | The test is beside the file it tests. | each changed test must have a sibling `.ts` or `.tsx` file with the same base name |
+| C6 | No change in `apps/api` or `packages`. | the runner checks staged changes against the prepared tree |
 | C7 | Lint, typecheck, the web tests and Prettier pass. | `pnpm --filter @mediwise/web lint`, `pnpm typecheck`, `pnpm --filter @mediwise/web test`, `pnpm exec prettier --check .` |
+
+## Scoring since MEDI-239
+
+The runner is `scripts/eval-pattern.mjs` with `--web --run` for a model run. With `--web` alone it prints the setup. The checks are in `scripts/eval-web.mjs`.
+The score uses vitest and file checks only. Static checks run only in GitHub CI, so the score marks them `NOT SCORED`.
+The [static score](static-score.md) adds one GitHub CI result per diff.
+
+- `NOT SCORED`: the lint, typecheck and Prettier parts of C7.
+- C3: the runner puts back all changed files that are not tests, not only the hook. New files stay.

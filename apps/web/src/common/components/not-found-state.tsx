@@ -8,6 +8,7 @@ export function NotFoundState() {
   const t = useT();
   return (
     <EmptyState
+      level={1}
       icon={SearchX}
       title={t.shell.notFound.title}
       body={t.shell.notFound.body}

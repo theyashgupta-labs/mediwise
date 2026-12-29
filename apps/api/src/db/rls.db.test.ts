@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, expect, inject, test, vi } from "vitest";
+import { reportUsage } from "../modules/extraction/index.js";
 import * as schema from "./schema.js";
 
 declare module "vitest" {
@@ -178,6 +179,12 @@ async function seedRows(userId: string) {
         .values({ kind: "test", payload: { reportId: report!.id }, status: "done" })
         .returning(),
     ),
+    read_usage: idOf(
+      await db
+        .insert(schema.readUsage)
+        .values({ id: randomUUID(), reportId: report!.id, usage: reportUsage() })
+        .returning(),
+    ),
     credits_ledger: idOf(
       await db
         .insert(schema.creditsLedger)
@@ -233,7 +240,9 @@ let rowsA: Awaited<ReturnType<typeof seedRows>>;
 let rowsB: Awaited<ReturnType<typeof seedRows>>;
 
 beforeAll(async () => {
+  await client`select pg_advisory_lock(hashtext('mediwise:rls:migrations'))`;
   await migrate(db, { migrationsFolder });
+  await client`select pg_advisory_unlock(hashtext('mediwise:rls:migrations'))`;
   await client`notify pgrst, 'reload schema'`;
   await vi.waitFor(
     async () => {
@@ -259,6 +268,7 @@ afterAll(async () => {
     .delete(schema.paymentOrders)
     .where(inArray(schema.paymentOrders.id, both("payment_orders")));
   await db.delete(schema.jobs).where(inArray(schema.jobs.id, both("jobs")));
+  await db.delete(schema.readUsage).where(inArray(schema.readUsage.id, both("read_usage")));
   await db.delete(schema.deletionLog).where(inArray(schema.deletionLog.id, both("deletion_log")));
   await db.delete(schema.userKeys).where(inArray(schema.userKeys.id, both("user_keys")));
   await db

@@ -4,10 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-const run = promisify(execFile);
+const execute = promisify(execFile);
 const minPageChars = 100;
 const minRepeatPages = 3;
 const minRepeatChars = 30;
+
+export function runPdfTool(
+  tool: string,
+  args: string[],
+  options?: { maxBuffer: number; timeout?: number },
+) {
+  return execute(tool, args, { timeout: 60_000, ...options, killSignal: "SIGKILL" });
+}
 
 async function withPdf<T>(data: Buffer, read: (path: string, dir: string) => Promise<T>) {
   const dir = await mkdtemp(join(tmpdir(), "mediwise-pdf-"));
@@ -20,11 +28,45 @@ async function withPdf<T>(data: Buffer, read: (path: string, dir: string) => Pro
   }
 }
 
+export function parsePdfPageCount(stdout: string) {
+  let pages = -1;
+  for (const match of stdout.matchAll(/^Pages:[ \t]+(\d+)[ \t]*$/gm)) {
+    pages = Math.max(pages, Number(match[1]));
+  }
+  if (pages < 0) throw new Error("pdfinfo did not return a page count");
+  return pages;
+}
+
+export async function pdfPageCount(data: Buffer) {
+  return withPdf(data, async (path) => {
+    try {
+      const { stdout } = await runPdfTool("pdfinfo", [path], {
+        timeout: 10_000,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return parsePdfPageCount(stdout);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "number" &&
+        error.code > 0 &&
+        !("killed" in error && error.killed)
+      ) {
+        return 0;
+      }
+      throw error;
+    }
+  });
+}
+
 /** Under 100 characters signals a scan needing an image (null), distinct from extraction failure (undefined). */
 export async function pdfPageTexts(data: Buffer): Promise<(string | null)[] | undefined> {
   try {
     const { stdout } = await withPdf(data, (path) =>
-      run("pdftotext", ["-layout", "-enc", "UTF-8", path, "-"], { maxBuffer: 64 * 1024 * 1024 }),
+      runPdfTool("pdftotext", ["-layout", "-enc", "UTF-8", path, "-"], {
+        maxBuffer: 64 * 1024 * 1024,
+      }),
     );
     return stdout
       .split("\f")
@@ -40,7 +82,7 @@ export async function renderPdfPage(data: Buffer, pageIndex: number) {
   return withPdf(data, async (path, dir) => {
     const page = String(pageIndex + 1);
     const out = join(dir, "page");
-    await run("pdftoppm", [
+    await runPdfTool("pdftoppm", [
       "-jpeg",
       "-scale-to",
       "1568",
@@ -57,10 +99,11 @@ export async function renderPdfPage(data: Buffer, pageIndex: number) {
 }
 
 /** The 800 × 200 header crop exposes logo letterheads missing from the text layer. */
-export async function renderPdfHeader(data: Buffer) {
+export async function renderPdfHeader(data: Buffer, pageIndex = 0) {
   return withPdf(data, async (path, dir) => {
+    const page = String(pageIndex + 1);
     const out = join(dir, "header");
-    await run("pdftoppm", [
+    await runPdfTool("pdftoppm", [
       "-jpeg",
       "-scale-to-x",
       "800",
@@ -71,9 +114,9 @@ export async function renderPdfHeader(data: Buffer) {
       "-H",
       "200",
       "-f",
-      "1",
+      page,
       "-l",
-      "1",
+      page,
       "-singlefile",
       path,
       out,

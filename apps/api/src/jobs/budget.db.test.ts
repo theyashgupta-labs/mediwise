@@ -1,11 +1,16 @@
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { db } from "../db/client.js";
 import { env } from "../config/env.js";
 import { assistantQuestions, jobs, profiles, reports } from "../db/schema.js";
-import { getSpendSummary, isOverBudget } from "../modules/spend/spend.service.js";
-import { parkIfOverBudget } from "./budget.js";
+import { getSpendSummary, hasParkedJobs, isOverBudget } from "../modules/spend/index.js";
+import { parkIfOverBudget, resumeIfUnderBudget } from "./budget.js";
+
+beforeAll(async () => {
+  await db.delete(jobs);
+  await db.delete(assistantQuestions);
+});
 
 /** Jobs without detailed usage default to Sonnet 5.5 at one cent per 1,000 output tokens. */
 async function insertSpend(cents: number) {
@@ -18,7 +23,7 @@ async function insertSpend(cents: number) {
   });
 }
 
-async function newRunningJob() {
+async function newRunningJob(attempts = 0) {
   const userId = randomUUID();
   const [profile] = await db
     .insert(profiles)
@@ -34,10 +39,29 @@ async function newRunningJob() {
       kind: "process_report",
       payload: { reportId: report!.id, userId },
       status: "running",
+      attempts,
     })
     .returning();
   return { job: job!, reportId: report!.id };
 }
+
+test("a poll under the cap returns a parked job to the queue", async () => {
+  const { job } = await newRunningJob(1);
+  const match = eq(jobs.id, job.id);
+  try {
+    expect(await hasParkedJobs()).toBe(false);
+    await db.update(jobs).set({ status: "paused_budget" }).where(match);
+    expect(await hasParkedJobs()).toBe(true);
+
+    await resumeIfUnderBudget();
+
+    const [current] = await db.select().from(jobs).where(match);
+    expect(current?.status).toBe("queued");
+    expect(await hasParkedJobs()).toBe(false);
+  } finally {
+    await db.delete(jobs).where(match);
+  }
+});
 
 test("the monthly Claude cap lets a job run below the limit and parks it at the limit", async () => {
   await insertSpend(99);
@@ -52,6 +76,19 @@ test("the monthly Claude cap lets a job run below the limit and parks it at the 
   const [report] = await db.select().from(reports).where(eq(reports.id, atCap.reportId));
   expect(job?.status).toBe("paused_budget");
   expect(report?.status).toBe("paused");
+});
+
+test("a stale attempt over budget cannot park a newer attempt or pause its report", async () => {
+  await insertSpend(env.CLAUDE_MONTHLY_CAP_CENTS);
+  const { job, reportId } = await newRunningJob(3);
+  const readReport = () => db.select().from(reports).where(eq(reports.id, reportId));
+  const before = await readReport();
+
+  expect(await parkIfOverBudget({ ...job, attempts: 2 })).toBe(true);
+
+  const [current] = await db.select().from(jobs).where(eq(jobs.id, job.id));
+  expect(current).toEqual(job);
+  expect(await readReport()).toEqual(before);
 });
 
 /** Inserts an assistant question whose Haiku 5.5 output costs 1 cent: 20,000 output tokens at 50 cents per million. */

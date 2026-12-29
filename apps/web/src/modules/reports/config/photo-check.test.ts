@@ -63,7 +63,7 @@ test("each flag gives one warning, small first and blurred last", () => {
   expect(photoWarnings({ small: true, dark: true, blurred: true })).toEqual([
     "This photo is small. Take it again closer to the page.",
     "This photo is dark. Take it again in good light.",
-    "This photo is blurred. Hold the phone still and take it again.",
+    "This photo is blurred. Hold the phone still. Take it again.",
   ]);
   expect(photoWarnings({ small: false, dark: false, blurred: false })).toEqual([]);
   expect(photoWarnings(undefined)).toEqual([]);

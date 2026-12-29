@@ -1,7 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
+import { markersMessages } from "@/config/messages/markers";
 import { formatBounds } from "@/common/utils/range-scale";
+import { unreadLabRangeText } from "@/common/utils/unread-lab-range";
 import { Button } from "@/common/components/controls/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { MarkerDetail } from "@/modules/markers";
@@ -13,8 +16,9 @@ type FactCardProps = {
 };
 
 export function FactCard({ detail, pending }: FactCardProps) {
-  const { assistant, common } = useT();
-  const t = assistant.fact;
+  const catalog = useT();
+  const { common } = catalog;
+  const t = assistantMessages(catalog).fact;
   if (pending) return <Skeleton className="h-48 w-full" />;
   if (!detail) return <p className="text-muted-foreground">{t.missing}</p>;
   const { marker, report } = detail;
@@ -34,7 +38,11 @@ export function FactCard({ detail, pending }: FactCardProps) {
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-muted-foreground">{common.range.lab}</dt>
-        <dd>{formatBounds(marker.labRange, unit, t.none)}</dd>
+        <dd>
+          {marker.unreadLabRange
+            ? unreadLabRangeText(markersMessages(catalog).header, marker.unreadLabRange.printed)
+            : formatBounds(marker.labRange, unit, t.none)}
+        </dd>
         <dt className="text-muted-foreground">{common.range.calibrated}</dt>
         <dd>{formatBounds(marker.calibratedRange, unit, t.none)}</dd>
       </dl>

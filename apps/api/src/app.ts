@@ -12,8 +12,17 @@ import { requestLogger } from "./middleware/logger.js";
 import {
   accountDeleteLimit,
   accountExportLimit,
+  adminRetryLimit,
+  episodeViewLimit,
+  profileExportLimit,
+  questionPackLimit,
   reportCreateLimit,
+  reportRetryLimit,
+  reportTranslationLimit,
+  reportUploadedLimit,
+  shareCreateLimit,
   shareViewLimit,
+  yearReviewIntroLimit,
 } from "./middleware/rate-limit.js";
 import { adminRoutes } from "./modules/admin/index.js";
 import { profileQuestionsRoutes, questionsRoutes } from "./modules/assistant/index.js";
@@ -46,7 +55,7 @@ export const app = new Hono()
       strictTransportSecurity: "max-age=31536000; includeSubDomains",
     }),
   )
-  .use(cors({ origin: env.CORS_ORIGINS, maxAge: 600 }))
+  .use(cors({ origin: env.CORS_ORIGINS, maxAge: 7200 }))
   .use(compress())
   .use(
     bodyLimit({
@@ -62,6 +71,19 @@ export const app = new Hono()
   .use("/reports", reportCreateLimit)
   .use("/me", accountDeleteLimit)
   .use("/me/export", accountExportLimit)
+  .use("/me/question-packs", (c, next) =>
+    env.ASSISTANT_ENABLED ? questionPackLimit(c, next) : next(),
+  )
+  .use("/profiles/:id/export.csv", profileExportLimit)
+  .use("/profiles/:id/year-review/intro", yearReviewIntroLimit)
+  .use("/episodes/:id", episodeViewLimit)
+  .use("/reports/:id/uploaded", reportUploadedLimit)
+  .use("/reports/:id/retry", reportRetryLimit)
+  .use("/reports/:id/translation", reportTranslationLimit)
+  .use("/reports/:id/share", shareCreateLimit)
+  .use("/admin/reports/:id/retry", (c, next) =>
+    c.var.userId === env.ADMIN_USER_ID ? adminRetryLimit(c, next) : next(),
+  )
   .route("/dashboard", dashboardRoutes)
   .route("/me", meRoutes)
   .route("/profiles", profilesRoutes)

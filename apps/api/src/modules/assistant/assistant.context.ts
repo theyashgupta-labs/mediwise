@@ -1,24 +1,38 @@
 import {
+  catalogWithStudiesByKey,
   daysBetween,
-  derived,
   type FindingKind,
   type FindingSeverity,
-  type LaterVisit,
-  markers,
+  isCountMarker,
+  isFlaggedOptimal,
+  isReversedRange,
+  type Marker,
   markerText,
+  mergeEcg,
+  otherEcgReadings,
   type PatternMatch,
-  patternText,
-  repeatMarkerDays,
+  rankReportFindings,
+  reopenedAlert,
+  repeatReadings,
+  reportPattern,
+  reportVerdict,
+  restoreReportFindings,
   retestDueDate,
+  reviewStoredAlert,
   sameScoreScale,
   type Settlement,
   settleFinding,
-  studyMarkers,
+  showExtraWhiteCell,
   typicalGapDays,
   type Visit,
+  whiteCellRank,
 } from "@mediwise/engine";
 import type { AssistantCite } from "@mediwise/shared";
+import { charsPerToken } from "../../config/constants.js";
 import { rankStoredMoveFirst } from "../dashboard/index.js";
+import { orderedLaterVisits } from "../links/index.js";
+import { savedReportPages, uncheckedReportMessage } from "../reports/index.js";
+import { shownRange } from "../studies/index.js";
 import { computeChange } from "../trends/index.js";
 
 type Status = "optimal" | "watch" | "risk";
@@ -32,6 +46,7 @@ export type SnapshotReport = {
   tier: string | null;
   coverage: number | null;
   verdict: string | null;
+  pageFiles?: Parameters<typeof savedReportPages>[0]["pageFiles"];
   patterns: PatternMatch[] | null;
   episodeId: string | null;
 };
@@ -45,6 +60,7 @@ export type SnapshotMarker = {
   labRangeLow: number | null;
   labRangeHigh: number | null;
   status: Status | null;
+  derived?: boolean;
   calibratedLow: number | null;
   calibratedHigh: number | null;
 };
@@ -57,6 +73,7 @@ export type SnapshotStudy = {
   performedAt: string | null;
   labName: string | null;
   impression: string | null;
+  adequacy?: string | null;
   findingsText: string | null;
   result: string | null;
   measurements: {
@@ -110,8 +127,11 @@ export type Snapshot = {
   findings: SnapshotFinding[];
   followUps: SnapshotFollowUp[];
   links: SnapshotLink[];
+  linkedVisits?: ReadonlyMap<string, { visit: Visit; createdAt: Date }>;
   episodes: SnapshotEpisode[];
 };
+
+type ContextSettlement = Settlement & { study?: SnapshotStudy };
 
 export type ContextRef = {
   cite: AssistantCite;
@@ -122,25 +142,22 @@ export type ContextRef = {
   keys?: string[];
   text?: string;
   quotes?: string[];
-  settlement?: Settlement;
+  studies?: SnapshotStudy[];
+  settlement?: ContextSettlement;
 };
 export type AssistantContext = {
   text: string;
   refs: Map<string, ContextRef>;
-  settled: Settlement[];
+  settled: ContextSettlement[];
   cuts: string[];
 };
 
 export const maxContextTokens = 60_000;
-const charsPerToken = 2.2;
 const studyFindingsChars = 1_500;
 const oldValueDays = 730;
 const keptReports = 48;
 const moveFirstLimit = 5;
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const catalog = new Map(
-  [...markers, ...derived, ...studyMarkers].map((entry) => [entry.key, entry]),
-);
 
 export function day(date: string) {
   const [year, month, dayOfMonth] = date.slice(0, 10).split("-").map(Number);
@@ -163,7 +180,14 @@ function present(...values: (number | null | undefined)[]) {
   return values.filter((value): value is number => typeof value === "number");
 }
 
+function markerChange(entry: Marker | undefined, previous: SnapshotMarker, latest: SnapshotMarker) {
+  if (previous.value === null || latest.value === null) return;
+  if (entry && isCountMarker(entry.key) && previous.unit !== latest.unit) return;
+  return computeChange(previous.value, latest.value).absolute;
+}
+
 function range(low: number | null, high: number | null) {
+  if (isReversedRange(low, high)) return undefined;
   if (low !== null && high !== null) return `${low} to ${high}`;
   if (high !== null) return `up to ${high}`;
   if (low !== null) return `${low} or more`;
@@ -171,7 +195,7 @@ function range(low: number | null, high: number | null) {
 }
 
 export function nameOf(key: string, fallback: string) {
-  return catalog.get(key)?.name ?? fallback;
+  return catalogWithStudiesByKey.get(key)?.name ?? fallback;
 }
 
 function byReportOrder(reports: SnapshotReport[]) {
@@ -202,18 +226,21 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
     ),
     studies: snapshot.studies
       .filter(({ reportId }) => reportId === report.id)
-      .toSorted((a, b) => a.pageIndex - b.pageIndex)
-      .map(({ id, kind, bodyRegion, performedAt, labName, impression, result, measurements }) => ({
-        id,
-        kind,
-        bodyRegion,
-        performedAt,
-        labName,
-        impression,
-        result,
-        measurements: measurements.map(({ key, value, unit, status }) => ({
+      .toSorted((a, b) => a.pageIndex - b.pageIndex || a.id.localeCompare(b.id))
+      .map((study) => ({
+        id: study.id,
+        kind: study.kind,
+        bodyRegion: study.bodyRegion,
+        performedAt: study.performedAt,
+        labName: study.labName,
+        impression: study.impression,
+        adequacy: study.adequacy,
+        findings: study.findingsText,
+        result: study.result,
+        measurements: study.measurements.map(({ key, value, valueText, unit, status }) => ({
           key,
           value,
+          valueText,
           unit,
           status,
         })),
@@ -221,14 +248,26 @@ function visitOf(snapshot: Snapshot, report: SnapshotReport): Visit {
   };
 }
 
-/** Mirror loadLaterVisits in memory with undismissed links and all visits in the next 30 days. */
+/** Reports being read again count only for their links, never for the typical gap. */
 function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
-  const visits = new Map(ordered.map((report) => [report.id, visitOf(snapshot, report)]));
-  const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
-  const settlements = new Map<string, Settlement>();
+  const visits = new Map(snapshot.linkedVisits);
   for (const report of ordered) {
-    const findings = snapshot.findings.filter(({ reportId }) => reportId === report.id);
-    if (findings.length === 0) continue;
+    visits.set(report.id, { visit: visitOf(snapshot, report), createdAt: report.createdAt });
+  }
+  const gap = typicalGapDays([...new Set(ordered.map(({ date }) => date))]);
+  const prepared: Snapshot = { ...snapshot, markers: [], studies: [], findings: [] };
+  const extraEcg = new Map<string, ReturnType<typeof otherEcgReadings>>();
+  const settlements = new Map<SnapshotFinding, Settlement>();
+  for (const report of ordered) {
+    const belongs = (row: { reportId: string }) => row.reportId === report.id;
+    const studies = snapshot.studies.filter(belongs);
+    const merged = mergeEcg(snapshot.markers.filter(belongs), studies, report.date);
+    prepared.studies.push(...studies);
+    prepared.markers.push(...merged.markers);
+    extraEcg.set(report.id, otherEcgReadings(merged.markers, merged.studies));
+    const stored = snapshot.findings
+      .filter(belongs)
+      .toSorted((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
     const linked = new Set(
       snapshot.links
         .filter(
@@ -236,20 +275,36 @@ function settle(snapshot: Snapshot, ordered: SnapshotReport[]) {
         )
         .map(({ laterReportId }) => laterReportId),
     );
-    const later: LaterVisit[] = ordered
-      .filter(({ id, date }) => {
-        if (id === report.id) return false;
-        const days = daysBetween(report.date, date);
-        return linked.has(id) || (days >= 0 && days <= repeatMarkerDays);
-      })
-      .map(({ id }) => ({ ...visits.get(id)!, reportId: id, linked: linked.has(id) }));
-    const current = visits.get(report.id)!;
-    for (const finding of findings) {
-      const settlement = settleFinding(finding, current, later, gap);
-      if (settlement) settlements.set(finding.id, settlement);
+    const ids = new Set(linked);
+    for (const { id, date } of ordered) {
+      if (id !== report.id && date >= report.date) ids.add(id);
+    }
+    const later = orderedLaterVisits([...ids], linked, visits, report.date);
+    const current = visits.get(report.id)!.visit;
+    const restored = restoreReportFindings(current, stored, [], later, gap);
+    const { findings } = rankReportFindings(restored.findings, []);
+    for (const [rank, row] of findings.entries()) {
+      const alert = reviewStoredAlert(row, current);
+      if (alert?.state === "omit") continue;
+      const source = stored.find(
+        (item) => item.id === row.id && (row.kind === "study_alert" || item.title === row.title),
+      );
+      const settlement =
+        alert?.state === "keep" ? undefined : settleFinding(row, current, later, gap);
+      const reopened = alert ?? reopenedAlert(row, current, settlement);
+      const finding = {
+        ...row,
+        id: source?.id ?? "",
+        reportId: report.id,
+        rank,
+        title: alert?.title ?? row.title,
+        body: reopened?.body ?? row.body,
+      };
+      prepared.findings.push(finding);
+      if (settlement) settlements.set(finding, settlement);
     }
   }
-  return settlements;
+  return { settlements, prepared, extraEcg };
 }
 
 function quoted(text: string | null) {
@@ -263,7 +318,7 @@ function quoted(text: string | null) {
 function render(
   snapshot: Snapshot,
   cuts: string[],
-  settlements: Map<string, Settlement>,
+  { settlements, extraEcg }: ReturnType<typeof settle>,
 ): AssistantContext {
   const refs = new Map<string, ContextRef>();
   const lines: string[] = [];
@@ -292,6 +347,8 @@ function render(
     (a, b) => a.startedOn.localeCompare(b.startedOn) || a.id.localeCompare(b.id),
   );
   const episodeNumber = new Map(episodes.map((episode, index) => [episode.id, `E${index + 1}`]));
+  const engine = engineReport(ordered);
+  const enginePages = engine && savedReportPages(engine);
   lines.push("", `Reports, oldest first (${ordered.length} in total):`);
   for (const report of ordered) {
     const ref = number.get(report.id)!;
@@ -300,7 +357,13 @@ function render(
         ? "No score."
         : `Score ${report.score}${report.tier ? ` (${report.tier})` : ""}, coverage ${report.coverage ?? 100}%.`;
     const episode = report.episodeId ? ` Part of ${episodeNumber.get(report.episodeId)}.` : "";
-    const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}`;
+    const { verdict, unchecked, uncheckedCause } =
+      report === engine && enginePages ? enginePages : savedReportPages(report);
+    let warning = "";
+    if ((report !== engine || !verdict) && unchecked) {
+      warning = ` ${uncheckedReportMessage(uncheckedCause)}`;
+    }
+    const fact = `${ref}: ${day(report.date)}, ${report.labName ?? "lab not printed"}. ${score}${episode}${warning}`;
     lines.push(fact);
     add(ref, {
       cite: { kind: "report", reportId: report.id, target: null },
@@ -314,41 +377,70 @@ function render(
     });
   }
 
-  const values = new Map<string, { marker: SnapshotMarker; report: SnapshotReport }[]>();
+  type Reading = { marker: SnapshotMarker; report: SnapshotReport; repeats: SnapshotMarker[] };
+  const values = new Map<string, Reading[]>();
   const scoredFirst = snapshot.markers.toSorted(
     (a, b) =>
+      whiteCellRank(b.markerKey, b) - whiteCellRank(a.markerKey, a) ||
       Number(a.status === null) - Number(b.status === null) ||
       (a.value ?? 0) - (b.value ?? 0) ||
       (a.valueText ?? "").localeCompare(b.valueText ?? ""),
   );
   for (const report of ordered) {
-    const seen = new Set<string>();
+    const seen = new Map<string, Reading>();
     for (const marker of scoredFirst) {
-      if (marker.reportId !== report.id || !marker.markerKey || seen.has(marker.markerKey))
+      const key = marker.markerKey;
+      if (marker.reportId !== report.id || !key) continue;
+      const kept = seen.get(key);
+      if (kept) {
+        if (showExtraWhiteCell(marker)) kept.repeats.push(marker);
         continue;
-      seen.add(marker.markerKey);
-      values.set(marker.markerKey, [...(values.get(marker.markerKey) ?? []), { marker, report }]);
+      }
+      const reading = { marker, report, repeats: [] };
+      seen.set(key, reading);
+      values.set(key, [...(values.get(key) ?? []), reading]);
     }
   }
   const keys = [...values.keys()].toSorted();
   const valueRef = (reportId: string, key: string) => `${number.get(reportId)}:${key}`;
 
-  const engine = engineReport(ordered);
+  const studyRef = new Map<string, string>();
+  const studies = snapshot.studies.toSorted(
+    (a, b) =>
+      byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
+  );
+  const studyById = new Map(studies.map((study) => [study.id, study]));
+  const perReport = new Map<string, number>();
+  for (const study of studies) {
+    const count = (perReport.get(study.reportId) ?? 0) + 1;
+    perReport.set(study.reportId, count);
+    studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
+  }
+
   if (engine) {
     const ref = number.get(engine.id)!;
     lines.push("", `MediWise summary of ${ref} (${day(engine.date)}):`);
-    if (engine.verdict) lines.push(`Verdict: ${engine.verdict}`);
+    const verdict = enginePages?.verdict;
+    if (verdict) {
+      const open = snapshot.findings.filter(
+        (row) => row.reportId === engine.id && settlements.get(row)?.state !== "settled",
+      );
+      lines.push(`Verdict: ${reportVerdict(verdict, open, "en")}`);
+    }
     const engineMarkers = snapshot.markers.filter(
       ({ reportId, markerKey }) => reportId === engine.id && markerKey,
     );
-    const moveFirst = rankStoredMoveFirst(engineMarkers, moveFirstLimit);
+    const ecg = extraEcg.get(engine.id) ?? [];
+    const moveFirst = rankStoredMoveFirst([...engineMarkers, ...ecg], moveFirstLimit);
     if (moveFirst.length > 0) {
       lines.push(
         `Move first: ${moveFirst
-          .map(
-            ({ markerKey, rawName, status }) =>
-              `${nameOf(markerKey!, rawName)} (${valueRef(engine.id, markerKey!)}, ${status})`,
-          )
+          .map((row) => {
+            const { markerKey, rawName, status } = row;
+            const ref =
+              "studyId" in row ? studyRef.get(row.studyId) : valueRef(engine.id, markerKey!);
+            return `${nameOf(markerKey!, rawName)} (${ref}, ${status})`;
+          })
           .join(", ")}.`,
       );
     }
@@ -372,8 +464,22 @@ function render(
       .filter(({ kind, markerKey }) => kind === "measure" && markerKey)
       .map(({ markerKey }) => nameOf(markerKey!, markerKey!));
     if (unmeasured.length > 0) lines.push(`Not measured in ${ref}: ${unmeasured.join(", ")}.`);
+    const withheld = new Set(engineMarkers.filter(isFlaggedOptimal).map((row) => row.markerKey));
+    const readings = [
+      ...engineMarkers,
+      ...repeatReadings(
+        engineMarkers,
+        snapshot.findings.filter((row) => row.reportId === engine.id),
+      ),
+    ];
     for (const pattern of (engine.patterns ?? []).toSorted((a, b) => a.key.localeCompare(b.key))) {
-      const { name, whatItSuggests, whatToDo } = patternText(pattern, "en");
+      const { name, whatItSuggests, whatToDo } = reportPattern(
+        pattern,
+        readings,
+        "en",
+        withheld.has("free_t4"),
+        withheld.has("ferritin"),
+      );
       const id = `P:${pattern.key}`;
       const fact = `${id} ${name}. ${whatItSuggests} ${whatToDo}`;
       lines.push(fact);
@@ -396,22 +502,25 @@ function render(
   for (const key of keys) {
     const rows = values.get(key)!;
     const newest = rows.at(-1)!.marker;
-    const unit = catalog.get(key)?.unit ?? newest.unit ?? "";
-    const optimal = range(newest.calibratedLow, newest.calibratedHigh);
-    const header = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}${optimal ? `, optimal ${optimal}` : ""}.`;
+    const entry = catalogWithStudiesByKey.get(key);
+    const unit = entry?.unit ?? newest.unit ?? "";
+    const latestRange = newest.status && range(newest.calibratedLow, newest.calibratedHigh);
+    const label = `${key}: ${nameOf(key, newest.rawName)}, unit ${unit || "none"}`;
+    const header = `${label}${latestRange ? `, optimal ${latestRange}` : ""}.`;
     lines.push(header);
-    const last = rows.at(-1)!;
     const previous = rows.at(-2);
-    const change =
-      previous && previous.marker.value !== null && last.marker.value !== null
-        ? computeChange(previous.marker.value, last.marker.value).absolute
-        : undefined;
-    for (const [index, { marker, report }] of rows.entries()) {
+    const change = previous && markerChange(entry, previous.marker, newest);
+    for (const [index, { marker, report, repeats }] of rows.entries()) {
       const ref = valueRef(report.id, key);
-      const lab = range(marker.labRangeLow, marker.labRangeHigh);
-      const shown = marker.value ?? marker.valueText ?? "no value";
-      const line = `  ${ref} ${shown}${marker.unit ? ` ${marker.unit}` : ""} ${marker.status ?? "no status"}${lab ? `, lab range ${lab}` : ""}, ${day(report.date)}, ${report.labName ?? "lab not printed"}`;
-      lines.push(line);
+      const optimal = marker.status && latestRange;
+      const heading = optimal ? header : `${label}.`;
+      const readings = [marker, ...repeats];
+      const printed = readings.map((row) => {
+        const lab = range(row.labRangeLow, row.labRangeHigh);
+        const shown = row.value ?? row.valueText ?? "no value";
+        return `${ref} ${shown}${row.unit ? ` ${row.unit}` : ""} ${row.status ?? "no status"}${lab ? `, lab range ${lab}` : ""}, ${day(report.date)}, ${report.labName ?? "lab not printed"}`;
+      });
+      lines.push(...printed.map((line) => `  ${line}`));
       const isLast = index === rows.length - 1;
       const due =
         isLast && marker.status ? retestDueDate(key, marker.status, report.date) : undefined;
@@ -423,16 +532,18 @@ function render(
       ].filter(Boolean);
       add(ref, {
         cite: { kind: "value", reportId: report.id, target: key },
-        fact: `${header} ${line.trim()}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
+        fact: `${heading} ${printed.join(". ")}${extra.length > 0 ? `, ${extra.join(", ")}` : ""}`,
         names: [nameOf(key, marker.rawName)],
         dates: [report.date, ...(due ? [due] : [])],
         numbers: [
+          ...readings.flatMap((row) =>
+            isReversedRange(row.labRangeLow, row.labRangeHigh)
+              ? present(row.value)
+              : present(row.value, row.labRangeLow, row.labRangeHigh),
+          ),
           ...present(
-            marker.value,
-            marker.labRangeLow,
-            marker.labRangeHigh,
-            newest.calibratedLow,
-            newest.calibratedHigh,
+            optimal ? newest.calibratedLow : null,
+            optimal ? newest.calibratedHigh : null,
             isLast ? change : undefined,
           ),
           ...numbersIn(`${marker.valueText ?? ""} ${marker.unit ?? ""} ${unit}`),
@@ -449,20 +560,8 @@ function render(
     lines.push("", "Retest dates from the newest value of each marker:", ...retestLines);
   }
 
-  const studyRef = new Map<string, string>();
-  const studies = snapshot.studies.toSorted(
-    (a, b) =>
-      byPosition(a.reportId, b.reportId) || a.pageIndex - b.pageIndex || a.id.localeCompare(b.id),
-  );
-  const perReport = new Map<string, number>();
-  for (const study of studies) {
-    const count = (perReport.get(study.reportId) ?? 0) + 1;
-    perReport.set(study.reportId, count);
-    studyRef.set(study.id, `${number.get(study.reportId)}:S${count}`);
-  }
-
   const findings = snapshot.findings
-    .filter(({ id }) => settlements.get(id)?.state !== "settled")
+    .filter((finding) => settlements.get(finding)?.state !== "settled")
     .toSorted(
       (a, b) => byPosition(a.reportId, b.reportId) || a.rank - b.rank || a.id.localeCompare(b.id),
     );
@@ -471,20 +570,28 @@ function render(
     const id = `F${index + 1}`;
     const report = reportOf.get(finding.reportId)!;
     const cites = [
-      ...finding.citedKeys.map((key) => valueRef(finding.reportId, key)),
+      ...finding.citedKeys
+        .map((key) => valueRef(finding.reportId, key))
+        .filter((ref) => refs.has(ref)),
       ...finding.citedStudyIds.flatMap((studyId) => studyRef.get(studyId) ?? []),
     ];
-    const confirmed = settlements.get(finding.id);
+    const citedStudies = finding.citedStudyIds.flatMap((id) => studyById.get(id) ?? []);
+    const confirmed = settlements.get(finding);
     const later = confirmed
       ? ` A later report of ${day(confirmed.date)} repeats it: "${confirmed.later}".`
       : "";
-    const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${finding.severity}): ${finding.title}. ${finding.body}${later} Cites: ${cites.join(", ") || "none"}.`;
+    const { body } = finding;
+    const severity = confirmed?.severity ?? finding.severity;
+    const fact = `${id} (${number.get(finding.reportId)}, ${day(report.date)}, ${severity}): ${finding.title}. ${body}${later} Cites: ${cites.join(", ") || "none"}.`;
     lines.push(fact);
     add(id, {
-      cite: { kind: "finding", reportId: finding.reportId, target: finding.id },
+      cite: finding.id
+        ? { kind: "finding", reportId: finding.reportId, target: finding.id }
+        : { kind: "report", reportId: finding.reportId, target: null },
       fact,
       dates: [report.date, ...(confirmed ? [confirmed.date] : [])],
-      numbers: numbersIn(`${finding.title} ${finding.body}${later}`),
+      studies: citedStudies.length === finding.citedStudyIds.length ? citedStudies : undefined,
+      numbers: numbersIn(`${finding.title} ${body}${later}`),
     });
   }
 
@@ -502,10 +609,10 @@ function render(
         : "",
       study.measurements.length > 0
         ? `  Measurements: ${study.measurements
-            .map(
-              ({ key, value, valueText, unit, printedRange, status }) =>
-                `${nameOf(key, key)} ${value ?? valueText ?? "no value"}${unit ? ` ${unit}` : ""}${printedRange ? ` (printed range ${printedRange})` : ""}${status ? ` ${status}` : ""}`,
-            )
+            .map(({ key, value, valueText, unit, printedRange, status }) => {
+              const range = shownRange(printedRange);
+              return `${nameOf(key, key)} ${value ?? valueText ?? "no value"}${unit ? ` ${unit}` : ""}${range ? ` (printed range ${range})` : ""}${status ? ` ${status}` : ""}`;
+            })
             .join("; ")}`
         : "",
     ].filter(Boolean);
@@ -523,6 +630,7 @@ function render(
       ],
       names: [study.kind, study.bodyRegion ?? "", study.labName ?? report.labName ?? ""],
       keys: study.measurements.map(({ key }) => key),
+      studies: [study],
       quotes: [
         ...quoted(study.impression),
         ...quoted(study.result),
@@ -543,8 +651,11 @@ function render(
         a.id.localeCompare(b.id),
     );
   const settled = snapshot.findings.flatMap((finding) => {
-    const settlement = settlements.get(finding.id);
-    return settlement?.state === "settled" ? [{ finding, settlement }] : [];
+    const settlement = settlements.get(finding);
+    if (settlement?.state !== "settled") return [];
+    const [id] = finding.citedStudyIds;
+    const study = id && !settlement.markerKey ? studyById.get(id) : undefined;
+    return [{ finding, settlement: study ? { ...settlement, study } : settlement }];
   });
   if (links.length + settled.length > 0) lines.push("", "Linked reports and settled results:");
   let linkCount = 0;
@@ -593,7 +704,7 @@ function render(
     });
   }
 
-  const described = keys.flatMap((key) => catalog.get(key) ?? []);
+  const described = keys.flatMap((key) => catalogWithStudiesByKey.get(key) ?? []);
   if (described.length > 0) lines.push("", "What each marker is (MediWise catalog):");
   for (const entry of described) {
     const { whatItIs, whyItMatters, whatMovesIt } = markerText(entry, "en");
@@ -626,7 +737,7 @@ function render(
  */
 export function buildContext(snapshot: Snapshot): AssistantContext {
   const settlements = settle(snapshot, byReportOrder(snapshot.reports));
-  let current = snapshot;
+  let current = settlements.prepared;
   let cuts: string[] = [];
   let context = render(current, cuts, settlements);
   if (estimateTokens(context.text) <= maxContextTokens) return context;
@@ -639,16 +750,20 @@ export function buildContext(snapshot: Snapshot): AssistantContext {
     const date = dateOf.get(reportId)!;
     if (markerKey && date > (newestOf.get(markerKey) ?? "")) newestOf.set(markerKey, date);
   }
-  const kept = current.markers.filter(
-    ({ reportId, markerKey, status }) =>
-      !(
-        status === "optimal" &&
-        markerKey &&
-        daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
-        newestOf.get(markerKey)! > dateOf.get(reportId)!
-      ),
-  );
-  cuts = [`Older optimal values: ${current.markers.length - kept.length}.`];
+  const superseded = ({ reportId, markerKey }: SnapshotMarker) =>
+    markerKey !== null &&
+    daysBetween(dateOf.get(reportId)!, newestDate) > oldValueDays &&
+    newestOf.get(markerKey)! > dateOf.get(reportId)!;
+  let withheld = 0;
+  const kept = current.markers.filter((row) => {
+    if (!superseded(row)) return true;
+    if (row.status === "optimal") return false;
+    if (!row.derived || !isFlaggedOptimal(row)) return true;
+    withheld++;
+    return false;
+  });
+  cuts = [`Older optimal values: ${current.markers.length - kept.length - withheld}.`];
+  if (withheld) cuts.push(`Older unchecked calculations: ${withheld}.`);
   current = { ...current, markers: kept };
   context = render(current, cuts, settlements);
   if (estimateTokens(context.text) <= maxContextTokens) return context;

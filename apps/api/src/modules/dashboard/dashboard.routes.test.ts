@@ -10,6 +10,7 @@ const store = vi.hoisted(() => {
   type Report = {
     id: string;
     status: string;
+    canRetry: boolean;
     error: string | null;
     labName: string | null;
     collectedAt: string | null;
@@ -18,6 +19,7 @@ const store = vi.hoisted(() => {
     tier: string | null;
     coverage: number | null;
     mappedCount: number;
+    verdict?: string | null;
   };
   type Marker = {
     markerKey: string | null;
@@ -55,7 +57,15 @@ const store = vi.hoisted(() => {
     },
     repo: {
       listRecentReports: async (owner: string, id: string, limit: number) =>
-        owned(owner, id) ? newestFirst().slice(0, limit) : [],
+        owned(owner, id)
+          ? newestFirst()
+              .slice(0, limit)
+              .map((report) => {
+                const recent = { ...report };
+                delete recent.verdict;
+                return recent;
+              })
+          : [],
       listLatestDoneReports: async (owner: string, id: string, limit: number) =>
         owned(owner, id)
           ? newestFirst()
@@ -64,7 +74,8 @@ const store = vi.hoisted(() => {
           : [],
       countReportsInProgress: async (owner: string, id: string) =>
         owned(owner, id)
-          ? reports.filter((report) => ["queued", "processing"].includes(report.status)).length
+          ? reports.filter((report) => ["queued", "processing", "paused"].includes(report.status))
+              .length
           : 0,
       listAssessedMarkers: async (reportId: string) => markers.get(reportId) ?? [],
       listMarkerHistory: async (owner: string, id: string) =>
@@ -124,14 +135,21 @@ const claude = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("../links/links.repo.js", () => ({
+  listDatedReports: async () => [],
+  listProfileLinks: async () => [],
+}));
 vi.mock("./dashboard.repo.js", () => store.repo);
 vi.mock("../findings/findings.repo.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../findings/findings.repo.js")>()),
   listFindings: async (reportId: string) => findings.get(reportId) ?? [],
-  findVisit: async () => undefined,
+  findVisits: async () => new Map(),
 }));
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: claude.create } } }));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: claude.create } },
+}));
 
 const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
@@ -145,6 +163,7 @@ function done(id: string, date: string, score: number) {
   return {
     id,
     status: "done",
+    canRetry: true,
     error: null,
     labName: "Lab",
     collectedAt: date,
@@ -195,11 +214,67 @@ beforeEach(() => {
   store.alerts.clear();
 });
 
+test("Home names lab ECG readings in attention, suggestions, move first and newer reports", async () => {
+  store.reports.push(done("panel", "2026-10-10", 80), {
+    ...done("small", "2026-10-11", 50),
+    mappedCount: 1,
+  });
+  store.markers.set("panel", [
+    {
+      ...marker("qtc_interval", 520, "risk"),
+      unit: "ms",
+      calibratedLow: null,
+      calibratedHigh: 449,
+    },
+  ]);
+  store.markers.set("small", [
+    {
+      ...marker("heart_rate", 75, "optimal"),
+      unit: "bpm",
+      calibratedLow: 60,
+      calibratedHigh: 100,
+    },
+  ]);
+
+  const page = await body();
+  expect(page.attention).toMatchObject([{ name: "QTc interval", precision: 0 }]);
+  expect(page.suggestions).toMatchObject([{ markers: [{ name: "QTc interval" }] }]);
+  expect(page.moveFirst).toMatchObject([{ name: "QTc interval", description: expect.any(String) }]);
+  expect(page.newSince).toMatchObject([{ markers: [{ name: "Heart rate on the ECG" }] }]);
+});
+
+test("dashboard status counts only queued, processing and paused reports", async () => {
+  store.reports.push(
+    done("d", "2026-10-10", 80),
+    { ...done("f", "2026-10-11", 0), status: "failed", score: null },
+    { ...done("q", "2026-10-12", 0), status: "queued", score: null },
+    { ...done("p", "2026-10-12", 0), status: "processing", score: null },
+    { ...done("paused", "2026-10-12", 0), status: "paused", score: null },
+  );
+  const res = await app.request(`/dashboard/status?profileId=${profileId}`);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ processingCount: 3 });
+});
+
+test("dashboard status returns a 404 problem for another user's profile", async () => {
+  const res = await app.request(`/dashboard/status?profileId=${profileId}`, {
+    headers: { "x-user": "mallory" },
+  });
+  expect(res.status).toBe(404);
+  expect(res.headers.get("content-type")).toContain("application/problem+json");
+  expect(await res.json()).toMatchObject({ status: 404, title: "We could not find this profile" });
+});
+
+test("dashboard status requires a profile id", async () => {
+  expect((await app.request("/dashboard/status")).status).toBe(400);
+});
+
 test("a profile with no reports gets an empty dashboard", async () => {
   const res = await dashboard();
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({
     latest: null,
+    latestUnchecked: false,
     newSince: [],
     moveFirst: [],
     attention: [],
@@ -211,6 +286,45 @@ test("a profile with no reports gets an empty dashboard", async () => {
     processingCount: 0,
   });
 });
+
+test.each([
+  ["1 of 1 markers sit in your calibrated ranges. We could not check 1 study page.", true],
+  ["We could not check 12 study pages.", true],
+  ["We could not check 1 page.", true],
+  ["We could not check any marker on this report against a calibrated range.", true],
+  ["Markers that we could not check: 1.", false],
+  ["Ask your doctor about each other value outside its calibrated range.", false],
+  ["All 1 markers sit in your calibrated ranges. Nothing needs to move first.", false],
+  [null, false],
+] as const)("Home flags the newest done verdict %j", async (verdict, expected) => {
+  store.reports.push(
+    { ...done("panel", "2026-10-10", 80), verdict: null },
+    { ...glucoseOnly("newest", "2026-10-11"), verdict },
+    { ...done("pending", "2026-10-12", 0), status: "processing" },
+  );
+  const page = await body();
+  expect(page).toMatchObject({ latest: { id: "panel" }, latestUnchecked: expected });
+  const json = JSON.stringify(page);
+  expect(json).not.toContain('"verdict"');
+  if (verdict) expect(json).not.toContain(verdict);
+});
+
+test.each(["older", "panel", "middle"])(
+  "Home flags unchecked pages in the %s report under a clean newer report",
+  async (unchecked) => {
+    const warning = "We could not check 2 study pages.";
+    const clear = "All 1 markers sit in your calibrated ranges. Nothing needs to move first.";
+    store.reports.push(
+      { ...done("older", "2026-10-09", 80), verdict: unchecked === "older" ? warning : clear },
+      { ...done("panel", "2026-10-10", 80), verdict: unchecked === "panel" ? warning : clear },
+      { ...glucoseOnly("middle", "2026-10-11"), verdict: unchecked === "middle" ? warning : clear },
+      { ...glucoseOnly("newest", "2026-10-12"), verdict: clear },
+    );
+    const page = await body();
+    expect(page).toMatchObject({ latest: { id: "panel" }, latestUnchecked: true });
+    expect(JSON.stringify(page)).not.toContain(warning);
+  },
+);
 
 test("the newest finding is the top open finding of the newest report that has one", async () => {
   store.reports.push(
@@ -400,6 +514,18 @@ function banded(
   return { ...marker(markerKey, value, status), calibratedLow, calibratedHigh };
 }
 
+test("Home ranks critical hemoglobin without a range first in its top three", async () => {
+  store.reports.push(done("r", "2026-09-01", 60));
+  store.markers.set("r", [
+    marker("tsh", 30, "risk"),
+    marker("hba1c", 40, "risk"),
+    marker("ferritin", 2, "risk"),
+    { ...banded("hemoglobin", 6, "risk", [null, null]), unit: "g/dL" },
+  ]);
+  const data = await body();
+  expect(data.moveFirst.map((row) => row.markerKey)).toEqual(["hemoglobin", "hba1c", "tsh"]);
+});
+
 test("attention lists a worsening marker of the latest report and a risk marker measured only on an older one", async () => {
   store.reports.push(done("older", "2026-08-04", 70), done("latest", "2026-09-15", 74));
   store.markers.set("older", [
@@ -565,6 +691,38 @@ test("patterns match on the latest value of each marker across reports and say h
   );
 });
 
+test("an unreadable lab range on an older report hides only cleared patterns", async () => {
+  b12History();
+  store.markers.get("old")!.push(banded("uric_acid", 9, "risk", [3, 6]));
+  store.markers.get("new")!.push(banded("uric_acid", 5, "optimal", [3, 6]));
+  const older = store.reports[0]!;
+  older.verdict = "Markers that we could not check: 1. We could not check 1 page.";
+  const { patterns } = await body();
+  expect(patterns).toContainEqual(expect.objectContaining({ key: "gout_risk", change: "cleared" }));
+  expect(patterns).toContainEqual(
+    expect.objectContaining({ key: "b12_deficiency", change: "worsening" }),
+  );
+
+  older.verdict = "We could not check every value on this report.";
+  expect(await body()).toMatchObject({ latestUnchecked: true, uncheckedCause: "value", patterns });
+
+  older.verdict =
+    "Markers that we could not check: 1. Lab ranges that we could not read: 1. We could not check 1 page.";
+  expect(await body()).toMatchObject({ latestUnchecked: true, uncheckedCause: "both" });
+  expect((await body()).patterns).toEqual(patterns.filter(({ change }) => change !== "cleared"));
+});
+
+test("an unreadable lab range keeps an improving pattern without claiming improvement", async () => {
+  b12History();
+  store.markers.get("old")![0]!.value = 25;
+  const before = (await body()).patterns.find(({ key }) => key === "b12_deficiency");
+  expect(before?.change).toBe("improving");
+
+  store.reports[0]!.verdict = "Lab ranges that we could not read: 1.";
+  const after = (await body()).patterns.find(({ key }) => key === "b12_deficiency");
+  expect(after).toEqual({ ...before, change: null });
+});
+
 test("Accept-Language hi gives the suggestions and the pattern text in Hindi", async () => {
   b12History();
   const { suggestions, patterns } = await body("hi");
@@ -700,4 +858,75 @@ test("a profile with yearly reports has a typical gap of about a year", async ()
   );
   const [row] = await (await client.dashboard.family.$get()).json();
   expect(row?.typicalGapDays).toBe(371);
+});
+
+test("the dashboard translates stored failures only for Hindi reads", async () => {
+  const error = "This file is already in your reports.";
+  store.reports.push({ ...done("failed", "2026-01-01", 0), status: "failed", error });
+  expect((await body("hi")).recent[0]?.error).toBe("यह फ़ाइल पहले से आपकी रिपोर्ट में है।");
+  expect((await body()).recent[0]?.error).toBe(error);
+});
+
+test("Home requires a new upload for a page limit failure", async () => {
+  const error = "This report has more than 100 pages. Upload 100 pages or fewer.";
+  store.reports.push({ ...done("failed", "2026-01-01", 0), status: "failed", error });
+  expect((await body("hi")).recent[0]).toMatchObject({ canRetry: false });
+  expect((await body()).recent[0]).toMatchObject({ canRetry: false });
+});
+
+test("repeat sugar risk ranks above watch and keeps only worsening changes", async () => {
+  const latest = {
+    ...done("latest", "2026-02-01", 80),
+    patterns: [{ key: "prediabetes", severity: "risk" }],
+  };
+  store.reports.push(done("prior", "2026-01-01", 80), latest);
+  const a1c = (value: number) => ({
+    ...marker("hba1c", value, "watch"),
+    unit: "%",
+    calibratedLow: 4,
+    calibratedHigh: 5.6,
+  });
+  store.markers.set("latest", [a1c(6), marker("homa_ir", 21, "watch")]);
+  for (const [value, change] of [
+    [6.3, null],
+    [5.8, "worsening"],
+  ] as const) {
+    store.markers.set("prior", [a1c(value)]);
+    expect((await body()).patterns).toMatchObject([
+      { key: "prediabetes", severity: "risk", change },
+      { key: "insulin_resistance", severity: "watch" },
+    ]);
+  }
+});
+
+test("the dashboard uses the matching report's repeat risk for blood sugar", async () => {
+  const report = {
+    ...done("sugar", "2026-01-01", 80),
+    patterns: [
+      {
+        key: "prediabetes",
+        severity: "watch",
+        askDoctor: ["A blood sugar value is at risk status. What should I do about this result?"],
+      },
+    ],
+  };
+  store.reports.push(report);
+  store.markers.set(report.id, [
+    { ...marker("hba1c", 6, "watch"), unit: "%", calibratedLow: 4, calibratedHigh: 5.6 },
+  ]);
+  const risk = expect.objectContaining({
+    key: "prediabetes",
+    name: "Blood sugar",
+    severity: "risk",
+  });
+  expect((await body()).patterns).toContainEqual(risk);
+  report.patterns[0]!.askDoctor = [];
+  const repeat = {
+    kind: "risk",
+    title: "HbA1c 7 % has risk status",
+    citedKeys: ["hba1c"],
+    citedStudyIds: [],
+  };
+  findings.set(report.id, [repeat]);
+  expect((await body()).patterns).toContainEqual(risk);
 });

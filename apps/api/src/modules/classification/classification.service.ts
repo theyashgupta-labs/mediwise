@@ -2,8 +2,16 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { type PageClass, pageClasses } from "@mediwise/shared";
 import sharp from "sharp";
 import { z } from "zod";
+import { redraft } from "../../common/redraft.js";
 import { compactPageTexts } from "../../lib/poppler.js";
-import { callTool, type ReportPage, type StepUsage } from "../extraction/index.js";
+import {
+  addUnrecordedCall,
+  callTool,
+  type ReportPage,
+  type StepUsage,
+  stepUsage,
+  toolRequest,
+} from "../extraction/index.js";
 
 const snippetChars = 1000;
 const thumbnailPixels = 768;
@@ -29,7 +37,7 @@ const classifyTool: Anthropic.Tool = {
 };
 
 /** Check every page because identity documents can occur anywhere in a scan. */
-async function pageBlocks(pages: ReportPage[]) {
+function pageBlocks(pages: ReportPage[], thumbnails?: string[]) {
   const compact = compactPageTexts(pages.map((page) => ("text" in page ? page.text : "")));
   const blocks: Anthropic.ContentBlockParam[] = [];
   for (const [index, page] of pages.entries()) {
@@ -38,38 +46,52 @@ async function pageBlocks(pages: ReportPage[]) {
       blocks.push({ type: "text", text: `<page ${index + 1}>\n${snippet}\n</page>` });
       continue;
     }
-    const thumbnail = await sharp(page.image)
-      .resize(thumbnailPixels, thumbnailPixels, { fit: "inside", withoutEnlargement: true })
-      .jpeg()
-      .toBuffer();
     blocks.push(
       { type: "text", text: `Page ${index + 1} is an image:` },
       {
         type: "image",
-        source: { type: "base64", media_type: "image/jpeg", data: thumbnail.toString("base64") },
+        source: { type: "base64", media_type: "image/jpeg", data: thumbnails?.[index] ?? "" },
       },
     );
   }
   return blocks;
 }
 
+function classificationPrompt(count: number) {
+  return `This file has ${count} pages. Classify each page with the classify_pages tool.`;
+}
+
+export function classificationAllowance(pages: ReportPage[], usage: StepUsage) {
+  const allowance = stepUsage(usage.model);
+  const blocks = pageBlocks(pages);
+  blocks.push({ type: "text", text: classificationPrompt(pages.length) });
+  addUnrecordedCall(allowance, toolRequest(classifyTool, classifySystem, blocks, usage));
+  return allowance;
+}
+
 /** Retry count mismatches once and fail before storage to avoid retaining unclassified identity pages. */
 export async function classifyPages(pages: ReportPage[], usage: StepUsage): Promise<PageClass[]> {
-  const blocks = await pageBlocks(pages);
-  const ask = `This file has ${pages.length} pages. Classify each page with the classify_pages tool.`;
-  let problem = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const input = await callTool(
-      classifyTool,
-      classifySystem,
-      [...blocks, { type: "text", text: problem ? `${ask}\n\n${problem}` : ask }],
-      usage,
-    );
-    const parsed = classifySchema.safeParse(input);
-    if (parsed.success && parsed.data.pages.length === pages.length) return parsed.data.pages;
-    problem = parsed.success
-      ? `Your previous call gave ${parsed.data.pages.length} classes. Give exactly ${pages.length}.`
-      : "Your previous call was not valid. Call classify_pages with one class per page.";
+  const thumbnails: string[] = [];
+  for (const [index, page] of pages.entries()) {
+    if ("text" in page) continue;
+    const thumbnail = await sharp(page.image)
+      .resize(thumbnailPixels, thumbnailPixels, { fit: "inside", withoutEnlargement: true })
+      .jpeg()
+      .toBuffer();
+    thumbnails[index] = thumbnail.toString("base64");
   }
-  throw new Error("Claude did not classify every page");
+  const blocks = pageBlocks(pages, thumbnails);
+  const ask = classificationPrompt(pages.length);
+  const result = await redraft(2, ask, async (text) => {
+    const content = [...blocks, { type: "text" as const, text }];
+    const input = await callTool(classifyTool, classifySystem, content, usage);
+    const classes = classifySchema.safeParse(input).data?.pages;
+    if (classes?.length === pages.length) return { value: classes };
+    const feedback = classes
+      ? `Your previous call gave ${classes.length} classes. Give exactly ${pages.length}.`
+      : "Your previous call was not valid. Call classify_pages with one class per page.";
+    return { feedback };
+  });
+  if (!result) throw new Error("Claude did not classify every page");
+  return result;
 }

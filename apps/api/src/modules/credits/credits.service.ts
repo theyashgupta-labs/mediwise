@@ -1,21 +1,20 @@
 import { AppError } from "../../common/errors.js";
+import type { ProblemText } from "../../common/problem-copy.js";
 import { env } from "../../config/env.js";
 import type { CreditUsage, QuestionCounts } from "../../db/fragments.js";
 import { findUserIdByEmail } from "../../lib/supabase-users.js";
+import { atClaudeFailureLimit, isAtMonthlyCostLimit, isOverBudget } from "../spend/index.js";
 import * as repo from "./credits.repo.js";
 
 const noCreditsMessage = "You have no report credits left.";
-const noFreeCreditMessage = "You have no free credits.";
+const noFreeCreditMessage = "You have no credits available.";
 const readsPerDay = 5;
+const dailyReadLimitForRetry = 10;
 const questionsPerRead = 5;
 const questionsPerPack = 20;
 
-export async function getCreditBalance(userId: string) {
-  return repo.findBalance(userId);
-}
-
 /** Reserve credit while a report waits for its job to debit. */
-function hasFreeCredit(usage: CreditUsage) {
+function hasFreeCredit(usage: Pick<CreditUsage, "balance" | "waiting">) {
   return usage.balance - usage.waiting >= 1;
 }
 
@@ -27,23 +26,38 @@ export function assertCanAddReport(usage: CreditUsage) {
   }
 }
 
-export function debitReportCredit(reportId: string) {
+export function assertCanRetryReport(uploads: number, waiting: number) {
+  if (uploads + waiting >= dailyReadLimitForRetry) {
+    throw new AppError(
+      429,
+      `MediWise can read your reports ${dailyReadLimitForRetry} times in one day. Try again tomorrow.`,
+    );
+  }
+}
+
+export function skipReportJob(status: string) {
+  return status === "done" || status === "failed";
+}
+
+export function debitReportCredit(reportId: string, source?: "job") {
   return repo.debitReportCredit(
     reportId,
     (held) => held < 0,
     (balance) => balance < 1,
+    (status) => source === "job" && skipReportJob(status),
   );
 }
 
 /** A deleted owner stops the job quietly, while insufficient credit still fails the read. */
-export async function chargeReport(reportId: string) {
-  const result = await debitReportCredit(reportId);
+export async function chargeReport(reportId: string, source?: "job") {
+  const result = await debitReportCredit(reportId, source);
+  if (result === "skipped") return result;
   if (!result) throw new AppError(402, noCreditsMessage);
   return result !== "deleted";
 }
 
-export async function refundReport(reportId: string) {
-  await repo.refundReportCredit(reportId, (held) => held >= 0);
+export async function refundReport(reportId: string, claim?: { id: string; attempts: number }) {
+  await repo.refundReportCredit(reportId, (held) => held >= 0, claim);
 }
 
 type QuestionsNextStep = "use_credit" | "buy" | "add_report";
@@ -54,7 +68,7 @@ function nextStepOf(freeCredit: boolean): QuestionsNextStep {
   return env.PAYMENTS_ENABLED ? "buy" : "add_report";
 }
 
-const noQuestionsMessage: Record<QuestionsNextStep, string> = {
+const noQuestionsMessage: Record<QuestionsNextStep, ProblemText> = {
   use_credit: `You have no questions left. Use 1 credit to get ${questionsPerPack} more questions.`,
   buy: "You have no questions left. Buy credits to ask more questions.",
   add_report: `You have no questions left. Add a report to get ${questionsPerRead} more questions.`,
@@ -66,6 +80,13 @@ export function questionsLeftOf(counts: QuestionCounts) {
     0,
     counts.reads * questionsPerRead + counts.packs * questionsPerPack - counts.charged,
   );
+}
+
+export async function getCreditSummary(userId: string, enabled: boolean) {
+  const summary = await repo.findCreditSummary(userId);
+  const questionsLeft = questionsLeftOf(summary);
+  const nextStep = enabled && questionsLeft < 1 ? nextStepOf(hasFreeCredit(summary)) : null;
+  return { credits: summary.balance, questionsLeft, nextStep };
 }
 
 export async function getQuestionsLeft(userId: string) {
@@ -84,11 +105,27 @@ export async function assertQuestionLeft(userId: string) {
   if (nextStep) throw new AppError(402, noQuestionsMessage[nextStep]);
 }
 
-export async function takeQuestionPack(userId: string) {
+async function questionPacksPaused(userId: string) {
+  return atClaudeFailureLimit(userId) || (await isOverBudget()) || isAtMonthlyCostLimit(userId);
+}
+
+export async function takeQuestionPack(userId: string, requestId: string) {
+  const [paused] = await Promise.allSettled([questionPacksPaused(userId)]);
   const credits = await repo.debitQuestionPack(
     userId,
     `${questionsPerPack} questions`,
-    hasFreeCredit,
+    (usage) => {
+      if (paused.status === "rejected") throw paused.reason;
+      if (paused.value) {
+        throw new AppError(
+          503,
+          "You cannot get more questions at the moment. We did not use your credit. Try again later.",
+        );
+      }
+      return hasFreeCredit(usage);
+    },
+    requestId,
+    (counts) => questionsLeftOf(counts) > 0,
   );
   if (credits === undefined) {
     throw new AppError(

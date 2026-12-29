@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -29,6 +30,30 @@ const row = (name: string, statusA: string, statusB: string, verdictChange: stri
 });
 
 afterEach(resetApp);
+
+test.each(["en", "hi"] as const)(
+  "Compare warns in %s instead of claiming no status changed on unchecked reports",
+  async (locale) => {
+    const a = report("a", "2024-03-09");
+    const b = report("b", "2025-03-29");
+    const rows = [row("Creatinine", "optimal", "optimal", "same")];
+    familyNetwork({
+      "GET /compare": () => ({
+        reports: [b, a],
+        a,
+        b,
+        unchecked: true,
+        summary: { improved: 0, worsened: 0, same: 1, new: 0, gone: 0 },
+        groups: [{ key: "kidney", label: "Kidney", rows }],
+      }),
+    });
+    await renderApp("/compare", { locale });
+    const t = messages[locale].trends;
+    await screen.findByTestId("compare-show");
+    expect(screen.queryByText(t.compare.noChange)).toBeNull();
+    expect(screen.getByText(t.watch.unchecked)).toBeTruthy();
+  },
+);
 
 test("compare starts with the changed rows only, and Show all adds the unchanged rows", async () => {
   const a = report("a", "2024-03-09");
@@ -63,4 +88,129 @@ test("compare starts with the changed rows only, and Show all adds the unchanged
   expect(screen.getByRole("link", { name: "Cholesterol" })).toBeTruthy();
   expect(screen.getByText("Kidney")).toBeTruthy();
   expect(screen.getByRole("button", { name: messages.en.trends.compare.changedOnly })).toBeTruthy();
+});
+
+test("a failed profile request offers a retry on /compare", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/compare");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+function kidneyComparison() {
+  const a = report("a", "2024-03-09");
+  const b = report("b", "2025-03-29");
+  const rows = [row("Creatinine", "optimal", "risk", "worsened")];
+  return {
+    reports: [b, a],
+    a,
+    b,
+    summary: { improved: 0, worsened: 1, same: 0, new: 0, gone: 0 },
+    groups: [{ key: "kidney", label: "Kidney", rows }],
+  };
+}
+
+test("a missing trend keeps old comparison rows hidden when the next comparison fails", async () => {
+  let failed = false;
+  familyNetwork({
+    "GET /compare": () => (failed ? problem(500) : kidneyComparison()),
+    "GET /trends/creatinine": () => problem(404),
+  });
+  const { navigate } = await renderApp("/compare");
+  expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
+
+  await navigate("/trends/creatinine");
+  expect(await screen.findByText(messages.en.trends.detail.emptyTitle)).toBeTruthy();
+
+  failed = true;
+  await navigate("/compare");
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  const state = queryClient.getQueryState(["trends", "compare", { profileId: selfProfile.id }]);
+  expect(state?.error).toMatchObject({ status: 500 });
+  expect(screen.queryAllByRole("row")).toHaveLength(0);
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+});
+
+async function loadComparison() {
+  const comparison = kidneyComparison();
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : comparison;
+  };
+  familyNetwork({ "GET /compare": reply });
+  await renderApp("/compare");
+  expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
+
+  const queryKey = ["trends", "compare", { profileId: selfProfile.id }];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the report comparison stays visible when a background refresh fails", async () => {
+  const refresh = await loadComparison();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(messages.en.trends.compare.loadError)).toBeNull();
+  expect(screen.getByRole("link", { name: "Creatinine" })).toBeTruthy();
+});
+
+test("the report comparison shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadComparison();
+  await refresh(404);
+
+  expect(await screen.findByText(messages.en.trends.compare.notFoundTitle)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+});
+
+test("the report comparison stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadComparison();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(messages.en.trends.compare.loadError)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+});
+
+test("Compare keeps the page warning beside the range warning", async () => {
+  const a = report("a", "2024-03-09");
+  const b = report("b", "2025-03-29");
+  familyNetwork({
+    "GET /compare": () => ({
+      reports: [b, a],
+      a,
+      b,
+      unchecked: true,
+      uncheckedCause: "both",
+      summary: { improved: 0, worsened: 0, same: 0, new: 0, gone: 0 },
+      groups: [],
+    }),
+  });
+  await renderApp("/compare");
+  expect(
+    await screen.findByText(
+      "We could not read every lab range in your reports. We could not check every page of your reports.",
+    ),
+  ).toBeTruthy();
 });

@@ -30,7 +30,7 @@ export const episodes = {
   fields: {
     name: "Name",
     namePlaceholder: "For example, thyroid tests",
-    note: "Reason (optional)",
+    note: "Note (optional)",
     noteHelp: "Only you see this note. MediWise does not use it to write the summary.",
     characters: (count: string, max: string) => `${count} of ${max} characters`,
   },
@@ -79,6 +79,7 @@ export const episodes = {
       cancel: "Cancel",
       confirm: "Delete",
       deleting: "Deleting",
+      failed: "We could not delete the episode. Try again.",
     },
     deleted: (name: string) => `We deleted ${name}.`,
   },

@@ -13,14 +13,14 @@ type RangeBarProps = {
   legend?: boolean;
 };
 
-function BandRect({ band, className }: { band: Band; className: string }) {
+function BandRect({ band, className, edge }: { band: Band; className: string; edge?: boolean }) {
   return (
     <rect
       x={`${band.from}%`}
       width={`${band.to - band.from}%`}
-      y="3"
-      height="8"
-      className={className}
+      y={edge ? 3.5 : 3}
+      height={edge ? 7 : 8}
+      className={cn(className, edge && "fill-none")}
     />
   );
 }
@@ -36,6 +36,11 @@ export function RangeBar({
   const clipId = useId();
   const t = useT();
   const scale = rangeScale(value, labRange, calibratedRange);
+  const separators = scale.lab
+    ? [scale.lab.from, scale.lab.to].filter(
+        (x) => scale.calibrated && scale.calibrated.from < x && x < scale.calibrated.to,
+      )
+    : [];
   const lab = labRange && scale.lab ? formatRange(labRange, unit) : undefined;
   const calibrated =
     calibratedRange && scale.calibrated ? formatRange(calibratedRange, unit) : undefined;
@@ -57,6 +62,17 @@ export function RangeBar({
           <rect y="3" width="100%" height="8" className="fill-muted" />
           {scale.lab && <BandRect band={scale.lab} className="fill-muted-foreground/25" />}
           {scale.calibrated && <BandRect band={scale.calibrated} className="fill-optimal/45" />}
+          {scale.lab && <BandRect band={scale.lab} edge className="stroke-muted-foreground" />}
+          {separators.map((x) => {
+            const position = { x1: `${x}%`, x2: `${x}%`, y1: 3, y2: 11 };
+            return (
+              <g key={x}>
+                <line {...position} strokeWidth="3" className="stroke-card" />
+                <line {...position} className="stroke-muted-foreground" />
+              </g>
+            );
+          })}
+          {scale.calibrated && <BandRect band={scale.calibrated} edge className="stroke-optimal" />}
         </g>
         <circle
           cx={`${scale.value}%`}
@@ -71,7 +87,7 @@ export function RangeBar({
           {lab && (
             <div className="flex items-center gap-1.5">
               <dt className="flex items-center gap-1.5">
-                <span className="h-2 w-3 rounded-sm bg-muted-foreground/25" />
+                <span className="h-2 w-3 rounded-sm border border-muted-foreground bg-muted-foreground/25" />
                 {t.common.range.lab}
               </dt>
               <dd className="text-foreground">{lab}</dd>
@@ -80,7 +96,7 @@ export function RangeBar({
           {calibrated && (
             <div className="flex items-center gap-1.5">
               <dt className="flex items-center gap-1.5">
-                <span className="h-2 w-3 rounded-sm bg-optimal/45" />
+                <span className="h-2 w-3 rounded-sm border border-optimal bg-optimal/45" />
                 {t.common.range.calibrated}
               </dt>
               <dd className="text-foreground">{calibrated}</dd>

@@ -40,7 +40,7 @@ export const shell = {
   moreActions: "More actions",
   shortcuts: {
     title: "Keyboard shortcuts",
-    description: "Press G, then a letter, to go to a page.",
+    description: "Press G. Then press a letter to go to a page.",
     goTo: (page: string) => `Go to ${page}`,
     show: "Show the keyboard shortcuts",
     then: "then",
@@ -49,6 +49,7 @@ export const shell = {
     nav: "About and policies",
     about: "About MediWise",
   },
+  routeError: "We could not show this page",
   notFound: {
     title: "We could not find this page",
     body: "The page does not exist, or your account cannot open it.",

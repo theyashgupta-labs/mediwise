@@ -1,15 +1,16 @@
 import { ChevronDown, FileDown } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { Logo } from "@/common/components/brand/logo";
 import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
+import { ErrorState } from "@/common/components/error-state";
 import { Disclaimer } from "@/common/components/disclaimer";
-import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
+import { reportsMessages } from "@/config/messages/reports";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import {
   changeMark,
-  dateOptions,
   earlierSource,
   pdfFileName,
   rangeText,
@@ -19,7 +20,7 @@ import {
 import { findingBody } from "../config/findings";
 import { conditionValue, formatReportDate } from "../config/report";
 import { printedLines, studyTitle } from "../config/studies";
-import { PagedExport } from "./paged-export";
+import { PagedExport, type PrintFailure } from "./paged-export";
 import { SequenceSteps } from "./sequence-steps";
 import type { EarlierValue, ExportDetail, ExportReport, MarkerRow } from "../types";
 
@@ -96,13 +97,13 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
   const t = useT();
   const shown = previous ? columnsWithPrevious : columns;
   return (
-    <div data-group className="overflow-x-auto paged:overflow-visible">
+    <div data-group data-scroll-x className="overflow-x-auto paged:overflow-visible">
       <table className="w-full min-w-[42rem] table-fixed border-collapse text-left paged:min-w-0 paged:leading-tight">
         <thead>
           <tr className="text-muted-foreground">
             {shown.map(({ key, width }) => (
               <th key={key} scope="col" className={cn(cell, "font-medium", width)}>
-                {t.reports.export.columns[key]}
+                {reportsMessages(t).export.columns[key]}
               </th>
             ))}
           </tr>
@@ -122,7 +123,7 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
             )}
             {group.rows.map((row, index) => (
               <tr
-                key={row.markerKey}
+                key={`${row.markerKey}-${index}`}
                 data-atom
                 tabIndex={-1}
                 className={cn("break-inside-avoid", revealedRow)}
@@ -161,11 +162,35 @@ function MarkerTable({ groups, numbered = false, previous }: MarkerTableProps) {
   );
 }
 
+type ExportSectionProps = {
+  headingId: string;
+  title: string;
+  ref?: Ref<HTMLElement>;
+  children: ReactNode;
+};
+
+function ExportSection({ headingId, title, ref, children }: ExportSectionProps) {
+  return (
+    <section ref={ref} data-group aria-labelledby={headingId} className="space-y-2">
+      <h2
+        data-atom
+        data-keep-next
+        id={headingId}
+        className="text-base font-medium paged:text-[11pt]"
+      >
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
 type ExportBodyProps = Pick<
   ReportExportProps,
   "report" | "earlier" | "person" | "actions" | "notice"
 > & {
   onPrint?: () => void;
+  printDisabled?: boolean;
 };
 
 const shownFindings = 3;
@@ -192,9 +217,17 @@ function findingText(
   return { title: named ? finding.title : `${finding.title} (${statusName})`, body };
 }
 
-function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: ExportBodyProps) {
+function ExportBody({
+  report,
+  earlier = [],
+  person,
+  actions,
+  notice,
+  onPrint,
+  printDisabled,
+}: ExportBodyProps) {
   const t = useT();
-  const text = t.reports.export;
+  const text = reportsMessages(t).export;
   const id = useId();
   const [allMarkers, setAllMarkers] = useState(false);
   const [allFindings, setAllFindings] = useState(false);
@@ -215,9 +248,9 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
     ...person,
     [text.report, header.title],
     [text.labs, report.labs.join(", ")],
-    [text.collectedOn, header.collectedAt && formatPlainDate(header.collectedAt, dateOptions)],
+    [text.collectedOn, header.collectedAt && formatShortPlainDate(header.collectedAt)],
     ...(header.reportedAt
-      ? [[text.reportedOn, formatPlainDate(header.reportedAt, dateOptions)] as ExportDetail]
+      ? [[text.reportedOn, formatShortPlainDate(header.reportedAt)] as ExportDetail]
       : []),
   ];
   const sequences = [
@@ -256,7 +289,7 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
           <div className="space-y-1">
             <div className="flex flex-wrap justify-end gap-2">
               {actions}
-              <Button onClick={onPrint} data-testid="export-download-pdf">
+              <Button onClick={onPrint} disabled={printDisabled} data-testid="export-download-pdf">
                 <FileDown aria-hidden />
                 {text.downloadPdf}
               </Button>
@@ -276,6 +309,11 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
             </div>
           ))}
         </dl>
+        {report.unchecked && (
+          <p data-atom className="break-inside-avoid font-medium">
+            {uncheckedMessage(text, report.uncheckedCause)}
+          </p>
+        )}
         {report.note && (
           <div data-atom className="break-inside-avoid">
             <p className="text-muted-foreground">{text.note}</p>
@@ -294,33 +332,17 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
       </div>
 
       {report.moveFirst.length > 0 && (
-        <section data-group aria-labelledby={`${id}export-move-first`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-move-first`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.moveFirst}
-          </h2>
+        <ExportSection headingId={`${id}export-move-first`} title={text.moveFirst}>
           <MarkerTable
             groups={[{ key: "move-first", rows: report.moveFirst }]}
             numbered
             previous={previous}
           />
-        </section>
+        </ExportSection>
       )}
 
       {report.patterns.length > 0 && (
-        <section data-group aria-labelledby={`${id}export-patterns`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-patterns`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.patterns}
-          </h2>
+        <ExportSection headingId={`${id}export-patterns`} title={text.patterns}>
           <ul data-group className="space-y-2 paged:space-y-1">
             {report.patterns.map((pattern) => (
               <li key={pattern.key} data-atom className="break-inside-avoid">
@@ -336,24 +358,11 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               </li>
             ))}
           </ul>
-        </section>
+        </ExportSection>
       )}
 
       {report.findings.length > 0 && (
-        <section
-          ref={findingsRef}
-          data-group
-          aria-labelledby={`${id}export-findings`}
-          className="space-y-2"
-        >
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-findings`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.findings}
-          </h2>
+        <ExportSection ref={findingsRef} headingId={`${id}export-findings`} title={text.findings}>
           <ul data-group className="space-y-2 paged:space-y-1">
             {(findingsCapped ? report.findings.slice(0, shownFindings) : report.findings).map(
               (finding) => {
@@ -378,19 +387,11 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               <ChevronDown aria-hidden />
             </Button>
           )}
-        </section>
+        </ExportSection>
       )}
 
       {sequences.length > 0 && (
-        <section data-group aria-labelledby={`${id}export-sequences`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-sequences`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.sequences}
-          </h2>
+        <ExportSection headingId={`${id}export-sequences`} title={text.sequences}>
           <p data-atom data-keep-next className="text-muted-foreground">
             {text.sequencesNote}
           </p>
@@ -402,19 +403,11 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               </li>
             ))}
           </ul>
-        </section>
+        </ExportSection>
       )}
 
       {report.doctorQuestions.length > 0 && (
-        <section data-group aria-labelledby={`${id}export-questions`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-questions`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.questions}
-          </h2>
+        <ExportSection headingId={`${id}export-questions`} title={text.questions}>
           <ol data-group className="list-decimal space-y-1 pl-5">
             {report.doctorQuestions.map((question, index) => (
               <li key={question} value={index + 1} data-atom className="break-inside-avoid">
@@ -422,23 +415,10 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               </li>
             ))}
           </ol>
-        </section>
+        </ExportSection>
       )}
 
-      <section
-        ref={markersRef}
-        data-group
-        aria-labelledby={`${id}export-markers`}
-        className="space-y-2"
-      >
-        <h2
-          data-atom
-          data-keep-next
-          id={`${id}export-markers`}
-          className="text-base font-medium paged:text-[11pt]"
-        >
-          {text.markers}
-        </h2>
+      <ExportSection ref={markersRef} headingId={`${id}export-markers`} title={text.markers}>
         <MarkerTable groups={capped ? firstRows(groups, shownRows) : groups} previous={previous} />
         {capped && (
           <Button variant="outline" className="max-md:h-11" onClick={() => setAllMarkers(true)}>
@@ -446,18 +426,10 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
             <ChevronDown aria-hidden />
           </Button>
         )}
-      </section>
+      </ExportSection>
 
       {(report.studies.length > 0 || report.files.images.length > 0) && (
-        <section data-group aria-labelledby={`${id}export-studies`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-studies`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.studies}
-          </h2>
+        <ExportSection headingId={`${id}export-studies`} title={text.studies}>
           <p data-atom data-keep-next className="text-muted-foreground">
             {text.studiesNote}
           </p>
@@ -466,7 +438,7 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               <li key={study.id} data-atom className="break-inside-avoid space-y-1">
                 <p className="font-medium">
                   {studyTitle(study)}
-                  {study.performedAt && `, ${formatPlainDate(study.performedAt, dateOptions)}`}
+                  {study.performedAt && `, ${formatShortPlainDate(study.performedAt)}`}
                   {study.labName && `, ${study.labName}`}
                   {study.signedBy && `, ${text.signedBy(study.signedBy)}`}
                 </p>
@@ -513,19 +485,11 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               </li>
             ))}
           </ul>
-        </section>
+        </ExportSection>
       )}
 
       {report.unmapped.length > 0 && (
-        <section data-group aria-labelledby={`${id}export-appendix`} className="space-y-2">
-          <h2
-            data-atom
-            data-keep-next
-            id={`${id}export-appendix`}
-            className="text-base font-medium paged:text-[11pt]"
-          >
-            {text.appendix}
-          </h2>
+        <ExportSection headingId={`${id}export-appendix`} title={text.appendix}>
           <p data-atom data-keep-next className="text-muted-foreground">
             {text.appendixNote}
           </p>
@@ -553,7 +517,7 @@ function ExportBody({ report, earlier = [], person, actions, notice, onPrint }: 
               ))}
             </tbody>
           </table>
-        </section>
+        </ExportSection>
       )}
     </>
   );
@@ -586,11 +550,21 @@ export function ReportExport({
   actions,
   notice,
 }: ReportExportProps) {
-  const text = useT().reports.export;
+  const text = reportsMessages(useT()).export;
+  const [failure, setFailure] = useState<PrintFailure>();
   usePdfTitle(pdfFileName(firstName, report.header.title));
 
   return (
     <>
+      {failure && (
+        <ErrorState
+          message={text.loadError}
+          onRetry={() => {
+            if (failure === "layout") setFailure(undefined);
+            else if (navigator.onLine !== false) location.reload();
+          }}
+        />
+      )}
       <article className="space-y-8 text-sm lg:space-y-10 print:hidden" data-testid="report-export">
         <ExportBody
           report={report}
@@ -599,24 +573,28 @@ export function ReportExport({
           actions={actions}
           notice={notice}
           onPrint={onPrint}
+          printDisabled={!!failure}
         />
         <footer className="space-y-1 border-t pt-4">
           <Disclaimer />
           <p className="text-muted-foreground">{text.generated(generatedOn)}</p>
         </footer>
       </article>
-      <PagedExport
-        onPaged={onPaged}
-        footer={
-          <footer className="mt-auto space-y-0.5 border-t pt-1.5 text-muted-foreground [&_p]:text-[7.5pt]">
-            <Disclaimer />
-            <p>{text.pageLabs(report.labs.join(", "))}</p>
-            <p>{text.generated(generatedOn)}</p>
-          </footer>
-        }
-      >
-        <ExportBody report={report} earlier={earlier} person={person} />
-      </PagedExport>
+      {!failure && (
+        <PagedExport
+          onPaged={onPaged}
+          onFailure={setFailure}
+          footer={
+            <footer className="mt-auto space-y-0.5 border-t pt-1.5 text-muted-foreground [&_p]:text-[7.5pt]">
+              <Disclaimer />
+              <p>{text.pageLabs(report.labs.join(", "))}</p>
+              <p>{text.generated(generatedOn)}</p>
+            </footer>
+          }
+        >
+          <ExportBody report={report} earlier={earlier} person={person} />
+        </PagedExport>
+      )}
     </>
   );
 }

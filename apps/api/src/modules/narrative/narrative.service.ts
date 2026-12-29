@@ -1,10 +1,13 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import {
-  derived,
+  bloodSugarCopy,
+  catalogWithStudiesByKey,
   type EngineOutput,
   type EngineProfile,
   hindiSentences,
-  markers,
+  isReversedRange,
+  reportPattern,
+  verdictCaveats,
 } from "@mediwise/engine";
 import { type Narrative, narrativeHeadings } from "@mediwise/shared";
 import { z } from "zod";
@@ -15,7 +18,6 @@ const maxWords = 20;
 export const diagnosisWords = /\byou have\b|\bdiagnos|\bdisease\b/i;
 const markerCounts = /(?<![.,\d])\b(\d+)\s+of\s+(\d+)\b(?![.,]\d)/gi;
 const rawKey = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
-const names = new Map([...markers, ...derived].map((entry) => [entry.key, entry.name]));
 const statusOrder = { risk: 0, watch: 1, optimal: 2, unknown: 3 };
 
 /** Flat sentence positions let partial retries replace failures in place. */
@@ -84,7 +86,7 @@ const system = `You explain one lab report to an adult in plain English. The use
 
 Form rules:
 1. Write the sections in this order: "The headline", "What stands out", "What looks good", "What to do next".
-2. Start with "The headline". Write one or two sentences there. Base it on the verdict.
+2. Start with "The headline". Write one or two sentences based on the verdict unless rule 15 applies.
 3. Write 6 to 10 sentences in total. Never write more than ${maxSentences}.
 4. Each sentence has ${maxWords} words or fewer. Aim for 15 words. Name three markers or fewer in one sentence.
 5. Each sentences item holds one sentence. Do not use a semicolon. Use active voice. Do not use a phrasal verb.
@@ -99,6 +101,14 @@ Content rules:
 12. Do not name a drug. Do not give a supplement dose.
 13. Use these words: report, marker, value, doctor, test, retest, calibrated range. Use the status names optimal, watch and risk.
 14. Keep the medical names the report uses, for example HbA1c or LDL.
+15. If the verdict contains any sentence below, copy the entire verdict exactly into "The headline". Use one item per sentence. Add nothing else there.
+- Markers that we could not check: N.
+- Lab ranges that we could not read: N.
+- We could not check 1 page.
+- We could not check N pages.
+- Ask your doctor about each other value outside its calibrated range.
+- We could not check every value on this report.
+- We could not check any marker on this report against a calibrated range.
 
 Two narratives that pass every rule, as write_narrative input:
 ${narrativeExamples.map((sentences) => JSON.stringify({ sentences })).join("\n")}`;
@@ -117,6 +127,8 @@ function narrativeTool(keys: string[]): Anthropic.Tool {
 export type NarrativeRule =
   | "invalid_call"
   | "sections"
+  | "missing_caveat"
+  | "headline_not_verdict"
   | "too_many_sentences"
   | "long_sentence"
   | "reversed_count"
@@ -130,10 +142,32 @@ export type NarrativeProblem = { rule: NarrativeRule; message: string; index?: n
 export type NarrativeUsage = StepUsage & { rejections?: NarrativeRule[] };
 
 /** Indexed problems isolate sentences for retry. */
-export function validateNarrative(sentences: DraftSentence[], allowedKeys: Set<string>) {
+export function validateNarrative(
+  sentences: DraftSentence[],
+  allowedKeys: Set<string>,
+  verdict = "",
+) {
   const problems: NarrativeProblem[] = [];
-  if (!sentences.some(({ section }) => section === "The headline")) {
+  const headline = sentences
+    .filter(({ section }) => section === "The headline")
+    .map(({ text }) => text.trim());
+  if (headline.length === 0) {
     problems.push({ rule: "sections", message: "Write a headline sentence." });
+  }
+  const caveats = verdictCaveats(verdict);
+  if (caveats.length > 0) {
+    const permitted = hindiSentences(verdict);
+    if (headline.some((text) => !permitted.includes(text))) {
+      problems.push({
+        rule: "headline_not_verdict",
+        message: `Use only these sentences in "The headline": ${permitted.join(" ")}`,
+      });
+    }
+    for (const caveat of caveats) {
+      if (!headline.includes(caveat)) {
+        problems.push({ rule: "missing_caveat", message: `Add "${caveat}" to "The headline".` });
+      }
+    }
   }
   if (sentences.length > maxSentences) {
     problems.push({
@@ -168,18 +202,20 @@ export function validateNarrative(sentences: DraftSentence[], allowedKeys: Set<s
   return problems;
 }
 
-function toNarrative(sentences: DraftSentence[]): Narrative {
+function toNarrative(sentences: DraftSentence[], output: EngineOutput): Narrative {
+  const copy = bloodSugarCopy([...output.markers, ...output.derived], output.patterns);
   return {
     sections: narrativeHeadings.map((heading) => ({
       heading,
       sentences: sentences
         .filter(({ section }) => section === heading)
-        .map(({ text, citedKeys }) => ({ text, markerKeys: citedKeys })),
+        .flatMap(({ text, citedKeys }) => copy.sentence({ text, markerKeys: citedKeys })),
     })),
   };
 }
 
 function range(low: number | null | undefined, high: number | null | undefined) {
+  if (isReversedRange(low, high)) return "no range";
   if (low == null && high == null) return "no range";
   if (low == null) return `${high} or less`;
   if (high == null) return `${low} or more`;
@@ -211,19 +247,27 @@ function reportFacts(output: EngineOutput, profile: EngineProfile) {
         .map(({ kind, markerKey, title }) => `${markerKey}: ${title} (${kind})`),
     ),
     "",
-    `Not measured: ${output.unmeasured.map((item) => item.name).join(", ") || "none"}.`,
-    "",
+    ...(output.unmeasured.length
+      ? [`Not measured: ${output.unmeasured.map((item) => item.name).join(", ")}.`, ""]
+      : []),
     "Report key list. Cite only these keys.",
     "Patterns (key | name | status | what it suggests | what to do | markers):",
-    ...output.patterns.map(
-      ({ key, name, severity, whatItSuggests, whatToDo, matched }) =>
-        `${key} | ${name} | ${severity} | ${whatItSuggests} | ${whatToDo} | ${matched.map((condition) => condition.markerKey).join(", ")}`,
-    ),
+    ...output.patterns.map((pattern) => {
+      const { key, name, severity, description, whatItSuggests, whatToDo, matched } = reportPattern(
+        pattern,
+        results,
+      );
+      const advice =
+        key === "prediabetes" && severity === "risk"
+          ? `${description} ${whatItSuggests}`
+          : whatItSuggests;
+      return `${key} | ${name} | ${severity} | ${advice} | ${whatToDo} | ${matched.map((condition) => condition.markerKey).join(", ")}`;
+    }),
     "Markers (key | name | value | status | optimal range):",
-    ...results.map(
-      (result) =>
-        `${result.markerKey} | ${names.get(result.markerKey)} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(result.calibrated?.optimalLow, result.calibrated?.optimalHigh)}`,
-    ),
+    ...results.map((result) => {
+      const calibrated = result.status === "unknown" ? null : result.calibrated;
+      return `${result.markerKey} | ${catalogWithStudiesByKey.get(result.markerKey)?.name} | ${result.value} ${result.unit} | ${result.status === "unknown" ? "no status" : result.status} | ${range(calibrated?.optimalLow, calibrated?.optimalHigh)}`;
+    }),
   ];
   return lines.join("\n");
 }
@@ -257,6 +301,7 @@ export async function writeNarrative(
     ...output.patterns.map((match) => match.key),
   ]);
   if (allowed.size === 0) return null;
+  const { verdict } = output;
   const tool = narrativeTool([...allowed]);
   const facts: Anthropic.TextBlockParam = {
     type: "text",
@@ -277,8 +322,8 @@ export async function writeNarrative(
   };
 
   const first = await draft(ask);
-  const problems = Array.isArray(first) ? validateNarrative(first, allowed) : [first];
-  if (Array.isArray(first) && problems.length === 0) return toNarrative(first);
+  const problems = Array.isArray(first) ? validateNarrative(first, allowed, verdict) : [first];
+  if (Array.isArray(first) && problems.length === 0) return toNarrative(first, output);
   reject(problems);
 
   let next: DraftSentence[] | NarrativeProblem;
@@ -290,6 +335,7 @@ export async function writeNarrative(
       `${ask}\n\nWe rejected your previous write_narrative call:\n${reasons.map((reason) => `- ${reason}`).join("\n")}\nCall it again and fix every problem.`,
     );
   } else {
+    const hasCaveats = verdictCaveats(verdict).length > 0;
     const indexes = [...new Set(problems.map(({ index }) => index!))];
     const fixes = await draft(fixRequest(first, indexes, problems));
     next =
@@ -298,12 +344,16 @@ export async function writeNarrative(
         : Array.isArray(fixes)
           ? first.map((sentence, index) => {
               const fix = fixes[indexes.indexOf(index)];
-              return fix ? { ...fix, section: sentence.section } : sentence;
+              if (!fix) return sentence;
+              if (hasCaveats && sentence.section === "The headline") {
+                return { ...sentence, citedKeys: fix.citedKeys };
+              }
+              return { ...fix, section: sentence.section };
             })
           : fixes;
   }
-  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed) : [next];
-  if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next);
+  const nextProblems = Array.isArray(next) ? validateNarrative(next, allowed, verdict) : [next];
+  if (Array.isArray(next) && nextProblems.length === 0) return toNarrative(next, output);
   reject(nextProblems);
   return null;
 }

@@ -1,3 +1,4 @@
+import { maxReportPages } from "@mediwise/shared";
 import type { Messages } from "..";
 import { plural } from "../plural";
 import { review } from "../review";
@@ -23,7 +24,7 @@ export const reports: Messages["reports"] = {
     submit: "मेरी रिपोर्ट पढ़ें",
     drop: "अपनी रिपोर्ट यहाँ छोड़ें, या फ़ाइलें चुनें",
     limits: (files: number, each: number, total: number) =>
-      `ज़्यादा से ज़्यादा ${files} PDF या फ़ोटो, हर फ़ाइल ${each} MB तक और कुल ${total} MB तक`,
+      `ज़्यादा से ज़्यादा ${files} PDF या फ़ोटो, हर फ़ाइल ${each} MB तक और कुल ${total} MB तक। एक रिपोर्ट में अधिकतम ${maxReportPages} पेज अपलोड करें।`,
     tips: [
       "दिन की रोशनी या तेज़ रोशनी वाले कमरे में फ़ोटो लें।",
       "हर फ़ोटो में एक पूरा पेज लें।",
@@ -36,7 +37,21 @@ export const reports: Messages["reports"] = {
     fileSize: (size: string) => `${size} MB`,
     uploadingFile: (name: string) => `${name} अपलोड हो रही है`,
     uploaded: "अपलोड हो गई",
+    earlierUploadKept: review(
+      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। अगर हम इसे पढ़ पाते हैं, तभी 1 क्रेडिट लगेगा।",
+    ),
+    earlierUploadNotStopped: review("हम आपका पिछला अपलोड रोक नहीं सके। इसके लिए 1 क्रेडिट लग सकता है।"),
+    earlierUploadStopped: review(
+      "आपका पिछला अपलोड आपकी रिपोर्ट में रहेगा। इसे पढ़ने के लिए इसे 1 घंटे के अंदर खोलें और फिर से पढ़ें चुनें।",
+    ),
     remove: (name: string) => `${name} हटाएँ`,
+    sharedPrompt: (count: number) =>
+      plural("hi", count, {
+        one: "दूसरे ऐप ने 1 फ़ाइल साझा की है। इसे तभी जोड़ें जब आपने इसे साझा किया हो।",
+        other: `दूसरे ऐप ने ${formatCount("hi", count)} फ़ाइलें साझा की हैं। इन्हें तभी जोड़ें जब आपने इन्हें साझा किया हो।`,
+      }),
+    addShared: "जोड़ें",
+    removeShared: "हटाएँ",
     shared: (count: number) =>
       `${plural("hi", count, { one: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइल जोड़ी।`, other: `हमने दूसरे ऐप से ${formatCount("hi", count)} फ़ाइलें जोड़ीं।` })} प्रोफ़ाइल जाँचें। फिर “मेरी रिपोर्ट पढ़ें” चुनें।`,
     photo: {
@@ -48,7 +63,8 @@ export const reports: Messages["reports"] = {
       tooMany: (max: number) => `ज़्यादा से ज़्यादा ${max} फ़ाइलें अपलोड करें`,
       tooLarge: (name: string, max: number) => `${name} का साइज़ ${max} MB से ज़्यादा है`,
       tooLargeTogether: (max: number) => `इन फ़ाइलों का कुल साइज़ ${max} MB से ज़्यादा है`,
-      wrongType: "PDF या JPEG, PNG, HEIC या WebP फ़ोटो अपलोड करें",
+      wrongType: "PDF या JPEG, PNG या WebP फ़ोटो अपलोड करें",
+      unreadable: "MediWise कुछ फ़ाइलें पढ़ नहीं सका। उन फ़ाइलों को फिर से चुनें।",
       longName: "फ़ाइल का नाम 255 अक्षर या उससे छोटा रखें",
       failed: "अपलोड नहीं हो सका। फिर से कोशिश करें।",
       notUploaded: (name: string) => `${name} अपलोड नहीं हुई`,
@@ -72,18 +88,20 @@ export const reports: Messages["reports"] = {
     whatsApp: "WhatsApp पर भेजें",
     whatsAppText: (url: string) => `MediWise से मेरी लैब रिपोर्ट का सारांश: ${url}`,
     listTitle: "शेयर लिंक",
-    listDescription: review(
-      "इनमें से किसी भी लिंक वाला व्यक्ति, लिंक बंद होने तक यह रिपोर्ट देख सकता है।",
-    ),
+    listDescription: review("इनमें से किसी भी लिंक वाला व्यक्ति, लिंक बंद होने तक यह रिपोर्ट देख सकता है।"),
     listEndsOn: (date: string) => `${date} को बंद होगा`,
     madeOn: (date: string) => `${date} को बना।`,
     notOpened: "अभी तक नहीं खुला।",
     opened: (count: number, date: string) =>
       `${formatCount("hi", count)} बार खुला। आख़िरी बार ${date} को खुला।`,
+    offline: review("यह साझा रिपोर्ट देखने के लिए इंटरनेट से जुड़ें।"),
     endedTitle: "यह लिंक बंद हो गया है",
     endedBody: "जिसने आपको यह लिंक भेजा, उनसे नया लिंक माँगें।",
   },
   export: {
+    unreadValues: review("हम इस रिपोर्ट का हर मान नहीं जाँच सके।"),
+    unreadRanges: review("हम इस रिपोर्ट की हर लैब रेंज नहीं पढ़ सके।"),
+    unchecked: review("हम इस रिपोर्ट का हर पेज नहीं जाँच सके।"),
     title: "रिपोर्ट का सारांश",
     downloadPdf: "PDF डाउनलोड करें",
     pdfHint: "प्रिंट विंडो में Save as PDF चुनें। फ़ोन पर Share चुनें।",
@@ -128,9 +146,7 @@ export const reports: Messages["reports"] = {
     markers: "मार्कर",
     showAllMarkers: (count: number) => review(`सभी ${formatCount("hi", count)} मार्कर दिखाएँ`),
     studies: "स्टडी",
-    studiesNote: review(
-      "छपी रिपोर्ट से कॉपी किया गया। MediWise स्कैन की फ़ोटो या ECG ट्रेस नहीं पढ़ता।",
-    ),
+    studiesNote: review("छपी रिपोर्ट से कॉपी किया गया। MediWise स्कैन की फ़ोटो या ECG ट्रेस नहीं पढ़ता।"),
     signedBy: (name: string) => `${name} के हस्ताक्षर`,
     familyHistory: (text: string) => review(`परिवार का मेडिकल इतिहास: ${text}`),
     imageNotRead: (name: string) => `${name}: बिना रिपोर्ट की फ़ोटो। MediWise ने इसे नहीं पढ़ा।`,

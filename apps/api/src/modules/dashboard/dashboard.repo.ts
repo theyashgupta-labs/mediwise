@@ -1,6 +1,12 @@
+import { heldCountKey, isFlaggedOptimal } from "@mediwise/engine";
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { openReport, reportFileNames } from "../../db/fragments.js";
+import {
+  canRetryReport,
+  openReport,
+  reportFileNames,
+  reportPageFiles,
+} from "../../db/fragments.js";
 import { findings, profiles, reportMarkers, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 
@@ -16,6 +22,7 @@ export async function listRecentReports(ownerUserId: string, profileId: string, 
     .select({
       id: reports.id,
       status: reports.status,
+      canRetry: canRetryReport(db),
       error: reports.error,
       labName: reports.labName,
       title: reports.title,
@@ -36,7 +43,7 @@ export async function listRecentReports(ownerUserId: string, profileId: string, 
 
 const mappedCount = sql<number>`(select count(*)::int from ${reportMarkers} where ${reportMarkers}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")} and ${reportMarkers}.${sql.identifier("marker_key")} is not null and not ${reportMarkers}.${sql.identifier("derived")})`;
 
-export async function listLatestDoneReports(ownerUserId: string, profileId: string, limit: number) {
+export async function listLatestDoneReports(ownerUserId: string, profileId: string) {
   const query = db
     .select({
       id: reports.id,
@@ -47,13 +54,15 @@ export async function listLatestDoneReports(ownerUserId: string, profileId: stri
       score: reports.score,
       tier: reports.tier,
       coverage: reports.coverage,
+      verdict: reports.verdict,
+      patterns: reports.patterns,
+      pageFiles: reportPageFiles,
       mappedCount,
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
     .where(and(ofProfile(ownerUserId, profileId), eq(reports.status, "done")))
-    .orderBy(...newestFirst)
-    .limit(limit);
+    .orderBy(...newestFirst);
   const [rows, cipher] = await Promise.all([query, cipherFor(ownerUserId)]);
   return rows.map(openReport(cipher));
 }
@@ -125,12 +134,13 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string) 
       and(
         doneOfProfile(ownerUserId, profileId),
         isNotNull(reportMarkers.markerKey),
-        isNotNull(reportMarkers.status),
         isNotNull(reportMarkers.value),
       ),
     )
-    .orderBy(asc(reportDate), asc(reports.createdAt), asc(reportMarkers.status));
-  return rows.flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []));
+    .orderBy(asc(reportDate), asc(reports.createdAt), sql`${reportMarkers.status} asc nulls first`);
+  return rows
+    .flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []))
+    .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row));
 }
 
 /** Lists the study alert findings of a profile's done reports, oldest report first. */

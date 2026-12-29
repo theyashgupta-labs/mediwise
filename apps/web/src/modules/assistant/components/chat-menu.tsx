@@ -1,5 +1,7 @@
 import { Ellipsis } from "lucide-react";
+import { useAfterMenuClose } from "@/common/hooks/use-after-menu-close";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { IconAction } from "@/common/components/icon-action";
 import {
   DropdownMenu,
@@ -14,7 +16,8 @@ type ChatMenuProps = {
 };
 
 export function ChatMenu({ canClear, onClear }: ChatMenuProps) {
-  const t = useT().assistant.menu;
+  const t = assistantMessages(useT()).menu;
+  const clearChat = useAfterMenuClose(onClear);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -22,12 +25,12 @@ export function ChatMenu({ canClear, onClear }: ChatMenuProps) {
           <Ellipsis aria-hidden />
         </IconAction>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onCloseAutoFocus={clearChat.onCloseAutoFocus}>
         <DropdownMenuItem
           data-testid="assistant-clear"
           className="min-h-11"
           disabled={!canClear}
-          onSelect={onClear}
+          onSelect={clearChat.onSelect}
         >
           {t.clear}
         </DropdownMenuItem>

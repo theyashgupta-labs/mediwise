@@ -1,0 +1,81 @@
+{
+  "markers": [
+    {
+      "markerKey": "hemoglobin",
+      "value": 11.7,
+      "unit": "g/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 11.5,
+        "optimalHigh": 15.5,
+        "watchLow": 11,
+        "watchHigh": 16.5,
+        "source": "whoAnaemia2024"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "glucose_fasting",
+      "value": 85,
+      "unit": "mg/dL",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 65,
+        "optimalHigh": 97,
+        "watchLow": 65,
+        "watchHigh": 97,
+        "source": "lab"
+      },
+      "labRange": {
+        "low": 65,
+        "high": 97
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "zinc",
+      "value": 72,
+      "unit": "µg/dL",
+      "status": "unknown",
+      "calibrated": null,
+      "deviation": 0
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": 100,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": 100,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": null
+    },
+    "coverage": {
+      "measured": 2,
+      "core": 16,
+      "pct": 13
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "moveFirst": [],
+  "followUps": [],
+  "patterns": [],
+  "doctorQuestions": []
+}

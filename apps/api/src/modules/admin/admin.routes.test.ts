@@ -6,6 +6,7 @@ import type { AuthEnv } from "../../middleware/auth.js";
 import { adminRoutes } from "./admin.routes.js";
 
 vi.mock("./admin.repo.js", () => ({
+  countRecentReads: async () => ({ failed: 0, total: 0 }),
   findQueue: async () => ({ depth: 0, oldestAt: null }),
   listFailedReports: async () => [],
   listLedgerEvents: async () => [],
@@ -13,12 +14,7 @@ vi.mock("./admin.repo.js", () => ({
   sumLedger: async () => [],
   countChargedQuestions: async () => 0,
   findReportOwner: async () => undefined,
-  listAbandonedReportIds: async () => [abandonedId],
-}));
-
-vi.mock("../credits/credits.repo.js", () => ({ refundReportCredit: async () => {} }));
-vi.mock("../reports/reports.repo.js", () => ({
-  updateReportStatus: async () => {},
+  releaseHeldCredit: (id: string) => Promise.resolve(id === abandonedId),
 }));
 
 vi.mock("../spend/spend.repo.js", () => ({

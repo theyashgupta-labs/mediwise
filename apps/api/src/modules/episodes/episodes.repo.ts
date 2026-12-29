@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { lockActiveAccount } from "../../db/deleted-accounts.js";
-import { reportColumns, visitDate } from "../../db/fragments.js";
+import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
+import { reportColumns, reportPageFiles, visitDate } from "../../db/fragments.js";
 import { type CachedSentences, episodes, profiles, reports } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForEpisode, cipherForProfile } from "../../db/user-keys.js";
 
@@ -80,6 +80,20 @@ export async function listOwnedReports(ownerUserId: string, ids: string[]) {
     .where(and(inArray(reports.id, ids), eq(profiles.ownerUserId, ownerUserId)));
 }
 
+async function leaveEpisode(tx: Tx, episodeId: string) {
+  const oldest = sql`coalesce((select min(${visitDate}::date) from ${reports} where ${reports.episodeId} = ${episodeId}), ${episodes.startedOn})`;
+  const [left] = await tx
+    .update(episodes)
+    .set({
+      summary: null,
+      startedOn: sql`least(${oldest}, coalesce(${episodes.endedOn}, ${oldest}))`,
+    })
+    .where(eq(episodes.id, episodeId))
+    .returning({ profileId: episodes.profileId });
+  if (!left) return;
+  await tx.update(profiles).set({ yearReviewIntro: null }).where(eq(profiles.id, left.profileId));
+}
+
 export async function insertEpisode(
   row: { profileId: string; name: string; note: string | null; startedOn: string },
   reportIds: string[],
@@ -95,7 +109,13 @@ export async function insertEpisode(
     await lockActiveAccount(tx, profile.owner);
     const [episode] = await tx.insert(episodes).values(values).returning({ id: episodes.id });
     if (!episode) throw new Error("insert into episodes returned no row");
+    const previous = await tx
+      .selectDistinct({ episodeId: episodes.id })
+      .from(reports)
+      .innerJoin(episodes, eq(episodes.id, reports.episodeId))
+      .where(inArray(reports.id, reportIds));
     await tx.update(reports).set({ episodeId: episode.id }).where(inArray(reports.id, reportIds));
+    for (const { episodeId } of previous) await leaveEpisode(tx, episodeId);
     return episode;
   });
 }
@@ -129,6 +149,14 @@ export async function updateEpisode(
 export async function deleteEpisode(ownerUserId: string, id: string) {
   await db.transaction(async (tx) => {
     await lockActiveAccount(tx, ownerUserId);
+    const members = tx
+      .select({ profileId: reports.profileId })
+      .from(reports)
+      .where(eq(reports.episodeId, id));
+    await tx
+      .update(profiles)
+      .set({ yearReviewIntro: null })
+      .where(and(eq(profiles.ownerUserId, ownerUserId), inArray(profiles.id, members)));
     await tx.delete(episodes).where(eq(episodes.id, id));
   });
 }
@@ -137,7 +165,13 @@ export async function deleteEpisode(ownerUserId: string, id: string) {
 export async function listEpisodeReports(episodeId: string) {
   const [rows, cipher] = await Promise.all([
     db
-      .select({ id: reports.id, title: reports.title, markerCount: reportColumns.markerCount })
+      .select({
+        id: reports.id,
+        title: reports.title,
+        markerCount: reportColumns.markerCount,
+        verdict: reports.verdict,
+        pageFiles: reportPageFiles,
+      })
       .from(reports)
       .where(and(eq(reports.episodeId, episodeId), eq(reports.status, "done")))
       .orderBy(visitDate, reports.createdAt),
@@ -164,13 +198,7 @@ export async function setReportEpisode(
       .set({ episodeId: episode?.id ?? null })
       .where(eq(reports.id, reportId));
     const left = before?.episodeId;
-    if (leftEpisode(left)) {
-      const oldest = sql`coalesce((select min(${visitDate}::date) from ${reports} where ${reports.episodeId} = ${left}), ${episodes.startedOn})`;
-      await tx
-        .update(episodes)
-        .set({ startedOn: sql`least(${oldest}, coalesce(${episodes.endedOn}, ${oldest}))` })
-        .where(eq(episodes.id, left));
-    }
+    if (leftEpisode(left)) await leaveEpisode(tx, left);
     if (episode) {
       await tx
         .update(episodes)
@@ -180,11 +208,29 @@ export async function setReportEpisode(
   });
 }
 
-export async function saveSummary(id: string, summary: CachedSentences) {
+export async function saveSummary(
+  id: string,
+  summary: CachedSentences,
+  ownerUserId: string,
+  reportIds: string[],
+) {
   const cipher = await cipherForEpisode(id);
   if (!cipher) return;
-  await db
-    .update(episodes)
-    .set({ summary: cipher.encryptJson(summary) })
-    .where(eq(episodes.id, id));
+  await db.transaction(async (tx) => {
+    await lockActiveAccount(tx, ownerUserId);
+    const members = tx.$count(
+      reports,
+      and(eq(reports.episodeId, id), inArray(reports.id, reportIds)),
+    );
+    const owned = tx
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.ownerUserId, ownerUserId));
+    await tx
+      .update(episodes)
+      .set({ summary: cipher.encryptJson(summary) })
+      .where(
+        and(eq(episodes.id, id), inArray(episodes.profileId, owned), eq(members, reportIds.length)),
+      );
+  });
 }

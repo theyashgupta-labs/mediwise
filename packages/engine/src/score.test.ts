@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { sameScoreScale } from "./score.js";
+import { hindiScoreFormula, sameScoreScale, scoreFormula } from "./score.js";
 
 test("two full panels share one score scale", () => {
   expect(sameScoreScale(81, 100)).toBe(true);
@@ -11,4 +11,11 @@ test("a glucose-only report and a full panel do not share a score scale", () => 
 
 test("a panel with a third of the core markers does not share a scale with a full panel", () => {
   expect(sameScoreScale(31, 88)).toBe(false);
+});
+
+test("the formula explains both ways a number can contribute 20 points", () => {
+  expect(scoreFormula).toContain("A critical value with no range also scores 20.");
+  expect(scoreFormula).toContain("A number with a lab range that we cannot read can score 20.");
+  expect(hindiScoreFormula).toContain("बिना रेंज वाले गंभीर मान को भी 20 अंक मिलते हैं।");
+  expect(hindiScoreFormula).toContain("जिस संख्या की लैब रेंज हम नहीं पढ़ सकते, उसे 20 अंक मिल सकते हैं।");
 });

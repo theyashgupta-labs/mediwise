@@ -27,14 +27,14 @@ description: Coding standard for apps/api (Hono on Node, zod, Drizzle, in-proces
 7. Mount the routes in `app.ts` with `.route("/<feature>", <feature>Routes)` in the chain, after `.use(auth)`.
 8. Add the tests. `<feature>.routes.test.ts` mounts `<feature>Routes` in a test app that sets the user and `.onError(handleError)`, with the repo files mocked (copy `shares.routes.test.ts`). It covers the success answer and the 404. A new query also gets a `*.db.test.ts`.
 9. Update the snapshot in `routes.snapshot.test.ts`. Only the lines of the new route change.
-10. Run `pnpm check`.
+10. Run `pnpm --filter @mediwise/api test`. Typecheck and lint run only in GitHub CI.
 
 ## Routes
 
 - Write handlers inline after the path. Do not write controller functions. They lose type inference.
 - Chain every route on one `Hono` instance. Breaking the chain drops routes from `AppType` and the web client.
 - Return `c.json(data)` for success, with the status as the second argument when it is not 200.
-- Every route sits behind the `auth` middleware and reads `c.var.userId`. Public routes: `GET /health`, `POST /payments/webhook`, `GET /share/:token`. Add a public route only with the approval of the maintainer.
+- Every route sits behind the `auth` middleware and reads `c.var.userId`. Public routes: `GET /health`, `GET /health/reads`, `POST /payments/webhook`, `GET /share/:token`. Add a public route only with the approval of the maintainer.
 - Scope every query by the user: pass `c.var.userId` to the service and filter by owner in the repo.
 
 ## How to validate
@@ -114,6 +114,6 @@ export async function findReportById(ownerUserId: string, id: string) {
 
 ## Before you report done
 
-- `pnpm check` passes from the repo root.
+- `pnpm --filter @mediwise/api test` passes. After the pull request opens, the CI `lint-and-test` job passes.
 - Every new route validates its input and sits behind `auth` unless listed public.
 - Every new error path returns a problem body.

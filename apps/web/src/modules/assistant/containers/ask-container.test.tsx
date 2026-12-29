@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   me,
@@ -11,7 +12,9 @@ import {
   renderApp,
   resetApp,
   selfProfile,
+  switchProfile,
 } from "@/test/render-app";
+import { askDraft } from "../config/ask-draft";
 import type { Question } from "../types";
 
 /** Each test renders the whole app, and the first one loads its route, which can pass 5 s on a loaded 8 GB Mac. */
@@ -264,7 +267,11 @@ test("a question goes out with the open report, and its answer joins the end of 
 
   expect(await screen.findByText("What was my LDL?", { selector: "article p" })).toBeTruthy();
   const posted = requests.find(({ method }) => method === "POST");
-  expect(posted?.body).toEqual({ question: "What was my LDL?", reportId });
+  expect(posted?.body).toEqual({
+    question: "What was my LDL?",
+    reportId,
+    questionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
   const items = screen.getAllByRole("article");
   expect(within(items.at(-1)!).getByText("What was my LDL?")).toBeTruthy();
   expect((input as HTMLTextAreaElement).value).toBe("");
@@ -272,6 +279,374 @@ test("a question goes out with the open report, and its answer joins the end of 
   await waitFor(() =>
     expect(requests.filter(({ path }) => path === "/me").length).toBeGreaterThan(1),
   );
+});
+
+test("a question pack retry reuses its request id until the purchase succeeds", async () => {
+  const ids: unknown[] = [];
+  const requests = network([answered], {
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId?: unknown } | undefined)?.requestId);
+      if (ids.length === 1) return problem(500);
+      return { credits: 3 - ids.length, questionsLeft: 20 };
+    },
+  });
+  await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  await userEvent.click(buy);
+  await within(screen.getByTestId("assistant-out")).findByRole("alert");
+  const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meRequests();
+  await userEvent.click(buy);
+  await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  await waitFor(() => expect(buy.hasAttribute("disabled")).toBe(false));
+  await userEvent.click(buy);
+  await waitFor(() => expect(ids).toHaveLength(3));
+
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  expect(ids[0]).toMatch(uuid);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).toMatch(uuid);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
+test.each(["fails", "pauses offline"])(
+  "a second tap reuses the purchase id when the account refresh %s",
+  async (refresh) => {
+    const ids: string[] = [];
+    let failed = false;
+    network([], {
+      "GET /me": () => {
+        if (ids.length === 1) {
+          failed = true;
+          return problem(500);
+        }
+        return {
+          ...meOn,
+          questionsLeft: ids.length ? 20 : 0,
+          assistant: { ...meOn.assistant, outOfQuestions: ids.length ? null : "use_credit" },
+        };
+      },
+      "POST /me/question-packs": ({ body }) => {
+        ids.push((body as { requestId: string }).requestId);
+        if (ids.length === 1 && refresh === "pauses offline") onlineManager.setOnline(false);
+        return { credits: 1, questionsLeft: 20 };
+      },
+    });
+    const { onlineManager } = await renderApp("/ask");
+    const buy = await screen.findByTestId("assistant-use-credit");
+    try {
+      await userEvent.click(buy);
+      await waitFor(() => expect(ids).toHaveLength(1));
+      await waitFor(() => expect(buy.hasAttribute("disabled")).toBe(false));
+      expect(failed).toBe(refresh === "fails");
+      await userEvent.click(buy);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+    expect(ids[0]).toEqual(expect.any(String));
+    expect(ids).toEqual([ids[0], ids[0]]);
+  },
+);
+
+test("a late account read after leaving Ask preserves the purchase id on return", async () => {
+  const ids: string[] = [];
+  let holdRead = false;
+  let releaseRead!: () => void;
+  let releasePurchase!: () => void;
+  network([], {
+    "GET /me": async () => {
+      if (ids.length === 1) return never();
+      if (holdRead) {
+        holdRead = false;
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      return {
+        ...meOn,
+        questionsLeft: ids.length === 2 ? 20 : 0,
+        assistant: { ...meOn.assistant, outOfQuestions: ids.length === 2 ? null : "use_credit" },
+      };
+    },
+    "POST /me/question-packs": async ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      if (ids.length === 1) {
+        await new Promise<void>((resolve) => {
+          releasePurchase = resolve;
+        });
+      }
+      return { credits: 1, questionsLeft: 20 };
+    },
+  });
+  const { navigate } = await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  holdRead = true;
+  const olderRead = queryClient.refetchQueries({ queryKey: ["me"] });
+  await waitFor(() => expect(releaseRead).toBeDefined());
+  await userEvent.click(buy);
+  await waitFor(() => expect(ids).toHaveLength(1));
+  await navigate("/privacy");
+  await waitFor(() => expect(screen.queryByTestId("assistant-use-credit")).toBeNull());
+  releasePurchase();
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  releaseRead();
+  await olderRead;
+  await navigate("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(ids).toHaveLength(2));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+});
+
+test("a new purchase gets a new id when reconnecting shows the pack was spent", async () => {
+  const ids: string[] = [];
+  const requests = network([], {
+    "GET /me": () => ({
+      ...meOn,
+      credits: 2 - ids.length,
+      questionsLeft: ids.length === 2 ? 20 : 0,
+      assistant: { ...meOn.assistant, outOfQuestions: ids.length === 2 ? null : "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      if (ids.length === 1) onlineManager.setOnline(false);
+      return { credits: 2 - ids.length, questionsLeft: 20 };
+    },
+  });
+  const { onlineManager } = await renderApp("/ask");
+  const buy = await screen.findByTestId("assistant-use-credit");
+  const meReads = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meReads();
+  try {
+    await userEvent.click(buy);
+    await waitFor(() => expect(ids).toHaveLength(1));
+    await waitFor(() => expect(buy.hasAttribute("disabled")).toBe(false));
+    expect(meReads()).toBe(before);
+  } finally {
+    onlineManager.setOnline(true);
+  }
+  await waitFor(() => expect(meReads()).toBeGreaterThan(before));
+  await userEvent.click(buy);
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+test("a pack confirmed by me after a lost response gets a new purchase id once spent", async () => {
+  const ids: string[] = [];
+  let questionsLeft = 0;
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      credits: 2 - ids.length,
+      questionsLeft,
+      assistant: { ...meOn.assistant, outOfQuestions: questionsLeft ? null : "use_credit" },
+    }),
+    "POST /me/question-packs": ({ body }) => {
+      ids.push((body as { requestId: string }).requestId);
+      questionsLeft = 20;
+      if (ids.length === 1) return problem(500);
+      return { credits: 0, questionsLeft };
+    },
+    [`POST /profiles/${selfProfile.id}/questions`]: () => {
+      questionsLeft = 0;
+      return answered;
+    },
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(screen.queryByTestId("assistant-out")).toBeNull());
+  await userEvent.type(screen.getByTestId("assistant-input"), `${answered.question}{Enter}`);
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  await waitFor(() => expect(ids).toHaveLength(2));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+test("clearing chat offline sends no DELETE, even after reconnect", async () => {
+  const t = messages.en.assistant;
+  const requests = network([answered]);
+  const { onlineManager } = await renderApp("/ask");
+  await screen.findByText(answered.question);
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  const dialog = within(await screen.findByRole("dialog", { name: t.clearDialog.title }));
+
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onlineManager.setOnline(false);
+  try {
+    await userEvent.click(dialog.getByRole("button", { name: t.clearDialog.confirm }));
+
+    expect((await dialog.findByRole("alert")).textContent).toBe(messages.en.common.requestFailed);
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
+    const cancel = dialog.getByRole("button", { name: t.clearDialog.cancel });
+    expect(cancel).toHaveProperty("disabled", false);
+    await userEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  } finally {
+    onLine.mockRestore();
+    await act(async () => onlineManager.setOnline(true));
+  }
+  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
+});
+
+test("an answer cleared while waiting leaves the thread empty and resets the draft", async () => {
+  const t = messages.en.assistant;
+  const ids: string[] = [];
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = network([worry], {
+    [`POST /profiles/${selfProfile.id}/questions`]: async ({ body }) => {
+      ids.push((body as { questionId: string }).questionId);
+      await waiting;
+      return ids.length === 1 ? { ...answered, cleared: true } : answered;
+    },
+    [`DELETE /profiles/${selfProfile.id}/questions`]: () => new Response(null, { status: 204 }),
+  });
+  await renderApp("/ask");
+  await screen.findByRole("article");
+  const input = screen.getByTestId("assistant-input") as HTMLTextAreaElement;
+  await userEvent.type(input, `${answered.question}{Enter}`);
+  await waitFor(() => expect(ids).toHaveLength(1));
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
+  await waitFor(() => expect(screen.queryByText(worry.question)).toBeNull());
+
+  const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+  const before = meRequests();
+  release();
+  await waitFor(() => expect(input.value).toBe(""));
+  await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  expect(await screen.findByText(t.empty.title)).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
+
+  await userEvent.type(input, `${answered.question}{Enter}`);
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+  expect((await screen.findByTestId("assistant-item")).textContent).toContain(answered.question);
+});
+
+test("a retry after reopening reuses its id and leaves a refetched answer in the chat once", async () => {
+  const ids: string[] = [];
+  const list: Question[] = [];
+  const handlers = {
+    [`POST /profiles/${selfProfile.id}/questions`]: ({ body }: { body: unknown }) => {
+      const { questionId } = body as { questionId: string };
+      ids.push(questionId);
+      const item = { ...answered, id: questionId };
+      if (ids.length === 1) {
+        list.push(item);
+        return problem(500);
+      }
+      return item;
+    },
+  };
+  network([], handlers);
+  await renderApp("/ask");
+  const send = async () => {
+    const input = await screen.findByTestId("assistant-input");
+    await userEvent.type(input, `${answered.question}{Enter}`);
+    return input as HTMLTextAreaElement;
+  };
+  await send();
+  await screen.findByTestId("assistant-error");
+  resetApp();
+  network(list, handlers);
+  await renderApp("/ask");
+  await screen.findByRole("article");
+  const input = await send();
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  await send();
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
+test.each([
+  { first: "before", retry: "none", same: false },
+  { first: "after", retry: "none", same: true },
+  { first: "during", retry: "none", same: true },
+  { first: "before", retry: "after", same: true },
+  { first: "before", retry: "during", same: true },
+  { first: "after", retry: "remount", same: true },
+])("clear chat handles failures ($first, $retry)", async ({ first, retry, same }) => {
+  const t = messages.en.assistant;
+  const ids: string[] = [];
+  let finishAsk!: (response: Response | Question) => void;
+  let finishClear!: () => void;
+  const requests = network([answered], {
+    [`POST /profiles/${selfProfile.id}/questions`]: ({ body }) => {
+      ids.push((body as { questionId: string }).questionId);
+      return new Promise<Response | Question>((resolve) => {
+        finishAsk = resolve;
+      });
+    },
+    [`DELETE /profiles/${selfProfile.id}/questions`]: () =>
+      new Promise<Response>((resolve) => {
+        finishClear = () => resolve(new Response(null, { status: 204 }));
+      }),
+  });
+  const send = async () => {
+    const count = ids.length;
+    await userEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(ids).toHaveLength(count + 1));
+  };
+  const failAsk = async () => {
+    finishAsk(problem(500));
+    await screen.findByTestId("assistant-error");
+  };
+
+  const view = await renderApp("/ask");
+  await screen.findByRole("article");
+  await userEvent.type(screen.getByTestId("assistant-input"), "Which report?");
+  await send();
+  if (retry === "remount") {
+    const finishFirst = finishAsk;
+    view.unmount();
+    await renderApp("/ask");
+    await userEvent.type(await screen.findByTestId("assistant-input"), "Which report?");
+    await send();
+    expect(ids[1]).toBe(ids[0]);
+    const meRequests = () => requests.filter(({ path }) => path === "/me").length;
+    const before = meRequests();
+    finishFirst(problem(500));
+    await waitFor(() => expect(meRequests()).toBeGreaterThan(before));
+  }
+  if (first === "before") await failAsk();
+  await userEvent.click(screen.getByRole("button", { name: t.menu.label }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.menu.clear }));
+  await userEvent.click(await screen.findByRole("button", { name: t.clearDialog.confirm }));
+  await waitFor(() => expect(finishClear).toBeDefined());
+  if (retry === "during" || retry === "after") {
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(ids).toHaveLength(2));
+    expect(ids[1]).toBe(ids[0]);
+  }
+  if (first === "during" || retry === "during") await failAsk();
+  finishClear();
+  await waitFor(() => expect(screen.queryByText(answered.question)).toBeNull());
+  if (first === "after" || retry === "after") await failAsk();
+  await send();
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids.at(-1) === ids[0]).toBe(same);
+  finishAsk(answered);
+  await screen.findByText(answered.question);
 });
 
 test("a double click on Send and two Enter presses send one question", async () => {
@@ -314,6 +689,102 @@ test("a suggested question from the address fills the input and sends nothing", 
   const input = await screen.findByRole("textbox", { name: messages.en.assistant.inputLabel });
   await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe("How has my LDL changed?"));
   expect(requests.some(({ method }) => method === "POST")).toBe(false);
+});
+
+test.each([
+  "meta click on full page",
+  "a navigation elsewhere before /ask mounts",
+  "sign-out before /ask mounts",
+  "sign-out without a login navigation event",
+])("a later visit to Ask has an empty input after %s", async (event) => {
+  const t = messages.en;
+  const draft = "Sample question";
+  network([], {
+    "GET /reports": () => ({ items: [], nextCursor: null }),
+    "POST /auth/v1/logout": () => new Response(null, { status: 204 }),
+  });
+  const { navigate } = await renderApp("/reports");
+  await screen.findByText(t.reports.list.emptyTitle);
+  if (event === "meta click on full page") {
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    document.addEventListener("click", (click) => click.preventDefault(), { once: true });
+    fireEvent.click(link, { metaKey: true });
+    expect(location.pathname).toBe("/reports");
+  } else {
+    askDraft.set(draft, selfProfile.id);
+    if (event === "sign-out without a login navigation event") {
+      const router = window.__TSR_ROUTER__;
+      if (!router) throw new Error("Missing app router");
+      const login = vi.spyOn(router, "navigate").mockResolvedValue(undefined);
+      try {
+        const key = "sb-localhost-auth-token";
+        fireEvent(window, new StorageEvent("storage", { key, newValue: null }));
+        expect(login).toHaveBeenCalledWith({ to: "/login" });
+        expect(askDraft.get()).toBeUndefined();
+      } finally {
+        login.mockRestore();
+      }
+    } else if (event === "sign-out before /ask mounts") {
+      const key = "sb-localhost-auth-token";
+      const session = localStorage.getItem(key);
+      if (!session) throw new Error("Missing test session");
+      await userEvent.click(await screen.findByTestId("profile-menu"));
+      await userEvent.click(await screen.findByTestId("sign-out"));
+      await screen.findByTestId("auth-password");
+      localStorage.setItem(key, session);
+    } else {
+      await navigate("/profiles");
+    }
+  }
+
+  await navigate("/ask");
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
+});
+
+test.each(["address", "panel"])("Back forgets the question from the %s", async (source) => {
+  const t = messages.en;
+  const draft = "SampleQuestion";
+  network([], { "GET /reports": () => ({ items: [], nextCursor: null }) });
+  if (source === "address") {
+    await renderApp(`/ask?report=${reportId}&q=${draft}`);
+  } else {
+    await renderApp("/reports");
+    await screen.findByText(t.reports.list.emptyTitle);
+    await userEvent.click(await screen.findByTestId("ask-launcher"));
+    await userEvent.type(await screen.findByRole("textbox"), draft);
+    const link = screen.getByRole("link", { name: t.assistant.widget.fullPage });
+    expect(link.getAttribute("href")).toBe("/ask");
+    const push = vi.spyOn(history, "pushState");
+    const replace = vi.spyOn(history, "replaceState");
+    try {
+      await userEvent.click(link);
+      expect(JSON.stringify(history.state)).not.toContain(draft);
+      await waitFor(() => expect(push).toHaveBeenCalled());
+      for (const [state] of [...push.mock.calls, ...replace.mock.calls]) {
+        expect(JSON.stringify(state)).not.toContain(draft);
+      }
+    } finally {
+      push.mockRestore();
+      replace.mockRestore();
+    }
+  }
+
+  const search = source === "address" ? `?report=${reportId}` : "";
+  await waitFor(() => {
+    expect(location.href).toBe(`${location.origin}/ask${search}`);
+    expect(JSON.stringify(history.state)).not.toContain(draft);
+  });
+  expect(await screen.findByDisplayValue(draft)).toBeTruthy();
+
+  const tabs = within(screen.getByTestId("mobile-tab-bar"));
+  await userEvent.click(tabs.getByRole("link", { name: t.shell.tabs.reports }));
+  await screen.findByText(t.reports.list.emptyTitle);
+  history.back();
+  const input = await screen.findByRole("textbox", { name: t.assistant.inputLabel });
+  expect((input as HTMLTextAreaElement).value).toBe("");
 });
 
 test("switching profile drops the open report and the draft, and shows the other profile's chat", async () => {
@@ -548,6 +1019,7 @@ test("an open report that is not a uuid is dropped, and a question over 500 char
   await waitFor(() =>
     expect(requests.find(({ method }) => method === "POST")?.body).toEqual({
       question: "a".repeat(500),
+      questionId: expect.any(String),
     }),
   );
 });
@@ -646,5 +1118,51 @@ test.each(["en", "hi"] as const)(
     const block = await screen.findByTestId("assistant-out");
     expect(block.textContent).toBe(messages[locale].assistant.left(0));
     expect(within(block).queryByRole("link")).toBeNull();
+  },
+);
+
+test("a failed questions request stays inline on the assistant page", async () => {
+  network([], { [questionsPath(selfProfile.id)]: () => problem(500) });
+  await renderApp("/ask");
+  expect((await screen.findByText(messages.en.assistant.loadError)).tagName).toBe("P");
+});
+
+test("the pack alert shows the paused purchase message", async () => {
+  const title =
+    "You cannot get more questions at the moment. We did not use your credit. Try again later.";
+  network([], {
+    "GET /me": () => ({
+      ...meOn,
+      questionsLeft: 0,
+      assistant: { ...meOn.assistant, outOfQuestions: "use_credit" },
+    }),
+    "POST /me/question-packs": () => new Response(JSON.stringify({ title }), { status: 503 }),
+  });
+  await renderApp("/ask");
+  await userEvent.click(await screen.findByTestId("assistant-use-credit"));
+  expect(await screen.findByText(title)).toBeTruthy();
+});
+
+test.each([true, false])(
+  "a panel draft waits for its profile and is forgotten after a switch (match=%s)",
+  async (match) => {
+    let resolve!: (profiles: (typeof selfProfile)[]) => void;
+    const pending = new Promise<(typeof selfProfile)[]>((done) => {
+      resolve = done;
+    });
+    network([], { "GET /profiles": () => pending });
+    const { navigate } = await renderApp("/profiles");
+    const draft = "Sample panel question";
+    askDraft.set(draft, match ? selfProfile.id : member.id);
+    await navigate("/ask");
+    const input = await screen.findByTestId("assistant-input");
+    expect(input).toHaveProperty("value", "");
+    await act(async () => resolve([selfProfile, member]));
+    await screen.findByRole("heading", { name: messages.en.assistant.titleFor(selfProfile.name) });
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", match ? draft : "");
+    await switchProfile(/Ravi Rao/);
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
+    await switchProfile(/Asha Rao/);
+    expect(screen.getByTestId("assistant-input")).toHaveProperty("value", "");
   },
 );

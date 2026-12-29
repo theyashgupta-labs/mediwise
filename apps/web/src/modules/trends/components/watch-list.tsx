@@ -4,38 +4,44 @@ import { memo } from "react";
 import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
-import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
-import type { WatchItem } from "../types";
+import { roundsToNoChange } from "../config/trends";
+import type { Trends, WatchItem } from "../types";
 
 type WatchListProps = {
   items: WatchItem[];
+  unchecked?: boolean;
+  uncheckedCause?: Trends["uncheckedCause"];
 };
 
-const dateOptions = { day: "numeric", month: "short", year: "numeric" } as const;
-
 function WatchRow({ item }: { item: WatchItem }) {
-  const text = useT().trends.watch;
+  const text = trendsMessages(useT()).watch;
   const change =
     item.previous &&
     text.change(
       formatDelta(item.value, item.previous.value, item.precision),
-      formatPlainDate(item.previous.date, dateOptions),
+      formatShortPlainDate(item.previous.date),
     );
-  const detail = change && item.direction === "worsening" ? text.worsening(change) : change;
+  const worsening =
+    item.direction === "worsening" &&
+    item.previous &&
+    !roundsToNoChange(item.value - item.previous.value, item.precision);
+  const detail = change && worsening ? text.worsening(change) : change;
   return (
     <Link
       to="/trends/$markerKey"
       params={{ markerKey: item.markerKey }}
       data-testid="watch-row"
-      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset lg:gap-4"
+      className="flex min-h-14 items-center gap-3 py-3 pr-3 pl-4 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:gap-4"
     >
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 font-medium">{item.name}</span>
         <span className="block text-sm text-muted-foreground">
-          {formatPlainDate(item.date, dateOptions)}
+          {formatShortPlainDate(item.date)}
           {detail && ` · ${detail}`}
         </span>
       </span>
@@ -54,24 +60,34 @@ function WatchRow({ item }: { item: WatchItem }) {
   );
 }
 
-export const WatchList = memo(function WatchList({ items }: WatchListProps) {
-  const t = useT();
+export const WatchList = memo(function WatchList({
+  items,
+  unchecked = false,
+  uncheckedCause,
+}: WatchListProps) {
+  const t = trendsMessages(useT());
   return (
-    <Section id="keep-an-eye" title={t.trends.watch.title} count={items.length}>
-      {items.length === 0 ? (
-        <p data-testid="watch-none" className="rounded-xl border bg-card p-4 text-muted-foreground">
-          {t.trends.watch.none}
+    <Section id="keep-an-eye" title={t.watch.title} count={items.length}>
+      {(unchecked || items.length === 0) && (
+        <p
+          data-testid={items.length === 0 ? "watch-none" : undefined}
+          data-card
+          className="rounded-xl border bg-card p-4 text-muted-foreground"
+        >
+          {unchecked ? uncheckedMessage(t.watch, uncheckedCause) : t.watch.none}
         </p>
-      ) : (
+      )}
+      {items.length > 0 && (
         <div className="space-y-3">
           <CappedList
             items={items}
             itemKey={(item) => item.markerKey}
+            data-card
             className="overflow-hidden rounded-xl border bg-card"
           >
             {(item) => <WatchRow item={item} />}
           </CappedList>
-          <p className="text-sm text-muted-foreground">{t.trends.watch.description}</p>
+          <p className="text-sm text-muted-foreground">{t.watch.description}</p>
         </div>
       )}
     </Section>

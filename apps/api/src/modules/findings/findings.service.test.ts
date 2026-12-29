@@ -1,15 +1,41 @@
+import Anthropic from "@anthropic-ai/sdk";
 import type { FindingDraft, Visit } from "@mediwise/engine";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ClaimLostError } from "../../common/errors.js";
 import { stepUsage } from "../extraction/index.js";
 import {
   findingExamples,
   type FindingsUsage,
+  listFindings,
+  statesSettledAsCurrent,
   validateFindingBody,
   writeFindings,
 } from "./findings.service.js";
 
 const edge = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: edge.create } } }));
+vi.mock("../spend/spend.repo.js", () => ({
+  insertLostUsage: vi.fn(),
+  deleteUsageEstimate: vi.fn(),
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: edge.create } },
+}));
+vi.mock("./findings.repo.js", () => ({
+  listFindings: async (reportId: string) => [
+    {
+      kind: "link",
+      severity: "watch",
+      title: "Kidney stone on the scan",
+      body:
+        reportId === "old-claim"
+          ? "The ultrasound shows a kidney stone. Read the results."
+          : "Read the results.",
+      citedKeys: ["calcium"],
+      citedStudyIds: [studyId],
+    },
+  ],
+}));
 
 const studyId = "0e1d07e4-9ec8-4911-bc9b-4c6cedd86675";
 const allowed = new Set(["tsh", "vitamin_d", "triglycerides", "hba1c", "alt"]);
@@ -42,11 +68,11 @@ const tsh: FindingDraft = {
 const liver: FindingDraft = {
   kind: "link",
   severity: "watch",
-  title: "Fatty liver on the scan",
+  title: "Scan report mentions a fatty liver",
   citedKeys: ["triglycerides", "hba1c"],
   citedStudyIds: [studyId],
   rank: 1,
-  facts: ["The ultrasound impression reads: Grade I fatty liver."],
+  facts: ["Triglycerides and HbA1c are optimal."],
 };
 
 const settlement = {
@@ -96,13 +122,76 @@ function request(call: number) {
 const tshBody = { number: 1, body: "TSH almost doubled since Jan 2024.", citedKeys: ["tsh"] };
 const liverBody = {
   number: 2,
-  body: "The ultrasound shows grade I fatty liver. Triglycerides and HbA1c are optimal.",
+  body: "Triglycerides and HbA1c are optimal.",
   citedKeys: ["study_1", "triglycerides", "hba1c"],
 };
 
 beforeEach(() => edge.create.mockReset());
 
+test("listFindings hedges an old kidney stone link for every reader", async () => {
+  expect(await listFindings("old")).toMatchObject([
+    {
+      title: "Scan report mentions a kidney stone",
+      body:
+        "Read the results. The scan report mentions a kidney stone. " +
+        "Read the scan report to see what it says.",
+    },
+  ]);
+});
+
+test("listFindings hides a scan claim and keeps the remaining sentence", async () => {
+  const [finding] = await listFindings("old-claim");
+  expect(finding?.body).toBe(
+    "Read the results. The scan report mentions a kidney stone. " +
+      "Read the scan report to see what it says.",
+  );
+});
+
 describe("validateFindingBody", () => {
+  const scanKeys = new Set([...allowed, "study_1", "liver_length"]);
+
+  test.each([
+    "The ultrasound shows grade I fatty liver.",
+    "The scan shows a kidney stone.",
+    "Your CT scan confirms a stone.",
+    "The scan report shows a fatty liver.",
+    "The ultrasound of the abdomen shows fatty liver.",
+    "Sonography showed a stone.",
+    "The X-ray reveals a stone.",
+    "MRI findings revealed a stone.",
+    "Imaging confirmed a stone.",
+    "CT detects a stone.",
+    "The scan detected a stone.",
+    "Read the report. The scan found a stone.",
+    "The scan finds a kidney stone.",
+    "The scan findings show a fatty liver.",
+    "Your scans show a kidney stone.",
+    "The ultrasound also shows a kidney stone.",
+    "The ultrasound of your liver shows fatty liver.",
+    "The ultrasound of the right kidney shows a stone.",
+    "The scan result shows a fatty liver.",
+    "Your scan results show a kidney stone.",
+    "Your ultrasounds show a kidney stone.",
+    "The X-rays show a stone.",
+    "The ultrasound of both kidneys shows a stone.",
+    "The scan clearly shows a stone.",
+  ])('only scan_claim rejects "%s"', (body) => {
+    const problems = validateFindingBody({ body, citedKeys: ["study_1"] }, scanKeys);
+    expect(problems.map(({ rule }) => rule)).toEqual(["scan_claim"]);
+  });
+
+  test.each([
+    "The scan report mentions a fatty liver.",
+    "Read the scan report to see what it says.",
+    "Speak with your doctor about the scan result.",
+    "The ultrasound printed Liver span as 16 cm.",
+    "Your lab report shows a high value.",
+    "The scan report prints this line.",
+    "Ask if another scan can confirm it.",
+  ])('the validator accepts "%s"', (body) => {
+    expect(validateFindingBody({ body, citedKeys: ["study_1"] }, scanKeys)).toEqual([]);
+  });
+
   test("a short body that cites keys in either visit passes", () => {
     expect(validateFindingBody(tshBody, allowed)).toEqual([]);
   });
@@ -144,11 +233,11 @@ describe("validateFindingBody", () => {
       validateFindingBody({ body, citedKeys: ["study_1"] }, new Set(["study_1"]), [settlement]).map(
         ({ rule }) => rule,
       );
-    expect(rules("The ultrasound shows a mass in the right adnexa.")).toEqual([
+    expect(rules("The report mentions a mass in the right adnexa.")).toEqual([
       "settled_as_current",
     ]);
     expect(rules("The report of 24 Mar 2025 settles the mass line.")).toEqual([]);
-    expect(rules("The later ultrasound shows no mass.")).toEqual([]);
+    expect(rules("The later report shows no mass.")).toEqual([]);
   });
 
   test("a sentence that names a settled marker as current is rejected", () => {
@@ -161,13 +250,132 @@ describe("validateFindingBody", () => {
     expect(problems.map(({ rule }) => rule)).toEqual(["settled_as_current"]);
   });
 
+  test.each([
+    ["tc_hdl_ratio", "Total cholesterol to HDL ratio", "TC/HDL"],
+    ["ldl_hdl_ratio", "LDL to HDL ratio", "LDL/HDL"],
+  ])("a settled %s is checked by both catalog names", (markerKey, name, shortName) => {
+    const keys = new Set([markerKey, "tsh"]);
+    const rules = (body: string, key = markerKey) =>
+      validateFindingBody({ body, citedKeys: [key] }, keys, [
+        { markerKey, subject: markerKey, alertKeys: [] },
+      ]).map(({ rule }) => rule);
+    expect(rules(`${name} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`${shortName} is high.`)).toEqual(["settled_as_current"]);
+    expect(rules(`The later report settles ${shortName}.`)).toEqual([]);
+    expect(rules("Thyroid stimulating hormone is high.", "tsh")).toEqual([]);
+  });
+
+  test.each([
+    ["tc_hdl_ratio", "TC HDL ratio"],
+    ["tc_hdl_ratio", "Chol HDL ratio"],
+    ["tg_hdl_ratio", "TG HDL"],
+    ["ldl_hdl_ratio", "LDL HDL ratio"],
+    ["ast_alt_ratio", "De Ritis ratio"],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio"],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio"],
+    ["ast_alt_ratio", "SGOT/SGPT ratio"],
+    ["albumin_globulin_ratio", "Albumin/globulin ratio"],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio"],
+    ["tc_hdl_ratio", "Cholesterol:HDL ratio"],
+  ])("a settled %s is also checked as %s", (markerKey, name) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(`${name} is high.`, settled)).toBe(true);
+    expect(statesSettledAsCurrent(`The report settles ${name}.`, settled)).toBe(false);
+  });
+
+  test.each<[string, string, boolean]>([
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol/HDL ratio is high.", false],
+    ["tc_hdl_ratio", "LDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Non-HDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "VLDL cholesterol HDL ratio is high.", false],
+    ["tc_hdl_ratio", "Cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Total cholesterol/HDL ratio is high.", true],
+    ["tc_hdl_ratio", "Chol HDL ratio is high.", true],
+    ["tc_hdl_ratio", "LDL cholesterol/HDL ratio and Chol HDL ratio are high.", true],
+    ["bun_creatinine_ratio", "BUN/creatinine are optimal.", false],
+    ["urea_creatinine_ratio", "Urea/creatinine are optimal.", false],
+    ["ast_alt_ratio", "SGOT/SGPT are optimal.", false],
+    ["ast_alt_ratio", "SGOT:SGPT are optimal.", false],
+    ["bun_creatinine_ratio", "BUN/creatinine ratio is high.", true],
+    ["urea_creatinine_ratio", "Urea/creatinine ratio is high.", true],
+    ["ast_alt_ratio", "SGOT:SGPT ratio is high.", true],
+  ])("a settled %s matches %s only when expected (%s)", (markerKey, body, matches) => {
+    const settled = [{ markerKey, subject: markerKey, alertKeys: [] }];
+    expect(statesSettledAsCurrent(body, settled)).toBe(matches);
+  });
+
+  test("a g/dL unit does not state a settled albumin to globulin ratio", () => {
+    const markerKey = "albumin_globulin_ratio";
+    const settled = [{ markerKey, subject: "Albumin to globulin ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("Hemoglobin has a g/dL unit.", settled)).toBe(false);
+  });
+
+  test("a list of markers does not state a settled LDL to HDL ratio", () => {
+    const settled = [{ markerKey: "ldl_hdl_ratio", subject: "LDL to HDL ratio", alertKeys: [] }];
+    expect(statesSettledAsCurrent("LDL, HDL and triglycerides", settled)).toBe(false);
+  });
+
+  test.each([
+    ["ast", "AST (SGOT)", "ast_alt_ratio", "AST to ALT ratio is 1.2."],
+    ["alt", "ALT (SGPT)", "alt", "ALT is 80 U/L."],
+  ])("a settled %s still permits its short name", (markerKey, subject, key, body) => {
+    expect(
+      validateFindingBody({ body, citedKeys: [key] }, new Set([key, markerKey]), [
+        { markerKey, subject, alertKeys: [] },
+      ]),
+    ).toEqual([]);
+  });
+
   test("the example bodies in the prompt pass every rule", () => {
     const keys = new Set([...allowed, "study_1"]);
     for (const example of findingExamples) expect(validateFindingBody(example, keys)).toEqual([]);
   });
+
+  test("the study example leaves scan wording to the engine", () => {
+    const studies = findingExamples.filter(({ citedKeys }) => citedKeys.includes("study_1"));
+    expect(studies.length).toBeGreaterThan(0);
+    for (const { body } of studies) {
+      expect(body).not.toMatch(
+        /\b(scans?|ultrasounds?|fatty\s+liver|stones?|steatosis|calculus|CT)\b/i,
+      );
+    }
+  });
+
+  test("the old study example fails even with valid citations and marker values", () => {
+    const example = {
+      ...liverBody,
+      body: "The ultrasound shows grade I fatty liver. Your triglycerides and HbA1c are optimal.",
+    };
+    expect(validateFindingBody(example, scanKeys).map(({ rule }) => rule)).toEqual(["scan_claim"]);
+  });
 });
 
 describe("writeFindings", () => {
+  test("the system prompt directs Claude to attribute printed text to the scan report", async () => {
+    edge.create.mockResolvedValueOnce(toolUse([{ ...liverBody, number: 1 }]));
+    await writeFindings([liver], [visit], stepUsage("claude-haiku-5-5"));
+    expect(request(0).system[0]?.text).toContain("The scan report prints");
+    expect(request(0).system[0]?.text).toMatch(/^13\..*\b(anything|measurements?)\b/im);
+  });
+
+  test("after one retry missing bodies use their own fallback or disappear", async () => {
+    edge.create.mockResolvedValue(toolUse([liverBody]));
+    const usage: FindingsUsage = stepUsage("stub");
+
+    const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+    expect(edge.create).toHaveBeenCalledTimes(2);
+    expect(request(1).messages[0]?.content[1]?.text).toBe(
+      "We rejected these bodies. Write a new body for each one that passes every rule.\n" +
+        "1. You wrote no body for it.\n3. You wrote no body for it.\n" +
+        "Call write_findings with only these findings: 1, 3.",
+    );
+    expect(findings.map(({ body }) => body)).toEqual([liverBody.body, settledAlert.fallback]);
+    expect(usage).toMatchObject({ dropped: 2, rejections: Array(4).fill("missing") });
+  });
+
   test("each finding gets its body, the method note and the engine title and keys", async () => {
     edge.create.mockResolvedValueOnce(toolUse([tshBody, liverBody]));
     const usage: FindingsUsage = stepUsage("claude-haiku-5-5");
@@ -196,7 +404,7 @@ describe("writeFindings", () => {
     expect(usage.rejections).toBeUndefined();
     expect(request(0).system[0]?.cache_control).toEqual({ type: "ephemeral" });
     const [facts] = request(0).messages[0]!.content;
-    expect(facts?.text).toContain("Finding 2: Fatty liver on the scan");
+    expect(facts?.text).toContain("Finding 2: Scan report mentions a fatty liver");
     expect(facts?.text).toContain("Cite list: triglycerides, hba1c, study_1");
     expect(facts?.text).not.toContain(studyId);
   });
@@ -214,6 +422,60 @@ describe("writeFindings", () => {
     expect(request(1).messages[0]!.content[1]?.text).toContain(
       "Call write_findings with only these findings: 1.",
     );
+  });
+
+  test.each([1, 2])("a settlement rejection on try %i keeps the open finding", async (attempt) => {
+    const rejected = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+    edge.create
+      .mockResolvedValueOnce(toolUse(attempt === 1 ? [rejected] : []))
+      .mockResolvedValueOnce(toolUse(attempt === 2 ? [rejected] : []));
+    const usage: FindingsUsage = stepUsage("stub");
+    const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+    expect(usage.rejections).toContain("settled_as_current");
+    expect(findings.map(({ body }) => body)).toEqual([
+      `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+      settledAlert.fallback,
+    ]);
+  });
+
+  const rejectedBody = { ...tshBody, body: "The report mentions a mass in the right adnexa." };
+  test.each([
+    ["throws", new Anthropic.APIConnectionTimeoutError()],
+    ["returns no bodies", toolUse([])],
+    ["fails validation again", toolUse([rejectedBody])],
+    ["has invalid tool input", toolUse([{ ...tshBody, body: "" }])],
+  ])(
+    "a passing finding and an open finding rejected as settled survive when the retry %s",
+    async (_, retry) => {
+      edge.create.mockResolvedValueOnce(toolUse([rejectedBody, liverBody]));
+      if (retry instanceof Error) edge.create.mockRejectedValueOnce(retry);
+      else edge.create.mockResolvedValueOnce(retry);
+
+      const usage: FindingsUsage = stepUsage("stub");
+      const findings = await writeFindings([tsh, liver, settledAlert], [visit], usage);
+
+      expect(usage.failed).toBe(retry instanceof Error ? 1 : undefined);
+
+      expect(edge.create).toHaveBeenCalledTimes(2);
+      expect(findings.map(({ body }) => body)).toEqual([
+        `This report has this result. Ask your doctor about this result. ${tsh.note}`,
+        liverBody.body,
+        settledAlert.fallback,
+      ]);
+    },
+  );
+
+  test("a new findings write clears a previous failure even with no drafts", async () => {
+    const usage: FindingsUsage = { ...stepUsage("stub"), failed: 1 };
+    await writeFindings([], [visit], usage);
+    expect(usage.failed).toBeUndefined();
+  });
+
+  test("a lost job claim on the retry still stops the write", async () => {
+    const error = new ClaimLostError("missing");
+    edge.create.mockResolvedValueOnce(toolUse([liverBody])).mockRejectedValueOnce(error);
+    await expect(writeFindings([tsh, liver], [visit], stepUsage("stub"))).rejects.toBe(error);
   });
 
   test("a body that fails twice drops its finding and keeps the others", async () => {
@@ -239,10 +501,10 @@ describe("writeFindings", () => {
     expect(usage.rejections).toEqual(["missing"]);
   });
 
-  test("a settled finding reaches the prompt as settled, and a body that calls it current is retried", async () => {
+  test("a settled finding stores the fallback even after a valid retry", async () => {
     const current = {
       number: 3,
-      body: "The ultrasound shows a mass in the right adnexa.",
+      body: "The report mentions a mass in the right adnexa.",
       citedKeys: ["study_1"],
     };
     const fixed = {
@@ -263,7 +525,7 @@ describe("writeFindings", () => {
       "A finding marked settled is not a current result.",
     );
     expect(usage.rejections).toEqual(["settled_as_current"]);
-    expect(findings.at(-1)?.body).toBe(fixed.body);
+    expect(findings.at(-1)?.body).toBe(settledAlert.fallback);
   });
 
   test("no drafts make no call", async () => {

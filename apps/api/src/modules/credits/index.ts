@@ -1,12 +1,13 @@
 export {
   assertCanAddReport,
+  assertCanRetryReport,
   assertQuestionLeft,
   chargeReport,
-  getCreditBalance,
+  getCreditSummary,
   getQuestionsLeft,
-  getQuestionState,
   grantCredits,
   questionsLeftOf,
   refundReport,
+  skipReportJob,
   takeQuestionPack,
 } from "./credits.service.js";

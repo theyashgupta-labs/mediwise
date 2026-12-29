@@ -20,7 +20,7 @@ const total = (kind: string, events: number, credits: number, amountPaise = 0) =
 });
 const event = (
   id: string,
-  userId: string,
+  userId: string | null,
   kind: string,
   credits: number | null,
   amountPaise: number | null = null,
@@ -50,7 +50,11 @@ const history = {
   },
   eventLimit: 200,
 };
-const failed = [{ id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream" }];
+const failed = [
+  { id: failedId, createdAt: "2026-10-14T05:00:00.000Z", errorClass: "upstream", canRetry: true },
+  { id: "r2", createdAt: "2026-10-14T04:00:00.000Z", errorClass: "daily_limit", canRetry: true },
+  { id: "r3", createdAt: "2026-10-14T03:00:00.000Z", errorClass: "read_stopped", canRetry: true },
+].map((report) => ({ ...report, failedSteps: [] }));
 
 const shell = { "GET /me": () => me, "GET /profiles": () => [selfProfile] };
 const admin = {
@@ -68,7 +72,9 @@ test("a user who is not the admin gets not found on /admin", async () => {
   });
   await renderApp("/admin");
 
-  expect(await screen.findByRole("heading", { name: "We could not find this page" })).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not find this page" }),
+  ).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByText("Operator")).toBeNull();
 });
@@ -91,9 +97,26 @@ test("the admin sees report credits and question packs apart, every amount in ru
   const packEvents = within(main()).getByTestId("admin-question-packs-events");
   expect(within(packEvents).getByText("Question used")).toBeTruthy();
   expect(within(main()).getByText("Upstream or network error")).toBeTruthy();
+  expect(within(main()).getByText("Daily read limit reached")).toBeTruthy();
+  expect(within(main()).getByText("Report not readable")).toBeTruthy();
   expect(main().textContent).not.toContain("$");
   expect(within(main()).queryByText(/Claude spend|cost per read/i)).toBeNull();
   expect(within(main()).queryByText(selfProfile.name)).toBeNull();
+});
+
+test("a credit event for a deleted account shows Deleted account without a filter button", async () => {
+  fakeNetwork({
+    ...admin,
+    "GET /admin/credits": () => ({
+      ...history,
+      reportCredits: { ...history.reportCredits, events: [event("e5", null, "upload", -1)] },
+    }),
+  });
+  await renderApp("/admin");
+
+  const table = await screen.findByTestId("admin-report-credits-events");
+  expect(within(table).getByText("Deleted account")).toBeTruthy();
+  expect(within(table).queryByRole("button")).toBeNull();
 });
 
 test("an event table shows the 10 newest rows and a Show all button that shows the rest", async () => {
@@ -152,10 +175,15 @@ test("the date filters and a click on a user ask for that range and that user", 
       `/admin/credits?from=2026-10-01&to=2026-10-14&userId=${userB}`,
     ),
   );
-  await userEvent.click(screen.getByTestId("admin-user-filter"));
-  await waitFor(() =>
-    expect(requests.at(-1)?.path).toBe("/admin/credits?from=2026-10-01&to=2026-10-14"),
-  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+  try {
+    await userEvent.click(screen.getByTestId("admin-user-filter"));
+    await waitFor(() =>
+      expect(requests.at(-1)?.path).toBe("/admin/credits?from=2026-10-01&to=2026-10-14"),
+    );
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("re-read on a failed report calls the admin retry and loads the failed reads again", async () => {
@@ -187,4 +215,18 @@ test("a 404 on a refetch after the admin right goes away shows not found with a 
   expect(await screen.findByRole("heading", { name: "We could not find this page" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Go to Home" }).getAttribute("href")).toBe("/");
   expect(screen.queryByRole("heading", { name: "Operator" })).toBeNull();
+});
+
+test("a failed admin request has a page heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/credits": () => problem(500) });
+  await renderApp("/admin");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "The credit history did not load." }),
+  ).toBeTruthy();
+});
+
+test("the failed reads error stays inline under the admin heading", async () => {
+  fakeNetwork({ ...admin, "GET /admin/failed-reports": () => problem(500) });
+  await renderApp("/admin");
+  expect((await screen.findByText("The failed reads did not load.")).tagName).toBe("P");
 });

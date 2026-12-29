@@ -1,0 +1,81 @@
+{
+  "markers": [
+    {
+      "markerKey": "hemoglobin",
+      "value": 12.5,
+      "unit": "g/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 13,
+        "optimalHigh": 16.5,
+        "watchLow": 11,
+        "watchHigh": 18.5,
+        "source": "whoAnaemia2024"
+      },
+      "deviation": -0.143
+    },
+    {
+      "markerKey": "zinc",
+      "value": 72,
+      "unit": "µg/dL",
+      "status": "watch",
+      "calibrated": {
+        "optimalLow": 74,
+        "optimalHigh": null,
+        "watchLow": 61,
+        "watchHigh": null,
+        "source": "izincg2012"
+      },
+      "deviation": -0.027
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 50,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": 60,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": 60
+    },
+    "coverage": {
+      "measured": 1,
+      "core": 16,
+      "pct": 6
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "verdict": "0 of 2 markers sit in your calibrated ranges. Hemoglobin is the one to move first.",
+  "moveFirst": [
+    {
+      "markerKey": "hemoglobin",
+      "severity": "out_of_optimal",
+      "reason": "Hemoglobin is 12.5 g/dL, below your optimal range of 13 to 16.5 g/dL."
+    },
+    {
+      "markerKey": "zinc",
+      "severity": "out_of_optimal",
+      "reason": "Zinc is 72 µg/dL, below your optimal range of 74 µg/dL or more."
+    }
+  ],
+  "followUps": [],
+  "patterns": [],
+  "doctorQuestions": []
+}

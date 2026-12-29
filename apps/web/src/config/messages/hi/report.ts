@@ -8,9 +8,7 @@ export const report: Messages["report"] = {
   loadError: "हम यह रिपोर्ट लोड नहीं कर सके।",
   readError: "हम यह रिपोर्ट पढ़ नहीं सके।",
   deleted: review("हमने रिपोर्ट हटा दी।"),
-  dateAmbiguous: review(
-    "रिपोर्ट की तारीख जाँचें। लैब ने इसे ऐसे छापा है कि इसे दो तरह से पढ़ा जा सकता है।",
-  ),
+  dateAmbiguous: review("रिपोर्ट की तारीख जाँचें। लैब ने इसे ऐसे छापा है कि इसे दो तरह से पढ़ा जा सकता है।"),
   compare: "रिपोर्ट की तुलना करें",
   export: "डॉक्टर के लिए एक्सपोर्ट करें",
   delete: "रिपोर्ट हटाएँ",
@@ -35,12 +33,8 @@ export const report: Messages["report"] = {
   summary: {
     score: (score: number | null) => `आपका स्कोर ${score} है।`,
     coverage: (panel: string, measured: number, core: number) =>
-      review(
-        `${panel}, ${formatCount("hi", core)} में से ${formatCount("hi", measured)} मुख्य मार्कर`,
-      ),
-    verdictHint: review(
-      "यह वाक्य सिर्फ़ आपके स्कोर के वे मार्कर गिनता है जिनकी कैलिब्रेटेड रेंज है। रिपोर्ट का नाम सभी मार्कर गिनता है।",
-    ),
+      review(`${panel}, ${formatCount("hi", core)} में से ${formatCount("hi", measured)} मुख्य मार्कर`),
+    verdictHint: review("इस वाक्य और रिपोर्ट के नाम में मार्करों की गिनती अलग हो सकती है।"),
     capped: (measured: number, core: number) =>
       review(
         `हमने स्कोर की ऊपरी सीमा तय की। इस रिपोर्ट में ${formatCount("hi", core)} में से ${formatCount("hi", measured)} मुख्य मार्कर हैं।`,
@@ -96,9 +90,7 @@ export const report: Messages["report"] = {
       "बाद की एक रिपोर्ट इन नतीजों का जवाब देती है। हर लाइन छपी हुई रिपोर्ट से ली गई है।",
     ),
     settledBy: (date: string, lab: string | null) =>
-      review(
-        lab ? `${date} की ${lab} रिपोर्ट ने इसे तय किया।` : `${date} की रिपोर्ट ने इसे तय किया।`,
-      ),
+      review(lab ? `${date} की ${lab} रिपोर्ट ने इसे तय किया।` : `${date} की रिपोर्ट ने इसे तय किया।`),
   },
   sequence: {
     confirmedBy: (date: string, lab: string | null) =>
@@ -110,6 +102,7 @@ export const report: Messages["report"] = {
     steps: "तारीख के क्रम में नतीजे",
   },
   links: {
+    loadError: "हम आपकी सभी रिपोर्ट लोड नहीं कर सके।",
     title: "जुड़ी हुई रिपोर्ट",
     description: review(
       "किसी रिपोर्ट की दोबारा जाँच या दूसरी राय। बाद की रिपोर्ट पहले की रिपोर्ट की किसी लाइन को तय कर सकती है।",
@@ -121,9 +114,7 @@ export const report: Messages["report"] = {
     proposed: review(
       "MediWise ने यह जोड़ी ढूँढी। अगर बाद की रिपोर्ट वही जाँच दोहराती है, तो इसकी पुष्टि करें।",
     ),
-    detected: review(
-      "दोनों रिपोर्ट में 90 दिन के अंदर एक ही जाँच है। इसलिए MediWise ने इन्हें जोड़ा।",
-    ),
+    detected: review("दोनों रिपोर्ट में 90 दिन के अंदर एक ही जाँच है। इसलिए MediWise ने इन्हें जोड़ा।"),
     undo: "लिंक हटाएँ",
     confirm: "लिंक की पुष्टि करें",
     dismiss: "लिंक हटाएँ",
@@ -161,7 +152,7 @@ export const report: Messages["report"] = {
     },
   },
   unmeasured: {
-    empty: review("इस रिपोर्ट में हर मुख्य मार्कर है।"),
+    empty: review("MediWise इस रिपोर्ट के लिए कोई और मार्कर नहीं सुझाता है।"),
     intro: review(
       "इस रिपोर्ट में ये मार्कर नहीं हैं। ज़्यादा मार्कर वाली रिपोर्ट से आपका स्कोर ज़्यादा सटीक होता है।",
     ),
@@ -175,6 +166,7 @@ export const report: Messages["report"] = {
   },
   markers: {
     all: "सभी",
+    unreadLabRange: review("MediWise इस नतीजे की लैब रेंज नहीं पढ़ सका।"),
     filterLabel: "मार्कर फ़िल्टर करें",
     shown: "मार्कर दिख रहे हैं",
     noneInFilter: review("इस रिपोर्ट के किसी मार्कर की यह स्थिति नहीं है।"),
@@ -233,9 +225,8 @@ export const report: Messages["report"] = {
   },
   deleteDialog: {
     title: "यह रिपोर्ट हटाएँ?",
-    description: review(
-      "इससे रिपोर्ट, उसकी फ़ाइलें और उसके मान हट जाएँगे। आप इसे वापस नहीं ला सकते।",
-    ),
+    description: review("इससे रिपोर्ट, उसकी फ़ाइलें और उसके मान हट जाएँगे। आप इसे वापस नहीं ला सकते।"),
+    savedAnswers: review("जब तक आप चैट साफ़ नहीं करते, सहायक के सहेजे गए सवाल और उत्तर बने रहते हैं।"),
     cancel: "रद्द करें",
     deleting: "हटाई जा रही है",
     confirm: "हटाएँ",

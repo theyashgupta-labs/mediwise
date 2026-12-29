@@ -1,30 +1,45 @@
-import { derived, markers, studyMarkers } from "@mediwise/engine";
+import { catalogWithStudiesByKey, isReversedRange } from "@mediwise/engine";
 import {
   guardianMessage,
   isMinor,
+  maxProfileNameLength,
   maxProfilesPerUser,
   type ProfileInput,
   type ProfileUpdate,
 } from "@mediwise/shared";
 import { AppError } from "../../common/errors.js";
-import { isVital } from "../studies/index.js";
+import { savedReportPages, uncheckedReportMessage } from "../reports/index.js";
+import { isVital, shownRange } from "../studies/index.js";
+import { purgePendingSaves } from "../spend/index.js";
 import { drainStorageDeletions } from "../storage-deletions/index.js";
 import * as repo from "./profiles.repo.js";
 
+export function limitProfileName(name: string) {
+  return name
+    .slice(0, maxProfileNameLength)
+    .replace(/[\uD800-\uDBFF]$/u, "")
+    .trimEnd();
+}
+
 /** Use the email prefix as a temporary name when Google supplies none. */
 export async function ensureSelfProfile(userId: string, email: string, name?: string) {
-  await repo.insertSelfProfileIfMissing(userId, name || email.split("@")[0] || userId);
+  const initialName = name || email.split("@")[0] || userId;
+  await repo.insertSelfProfileIfMissing(userId, limitProfileName(initialName));
 }
 
 /** Profile lists may load before /me creates the self profile. */
 export async function listProfiles(userId: string, email: string, name?: string) {
   await ensureSelfProfile(userId, email, name);
-  return repo.listProfilesByOwner(userId);
+  const rows = await repo.listProfilesByOwner(userId);
+  return rows.map(({ exportReports, ...profile }) => {
+    const warnings = exportReports?.filter((row) => savedReportPages(row).unchecked).length ?? 0;
+    return { ...profile, valueCount: profile.valueCount + warnings };
+  });
 }
 
 /** The plan limit tolerates concurrent inserts taking seven profiles to nine. */
 export async function createProfile(userId: string, input: ProfileInput) {
-  if (input.relation === "self") throw new AppError(409, "You already have a self profile");
+  if (input.relation === "self") throw new AppError(409, "You already have your own profile");
   if ((await repo.countProfilesByOwner(userId)) >= maxProfilesPerUser) {
     throw new AppError(409, `You can have up to ${maxProfilesPerUser} profiles`);
   }
@@ -41,7 +56,7 @@ export async function createProfile(userId: string, input: ProfileInput) {
 export async function updateProfile(userId: string, id: string, input: ProfileUpdate) {
   const profile = await getOwnedProfile(userId, id);
   if (input.relation && (input.relation === "self") !== profile.isSelf) {
-    throw new AppError(409, "The self relation cannot change");
+    throw new AppError(409, "You cannot change a relation to “You” or from “You”");
   }
   const { permissionConfirmed, guardianConfirmed, ...fields } = input;
   const changes: Partial<repo.ProfileValues> = { ...fields };
@@ -82,8 +97,9 @@ function consentChanges(
 
 export async function deleteProfile(userId: string, id: string) {
   const profile = await getOwnedProfile(userId, id);
-  if (profile.isSelf) throw new AppError(409, "You cannot remove the self profile");
+  if (profile.isSelf) throw new AppError(409, "You cannot remove your own profile");
   await repo.deleteProfile(userId, id);
+  purgePendingSaves(id);
   await drainStorageDeletions();
 }
 
@@ -109,9 +125,6 @@ const csvHeader = [
   "Visit ID",
   "Report ID",
 ];
-const catalogNames = new Map(
-  [...markers, ...derived, ...studyMarkers].map((entry) => [entry.key, entry.name]),
-);
 
 type Cell = string | number | null | undefined;
 type ExportReport = {
@@ -133,6 +146,7 @@ function csvField(cell: Cell) {
 }
 
 function rangeText(low: number | null, high: number | null) {
+  if (isReversedRange(low, high)) return null;
   if (low !== null && high !== null) return `${low} to ${high}`;
   if (low !== null) return `> ${low}`;
   if (high !== null) return `< ${high}`;
@@ -152,32 +166,39 @@ function reportCells(report: ExportReport) {
 /** A profile has only a few thousand values, so the CSV fits in memory. */
 export async function exportProfileCsv(userId: string, id: string) {
   await getOwnedProfile(userId, id);
-  const { noteRows, markerRows, studyRows, measurementRows } = await repo.listExportRows(
+  const { reportRows, markerRows, studyRows, measurementRows } = await repo.listExportRows(
     userId,
     id,
   );
   const rows = [
-    ...noteRows.map((row) => ({
-      ...reportCells(row),
-      type: "note",
-      key: null,
-      name: null,
-      value: row.note,
-      unit: null,
-      status: null,
-      printedRange: null,
-      calibratedRange: null,
-    })),
+    ...reportRows.flatMap((row) => {
+      const cells = {
+        ...reportCells(row),
+        key: null,
+        name: null,
+        unit: null,
+        status: null,
+        printedRange: null,
+        calibratedRange: null,
+      };
+      const lines = [];
+      const { unchecked, uncheckedCause } = savedReportPages(row);
+      if (unchecked) {
+        lines.push({ ...cells, type: "warning", value: uncheckedReportMessage(uncheckedCause) });
+      }
+      if (row.note !== null) lines.push({ ...cells, type: "note", value: row.note });
+      return lines;
+    }),
     ...markerRows.map((row) => ({
       ...reportCells(row),
       type: row.markerKey && isVital(row.markerKey) ? "vital" : "marker",
       key: row.markerKey,
-      name: (row.markerKey && catalogNames.get(row.markerKey)) || row.rawName,
+      name: (row.markerKey && catalogWithStudiesByKey.get(row.markerKey)?.name) || row.rawName,
       value: row.value ?? row.valueText,
       unit: row.unit,
       status: row.status,
       printedRange: rangeText(row.labRangeLow, row.labRangeHigh),
-      calibratedRange: rangeText(row.calibratedLow, row.calibratedHigh),
+      calibratedRange: row.status ? rangeText(row.calibratedLow, row.calibratedHigh) : null,
     })),
     ...studyRows.map((row) => ({
       ...reportCells(row),
@@ -194,11 +215,11 @@ export async function exportProfileCsv(userId: string, id: string) {
       ...reportCells(row),
       type: "study measurement",
       key: row.key,
-      name: catalogNames.get(row.key) ?? row.key,
+      name: catalogWithStudiesByKey.get(row.key)?.name ?? row.key,
       value: row.value ?? row.valueText,
       unit: row.unit,
       status: row.status,
-      printedRange: row.printedRange,
+      printedRange: shownRange(row.printedRange),
       calibratedRange: null,
     })),
   ].sort(

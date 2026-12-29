@@ -1,6 +1,16 @@
 import { describe, expect, test } from "vitest";
 import { findMarker } from "./catalog/index.js";
-import { assess, deviation, matchRange, selectRange, trendDirection } from "./status.js";
+import { buildAttention, runEngine, type AttentionVisit } from "./index.js";
+import { normaliseValues } from "./normalise.js";
+import {
+  assess,
+  deviation,
+  matchRange,
+  rowTrendDirection,
+  selectRange,
+  showExtraWhiteCell,
+  trendDirection,
+} from "./status.js";
 import type { CalibratedRange, EngineProfile, MarkerStatus } from "./types.js";
 
 const adult: EngineProfile = { ageYears: 40, sex: "male", ancestry: "european" };
@@ -15,6 +25,28 @@ function status(rawName: string, value: number, profile = adult, labRange?: Cali
     profile,
   ).result;
 }
+
+test("only status determines whether to show an extra white cell with reversed bounds", () => {
+  const row = { markerKey: "neutrophils_pct", value: 55, labRangeLow: 70, labRangeHigh: 40 };
+  expect(showExtraWhiteCell({ ...row, status: "optimal" })).toBe(false);
+  expect(showExtraWhiteCell({ ...row, status: "watch" })).toBe(true);
+  expect(showExtraWhiteCell({ ...row, status: "risk" })).toBe(true);
+  expect(showExtraWhiteCell({ ...row, status: null })).toBe(true);
+});
+
+test("a reversed lab range preserves a text rule's watch status", () => {
+  const reading = { rawName: "Anti Hbs Titre", value: "<2.0" };
+  // Exercise the text rule without a catalog range taking precedence.
+  const entry = { ...findMarker(reading.rawName)!, ranges: [] };
+  const baseline = normaliseValues([reading]).normalised[0]!;
+  const reversed = normaliseValues([{ ...reading, labLow: 30, labHigh: 13 }]).normalised[0]!;
+  const expected = assess({ ...baseline, entry }, adult).result.status;
+  expect(expected).toBe("watch");
+  expect(assess({ ...reversed, entry }, adult)).toMatchObject({
+    unreadableLabRange: true,
+    result: { status: expected },
+  });
+});
 
 describe("selectRange", () => {
   test("an ancestry range wins over the general range", () => {
@@ -55,6 +87,19 @@ describe("assess", () => {
     expect(status("ldl", 90).status).toBe("optimal");
     expect(status("ldl", 140).status).toBe("watch");
     expect(status("ldl", 140, southAsian).status).toBe("risk");
+  });
+
+  test("a value outside its printed range loses only an optimal assessment", () => {
+    const reading = (value: number, outsidePrintedRange = true, profile = adult) => {
+      const { normalised } = normaliseValues([
+        { rawName: "LDL cholesterol", value, unit: ldl.unit, outsidePrintedRange },
+      ]);
+      return assess(normalised[0]!, profile).result;
+    };
+    expect(reading(90)).toMatchObject({ status: "unknown", calibrated: null, deviation: 0 });
+    expect(reading(90, false).status).toBe("optimal");
+    expect(reading(140)).toEqual(reading(140, false));
+    expect(reading(140, true, southAsian)).toEqual(reading(140, false, southAsian));
   });
 
   test("a value with no calibrated range uses the lab range", () => {
@@ -124,18 +169,129 @@ describe("deviation", () => {
     expect(deviation(135, closed)).toBe(0.5);
   });
 
+  test("a value just below the optimal bound keeps a negative deviation", () => {
+    expect(deviation(29.99, closed)).toBe(-0.001);
+  });
+
+  test("a value just above the optimal bound keeps a positive deviation", () => {
+    expect(deviation(100.01, closed)).toBe(0.001);
+  });
+
   test("a one-sided range measures against the bound itself", () => {
     expect(deviation(150, { ...closed, optimalLow: null })).toBe(0.5);
   });
+
+  test.each([
+    [20, 30, 13, 0.588],
+    [5, 30, 13, -1.471],
+    [50, 30, 13, 2.176],
+    [0.5, 0, 0, Infinity],
+    [-0.5, 0, 0, -Infinity],
+  ])(
+    "deviation preserves magnitude and the outside direction for %s (%s to %s)",
+    (value, optimalLow, optimalHigh, expected) => {
+      expect(deviation(value, { optimalLow, optimalHigh })).toBe(expected);
+    },
+  );
 });
 
+test("urgent hemoglobin keeps worsening in gm% without sex or lab ranges", () => {
+  const profile = { ageYears: 35, sex: "other", ancestry: "unknown" } as const;
+  const visits = [6.4, 6, 5].map((value, index): AttentionVisit => {
+    const unit = index === 2 ? "gm%" : "g/dL";
+    const values = [{ rawName: "Hemoglobin", value, unit }];
+    const result = runEngine({ profile, values }).markers[0]!;
+    expect(result.calibrated).toBeNull();
+    return {
+      reportId: String(index),
+      date: `2026-01-0${index + 1}`,
+      markers: [
+        {
+          markerKey: result.markerKey,
+          value,
+          valueText: null,
+          unit: result.unit,
+          status: result.status === "unknown" ? null : result.status,
+          calibratedLow: null,
+          calibratedHigh: null,
+        },
+      ],
+    };
+  });
+  expect(buildAttention(visits)).toMatchObject([
+    { unit: "gm%", direction: "worsening", previous: { value: 6 } },
+  ]);
+});
+
+test("unassessed ESR can improve without bounds", () => {
+  const row = { status: null, unit: "mm/hr", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(findMarker("esr")!, 60, 10, row)).toBe("improving");
+});
+
+test("unassessed pressure needs bounds to show improvement", () => {
+  const entry = findMarker("systolic")!;
+  const row = { status: null, unit: "mmHg", calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 118, 88, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 88, { ...row, status: "unknown" })).toBe("stable");
+  expect(rowTrendDirection(entry, 118, 130, row)).toBe("worsening");
+  expect(rowTrendDirection(entry, 130, 118, row, { low: null, high: 119 })).toBe("improving");
+});
+
+test.each([
+  ["calcium", 9.5, 14, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 14, 5.5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 5.5, 5, "risk", "mg/dL", null, "worsening"],
+  ["calcium", 5.5, 5.46, "risk", "mg/dL", null, "stable"],
+  ["calcium", 5, 5.5, "risk", "mg/dL", null, "stable"],
+  ["calcium", 9.5, 5.5, "watch", "mg/dL", null, "stable"],
+  ["calcium", 9.5, 5.5, "risk", "mg/dL", 10, "worsening"],
+  ["fasting glucose", 125, 50, "risk", "mg/dL", 99, "worsening"],
+  ["calcium", 2.4, 2, "risk", "mmol/L", null, "stable"],
+  ["phosphorus", 4, 1, "risk", "mg/dL", null, "stable"],
+] as const)(
+  "%s moving from %s to %s with %s status in %s and upper bound %s reads %s",
+  (name, from, to, status, unit, calibratedHigh, expected) => {
+    const row = { status, unit, calibratedLow: null, calibratedHigh };
+    expect(rowTrendDirection(findMarker(name)!, from, to, row)).toBe(expected);
+  },
+);
+
 describe("trendDirection", () => {
+  test.each([
+    [14, 5.5, 8.6, 10.2],
+    [6.5, 2.5, 3.5, 5],
+    [125, 50, 70, 99],
+    [14, 8.5, 8.6, 10.2],
+    [5.5, 10.3, 8.6, 10.2],
+    [4, 0, 1, 3],
+  ])("a swing from %s to %s across %s to %s worsens", (from, to, low, high) => {
+    expect(trendDirection("both", from, to, 1, { low, high })).toBe("worsening");
+  });
+
   const band = { low: 135, high: 145 };
+
+  test("a drop in HbA1c below reversed bounds is worsening", () => {
+    expect(trendDirection("high_is_bad", 5, 3.5, 1, { low: 6, high: 4 })).toBe("worsening");
+  });
+
+  test.each([
+    [20, 5, "worsening"],
+    [12, 5, "worsening"],
+    [5, 12, "stable"],
+    [50, 40, "stable"],
+  ] as const)("ferritin from %i to %i with reversed bounds is %s", (from, to, expected) => {
+    expect(trendDirection("both", from, to, 1, { low: 30, high: 13 })).toBe(expected);
+  });
 
   test("a marker that is bad both ways improves when it moves toward the optimal range", () => {
     expect(trendDirection("both", 130, 133, 0, band)).toBe("improving");
     expect(trendDirection("both", 150, 155, 0, band)).toBe("worsening");
     expect(trendDirection("both", 138, 142, 0, band)).toBe("stable");
+  });
+
+  test("urine creatinine worsens when it falls from 19.9 to 19.7", () => {
+    expect(trendDirection("both", 19.9, 19.7, 1, { low: 20, high: 300 })).toBe("worsening");
   });
 
   test("a move that stays inside the optimal range is stable, whatever the direction", () => {
@@ -157,9 +313,67 @@ describe("trendDirection", () => {
     expect(trendDirection("both", 131, 106, 0, open)).toBe("stable");
   });
 
+  test("a move is stable when the change rounds to zero or both values round alike", () => {
+    const range = { low: null, high: 99 };
+    expect(trendDirection("high_is_bad", 99.4, 99.6, 0, range)).toBe("stable");
+    expect(trendDirection("high_is_bad", 99.4, 100.4, 0, range)).toBe("worsening");
+    expect(trendDirection("high_is_bad", 99.6, 100.4, 0, range)).toBe("stable");
+    expect(trendDirection("both", 5.41, 5.45, 1, { low: 0.45, high: 4.12 })).toBe("stable");
+  });
+
   test("two values that look the same at the marker precision are stable", () => {
     const tsh = { low: 0.45, high: 4.12 };
     expect(trendDirection("both", 5.41, 5.44, 1, tsh)).toBe("stable");
     expect(trendDirection("both", 5.41, 5.46, 1, tsh)).toBe("worsening");
   });
+});
+
+test("lab-only ESR retains bounds only for a usable blood range", () => {
+  const read = (panel: string, doubtfulRange = false) =>
+    runEngine({
+      profile: { ...adult, sex: "other" },
+      values: [
+        { rawName: "ESR", unit: "mm/h", value: 10, labLow: 0, labHigh: 15, panel, doubtfulRange },
+      ],
+    }).markers[0];
+  expect(read("Blood")).toMatchObject({
+    status: "unknown",
+    calibrated: { optimalLow: 0, optimalHigh: 15, source: "lab" },
+  });
+  expect(read("Blood", true)).toMatchObject({ status: "unknown", calibrated: null });
+  expect(read("Pleural Fluid")).toMatchObject({ status: "unknown", calibrated: null });
+});
+
+test("an unchecked latest printed ESR cannot show improvement", () => {
+  const entry = findMarker("ESR")!;
+  const row = { unit: "mm/h", status: null, calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 25, 5, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 5, 25, row)).toBe("worsening");
+  expect(rowTrendDirection(entry, 25, 5, { ...row, unit: "mm/hr" })).toBe("improving");
+});
+
+test("only held counts lose an improving direction and keep a worsening direction", () => {
+  const row = { status: null, unit: "/cu.mm", calibratedLow: 4, calibratedHigh: 10 };
+  for (const name of ["WBC count", "Neutrophils"]) {
+    const entry = findMarker(name)!;
+    expect(rowTrendDirection(entry, 20, 8, row)).toBe("stable");
+    expect(rowTrendDirection(entry, 20, 25, row)).toBe("worsening");
+    expect(rowTrendDirection(entry, 20, 8, { ...row, status: "optimal" })).toBe("improving");
+  }
+  const pct = findMarker("Neutrophils")!;
+  expect(rowTrendDirection(pct, 20, 8, { ...row, unit: "%" })).toBe("improving");
+  expect(rowTrendDirection(ldl, 20, 8, row)).toBe("improving");
+});
+
+test("a held absolute eosinophil count without bounds can worsen but cannot improve", () => {
+  const entry = findMarker("Absolute eosinophil count")!;
+  const row = { status: null, unit: entry.unit, calibratedLow: null, calibratedHigh: null };
+  expect(rowTrendDirection(entry, 0.9, 0.3, row)).toBe("stable");
+  expect(rowTrendDirection(entry, 0.9, 1.2, row)).toBe("worsening");
+});
+
+test("a held WBC below the urgent floor still worsens", () => {
+  const entry = findMarker("WBC count")!;
+  const row = { status: null, unit: entry.unit, calibratedLow: 1, calibratedHigh: 10 };
+  expect(rowTrendDirection(entry, 20, 1.5, row)).toBe("worsening");
 });

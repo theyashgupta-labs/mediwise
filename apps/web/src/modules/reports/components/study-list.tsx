@@ -1,6 +1,7 @@
 import { ChevronDown, FileImage } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { reportMessages } from "@/config/messages/report";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { StatusBadge } from "@/common/components/status-badge";
 import { printedLines, studyTitle } from "../config/studies";
 import type { Study } from "../types";
@@ -12,36 +13,36 @@ type StudyListProps = {
   alertIds: Set<string>;
 };
 
-const dateOptions = { day: "numeric", month: "short", year: "numeric" } as const;
-
 function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
   const t = useT();
+  const reportText = reportMessages(t);
   const impressionLabels: Partial<Record<Study["kind"], string>> =
-    t.report.studies.impressionLabels;
+    reportText.studies.impressionLabels;
   const impression = printedLines(study.impression);
   const findings = printedLines(study.findings);
   const familyHistory = printedLines(study.familyHistory);
   const pathology = [
-    { label: t.report.studies.result, value: study.result },
-    { label: t.report.studies.specimen, value: study.specimen },
-    { label: t.report.studies.adequacy, value: study.adequacy },
+    { label: reportText.studies.result, value: study.result },
+    { label: reportText.studies.specimen, value: study.specimen },
+    { label: reportText.studies.adequacy, value: study.adequacy },
   ].filter((row) => row.value);
   const source = [
-    study.labName && t.report.labs([study.labName]),
-    study.performedAt && formatPlainDate(study.performedAt, dateOptions),
-    study.signedBy && t.report.studies.signedBy(study.signedBy),
-    study.fileName && t.report.studies.page(study.fileName, study.page),
+    study.labName && reportText.labs([study.labName]),
+    study.performedAt && formatShortPlainDate(study.performedAt),
+    study.signedBy && reportText.studies.signedBy(study.signedBy),
+    study.fileName && reportText.studies.page(study.fileName, study.page),
   ].filter(Boolean);
   return (
     <details
       id={`study-${study.id}`}
+      data-card
       className="group/study scroll-mt-28 rounded-xl border bg-card open:flex open:h-full open:flex-col"
     >
-      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl p-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1 space-y-1.5">
           <h4 className="text-sm font-medium text-muted-foreground">
             {studyTitle(study)}
-            <span> · {impressionLabels[study.kind] ?? t.report.studies.impression}</span>
+            <span> · {impressionLabels[study.kind] ?? reportText.studies.impression}</span>
           </h4>
           {impression.length > 0 ? (
             impression.map((line) => (
@@ -50,7 +51,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
               </p>
             ))
           ) : (
-            <p className="text-muted-foreground">{t.report.studies.noImpression}</p>
+            <p className="text-muted-foreground">{reportText.studies.noImpression}</p>
           )}
         </span>
         {alert && <StatusBadge status="risk" />}
@@ -71,7 +72,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
           </dl>
         )}
         {study.measurements.length > 0 && (
-          <ul className="divide-y rounded-xl border" aria-label={t.report.studies.measurements}>
+          <ul className="divide-y rounded-xl border" aria-label={reportText.studies.measurements}>
             {study.measurements.map((measurement) => (
               <li
                 key={measurement.key}
@@ -95,7 +96,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
         {findings.length > 0 && (
           <details className="text-sm">
             <summary className="cursor-pointer text-muted-foreground">
-              {t.report.studies.findings}
+              {reportText.studies.findings}
             </summary>
             <ul className="space-y-1 pt-2">
               {findings.map((line, index) => (
@@ -107,7 +108,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
         {familyHistory.length > 0 && (
           <details className="text-sm">
             <summary className="cursor-pointer text-muted-foreground">
-              {t.report.studies.familyHistory}
+              {reportText.studies.familyHistory}
             </summary>
             <ul className="space-y-1 pt-2">
               {familyHistory.map((line, index) => (
@@ -119,7 +120,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
         {study.filmName && (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <FileImage className="size-4 shrink-0" aria-hidden />
-            {t.report.studies.image(study.filmName)}
+            {reportText.studies.image(study.filmName)}
           </p>
         )}
         {source.length > 0 && (
@@ -133,7 +134,7 @@ function StudyCard({ study, alert }: { study: Study; alert: boolean }) {
 }
 
 export function StudyList({ studies, images, alertIds }: StudyListProps) {
-  const t = useT();
+  const t = reportMessages(useT());
   return (
     <ul className="grid items-start gap-3 md:grid-cols-2 2xl:grid-cols-3">
       {studies.map((study) => (
@@ -143,12 +144,15 @@ export function StudyList({ studies, images, alertIds }: StudyListProps) {
       ))}
       {images.map((name) => (
         <li key={name}>
-          <article className="flex h-full flex-col gap-2 rounded-xl border border-dashed bg-card p-5">
+          <article
+            data-card
+            className="flex h-full flex-col gap-2 rounded-xl border border-dashed bg-card p-5"
+          >
             <h4 className="flex items-center gap-2 font-semibold">
               <FileImage className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 truncate">{name}</span>
             </h4>
-            <p className="text-sm text-muted-foreground">{t.report.studies.imageOnly}</p>
+            <p className="text-sm text-muted-foreground">{t.studies.imageOnly}</p>
           </article>
         </li>
       ))}

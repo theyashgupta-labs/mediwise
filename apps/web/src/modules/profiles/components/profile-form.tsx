@@ -9,7 +9,9 @@ import {
 } from "@mediwise/shared";
 import { type Resolver, useForm, useWatch } from "react-hook-form";
 import type { z } from "zod";
+import { FormError } from "@/common/components/form-error";
 import { getT, useT } from "@/common/hooks/use-locale";
+import { profilesMessages } from "@/config/messages/profiles";
 import { Badge } from "@/components/ui/badge";
 import { CheckboxField } from "@/common/components/checkbox-field";
 import { Button } from "@/common/components/controls/button";
@@ -46,7 +48,7 @@ const memberRelations = relations.filter((relation) => relation !== "self");
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
-const englishErrors = messages.en.profiles.form.errors;
+const englishErrors = profilesMessages(messages.en).form.errors;
 const errorKeys = Object.keys(englishErrors) as (keyof typeof englishErrors)[];
 const validate = zodResolver(profileInputSchema);
 
@@ -62,7 +64,7 @@ const resolver: Resolver<ProfileFormValues, unknown, ProfileInput> = async (
   options,
 ) => {
   const result = await validate(values, context, options);
-  const local = getT().profiles.form.errors;
+  const local = profilesMessages(getT()).form.errors;
   for (const error of Object.values(result.errors)) {
     const key = errorKeys.find((name) => englishErrors[name] === error?.message);
     if (error && key) error.message = local[key];
@@ -117,8 +119,8 @@ export function ProfileForm({
   error,
   onSubmit,
 }: ProfileFormProps) {
-  const t = useT();
-  const text = t.profiles.form;
+  const t = profilesMessages(useT());
+  const text = t.form;
   const form = useForm<ProfileFormValues, unknown, ProfileInput>({
     resolver,
     defaultValues: {
@@ -167,7 +169,7 @@ export function ProfileForm({
                   testId="profile-relation"
                   options={memberRelations.map((value) => ({
                     value,
-                    label: t.profiles.relation[value],
+                    label: t.relation[value],
                   }))}
                 />
                 <FormMessage />
@@ -182,14 +184,12 @@ export function ProfileForm({
             <FormItem>
               <FormLabel>
                 {text.dateOfBirth}
-                {approximateBirth && <Badge variant="secondary">{t.profiles.approximate}</Badge>}
+                {approximateBirth && <Badge variant="secondary">{t.approximate}</Badge>}
               </FormLabel>
               <FormControl>
                 <Input type="date" min="1900-01-01" data-testid="profile-dob" {...field} />
               </FormControl>
-              {approximateBirth && (
-                <FormDescription>{t.profiles.approximateBirthNote}</FormDescription>
-              )}
+              {approximateBirth && <FormDescription>{t.approximateBirthNote}</FormDescription>}
               <FormMessage />
             </FormItem>
           )}
@@ -205,7 +205,7 @@ export function ProfileForm({
                 onChange={field.onChange}
                 placeholder={text.sexPlaceholder}
                 testId="profile-sex"
-                options={sexes.map((value) => ({ value, label: t.profiles.sex[value] }))}
+                options={sexes.map((value) => ({ value, label: t.sex[value] }))}
               />
               {!hideHints && <FormDescription>{text.sexHint}</FormDescription>}
               <FormMessage />
@@ -223,7 +223,7 @@ export function ProfileForm({
                 onChange={field.onChange}
                 placeholder={text.ancestryPlaceholder}
                 testId="profile-ancestry"
-                options={ancestries.map((value) => ({ value, label: t.profiles.ancestry[value] }))}
+                options={ancestries.map((value) => ({ value, label: t.ancestry[value] }))}
               />
               {!hideHints && <FormDescription>{text.ancestryHint}</FormDescription>}
               <FormMessage />
@@ -258,18 +258,14 @@ export function ProfileForm({
             )}
           />
         )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FormError message={error} />}
         <Button
           type="submit"
           disabled={submitting}
           className="w-full sm:w-auto"
           data-testid="profile-submit"
         >
-          {submitting ? t.profiles.saving : submitLabel}
+          {submitting ? t.saving : submitLabel}
         </Button>
       </form>
     </Form>

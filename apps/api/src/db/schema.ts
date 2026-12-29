@@ -320,11 +320,18 @@ export const jobs = pgTable(
   (t) => [index("jobs_status_idx").on(t.status), index("jobs_user_id_idx").on(t.userId)],
 );
 
+export const readUsage = pgTable("read_usage", {
+  id: uuid().primaryKey(),
+  reportId: text("report_id"),
+  usage: jsonb().$type<ReportUsage>().notNull(),
+  createdAt: createdAt(),
+});
+
 export const paymentOrders = pgTable(
   "payment_orders",
   {
     id: uuid().primaryKey(),
-    userId: text("user_id").notNull(),
+    userId: text("user_id"),
     packId: text("pack_id").notNull(),
     credits: integer().notNull(),
     amount: integer().notNull(),
@@ -347,7 +354,7 @@ export const creditsLedger = pgTable(
   "credits_ledger",
   {
     id: uuid().primaryKey().defaultRandom(),
-    userId: text("user_id").notNull(),
+    userId: text("user_id"),
     delta: integer().notNull(),
     reason: creditReason().notNull(),
     reportId: uuid("report_id"),

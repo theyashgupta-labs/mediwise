@@ -1,0 +1,29 @@
+{
+  "profile": {
+    "ageYears": 39,
+    "sex": "male",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "PSA",
+      "value": 4.2,
+      "unit": "µg/L"
+    },
+    {
+      "rawName": "Estradiol",
+      "value": 120,
+      "unit": "pmol/L"
+    },
+    {
+      "rawName": "LH",
+      "value": 5,
+      "unit": "IU/L"
+    },
+    {
+      "rawName": "FSH",
+      "value": 7,
+      "unit": "IU/L"
+    }
+  ]
+}

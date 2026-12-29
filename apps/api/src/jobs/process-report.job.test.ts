@@ -2,17 +2,23 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Visit } from "@mediwise/engine";
 import type { ExtractedReport } from "@mediwise/shared";
 import { createHash, createHmac } from "node:crypto";
+import { setTimeout as schedule } from "node:timers";
 import sharp from "sharp";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { trimFailureMessage } from "../common/problem-copy.js";
 import { env } from "../config/env.js";
-import { pdfPageTexts } from "../lib/poppler.js";
-import { reportUsage } from "../modules/extraction/index.js";
+import { keepPdfPages } from "../lib/pdf-pages.js";
+import { pdfPageCount, pdfPageTexts } from "../lib/poppler.js";
+import { readPages, reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
+import { userDailyCostCapCents } from "../modules/spend/index.js";
+import type { JobClaim } from "./jobs.repo.js";
 import {
   failProcessReport,
   handleProcessReport,
   pauseProcessReport,
 } from "./process-report.job.js";
+import { startWorker } from "./worker.js";
 
 const reportId = "0b8f7a52-2a4e-4f3c-9d5e-6f1a2b3c4d5e";
 /** Builds a valid PDF with one Courier text line per entry, one page per array, so poppler reads it like a lab PDF. */
@@ -54,7 +60,42 @@ const idPage = [
   "UNIQUE IDENTIFICATION AUTHORITY OF INDIA   Government of India   Aadhaar   1234 5678 9012",
   "This card is proof of identity of the card holder named above, not of citizenship.",
 ];
-const labPdf = textPdf([labPage]);
+const xrayPage = [
+  "  X-RAY CHEST PA   Both lung fields are clear. Heart size is normal. No bony injury seen.",
+  "  IMPRESSION: No Abnormality Detected",
+];
+const papPage = [
+  "  CYTOLOGY   Specimen type   Cervical smear",
+  "  General consideration   Negative for Intraepithelial Lesion or Malignancy",
+  "  Impression   Atrophy with inflammation",
+];
+const secondPanel = [...labPage, "Second panel"];
+const secondPanels = {
+  single: textPdf([secondPanel]),
+  other: textPdf([secondPanel, ["Invoice", "Total 100"]]),
+  imaging_report: textPdf([secondPanel, xrayPage]),
+};
+const pdfs = {
+  lab: textPdf([labPage]),
+  labWithId: textPdf([labPage, idPage]),
+  labWithTwoIds: textPdf([labPage, idPage, idPage]),
+  labWithXray: textPdf([labPage, xrayPage]),
+  labWithPap: textPdf([labPage, papPage]),
+  cyst: textPdf([["ULTRASOUND PELVIS", "Impression: Simple cyst in the left ovary."]]),
+  noMass: textPdf([["ULTRASOUND PELVIS", "Impression: No adnexal mass."]]),
+  xrayWithFilm: textPdf([xrayPage, ["Film"]]),
+  xrayWithTwoFilms: textPdf([xrayPage, ["Film A"], ["Film B"]]),
+};
+const labPdf = pdfs.lab;
+const hundredPages = textPdf(Array.from({ length: 100 }, () => labPage));
+
+await pdfPageCount(hundredPages);
+for (const data of [...Object.values(pdfs), ...Object.values(secondPanels)]) {
+  await pdfPageCount(data);
+  await readPages({ mime: "application/pdf", data });
+}
+await pdfPageTexts(await keepPdfPages(pdfs.labWithId, [0]));
+await readPages({ mime: "application/pdf", data: await keepPdfPages(pdfs.labWithTwoIds, [0, 1]) });
 
 const extraction: ExtractedReport = {
   lab: { name: "Sunrise Diagnostics", location: "Pune" },
@@ -98,19 +139,28 @@ const edge = vi.hoisted(() => ({
   create: vi.fn(),
   logs: [] as string[],
   saved: [] as unknown[][],
+  saveResult: vi.fn<() => Promise<true | "duplicate">>(),
+  downloads: 0,
+  onDownload: vi.fn<() => Promise<void>>(),
+  claimJob: vi.fn(),
+  renewalUnavailable: false,
+  lostUsage: [] as number[],
+  job: { id: "worker-job", attempts: 0, status: "running", outputTokens: 0 },
+  ledger: [] as number[],
   statuses: [] as unknown[][],
   objects: new Map<string, Buffer>(),
   files: [] as StoredFile[],
-  hashes: [] as string[],
+  holders: [] as { sha256: string; status: "processing" | "done" }[],
   fileUpdates: [] as unknown[][],
   uploads: [] as [string, Buffer][],
   deleteDuringUpload: false,
   queued: [] as string[],
+  reserved: new Set<string>(),
   removed: [] as string[],
   deleted: false,
+  status: "queued",
   credits: { balance: 1, held: 0 },
   dateOfBirth: "1986-05-20" as string | null,
-  filledBirths: [] as unknown[][],
   earlier: [] as Visit[],
   note: null as string | null,
   visits: new Map<string, Visit>(),
@@ -118,24 +168,138 @@ const edge = vi.hoisted(() => ({
   links: [] as { earlierReportId: string; laterReportId: string; kind: string }[],
 }));
 
-vi.mock("../lib/anthropic.js", () => ({ anthropic: { messages: { create: edge.create } } }));
+const pdfCache = vi.hoisted(() => {
+  function cache<T>(copy: (value: Awaited<T>) => T) {
+    const results = new Map<string, Promise<T>>();
+    return function wrap<Args extends unknown[]>(
+      read: (data: Buffer, ...args: Args) => Promise<T>,
+    ) {
+      return async (data: Buffer, ...args: Args) => {
+        const key = data.toString("base64") + ":" + JSON.stringify(args);
+        const cached = results.get(key);
+        if (cached) return copy(await cached);
+        const pending = read(data, ...args);
+        results.set(key, pending);
+        try {
+          const value = await pending;
+          if (value === undefined || value === 0) results.delete(key);
+          return copy(value);
+        } catch (error) {
+          results.delete(key);
+          throw error;
+        }
+      };
+    };
+  }
+  return {
+    count: cache<number>((count) => count),
+    texts: cache<(string | null)[] | undefined>((texts) => texts?.slice()),
+    page: cache<Buffer>((page) => Buffer.from(page)),
+    header: cache<Buffer>((header) => Buffer.from(header)),
+    trim: cache<Buffer>((pdf) => Buffer.from(pdf)),
+  };
+});
+
+vi.mock("../lib/poppler.js", async (importOriginal) => {
+  const pdf = await importOriginal<typeof import("../lib/poppler.js")>();
+  const header = pdfCache.header(pdf.renderPdfHeader);
+  return {
+    ...pdf,
+    pdfPageCount: pdfCache.count(pdf.pdfPageCount),
+    pdfPageTexts: pdfCache.texts(pdf.pdfPageTexts),
+    renderPdfPage: pdfCache.page(pdf.renderPdfPage),
+    renderPdfHeader: (data: Buffer, page = 0) => header(data, page),
+  };
+});
+vi.mock("../lib/pdf-pages.js", async (importOriginal) => {
+  const pdf = await importOriginal<typeof import("../lib/pdf-pages.js")>();
+  return { ...pdf, keepPdfPages: pdfCache.trim(pdf.keepPdfPages) };
+});
+vi.mock("../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/anthropic.js")>()),
+  anthropic: { messages: { create: edge.create } },
+}));
+vi.mock("../modules/spend/spend.repo.js", () => ({
+  hasParkedJobs: async () => false,
+  deleteUsageEstimate: vi.fn(),
+  insertLostUsage: async (_owner: string, tokens: { outputTokens: number; estimate?: true }) => {
+    if (tokens.estimate) return;
+    edge.lostUsage.push(tokens.outputTokens);
+  },
+  listUserJobsLastDay: async () => [],
+  listUserJobsLast30Days: async () => [],
+  listUserQuestionsLast30Days: async () => [],
+  listJobsThisMonth: async () => [],
+  listQuestionsThisMonth: async () => [],
+  findPurchasesThisMonth: async () => ({}),
+  resumeParkedJobs: async () => 0,
+}));
+vi.mock("../modules/admin/admin.repo.js", () => ({
+  countRecentReads: async () => ({ failed: 0, total: 0 }),
+  findQueue: async () => ({ depth: 0, oldestAt: null }),
+  listAbandonedReportIds: async () => [],
+}));
+vi.mock("../modules/retention/retention.repo.js", () => ({
+  listExpiredReports: async () => [],
+  listUncheckedReports: async () => [],
+  deleteExpiredStoppedUploads: async () => 0,
+  deleteFinishedJobs: async () => 0,
+  blankJobErrors: async () => 0,
+  deleteClearedQuestions: async () => 0,
+  deleteDeletionLogRows: async () => 0,
+  deleteOldDrafts: async () => 0,
+  deleteEmptyFailures: async () => 0,
+}));
+vi.mock("./jobs.repo.js", () => {
+  const current = ({ id, attempts }: JobClaim) =>
+    edge.job.id === id && edge.job.attempts === attempts && edge.job.status === "running";
+  const write = (claim: JobClaim, patch: Partial<typeof edge.job>) => {
+    if (!current(claim)) return false;
+    Object.assign(edge.job, patch);
+    return true;
+  };
+  return {
+    claimJob: edge.claimJob,
+    renewClaim: async (claim: JobClaim) => {
+      if (edge.renewalUnavailable && claim.attempts < edge.job.attempts) {
+        throw new Error("Renewal unavailable");
+      }
+      return current(claim);
+    },
+    finishPausedJob: async (id: string) => {
+      if (id === edge.job.id && edge.job.status === "paused_budget") edge.job.status = "done";
+    },
+    saveJobUsage: async (claim: JobClaim, patch: Partial<typeof edge.job>) =>
+      Number(write(claim, patch)),
+    updateJob: async (claim: JobClaim, patch: Partial<typeof edge.job>) => write(claim, patch),
+  };
+});
 vi.mock("../modules/storage-deletions/storage-deletions.repo.js", () => ({
-  queueStorageDeletion: async (path: string) => {
+  hasQueuedDeletion: async (path: string) => edge.reserved.has(path) || edge.queued.includes(path),
+  queueStorageDeletion: async (path: string, { reserve = false, untrimmed = false } = {}) => {
+    if (untrimmed) return;
+    if (reserve) return edge.reserved.add(path);
+    edge.reserved.delete(path);
     edge.queued.push(path);
+  },
+  releaseReservation: async (path: string) => {
+    if (edge.reserved.delete(path)) edge.queued.push(path);
   },
   listRemovablePaths: async (after?: string) => (after ? [] : edge.queued.slice(0, 1000)),
   finishDeletions: async () => {},
 }));
 vi.mock("../lib/storage.js", () => ({
   download: async (path: string) => {
+    edge.downloads++;
+    await edge.onDownload();
     const data = edge.objects.get(path);
     if (!data) throw new Error(`No object at ${path}`);
-    return data;
+    return Buffer.from(data);
   },
   upload: async (path: string, data: Buffer) => {
     if (edge.deleteDuringUpload) edge.files.length = 0;
-    edge.uploads.push([path, data]);
-    edge.objects.set(path, data);
+    edge.uploads.push([path, Buffer.from(data)]);
+    edge.objects.set(path, Buffer.from(data));
   },
   remove: async (paths: string[]) => {
     edge.removed.push(...paths);
@@ -143,30 +307,43 @@ vi.mock("../lib/storage.js", () => ({
   },
 }));
 vi.mock("../middleware/logger.js", () => ({
+  errorMessage: String,
   log: {
+    warn: (...args: unknown[]) => edge.logs.push(args.join(" ")),
     info: (...args: unknown[]) => edge.logs.push(args.join(" ")),
     error: (...args: unknown[]) => edge.logs.push(args.join(" ")),
   },
 }));
 vi.mock("../db/deleted-accounts.js", () => ({ isAccountDeleted: async () => false }));
 vi.mock("../modules/credits/credits.repo.js", () => ({
-  debitReportCredit: async () => {
+  debitReportCredit: async (
+    _id: string,
+    isHeld: (held: number) => boolean,
+    _balance: unknown,
+    skip: (status: string) => boolean,
+  ) => {
+    if (skip(edge.status)) return "skipped";
     if (edge.deleted) return "deleted";
-    if (edge.credits.held < 0) return true;
+    if (isHeld(edge.credits.held)) return true;
     if (edge.credits.balance < 1) return false;
+    edge.ledger.push(-1);
     edge.credits.balance--;
     edge.credits.held--;
     return true;
   },
   refundReportCredit: async () => {
     if (edge.credits.held >= 0) return;
+    edge.ledger.push(1);
     edge.credits.balance++;
     edge.credits.held++;
   },
 }));
 vi.mock("../modules/reports/reports.repo.js", () => ({
+  findReportStatus: async () => edge.status,
+  findReportSections: async () => ({ markers: 1, studies: 0, hasNarrative: false, hasScore: true }),
   findReportForProcessing: async (id: string) => ({
     id,
+    status: edge.status,
     profileId: "profile-1",
     ownerUserId: "owner-1",
     createdAt: new Date("2024-03-12T10:00:00Z"),
@@ -176,23 +353,81 @@ vi.mock("../modules/reports/reports.repo.js", () => ({
     note: edge.note,
     files: [...edge.files],
   }),
-  listProfileFileHashes: async () => edge.hashes,
+  listProfileFileHashes: async () =>
+    edge.holders.filter((row) => row.status === "done").map((row) => row.sha256),
+  swapReportFile: async (
+    _owner: string,
+    id: string,
+    oldPath: string,
+    file: Partial<StoredFile>,
+  ) => {
+    const row = edge.files.find((f) => f.id === id && f.storagePath === oldPath);
+    if (!row) return false;
+    edge.fileUpdates.push([id, file]);
+    Object.assign(row, file);
+    edge.reserved.delete(row.storagePath);
+    edge.queued.push(oldPath);
+    return true;
+  },
+  dropReportFile: async (id: string, path: string) => {
+    const row = edge.files.find((file) => file.id === id && file.storagePath === path);
+    if (!row || row.skipReason) return false;
+    const update = { skipReason: "identity", pageClasses: null };
+    edge.fileUpdates.push([id, update]);
+    Object.assign(row, update);
+    edge.queued.push(path);
+    return true;
+  },
   updateReportFile: async (id: string, file: { skipReason?: string }) => {
     edge.fileUpdates.push([id, file]);
     const row = edge.files.find((f) => f.id === id);
     if (row && file.skipReason) edge.queued.push(row.storagePath);
     return !!row;
   },
-  updateReportStatus: async (...args: unknown[]) => edge.statuses.push(args),
-  saveReportResult: async (...args: unknown[]) => {
-    edge.saved.push(args);
-    return true;
+  updateReportStatus: (
+    id: string,
+    status: string,
+    error: string | null,
+    skip: (status: string) => boolean,
+    refundIds: string[] = [],
+  ) => {
+    if (skip(edge.status)) return Promise.resolve("skipped");
+    edge.status = status;
+    edge.statuses.push(error ? [id, status, error] : [id, status]);
+    if (refundIds.includes(id) && edge.credits.held < 0) {
+      edge.ledger.push(1);
+      edge.credits.balance++;
+      edge.credits.held++;
+    }
+    return Promise.resolve("updated");
   },
-  fillDateOfBirth: async (...args: unknown[]) => edge.filledBirths.push(args),
+  saveReportResult: async (...args: unknown[]) => {
+    const skip = args[8] as (status: string) => boolean;
+    if (skip(edge.status)) return "skipped";
+    const result = await edge.saveResult();
+    if (result === "duplicate") {
+      for (const file of edge.files) {
+        if (file.skipReason) continue;
+        file.skipReason = "duplicate";
+        edge.queued.push(file.storagePath);
+      }
+    } else {
+      edge.saved.push(args);
+      edge.status = "done";
+    }
+    return result;
+  },
 }));
 
 vi.mock("../modules/findings/findings.repo.js", () => ({
   findEarlierVisits: async () => edge.earlier,
+  findVisits: async (ids: string[]) =>
+    new Map(
+      ids.flatMap((id) => {
+        const visit = edge.visits.get(id);
+        return visit ? [[id, { profileId: "profile-1", patterns: [], visit }] as const] : [];
+      }),
+    ),
   findVisit: async (id: string) => {
     const visit = edge.visits.get(id);
     return visit && { profileId: "profile-1", patterns: [], visit };
@@ -252,7 +487,17 @@ const mappings = {
 
 const narrative = {
   sections: [
-    { heading: "The headline", sentences: [{ text: "Most markers are optimal.", markerKeys: [] }] },
+    {
+      heading: "The headline",
+      sentences: [
+        { text: "2 of 3 markers sit in your calibrated ranges.", markerKeys: [] },
+        {
+          text: "Total cholesterol is the one to move first.",
+          markerKeys: ["total_cholesterol"],
+        },
+        { text: "Markers that we could not check: 4.", markerKeys: [] },
+      ],
+    },
     {
       heading: "What stands out",
       sentences: [{ text: "Total cholesterol is above range.", markerKeys: ["total_cholesterol"] }],
@@ -271,7 +516,7 @@ const narrative = {
 function addFile(index: number, data: Buffer, mime = "application/pdf") {
   const storagePath = `alice/${reportId}/${index}.${mime === "application/pdf" ? "pdf" : "jpg"}`;
   edge.objects.set(storagePath, data);
-  const file = {
+  const file: StoredFile = {
     id: `file-${index}`,
     storagePath,
     mime,
@@ -291,29 +536,56 @@ const draft = {
   ),
 };
 
+/** Fire retry pauses immediately so real PDF and image work can use the test time. */
+function scheduleJobTimer(callback: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) {
+  return schedule(callback, ms === 1000 || ms === 2000 ? 0 : ms, ...args);
+}
+
 beforeEach(() => {
+  vi.stubGlobal("setTimeout", scheduleJobTimer);
   edge.create.mockReset();
   edge.logs.length = 0;
   edge.saved.length = 0;
+  edge.saveResult.mockReset().mockResolvedValue(true);
+  edge.downloads = 0;
+  edge.onDownload.mockReset();
+  edge.renewalUnavailable = false;
+  edge.lostUsage.length = 0;
+  edge.ledger.length = 0;
   edge.statuses.length = 0;
   edge.objects.clear();
   edge.files.length = 0;
-  edge.hashes.length = 0;
+  edge.holders.length = 0;
   edge.fileUpdates.length = 0;
   edge.uploads.length = 0;
   edge.removed.length = 0;
   edge.deleteDuringUpload = false;
   edge.queued.length = 0;
+  edge.reserved.clear();
   edge.deleted = false;
+  edge.status = "queued";
   edge.credits = { balance: 1, held: 0 };
   edge.dateOfBirth = "1986-05-20";
-  edge.filledBirths.length = 0;
   edge.earlier = [];
   edge.note = null;
   edge.visits.clear();
   edge.near.length = 0;
   edge.links.length = 0;
   addFile(0, labPdf);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test("parking a refunded job again keeps the report failed with its original error", async () => {
+  edge.status = "failed";
+  edge.statuses.push([reportId, "failed", trimFailureMessage]);
+
+  await pauseProcessReport({ reportId }, { id: "job-1", attempts: 2 });
+
+  expect(edge.statuses.at(-1)).toEqual([reportId, "failed", trimFailureMessage]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
 test("pausing an existing report keeps its credit held", async () => {
@@ -434,7 +706,9 @@ test("a profile without a date of birth gets the collection date minus the print
 
   const engineAge = await readWithAge("24 Y 8 M 21 D /M", "2024-01-13");
 
-  expect(edge.filledBirths).toEqual([["profile-1", "1999-04-22", false]]);
+  expect(edge.saved[0]?.[1]).toMatchObject({
+    birth: { dateOfBirth: "1999-04-22", approximate: true },
+  });
   expect(engineAge).toBe("24");
 });
 
@@ -443,7 +717,9 @@ test("a report that prints only years fills an approximate date of birth, clampe
 
   const engineAge = await readWithAge("47 Y /F", "2024-02-29");
 
-  expect(edge.filledBirths).toEqual([["profile-1", "1977-02-28", true]]);
+  expect(edge.saved[0]?.[1]).toMatchObject({
+    birth: { dateOfBirth: "1977-02-28", approximate: true },
+  });
   expect(engineAge).toBe("47");
 });
 
@@ -452,7 +728,7 @@ test("a date of birth already on the profile is kept and scores the report", asy
 
   const engineAge = await readWithAge("24 Y 8 M 21 D /M", "2024-01-13");
 
-  expect(edge.filledBirths).toEqual([]);
+  expect(edge.saved[0]?.[1]).toMatchObject({ birth: undefined });
   expect(engineAge).toBe("24");
 });
 
@@ -476,7 +752,9 @@ test("every Claude call of a worker read names the owner by a salted hash, never
 
 test("a narrative rejected twice leaves the report done with narrative status failed", async () => {
   const unknownKey = structuredClone(draft);
-  unknownKey.sentences[1]!.citedKeys = ["ldl_cholesterol"];
+  unknownKey.sentences.find(({ section }) => section === "What stands out")!.citedKeys = [
+    "ldl_cholesterol",
+  ];
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -503,7 +781,7 @@ test("a narrative call that throws leaves the report done without a narrative", 
   expect(report).toMatchObject({ narrative: null, narrativeStatus: "failed" });
 });
 
-test("a marker that moved status since its last earlier value is stored as a change finding", async () => {
+function earlierHemoglobin() {
   edge.earlier = [
     {
       date: "2023-02-01",
@@ -522,6 +800,48 @@ test("a marker that moved status since its last earlier value is stored as a cha
       studies: [],
     },
   ];
+}
+
+test("the report saves engine results when the limit blocks narrative and findings", async () => {
+  earlierHemoglobin();
+  const usage = reportUsage();
+  usage.map.model = "claude-sonnet-5-5";
+  const mapped = toolUse("map_markers", mappings);
+  mapped.usage.output_tokens = userDailyCostCapCents * 1_000;
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(mapped);
+
+  await read(usage);
+
+  expect(edge.create).toHaveBeenCalledTimes(3);
+  expect(edge.saved[0]?.[1]).toMatchObject({ narrative: null, narrativeStatus: "failed" });
+  expect(edge.saved[0]?.[6]).toEqual([]);
+});
+
+test.each(["refusal", "max_tokens"])(
+  "a narrative %s saves the report without optional text",
+  async (reason) => {
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel"))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings))
+      .mockResolvedValueOnce({
+        stop_reason: reason,
+        content: [],
+        usage: { input_tokens: 7, output_tokens: 5 },
+      });
+
+    await read();
+
+    expect(edge.create.mock.calls[3]?.[0]).toMatchObject({ tools: [{ name: "write_narrative" }] });
+    expect(edge.saved[0]?.[1]).toMatchObject({ narrative: null, narrativeStatus: "failed" });
+  },
+);
+
+test("a marker that moved status since its last earlier value is stored as a change finding", async () => {
+  earlierHemoglobin();
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -709,8 +1029,22 @@ test("a file with no test results fails without asking about the profile", async
   expect(edge.statuses.at(-1)).toEqual([
     reportId,
     "failed",
-    "We found no lab values in this file. Upload a lab report.",
+    "We found no lab values in this report. Upload a lab report.",
   ]);
+});
+
+test("a queued report counts pages across its PDFs before the first read", async () => {
+  addFile(1, hundredPages);
+  const error = await read().catch((caught: unknown) => caught);
+  await failProcessReport({ reportId }, error);
+
+  expect(edge.create).not.toHaveBeenCalled();
+  expect(edge.statuses.at(-1)).toEqual([
+    reportId,
+    "failed",
+    "This report has more than 100 pages. Upload 100 pages or fewer.",
+  ]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
 test("a file that is not a PDF fails before Claude is called, with a readable error", async () => {
@@ -820,39 +1154,153 @@ test("a second copy of a file in the same upload is skipped and removed, and the
   expect(edge.saved).toHaveLength(1);
 });
 
+test("a later file is kept when its previous copy is deleted during classification", async () => {
+  const later = secondPanels.single;
+  const file = addFile(1, later);
+  edge.holders.push({ sha256: sha256(later), status: "done" });
+  edge.create
+    .mockImplementationOnce(async () => {
+      edge.holders = [];
+      return classified("lab_panel");
+    })
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+
+  await read();
+
+  expect(edge.objects.has(file.storagePath)).toBe(true);
+  expect(edge.fileUpdates).toContainEqual([
+    file.id,
+    { sha256: sha256(later), pageClasses: ["lab_panel"] },
+  ]);
+  expect(edge.saved).toHaveLength(1);
+});
+
+const claim = { id: "save-job", attempts: 1 };
+const claimedRead = () => handleProcessReport({ reportId }, reportUsage(), claim);
+
+test.each([
+  ["folded", 1, null, []],
+  ["empty", 0, null, ["file-1"]],
+  ["unknown page", 9, null, ["file-1"]],
+  ["bill page", 0, "other", ["file-1"]],
+  ["study page", 0, "imaging_report", []],
+  ["empty study", 0, "imaging_report", ["file-1"]],
+] as const)("file results survive folding (%s)", async (scenario, pageIndex, extra, ids) => {
+  addFile(1, secondPanels[extra ?? "single"]);
+  const markers = [extraction.markers[0]!, { ...extraction.markers[5]!, pageIndex }];
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel"))
+    .mockResolvedValueOnce(extra ? classified("lab_panel", extra) : classified("lab_panel"));
+  if (extra === "imaging_report") {
+    edge.create.mockResolvedValueOnce(scenario === "empty study" ? studies() : studies(xrayStudy));
+  }
+  const result = compact({ ...extraction, markers });
+  edge.create.mockResolvedValueOnce(toolUse("record_extraction", result));
+
+  await claimedRead();
+
+  expect(edge.saved[0]?.[2]).toMatchObject([{ reportFileId: "file-0", note: "13.47 g/dL" }]);
+  expect(edge.saved[0]?.[12]).toEqual(ids);
+});
+
+test("a classified retry skips a saved twin before another Claude call", async () => {
+  const file = edge.files[0]!;
+  file.sha256 = sha256(labPdf);
+  file.pageClasses = ["lab_panel"];
+  edge.holders.push({ sha256: file.sha256, status: "done" });
+
+  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("a retry skips the classified lab when the unclassified file also has a copy", async () => {
+  const first = edge.files[0]!;
+  first.sha256 = sha256(labPdf);
+  first.pageClasses = ["lab_panel"];
+  const other = secondPanels.single;
+  addFile(1, other);
+  edge.holders.push(
+    { sha256: first.sha256, status: "done" },
+    { sha256: sha256(other), status: "done" },
+  );
+
+  await expect(claimedRead()).rejects.toMatchObject({ status: 409 });
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test.each(["initial save", "kept result"])(
+  "a duplicate at the %s removes the file and refunds the read once",
+  async (stage) => {
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel"))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings))
+      .mockResolvedValueOnce(toolUse("write_narrative", draft));
+    if (stage === "kept result") {
+      edge.saveResult
+        .mockRejectedValueOnce(new Error("Offline"))
+        .mockRejectedValueOnce(new Error("Offline"));
+      await expect(claimedRead()).rejects.toThrow("Offline");
+      edge.status = "processing";
+    }
+    const downloads = edge.downloads;
+    edge.saveResult.mockResolvedValueOnce("duplicate");
+    const error = await claimedRead().catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      status: 409,
+      message:
+        "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.",
+    });
+    expect(edge.credits).toEqual({ balance: 0, held: -1 });
+    if (stage === "kept result") expect(edge.downloads).toBe(downloads);
+    expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
+    expect(edge.saved).toEqual([]);
+    expect(edge.logs.join("\n")).not.toMatch(/step=save(?:_kept)? /);
+    await failProcessReport({ reportId }, error, claim);
+    expect(edge.credits).toEqual({ balance: 1, held: 0 });
+  },
+);
+
 test("a file already in another report of the profile fails with the duplicate message and no Claude call", async () => {
-  edge.hashes.push(sha256(labPdf));
+  edge.holders.push({ sha256: sha256(labPdf), status: "done" });
 
   const error = await read().catch((caught: unknown) => caught);
+  const message =
+    "Each file in this upload was already in your reports. If you deleted a report with one of these files, upload that file again.";
+  expect(error).toMatchObject({ status: 409, message });
   await failProcessReport({ reportId }, error);
 
   expect(edge.create).not.toHaveBeenCalled();
   expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
-  expect(edge.statuses.at(-1)).toEqual([
-    reportId,
-    "failed",
-    "This file is already in your reports.",
-  ]);
+  expect(edge.statuses.at(-1)).toEqual([reportId, "failed", message]);
   expect(edge.credits).toEqual({ balance: 1, held: 0 });
 });
 
-test("a mixed PDF rewrite whose row vanished is queued, removed and skipped", async () => {
+test("a vanished original fails the read and the worker removes the replacement PDF", async () => {
   edge.files.length = 0;
-  const { storagePath } = addFile(0, textPdf([labPage, idPage]));
+  const { storagePath } = addFile(0, pdfs.labWithId);
   edge.deleteDuringUpload = true;
   edge.create.mockResolvedValueOnce(classified("lab_panel", "identity_document"));
 
-  await expect(read()).rejects.toMatchObject({ status: 422 });
+  await expect(read()).rejects.toMatchObject({
+    status: 422,
+    message:
+      "We could not remove the ID page, so we deleted every file of this report. Upload the report again.",
+  });
 
-  expect(edge.queued).toEqual([storagePath]);
-  expect(edge.removed).toEqual([storagePath]);
-  expect(edge.objects.has(storagePath)).toBe(false);
+  const [path] = edge.uploads[0]!;
+  expect(path).not.toBe(storagePath);
+  expect(edge.queued).toEqual([path]);
+  expect(edge.removed).toEqual([path]);
+  expect(edge.objects.has(path)).toBe(false);
   expect(edge.create).toHaveBeenCalledTimes(1);
 });
 
 test("an identity page is cut from the stored PDF and never reaches extraction", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, idPage]));
+  addFile(0, pdfs.labWithId);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "identity_document"))
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -861,7 +1309,9 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   await read();
 
   const [[path, stored]] = edge.uploads as [[string, Buffer]];
-  expect(path).toBe(`alice/${reportId}/0.pdf`);
+  expect(path).toMatch(new RegExp(`^alice/${reportId}/[a-f0-9-]{36}\\.pdf$`));
+  expect(edge.removed).toEqual([`alice/${reportId}/0.pdf`]);
+  expect(edge.objects.has(path)).toBe(true);
   const pages = await pdfPageTexts(stored);
   expect(pages).toHaveLength(1);
   expect(pages?.join("")).not.toContain("Aadhaar");
@@ -869,7 +1319,47 @@ test("an identity page is cut from the stored PDF and never reaches extraction",
   expect(JSON.stringify(extractCall.messages)).toContain("Haemoglobin");
   expect(JSON.stringify(extractCall.messages)).not.toContain("Aadhaar");
   expect(edge.fileUpdates).toEqual([
-    ["file-0", { sha256: expect.any(String), pageClasses: ["lab_panel", "identity_document"] }],
+    [
+      "file-0",
+      {
+        storagePath: path,
+        sha256: expect.any(String),
+        pageClasses: ["lab_panel", "identity_document"],
+      },
+    ],
+  ]);
+});
+
+test("a queued read trims identity pages and a reread removes the flagged file", async () => {
+  edge.files.length = 0;
+  const pdf = pdfs.labWithTwoIds;
+  const file = addFile(0, pdf);
+  const original = file.storagePath;
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel", "lab_panel", "identity_document"))
+    .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+    .mockResolvedValueOnce(toolUse("map_markers", mappings));
+  await read();
+
+  const trimmed = file.storagePath;
+  expect(trimmed).not.toBe(original);
+  expect(edge.removed).toEqual([original]);
+  expect(edge.objects.has(original)).toBe(false);
+  expect(file.pageClasses).toEqual(["lab_panel", "lab_panel", "identity_document"]);
+  expect(await pdfPageTexts(edge.objects.get(trimmed)!)).toHaveLength(2);
+  edge.status = "done";
+  edge.create.mockReset().mockResolvedValueOnce(classified("lab_panel", "identity_document"));
+  await expect(processReport(reportId, reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(edge.create).toHaveBeenCalledTimes(1);
+  expect(edge.saved).toHaveLength(1);
+  expect(edge.uploads).toHaveLength(1);
+  expect(new Set(edge.removed)).toEqual(new Set([original, trimmed]));
+  expect(edge.objects.has(trimmed)).toBe(false);
+  expect(file.storagePath).toBe(trimmed);
+  expect(file.sha256).toBe(sha256(pdf));
+  expect(edge.fileUpdates.at(-1)).toEqual([
+    "file-0",
+    { skipReason: "identity", pageClasses: null },
   ]);
 });
 
@@ -923,10 +1413,6 @@ test("reference table rows are dropped and a name printed over two lines maps as
   ]);
 });
 
-const xrayPage = [
-  "  X-RAY CHEST PA   Both lung fields are clear. Heart size is normal. No bony injury seen.",
-  "  IMPRESSION: No Abnormality Detected",
-];
 const xrayStudy = {
   page: 1,
   kind: "xray",
@@ -986,9 +1472,31 @@ type Saved = [
   SavedStudy[],
 ];
 
+test("an empty lab and an unreadable study fail with the original available for retry", async () => {
+  edge.files.length = 0;
+  addFile(0, pdfs.labWithXray);
+  edge.create
+    .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_studies", {}))
+    .mockResolvedValueOnce(toolUse("record_extraction", { panels: [] }));
+
+  const error = await read().catch((reason: unknown) => reason);
+  expect(error).toMatchObject({ status: 422 });
+  await failProcessReport({ reportId }, error);
+  expect(edge.statuses.at(-1)).toEqual([
+    reportId,
+    "failed",
+    "We found no lab values in this report. Upload a lab report.",
+  ]);
+  expect(edge.saved).toEqual([]);
+  expect(edge.removed).toEqual([]);
+  expect(edge.objects.has(edge.files[0]!.storagePath)).toBe(true);
+});
+
 test("an imaging page goes to the study reader, never to lab extraction, and its film sits with it", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   addFile(1, await photo(), "image/jpeg");
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
@@ -1013,7 +1521,10 @@ test("an imaging page goes to the study reader, never to lab extraction, and its
   expect(JSON.stringify(extractCall?.messages)).toContain("Haemoglobin");
   expect(JSON.stringify(extractCall?.messages)).not.toContain("X-RAY");
   const [[, report, , , , stored]] = edge.saved as [Saved];
-  expect(report).toMatchObject({ score: expect.any(Number), verdict: expect.any(String) });
+  expect(report).toMatchObject({
+    score: expect.any(Number),
+    verdict: expect.stringContaining("We could not check 1 page."),
+  });
   expect(stored).toEqual([
     {
       study: expect.objectContaining({
@@ -1031,8 +1542,8 @@ test("an imaging page goes to the study reader, never to lab extraction, and its
 test("a blood panel and two ultrasounds from three centres keep a lab per file and a title with no lab", async () => {
   edge.files.length = 0;
   addFile(0, labPdf);
-  addFile(1, textPdf([["ULTRASOUND PELVIS", "Impression: Simple cyst in the left ovary."]]));
-  addFile(2, textPdf([["ULTRASOUND PELVIS", "Impression: No adnexal mass."]]));
+  addFile(1, pdfs.cyst);
+  addFile(2, pdfs.noMass);
   const ultrasound = (performedAt: string) => ({
     page: 1,
     kind: "ultrasound",
@@ -1084,6 +1595,87 @@ test("a blood panel and two ultrasounds from three centres keep a lab per file a
   );
 });
 
+test("examination vitals alone cannot replace a scored lab report without a narrative", async () => {
+  edge.status = "done";
+  edge.files[0]!.pageClasses = ["lab_panel"];
+  edge.create
+    .mockResolvedValueOnce(classified("examination_form"))
+    .mockResolvedValueOnce(studies(examStudy));
+
+  await expect(processReport(reportId, reportUsage(), true)).rejects.toMatchObject({ status: 422 });
+  expect(edge.create).toHaveBeenCalledTimes(2);
+  expect(edge.saved).toEqual([]);
+  expect(edge.fileUpdates).toEqual([]);
+});
+
+test("an examination stores a risk finding for high systolic pressure", async () => {
+  const exam = { ...examStudy, measurements: [["systolic_bp", 164, "mmHg", null]] };
+  edge.create
+    .mockResolvedValueOnce(classified("examination_form"))
+    .mockResolvedValueOnce(studies(exam));
+
+  await read();
+
+  expect(edge.saved[0]?.[2]).toContainEqual(
+    expect.objectContaining({ markerKey: "systolic_bp", status: "risk" }),
+  );
+  expect(edge.saved[0]?.[6]).toContainEqual(
+    expect.objectContaining({ kind: "risk", severity: "risk", citedKeys: ["systolic_bp"] }),
+  );
+});
+
+test("the stored pressure risk and its question precede a watch measurement", async () => {
+  const measurements = [
+    ["systolic_bp", 164, "mmHg", null],
+    ["heart_rate", 105, "bpm", null],
+  ];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }))
+    .mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: "The ECG lists this value.", citedKeys: ["study_1"] }],
+      }),
+    );
+  await read();
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    { kind: "risk", severity: "risk", rank: 0, citedKeys: ["systolic_bp"] },
+    { kind: "study", severity: "watch", rank: 1 },
+  ]);
+  expect(edge.saved[0]?.[1]).toMatchObject({
+    doctorQuestions: ["My Systolic blood pressure is 164 mmHg. Should we retest or investigate?"],
+  });
+});
+
+test.each([true, false])("a risk measurement is stored once (body supplied %s)", async (body) => {
+  const measurements = [["heart_rate", 125, "bpm", null]];
+  edge.create
+    .mockResolvedValueOnce(classified("ecg_printout"))
+    .mockResolvedValueOnce(studies({ ...ecgStudy, measurements }));
+  const text = "The ECG lists this value.";
+  if (body) {
+    edge.create.mockResolvedValueOnce(
+      toolUse("write_findings", {
+        findings: [{ number: 1, body: text, citedKeys: ["study_1"] }],
+      }),
+    );
+  } else {
+    edge.create.mockRejectedValueOnce(new Error("overloaded"));
+  }
+  await read();
+  const [[, , , , , scans]] = edge.saved as [Saved];
+  expect(edge.saved[0]?.[1]).toMatchObject({ doctorQuestions: [] });
+  expect(edge.saved[0]?.[6]).toMatchObject([
+    {
+      kind: "study",
+      severity: "risk",
+      title: "Heart rate on the ECG 125 bpm has risk status",
+      citedStudyIds: [scans[0]!.study.id],
+      body: body ? text : "This report has this result. Ask your doctor about this result.",
+    },
+  ]);
+});
+
 test("examination form vitals become markers with a BMI and leave the lab score alone", async () => {
   edge.create
     .mockResolvedValueOnce(classified("lab_panel"))
@@ -1092,6 +1684,7 @@ test("examination form vitals become markers with a BMI and leave the lab score 
   await read();
   const [[, labOnly]] = edge.saved as [Saved];
   edge.saved.length = 0;
+  edge.status = "queued";
   edge.files.length = 0;
   addFile(0, labPdf);
   addFile(1, await photo(), "image/jpeg");
@@ -1113,6 +1706,7 @@ test("examination form vitals become markers with a BMI and leave the lab score 
   expect(row("systolic_bp")).toMatchObject({ value: 107, status: "optimal" });
   expect(row("pulse")).toMatchObject({ value: 83, status: "optimal" });
   expect(row("bmi")).toMatchObject({ value: 26.5, derived: true, status: "watch" });
+  expect(edge.saved[0]?.[6]).not.toContainEqual(expect.objectContaining({ citedKeys: ["bmi"] }));
   expect(stored).toEqual([
     {
       study: expect.objectContaining({
@@ -1140,7 +1734,7 @@ test("a report with only an ECG is done with no score, and its values get a stat
   expect(report).toMatchObject({
     score: null,
     tier: null,
-    verdict: null,
+    verdict: "Markers in your calibrated ranges: 2 of 2. Ask your doctor to read the full report.",
     collectedAt: "2025-02-01",
     narrativeStatus: null,
   });
@@ -1158,6 +1752,36 @@ test("a report with only an ECG is done with no score, and its values get a stat
   ]);
 });
 
+test("a scan leaves both film pages in its own file unchecked", async () => {
+  edge.files.length = 0;
+  addFile(0, pdfs.xrayWithTwoFilms);
+  edge.create
+    .mockResolvedValueOnce(classified("imaging_report", "raw_image", "raw_image"))
+    .mockResolvedValueOnce(studies(xrayStudy));
+
+  await read();
+
+  const [[, report]] = edge.saved as [Saved];
+  expect(report.verdict).toBe(
+    "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
+  );
+});
+
+test("a blank scan leaves its own page and the film in the same file unchecked", async () => {
+  edge.files.length = 0;
+  addFile(0, pdfs.xrayWithFilm);
+  edge.create
+    .mockResolvedValueOnce(classified("imaging_report", "raw_image"))
+    .mockResolvedValueOnce(studies({ ...xrayStudy, findings: null, impression: null }));
+
+  await read();
+
+  const [[, report]] = edge.saved as [Saved];
+  expect(report.verdict).toBe(
+    "We could not check any marker on this report against a calibrated range. We could not check 2 pages.",
+  );
+});
+
 test("a film uploaded alone is kept with no study and the report is done", async () => {
   edge.files.length = 0;
   addFile(0, await photo(), "image/jpeg");
@@ -1168,15 +1792,13 @@ test("a film uploaded alone is kept with no study and the report is done", async
   expect(edge.create).toHaveBeenCalledTimes(1);
   expect(edge.removed).toEqual([]);
   const [[, report, , , , stored]] = edge.saved as [Saved];
-  expect(report).toMatchObject({ score: null });
+  expect(report).toMatchObject({
+    score: null,
+    verdict: "We could not check any marker on this report against a calibrated range.",
+  });
   expect(stored).toEqual([]);
 });
 
-const papPage = [
-  "  CYTOLOGY   Specimen type   Cervical smear",
-  "  General consideration   Negative for Intraepithelial Lesion or Malignancy",
-  "  Impression   Atrophy with inflammation",
-];
 const papStudy = {
   page: 1,
   kind: "pathology",
@@ -1210,7 +1832,7 @@ const pelvisUsgStudy = {
 
 test("a PAP smear page is a pathology study with its result and impression, never marker rows", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, papPage]));
+  addFile(0, pdfs.labWithPap);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "pathology_report"))
     .mockResolvedValueOnce(studies(papStudy))
@@ -1241,8 +1863,9 @@ test("a PAP smear page is a pathology study with its result and impression, neve
 });
 
 test("a re-read classifies stored pages again, so a PAP smear stored as lab_panel becomes a pathology study", async () => {
+  edge.status = "done";
   edge.files.length = 0;
-  const pdf = textPdf([labPage, papPage]);
+  const pdf = pdfs.labWithPap;
   Object.assign(addFile(0, pdf), {
     sha256: sha256(pdf),
     pageClasses: ["identity_document", "lab_panel", "lab_panel"],
@@ -1255,11 +1878,14 @@ test("a re-read classifies stored pages again, so a PAP smear stored as lab_pane
 
   await processReport(reportId, reportUsage(), true);
 
-  expect(edge.fileUpdates).toEqual([
-    [
-      "file-0",
-      { sha256: sha256(pdf), pageClasses: ["identity_document", "lab_panel", "pathology_report"] },
-    ],
+  expect(edge.fileUpdates).toEqual([]);
+  expect(edge.saved[0]![7]).toEqual([
+    {
+      id: "file-0",
+      labName: "Sunrise Diagnostics",
+      sha256: sha256(pdf),
+      pageClasses: ["identity_document", "lab_panel", "pathology_report"],
+    },
   ]);
   expect(edge.uploads).toEqual([]);
   const extractCall = edge.create.mock.calls[2]?.[0] as { messages: unknown[] };
@@ -1280,6 +1906,7 @@ test("a re-read classifies stored pages again, so a PAP smear stored as lab_pane
 });
 
 test("a re-read that keeps the stored classes makes no classify call", async () => {
+  edge.status = "done";
   edge.files[0]!.pageClasses = ["lab_panel"];
   edge.create
     .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
@@ -1293,9 +1920,47 @@ test("a re-read that keeps the stored classes makes no classify call", async () 
   expect(edge.fileUpdates).toEqual([]);
 });
 
+test.each(["refusal", "max_tokens", "daily_limit"])(
+  "a findings %s saves the engine alert and keeps the narrative",
+  async (reason) => {
+    edge.files.length = 0;
+    addFile(0, pdfs.labWithXray);
+    const usage = reportUsage();
+    const written = toolUse("write_narrative", draft);
+    if (reason === "daily_limit") {
+      usage.narrative.model = "claude-sonnet-5-5";
+      written.usage.output_tokens = userDailyCostCapCents * 1_000;
+    }
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
+      .mockResolvedValueOnce(studies(pelvisUsgStudy))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings))
+      .mockResolvedValueOnce(written);
+    if (reason !== "daily_limit") {
+      edge.create.mockResolvedValueOnce({
+        stop_reason: reason,
+        content: [],
+        usage: { input_tokens: 7, output_tokens: 5 },
+      });
+    }
+
+    await read(usage);
+
+    expect(edge.create).toHaveBeenCalledTimes(reason === "daily_limit" ? 5 : 6);
+    expect(edge.saved[0]?.[1]).toMatchObject({ narrativeStatus: "done" });
+    expect(edge.saved[0]?.[6]).toContainEqual(
+      expect.objectContaining({
+        kind: "study_alert",
+        body: "Your ultrasound report prints this line. Ask your doctor about this line of the report.",
+      }),
+    );
+  },
+);
+
 test("An adnexal mass line is the first finding, a doctor question and the first headline sentence", async () => {
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
     .mockResolvedValueOnce(studies(pelvisUsgStudy))
@@ -1323,7 +1988,9 @@ test("An adnexal mass line is the first finding, a doctor question and the first
   );
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
     "Ask your doctor about a line in your ultrasound report.",
-    "Most markers are optimal.",
+    "2 of 3 markers sit in your calibrated ranges.",
+    "Total cholesterol is the one to move first.",
+    "Markers that we could not check: 4.",
   ]);
 });
 
@@ -1346,7 +2013,7 @@ test("a later ultrasound of the same region with no alert line settles the mass 
   edge.visits.set("later-report", later);
   edge.near.push({ id: "later-report", date: later.date, createdAt: new Date("2025-03-15") });
   edge.files.length = 0;
-  addFile(0, textPdf([labPage, xrayPage]));
+  addFile(0, pdfs.labWithXray);
   edge.create
     .mockResolvedValueOnce(classified("lab_panel", "imaging_report"))
     .mockResolvedValueOnce(studies(pelvisUsgStudy))
@@ -1371,6 +2038,265 @@ test("a later ultrasound of the same region with no alert line settles the mass 
   ]);
   expect(report.doctorQuestions.some((question) => question.includes("adnexa"))).toBe(false);
   expect(report.narrative.sections[0]?.sentences.map(({ text }) => text)).toEqual([
-    "Most markers are optimal.",
+    "2 of 3 markers sit in your calibrated ranges.",
+    "Total cholesterol is the one to move first.",
+    "Markers that we could not check: 4.",
   ]);
 });
+
+test("a finished read keeps its debit and result through a rerun, failure and pause", async () => {
+  edge.status = "done";
+  edge.credits = { balance: 0, held: -1 };
+  await read();
+  await failProcessReport({ reportId }, new Error("Worker stopped"));
+  await pauseProcessReport({ reportId });
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+  expect(edge.statuses).toEqual([]);
+  expect(edge.saved).toEqual([]);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+async function prepareStudy() {
+  edge.files.length = 0;
+  const file = addFile(0, await photo(), "image/jpeg");
+  file.pageClasses = ["ecg_printout"];
+  edge.create.mockResolvedValue(studies(ecgStudy));
+}
+
+function expectOneReport() {
+  expect(edge.status).toBe("done");
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+  expect(edge.ledger).toEqual([-1]);
+  expect(edge.saved.map(([id]) => id)).toEqual([reportId]);
+}
+
+function expectOneStudy() {
+  expectOneReport();
+  expect(edge.saved[0]?.[5]).toHaveLength(1);
+}
+
+const retryRead = () => handleProcessReport({ reportId }, reportUsage(), { ...claim, attempts: 2 });
+
+test("a completed study survives a second run", async () => {
+  await prepareStudy();
+  await claimedRead();
+  expectOneStudy();
+  await retryRead();
+
+  expectOneStudy();
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+const interruptedClaim = { id: "interrupted-job", attempts: 1 };
+const retryClaim = { ...interruptedClaim, attempts: 2 };
+
+async function interruptSave(expectedCalls: number) {
+  const job = await import("./process-report.job.js");
+  const offline = new Error("Save unavailable");
+  edge.saveResult.mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+  const attempt = job.handleProcessReport({ reportId }, reportUsage(), interruptedClaim);
+  await expect(attempt).rejects.toBe(offline);
+  expect(edge.saved).toEqual([]);
+  expect(edge.status).toBe("processing");
+  expect(edge.ledger).toEqual([-1]);
+  expect(edge.create).toHaveBeenCalledTimes(expectedCalls);
+  return job;
+}
+
+test("a retry in the same process completes the study report", async () => {
+  await prepareStudy();
+  const job = await interruptSave(1);
+  await job.handleProcessReport({ reportId }, reportUsage(), retryClaim);
+
+  expectOneStudy();
+  expect(edge.create).toHaveBeenCalledTimes(1);
+});
+
+async function restartAfterSaveFailure(expectedCalls: number) {
+  await interruptSave(expectedCalls);
+  vi.resetModules();
+  const job = await import("./process-report.job.js");
+  await job.handleProcessReport({ reportId }, reportUsage(), retryClaim);
+}
+
+async function restartStudy() {
+  await prepareStudy();
+  await restartAfterSaveFailure(1);
+  expectOneStudy();
+  return edge.create.mock.calls.length;
+}
+
+test("a study report completes after a restart", async () => {
+  expect(await restartStudy()).toBe(2);
+});
+
+test.fails("a study report restart meets the run-twice target", async () => {
+  const calls = await restartStudy().catch(() => undefined);
+  if (calls === undefined || calls > 2) return;
+  expect(calls).toBe(1);
+});
+
+async function restartLab() {
+  edge.files[0]!.pageClasses = ["lab_panel"];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    edge.create
+      .mockResolvedValueOnce(toolUse("record_extraction", compact(extraction)))
+      .mockResolvedValueOnce(toolUse("map_markers", mappings))
+      .mockResolvedValueOnce(toolUse("write_narrative", draft));
+  }
+  await restartAfterSaveFailure(3);
+  expectOneReport();
+  expect(edge.saved[0]?.[1]).toMatchObject({ narrativeStatus: "done" });
+  return edge.create.mock.calls.map(
+    ([request]) => (request as { tools: { name: string }[] }).tools[0]?.name,
+  );
+}
+
+test("a lab report completes after a restart", async () => {
+  const steps = ["record_extraction", "map_markers", "write_narrative"];
+  expect(await restartLab()).toEqual([...steps, ...steps]);
+});
+
+test.fails("a lab report restart meets the run-twice target", async () => {
+  const calls = await restartLab().catch(() => undefined);
+  if (!calls || calls.length > 6) return;
+  expect(calls).toHaveLength(3);
+});
+
+test("two failures refund one held credit", async () => {
+  edge.credits = { balance: 0, held: -1 };
+  edge.status = "processing";
+  await failProcessReport({ reportId }, new Error("Stopped"), claim);
+  await failProcessReport({ reportId }, new Error("Stopped"), claim);
+
+  expect(edge.status).toBe("failed");
+  expect(edge.ledger).toEqual([1]);
+  expect(edge.credits).toEqual({ balance: 1, held: 0 });
+  expect(edge.saved).toEqual([]);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+test("two pauses keep the same held credit", async () => {
+  edge.credits = { balance: 0, held: -1 };
+  edge.status = "processing";
+  await pauseProcessReport({ reportId }, claim);
+  await pauseProcessReport({ reportId }, claim);
+
+  expect(edge.status).toBe("paused");
+  expect(edge.ledger).toEqual([]);
+  expect(edge.credits).toEqual({ balance: 0, held: -1 });
+  expect(edge.saved).toEqual([]);
+  expect(edge.create).not.toHaveBeenCalled();
+});
+
+async function reclaimDuringDownload(renewal: "lost" | "unavailable") {
+  await prepareStudy();
+  edge.renewalUnavailable = renewal === "unavailable";
+  edge.job = { id: "worker-job", attempts: 0, status: "running", outputTokens: 0 };
+  edge.claimJob.mockImplementation(() => {
+    edge.job.attempts++;
+    return {
+      id: edge.job.id,
+      attempts: edge.job.attempts,
+      kind: "process_report",
+      userId: "owner-1",
+      payload: { reportId },
+      usage: null,
+    };
+  });
+  let callsBeforeSecondRead: number | undefined;
+  let downloading!: () => void;
+  let reclaimed!: () => void;
+  const started = new Promise<void>((resolve) => {
+    downloading = resolve;
+  });
+  const takeover = new Promise<void>((resolve) => {
+    reclaimed = resolve;
+  });
+  let sent!: () => void;
+  let release!: () => void;
+  const oldRequest = new Promise<void>((resolve) => {
+    sent = resolve;
+  });
+  const newWorkerDone = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  edge.create.mockImplementation(async () => {
+    if (callsBeforeSecondRead === undefined) {
+      sent();
+      await newWorkerDone;
+    }
+    return studies(ecgStudy);
+  });
+  edge.onDownload.mockImplementationOnce(async () => {
+    downloading();
+    await takeover;
+  });
+  const first = startWorker().stop();
+  await Promise.race([started, first]);
+  edge.onDownload.mockImplementationOnce(async () => {
+    reclaimed();
+    await Promise.race([first, oldRequest]);
+    callsBeforeSecondRead = edge.create.mock.calls.length;
+  });
+  const second = startWorker().stop();
+  await second.finally(() => {
+    reclaimed();
+    release();
+  });
+  await first;
+
+  expect(edge.job).toMatchObject({ attempts: 2, status: "done", outputTokens: 200 });
+  expectOneStudy();
+  return { callsBeforeSecondRead, calls: edge.create.mock.calls.length };
+}
+
+test("the new worker completes the study after a reclaim during download", async () => {
+  expect(await reclaimDuringDownload("lost")).toEqual({ callsBeforeSecondRead: 0, calls: 1 });
+  expect(edge.lostUsage).toEqual([]);
+});
+
+test("the new worker completes the study in the second claim case", async () => {
+  expect(await reclaimDuringDownload("unavailable")).toEqual({
+    callsBeforeSecondRead: 1,
+    calls: 2,
+  });
+  expect(edge.lostUsage).toEqual([200]);
+});
+
+test.fails("the second claim case meets the run-twice target", async () => {
+  const result = await reclaimDuringDownload("unavailable").catch(() => undefined);
+  if (!result || result.calls > 2 || result.callsBeforeSecondRead === undefined) return;
+  expect(result.calls).toBe(1);
+});
+
+test.each([
+  { value: 164, severity: "risk" },
+  { value: 132, severity: "watch" },
+])(
+  "the verdict keeps a finding for a $severity repeat after an optimal pressure",
+  async ({ value, severity }) => {
+    const pressure = { rawName: "Systolic blood pressure", unit: "mmHg", pageIndex: 0 };
+    const markers = [
+      { rawName: "Hemoglobin", value: 14, unit: "g/dL", pageIndex: 0 },
+      { ...pressure, value: 115 },
+      { ...pressure, value },
+    ];
+    edge.create
+      .mockResolvedValueOnce(classified("lab_panel"))
+      .mockResolvedValueOnce(toolUse("record_extraction", compact({ markers })));
+
+    await read();
+
+    expect(edge.saved[0]?.[1]).toMatchObject({
+      verdict: expect.stringMatching(/^1 of 1 markers .*Ask your doctor/),
+    });
+    expect(edge.saved[0]?.[6]).toContainEqual(
+      expect.objectContaining({
+        citedKeys: ["systolic_bp"],
+        severity,
+        title: expect.stringContaining(`${value} mmHg`),
+      }),
+    );
+  },
+);

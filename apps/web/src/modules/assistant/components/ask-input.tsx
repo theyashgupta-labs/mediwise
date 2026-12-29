@@ -1,8 +1,10 @@
 import { cleanQuestion } from "@mediwise/shared";
 import { SendHorizontal } from "lucide-react";
 import { useState } from "react";
+import { FormError } from "@/common/components/form-error";
 import { useInFlight } from "@/common/hooks/use-in-flight";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Button } from "@/common/components/controls/button";
 import { Textarea } from "@/common/components/controls/textarea";
 
@@ -16,7 +18,7 @@ type AskInputProps = {
 };
 
 export function AskInput({ value, busy, disabled, autoFocus, onChange, onSubmit }: AskInputProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   const [empty, setEmpty] = useState(false);
   const submit = useInFlight(onSubmit);
   const sending = busy || submit.pending;
@@ -68,11 +70,7 @@ export function AskInput({ value, busy, disabled, autoFocus, onChange, onSubmit 
           {t.send}
         </Button>
       </div>
-      {empty && (
-        <p role="alert" className="text-sm text-destructive">
-          {t.emptyQuestion}
-        </p>
-      )}
+      {empty && <FormError message={t.emptyQuestion} />}
       <p className="text-sm text-muted-foreground">{t.onlyReports}</p>
     </form>
   );

@@ -1,6 +1,7 @@
-import { derived, markers } from "./catalog/index.js";
+import { catalogWithStudiesByKey } from "./catalog/index.js";
 import type { TextLocale } from "./catalog/text.js";
-import { deviation } from "./status.js";
+import { isReversedRange } from "./normalise.js";
+import { storedDeviation } from "./status.js";
 import type { MarkerStatus, TrendDirection } from "./types.js";
 
 export const doctorLine: Record<TextLocale, string> = {
@@ -19,8 +20,6 @@ export type TrendSuggestionInput = {
 
 type Rule =
   "measure" | "supplement" | "retest" | "retestChange" | "measureChange" | "closer" | "keep";
-
-const catalog = new Map([...markers, ...derived].map((entry) => [entry.key, entry]));
 
 const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => string>> = {
   en: {
@@ -50,11 +49,12 @@ const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => str
 const defaultWeeks: Record<TextLocale, string> = { en: "8 to 12 weeks", hi: "8 से 12 हफ़्ते" };
 
 function pickRule(
-  { value, status, direction, optimalLow, optimalHigh }: TrendSuggestionInput,
+  { markerKey, value, status, direction, optimalLow, optimalHigh }: TrendSuggestionInput,
   supplementable: boolean,
 ): Rule {
   if (status === "unknown") return "measure";
-  const low = deviation(value, { optimalLow, optimalHigh }) < 0;
+  const row = { markerKey, status, calibratedLow: optimalLow, calibratedHigh: optimalHigh };
+  const low = !isReversedRange(optimalLow, optimalHigh) && storedDeviation(row, value) < 0;
   if (status !== "optimal" && low && supplementable) return "supplement";
   if (status === "risk") return "retest";
   if (direction === "worsening") return status === "watch" ? "retestChange" : "measureChange";
@@ -71,7 +71,7 @@ function pickRule(
  * The retest weeks are the catalog interval for the status when it has one, else 8 to 12 weeks like the retest follow-up.
  */
 export function trendSuggestion(input: TrendSuggestionInput, locale: TextLocale = "en"): string {
-  const entry = catalog.get(input.markerKey);
+  const entry = catalogWithStudiesByKey.get(input.markerKey);
   const rule = pickRule(input, entry?.supplementable === true);
   const weeks = entry?.retest?.find(({ status }) => status === input.status)?.weeks;
   const weeksText =

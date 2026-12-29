@@ -1,9 +1,10 @@
+import { isCountMarker, isWhiteCell, markers } from "@mediwise/engine";
 import type { ReportLinkKind } from "@mediwise/shared";
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { lockActiveAccount } from "../../db/deleted-accounts.js";
+import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
 import { visitDate } from "../../db/fragments.js";
-import { profiles, reportLinks, reports } from "../../db/schema.js";
+import { profiles, reportLinks, reportMarkers, reports } from "../../db/schema.js";
 import { cipherForReport } from "../../db/user-keys.js";
 
 const linkColumns = {
@@ -49,6 +50,16 @@ export async function listNearReports(
     );
 }
 
+const countKeys = markers
+  .map(({ key }) => key)
+  .filter((key) => isCountMarker(key) || isWhiteCell(key));
+const uncheckedNumber = sql<boolean>`exists (
+  select 1 from ${reportMarkers} m
+  where m.report_id = ${reports}.${sql.identifier("id")}
+    and ${inArray(sql`m.marker_key`, countKeys)}
+    and m.value is not null and m.status is null
+)`;
+
 export async function listReportsAfter(
   profileId: string,
   reportId: string,
@@ -63,9 +74,17 @@ export async function listReportsAfter(
         eq(reports.profileId, profileId),
         eq(reports.status, "done"),
         ne(reports.id, reportId),
-        sql`${visitDate}::date - ${date}::date between 0 and ${days}`,
+        sql`${visitDate}::date >= ${date}::date`,
+        or(sql`${visitDate}::date - ${date}::date <= ${days}`, uncheckedNumber),
       ),
     );
+}
+
+export async function listDatedReports(profileId: string) {
+  return db
+    .select({ id: reports.id, date: visitDate, uncheckedNumber })
+    .from(reports)
+    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")));
 }
 
 export async function listVisitDates(profileId: string) {
@@ -95,6 +114,18 @@ export async function insertDetectedLinks(
       )
       .onConflictDoNothing();
   });
+}
+
+export async function deleteDetectedLinks(tx: Tx, reportId: string) {
+  await tx
+    .delete(reportLinks)
+    .where(
+      and(
+        eq(reportLinks.createdBy, "detector"),
+        eq(reportLinks.state, "confirmed"),
+        or(eq(reportLinks.earlierReportId, reportId), eq(reportLinks.laterReportId, reportId)),
+      ),
+    );
 }
 
 /** Writes a link the user made, and turns a proposed or dismissed row of the same pair into a confirmed one. */
@@ -139,7 +170,7 @@ export async function updateLinkState(
   return link;
 }
 
-export async function listLinks(reportId: string) {
+async function loadLinkedReports(reportId: string) {
   const links = await db
     .select(linkColumns)
     .from(reportLinks)
@@ -164,7 +195,14 @@ export async function listLinks(reportId: string) {
           })
           .from(reports)
           .where(inArray(reports.id, others));
-  const cipher = await cipherForReport(reportId);
+  return { links, others, rows };
+}
+
+export async function listLinks(reportId: string, verifiedOwnerId?: string) {
+  const [{ links, others, rows }, cipher] = await Promise.all([
+    loadLinkedReports(reportId),
+    cipherForReport(reportId, verifiedOwnerId),
+  ]);
   return links.flatMap((link, index) => {
     const other = rows.find(({ id }) => id === others[index]);
     return other && cipher

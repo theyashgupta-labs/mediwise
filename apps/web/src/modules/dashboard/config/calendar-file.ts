@@ -1,5 +1,6 @@
 import { getT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { dashboardMessages } from "@/config/messages/dashboard";
+import { formatShortPlainDate } from "@/common/utils/date";
 
 const dayMs = 86_400_000;
 const lineOctets = 75;
@@ -51,12 +52,8 @@ function basicDate(date: string) {
  */
 export function buildRetestCalendarFile({ profile, marker }: RetestEvent, now: Date) {
   const dayAfter = new Date(Date.parse(marker.dueOn) + dayMs).toISOString().slice(0, 10);
-  const reportDay = formatPlainDate(marker.measuredOn, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-  const text = getT().dashboard.calendar;
+  const reportDay = formatShortPlainDate(marker.measuredOn);
+  const text = dashboardMessages(getT()).calendar;
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",

@@ -2,6 +2,13 @@ import { getIntlTag } from "@/common/hooks/use-locale";
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 
+export function formatLocalDate(date: Date) {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 /**
  * Formats a date in the app locale.
  *
@@ -28,4 +35,14 @@ function formatDate(date: Date, options: Intl.DateTimeFormatOptions) {
  */
 export function formatPlainDate(date: string, options: Intl.DateTimeFormatOptions) {
   return formatDate(new Date(date), { ...options, timeZone: "UTC" });
+}
+
+const shortDateOptions = { day: "numeric", month: "short", year: "numeric" } as const;
+
+export function formatShortPlainDate(date: string) {
+  return formatPlainDate(date, shortDateOptions);
+}
+
+export function formatShortLocalDate(instant: string | Date) {
+  return new Date(instant).toLocaleDateString(getIntlTag(), shortDateOptions);
 }

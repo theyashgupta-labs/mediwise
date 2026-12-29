@@ -1,12 +1,15 @@
 import { policyVersion, requiredConsentKinds } from "@mediwise/shared";
 import type { AuthError } from "@supabase/auth-js";
 import { useMutation } from "@tanstack/react-query";
-import type { MouseEventHandler } from "react";
+import { type MouseEventHandler, useEffect } from "react";
 import { toast } from "sonner";
+import { getT } from "@/common/hooks/use-locale";
 import { getNativeBridge } from "@/common/platform/native";
+import { watchAccount } from "@/common/utils/account-generation";
 import { env } from "@/config/env";
 import { supabase } from "@/lib/supabase";
 import { giveConsents } from "@/modules/me";
+import { wakeApi } from "../api";
 import { authErrorMessage } from "../config/messages";
 import type { Credentials, EmailInput } from "../config/schemas";
 
@@ -14,6 +17,10 @@ async function unwrap<T extends { error: AuthError | null }>(call: Promise<T>) {
   const result = await call;
   if (result.error) throw new Error(authErrorMessage(result.error));
   return result;
+}
+
+export function useWakeApi() {
+  useEffect(wakeApi, []);
 }
 
 export function useSignIn() {
@@ -31,6 +38,7 @@ export function useSignIn() {
 export function useSignUp() {
   return useMutation({
     mutationFn: async ({ email, password }: Credentials) => {
+      const { check } = watchAccount();
       const result = await unwrap(
         supabase.auth.signUp({
           email,
@@ -44,7 +52,12 @@ export function useSignUp() {
           },
         }),
       );
-      if (result.data.session) await giveConsents([...requiredConsentKinds]).catch(() => undefined);
+      check();
+      if (result.data.session) {
+        watchAccount().check(result.data.session.user.id);
+        await giveConsents([...requiredConsentKinds]).catch(() => undefined);
+        check();
+      }
       return result;
     },
   });
@@ -61,7 +74,10 @@ async function assertGoogleEnabled() {
     headers: { apikey: env.supabaseAnonKey },
   }).catch(() => undefined);
   if (!res?.ok) throw new Error(authErrorMessage({}));
-  const settings = (await res.json()) as { external?: { google?: boolean } };
+  const settings = (await res.json().catch(() => null)) as {
+    external?: { google?: boolean };
+  } | null;
+  if (!settings) throw new Error(authErrorMessage({}));
   if (!settings.external?.google) throw new Error(authErrorMessage({ code: "provider_disabled" }));
 }
 
@@ -75,13 +91,16 @@ async function assertGoogleEnabled() {
 export function useGoogleSignIn(next = "/") {
   return useMutation({
     mutationFn: async () => {
+      const { check } = watchAccount();
       await assertGoogleEnabled();
+      check();
       if (import.meta.env.MODE === "native") {
         const bridge = getNativeBridge();
         if (bridge) {
           const appId = await bridge.getAppId().catch(() => {
             throw new Error(authErrorMessage({ code: "oauth_failed" }));
           });
+          check();
           const result = await unwrap(
             supabase.auth.signInWithOAuth({
               provider: "google",
@@ -91,6 +110,7 @@ export function useGoogleSignIn(next = "/") {
               },
             }),
           );
+          check();
           if (!result.data.url) throw new Error(authErrorMessage({}));
           try {
             await bridge.openBrowser(result.data.url);
@@ -155,6 +175,13 @@ export function useUpdatePassword() {
  * @remarks
  * The router listens for `SIGNED_OUT`, clears the query cache and opens `/login`.
  */
-export function useSignOut() {
-  return useMutation({ mutationFn: () => unwrap(supabase.auth.signOut({ scope: "local" })) });
+export function useSignOut({ accountDeleted = false } = {}) {
+  return useMutation({
+    networkMode: "always",
+    meta: { skipDashboardRefetch: true },
+    mutationFn: () => supabase.auth.signOutThisDevice(),
+    onError: () => {
+      if (!accountDeleted) toast.error(getT().common.requestFailed);
+    },
+  });
 }

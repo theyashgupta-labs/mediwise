@@ -5,7 +5,13 @@ import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import { reports } from "../../db/schema.js";
-import { compareReports, getTrend, listEarlierValues } from "./trends.service.js";
+import {
+  compareReports,
+  getTrend,
+  listEarlierValues,
+  listSeries,
+  verdictChange,
+} from "./trends.service.js";
 
 const lastDate = "2026-10-13";
 const dense = denseHistoryReports(lastDate);
@@ -23,9 +29,109 @@ async function glucose(owner = userId, profile = profileId) {
   return getTrend(owner, profile, "glucose_fasting");
 }
 
+async function hemoglobinSeries(
+  ...points: [number, string, "optimal" | "watch" | "risk" | null][]
+) {
+  const owner = randomUUID();
+  const dates = ["2026-01-05", "2026-01-20", "2026-02-05"];
+  const history = points.map(([value, unit, status], index) => ({
+    ...dense[index]!,
+    collectedAt: dates[index]!,
+    markers: [
+      {
+        markerKey: "hemoglobin",
+        rawName: "Hemoglobin",
+        value,
+        valueText: null,
+        unit,
+        labRangeLow: 13,
+        labRangeHigh: 17,
+        calibratedLow: status ? 13 : null,
+        calibratedHigh: status ? 17 : null,
+        status,
+        derived: false,
+      },
+    ],
+  }));
+  const seeded = await insertDenseHistory(owner, history);
+  const { series } = await listSeries(owner, seeded.profileId);
+  return series[0]!;
+}
+
+test("the year review keeps the first hemoglobin result when later reports use gm%", async () => {
+  const series = await hemoglobinSeries(
+    [14, "g/dL", "optimal"],
+    [10, "gm%", "risk"],
+    [12, "gm%", "watch"],
+  );
+  expect(series.unit).toBe("gm%");
+  expect(series.points.map(({ value }) => value)).toEqual([14, 10, 12]);
+  expect(verdictChange(series.points[0]!.status, series.latestStatus)).toBe("worsened");
+});
+
+test("the blood trend excludes an unassessed pleural fluid result in gm%", async () => {
+  const series = await hemoglobinSeries(
+    [1, "gm%", null],
+    [14, "g/dL", "optimal"],
+    [12, "g/dL", "watch"],
+  );
+  expect(series.points.map(({ value }) => value)).toEqual([14, 12]);
+  expect(series.direction).toBe("worsening");
+});
+
+test("getTrend asks if worsening continues only for a visible change", async () => {
+  async function trend(latest: number) {
+    const owner = randomUUID();
+    const visits = dense.slice(0, 2).map((report, index) => ({
+      ...report,
+      markers: [
+        {
+          markerKey: "creatinine",
+          rawName: "Creatinine",
+          value: index === 0 ? 2.344 : latest,
+          valueText: null,
+          unit: "mg/dL",
+          labRangeLow: null,
+          labRangeHigh: null,
+          calibratedLow: 0.6,
+          calibratedHigh: 1.2,
+          status: "watch" as const,
+          derived: false,
+        },
+      ],
+    }));
+    const seeded = await insertDenseHistory(owner, visits);
+    return getTrend(owner, seeded.profileId, "creatinine");
+  }
+
+  const hidden = await trend(2.346);
+  expect(hidden.direction).toBe("stable");
+  expect(hidden.suggestion).toContain("Retest");
+  expect(hidden.suggestion).not.toContain("continues");
+
+  const visible = await trend(2.356);
+  expect(visible.direction).toBe("worsening");
+  expect(visible.suggestion).toContain("continues");
+});
+
 async function earlierByKey(reportId: string) {
   return new Map((await listEarlierValues(userId, reportId)).map((item) => [item.markerKey, item]));
 }
+
+test("Compare flags an unread page in either selected report only", async () => {
+  const owner = randomUUID();
+  const { reportIds } = await insertDenseHistory(owner, dense.slice(0, 3));
+  const middle = reportIds[1]!;
+  await db
+    .update(reports)
+    .set({ verdict: "We could not check 1 page." })
+    .where(eq(reports.id, middle));
+  const compare = (a: number, b: number) =>
+    compareReports(owner, { a: reportIds[a]!, b: reportIds[b]! });
+  expect(await compare(0, 2)).not.toMatchObject({ unchecked: true });
+  expect.soft(await compare(0, 1)).toMatchObject({ unchecked: true });
+  expect(await compare(1, 2)).toMatchObject({ unchecked: true });
+});
 
 test("audit row 11: two reports of one date give one glucose point, and the other value rides along", async () => {
   const { points, change } = await glucose();

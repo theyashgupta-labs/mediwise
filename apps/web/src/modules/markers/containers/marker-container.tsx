@@ -2,6 +2,9 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { FlaskConical } from "lucide-react";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { profilesMessages } from "@/config/messages/profiles";
+import { markersMessages } from "@/config/messages/markers";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -26,6 +29,8 @@ export function MarkerContainer() {
   const { reportId, markerKey } = route.useParams();
   const query = useMarker(reportId, markerKey);
   const t = useT();
+  const markersText = markersMessages(t);
+  const profilesText = profilesMessages(t);
   useEntityProfile(query.data?.profile.id);
   useCrumbLabel(`/reports/${reportId}`, query.data?.report.title);
   useCrumbLabel(
@@ -34,19 +39,22 @@ export function MarkerContainer() {
   );
 
   if (query.isPending) return <LoadingState variant="page" />;
-  if (query.isError) {
-    return <ErrorState message={t.markers.page.loadError} onRetry={() => query.refetch()} />;
+  if (query.isError && query.data === undefined) {
+    return (
+      <ErrorState level={1} message={markersText.page.loadError} onRetry={() => query.refetch()} />
+    );
   }
   if (!query.data) {
     return (
       <EmptyState
+        level={1}
         icon={FlaskConical}
-        title={t.markers.page.missingTitle}
-        body={t.markers.page.missingBody}
+        title={markersText.page.missingTitle}
+        body={markersText.page.missingBody}
         action={
           <Button asChild variant="outline">
             <Link to="/reports/$reportId" params={{ reportId }}>
-              {t.markers.page.openReport}
+              {markersText.page.openReport}
             </Link>
           </Button>
         }
@@ -59,8 +67,8 @@ export function MarkerContainer() {
   const showNote = query.data.southAsianNote && profile.ancestry === "south_asian";
   const sex = profile.sex === "male" || profile.sex === "female" ? profile.sex : undefined;
   const calibratedFor = [
-    t.profiles.ancestry[profile.ancestry],
-    sex && t.profiles.sex[sex].toLowerCase(),
+    profilesText.ancestry[profile.ancestry],
+    sex && profilesText.sex[sex].toLowerCase(),
   ]
     .filter(Boolean)
     .join(" ");
@@ -73,7 +81,7 @@ export function MarkerContainer() {
         <div className="grid gap-8">
           <MarkerHeader marker={marker} />
           {marker.value !== null && (
-            <Section id="where-you-sit" title={t.markers.page.whereYouSit}>
+            <Section id="where-you-sit" title={markersText.page.whereYouSit}>
               <WhereYouSit
                 value={marker.value}
                 unit={unit}
@@ -82,11 +90,14 @@ export function MarkerContainer() {
                 optimal={marker.calibratedRange}
                 watch={query.data.watchRange}
                 lab={marker.labRange}
+                unreadLabRange={Boolean(marker.unreadLabRange)}
                 calibrated={query.data.calibratedSource !== null}
+                withheld={marker.withheld}
               />
             </Section>
           )}
           <Trajectory
+            currentLabel={report.title ?? reportMessages(t).title}
             points={history.map((point) => ({
               key: point.reportId,
               day: point.collectedAt ?? point.createdAt,
@@ -102,26 +113,33 @@ export function MarkerContainer() {
           />
         </div>
         <div className="grid gap-8 lg:pt-2">
-          <Section id="meaning" title={t.markers.page.meaning}>
+          <Section id="meaning" title={markersText.page.meaning}>
             <p className="max-w-measure text-balance">
               {statusSentence(
                 marker.name,
                 marker.status,
                 marker.deviation,
                 query.data.watchRange !== null,
+                query.data.watchRange || (marker.calibratedRange && marker.labRange)
+                  ? "available"
+                  : query.data.urgent
+                    ? "urgent"
+                    : "missing",
+                query.data.scoredUnknown,
+                marker.withheld,
               )}
             </p>
             {query.data.followUps.length > 0 && (
               <MarkerFollowUps items={query.data.followUps} knowledge={query.data.knowledge} />
             )}
           </Section>
-          <Section id="knowledge" title={t.markers.page.knowledge} className={quiet}>
+          <Section id="knowledge" title={markersText.page.knowledge} className={quiet}>
             <MarkerKnowledge knowledge={query.data.knowledge} />
           </Section>
           {showNote && (
             <Section
               id="calibration"
-              title={t.markers.page.calibratedFor(calibratedFor)}
+              title={markersText.page.calibratedFor(calibratedFor)}
               className={quiet}
             >
               <p className="max-w-measure text-sm leading-6 text-muted-foreground">
@@ -131,7 +149,7 @@ export function MarkerContainer() {
           )}
           <Section
             id="sources"
-            title={t.markers.page.sources}
+            title={markersText.page.sources}
             className={cn(quiet, "[&_h2]:text-lg")}
           >
             <MarkerSources

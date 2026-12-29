@@ -1,19 +1,35 @@
 name: iOS simulator
 
+# Nightly runs catch shared changes outside the mobile paths.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - ".github/workflows/ios.yml"
       - "apps/mobile/**"
-      - "apps/web/**"
-      - "packages/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ios.yml"
+      - "apps/mobile/**"
+  schedule:
+    - cron: "30 20 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   simulator:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]')
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -33,10 +49,10 @@ jobs:
           exit "$missing"
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7.1.0
+      # No pnpm cache: the save step took 5.3 min on this runner and the install takes 0.6 min with the cache.
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run sync --filter @mediwise/mobile
         env:
@@ -52,10 +68,10 @@ jobs:
           xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
+      - name: Check Java 21 for Maestro
+        run: |
+          "${JAVA_HOME_21_arm64:?Missing JAVA_HOME_21_arm64}/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: brew install mobile-dev-inc/tap/maestro
       - name: Check the sign-in page
         env:

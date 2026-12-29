@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./build/tokens.ts",
     "./tokens.css": "./build/tokens.css"
   },
   "scripts": {
@@ -15,7 +14,7 @@
   },
   "devDependencies": {
     "@mediwise/config": "workspace:*",
-    "style-dictionary": "5.7.1",
-    "@types/node": "24.19.2"
+    "style-dictionary": "5.8.1",
+    "@types/node": "24.19.5"
   }
 }

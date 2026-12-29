@@ -1,6 +1,7 @@
 import type { RequiredConsentKind } from "@mediwise/shared";
 import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
+import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
 import { CheckboxLine } from "@/common/components/checkbox-line";
 import { Button } from "@/common/components/controls/button";
@@ -18,7 +19,11 @@ export function ConsentGate({ missing, pending, error, onAgree }: ConsentGatePro
   const [ticked, setTicked] = useState<string[]>([]);
   const allTicked = missing.every((kind) => ticked.includes(kind));
   return (
-    <section data-testid="consent-gate" className="space-y-4 rounded-xl border bg-card p-6">
+    <section
+      data-testid="consent-gate"
+      data-card
+      className="space-y-4 rounded-xl border bg-card p-6"
+    >
       <div className="space-y-1">
         <h2 className="text-lg font-medium">{t.gateTitle}</h2>
         {!missing.includes("terms") && (
@@ -42,11 +47,7 @@ export function ConsentGate({ missing, pending, error, onAgree }: ConsentGatePro
           </CheckboxLine>
         ))}
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FormError message={error} />}
       <Button data-testid="consent-submit" disabled={!allTicked || pending} onClick={onAgree}>
         {pending && <LoaderCircle className="animate-spin" aria-hidden />}
         {pending ? t.agreeing : t.agree}

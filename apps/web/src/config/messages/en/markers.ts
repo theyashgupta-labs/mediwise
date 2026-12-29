@@ -8,10 +8,20 @@ export const markers = {
       `Your ${name} is ${side} the optimal range, but in the watch range.`,
     risk: (name: string, side: string, range: string) =>
       `Your ${name} is ${side} the ${range} range. Speak with a doctor about this value.`,
-    unknown: "MediWise did not score this value. No calibrated range applies to your profile.",
+    withheld:
+      "MediWise did not score this value because of a flag on the lab report. Ask your doctor about it.",
+    urgent: "This result needs urgent attention. See a doctor today.",
+    missing: "Speak with a doctor about this value.",
+    scoredUnknown:
+      "MediWise could not read the lab range. Your score can count this value as 20 points.",
+    unknown: "MediWise could not check this value. No calibrated range applies to your profile.",
   },
   header: {
     labRange: (range: string) => `Lab range: ${range}`,
+    unreadLabRange: (low: string, high: string) =>
+      `The lab printed the range ${low} to ${high}. The ends of this range are in the wrong order.`,
+    unreadLabRangeWithoutBounds:
+      "MediWise could not read the lab range. Its ends are in the wrong order.",
     noLabRange: "The report shows no lab range.",
   },
   knowledge: {
@@ -44,7 +54,7 @@ export const markers = {
     missingBody: "Open the report to see the markers that it has.",
     openReport: "Open the report",
     whereYouSit: "Where you sit",
-    trajectory: "Trajectory",
+    trajectory: "Trend",
     meaning: "What this means for you",
     knowledge: "The knowledge",
     calibratedFor: (who: string) => `Calibrated for you, ${who}`,

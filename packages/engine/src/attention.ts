@@ -1,5 +1,6 @@
-import { derived, markers } from "./catalog/index.js";
-import { deviation, trendDirection } from "./status.js";
+import { catalogWithStudiesByKey } from "./catalog/index.js";
+import { heldCountKey, isReversedRange, sameScale } from "./normalise.js";
+import { findTextRule, rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
 export type AttentionVisit = Pick<Visit, "date" | "markers"> & { reportId: string };
@@ -23,6 +24,7 @@ export type AttentionMarker = {
   unit: string | null;
   status: FindingSeverity;
   deviation: number;
+  unreadableLabRange?: boolean;
   direction: TrendDirection;
   precision: number;
   previous: { reportId: string; date: string; value: number } | null;
@@ -31,50 +33,93 @@ export type AttentionMarker = {
 export type AttentionItem =
   AttentionMarker | { kind: "alert"; group: "risk"; reportId: string; date: string; title: string };
 
+/**
+ * Withheld text results have no bounds, so only a matching optimal rule identifies them.
+ *
+ * @remarks
+ * No column stores the flag. Lab-only ranges can also leave calibrated bounds with a null status.
+ */
+export function isFlaggedOptimal(
+  row: Pick<VisitMarker, "value" | "valueText" | "status" | "calibratedLow" | "calibratedHigh"> & {
+    markerKey: string | null;
+  },
+) {
+  if (row.status !== null) return false;
+  if (typeof row.value === "number") return row.calibratedLow != null || row.calibratedHigh != null;
+  if (row.value !== null || !row.valueText || !row.markerKey) return false;
+  const entry = catalogWithStudiesByKey.get(row.markerKey);
+  return !!entry && findTextRule(entry, row.valueText)?.status === "optimal";
+}
+
 type Point = {
+  baseline?: Point;
+  flagged: boolean;
   reportId: string;
   date: string;
   row: VisitMarker & { value: number; status: FindingSeverity };
 };
 
-const catalog = new Map([...markers, ...derived].map((entry) => [entry.key, entry]));
 const groupOrder: AttentionGroup[] = ["risk", "worsening", "watch"];
 
 /**
  * Collects the scored values of each marker, one per visit date, oldest first.
  *
  * @remarks
- * A later row of the same date replaces the earlier one, so the caller orders rows by upload, then by worst status.
+ * Flagged readings can establish a baseline without displacing same-day or earlier warnings.
  */
 export function seriesOf(visits: AttentionVisit[]) {
   const series = new Map<string, Point[]>();
   for (const { reportId, date, markers: rows } of visits) {
     for (const row of rows) {
-      if (row.value === null || row.status === null) continue;
+      const flagged = isFlaggedOptimal(row);
+      if (row.value === null || (!flagged && row.status === null)) continue;
       const points = series.get(row.markerKey) ?? [];
-      if (points.at(-1)?.date === date) points.pop();
-      points.push({ reportId, date, row: { ...row, value: row.value, status: row.status } });
+      const last = points.at(-1);
+      const point: Point = {
+        reportId,
+        date,
+        flagged,
+        row: { ...row, value: row.value, status: row.status ?? "optimal" },
+      };
+      if (last?.date === date) {
+        if (flagged && !last.flagged) {
+          last.baseline = point;
+          continue;
+        }
+        if (
+          !last.flagged &&
+          last.reportId === reportId &&
+          whiteCellRank(row.markerKey, last.row) > whiteCellRank(row.markerKey, row)
+        )
+          continue;
+        if (!flagged) point.baseline = last.flagged ? last : last.baseline;
+        points.pop();
+      }
+      points.push(point);
       series.set(row.markerKey, points);
     }
+  }
+  for (const points of series.values()) {
+    const lastAssessed = points.findLastIndex((point) => !point.flagged);
+    if (lastAssessed >= 0) points.length = lastAssessed + 1;
   }
   return series;
 }
 
-function toItem(markerKey: string, all: Point[]) {
+export function attentionForMarker(markerKey: string, all: Point[]) {
   const last = all.at(-1)!;
-  const previous = all.filter(({ row }) => row.unit === last.row.unit).at(-2);
-  const entry = catalog.get(markerKey);
+  const entry = catalogWithStudiesByKey.get(markerKey);
+  const prior = all.filter(({ row }) => sameScale(entry, row.unit, last.row.unit)).at(-2);
   const optimal = { low: last.row.calibratedLow, high: last.row.calibratedHigh };
-  const direction =
-    entry && previous
-      ? trendDirection(
-          entry.direction,
-          previous.row.value,
-          last.row.value,
-          entry.precision,
-          optimal,
-        )
-      : "stable";
+  const move = (point?: Point) =>
+    entry && point ? rowTrendDirection(entry, point.row.value, last.row.value, last.row) : "stable";
+  const baseline = prior?.baseline;
+  const previous =
+    baseline && sameScale(entry, baseline.row.unit, last.row.unit) && move(baseline) === "worsening"
+      ? baseline
+      : prior;
+  const trend = move(previous);
+  const direction = trend === "improving" && (previous?.flagged || last.flagged) ? "stable" : trend;
   const group =
     last.row.status === "risk"
       ? "risk"
@@ -93,7 +138,8 @@ function toItem(markerKey: string, all: Point[]) {
     value: last.row.value,
     unit: last.row.unit,
     status: last.row.status,
-    deviation: deviation(last.row.value, { optimalLow: optimal.low, optimalHigh: optimal.high }),
+    deviation: storedDeviation(last.row, last.row.value),
+    ...(isReversedRange(optimal.low, optimal.high) && { unreadableLabRange: true }),
     direction,
     precision: entry?.precision ?? 2,
     previous: previous
@@ -135,13 +181,33 @@ function openAlerts(alerts: AttentionAlert[]) {
  *
  * @remarks
  * Each marker is judged on its latest value, whatever report it came from, and on its direction from the value before.
+ * A newer unchecked count keeps the last warning, even after a normal repeat.
  * Open study alert lines lead the risk group. `visits` must be in date order, oldest first.
  */
 export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
 ): AttentionItem[] {
-  const items = [...seriesOf(visits)].flatMap(([key, points]) => toItem(key, points));
+  const held = new Set<string>();
+  for (const { markers } of visits) {
+    for (const row of markers) {
+      const key = heldCountKey(row);
+      if (key) held.add(key);
+    }
+    for (const row of markers) {
+      if (row.status !== null && row.value !== null) held.delete(row.markerKey);
+    }
+  }
+  const items = [...seriesOf(visits)].flatMap(([key, points]) => {
+    if (!held.has(key)) return attentionForMarker(key, points);
+    const warning = points.findLastIndex(({ row }) => row.status !== "optimal");
+    if (warning < 0) return attentionForMarker(key, points);
+    const warnings = attentionForMarker(key, points.slice(0, warning + 1));
+    for (const { item } of warnings) {
+      if (item.direction === "improving") item.direction = "stable";
+    }
+    return warnings;
+  });
   const ranked = groupOrder.flatMap((group) =>
     items
       .filter(({ item }) => item.group === group)

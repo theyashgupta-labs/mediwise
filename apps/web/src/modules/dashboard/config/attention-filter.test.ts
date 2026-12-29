@@ -57,6 +57,18 @@ describe("matchesFilter", () => {
     expect(shown("worsening")).toEqual([worseningWatch, worseningRisk]);
   });
 
+  test("a change that rounds to zero stays in Watch and leaves Worsening", () => {
+    const item = {
+      ...worseningWatch,
+      precision: 0,
+      previous: { reportId: "older", date: "2026-03-01", value: 100.4 },
+      value: 100.6,
+    };
+    expect(matchesFilter(item, "worsening")).toBe(false);
+    expect(matchesFilter(item, "watch")).toBe(true);
+    expect(matchesFilter({ ...item, value: 101.4 }, "worsening")).toBe(true);
+  });
+
   test("risk shows risk markers and study alerts", () => {
     expect(shown("risk")).toEqual([worseningRisk, alert]);
   });

@@ -20,9 +20,7 @@ export const dashboard: Messages["dashboard"] = {
   upload: "रिपोर्ट अपलोड करें",
   incomplete: {
     title: (name: string) => `${name} की प्रोफ़ाइल पूरी करें`,
-    body: review(
-      "जन्म की तारीख और लिंग डालें। MediWise इनसे हर मार्कर को सही रेंज के हिसाब से स्कोर करता है।",
-    ),
+    body: review("जन्म की तारीख और लिंग डालें। MediWise इनसे हर मार्कर को सही रेंज के हिसाब से स्कोर करता है।"),
     action: "प्रोफ़ाइल पूरी करें",
   },
   approximateBirth: {
@@ -78,6 +76,9 @@ export const dashboard: Messages["dashboard"] = {
   attention: {
     title: review("इन पर ध्यान दें"),
     none: review("स्कोर किए गए सभी मार्कर अपनी सबसे अच्छी रेंज में हैं।"),
+    unreadValues: review("हम आपकी रिपोर्टों का हर मान नहीं जाँच सके।"),
+    unreadRanges: review("हम आपकी रिपोर्टों की हर लैब रेंज नहीं पढ़ सके।"),
+    unchecked: review("हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।"),
     filter: review("सूची छाँटें"),
     filters: {
       all: "सभी",
@@ -88,6 +89,7 @@ export const dashboard: Messages["dashboard"] = {
     noneInFilter: review("इस समूह में कुछ नहीं है।"),
     change: (delta: string, date: string) => review(`${date} से ${delta}`),
     worsening: (change: string) => review(`बिगड़ रहा है, ${change}`),
+    stable: (change: string) => review(`स्थिर, ${change}`),
     study: review("स्टडी रिपोर्ट"),
     source: review("आपकी सभी रिपोर्ट में हर मार्कर की सबसे नई वैल्यू से।"),
   },
@@ -96,24 +98,18 @@ export const dashboard: Messages["dashboard"] = {
   more: "और",
   doctor: {
     title: review("डॉक्टर से मिलें"),
-    source: review(
-      "आपकी कैलिब्रेटेड रेंज से काफ़ी बाहर के नतीजों और आपकी स्टडी रिपोर्ट की लाइनों से।",
-    ),
+    source: review("आपकी कैलिब्रेटेड रेंज से काफ़ी बाहर के नतीजों और आपकी स्टडी रिपोर्ट की लाइनों से।"),
     now: review("आज"),
     soon: review("जल्द"),
   },
   suggestion: {
     markers: review("इस सुझाव के पीछे के मार्कर"),
     openStudy: review("स्टडी रिपोर्ट खोलें"),
-    disclaimer: review(
-      "MediWise जानकारी के लिए है। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
-    ),
+    disclaimer: review("MediWise जानकारी के लिए है। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।"),
   },
   patterns: {
     title: review("सभी रिपोर्ट के पैटर्न"),
-    source: review(
-      "हम आपकी सभी रिपोर्ट में हर मार्कर की सबसे नई वैल्यू पर मार्कर के समूह जाँचते हैं।",
-    ),
+    source: review("हम आपकी सभी रिपोर्ट में हर मार्कर की सबसे नई वैल्यू पर मार्कर के समूह जाँचते हैं।"),
     markers: review("इस पैटर्न के मार्कर"),
     change: {
       new: review("नया"),

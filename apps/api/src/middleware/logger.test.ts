@@ -2,10 +2,11 @@ import { DrizzleQueryError } from "drizzle-orm/errors";
 import { Hono } from "hono";
 import { afterEach, expect, test, vi } from "vitest";
 import { env } from "../config/env.js";
-import { errorMessage, log, requestLogger } from "./logger.js";
+import { errorMessage, log, requestLogger, startHeartbeat } from "./logger.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   env.NODE_ENV = "test";
 });
 
@@ -14,6 +15,26 @@ function captured(method: "log" | "error") {
   vi.spyOn(console, method).mockImplementation((...args) => lines.push(args.join(" ")));
   return lines;
 }
+
+test("the heartbeat logs whole seconds of uptime every 30 seconds for 15 minutes", () => {
+  vi.useFakeTimers();
+  const lines = captured("log");
+  const uptime = vi.spyOn(process, "uptime").mockReturnValue(42.9);
+  startHeartbeat();
+
+  vi.advanceTimersByTime(29_999);
+  expect(lines).toHaveLength(0);
+  vi.advanceTimersByTime(1);
+  expect(lines).toEqual(["alive uptime=42s"]);
+
+  uptime.mockReturnValue(72.9);
+  vi.advanceTimersByTime(30_000);
+  expect(lines).toEqual(["alive uptime=42s", "alive uptime=72s"]);
+  vi.advanceTimersByTime(14 * 60_000);
+  expect(lines).toHaveLength(30);
+  vi.advanceTimersByTime(60 * 60_000);
+  expect(lines).toHaveLength(30);
+});
 
 test("the request lines for GET /share/abc carry no share token", async () => {
   const lines = captured("log");

@@ -13,9 +13,9 @@ export const extractedReportSchema = z.object({
   patient: z
     .object({
       name: text.optional(),
-      ageYears: z.number().optional(),
-      ageMonths: z.number().optional(),
-      ageDays: z.number().optional(),
+      ageYears: z.number().nonnegative().optional(),
+      ageMonths: z.number().nonnegative().optional(),
+      ageDays: z.number().nonnegative().optional(),
       sex: text.optional(),
     })
     .optional(),
@@ -40,8 +40,12 @@ export const extractedReportSchema = z.object({
       referenceText: text.optional().describe("Printed reference range, verbatim"),
       referenceLow: z.number().optional(),
       referenceHigh: z.number().optional(),
-      flag: text.optional().describe("Printed flag such as H, L or *"),
-      pageIndex: z.number().int().describe("Zero-based page or photo the test is printed on"),
+      flag: z.enum(["high", "low", "abnormal"]).optional(),
+      pageIndex: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Zero-based page or photo the test is printed on"),
     }),
   ),
   notes: text.optional(),

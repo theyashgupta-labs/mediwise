@@ -7510,6 +7510,84 @@ The engine builds these sentences from a template. The counts, the marker name a
   - 81 में से 67 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
   - सबसे पहले LDL cholesterol पर काम करें।
 
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Ask your doctor about each other value outside its calibrated range.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - बाकी वैल्यू में से जो भी अपनी कैलिब्रेटेड रेंज से बाहर है, उसके बारे में अपने डॉक्टर से पूछें।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - 2 of 2 markers sit in your calibrated ranges.
+  - Markers that we could not check: 1.
+- HI:
+  - 2 में से 2 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - हम 1 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - Lab ranges that we could not read: 1.
+- HI:
+  - हम लैब की 1 रेंज नहीं पढ़ सके।
+
+**Verdict**
+
+- EN:
+  - 1 of 3 markers sit in your calibrated ranges.
+  - LDL cholesterol is the one to move first.
+  - Markers that we could not check: 2.
+- HI:
+  - 3 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - सबसे पहले LDL cholesterol पर काम करें।
+  - हम 2 मार्कर नहीं जाँच सके।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 1 of 2.
+  - Ask your doctor to read the full report.
+- HI:
+  - 2 में से 1 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+
+**Verdict**
+
+- EN:
+  - Markers in your calibrated ranges: 0 of 2.
+  - Ask your doctor to read the full report.
+  - Markers that we could not check: 3.
+- HI:
+  - 2 में से 0 मार्कर आपकी कैलिब्रेटेड रेंज में हैं।
+  - अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।
+  - हम 3 मार्कर नहीं जाँच सके।
+
+### Move first
+
+- [ ] Move-first reason
+
+**Reason**
+
+- EN:
+  - Hemoglobin is 6 g/dL.
+- HI:
+  - Hemoglobin का नतीजा 6 g/dL है।
+
 ### Follow-ups
 
 - [ ] Follow-up templates
@@ -7538,13 +7616,9 @@ The engine builds these sentences from a template. The counts, the marker name a
 - EN:
   - Ask your doctor whether a supplement suits you and what dose to take.
   - Retest in 8 to 12 weeks.
-  - Midday sun on bare skin, supplements and fortified foods raise it.
-  - Little time outdoors, darker skin, covering clothing, obesity and some medicines lower it.
 - HI:
   - डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है।
   - 8 से 12 हफ़्ते में दोबारा टेस्ट करें।
-  - खुली त्वचा पर दोपहर की धूप, सप्लीमेंट और फ़ोर्टिफ़ाइड खाना इसे बढ़ाते हैं।
-  - बाहर कम समय बिताना, गहरी रंगत वाली त्वचा, शरीर ढकने वाले कपड़े, मोटापा और कुछ दवाएँ इसे घटाती हैं।
 
 **retest, title**
 
@@ -7568,13 +7642,9 @@ The engine builds these sentences from a template. The counts, the marker name a
 **retest, next**
 
 - EN:
-  - Genetics, saturated and trans fats and weight gain raise it.
-  - Soluble fibre, fewer saturated fats, exercise and medicines such as statins lower it.
   - Book a retest in 8 to 12 weeks.
   - Take both reports to your doctor.
 - HI:
-  - जीन, सैचुरेटेड और ट्रांस फ़ैट और वज़न बढ़ना इसे बढ़ाते हैं।
-  - घुलनशील फ़ाइबर, कम सैचुरेटेड फ़ैट, व्यायाम और स्टैटिन जैसी दवाएँ इसे घटाती हैं।
   - 8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें।
   - दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।
 
@@ -7601,12 +7671,8 @@ The engine builds these sentences from a template. The counts, the marker name a
 
 - EN:
   - Ask for Fasting insulin at your next blood test.
-  - Insulin is the hormone that moves sugar from blood into cells.
-  - Fasting insulin shows how hard the pancreas works to hold fasting sugar in range.
 - HI:
   - अपने अगले ब्लड टेस्ट में Fasting insulin का टेस्ट माँगें।
-  - इंसुलिन वह हॉर्मोन है जो शुगर को खून से कोशिकाओं में ले जाता है।
-  - Fasting insulin दिखाता है कि फ़ास्टिंग शुगर को रेंज में रखने के लिए पैंक्रियास कितनी मेहनत करता है।
 
 ### Alert headline
 
@@ -7618,6 +7684,30 @@ The engine builds these sentences from a template. The counts, the marker name a
   - Ask your doctor about a line in your X-ray and ultrasound reports.
 - HI:
   - अपनी X-ray और अल्ट्रासाउंड रिपोर्ट की एक लाइन के बारे में डॉक्टर से पूछें।
+
+### Alert body
+
+- [ ] Alert body template
+
+**Alert body**
+
+- EN:
+  - Your ultrasound report prints this line.
+  - Ask your doctor about this line of the report.
+- HI:
+  - आपकी अल्ट्रासाउंड रिपोर्ट में यह लाइन छपी है।
+  - इस लाइन के बारे में अपने डॉक्टर से पूछें।
+
+### Alert question
+
+- [ ] Alert question template
+
+**Alert question**
+
+- EN:
+  - My ultrasound report says: "A 6 mm nodule." What does this line mean for me?
+- HI:
+  - मेरी अल्ट्रासाउंड रिपोर्ट में लिखा है: "A 6 mm nodule." मेरे लिए इस लाइन का क्या मतलब है?
 
 ### Category labels
 

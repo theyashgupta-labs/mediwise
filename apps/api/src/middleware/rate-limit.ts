@@ -1,10 +1,19 @@
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { TextLocale } from "@mediwise/engine";
 import type { Context, Next } from "hono";
+import {
+  convertIPv4BinaryToString,
+  convertIPv4MappedIPv6ToIPv4,
+  convertIPv6ToBinary,
+  isIPv4MappedIPv6,
+} from "hono/utils/ipaddr";
 import { requestLocale } from "../common/locale.js";
 import { problem } from "../common/problem.js";
 import type { AuthEnv } from "./auth.js";
 
 const hourMs = 60 * 60 * 1000;
+const maxKeys = 10_000;
 
 type HourlyLimit<C extends Context> = {
   perHour: number;
@@ -14,26 +23,47 @@ type HourlyLimit<C extends Context> = {
 };
 
 /** ponytail: Counts live in this process, so move them to Postgres before running multiple API instances. */
-function hourlyLimit<C extends Context>({ perHour, method, key, detail }: HourlyLimit<C>) {
+export function hourlyLimit<C extends Context>({ perHour, method, key, detail }: HourlyLimit<C>) {
   const seenAt = new Map<string, number[]>();
-  return async (c: C, next: Next) => {
-    if (c.req.method !== method) return next();
+  const limit = async (c: C, next: Next) => {
+    if ((c.req.method === "HEAD" ? "GET" : c.req.method) !== method) return next();
     const now = Date.now();
-    const id = key(c);
-    const recent = (seenAt.get(id) ?? []).filter((at) => at > now - hourMs);
+    const cutoff = now - hourMs;
+    for (const [storedId, timestamps] of seenAt) {
+      const newest = timestamps.at(-1);
+      if (newest !== undefined && newest > cutoff) break;
+      seenAt.delete(storedId);
+    }
+    const id = createHash("sha256").update(key(c)).digest("hex");
+    const recent = (seenAt.get(id) ?? []).filter((at) => at > cutoff);
     const oldest = recent[0];
     if (oldest !== undefined && recent.length >= perHour) {
       c.header("Retry-After", String(Math.ceil((oldest + hourMs - now) / 1000)));
       return problem(c, 429, "Too Many Requests", detail[requestLocale(c)]);
     }
+    seenAt.delete(id);
     seenAt.set(id, [...recent, now]);
+    if (seenAt.size > maxKeys) {
+      const first = seenAt.keys().next();
+      if (!first.done) seenAt.delete(first.value);
+    }
     await next();
   };
+  return Object.assign(limit, { keys: () => [...seenAt.keys()] });
 }
 
-/** Render appends to spoofable forwarded headers, so throttling only slows scraping and secrecy relies on 256-bit tokens. */
+/** Cloudflare sets CF-Connecting-IP on public requests to Render and rejects client-supplied copies. */
 function clientIp(c: Context) {
-  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = c.req.header("CF-Connecting-IP");
+  if (!ip || ip.includes("%")) return "unknown";
+  const version = isIP(ip);
+  if (!version) return "unknown";
+  if (version === 4) return ip;
+  const address = convertIPv6ToBinary(ip);
+  if (isIPv4MappedIPv6(address)) {
+    return convertIPv4BinaryToString(convertIPv4MappedIPv6ToIPv4(address));
+  }
+  return `ipv6:${address >> 64n}`;
 }
 
 /** Each report costs a Claude call, so limit spend per account. */
@@ -52,8 +82,8 @@ export const shareViewLimit = hourlyLimit({
   method: "GET",
   key: clientIp,
   detail: {
-    en: "This link was opened too many times in one hour. Try again later.",
-    hi: "यह लिंक एक घंटे में बहुत बार खोला गया। बाद में फिर से कोशिश करें।",
+    en: "We received too many requests for shared links in the last hour. Try again later.",
+    hi: "पिछले एक घंटे में शेयर लिंक के लिए हमें बहुत ज़्यादा अनुरोध मिले। बाद में फिर से कोशिश करें।",
   },
 });
 
@@ -75,3 +105,25 @@ export const accountExportLimit = hourlyLimit<Context<AuthEnv>>({
   key: (c) => c.var.userId,
   detail: accountDetail,
 });
+
+function userLimit(method: "GET" | "POST", perHour: number) {
+  return hourlyLimit<Context<AuthEnv>>({
+    perHour,
+    method,
+    key: (c) => c.var.userId,
+    detail: {
+      en: `You can do this ${perHour} times in one hour. Try again later.`,
+      hi: `आप यह एक घंटे में ${perHour} बार कर सकते हैं। बाद में फिर से कोशिश करें।`,
+    },
+  });
+}
+
+export const questionPackLimit = userLimit("POST", 60);
+export const profileExportLimit = userLimit("GET", 120);
+export const yearReviewIntroLimit = userLimit("POST", 120);
+export const episodeViewLimit = userLimit("GET", 1200);
+export const reportUploadedLimit = userLimit("POST", 120);
+export const reportRetryLimit = userLimit("POST", 120);
+export const reportTranslationLimit = userLimit("POST", 300);
+export const shareCreateLimit = userLimit("POST", 120);
+export const adminRetryLimit = userLimit("POST", 300);

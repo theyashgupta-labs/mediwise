@@ -1,6 +1,7 @@
 import { PageHeader } from "@/common/components/page-header";
 import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { dashboardMessages } from "@/config/messages/dashboard";
+import { formatShortPlainDate } from "@/common/utils/date";
 
 type DashboardHeaderProps = {
   name?: string;
@@ -8,9 +9,8 @@ type DashboardHeaderProps = {
 };
 
 export function DashboardHeader({ name, latestDate }: DashboardHeaderProps) {
-  const text = useT().dashboard;
-  const date =
-    latestDate && formatPlainDate(latestDate, { day: "numeric", month: "short", year: "numeric" });
+  const text = dashboardMessages(useT());
+  const date = latestDate && formatShortPlainDate(latestDate);
   return (
     <PageHeader
       title={text.title}

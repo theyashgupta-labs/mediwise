@@ -1,9 +1,12 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { handleError } from "../../common/problem.js";
+import { env } from "../../config/env.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
+import { pendingSave, purgePendingSaves } from "../spend/index.js";
 import type { Snapshot } from "./assistant.context.js";
 import { refusalCopy, unavailableCopy } from "./assistant.copy.js";
 
@@ -69,8 +72,14 @@ const store = vi.hoisted(() => {
       isProfileReport: async (profileId: string, reportId: string) =>
         profileId === "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10" &&
         reportId === "e1000000-0000-4000-8000-000000000001",
+      findQuestionId: async (id: string) =>
+        rows.some((row) => row.id === id) ? { id } : undefined,
+      findQuestion: async (userId: string, id: string) => {
+        const row = rows.find((item) => item.userId === userId && item.id === id);
+        return row && { ...pick(row), profileId: row.profileId };
+      },
       insertQuestion: async (
-        row: Omit<Row, "id" | "flaggedAt" | "createdAt" | "refusalKind"> & {
+        row: Omit<Row, "flaggedAt" | "createdAt" | "refusalKind"> & {
           refusalKind?: string | null;
         },
         canCharge?: (counts: { reads: number; packs: number; charged: number }) => boolean,
@@ -79,12 +88,11 @@ const store = vi.hoisted(() => {
           ...row,
           charged: canCharge?.({ reads: 1, packs: 0, charged: 5 - state.questionsLeft }) ?? false,
           refusalKind: row.refusalKind ?? null,
-          id: `0000000${rows.length}-0000-4000-8000-000000000000`,
           flaggedAt: null,
           createdAt: new Date(Date.UTC(2026, 9, 13, 0, rows.length)),
         };
         rows.push(stored);
-        return pick(stored);
+        return { id: stored.id, createdAt: stored.createdAt, flaggedAt: stored.flaggedAt };
       },
       listQuestions: async (userId: string, profileId: string, limit: number) =>
         rows
@@ -128,6 +136,9 @@ const store = vi.hoisted(() => {
         owners[id] === owner ? { id, isSelf: true } : undefined,
     },
     spendRepo: {
+      listUserJobsLast30Days: async () => [],
+      listUserQuestionsLast30Days: async () => [],
+      insertLostUsage: vi.fn(),
       listQuestionsThisMonth: async () => [],
       listJobsThisMonth: async () =>
         state.overCap
@@ -140,8 +151,17 @@ const store = vi.hoisted(() => {
 vi.mock("./assistant.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../credits/credits.repo.js", () => store.creditsRepo);
-vi.mock("../spend/spend.repo.js", () => store.spendRepo);
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: store.create } } }));
+vi.mock("../spend/spend.repo.js", () => ({
+  ...store.spendRepo,
+  insertLostUsage: (owner: string | null, tokens: { estimate?: true }, source?: string) => {
+    if (!tokens.estimate) return store.spendRepo.insertLostUsage(owner, tokens, source);
+  },
+  deleteUsageEstimate: vi.fn(),
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: store.create } },
+}));
 vi.mock("../../config/env.js", async (importOriginal) => {
   const { env } = await importOriginal<typeof import("../../config/env.js")>();
   return {
@@ -247,6 +267,7 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 9, 14) + minute * 61_000);
   store.rows.splice(0);
   store.create.mockReset();
+  store.spendRepo.insertLostUsage.mockClear();
   store.state.enabled = true;
   store.state.overCap = false;
   store.state.questionsLeft = 5;
@@ -277,6 +298,28 @@ describe("assistant routes", () => {
     expect(store.rows).toHaveLength(0);
   });
 
+  test("a malformed question id answers 400 before any Claude call", async () => {
+    const response = await ask({ question: "What was my HbA1c?", questionId: "bad-id" });
+    expect(response.status).toBe(400);
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("parallel posts with mixed-case profile and question ids share one Claude call", async () => {
+    const questionId = "abcdef01-0000-4000-8000-000000000001";
+    const question = "What was my HbA1c?";
+    store.owners[ids.profile.toUpperCase()] = "alice";
+    store.create.mockResolvedValue(toolUse(good));
+    const responses = await Promise.all([
+      ask({ question, questionId: questionId.toUpperCase() }),
+      ask({ question, questionId }, ids.profile.toUpperCase()),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ id: questionId });
+    }
+    expect(store.create).toHaveBeenCalledTimes(1);
+  });
+
   test("an emergency question returns the fixed copy and makes no Claude call", async () => {
     const response = await ask({ question: "I have chest pain. Is my ECG okay?" });
     expect(response.status).toBe(201);
@@ -292,6 +335,44 @@ describe("assistant routes", () => {
   test("a dose question returns the treatment copy and makes no Claude call", async () => {
     const response = await ask({ question: "What dose of vitamin D should I take?" });
     expect(await response.json()).toMatchObject({ copy: refusalCopy.treatment });
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("the hard stop blocks questions that need Claude but keeps the emergency copy available", async () => {
+    const previous = env.CLAUDE_HARD_STOP;
+    onTestFinished(() => {
+      env.CLAUDE_HARD_STOP = previous;
+    });
+    env.CLAUDE_HARD_STOP = true;
+    store.create.mockResolvedValue(toolUse(good));
+
+    const response = await ask({ question: "What was my HbA1c?" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ title: unavailableCopy });
+    expect(store.rows).toHaveLength(0);
+
+    const emergency = await ask({ question: "I have chest pain" });
+    expect(emergency.status).toBe(201);
+    expect(await emergency.json()).toMatchObject({
+      refusalKind: "emergency",
+      copy: refusalCopy.emergency,
+    });
+    expect(store.create).not.toHaveBeenCalled();
+  });
+
+  test("the hard stop gives emergency numbers when the word check misses a symptom", async () => {
+    const previous = env.CLAUDE_HARD_STOP;
+    onTestFinished(() => {
+      env.CLAUDE_HARD_STOP = previous;
+    });
+    env.CLAUDE_HARD_STOP = true;
+
+    const response = await ask({ question: "My chest hurts" });
+
+    expect(response.status).toBe(503);
+    const { title } = (await response.json()) as { title: string };
+    expect(title).toContain("112");
+    expect(title).toContain("14416");
     expect(store.create).not.toHaveBeenCalled();
   });
 
@@ -382,6 +463,65 @@ describe("assistant routes", () => {
     expect(tail.indexOf("Question: Two?")).toBeGreaterThan(-1);
     expect(tail.indexOf("Question: Two?")).toBeLessThan(tail.indexOf("Question: Four?"));
     expect(tail).toContain("Answer: Your HbA1c was 5.9 % on 4 Aug 2026.");
+  });
+
+  test.each(["first", "corrected"])(
+    "a 503 on the %s draft costs one question when the retry answers",
+    async (draft) => {
+      const corrected = draft === "corrected";
+      if (corrected) store.create.mockResolvedValueOnce(toolUse(invented));
+      store.create
+        .mockRejectedValueOnce(new Anthropic.APIError(503, {}, "Unavailable", new Headers()))
+        .mockResolvedValueOnce(toolUse(good));
+
+      const response = await ask({ question: "What was my HbA1c?" });
+
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        refusalKind: null,
+        copy: null,
+        sentences: [{ text: good.sentences[0]!.text }],
+      });
+      const failedIndex = corrected ? 1 : 0;
+      expect(store.create).toHaveBeenCalledTimes(failedIndex + 2);
+      const request = store.create.mock.calls[failedIndex]![0];
+      expect(store.create.mock.calls[failedIndex + 1]![0]).toEqual(request);
+      const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
+      addUnrecordedCall(usage, request);
+      const returnedDrafts = corrected ? 2 : 1;
+      expect(store.rows).toMatchObject([
+        {
+          charged: true,
+          refusalKind: null,
+          answer: { sentences: [{ text: good.sentences[0]!.text }] },
+          usage: {
+            ...usage,
+            inputTokens: 500 * returnedDrafts,
+            cacheWriteTokens: 2_000 * returnedDrafts,
+            outputTokens: 100 * returnedDrafts,
+          },
+        },
+      ]);
+    },
+  );
+
+  test("two 503s store one uncharged fallback and count both attempts", async () => {
+    store.create.mockRejectedValue(new Anthropic.APIError(503, {}, "Unavailable", new Headers()));
+
+    const response = await ask({ question: "What was my HbA1c?" });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      refusalKind: "fallback",
+      copy: refusalCopy.fallback,
+      sentences: [],
+    });
+    expect(store.create).toHaveBeenCalledTimes(2);
+    const usage = stepUsage(env.ANTHROPIC_ASSISTANT_MODEL);
+    for (const [request] of store.create.mock.calls) addUnrecordedCall(usage, request);
+    expect(store.rows).toMatchObject([
+      { charged: false, refusalKind: "fallback", answer: { sentences: [] }, usage },
+    ]);
   });
 
   test("a rejected first answer gets one retry with the problems, and the retry is stored", async () => {
@@ -509,6 +649,41 @@ describe("assistant routes", () => {
     expect(store.create).not.toHaveBeenCalled();
   });
 
+  test("five failed answer saves record usage once and pause paid questions", async ({
+    onTestFinished,
+  }) => {
+    const user = "answer-save";
+    store.owners[ids.profile] = user;
+    store.create.mockResolvedValue(toolUse(good));
+    const insert = vi
+      .spyOn(store.repo, "insertQuestion")
+      .mockRejectedValue(new Error("Save failed"));
+    onTestFinished(() => insert.mockRestore());
+    const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+
+    for (let i = 0; i < 5; i++) {
+      const response = await request();
+      expect(response.status).toBe(500);
+      expect.soft(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(1);
+    }
+    for (let i = 0; i < 11; i++) {
+      const response = await request();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ title: unavailableCopy });
+    }
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledTimes(1);
+    for (const [owner, tokens] of store.spendRepo.insertLostUsage.mock.calls) {
+      expect(owner).toBe(user);
+      expect(tokens).toMatchObject({ inputTokens: 2500, outputTokens: 100 });
+    }
+
+    insert.mockRestore();
+    const emergency = await ask({ question: "I have chest pain" }, ids.profile, user);
+    expect(await emergency.json()).toMatchObject({ refusalKind: "emergency" });
+    expect(store.create).toHaveBeenCalledTimes(1);
+  });
+
   test("Deletion during a Claude call retains its usage and returns 401 without a chat entry.", async () => {
     store.create.mockResolvedValueOnce(toolUse(good));
     const insert = vi
@@ -519,17 +694,154 @@ describe("assistant routes", () => {
       const response = await ask({ question: "What was my HbA1c?" });
       expect(response.status).toBe(401);
       expect(store.rows).toHaveLength(0);
+      expect(store.spendRepo.insertLostUsage).not.toHaveBeenCalled();
       expect(cleared).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           usage: expect.objectContaining({ inputTokens: 500, outputTokens: 100 }),
           costCents: expect.any(Number),
         }),
       );
+      store.create.mockResolvedValueOnce(toolUse(good));
+      expect((await ask({ question: "What was my HbA1c?" })).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
     } finally {
       insert.mockRestore();
       cleared.mockRestore();
     }
   });
+
+  test.each(["after the failed insert", "during the Claude call"])(
+    "clearing chat %s prevents reuse of the answer",
+    async (timing) => {
+      const user = timing === "during the Claude call" ? "clear-during" : "clear-after";
+      store.owners[ids.profile] = user;
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      const clear = () =>
+        app.request(`/profiles/${ids.profile}/questions`, {
+          method: "DELETE",
+          headers: { "x-user": user },
+        });
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Insert failed"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      let cleared: Response | undefined;
+      if (timing === "during the Claude call") {
+        store.create.mockImplementationOnce(async () => {
+          cleared = await clear();
+          return toolUse(good);
+        });
+      }
+
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
+      if (timing === "after the failed insert") cleared = await clear();
+      expect(cleared?.status).toBe(204);
+
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test.each(["report", "episode"])(
+    "deleting the %s discards the unsaved answer for its profile",
+    async (kind) => {
+      const user = `answer-${kind}`;
+      const episode = "e3000000-0000-4000-8000-000000000001";
+      store.state.snapshot = {
+        ...snapshot,
+        episodes: [{ id: episode, startedOn: "2026-08-01", endedOn: null, summary: null }],
+      };
+      store.owners[ids.profile] = user;
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Offline"));
+      onTestFinished(() => insert.mockRestore());
+      store.create.mockResolvedValue(toolUse(good));
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, user);
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(1);
+
+      if (kind === "episode") purgePendingSaves(episode);
+      else purgePendingSaves(ids.report, `reports:${ids.profile}`);
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("a retry stores the paid answer without calling Claude again after a failed insert", async ({
+    onTestFinished,
+  }) => {
+    store.create.mockResolvedValue(toolUse(good));
+    const insert = vi
+      .spyOn(store.repo, "insertQuestion")
+      .mockRejectedValueOnce(new Error("Insert failed"));
+    onTestFinished(() => {
+      insert.mockRestore();
+    });
+    const body = {
+      question: "What was my HbA1c?",
+      reportId: ids.report,
+      questionId: "e2000000-0000-4000-8000-000000000001",
+    };
+
+    expect((await ask(body)).status).toBe(500);
+    expect(store.rows).toHaveLength(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    store.owners[ids.bobProfile] = "alice";
+    const intro = pendingSave("intro", ids.bobProfile);
+    intro.keep("paid", "alice", ids.bobProfile, `reports:${ids.bobProfile}`);
+    const clear = await app.request(`/profiles/${ids.bobProfile}/questions`, { method: "DELETE" });
+    expect(clear.status).toBe(204);
+    expect(intro.value).toBe("paid");
+    intro.drop();
+    purgePendingSaves(ids.otherReport, `reports:${ids.bobProfile}`);
+    const retry = await ask(body);
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(retry.status).toBe(201);
+    expect(await retry.json()).toMatchObject({ id: body.questionId });
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({
+      answer: { sentences: [{ text: good.sentences[0]!.text }] },
+      costCents: 0,
+      charged: true,
+    });
+    expect(store.rows[0]).not.toHaveProperty("usage");
+    expect(store.spendRepo.insertLostUsage).toHaveBeenCalledExactlyOnceWith(
+      "alice",
+      expect.objectContaining({ inputTokens: 2500, outputTokens: 100 }),
+      undefined,
+    );
+  });
+
+  test.each(["rejected", "thrown"])(
+    "a failed insert reuses a paid fallback only when the call returned (%s)",
+    async (outcome) => {
+      store.owners[ids.profile] = outcome;
+      const insert = vi
+        .spyOn(store.repo, "insertQuestion")
+        .mockRejectedValueOnce(new Error("Insert failed"));
+      onTestFinished(() => insert.mockRestore());
+      if (outcome === "rejected") {
+        store.create
+          .mockResolvedValueOnce(toolUse(invented))
+          .mockResolvedValueOnce(toolUse(invented));
+      } else {
+        store.create.mockRejectedValueOnce(new Error("Network down"));
+      }
+      store.create.mockResolvedValue(toolUse(good));
+      const request = () => ask({ question: "What was my HbA1c?" }, ids.profile, outcome);
+      expect((await request()).status).toBe(500);
+      expect(store.create).toHaveBeenCalledTimes(outcome === "rejected" ? 2 : 1);
+
+      expect((await request()).status).toBe(201);
+      expect(store.create).toHaveBeenCalledTimes(2);
+      expect(store.rows[0]?.refusalKind).toBe(outcome === "rejected" ? "fallback" : null);
+    },
+  );
 
   test("a failed insert answers 500 and logs only the error code, never the question", async () => {
     const lines: string[] = [];
@@ -580,5 +892,6 @@ describe("assistant routes", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ focusReportId: null });
     expect(calls).toBe(2);
+    expect(store.spendRepo.insertLostUsage).not.toHaveBeenCalled();
   });
 });

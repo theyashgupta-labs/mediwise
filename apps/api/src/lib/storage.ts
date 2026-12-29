@@ -1,3 +1,4 @@
+import { releaseFileBytes } from "./file-bytes.js";
 import { supabase } from "./supabase.js";
 
 export const reportsBucket = "reports";
@@ -13,7 +14,10 @@ function unwrap<T>({ data, error }: { data: T | null; error: Error | null }): T 
 export async function ensureReportsBucket() {
   const { data } = await supabase.storage.getBucket(reportsBucket);
   if (data) return;
-  unwrap(await supabase.storage.createBucket(reportsBucket, { public: false }));
+  const { error } = await supabase.storage.createBucket(reportsBucket, { public: false });
+  if (!error) return;
+  const { data: existing } = await supabase.storage.getBucket(reportsBucket);
+  if (!existing) throw error;
 }
 
 /** Returns a URL the client can PUT one file to, valid for 2 hours. */
@@ -49,9 +53,63 @@ export async function remove(paths: string[]) {
 }
 
 export async function upload(path: string, data: Buffer, contentType: string) {
-  return unwrap(await bucket().upload(path, data, { contentType, upsert: true }));
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(data);
+      controller.close();
+    },
+  });
+  return unwrap(
+    await bucket().upload(path, body, {
+      contentType,
+      upsert: true,
+      duplex: "half",
+      headers: { "content-length": String(data.byteLength) },
+    }),
+  );
 }
 
 export async function download(path: string) {
-  return Buffer.from(await unwrap(await bucket().download(path)).arrayBuffer());
+  const stream: ReadableStream<Uint8Array> = unwrap(await bucket().download(path).asStream());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks);
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+    for (const chunk of chunks) releaseFileBytes(chunk);
+  }
+}
+
+export async function readFileHeader(path: string) {
+  const { signedUrl } = unwrap(await bucket().createSignedUrl(path, downloadUrlSeconds));
+  const limit = 1024;
+  const response = await fetch(signedUrl, {
+    headers: { Range: `bytes=0-${limit - 1}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Could not read the stored file header");
+  }
+
+  const reader = response.body.getReader();
+  const header = Buffer.alloc(limit);
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, limit - size);
+      header.set(bytes, size);
+      size += bytes.length;
+    }
+    return header.subarray(0, size);
+  } finally {
+    await reader.cancel();
+  }
 }

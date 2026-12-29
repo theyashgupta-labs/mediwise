@@ -7,13 +7,20 @@ export const createOrderSchema = z.object({ packId: z.enum(packIds) });
 
 const cashfreeId = z.union([z.string(), z.number()]).transform(String);
 
+const cashfreeAmount = z.custom<number>((value) => typeof value === "number");
+
+export const webhookEventSchema = z.object({
+  orderId: z.uuid(),
+  amount: z.int().positive(),
+});
+
 export const cashfreeWebhookTypeSchema = z.object({ type: z.string() });
 
 /** Cashfree versions alternate between numeric and string IDs. */
 export const cashfreePaymentSuccessSchema = z.object({
   data: z.object({
     order: z.object({ order_id: z.string() }),
-    payment: z.object({ cf_payment_id: cashfreeId, payment_amount: z.number() }),
+    payment: z.object({ cf_payment_id: cashfreeId, payment_amount: cashfreeAmount }),
   }),
 });
 
@@ -21,8 +28,9 @@ export const cashfreeRefundSchema = z.object({
   data: z.object({
     refund: z.object({
       cf_refund_id: cashfreeId,
+      cf_payment_id: cashfreeId.nullish(),
       order_id: z.string(),
-      refund_amount: z.number(),
+      refund_amount: cashfreeAmount,
       refund_status: z.string(),
     }),
   }),

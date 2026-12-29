@@ -1,9 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
+import { FormError } from "@/common/components/form-error";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
-import { getIntlTag, useT } from "@/common/hooks/use-locale";
+import { getIntlTag, uncheckedMessage, useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
+import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
@@ -32,8 +35,8 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <MarkerValue
-        value={reading.value}
-        valueText={null}
+        value={typeof reading.value === "number" ? reading.value : null}
+        valueText={typeof reading.value === "string" ? reading.value : null}
         unit={marker.unit}
         precision={marker.precision}
         className="text-sm whitespace-nowrap"
@@ -46,6 +49,7 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
 type MarkerNameProps = { marker: MarkerInfo };
 
 function MarkerName({ marker }: MarkerNameProps) {
+  if ("from" in marker && typeof marker.from.value === "string") return <span>{marker.name}</span>;
   return (
     <Link
       to="/trends/$markerKey"
@@ -63,9 +67,9 @@ type ChangeListProps = {
 };
 
 function ChangeList({ items, status = true }: ChangeListProps) {
-  const t = useT();
+  const t = yearReviewMessages(useT());
   return (
-    <ul className="divide-y rounded-xl border bg-card">
+    <ul data-card className="divide-y rounded-xl border bg-card">
       {items.map((item) => (
         <li
           key={item.markerKey}
@@ -74,7 +78,7 @@ function ChangeList({ items, status = true }: ChangeListProps) {
           <MarkerName marker={item} />
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <ReadingCell marker={item} reading={item.from} status={status} />
-            <ArrowRight className="size-4 text-muted-foreground" aria-label={t.yearReview.to} />
+            <ArrowRight className="size-4 text-muted-foreground" aria-label={t.to} />
             <ReadingCell marker={item} reading={item.to} status={status} />
           </span>
           {"direction" in item && item.direction && (
@@ -84,7 +88,7 @@ function ChangeList({ items, status = true }: ChangeListProps) {
                 directionStyles[item.direction],
               )}
             >
-              {t.yearReview.direction[item.direction]}
+              {t.direction[item.direction]}
             </span>
           )}
         </li>
@@ -99,48 +103,46 @@ export function YearReviewView({
   introError,
   onWriteIntro,
 }: YearReviewViewProps) {
-  const t = useT();
+  const catalog = useT();
+  const t = yearReviewMessages(catalog);
   const { score, moved, stillAtRisk, measuredOnce } = review;
   const onceDates = new Set(measuredOnce.map(({ date }) => date));
   const onceDate = onceDates.size === 1 ? measuredOnce[0]?.date : undefined;
   const scoreText = (
     <span className="text-xl whitespace-nowrap sm:text-2xl">
-      {score.from !== null && score.to !== null
-        ? `${score.from} → ${score.to}`
-        : t.yearReview.noScore}
+      {score.from !== null && score.to !== null ? `${score.from} → ${score.to}` : t.noScore}
     </span>
   );
   return (
     <div className="space-y-10 print:space-y-6">
       <div className="space-y-6">
+        {review.unchecked && (
+          <p>{uncheckedMessage(trendsMessages(catalog).watch, review.uncheckedCause)}</p>
+        )}
         {review.intro ? (
           <p className="max-w-measure text-lg text-pretty">{review.intro.join(" ")}</p>
         ) : (
           <div className="space-y-2 print:hidden">
             <Button variant="outline" size="sm" disabled={writingIntro} onClick={onWriteIntro}>
-              {t.yearReview.page.writeIntro}
+              {t.page.writeIntro}
             </Button>
-            {introError && (
-              <p role="alert" className="text-sm text-destructive">
-                {t.yearReview.page.introError}
-              </p>
-            )}
+            {introError && <FormError message={t.page.introError} />}
           </div>
         )}
         <dl className="grid grid-cols-2 gap-2 sm:max-w-2xl sm:grid-cols-4">
-          <StatTile label={t.yearReview.stats.score} value={scoreText} className="px-3 py-2" />
+          <StatTile label={t.stats.score} value={scoreText} className="px-3 py-2" />
           <StatTile
-            label={t.yearReview.stats.reports}
+            label={t.stats.reports}
             value={review.reportCount.toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
           <StatTile
-            label={t.yearReview.stats.labs}
+            label={t.stats.labs}
             value={review.labCount.toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
           <StatTile
-            label={t.yearReview.stats.moved}
+            label={t.stats.moved}
             value={moved.length.toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
@@ -148,34 +150,28 @@ export function YearReviewView({
       </div>
 
       {moved.length > 0 && (
-        <Section id="review-moved" title={t.yearReview.moved.title} count={moved.length}>
+        <Section id="review-moved" title={t.moved.title} count={moved.length}>
           <ChangeList items={moved} />
         </Section>
       )}
 
-      <Section
-        id="review-risk"
-        title={t.yearReview.risk.title}
-        count={stillAtRisk.length || undefined}
-      >
-        {stillAtRisk.length > 0 ? (
-          <ChangeList items={stillAtRisk} status={false} />
-        ) : (
-          <p className="text-muted-foreground">{t.yearReview.risk.empty}</p>
-        )}
-      </Section>
+      {(!review.unchecked || stillAtRisk.length > 0) && (
+        <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
+          {stillAtRisk.length > 0 ? (
+            <ChangeList items={stillAtRisk} status={false} />
+          ) : (
+            <p className="text-muted-foreground">{t.risk.empty}</p>
+          )}
+        </Section>
+      )}
 
       {measuredOnce.length > 0 && (
         <Section
           id="review-once"
-          title={
-            onceDate
-              ? t.yearReview.once.titleOn(formatReviewDate(onceDate))
-              : t.yearReview.once.title
-          }
+          title={onceDate ? t.once.titleOn(formatReviewDate(onceDate)) : t.once.title}
           count={measuredOnce.length}
         >
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul data-card className="divide-y rounded-xl border bg-card">
             {measuredOnce.map((item) => (
               <li
                 key={item.markerKey}

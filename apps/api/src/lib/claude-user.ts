@@ -7,6 +7,12 @@ import type { AuthEnv } from "../middleware/auth.js";
 
 export const claudeUser = new AsyncLocalStorage<string>();
 
+export function requestUsageOwner() {
+  if (claudeUser.getStore() !== undefined) return null;
+  const request = tryGetContext<AuthEnv>();
+  return request ? (request.var.userId ?? null) : undefined;
+}
+
 /**
  * Workers lack a request, so use their job context for Anthropic abuse attribution.
  *

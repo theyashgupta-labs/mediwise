@@ -40,7 +40,7 @@ export async function hasConsent(userId: string, kind: ConsentKind) {
 
 export async function assertHealthDataConsent(userId: string) {
   if (!(await hasConsent(userId, "health_data"))) {
-    throw new AppError(403, "Accept the health data consent before MediWise reads a report.", {
+    throw new AppError(403, "Give your health data consent before MediWise reads a report.", {
       missingConsent: "health_data",
     });
   }

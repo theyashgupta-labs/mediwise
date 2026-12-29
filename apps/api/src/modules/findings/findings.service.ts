@@ -3,12 +3,18 @@ import {
   alertKeys,
   derived,
   type FindingDraft,
+  hedgeStoredFinding,
   markers,
+  openFindingFallback,
+  scanClaim,
   type Settlement,
   studyMarkers,
   type Visit,
 } from "@mediwise/engine";
 import { z } from "zod";
+import { ClaimLostError } from "../../common/errors.js";
+import { assertJobClaim } from "../../lib/job-claim.js";
+import { log } from "../../middleware/logger.js";
 import { callTool, type StepUsage } from "../extraction/index.js";
 import { diagnosisWords } from "../narrative/index.js";
 import * as repo from "./findings.repo.js";
@@ -17,12 +23,17 @@ export function findEarlierVisits(profileId: string, reportId: string, date: str
   return repo.findEarlierVisits(profileId, reportId, date);
 }
 
+export function findVisits(reportIds: string[], tx?: Parameters<typeof repo.findVisits>[1]) {
+  return repo.findVisits(reportIds, tx);
+}
+
 export function findVisit(reportId: string) {
   return repo.findVisit(reportId);
 }
 
-export function listFindings(reportId: string) {
-  return repo.listFindings(reportId);
+export async function listFindings(reportId: string, verifiedOwnerId?: string) {
+  const findings = await repo.listFindings(reportId, verifiedOwnerId);
+  return findings.map(hedgeStoredFinding);
 }
 
 const maxWords = 20;
@@ -33,11 +44,18 @@ const catalogNames = [...markers, ...derived, ...studyMarkers].flatMap((entry) =
     .map((name) => ({ key: entry.key, name: name.toLowerCase() })),
 );
 
+const derivedNames = catalogNames.filter(({ key }) => derived.some((entry) => entry.key === key));
+const ratioAliases = derived
+  .filter(({ formula }) => formula.kind === "ratio")
+  .flatMap(({ key, aliases }) =>
+    aliases.filter((name) => name !== "a g").map((name) => ({ key, name: name.toLowerCase() })),
+  );
 const longestFirst = catalogNames.toSorted((a, b) => b.name.length - a.name.length);
 
-function namedIn(text: string, name: string) {
+function namedIn(text: string, name: string, aliasKey?: string) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
+  const prefix = aliasKey === "tc_hdl_ratio" ? "(?<!\\b(?:ldl|vldl|non-hdl)\\s+)" : "";
+  return new RegExp(`${prefix}(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
 }
 
 /** Remove allowed names first so fasting glucose cannot trigger a bare glucose match. */
@@ -61,12 +79,21 @@ export function statesSettledAsCurrent(
 ) {
   const stated = alertKeys([sentence]);
   const lower = sentence.toLowerCase();
+  const spaced = lower.replaceAll(/[/:]/g, " ");
   return (
     !/\bsettle/i.test(sentence) &&
     settled.some(
       ({ alertKeys: keys, subject, markerKey }) =>
         keys.some((key) => stated.has(key)) ||
-        (markerKey !== undefined && namedIn(lower, subject.toLowerCase())),
+        (markerKey !== undefined &&
+          (namedIn(lower, subject.toLowerCase()) ||
+            derivedNames.some(({ key, name }) => key === markerKey && namedIn(lower, name)) ||
+            ratioAliases.some(
+              ({ key, name }) =>
+                key === markerKey &&
+                (namedIn(lower, name, key) ||
+                  (name.includes("ratio") && namedIn(spaced, name, key))),
+            ))),
     )
   );
 }
@@ -98,7 +125,9 @@ export const findingExamples = [
   },
   {
     number: 2,
-    body: "The ultrasound shows grade I fatty liver. Your triglycerides and HbA1c are optimal. Ask your doctor which tests to repeat.",
+    body:
+      "Your triglycerides and HbA1c are optimal. " +
+      "Ask your doctor which liver and sugar tests to repeat.",
     citedKeys: ["study_1", "triglycerides", "hba1c"],
   },
   {
@@ -125,6 +154,7 @@ Content rules:
 10. Use the status names optimal, watch and risk. Use the direction words improving, worsening and stable as the facts give them.
 11. Do not write about the lab or the test method. MediWise adds that note itself.
 12. A finding marked settled is not a current result. Say that the later report settles it. Do not name its line or marker in any other finding.
+13. Do not say that a scan shows, reveals, confirms, detects or finds anything. This includes conditions and measurements. Write "The scan report prints ..." instead.
 
 Three bodies that pass every rule, as write_findings input:
 ${JSON.stringify({ findings: findingExamples })}`;
@@ -139,9 +169,14 @@ export type FindingRule =
   | "uncited"
   | "unknown_key"
   | "unknown_marker"
+  | "scan_claim"
   | "settled_as_current";
 type FindingProblem = { rule: FindingRule; message: string };
-export type FindingsUsage = StepUsage & { rejections?: FindingRule[]; dropped?: number };
+export type FindingsUsage = StepUsage & {
+  rejections?: FindingRule[];
+  dropped?: number;
+  failed?: number;
+};
 type Finding = Omit<FindingDraft, "facts" | "note" | "askDoctor" | "direction" | "settlement"> & {
   body: string;
 };
@@ -166,6 +201,12 @@ export function validateFindingBody(
       problems.push({
         rule: "long_sentence",
         message: `"${sentence}" has ${words} words. Use ${maxWords} or fewer.`,
+      });
+    }
+    if (scanClaim.test(sentence)) {
+      problems.push({
+        rule: "scan_claim",
+        message: 'Do not say what a scan shows. Write "The scan report prints ..." instead.',
       });
     }
     if (statesSettledAsCurrent(sentence, settled)) {
@@ -214,13 +255,14 @@ function findingFacts(drafts: FindingDraft[], studyRefs: Map<string, string>) {
  *
  * @remarks
  * A body rejected twice takes the engine fallback body, as for a study alert. With no fallback, drop the
- * finding.
+ * finding, but keep an open one whose body named a settled result.
  */
 export async function writeFindings(
   drafts: FindingDraft[],
   visits: (Visit | undefined)[],
   usage: FindingsUsage,
 ): Promise<Finding[]> {
+  delete usage.failed;
   if (drafts.length === 0) return [];
   const allowedKeys = visits.flatMap((visit) => [
     ...(visit?.markers.map(({ markerKey }) => markerKey) ?? []),
@@ -247,12 +289,16 @@ export async function writeFindings(
     reject(["invalid_call"]);
     return [];
   };
+  const settlementRejections = new Set<number>();
   const check = (bodies: Body[], numbers: number[]) =>
     numbers.map((number) => {
       const body = bodies.find((item) => item.number === number);
       const problems: FindingProblem[] = body
         ? validateFindingBody(body, allowed, settled)
         : [{ rule: "missing", message: "You wrote no body for it." }];
+      if (problems.some(({ rule }) => rule === "settled_as_current")) {
+        settlementRejections.add(number);
+      }
       return { number, body, problems };
     });
 
@@ -276,7 +322,14 @@ export async function writeFindings(
               .join(
                 "\n",
               )}\nCall write_findings with only these findings: ${failed.map(({ number }) => number).join(", ")}.`,
-          ),
+          ).catch(async (error: unknown) => {
+            if (error instanceof ClaimLostError) throw error;
+            await assertJobClaim("write");
+            const name = error instanceof Error ? error.name : "unknown";
+            usage.failed = 1;
+            log.error(`writeFindings step=retry error=${name}`);
+            return [];
+          }),
           failed.map(({ number }) => number),
         );
   reject(second.flatMap(({ problems }) => problems.map(({ rule }) => rule)));
@@ -287,7 +340,12 @@ export async function writeFindings(
   );
   usage.dropped = drafts.length - passed.size;
   return drafts.flatMap((draft, index) => {
-    const body = passed.get(index + 1) ?? draft.fallback;
+    const open = draft.settlement?.state !== "settled";
+    const generated = open ? passed.get(index + 1) : undefined;
+    const body =
+      generated ??
+      draft.fallback ??
+      (open && settlementRejections.has(index + 1) ? openFindingFallback : undefined);
     return body ? [toFinding(draft, body)] : [];
   });
 }

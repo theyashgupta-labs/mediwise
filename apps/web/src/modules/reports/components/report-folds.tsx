@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { useT } from "@/common/hooks/use-locale";
+import { reportMessages } from "@/config/messages/report";
+import { episodesMessages } from "@/config/messages/episodes";
 import { StatusBadge } from "@/common/components/status-badge";
 import type { Status } from "@/common/utils/status";
 import { DoctorQuestions } from "./doctor-questions";
@@ -23,7 +25,7 @@ type ReportFoldsProps = {
   hash: string;
   filter: MarkerFilter;
   onFilterChange: (next: MarkerFilter) => void;
-  hasCandidates: boolean;
+  hasLinkActions: boolean;
   links: ReactNode;
   note: ReactNode;
   episode: ReactNode;
@@ -35,12 +37,13 @@ export function ReportFolds({
   hash,
   filter,
   onFilterChange,
-  hasCandidates,
+  hasLinkActions,
   links,
   note,
   episode,
 }: ReportFoldsProps) {
   const t = useT();
+  const reportText = reportMessages(t);
   const scored = [...detail.categories.flatMap((category) => category.markers), ...detail.derived];
   const { markerCount } = detail.header;
   const alertIds = alertStudyIds(detail.findings);
@@ -50,9 +53,9 @@ export function ReportFolds({
   const folds: (Fold & { shown: boolean })[] = [
     {
       id: "findings",
-      title: t.report.findings.title,
+      title: reportText.findings.title,
       count: findings.length,
-      summary: t.report.findings.description,
+      summary: reportText.findings.description,
       flush: true,
       defaultOpen: true,
       shown: detail.findings.length > 0,
@@ -60,8 +63,8 @@ export function ReportFolds({
     },
     {
       id: "studies",
-      title: t.report.studies.title,
-      description: t.report.studies.description,
+      title: reportText.studies.title,
+      description: reportText.studies.description,
       count: detail.studies.length + detail.files.images.length,
       summary:
         alertIds.size > 0 ? (
@@ -76,7 +79,7 @@ export function ReportFolds({
     },
     {
       id: "markers",
-      title: t.report.sections.markers,
+      title: reportText.sections.markers,
       count: markerCount,
       summary: <StatusCounts items={scored} only={["risk", "watch"]} />,
       shown: markerCount > 0,
@@ -91,8 +94,8 @@ export function ReportFolds({
     },
     {
       id: "patterns",
-      title: t.report.patterns.title,
-      description: t.report.patterns.description,
+      title: reportText.patterns.title,
+      description: reportText.patterns.description,
       count: detail.patterns.length,
       summary: <StatusCounts items={severities(detail.patterns)} />,
       shown: detail.patterns.length > 0,
@@ -100,7 +103,7 @@ export function ReportFolds({
     },
     {
       id: "narrative",
-      title: t.report.narrative.title,
+      title: reportText.narrative.title,
       shown: detail.narrative !== null,
       content: detail.narrative && (
         <ReportNarrative reportId={reportId} narrative={detail.narrative} detail={detail} />
@@ -108,7 +111,7 @@ export function ReportFolds({
     },
     {
       id: "follow-ups",
-      title: t.report.sections.followUps,
+      title: reportText.sections.followUps,
       count: detail.followUps.length,
       summary: detail.followUps[0]?.title,
       shown: markerCount + detail.followUps.length > 0,
@@ -116,7 +119,7 @@ export function ReportFolds({
     },
     {
       id: "doctor-questions",
-      title: t.report.sections.doctorQuestions,
+      title: reportText.sections.doctorQuestions,
       count: detail.doctorQuestions.length,
       summary: detail.doctorQuestions[0],
       shown: markerCount + detail.doctorQuestions.length > 0,
@@ -124,7 +127,7 @@ export function ReportFolds({
     },
     {
       id: "unmeasured",
-      title: t.report.sections.unmeasured,
+      title: reportText.sections.unmeasured,
       count: detail.unmeasured.length,
       summary: detail.unmeasured.map((item) => item.name).join(", "),
       shown: markerCount + detail.unmeasured.length > 0,
@@ -132,8 +135,8 @@ export function ReportFolds({
     },
     {
       id: "settled",
-      title: t.report.settled.title,
-      description: t.report.settled.description,
+      title: reportText.settled.title,
+      description: reportText.settled.description,
       count: detail.settled.length,
       summary: detail.settled[0]?.title,
       shown: detail.settled.length > 0,
@@ -141,23 +144,23 @@ export function ReportFolds({
     },
     {
       id: "links",
-      title: t.report.links.title,
-      description: t.report.links.description,
+      title: reportText.links.title,
+      description: reportText.links.description,
       count: detail.links.length || undefined,
       defaultOpen: detail.links.length > 0,
-      shown: detail.links.length > 0 || hasCandidates,
+      shown: detail.links.length > 0 || hasLinkActions,
       content: links,
     },
     {
       id: "note",
-      title: t.report.note.label,
+      title: reportText.note.label,
       summary: detail.note ?? undefined,
       shown: true,
       content: note,
     },
     {
       id: "episode",
-      title: t.episodes.report.title,
+      title: episodesMessages(t).report.title,
       shown: true,
       content: episode,
     },

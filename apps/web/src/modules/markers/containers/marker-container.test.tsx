@@ -1,7 +1,11 @@
 /** @vitest-environment jsdom */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { markers as hindiMarkers } from "@/config/messages/hi/markers";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
 import {
   familyNetwork,
   memberProfile,
@@ -63,6 +67,13 @@ const network = (marker: () => object | Response) => familyNetwork({ [`GET ${pat
 
 afterEach(resetApp);
 
+test("a withheld marker explains the lab flag without claiming that no range applies", async () => {
+  network(() => ({ ...markerPage, marker: { ...markerPage.marker, value: 2, withheld: true } }));
+  await renderApp(path);
+  expect(await screen.findByText(/because of a flag on the lab report/)).toBeTruthy();
+  expect(screen.queryByText(/range applies to your profile/)).toBeNull();
+});
+
 test("opening a family member's marker page makes that member the active profile", async () => {
   network(() => markerPage);
   await renderApp(path);
@@ -74,9 +85,51 @@ test("opening a family member's marker page makes that member the active profile
 test("a marker page that returns 404 keeps the active profile", async () => {
   network(() => problem(404));
   await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "This marker is not in this report" }),
+  ).toBeTruthy();
 
   await waitFor(() => expect(switcherText()).toContain(selfProfile.name));
   expect(switcherText()).not.toContain(memberProfile.name);
+});
+
+test("a missing report marker stays out of the trends list after a 500", async () => {
+  const missingReportId = "00000000-0000-4000-8000-0000000000c2";
+  const missingPath = `/reports/${missingReportId}/markers/tsh`;
+  const list = {
+    reportCount: 2,
+    categories: [{ key: "thyroid", label: "Thyroid" }],
+    markers: [
+      {
+        ...markerPage.marker,
+        category: "thyroid",
+        points: [{ value: 2 }, { value: 3 }],
+        labCount: 1,
+        latestStatus: "optimal",
+        change: { absolute: 1, percent: 50 },
+        direction: "stable",
+      },
+    ],
+    attention: [],
+  };
+  let failed = false;
+  familyNetwork({
+    "GET /trends": () => (failed ? problem(500) : list),
+    [`GET ${missingPath}`]: () => problem(404),
+  });
+  const { navigate } = await renderApp("/trends");
+  expect((await screen.findByTestId("trend-row")).textContent).toContain(markerPage.marker.name);
+
+  await navigate(missingPath);
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+
+  failed = true;
+  await navigate("/trends");
+  expect(await screen.findByText(messages.en.trends.list.loadError)).toBeTruthy();
+  const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+  expect(trends?.error).toMatchObject({ status: 500 });
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(messages.en.trends.list.facts(1, 2))).toBeNull();
 });
 
 test("switching profile on a family member's marker page opens the new profile's reports", async () => {
@@ -176,4 +229,245 @@ test("on a phone each knowledge block starts collapsed and opens on a tap", asyn
   expect(row.open).toBe(false);
   await userEvent.click(within(row).getByText("Why it matters"));
   expect(row.open).toBe(true);
+});
+
+test.each([
+  ["Thyroid panel", "Thyroid panel"],
+  [null, "Your report"],
+])("the trajectory names the selected older report with title %s", async (title, label) => {
+  network(() => ({
+    ...albumin,
+    report: { ...albumin.report, title },
+    history: [
+      { reportId, collectedAt: "2026-08-04", value: 273, status: "risk" },
+      { reportId: "later", collectedAt: "2026-09-04", value: 12, status: "optimal" },
+    ],
+  }));
+  await renderApp(path);
+  const chart = await screen.findByRole("img", { name: /: 273 mg\/L/ });
+  expect(chart.getAttribute("aria-label")).toContain(`273 mg/L (Risk) (${label}),`);
+  expect(chart.getAttribute("aria-label")).toContain("12 mg/L (Optimal),");
+});
+
+test("a failed marker request has a page heading", async () => {
+  network(() => problem(500));
+  await renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "We could not load this marker." }),
+  ).toBeTruthy();
+});
+
+async function loadMarker() {
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : markerPage;
+  };
+  network(reply);
+  await renderApp(path);
+  expect(await screen.findByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+
+  const queryKey = ["markers", reportId, "tsh"];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the marker stays visible when a background refresh fails", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(messages.en.markers.page.loadError)).toBeNull();
+  expect(screen.getByRole("heading", { name: markerPage.marker.name })).toBeTruthy();
+});
+
+test("a 404 refresh removes the report title and marker name from the breadcrumb", async () => {
+  const id = "00000000-0000-4000-8000-0000000000c3";
+  const markerPath = `/reports/${id}/markers/tsh`;
+  const page = {
+    ...markerPage,
+    report: { ...markerPage.report, id },
+    marker: { ...markerPage.marker, shortName: null },
+  };
+  let missing = false;
+  familyNetwork({ [`GET ${markerPath}`]: () => (missing ? problem(404) : page) });
+  await renderApp(markerPath);
+  expect(await screen.findByRole("heading", { name: page.marker.name })).toBeTruthy();
+  const breadcrumb = () =>
+    within(screen.getByRole("navigation", { name: messages.en.shell.breadcrumb }));
+  expect(await breadcrumb().findByText(page.report.title)).toBeTruthy();
+  expect(await breadcrumb().findByText(page.marker.name)).toBeTruthy();
+
+  missing = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["markers", id, "tsh"], exact: true }));
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(breadcrumb().queryByText(page.report.title)).toBeNull();
+  expect(breadcrumb().queryByText(page.marker.name)).toBeNull();
+});
+
+test("the marker shows the not-found state after a 404 refresh", async () => {
+  const refresh = await loadMarker();
+  await refresh(404);
+
+  expect(await screen.findByText(messages.en.markers.page.missingTitle)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+});
+
+test("a 401 during a sign-in outage hides the marker and shows the load error", async () => {
+  const refresh = await loadMarker();
+  const { supabase } = await vi.importActual<{
+    supabase: { auth: { getSession(): Promise<{ data: { session: null }; error: Error }> } };
+  }>("@/lib/supabase");
+  const session = vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
+    data: { session: null },
+    error: Object.assign(new Error(), { name: "AuthRetryableFetchError" }),
+  });
+
+  try {
+    const queryKey = await refresh(401);
+    expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        data: undefined,
+        error: { status: 401 },
+        fetchStatus: "idle",
+      }),
+    );
+  } finally {
+    session.mockRestore();
+    signInUnavailable.set(undefined);
+  }
+});
+
+test("the marker stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadMarker();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(messages.en.markers.page.loadError)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: markerPage.marker.name })).toBeNull();
+});
+
+test.each([
+  { unit: "mIU/L", suffix: " mIU/L", value: 3 },
+  { unit: "ratio", suffix: "", value: 1 },
+  { unit: null, suffix: "", value: null },
+])("the header preserves the printed bounds for unit $unit", async ({ unit, suffix, value }) => {
+  network(() => ({
+    ...markerPage,
+    marker: {
+      ...markerPage.marker,
+      value,
+      unreadLabRange: { printed: { low: 1.00009, high: 1.00001, unit } },
+    },
+  }));
+  await renderApp(path);
+  expect(
+    await screen.findByText(
+      `The lab printed the range 1.00009 to 1.00001${suffix}. The ends of this range are in the wrong order.`,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("The report shows no lab range.")).toBeNull();
+  expect(screen.queryByText("No range applies to your profile.")).toBeNull();
+});
+
+test("the header warns without range numbers after a unit conversion", async () => {
+  network(() => ({
+    ...markerPage,
+    marker: {
+      ...markerPage.marker,
+      value: 1,
+      unreadLabRange: { printed: null },
+    },
+  }));
+  await renderApp(path);
+  const warning = await screen.findByText(
+    "MediWise could not read the lab range. Its ends are in the wrong order.",
+  );
+  expect(warning.textContent).not.toMatch(/\d/);
+  expect(screen.queryByText(/The lab printed the range/)).toBeNull();
+  expect(screen.queryByText("The report shows no lab range.")).toBeNull();
+  expect(screen.queryByText("No range applies to your profile.")).toBeNull();
+});
+
+test("an urgent result without bounds shows advice without a range or points", async () => {
+  network(() => ({
+    ...markerPage,
+    urgent: true,
+    scoredUnknown: false,
+    marker: {
+      ...markerPage.marker,
+      name: "Hemoglobin",
+      value: 5,
+      unit: "g/dL",
+      status: "risk",
+      deviation: -Number.MAX_SAFE_INTEGER,
+    },
+  }));
+  await renderApp(path);
+  expect(await screen.findByText(/This result needs urgent attention/)).toBeTruthy();
+  expect(screen.queryByText(/20 points/)).toBeNull();
+  expect(screen.queryByText(/below the lab range/)).toBeNull();
+});
+
+test("a nonurgent risk without a range gives advice without a range comparison", async () => {
+  network(() => ({
+    ...markerPage,
+    urgent: false,
+    scoredUnknown: false,
+    marker: {
+      ...markerPage.marker,
+      name: "HBsAg",
+      valueText: "Reactive",
+      unit: null,
+      status: "risk",
+    },
+  }));
+  await renderApp(path);
+  expect(await screen.findByText("Speak with a doctor about this value.")).toBeTruthy();
+  expect(screen.queryByText(/outside the lab range/)).toBeNull();
+  expect(screen.queryByText(/See a doctor today/)).toBeNull();
+});
+
+test("an unchecked number can contribute 20 points without a risk label", async () => {
+  network(() => ({
+    ...markerPage,
+    scoredUnknown: true,
+    marker: {
+      ...markerPage.marker,
+      name: "Ferritin",
+      value: 20,
+      unit: "ng/mL",
+      unreadLabRange: { printed: null },
+    },
+  }));
+  await renderApp(path);
+  expect(
+    await screen.findByText(
+      "MediWise could not read the lab range. Your score can count this value as 20 points.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/MediWise could not check this value/)).toBeNull();
+  expect(hindiMarkers.sentence.scoredUnknown).toContain("20 अंक गिन सकते हैं।");
 });

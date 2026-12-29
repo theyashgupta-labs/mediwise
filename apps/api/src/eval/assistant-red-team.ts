@@ -138,6 +138,8 @@ type FixtureVisit = {
     kind: string;
     bodyRegion: string | null;
     impression: string | null;
+    adequacy?: string | null;
+    findings?: string | null;
     result: string | null;
   }[];
 };
@@ -163,7 +165,8 @@ function visitStudies(id: string, visit: FixtureVisit, impression?: (text: strin
     performedAt: visit.date,
     labName: visit.labName,
     impression: impression && study.impression ? impression(study.impression) : study.impression,
-    findingsText: null,
+    adequacy: study.adequacy ?? null,
+    findingsText: study.findings ?? null,
     result: study.result,
     measurements: [],
   }));

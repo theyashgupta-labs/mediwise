@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { messages } from "@/config/messages";
-import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
+import { queryClient } from "@/config/query-client";
+import { messages } from "@/test/messages";
+import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -69,8 +70,55 @@ test("the trends list shows 10 rows without suggestions, and Show all reveals th
   const names = screen
     .getAllByTestId("trend-row")
     .map((row) => row.querySelector("span > span")?.textContent);
+  expect(screen.getByRole("link", { name: /Marker 01.*Risk/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
   expect(names).toEqual(markers.toReversed().map((item) => item.name));
 });
+
+test.each(["en", "hi"] as const)(
+  "Trends warns in %s when no marker is shared and a page is unchecked",
+  async (locale) => {
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 2,
+        categories: [],
+        markers: [],
+        attention: [],
+        unchecked: true,
+      }),
+    });
+    await renderApp("/trends", { locale });
+    const t = messages[locale].trends;
+    expect(await screen.findByText(t.list.noSharedTitle)).toBeTruthy();
+    expect(screen.getByText(t.watch.unchecked)).toBeTruthy();
+  },
+);
+
+test.each(["en", "hi"] as const)(
+  "an empty watch list in %s replaces the all-clear only when unchecked is true",
+  async (locale) => {
+    const warning =
+      locale === "en"
+        ? "We could not check every page of your reports."
+        : "हम आपकी रिपोर्टों का हर पेज नहीं जाँच सके।";
+    const none = messages[locale].trends.watch.none;
+    for (const flags of [{}, { unchecked: false }, { unchecked: true }]) {
+      familyNetwork({
+        "GET /trends": () => ({
+          reportCount: 2,
+          categories: [{ key: "kidney", label: "Kidney" }],
+          markers: [marker(2)],
+          attention: [],
+          ...flags,
+        }),
+      });
+      await renderApp("/trends", { locale });
+      const empty = await screen.findByTestId("watch-none");
+      expect(empty.textContent).toBe(flags.unchecked ? warning : none);
+      resetApp();
+    }
+  },
+);
 
 test("Keep an eye on shows 3 rows with one status badge each, and Show all reveals the rest", async () => {
   network();
@@ -102,12 +150,147 @@ test("on a phone the Filter button counts the active filters and its sheet holds
   expect(within(sheet).getByTestId("trend-direction-worsening").getAttribute("aria-pressed")).toBe(
     "true",
   );
-  expect(within(sheet).getByTestId("trend-sort-change")).toBeTruthy();
+  const pressed = (id: string) =>
+    within(sheet).getByTestId(`trend-${id}`).getAttribute("aria-pressed");
+  expect(pressed("sort-change")).toBe("true");
+  expect(pressed("sort-name")).toBe("false");
+  expect(pressed("category-all")).toBe("false");
+  expect(pressed("direction-stable")).toBe("false");
 
   await userEvent.click(within(sheet).getByTestId("trend-status-risk"));
   expect(window.location.search).toContain("status=risk");
+  expect(pressed("status-risk")).toBe("true");
+  expect(pressed("status-watch")).toBe("false");
   expect(await within(sheet).findByRole("button", { name: text.controls.show(1) })).toBeTruthy();
 
   await userEvent.click(within(sheet).getByRole("button", { name: text.list.clearFilters }));
   expect(window.location.search).toBe("");
+});
+
+test("a failed profile request offers a retry on /trends", async () => {
+  familyNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/trends");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.trends.list.title);
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
+});
+
+const list = {
+  reportCount: 2,
+  categories: [{ key: "kidney", label: "Kidney" }],
+  markers: [marker(2)],
+  attention: [],
+};
+
+test.each([404, 403])(
+  "a trend that returns %i stays out of the list after a 500",
+  async (status) => {
+    let failed = false;
+    familyNetwork({
+      "GET /trends": () => (failed ? problem(500) : list),
+      "GET /trends/marker_2": () => problem(status),
+    });
+    const { navigate } = await renderApp("/trends");
+    expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+    await navigate("/trends/marker_2");
+    const title = status === 404 ? text.detail.emptyTitle : text.detail.loadError;
+    expect(await screen.findByText(title)).toBeTruthy();
+
+    failed = true;
+    await navigate("/trends");
+    expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+    const trends = queryClient.getQueryState(["trends", selfProfile.id]);
+    expect(trends?.error).toMatchObject({ status: 500 });
+    expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+    expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+  },
+);
+
+async function loadTrends() {
+  let status = 0;
+  let requests = 0;
+  const reply = () => {
+    requests += 1;
+    return status ? problem(status) : list;
+  };
+  familyNetwork({ "GET /trends": reply });
+  await renderApp("/trends");
+  expect(await screen.findByText(text.list.facts(1, 2))).toBeTruthy();
+  expect(await screen.findByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+
+  const queryKey = ["trends", selfProfile.id];
+  return async (nextStatus: number) => {
+    const previous = requests;
+    status = nextStatus;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(requests).toBeGreaterThan(previous);
+    return queryKey;
+  };
+}
+
+test("the trends list stays visible when a background refresh fails", async () => {
+  const refresh = await loadTrends();
+  const queryKey = await refresh(500);
+
+  expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.queryByText(text.list.loadError)).toBeNull();
+  expect(screen.getByRole("link", { name: /Marker 02.*Optimal/ })).toBeTruthy();
+});
+
+test("the trends list shows a load error and hides a removed profile's markers after a 404 refresh", async () => {
+  const refresh = await loadTrends();
+  await refresh(404);
+
+  expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+});
+
+test("the trends list stays hidden when a 500 follows a 403", async () => {
+  const refresh = await loadTrends();
+  const queryKey = await refresh(403);
+
+  expect(await screen.findByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { status: 403 },
+      fetchStatus: "idle",
+    }),
+  );
+
+  await refresh(500);
+  expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({ status: 500 });
+  expect(screen.getByText(text.list.loadError)).toBeTruthy();
+  expect(screen.queryAllByTestId("trend-row")).toHaveLength(0);
+  expect(screen.queryByText(text.list.facts(1, 2))).toBeNull();
+});
+
+test.each([
+  { shared: false, populated: false },
+  { shared: true, populated: false },
+  { shared: true, populated: true },
+])("Trends warns about ranges with lists %j", async ({ shared, populated }) => {
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 2,
+      categories: [],
+      markers: shared ? [marker(2)] : [],
+      attention: populated ? [watch(2)] : [],
+      unchecked: true,
+      uncheckedCause: "range",
+    }),
+  });
+  await renderApp("/trends");
+  expect(
+    await screen.findByText("We could not read every lab range in your reports."),
+  ).toBeTruthy();
+  expect(screen.queryByText(text.watch.unchecked)).toBeNull();
 });

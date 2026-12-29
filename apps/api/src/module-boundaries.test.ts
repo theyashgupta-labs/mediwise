@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vitest";
+import { z } from "zod";
 
 const root = import.meta.dirname;
 const paths = readdirSync(root, { recursive: true, withFileTypes: true })
@@ -328,6 +329,7 @@ const pinned = {
     "db/encrypt-backfill.ts": "Closes the pool after encryption.",
     "db/encrypted-columns.ts": "Scans rows for encryption backfills.",
     "db/grant-credits.ts": "Closes the pool after credit grants.",
+    "db/list-raw-count-units.ts": "Closes the pool after listing raw count units.",
     "db/reread-reports.ts": "Loads completed reports for rereading.",
     "db/rewrap-keys.ts": "Closes the pool after key rotation.",
     "db/seed-history.ts": "Closes the pool after seeding.",
@@ -398,8 +400,6 @@ test("A9 repo and fragment comparison counts cannot drift", () => {
       "An omitted user filter must leave the query unscoped by user.",
     "modules/assistant/assistant.repo.ts#2":
       "Separate queries need a study ID join and an existence query returns a boolean.",
-    "modules/findings/findings.repo.ts#1":
-      "Separate measurement rows need a study ID join to rebuild each visit.",
     "modules/links/links.repo.ts#2":
       "The requested report can occupy either side of the link, so the join needs the opposite ID.",
     "modules/reports/reports.repo.ts#2":
@@ -437,8 +437,8 @@ test("A9b repo, fragment and route decisions cannot drift", () => {
       "The webhook and order routes must return 404 before reading requests when payments are off.",
     "modules/profiles/profiles.repo.ts#2":
       "Existing self profiles can skip encryption. Markers without a file need the report lab.",
-    "modules/reports/reports.repo.ts#5":
-      "Open: Edits override generated titles. Reads need a cipher, null hashes cannot match, first pages lack cursors and usage merges need a base record.",
+    "modules/reports/reports.repo.ts#4":
+      "Open: Edits override generated titles. Reads need a cipher, null hashes cannot match and first pages lack cursors.",
     "modules/trends/trends.repo.ts#2":
       "Optional marker keys constrain both queries only for a single-marker lookup.",
   };
@@ -548,11 +548,40 @@ function totals({ A1, A2, A3, A4, A8, hits }: ReturnType<typeof scan>, baseline:
   };
 }
 
-function ratchet(base: Record<string, number>, head: Record<string, number>) {
+const overrideFile = "ratchet-override.json";
+const overridesSchema = z.array(
+  z.object({ total: z.string(), from: z.int(), to: z.int(), reason: z.string() }),
+);
+type Overrides = z.infer<typeof overridesSchema>;
+
+function ratchet(
+  base: Record<string, number>,
+  head: Record<string, number>,
+  entries: Overrides = [],
+  previous: Overrides = [],
+) {
+  const allowed = entries.filter(
+    ({ total, from, to, reason }) =>
+      reason.trim().length > 0 &&
+      !previous.some(
+        (old) => old.total === total && old.from === from && old.to === to && old.reason === reason,
+      ),
+  );
   const failures = Object.entries(head)
-    .filter(([rule, n]) => n > base[rule]!)
+    .filter(
+      ([rule, n]) =>
+        n > (base[rule] ?? 0) &&
+        !allowed.some(({ total, from, to }) => total === rule && from === base[rule] && to === n),
+    )
     .map(([rule, n]) => `${rule}: HEAD ${n} > merge base ${base[rule]}`);
-  if (failures.length) throw new Error(failures.join("\n"));
+  if (failures.length) {
+    throw new Error(
+      [
+        ...failures,
+        'Add a new entry to apps/api/ratchet-override.json with "total", "from" (merge base), "to" (HEAD) and a non-empty "reason".',
+      ].join("\n"),
+    );
+  }
 }
 
 function baseline(text: string) {
@@ -570,11 +599,15 @@ function baseTotals(ref = "origin/main") {
       encoding: "utf8",
       stdio: "pipe",
     }).trim();
-    listing = execFileSync("git", ["ls-tree", "-rz", base, "--", "src", "comment-baseline.json"], {
-      cwd,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
+    listing = execFileSync(
+      "git",
+      ["ls-tree", "-rz", base, "--", "src", "comment-baseline.json", overrideFile],
+      {
+        cwd,
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    );
   } catch (cause) {
     throw new Error("Cannot read origin/main, run: git fetch origin main", { cause });
   }
@@ -585,7 +618,7 @@ function baseTotals(ref = "origin/main") {
     const tab = entry.indexOf("\t");
     const path = entry.slice(tab + 1);
     if (path.startsWith("src/")) files.push(path.slice(4));
-    if (path.endsWith(".ts") || path === "comment-baseline.json")
+    if (path.endsWith(".ts") || path === "comment-baseline.json" || path === overrideFile)
       blobs.set(path, entry.slice(0, tab).split(" ")[2]!);
   }
   const data = execFileSync("git", ["cat-file", "--batch"], {
@@ -602,16 +635,22 @@ function baseTotals(ref = "origin/main") {
     blobs.set(path, data.toString("utf8", offset, offset + size));
     offset += size + 1;
   }
-  return totals(
-    scan(files, (file) => blobs.get("src/" + file)!),
-    baseline(blobs.get("comment-baseline.json")!),
-  );
+  return {
+    counts: totals(
+      scan(files, (file) => blobs.get("src/" + file)!),
+      baseline(blobs.get("comment-baseline.json")!),
+    ),
+    entries: overridesSchema.parse(JSON.parse(blobs.get(overrideFile) ?? "[]")),
+  };
 }
 
 test("no gate total increases over the merge base with origin/main", () => {
+  const base = baseTotals();
   ratchet(
-    baseTotals(),
+    base.counts,
     totals(current, baseline(readFileSync(join(root, "../comment-baseline.json"), "utf8"))),
+    overridesSchema.parse(JSON.parse(readFileSync(join(root, "..", overrideFile), "utf8"))),
+    base.entries,
   );
 }, 30_000);
 
@@ -658,5 +697,27 @@ test("importer totals exclude db and eval scripts but catch a new job importer",
   expect(() => ratchet(fixture([]), fixture(scripts))).not.toThrow();
   expect(() => ratchet(fixture(scripts), fixture([...scripts, "jobs/task.ts"]))).toThrow(
     "importer pins (client): HEAD 1 > merge base 0",
+  );
+});
+
+const override = { total: "A9b", from: 1, to: 2, reason: "Temporary exception" };
+
+test("only a new exact override permits a rise and old entries do not block a decrease", () => {
+  ratchet({ A9b: 1 }, { A9b: 2 }, [override], []);
+  ratchet({ A9b: 2 }, { A9b: 1 }, [override], [override]);
+});
+
+test.each([
+  { ...override, from: 0 },
+  { ...override, to: 3 },
+  { ...override, reason: "  " },
+  { ...override, total: "unknown" },
+])("a mismatched override fails the gate for %j", (entry) => {
+  expect(() => ratchet({ A9b: 1 }, { A9b: 2 }, [entry])).toThrow("ratchet-override.json");
+});
+
+test("an entry in the merge base cannot authorize the same rise again", () => {
+  expect(() => ratchet({ A9b: 1 }, { A9b: 2 }, [override], [{ ...override }])).toThrow(
+    "A9b: HEAD 2 > merge base 1",
   );
 });

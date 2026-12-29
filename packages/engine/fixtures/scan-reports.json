@@ -1,0 +1,58 @@
+[
+  {
+    "findings": "Right kidney measures 103 x 46 mm. Corticomedullary differentiation is preserved. No cyst is seen.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Right kidney: 10.2 x 4.5 cm, tiny echogenic focus in the upper pole. No collecting system dilatation.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Both kidneys are normal in outline. The right kidney measures 99 x 43 mm and the left kidney measures 104 x 48 mm.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Right kidney is normal in size, shape, position and echotexture, measures 98 x 42 mm and shows a small echogenic focus.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Small focus of 4 mm in right kidney. It measures 102 x 44 mm. The renal pelvis is normal.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Right kidney measures 98 x 42 mm and shows a small focus in the lower pole while left kidney measures 101 x 45 mm.",
+    "expected": "settled"
+  },
+  {
+    "findings": "A tiny echogenic focus is seen in the right kidney. Multiple mesenteric lymph nodes are seen. The largest measures 12 mm.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Right renal cortex is preserved. No focal abnormality is seen. Urinary bladder is well distended.",
+    "expected": "settled"
+  },
+  {
+    "findings": "Anechoic foci are seen in the right kidney. The largest measures 18 x 12 mm. No hydronephrosis.",
+    "expected": "settled"
+  },
+  {
+    "findings": "A well defined anechoic focus is noted in the right kidney. It measures 4.1 cm. No internal flow is seen.",
+    "expected": "open"
+  },
+  {
+    "findings": "Right kidney shows a thin-walled cyst in the upper pole. Size: 38 x 27 mm. The left kidney is normal.",
+    "expected": "open"
+  },
+  {
+    "findings": "Anechoic foci are present in the right kidney. The largest measures 30 mm. The bladder wall is smooth.",
+    "expected": "open"
+  },
+  {
+    "findings": "Right kidney: 101 x 46 mm, small echogenic focus in the lower pole. A separate anechoic area measures 36 mm.",
+    "expected": "open"
+  },
+  {
+    "findings": "An anechoic focus is seen in the right kidney near the IVC measuring 42 mm. Renal outline is preserved.",
+    "expected": "open"
+  }
+]

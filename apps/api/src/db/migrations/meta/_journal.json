@@ -239,6 +239,27 @@
       "when": 1798054160667,
       "tag": "0034_deletion_log_user_id_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798243200000,
+      "tag": "0035_unlink_deleted_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798257424107,
+      "tag": "0036_read_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798329600000,
+      "tag": "0037_read_usage_fields",
+      "breakpoints": true
     }
   ]
 }

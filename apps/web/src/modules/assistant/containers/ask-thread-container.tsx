@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/common/components/error-state";
+import { FormError } from "@/common/components/form-error";
 import { LoadingState } from "@/common/components/loading-state";
 import { useLocale, useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import type { MascotState } from "@/modules/mascot";
 import { useMe } from "@/modules/me";
 import { useActiveProfile } from "@/modules/profiles";
@@ -11,6 +13,7 @@ import { AskThreadLayout } from "../components/ask-thread-layout";
 import { ClearChatDialog } from "../components/clear-chat-dialog";
 import { OutOfQuestions } from "../components/out-of-questions";
 import { ReviewConsent } from "../components/review-consent";
+import { useAskDraft } from "../hooks/use-ask-draft";
 import { useQuestionPack } from "../hooks/use-question-pack";
 import { useReviewConsent } from "../hooks/use-review-consent";
 import {
@@ -29,34 +32,26 @@ type AskThreadContainerProps = {
   variant: "page" | "panel";
   reportId?: string;
   prefill?: string;
+  restorePanel?: boolean;
   onProfileSwitch: () => void;
 };
 
-export function AskThreadContainer({
-  variant,
-  reportId,
-  prefill,
-  onProfileSwitch,
-}: AskThreadContainerProps) {
-  const t = useT().assistant;
+export function AskThreadContainer(props: AskThreadContainerProps) {
+  const { variant, reportId, prefill, onProfileSwitch } = props;
+  const t = assistantMessages(useT());
   const me = useMe();
   const enabled = me.data?.assistant.enabled ?? false;
-  const { profile } = useActiveProfile();
+  const { profile, profileError } = useActiveProfile();
   const questions = useQuestions(profile?.id, enabled);
   const ask = useAskQuestion(profile?.id ?? "");
   const flag = useFlagQuestion(profile?.id ?? "");
   const clear = useClearQuestions(profile?.id ?? "");
-  const pack = useQuestionPack();
+  const pack = useQuestionPack(me.data?.userId ?? "", me.data?.questionsLeft ?? 0);
   const consent = useReviewConsent();
   const locale = useLocale();
   const [clearing, setClearing] = useState(false);
   const wide = useMediaQuery("(width >= 80rem)") && variant === "page";
-  const [draft, setDraft] = useState(prefill ?? "");
-  const [shownPrefill, setShownPrefill] = useState(prefill);
-  if (prefill !== shownPrefill) {
-    setShownPrefill(prefill);
-    if (prefill) setDraft(prefill);
-  }
+  const { draft, setDraft } = useAskDraft(profile?.id, prefill, props.restorePanel);
   const [fact, setFact] = useState<FactTarget | null>(null);
   const [talking, setTalking] = useState(false);
   const shownProfile = useRef(profile?.id);
@@ -68,7 +63,6 @@ export function AskThreadContainer({
     shownProfile.current = profile.id;
     if (first) return;
     setFact(null);
-    setDraft("");
     ask.reset();
     onProfileSwitch();
   }, [profile, ask, onProfileSwitch]);
@@ -86,8 +80,10 @@ export function AskThreadContainer({
   }, [talking]);
 
   if (me.isPending) return <LoadingState variant="page" />;
-  if (me.isError && me.data === undefined)
-    return <ErrorState message={t.loadError} onRetry={() => void me.refetch()} />;
+  if (me.isError && me.data === undefined) {
+    const level = variant === "page" ? 1 : undefined;
+    return <ErrorState level={level} message={t.loadError} onRetry={() => void me.refetch()} />;
+  }
   if (!enabled) {
     return (
       <p data-testid="assistant-off" className="rounded-xl border border-dashed px-4 py-3">
@@ -117,7 +113,9 @@ export function AskThreadContainer({
         : "idle";
   const thread = (
     <>
-      {questions.isPending ? (
+      {profileError ? (
+        <ErrorState {...profileError} />
+      ) : questions.isPending ? (
         <LoadingState variant="list" />
       ) : questions.isError ? (
         <ErrorState message={t.loadError} onRetry={() => void questions.refetch()} />
@@ -125,12 +123,13 @@ export function AskThreadContainer({
         <AskThread
           items={items}
           pending={ask.isPending ? ask.variables.question : null}
-          error={ask.isError ? ask.error.message : undefined}
+          error={ask.error?.message}
           flagging={flag.isPending ? flag.variables : undefined}
           onFact={setFact}
           onFlag={(id) => flag.mutate(id)}
         />
       )}
+      {!questions.isSuccess && <FormError message={ask.error?.message} />}
       <div ref={end} className={variant === "page" ? "scroll-mb-44 md:scroll-mb-36" : undefined} />
     </>
   );
@@ -176,6 +175,7 @@ export function AskThreadContainer({
       left={left}
       mascot={mascot}
       reportId={reportId}
+      profileId={profile?.id}
       draft={draft}
       canClear={items.length > 0}
       onClear={() => setClearing(true)}

@@ -59,6 +59,7 @@ const marker = (markerKey: string, name: string, value: number): MarkerRow => ({
   status: "optimal",
   deviation: null,
   labRange: null,
+  unreadLabRange: null,
   calibratedRange: null,
   labName: "Made-up Labs",
 });
@@ -83,6 +84,24 @@ const withMarkers: ExportReport = {
     },
   ],
 };
+
+test("the export shows both risk values for the same white cell marker", () => {
+  const markers = [0.8, 12].map((value) => ({
+    ...marker("neutrophils_abs", "Absolute neutrophil count", value),
+    status: "risk" as const,
+    unit: "10^3/µL",
+    precision: 2,
+  }));
+  const html = render({ ...report, categories: [{ ...withMarkers.categories[0]!, markers }] });
+  const page = new DOMParser().parseFromString(html, "text/html");
+  for (const id of ["report-export", "export-source"]) {
+    const rows = page.querySelectorAll<HTMLTableRowElement>(`[data-testid="${id}"] tbody tr`);
+    const counts = Array.from(rows)
+      .filter((row) => row.cells[0]?.textContent === "Absolute neutrophil count")
+      .map((row) => Number(row.cells[1]?.textContent).toFixed(2));
+    expect(counts).toEqual(["0.80", "12.00"]);
+  }
+});
 
 const rowOf = (html: string, name: string) => {
   const start = html.indexOf(`>${name}</th>`);
@@ -131,7 +150,7 @@ test("the export shows a settled alert and the later report as one block, in dat
   expect(block).toContain("Your ultrasound report says:");
   expect(block.indexOf("10 Feb 2025")).toBeLessThan(block.indexOf("24 Mar 2025"));
   expect(block).toContain("No adnexal mass is seen.");
-  expect(block).toContain("Settled by the report of 24 Mar 2025.");
+  expect(block).toContain("The report of 24 Mar 2025 settles this result.");
   expect(html).not.toContain("export-findings");
 });
 
@@ -298,4 +317,18 @@ test("a share notice sits in the document header next to the actions", () => {
   );
   const header = html.slice(0, html.indexOf("</header>"));
   expect(header).toContain("This link ends on 8 Mar 2025.");
+});
+
+test.each(["range", "both"] as const)("the export warns about %s", (uncheckedCause) => {
+  const html = render({ ...report, unchecked: true, uncheckedCause });
+  expect(html).toContain("We could not read every lab range in this report.");
+  expect(html.includes("We could not check every page of this report.")).toBe(
+    uncheckedCause === "both",
+  );
+});
+
+test("the export distinguishes unread values from pages and ranges", () => {
+  const html = render({ ...report, unchecked: true, uncheckedCause: "value" });
+  expect(html).toContain("We could not check every value on this report.");
+  expect(html).not.toMatch(/every page|every lab range/);
 });

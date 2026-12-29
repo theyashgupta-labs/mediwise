@@ -3,13 +3,17 @@ import {
   categoryLabel,
   daysBetween,
   derived,
+  fitsSeries,
+  isFlaggedOptimal,
+  isWhiteCell,
   type Marker,
   markers,
   repeatsMarker,
+  rowTrendDirection,
+  sameScale,
   studyMarkers,
   type TextLocale,
   toCanonical,
-  trendDirection,
   trendSuggestion,
   typicalGapDays,
 } from "@mediwise/engine";
@@ -17,7 +21,7 @@ import { AppError } from "../../common/errors.js";
 import { listAttention } from "../dashboard/index.js";
 import { listLinkedPairs } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
-import { preference, toRange } from "../reports/index.js";
+import { preference, reportChecks, toRange } from "../reports/index.js";
 import type { CompareQuery } from "./trends.schemas.js";
 import * as repo from "./trends.repo.js";
 
@@ -58,10 +62,26 @@ export function computeChange(previous: number, latest: number) {
 export function verdictChange(
   a: Status | null,
   b: Status | null,
+  reading?: {
+    markerKey: string;
+    unit: string | null;
+    from: number;
+    to: number;
+    calibratedLow: number | null;
+    calibratedHigh: number | null;
+  },
 ): "improved" | "worsened" | "same" | "new" | "gone" {
   if (a === null) return "new";
   if (b === null) return "gone";
   if (a === "unknown" || b === "unknown" || a === b) return "same";
+  if (a === "risk" && b === "watch" && reading) {
+    const entry = catalog.get(reading.markerKey)?.entry;
+    if (
+      entry &&
+      rowTrendDirection(entry, reading.from, reading.to, { ...reading, status: b }) === "worsening"
+    )
+      return "worsened";
+  }
   return statusRank[b] < statusRank[a] ? "improved" : "worsened";
 }
 
@@ -69,13 +89,37 @@ function statusOf(row: StoredRow): Status {
   return row.status ?? "unknown";
 }
 
+function textRank(row: StoredRow) {
+  return isFlaggedOptimal(row) ? 0.5 : statusRank[statusOf(row)];
+}
+
 /** The engine converts only toward catalog units, so return null for incompatible comparisons. */
-function valueInUnit(entry: Marker, row: StoredRow, unit: string | null) {
+function valueInUnit(
+  entry: Marker,
+  row: StoredRow,
+  unit: string | null,
+  target: StoredRow | undefined,
+) {
   if (row.value === null) return row.valueText;
-  if (row.unit === unit) return row.value;
+  if (row.unit === unit || (target && fitsSeries(entry, row, target))) return row.value;
   return unit === entry.unit
     ? (toCanonical(entry, row.value, row.unit ?? undefined) ?? null)
     : null;
+}
+
+function readingDirection(
+  entry: Marker,
+  from: number,
+  to: number,
+  row: StoredRow,
+  history?: { baseline: StoredRow; skipped: StoredRow[] },
+) {
+  const move = (low: number | null, high: number | null) =>
+    rowTrendDirection(entry, from, to, row, { low, high }, history);
+  const calibrated = move(row.calibratedLow ?? null, row.calibratedHigh ?? null);
+  if (!isWhiteCell(entry.key) || row.status !== null) return calibrated;
+  const unbounded = move(null, null);
+  return calibrated === "worsening" || unbounded === "worsening" ? "worsening" : "stable";
 }
 
 /** Normalises a printed lab name, so case and spacing alone never read as another lab. */
@@ -102,7 +146,7 @@ export function visitDate(report: Pick<StoredReport, "collectedAt" | "createdAt"
  * Plot the newest value per collection day and keep alternatives for tooltips.
  *
  * @remarks
- * Use only the latest unit to avoid mixing scales. Connect adjacent points only for linked reports or marker
+ * Use the latest reading to avoid mixing scales. Connect adjacent points only for linked reports or marker
  * repeats.
  */
 function toSeries(
@@ -114,17 +158,29 @@ function toSeries(
   const typicalGap = typicalGapDays(ordered.map(visitDate));
   type Found = { report: StoredReport; row: StoredRow; value: number };
   const byDate = new Map<string, Found[]>();
+  const texts = new Map<string, { report: StoredReport; row: StoredRow; value: string }>();
   for (const report of ordered) {
     const row = picked.get(report.id)?.get(entry.key);
-    if (!row || row.value === null) continue;
+    if (!row) continue;
     const date = visitDate(report);
+    if (row.value === null) {
+      if (!entry.textRules || !row.valueText) continue;
+      const prior = texts.get(date);
+      if (!prior || textRank(row) >= textRank(prior.row)) {
+        texts.set(date, { report, row, value: row.valueText });
+      }
+      continue;
+    }
     byDate.set(date, [...(byDate.get(date) ?? []), { report, row, value: row.value }]);
   }
-  const unit = [...byDate.values()].at(-1)?.at(-1)?.row.unit ?? null;
-  const days = [...byDate.values()].flatMap((found) => {
-    const inUnit = found.filter(({ row }) => row.unit === unit);
+  const groups = [...byDate.values()];
+  const latest = groups.at(-1)?.at(-1)?.row;
+  const days = groups.flatMap((found, index) => {
+    const inUnit = found.filter(({ row }) => latest && fitsSeries(entry, row, latest));
     const kept = inUnit.at(-1);
-    return kept ? [{ ...kept, sameDay: inUnit.slice(0, -1) }] : [];
+    if (!kept) return [];
+    const laterUploads = found.slice(found.indexOf(kept) + 1);
+    return [{ ...kept, index, laterUploads, sameDay: inUnit.slice(0, -1) }];
   });
   const last = days.at(-1);
   const previous = days.at(-2);
@@ -139,19 +195,43 @@ function toSeries(
     );
   });
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
+  const direction = () => {
+    if (!last || !previous) return "stable" as const;
+    const move = readingDirection(entry, previous.value, last.value, last.row, {
+      baseline: previous.row,
+      skipped: [
+        ...previous.laterUploads,
+        ...groups.slice(previous.index + 1, last.index).flat(),
+      ].map(({ row }) => row),
+    });
+    if (move === "improving" && (isFlaggedOptimal(previous.row) || isFlaggedOptimal(last.row))) {
+      return "stable" as const;
+    }
+    return move;
+  };
   return {
     markerKey: entry.key,
     name: entry.name,
     shortName: entry.shortName ?? null,
     category: entry.category,
-    unit,
+    unit: latest?.unit ?? null,
     precision: entry.precision,
+    ...(texts.size > 0 && {
+      textPoints: [...texts].map(([date, { report, row, value }]) => ({
+        reportId: report.id,
+        date,
+        value,
+        status: statusOf(row),
+        flagged: isFlaggedOptimal(row),
+      })),
+    }),
     points: days.map(({ report, row, value, sameDay }, index) => ({
       reportId: report.id,
       labName: row.labName,
       labChange: labChange[index] ?? false,
       labRange: toRange(row.labRangeLow, row.labRangeHigh),
-      calibratedRange: toRange(row.calibratedLow, row.calibratedHigh),
+      calibratedRange: row.status ? toRange(row.calibratedLow, row.calibratedHigh) : null,
+      ...(isFlaggedOptimal(row) && { flagged: true }),
       collectedAt: report.collectedAt,
       createdAt: report.createdAt,
       value,
@@ -168,11 +248,8 @@ function toSeries(
     labCount: new Set(days.map(({ row }) => labKey(row.labName)).filter(Boolean)).size,
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
-    direction:
-      last && previous
-        ? trendDirection(entry.direction, previous.value, last.value, entry.precision, optimal)
-        : "stable",
-    calibratedRange: toRange(optimal.low, optimal.high),
+    direction: direction(),
+    calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
 
@@ -210,7 +287,15 @@ function withSuggestion<T extends Series>(series: T, locale: TextLocale) {
         locale,
       )
     : null;
-  return { ...series, suggestion };
+  const points = series.points.map((point) => {
+    if (!point.flagged) return point;
+    const visible = { ...point };
+    delete visible.flagged;
+    return visible;
+  });
+  const visible = { ...series, points, suggestion };
+  delete visible.textPoints;
+  return visible;
 }
 
 /** Home attention can include a single at-risk result even when no trend exists. */
@@ -223,6 +308,7 @@ export async function listTrends(userId: string, profileId: string, locale: Text
   const present = new Set(series.map((item) => item.category));
   return {
     reportCount: reports.length,
+    ...reportChecks(reports),
     categories: categories
       .filter(({ key }) => present.has(key))
       .map(({ key }) => ({ key, label: categoryLabel(key, locale) })),
@@ -268,7 +354,7 @@ export async function listEarlierValues(userId: string, reportId: string) {
     const entry = catalog.get(markerKey)!.entry;
     for (const report of earlier) {
       const found = picked.get(report.id)?.get(markerKey);
-      const value = found ? valueInUnit(entry, found, row.unit) : null;
+      const value = found ? valueInUnit(entry, found, row.unit, row) : null;
       if (found && value !== null) {
         const { id, collectedAt, createdAt } = report;
         return [{ markerKey, value, reportId: id, labName: found.labName, collectedAt, createdAt }];
@@ -326,7 +412,9 @@ export async function compareReports(
     const statusA = rowA ? statusOf(rowA) : null;
     const statusB = rowB ? statusOf(rowB) : null;
     const unit = rowB?.unit ?? rowA?.unit ?? null;
-    const valueA = rowA ? valueInUnit(entry, rowA, unit) : null;
+    const valueA = rowA ? valueInUnit(entry, rowA, unit, rowB) : null;
+    const warningBaseline =
+      valueA ?? (rowA && sameScale(entry, rowA.unit, unit) ? rowA.value : null);
     return [
       {
         markerKey: key,
@@ -342,7 +430,12 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange: verdictChange(statusA, statusB),
+        verdictChange:
+          typeof warningBaseline === "number" &&
+          typeof rowB?.value === "number" &&
+          readingDirection(entry, warningBaseline, rowB.value, rowB) === "worsening"
+            ? ("worsened" as const)
+            : verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
       },
     ];
   });
@@ -350,8 +443,10 @@ export async function compareReports(
   const summary = { improved: 0, worsened: 0, same: 0, new: 0, gone: 0 };
   for (const row of compared) summary[row.verdictChange] += 1;
 
+  const checks = reportChecks(a && b ? [a, b] : []);
   return {
     profileId,
+    ...(checks.unchecked && checks),
     reports: ordered.map(toHeader),
     a: a ? toHeader(a) : null,
     b: b ? toHeader(b) : null,

@@ -1,13 +1,59 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { profiles, reports, reportFiles, storageDeletions } from "../../db/schema.js";
 import {
   finishDeletions,
+  hasQueuedDeletion,
   listRemovablePaths,
   queueStorageDeletion,
 } from "./storage-deletions.repo.js";
+
+test("a queued original matches only its exact path before removal is due", async () => {
+  const prefix = `${randomUUID()}/report/`;
+  await queueStorageDeletion(prefix + "0.pdf", { untrimmed: true });
+  expect(await hasQueuedDeletion(prefix + "0.pdf")).toBe(true);
+  expect(await hasQueuedDeletion(prefix + "1.pdf")).toBe(false);
+});
+
+test("retrying a trim keeps the original one-hour deadline", async () => {
+  const path = `${randomUUID()}/report/0.pdf`;
+  const marker = () =>
+    db.select().from(storageDeletions).where(eq(storageDeletions.storagePath, path));
+  await queueStorageDeletion(path, { untrimmed: true });
+  const [first] = await marker();
+  expect(first!.verifyAfter.getTime() - first!.createdAt.getTime()).toBe(190 * 60_000);
+  const [aged] = await db
+    .update(storageDeletions)
+    .set({ verifyAfter: sql`${storageDeletions.verifyAfter} - interval '30 minutes'` })
+    .where(eq(storageDeletions.storagePath, path))
+    .returning();
+  await queueStorageDeletion(path, { untrimmed: true });
+  expect(await marker()).toEqual([aged]);
+});
+
+test("a reserved upload becomes removable after one hour", async () => {
+  const owner = randomUUID();
+  const path = `${owner}/report/${randomUUID()}.pdf`;
+  await queueStorageDeletion(path, { reserve: true });
+  expect(await listRemovablePaths(owner)).not.toContain(path);
+  const [row] = await db
+    .update(storageDeletions)
+    .set({ verifyAfter: sql`${storageDeletions.verifyAfter} - interval '1 hour'` })
+    .where(eq(storageDeletions.storagePath, path))
+    .returning();
+  expect(Math.round((row!.verifyAfter.getTime() - Date.now()) / 60000)).toBe(130);
+  expect(await listRemovablePaths(owner)).toContain(path);
+});
+
+test("queuing an unused upload releases its reservation immediately", async () => {
+  const owner = randomUUID();
+  const path = `${owner}/report/${randomUUID()}.pdf`;
+  await queueStorageDeletion(path, { reserve: true });
+  await queueStorageDeletion(path);
+  expect(await listRemovablePaths(owner)).toContain(path);
+});
 
 test("skipping and cascading a profile refresh the deadline and a live copy protects the path", async () => {
   const ownerUserId = randomUUID();
@@ -35,10 +81,16 @@ test("skipping and cascading a profile refresh the deadline and a live copy prot
     db.select().from(storageDeletions).where(inArray(storageDeletions.storagePath, paths));
   await db
     .update(reportFiles)
-    .set({ skipReason: "identity" })
+    .set({ skipReason: "identity", pageClasses: ["identity_document"] })
     .where(eq(reportFiles.id, files[0]!.id));
   expect(await queued()).toHaveLength(1);
   expect(await listRemovablePaths(ownerUserId)).not.toContain(paths[0]);
+  const prefix = `${ownerUserId}/${rows[0]!.id}/`;
+  const original = prefix + "original.pdf";
+  await queueStorageDeletion(original);
+  await queueStorageDeletion(prefix + "reserved.pdf", { reserve: true });
+  await queueStorageDeletion(`${ownerUserId}/${rows[1]!.id}/original.pdf`);
+  expect(await listRemovablePaths(undefined, prefix)).toEqual([original]);
   await db
     .update(storageDeletions)
     .set({ verifyAfter: new Date(0) })

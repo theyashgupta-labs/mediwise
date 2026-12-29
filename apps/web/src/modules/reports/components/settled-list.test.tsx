@@ -23,11 +23,11 @@ test("a settled alert shows both dates, both printed lines and the report that s
       ]}
     />,
   );
-  expect(html).toContain("Settled");
+  expect(html).toContain("settles this result.");
   expect(html).toContain(line);
   expect(html).toContain("No adnexal mass is seen.");
   expect(html.indexOf("10 Feb 2025")).toBeLessThan(html.indexOf("24 Mar 2025"));
-  expect(html).toContain("Settled by the report of 24 Mar 2025.");
+  expect(html).toContain("The report of 24 Mar 2025 settles this result.");
   expect(html).not.toMatch(/false positive/i);
 });
 
@@ -51,7 +51,7 @@ test("the settling line names the lab of the later study, so two reports of one 
     />,
   );
   expect(html).toContain("11 Feb 2025, Hillside Scan Centre");
-  expect(html).toContain("Settled by the Hillside Scan Centre report of 11 Feb 2025.");
+  expect(html).toContain("The Hillside Scan Centre report of 11 Feb 2025 settles this result.");
 });
 
 test("no settled finding renders nothing", () => {

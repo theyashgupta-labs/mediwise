@@ -1,17 +1,19 @@
+import { roundedTrendChange } from "@mediwise/shared";
 import { getT } from "@/common/hooks/use-locale";
-import { formatValue } from "@/modules/markers";
-import { formatReportDate } from "@/modules/reports";
+import { trendsMessages } from "@/config/messages/trends";
+import { markersMessages } from "@/config/messages/markers";
+import { formatValue, roundedDelta } from "@/modules/markers";
+import { uniqueLabels } from "@/modules/reports";
 import type {
   Change,
   Comparison,
-  ComparisonQuery,
   CompareRow,
   Direction,
   ReportHeader,
+  TrendDetail,
   TrendItem,
   TrendSearch,
   TrendSort,
-  TrendStatus,
 } from "../types";
 
 export const directionStyles: Record<Direction, { text: string; badge: string }> = {
@@ -33,21 +35,44 @@ export function displayUnit(unit: string | null) {
   return unit && unit !== "ratio" ? unit : undefined;
 }
 
+export function roundedChange(change: Change, precision: number) {
+  return roundedTrendChange(change?.absolute ?? 0, precision);
+}
+
+export function roundsToNoChange(delta: number, precision: number) {
+  return roundedDelta(delta, 0, precision) === 0;
+}
+
+export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {
+  return change && roundsToNoChange(change.absolute, precision) ? "stable" : direction;
+}
+
 /**
- * Formats a change with an explicit sign, the unit and the percent when it is known.
+ * Formats a change with its unit and percent, omitting signs for stable trends.
  *
  * @remarks
  * The change keeps at least 2 decimals, so 41.1 to 47.3 reads +6.2 even when the marker shows whole numbers.
  */
-export function formatChange(change: Change, precision: number, unit: string | null) {
-  const digits = Math.max(precision, 2);
-  if (!change || Number(change.absolute.toFixed(digits)) === 0) return getT().markers.noChange;
-  const sign = change.absolute > 0 ? "+" : "−";
+export function formatChange(
+  change: Change,
+  precision: number,
+  unit: string | null,
+  stable = false,
+  short = false,
+) {
+  const { digits, absolute: rounded } = roundedChange(change, precision);
+  if (!change || (stable ? roundsToNoChange(change.absolute, precision) : rounded === 0)) {
+    return markersMessages(getT()).noChange;
+  }
+  const { percent } = change;
+  const shortPercent = short && percent !== null && Number(percent.toFixed(1)) !== 0;
+  const delta = shortPercent ? percent : rounded;
+  const sign = stable ? "" : delta > 0 ? "+" : "−";
   const shown = displayUnit(unit);
   const absolute = `${sign}${formatValue(Math.abs(change.absolute), digits)}${shown ? ` ${shown}` : ""}`;
-  return change.percent === null
-    ? absolute
-    : `${absolute} (${sign}${formatValue(Math.abs(change.percent), 1)}%)`;
+  const relative = percent === null ? null : `${sign}${formatValue(Math.abs(percent), 1)}%`;
+  const text = relative === null ? absolute : shortPercent ? relative : `${absolute} (${relative})`;
+  return stable ? trendsMessages(getT()).changedBy(text) : text;
 }
 
 const collator = new Intl.Collator();
@@ -85,12 +110,13 @@ export function sparklinePoints(values: number[], width: number, height: number)
 }
 
 /** Writes a change as its percent when it has one, else as the full change. */
-export function formatShortChange(change: Change, precision: number, unit: string | null) {
-  if (!change || change.percent === null || Number(change.percent.toFixed(1)) === 0) {
-    return formatChange(change, precision, unit);
-  }
-  const sign = change.percent > 0 ? "+" : "−";
-  return `${sign}${formatValue(Math.abs(change.percent), 1)}%`;
+export function formatShortChange(
+  change: Change,
+  precision: number,
+  unit: string | null,
+  stable = false,
+) {
+  return formatChange(change, precision, unit, stable, true);
 }
 
 /** Counts the active Trends filters, without the category when the category row is on screen. */
@@ -99,7 +125,7 @@ export function activeFilterCount(search: TrendSearch, withCategory: boolean) {
 }
 
 export function summaryLine(summary: Comparison["summary"]) {
-  const t = getT().trends.summary;
+  const t = trendsMessages(getT()).summary;
   const parts = [
     t.improved(summary.improved),
     t.worsened(summary.worsened),
@@ -110,64 +136,14 @@ export function summaryLine(summary: Comparison["summary"]) {
   return parts.join(", ");
 }
 
-export const trendDirections: Direction[] = ["worsening", "improving", "stable"];
-
-export const trendStatuses: TrendStatus[] = ["risk", "watch", "optimal"];
-
-/**
- * Reads the Trends filters from the URL, so a shared link opens the same view.
- *
- * @remarks
- * An unknown value drops out, so an old or edited link never filters on a value no chip can clear.
- */
-export function validateTrendsSearch(search: Record<string, unknown>): TrendSearch {
-  const pick = <T extends string>(value: unknown, allowed: T[]) =>
-    allowed.find((item) => item === value);
-  return {
-    category: typeof search.category === "string" && search.category ? search.category : undefined,
-    direction: pick(search.direction, trendDirections),
-    status: pick(search.status, trendStatuses),
-    sort: search.sort === "name" ? "name" : undefined,
-  };
-}
-
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
   return (
     (!category || item.category === category) &&
-    (!direction || item.direction === direction) &&
+    (!direction || displayDirection(item) === direction) &&
     (!status || item.latestStatus === status)
   );
 }
 
-export function validateCompareSearch(
-  search: Record<string, unknown>,
-): Pick<ComparisonQuery, "a" | "b"> {
-  const id = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  return { a: id(search.a), b: id(search.b) };
-}
-
-/**
- * Labels each report by its title, or its date when it has none, keyed by report id.
- *
- * @remarks
- * Two reports with one title add the name of their first file, so the picker never shows one text twice.
- */
 export function reportLabels(reports: ReportHeader[]) {
-  const base = new Map(
-    reports.map((report) => [
-      report.id,
-      report.title ?? formatReportDate(report.collectedAt, report.createdAt),
-    ]),
-  );
-  const counts = new Map<string, number>();
-  for (const label of base.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return new Map(
-    reports.map((report) => {
-      const label = base.get(report.id)!;
-      return [
-        report.id,
-        counts.get(label)! > 1 && report.fileName ? `${label}, ${report.fileName}` : label,
-      ];
-    }),
-  );
+  return uniqueLabels(reports, "compare");
 }

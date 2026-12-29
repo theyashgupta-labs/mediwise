@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { assistantQuestions, profiles } from "../../db/schema.js";
+import { assistantQuestions, jobs, profiles, reports } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 import {
   deleteProfile,
@@ -54,6 +54,29 @@ test("an update and the self profile write ciphertext, and the list reads plaint
     name: expect.stringMatching(/^v1:/),
     dateOfBirth: null,
   });
+});
+
+test.each([
+  { minutes: 61, reportCount: 0 },
+  { minutes: 59, reportCount: 1 },
+])("a $minutes-minute draft gives reportCount $reportCount", async ({ minutes, reportCount }) => {
+  const userId = randomUUID();
+  await insertSelfProfileIfMissing(userId, "Asha");
+  const [profile] = await listProfilesByOwner(userId);
+  await db.insert(reports).values({
+    profileId: profile!.id,
+    sourceKind: "pdf",
+    status: "draft",
+    createdAt: sql`statement_timestamp() - make_interval(mins => ${minutes})`,
+  });
+
+  expect(await listProfilesByOwner(userId)).toMatchObject([{ id: profile!.id, reportCount }]);
+});
+
+test("a profile without reports stays in the list with a count of zero", async () => {
+  const userId = randomUUID();
+  await insertSelfProfileIfMissing(userId, "Asha");
+  expect(await listProfilesByOwner(userId)).toMatchObject([{ name: "Asha", reportCount: 0 }]);
 });
 
 test("a profile written before encryption still reads as it was stored", async () => {
@@ -175,4 +198,29 @@ test("a question stored while the profile delete waits is wiped too", async () =
     .where(eq(assistantQuestions.userId, userId));
   expect(row).toMatchObject({ profileId: null, question: null, answer: null });
   expect(row!.clearedAt).not.toBeNull();
+});
+
+test("profile deletion clears failed job errors even during processing and keeps spend", async () => {
+  const userId = randomUUID();
+  await insertSelfProfileIfMissing(userId, "Sample");
+  const [profile] = await listProfilesByOwner(userId);
+  const reportId = randomUUID();
+  await db.insert(reports).values({
+    id: reportId,
+    profileId: profile!.id,
+    sourceKind: "pdf",
+    status: "processing",
+  });
+  await db.insert(jobs).values({
+    userId,
+    kind: "process_report",
+    payload: { reportId },
+    status: "failed",
+    error: "TSH 5.41",
+    inputTokens: 91,
+  });
+  await deleteProfile(userId, profile!.id);
+  expect(await db.select().from(jobs).where(eq(jobs.userId, userId))).toMatchObject([
+    { status: "failed", error: null, inputTokens: 91 },
+  ]);
 });

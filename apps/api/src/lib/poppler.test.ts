@@ -1,9 +1,57 @@
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { expect, test } from "vitest";
-import { compactPageTexts, pdfPageTexts, renderPdfHeader, renderPdfPage } from "./poppler.js";
+import {
+  compactPageTexts,
+  parsePdfPageCount,
+  pdfPageCount,
+  pdfPageTexts,
+  renderPdfHeader,
+  renderPdfPage,
+} from "./poppler.js";
 
 const twoPages = () => readFile(new URL("../../fixtures/two-pages.pdf", import.meta.url));
+
+test("pdfinfo counts both text and scanned pages", async () => {
+  expect(await pdfPageCount(await twoPages())).toBe(2);
+});
+
+test("a Pages line from a multiline title cannot lower the parsed page count", () => {
+  const stdout = "Title: x\nPages: 1\nTagged:          no\nPages:           2\n";
+  expect(parsePdfPageCount(stdout)).toBe(2);
+});
+
+test("pdfinfo output without a Pages line throws", () => {
+  expect(() => parsePdfPageCount("Title: x\nTagged: no\n")).toThrow(
+    "pdfinfo did not return a page count",
+  );
+});
+
+test("pdfinfo counts both pages of a PDF with a Pages line in its title", async () => {
+  const objects = [
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]/MediaBox[0 0 100 100]/Resources<<>>>>",
+    "<</Type/Page/Parent 2 0 R>>",
+    "<</Type/Page/Parent 2 0 R>>",
+    "<</Title(x\\nPages: 1)>>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += "xref\n0 6\n0000000000 65535 f \n";
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<</Size 6/Root 1 0 R/Info 5 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+
+  expect(await pdfPageCount(Buffer.from(pdf))).toBe(2);
+});
+
+test("a file rejected by pdfinfo contributes zero pages", async () => {
+  expect(await pdfPageCount(Buffer.from("not a PDF"))).toBe(0);
+});
 
 test("a page with a text layer returns its text and a page without one returns null", async () => {
   const pages = await pdfPageTexts(await twoPages());

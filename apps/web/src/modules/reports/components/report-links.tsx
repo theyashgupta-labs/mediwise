@@ -1,12 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { Link2 } from "lucide-react";
 import { useState } from "react";
+import { ErrorState } from "@/common/components/error-state";
+import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
-import { formatPlainDate } from "@/common/utils/date";
+import { reportMessages } from "@/config/messages/report";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { Field } from "@/common/components/controls/field";
 import { Select, SelectItem } from "@/common/components/controls/select";
-import { dateOptions } from "../config/export";
 import type { LinkKind, ReportLink } from "../types";
 
 type ReportLinksProps = {
@@ -14,6 +16,7 @@ type ReportLinksProps = {
   candidates: { id: string; label: string }[];
   busy: boolean;
   failed: boolean;
+  onRetry?: () => void;
   onUpdate: (linkId: string, state: "confirmed" | "dismissed") => void;
   onLink: (otherId: string, kind: LinkKind) => void;
 };
@@ -25,18 +28,19 @@ export function ReportLinks({
   candidates,
   busy,
   failed,
+  onRetry,
   onUpdate,
   onLink,
 }: ReportLinksProps) {
-  const t = useT();
-  const text = t.report.links;
+  const t = reportMessages(useT());
+  const text = t.links;
   const [otherId, setOtherId] = useState("");
   const [kind, setKind] = useState<LinkKind>("repeat");
   const detected = (link: ReportLink) =>
     link.createdBy === "detector" && link.state === "confirmed";
 
   function describe({ role, kind: linkKind, other }: ReportLink) {
-    const name = other.title ?? formatPlainDate(other.date, dateOptions);
+    const name = other.title ?? formatShortPlainDate(other.date);
     if (role === "later") {
       return linkKind === "repeat" ? text.repeatOf(name) : text.secondOpinionOf(name);
     }
@@ -51,6 +55,7 @@ export function ReportLinks({
             <li
               key={link.id}
               data-testid={`report-link-${link.role}`}
+              data-card
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"
             >
               <div className="space-y-1">
@@ -91,6 +96,7 @@ export function ReportLinks({
           ))}
         </ul>
       )}
+      {onRetry && <ErrorState message={text.loadError} onRetry={onRetry} />}
       {candidates.length > 0 && (
         <form
           className="grid gap-3 sm:grid-cols-[18rem_11rem_auto] sm:justify-start"
@@ -133,11 +139,7 @@ export function ReportLinks({
           </Button>
         </form>
       )}
-      {failed && (
-        <p role="alert" className="text-sm text-destructive">
-          {text.failed}
-        </p>
-      )}
+      {failed && <FormError message={text.failed} />}
     </div>
   );
 }

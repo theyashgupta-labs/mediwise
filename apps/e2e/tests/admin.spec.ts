@@ -1,11 +1,18 @@
-import { expect, type Page, test } from "@playwright/test";
-import { adminUserId, apiEnv, apiPort, webEnv } from "../local-env";
+import { expect, type Page, test as base } from "@playwright/test";
+import { adminUserId, apiEnv, apiPort, webEnv, webOrigin } from "../local-env";
 import { runCommand } from "../run-command";
+import {
+  addReportReadTime,
+  callApi,
+  createMember,
+  password,
+  readReport,
+  reportStatus,
+  sample,
+  signUp,
+} from "./report-setup";
 
-const sample = new URL("../../api/fixtures/golden/sample-2025.pdf", import.meta.url);
 const adminEmail = "arjun.demo@example.com";
-const ownerEmail = `e2e-admin-owner-${Date.now()}@example.com`;
-const password = "e2e-Password-1";
 const profileName = "Dense History";
 const authUrl = `${apiEnv.SUPABASE_URL}/auth/v1`;
 const adminRoutes = [
@@ -13,6 +20,7 @@ const adminRoutes = [
   ["GET", "/admin/failed-reports"],
   ["GET", "/admin/spend"],
   ["POST", "/admin/reports/00000000-0000-4000-8000-000000000000/retry"],
+  ["POST", "/admin/reports/00000000-0000-4000-8000-000000000000/release"],
 ] as const;
 
 type Total = { kind: string; events: number; credits: number; amountPaise: number };
@@ -21,14 +29,6 @@ type History = Record<
   "reportCredits" | "questionPacks",
   { totals: Total[]; events: CreditEvent[] }
 >;
-
-let adminPage: Page;
-let ownerPage: Page;
-let ownerToken: string;
-let failedReportId: string;
-let ownerId: string;
-
-test.describe.configure({ mode: "serial" });
 
 /**
  * Runs SQL on the e2e database with the API's own Postgres client.
@@ -46,37 +46,17 @@ function sql(query: string) {
   );
 }
 
-/** Signs in through the local Supabase Auth API and returns the access token. */
-async function accessToken(email: string) {
-  const res = await fetch(`${authUrl}/token?grant_type=password`, {
-    method: "POST",
-    headers: { apikey: webEnv.VITE_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  expect(res.ok, `sign-in of ${email}`).toBe(true);
-  return ((await res.json()) as { access_token: string }).access_token;
-}
-
-function callApi(method: string, path: string, token?: string) {
-  return fetch(`http://localhost:${apiPort}${path}`, {
-    method,
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-}
-
-async function ownerCredits() {
-  return ((await (await callApi("GET", "/me", ownerToken)).json()) as { credits: number }).credits;
-}
-
-async function reportStatus(id: string) {
-  const res = await callApi("GET", `/reports/${id}`, ownerToken);
-  return ((await res.json()) as { status: string }).status;
+async function ownerAccount(ownerToken: string) {
+  const response = await callApi("GET", "/me", ownerToken);
+  expect(response.status).toBe(200);
+  return (await response.json()) as { credits: number; userId: string };
 }
 
 /** Signs in on the web with the email form and waits for the app shell. */
-async function signIn(page: Page, email: string) {
+async function signInAdmin(page: Page) {
+  await ensureAdminUser();
   await page.goto("/login");
-  await page.getByTestId("auth-email").fill(email);
+  await page.getByTestId("auth-email").fill(adminEmail);
   await page.getByTestId("auth-password").fill(password);
   await page.getByTestId("auth-submit").click();
   await expect(page.getByTestId("profile-menu")).toBeVisible();
@@ -98,15 +78,42 @@ async function ensureAdminUser() {
   expect([200, 422]).toContain(res.status);
 }
 
-test.beforeAll(async ({ browser }) => {
-  await ensureAdminUser();
-  adminPage = await browser.newPage();
-  ownerPage = await browser.newPage();
-});
+function failAndRefund(failedReportId: string) {
+  expect(failedReportId).toMatch(/^[0-9a-f-]{36}$/);
+  sql(`
+    update reports set status = 'failed', error = 'You have no report credits left.' where id = '${failedReportId}';
+    insert into credits_ledger (user_id, delta, reason, report_id)
+      select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
+  `);
+}
 
-test.afterAll(async () => {
-  await adminPage.close();
-  await ownerPage.close();
+async function failedRead(owner: Page) {
+  const { token: ownerToken, profileId } = await createMember(owner, 1, {
+    name: "Admin Test Member",
+    dateOfBirth: "1965-04-12",
+    sex: "male",
+  });
+  const { userId: ownerId } = await ownerAccount(ownerToken);
+  const failedReportId = await readReport(ownerToken, profileId);
+  failAndRefund(failedReportId);
+  return { ownerToken, ownerId, failedReportId };
+}
+
+const test = base.extend<{ failed: Awaited<ReturnType<typeof failedRead>> }>({
+  failed: async ({ browser }, provide) => {
+    const owner = await browser.newPage({ baseURL: webOrigin });
+    try {
+      const failed = await failedRead(owner);
+      try {
+        await provide(failed);
+      } finally {
+        const path = `/reports/${failed.failedReportId}`;
+        expect((await callApi("DELETE", path, failed.ownerToken)).status).toBe(204);
+      }
+    } finally {
+      await owner.close();
+    }
+  },
 });
 
 test("without a session the admin routes return 401", async () => {
@@ -115,16 +122,17 @@ test("without a session the admin routes return 401", async () => {
   }
 });
 
-test("a user who is not the admin gets not found with a link home on /admin, no breadcrumb or admin link, and 404 from the admin routes", async () => {
-  await ownerPage.goto("/signup");
-  await ownerPage.getByTestId("auth-email").fill(ownerEmail);
-  await ownerPage.getByTestId("auth-password").fill(password);
-  await ownerPage.getByTestId("auth-consent-terms").check();
-  await ownerPage.getByTestId("auth-consent-health_data").check();
-  await ownerPage.getByTestId("auth-submit").click();
-  await expect(ownerPage.getByTestId("profile-menu")).toBeVisible();
-  ownerToken = await accessToken(ownerEmail);
-  ownerId = (JSON.parse(atob(ownerToken.split(".")[1] ?? "")) as { sub: string }).sub;
+test("a user who is not the admin gets not found with a link home on /admin, no breadcrumb or admin link, and 404 from the admin routes", async ({
+  page: ownerPage,
+}) => {
+  const { email } = await signUp(ownerPage);
+  const signedIn = await fetch(`${authUrl}/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: webEnv.VITE_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  expect(signedIn.ok, `sign-in of ${email}`).toBe(true);
+  const { access_token: ownerToken } = (await signedIn.json()) as { access_token: string };
 
   await ownerPage.goto("/admin");
   await expect(
@@ -135,22 +143,24 @@ test("a user who is not the admin gets not found with a link home on /admin, no 
   await expect(ownerPage.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
   await expect(ownerPage.locator('a[href="/admin"]')).toHaveCount(0);
   for (const [method, path] of adminRoutes) {
-    expect((await callApi(method, path, ownerToken)).status, `${method} ${path}`).toBe(404);
+    const response = await callApi(method, path, ownerToken);
+    expect(response.status, `${method} ${path}`).toBe(404);
+    if (path.endsWith("/release")) {
+      expect(await response.json()).toMatchObject({ title: "Not Found" });
+    }
   }
 });
 
-test("the owner gets the dense history and one failed read with its credit returned", async () => {
+test("the owner gets the dense history and one failed read with its credit returned", async ({
+  page: ownerPage,
+}) => {
   test.setTimeout(150_000);
+  const { email: ownerEmail, token: ownerToken } = await signUp(ownerPage, 1);
   const env = { ...process.env, ...apiEnv };
   runCommand("pnpm", ["--filter", "@mediwise/api", "db:seed-history", ownerEmail], {
     env,
     stdio: ["ignore", "ignore", "pipe"],
   });
-  runCommand("pnpm", ["--filter", "@mediwise/api", "credits:grant", ownerEmail, "1", "e2e"], {
-    env,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-
   await ownerPage.goto("/reports/upload");
   const switcher = ownerPage.locator("main").getByTestId("profile-switcher-inline");
   await switcher.click();
@@ -160,18 +170,26 @@ test("the owner gets the dense history and one failed read with its credit retur
   await ownerPage.getByTestId("upload-submit").click();
   await expect(ownerPage).toHaveURL(/\/reports\/[0-9a-f-]{36}$/);
   await expect(ownerPage.getByTestId("report-done")).toBeVisible({ timeout: 90_000 });
-  failedReportId = new URL(ownerPage.url()).pathname.split("/").at(-1) ?? "";
+  const failedReportId = new URL(ownerPage.url()).pathname.split("/").at(-1) ?? "";
 
-  sql(`
-    update reports set status = 'failed', error = 'You have no report credits left.' where id = '${failedReportId}';
-    insert into credits_ledger (user_id, delta, reason, report_id)
-      select user_id, 1, 'refund', report_id from credits_ledger where report_id = '${failedReportId}';
-  `);
-  expect(await ownerCredits()).toBe(1);
+  failAndRefund(failedReportId);
+  try {
+    expect((await ownerAccount(ownerToken)).credits).toBe(1);
+    expect(await reportStatus(ownerToken, failedReportId)).toBe("failed");
+    const denied = await callApi("POST", `/admin/reports/${failedReportId}/retry`, ownerToken);
+    expect(denied.status).toBe(404);
+    expect(await reportStatus(ownerToken, failedReportId)).toBe("failed");
+  } finally {
+    expect((await callApi("DELETE", `/reports/${failedReportId}`, ownerToken)).status).toBe(204);
+  }
 });
 
-test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async () => {
-  await signIn(adminPage, adminEmail);
+test("the admin sees the credit history totals as GET /admin/credits returns them, in rupees, with no dollar figure", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { failedReportId } = read;
+  await signInAdmin(adminPage);
   const loaded = adminPage.waitForResponse(
     (res) =>
       res.request().method() === "GET" &&
@@ -184,10 +202,33 @@ test("the admin sees the credit history totals as GET /admin/credits returns the
   await expect(adminPage.getByRole("heading", { name: "Report credits" })).toBeVisible();
   await expect(adminPage.getByRole("heading", { name: "Question packs" })).toBeVisible();
 
+  expect(history.reportCredits.totals.map(({ kind }) => kind).toSorted()).toEqual([
+    "grant",
+    "purchase",
+    "purchase_refund",
+    "refund",
+    "upload",
+  ]);
+  expect(history.questionPacks.totals.map(({ kind }) => kind).toSorted()).toEqual([
+    "question",
+    "questions",
+  ]);
   for (const total of [...history.reportCredits.totals, ...history.questionPacks.totals]) {
     await expect(adminPage.getByTestId(`admin-total-${total.kind}`), total.kind).toHaveText(
       total.events.toLocaleString("en-GB"),
     );
+    if (total.kind !== "question") {
+      const count = Math.abs(total.credits);
+      const credits = `${count.toLocaleString("en-GB")} ${count === 1 ? "credit" : "credits"}`;
+      const amount = (total.amountPaise / 100).toLocaleString("en-GB", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: total.amountPaise % 100 === 0 ? 0 : 2,
+      });
+      await expect(adminPage.getByTestId(`admin-total-detail-${total.kind}`)).toHaveText(
+        total.amountPaise > 0 ? `${credits} · ${amount}` : credits,
+      );
+    }
   }
   await expect(adminPage.locator("main")).not.toContainText("$");
   await expect(adminPage.getByText(/Claude spend|cost per read/i)).toHaveCount(0);
@@ -197,9 +238,19 @@ test("the admin sees the credit history totals as GET /admin/credits returns the
   );
 });
 
-test("a click on a user id shows only that user's events", async () => {
+test("a click on a user id shows only that user's events", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { ownerId } = read;
+  await signInAdmin(adminPage);
+  await adminPage.goto("/admin");
   const filtered = adminPage.waitForResponse(
-    (res) => new URL(res.url()).searchParams.get("userId") === ownerId,
+    (res) =>
+      res.request().method() === "GET" &&
+      new URL(res.url()).port === String(apiPort) &&
+      new URL(res.url()).pathname === "/admin/credits" &&
+      new URL(res.url()).searchParams.get("userId") === ownerId,
   );
   await adminPage.getByTitle(ownerId).first().click();
   const history = (await (await filtered).json()) as History;
@@ -212,23 +263,100 @@ test("a click on a user id shows only that user's events", async () => {
     .getByRole("region", { name: "Report credits" })
     .getByRole("button", { name: /^Show all/ });
   if (history.reportCredits.events.length > 10) await more.click();
-  await expect(
-    adminPage.getByTestId("admin-report-credits-events").locator("tbody tr"),
-  ).toHaveCount(history.reportCredits.events.length);
+  const table = adminPage.getByTestId("admin-report-credits-events");
+  const rows = table
+    .getByRole("row", { includeHidden: true })
+    .filter({ hasNot: adminPage.getByRole("columnheader", { includeHidden: true }) });
+  await expect(rows).toHaveCount(history.reportCredits.events.length);
+  await expect(rows.filter({ has: adminPage.getByTitle(ownerId, { exact: true }) })).toHaveCount(
+    history.reportCredits.events.length,
+  );
 });
 
-test("re-read sends the failed report to the queue, takes it off the failed table and debits one credit of the owner", async () => {
-  test.setTimeout(120_000);
-  const before = await ownerCredits();
+test("re-read sends the failed report to the queue, takes it off the failed table and debits one credit of the owner", async ({
+  page: adminPage,
+  failed: read,
+}) => {
+  const { failedReportId, ownerToken } = read;
+  await signInAdmin(adminPage);
+  await adminPage.goto("/admin");
+  await expect(adminPage.getByTestId(`admin-failed-${failedReportId}`)).toBeVisible();
+  const before = (await ownerAccount(ownerToken)).credits;
   const retried = adminPage.waitForResponse(
     (res) =>
       res.request().method() === "POST" &&
       new URL(res.url()).pathname === `/admin/reports/${failedReportId}/retry`,
   );
+  const refreshed = adminPage.waitForResponse(async (response) => {
+    const url = new URL(response.url());
+    if (
+      response.request().method() !== "GET" ||
+      url.port !== String(apiPort) ||
+      url.pathname !== "/admin/failed-reports" ||
+      response.status() !== 200
+    ) {
+      return false;
+    }
+    const reports = (await response.json()) as { id: string }[];
+    return !reports.some(({ id }) => id === failedReportId);
+  });
   await adminPage.getByTestId(`admin-retry-${failedReportId}`).click();
   expect((await retried).status()).toBe(204);
+  const response = await refreshed;
+  expect(response.status()).toBe(200);
+  const failed = (await response.json()) as { id: string }[];
+  expect(failed.map(({ id }) => id)).not.toContain(failedReportId);
   await expect(adminPage.getByTestId(`admin-failed-${failedReportId}`)).toHaveCount(0);
+  if (failed.length === 0) {
+    await expect(adminPage.getByText("No reads or steps failed.", { exact: true })).toBeVisible();
+  } else {
+    await expect(adminPage.getByTestId("admin-failed").getByRole("listitem")).toHaveCount(
+      failed.length,
+    );
+  }
 
-  await expect.poll(() => reportStatus(failedReportId), { timeout: 90_000 }).toBe("done");
-  expect(await ownerCredits()).toBe(before - 1);
+  addReportReadTime();
+  await expect
+    .poll(() => reportStatus(ownerToken, failedReportId), { timeout: 90_000 })
+    .toBe("done");
+  expect((await ownerAccount(ownerToken)).credits).toBe(before - 1);
+});
+
+test("the deleted files notice wraps inside the failed read on a phone", async ({
+  page: adminPage,
+}) => {
+  await signInAdmin(adminPage);
+  await adminPage.setViewportSize({ width: 320, height: 640 });
+  await adminPage.route("**/admin/failed-reports", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "deleted",
+          createdAt: "2026-10-14T05:00:00.000Z",
+          errorClass: "unexpected",
+          failedSteps: [],
+          canRetry: false,
+        },
+      ],
+    }),
+  );
+  await adminPage.goto("/admin");
+  const row = adminPage.getByTestId("admin-failed-deleted");
+  const notice = row.getByText("Files deleted. The owner must upload the report again.");
+  await expect(notice).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(0);
+  expect(
+    await notice.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    }),
+  ).toBeGreaterThan(1);
+  expect(
+    await row.evaluate(
+      (element) =>
+        element.scrollWidth <= element.clientWidth &&
+        element.getBoundingClientRect().right <= window.innerWidth,
+    ),
+  ).toBe(true);
 });

@@ -1,0 +1,69 @@
+{
+  "markers": [
+    {
+      "markerKey": "qtc_interval",
+      "value": 455,
+      "unit": "ms",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": null,
+        "optimalHigh": 459,
+        "watchLow": null,
+        "watchHigh": 499,
+        "source": "rautaharju2009"
+      },
+      "deviation": 0
+    },
+    {
+      "markerKey": "heart_rate",
+      "value": 74,
+      "unit": "bpm",
+      "status": "optimal",
+      "calibrated": {
+        "optimalLow": 60,
+        "optimalHigh": 100,
+        "watchLow": 50,
+        "watchHigh": 110,
+        "source": "ahaHeartRate"
+      },
+      "deviation": 0
+    }
+  ],
+  "derived": [],
+  "unmapped": [],
+  "score": {
+    "overall": 0,
+    "byCategory": {
+      "metabolic": null,
+      "lipids": null,
+      "inflammation": null,
+      "kidney": null,
+      "liver": null,
+      "thyroid": null,
+      "vitamins": null,
+      "iron": null,
+      "blood_count": null,
+      "electrolytes": null,
+      "urate": null,
+      "cardiac": null,
+      "hormones": null,
+      "bone": null,
+      "urine": null,
+      "vitals": null,
+      "studies": null,
+      "other": null
+    },
+    "coverage": {
+      "measured": 0,
+      "core": 16,
+      "pct": 0
+    },
+    "capped": true,
+    "tier": "bronze",
+    "formula": "A marker in its optimal range scores 100. A marker in watch scores 60. A marker in risk scores 20. A critical value with no range also scores 20. A number with a lab range that we cannot read can score 20. A core marker counts two times. Your score is the weighted mean of these points. When the report has fewer than half of the core markers, the highest score is 70. When the report has fewer than a quarter of the core markers, the highest score is 50."
+  },
+  "moveFirst": [],
+  "followUps": [],
+  "patterns": [],
+  "doctorQuestions": []
+}

@@ -1,6 +1,8 @@
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { markersMessages } from "@/config/messages/markers";
 import { formatRange } from "@/common/utils/range-scale";
+import { unreadLabRangeText } from "@/common/utils/unread-lab-range";
 import { MarkerValue } from "@/modules/reports";
 import type { MarkerDetail } from "../types";
 
@@ -10,8 +12,9 @@ type MarkerHeaderProps = {
 
 export function MarkerHeader({ marker }: MarkerHeaderProps) {
   const lab = marker.labRange;
+  const unread = marker.unreadLabRange;
   const unit = marker.unit && marker.unit !== "ratio" ? marker.unit : undefined;
-  const t = useT();
+  const t = markersMessages(useT());
   return (
     <header className="space-y-4">
       <div className="space-y-1">
@@ -33,12 +36,14 @@ export function MarkerHeader({ marker }: MarkerHeaderProps) {
           className="text-3xl tracking-tight"
         />
         <StatusBadge status={marker.status} />
-        <p className="w-full text-sm text-muted-foreground lg:ml-2 lg:w-auto">
-          {lab
-            ? t.markers.header.labRange(
-                formatRange({ low: lab.low ?? undefined, high: lab.high ?? undefined }, unit),
-              )
-            : t.markers.header.noLabRange}
+        <p className="min-w-0 w-full text-sm break-words text-muted-foreground lg:ml-2 lg:w-auto">
+          {unread
+            ? unreadLabRangeText(t.header, unread.printed)
+            : lab
+              ? t.header.labRange(
+                  formatRange({ low: lab.low ?? undefined, high: lab.high ?? undefined }, unit),
+                )
+              : t.header.noLabRange}
         </p>
       </div>
     </header>

@@ -30,7 +30,7 @@ Phases: 1 delete, 2 gates, 3 module moves, 4 bundle, 5 stretch, 6 device defects
 
 **Proof bar.** For each pull request:
 
-- `pnpm check` passes. In CI, the `check` job (with `pnpm size`) and the `e2e` job pass.
+- The tests of the changed packages pass on the lab Mac. Static checks run only in CI. The `check` job (with `pnpm size`) and the `e2e` job pass.
 - `pnpm --filter @mediwise/web build:native` passes and `pnpm --filter @mediwise/mobile test` passes, because `pnpm size` reads `dist` only.
 - Comment-only commits: the `vite build` output is byte-identical (section 5.3). A dry run on 2026-12-25 built twice and `diff -r` found no difference.
 - Move-only commits: `git diff -M` shows renames and import edits only.
@@ -48,11 +48,11 @@ find apps/web/src \( -name '*.ts' -o -name '*.tsx' \) ! -name '*.test.ts' ! -nam
 | Source | Proven floor (lines, files) | Stretch (lines, files) | Proof |
 | --- | --- | --- | --- |
 | Unused files (knip): `health` module, `ui/input`, `ui/textarea` | 79, 8 | 79, 8 | knip, grep over the whole repo |
-| Unused exports (17) and types (7) | about 10 | about 10 | knip, `pnpm typecheck` |
+| Unused exports (17) and types (7) | about 10 | about 10 | CI `check` (knip, typecheck) |
 | One `api.ts` for each module (51 files to 12) | 0 | about 250, 39 | tests, e2e, route snapshot |
 | Dev galleries: merge `/design` into `/dev/kitchen-sink` | 0 | about 60, 4 | sweep of the kitchen sink page |
 | Comments: restating blocks, then density to 3.0 | 0 | about 360 | identical build output, ratchet |
-| Request shapes that copy a `packages/shared` type (4), `Bounds` (3 copies) | 0 | about 25 | `pnpm typecheck` |
+| Request shapes that copy a `packages/shared` type (4), `Bounds` (3 copies) | 0 | about 25 | CI `check` (typecheck) |
 | Markup out of containers into components | 0 | 0 lines, 6 files added | sweep, container tests |
 | **Total** | **about 90, 8** | **about 800, 45** | |
 | **No named source today** | | **about 2,200, 15** | phase 5 or a recorded ceiling |
@@ -207,7 +207,7 @@ The backend eval (PR #67) found 3 breaks. The front-end equivalents and their ga
 
 | Backend break | Front-end equivalent | Gate |
 | --- | --- | --- |
-| Code not formatted (3 of 10 sessions) | The same. `pnpm check` runs Prettier, but the pre-commit hook does not. | WG3: pre-commit runs `prettier --check` on staged files |
+| Code not formatted (3 of 10 sessions) | The same. `pnpm check` runs Prettier, but the pre-commit hook does not. | `pnpm check` in CI runs Prettier |
 | Tests in the wrong file | A test with no source file of the same name. 5 of 105 today. | WA2: sibling test check |
 | Wrong expectation (a bare router answers 500, not 404) | A container test with a raw `render` has no router and no query client. `fakeNetwork` rejects an unhandled request, so the page shows its error state. | WL9: no raw `render` in a container test |
 
@@ -229,7 +229,7 @@ PR #49 names F1 to F3 as open. No ticket names F4.
 - `coverage` thresholds (47, 40, 41, 48). CI only.
 - `pnpm size`: a chunk that grows more than 10% and more than 500 bytes fails. CI only.
 - Playwright: 13 specs on Desktop Chrome, with phone widths (320 to 402 px) set inside some tests. The screenshot sweep (`apps/e2e/sweep/pages.spec.ts`) is manual. The 32 route files hold 28 pages (the other 4 are `__root`, `_app`, `_auth` and `auth/callback`). The sweep covers 22. It does not cover the report, marker, episode, share, export and trend detail pages.
-- Husky `pre-commit` runs the API lint, knip on the API and the comment ratchet. Nothing for the web.
+- Husky `pre-commit` ran the API lint, knip on the API and the comment ratchet. Nothing for the web. MEDI-257 removed the hook.
 
 It does not prove: unused web code, web comment rules, the route list, container size, route file content, test placement, the API call layer, or the look of a page.
 
@@ -356,13 +356,13 @@ One file. It reads the source tree with `node:fs` and the TypeScript compiler AP
 
 | ID | Gate | Where it runs |
 | --- | --- | --- |
-| WG1 | `pnpm deadcode` runs knip on `apps/api` and `apps/web` (config in section 5.1). | `pnpm check`, pre-commit |
-| WG2 | `scripts/comment-ratchet.mjs` also counts non-test `.ts` and `.tsx` files under `apps/web/src`, without `routeTree.gen.ts`, with `ScriptKind.TSX` for `.tsx`. Baseline in `apps/web/comment-baseline.json`: 1,047 at `f2b41a9`. | `pnpm check`, pre-commit |
-| WG3 | Husky `pre-commit` also runs `pnpm --filter @mediwise/web lint` and `prettier --check` on the staged files. | each `git commit`, card sessions too |
+| WG1 | `pnpm deadcode` runs knip on `apps/api` and `apps/web` (config in section 5.1). | `pnpm check` in CI |
+| WG2 | `scripts/comment-ratchet.mjs` also counts non-test `.ts` and `.tsx` files under `apps/web/src`, without `routeTree.gen.ts`, with `ScriptKind.TSX` for `.tsx`. Baseline in `apps/web/comment-baseline.json`: 1,047 at `f2b41a9`. | `pnpm check` in CI |
+| WG3 | Removed by MEDI-257. Static checks run in CI only. | `pnpm check` in CI |
 | WG4 | `pnpm size` (exists). Phase 4 lowers `scripts/bundle-size.json` with `node scripts/bundle-size.mjs --update`. | CI `check` |
 | WG5 | The sweep covers all 28 pages (27 after the gallery merge): it adds the 6 missing detail pages of the demo account. `scripts/sweep-diff.mjs` opens each `before-*` and `after-*` pair in headless Chromium (Playwright is in `apps/e2e`), compares the decoded pixels and prints each pair that differs. | by hand on the dev stack, for each clean-up pull request |
 | WG6 | `apps/e2e/tests/overflow.spec.ts` opens each signed-in route at 320 px and 390 px. It fails when `document.documentElement.scrollWidth` is wider than the window, or when a card child is wider than its card. A route that fails today goes in its legacy list with a defect id. | CI `e2e` |
-| WG7 | Required status checks `check` and `e2e` on `main`, if Yash has not set them since MEDI-225. | GitHub (waits for Yash) |
+| WG7 | Required status checks on `main`: `check` is on, `e2e` is not. | GitHub (`e2e` waits for Yash) |
 
 Chromium does not draw the iOS date control, so WG6 cannot prove F1. F1 keeps its device lab check.
 
@@ -434,9 +434,9 @@ Why each part:
 - The 4 ignored dependencies are imported only by `styles/globals.css`.
 - shadcn exports are ignored, because the CLI owns those files. Unused shadcn files are still reported.
 
-At `f2b41a9` this config reports exactly 27 items for `apps/web` and exits 1. The API workspace still exits 0. If knip lists anything else, stop and compare with step 3.
+At `f2b41a9` this config reports exactly 27 items for `apps/web` and exits 1. The API workspace still exits 0. If the knip step of the CI `check` job lists anything else, stop and compare with step 3.
 
-Step 3. Delete unused code. Proof for each: knip lists it, and `grep -rnw <name> apps packages scripts` finds no importer outside its own file. After this step `pnpm deadcode` exits 0.
+Step 3. Delete unused code. Proof for each: knip lists it, and `grep -rnw <name> apps packages scripts` finds no importer outside its own file. After this step the deadcode part of the CI `check` job passes.
 
 Delete the file:
 
@@ -471,9 +471,9 @@ Step 5. Merge the dev galleries. Move the specimens of `modules/design-system/co
 
 Step 6. Delete the 3 unused shadow tokens at `styles/globals.css:146`, `:149` and `:153`. Proof: the built CSS is identical.
 
-Step 7. Replace the 4 request shapes that copy a shared type (section 2.2) with the type from `@mediwise/shared`. Proof: `pnpm typecheck` with no other change.
+Step 7. Replace the 4 request shapes that copy a shared type (section 2.2) with the type from `@mediwise/shared`. Proof: the CI `check` job passes with no other change.
 
-Check: `pnpm check`, `build:native`, the mobile tests, the CI `check` and `e2e` jobs, and the sweep diff. Record the new line and file count in the pull request.
+Check: the tests of the changed packages on the lab Mac, `build:native`, the mobile tests, the CI `check` and `e2e` jobs, and the sweep diff. Record the new line and file count in the pull request.
 
 ### 5.2 Pull request 2: comments
 
@@ -513,8 +513,8 @@ Target: 3.0 comment lines for each 100 code lines outside `components/ui`. If th
 | Change | Proof |
 | --- | --- |
 | Comment only | `vite build` output identical (`diff -r`) |
-| `export` keyword removed | `pnpm typecheck`, knip clean |
-| Whole line or file deleted | knip, a grep over the whole repo, `pnpm check` |
+| `export` keyword removed | CI `check` (typecheck, knip) |
+| Whole line or file deleted | A grep over the whole repo, CI `check` |
 | File moved, `api/` merged into `api.ts` | `git diff -M`, the module tests unchanged except import paths, CI `e2e` |
 | Markup moved from a container to a component | the container test passes unchanged, the sweep diff shows 0 changed pairs |
 | Bundle change (phase 4) | its own proof in section 8 |
@@ -525,7 +525,7 @@ One pull request each. Tests, lint and scripts only, no product code change.
 
 1. Lint rules WL2, WL3, WL5, WL7, WL8 and WL9 with their eslint tests. WL4 waits for phase 3. WL6 lands in phase 1.
 2. `src/architecture.test.ts` rules WA1 to WA4 and WA6 with their legacy lists. WA5 lands in phase 1.
-3. Husky `pre-commit` additions (WG3).
+3. WG3: Removed by MEDI-257. Static checks run in CI only.
 4. The sweep targets and `scripts/sweep-diff.mjs` (WG5). The overflow spec (WG6) with its legacy list.
 5. Rule file `web-modules.md`, the `structure.md` update, the skill update, the router gate table.
 
@@ -554,7 +554,7 @@ export async function request<T extends ClientResponse<unknown>>(response: T | P
 }
 ```
 
-`SuccessJson<T>` is the type that `res.json()` has after the `ok` check today. The pilot proves it with `pnpm typecheck`, and the `InferResponseType` aliases in each `types.ts` must not change.
+`SuccessJson<T>` is the type that `res.json()` has after the `ok` check today. The CI `check` job of the pilot proves it, and the `InferResponseType` aliases in each `types.ts` must not change.
 
 **Why `year-review` is the pilot:** it is the smallest module with every layer (api, hooks, components, containers, config, types, index) and a route (381 lines, 9 files). It has one call with logic (`getYearReview` returns `null` on 404), so the pilot shows both forms in `api.ts`. Its container test (`year-review-container.test.tsx`) covers it. After the pilot it is the module that agents copy, as `shares` is for the API.
 
@@ -589,7 +589,7 @@ Decisions taken (each one: to change it, tell the orchestrator):
 8. **Bundle work is its own phase (4)**, after the gates, because a wrong storage key signs out every user.
 9. **`@supabase/auth-js` replaces `@supabase/supabase-js`** in phase 4. It is the same vendor and version, already in the lockfile, with no cost.
 10. **The comment lint rule moves to `packages/config`**, so the API and the web share one copy.
-11. **No Claude Code hooks**, because card sessions do not run them. Husky `pre-commit` and CI are the gates.
+11. **No Claude Code hooks**, because card sessions do not run them. CI is the gate.
 12. **No change to `packages/shared` or `apps/mobile` in the clean-up phases.** The proof bar runs `build:native` and the mobile tests.
 13. **Proposal for `docs/DECISIONS.md`, row "Structure":** add "Web: one `api.ts` for each module, containers wire hooks and render components, a route file only imports its options. `pnpm check` runs knip, the comment ratchet and the web architecture test." This adds to the row and does not change it.
 
@@ -598,7 +598,7 @@ Waits for Yash (the exceptions only):
 1. **A real run of the 2 web agent evals** (section 11), cap 5 USD.
 2. **Phase 6, the 4 device defect fixes**, because a user sees each one.
 3. **The copy fixes in section 2.5**: English error text and "Close" for Hindi users, the untagged number format in `components/ui/chart.tsx`, the India-only emergency numbers, "Family" and "Profiles", credits as "reports left".
-4. **Required status checks on `main`** (WG7), if not set since MEDI-225. It is a security setting.
+4. **Required status check `e2e` on `main`** (WG7). `check` is required already (2026-12-26). It is a security setting.
 
 ## 11. Agent evals
 
@@ -616,4 +616,4 @@ W1 runs after phase 3, so the checks test the new shape. W2 runs at `f2b41a9`, b
 - **The comment target can remove a needed why.** The ratchet holds the value that the pass reaches. It does not force 3.0.
 - **The defect history has no review comments.** The kinds come from 43 fix commits.
 - **The causes of F1 and F4 are not verified.** Phase 6 starts each with a failing test or a device check.
-- **8 GB of RAM:** do not run knip, ESLint, `pnpm size` or `pnpm check` with `pnpm dev`. The sweep needs `pnpm dev`, so run it alone.
+- **8 GB of RAM:** do not run `pnpm size` or the tests with `pnpm dev`. Static checks run only in CI. The sweep needs `pnpm dev`, so run it alone.

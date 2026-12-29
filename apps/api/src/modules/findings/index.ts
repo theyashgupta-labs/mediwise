@@ -1,3 +1,4 @@
+export { earlierVisitLimit } from "./findings.history.js";
 export {
   absentMarkerNames,
   fallbackFindings,
@@ -5,6 +6,7 @@ export {
   type FindingRule,
   type FindingsUsage,
   findVisit,
+  findVisits,
   listFindings,
   statesSettledAsCurrent,
   writeFindings,

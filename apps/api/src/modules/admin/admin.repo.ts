@@ -1,5 +1,21 @@
-import { type Column, and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import {
+  type Column,
+  type SQL,
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "../../db/client.js";
+import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
+import { canRetryReport, prepareReportStatus, refundHeldCredits } from "../../db/fragments.js";
 import {
   assistantQuestions,
   creditReason,
@@ -7,6 +23,7 @@ import {
   jobs,
   paymentOrders,
   profiles,
+  reportMarkers,
   reports,
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
@@ -41,24 +58,45 @@ export async function findQueue() {
       oldestAt: sql<string | null>`min(${jobs.createdAt})`,
     })
     .from(jobs)
-    .where(unfinished);
+    .where(and(unfinished, ne(jobs.kind, "reconcile_payment")));
   return { depth: row?.depth ?? 0, oldestAt: row?.oldestAt ? new Date(row.oldestAt) : null };
 }
 
-export async function listAbandonedReportIds() {
-  const latest = db
+export async function countRecentReads(since: Date) {
+  const [row] = await db
+    .select({
+      failed: sql<number>`(count(*) filter (where ${jobs.status} = 'failed'))::int`,
+      total: sql<number>`count(*)::int`,
+    })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.kind, "process_report"),
+        inArray(jobs.status, ["done", "failed"]),
+        gte(jobs.updatedAt, since),
+      ),
+    );
+  return row ?? { failed: 0, total: 0 };
+}
+
+export async function listAbandonedReportIds(
+  executor: Pick<Tx, "select" | "selectDistinctOn"> = db,
+  filter?: SQL,
+) {
+  const latest = executor
     .selectDistinctOn([reports.id], { id: reports.id, status: jobs.status })
     .from(reports)
     .innerJoin(jobs, sql`${jobs.payload}->>'reportId' = ${reports.id}::text`)
     .where(
       and(
+        filter,
         eq(jobs.kind, "process_report"),
         inArray(reports.status, ["queued", "processing", "paused"]),
       ),
     )
     .orderBy(reports.id, desc(jobs.createdAt), desc(jobs.id))
     .as("latest");
-  const rows = await db
+  const rows = await executor
     .select({ id: latest.id })
     .from(latest)
     .where(eq(latest.status, "failed"))
@@ -68,25 +106,65 @@ export async function listAbandonedReportIds() {
 
 /** Omit titles, labs and profile names to keep patient identities off the admin page. */
 export async function listFailedReports(limit: number) {
+  const reportId = sql<string>`${jobs.payload}->>'reportId'`;
+  const latest = db
+    .selectDistinctOn([reportId], {
+      reportId: reportId.as("report_id"),
+      findingsFailed: sql<boolean>`${jobs.usage}->'findings'->'failed' = '1'::jsonb`.as(
+        "findings_failed",
+      ),
+    })
+    .from(jobs)
+    .where(eq(jobs.kind, "process_report"))
+    .orderBy(reportId, desc(jobs.createdAt), desc(jobs.id))
+    .as("latest");
   const lastJobError = db
     .select({ error: jobs.error })
     .from(jobs)
     .where(and(sql`${jobs.payload}->>'reportId' = ${reports.id}::text`, eq(jobs.status, "failed")))
     .orderBy(desc(jobs.updatedAt))
     .limit(1);
+  const matchedMarker = db
+    .select({ id: reportMarkers.id })
+    .from(reportMarkers)
+    .where(and(eq(reportMarkers.reportId, reports.id), isNotNull(reportMarkers.markerKey)));
+  const narrativeFailed = sql<boolean>`(${reports.narrativeStatus} = 'failed') is true
+    and exists ${matchedMarker}`;
+  const ranked = db
+    .select({
+      id: reports.id,
+      narrativeFailed: narrativeFailed.as("narrative_failed"),
+      findingsFailed: latest.findingsFailed,
+      position: sql<number>`row_number() over (
+        partition by ${reports.status} order by ${reports.createdAt} desc, ${reports.id} desc
+      )`.as("position"),
+    })
+    .from(reports)
+    .leftJoin(latest, eq(latest.reportId, sql`${reports.id}::text`))
+    .where(
+      or(
+        eq(reports.status, "failed"),
+        and(eq(reports.status, "done"), or(narrativeFailed, eq(latest.findingsFailed, true))),
+      ),
+    )
+    .as("ranked");
   const rows = await db
     .select({
       id: reports.id,
       createdAt: reports.createdAt,
+      status: reports.status,
+      narrativeFailed: ranked.narrativeFailed,
+      findingsFailed: ranked.findingsFailed,
+      canRetry: canRetryReport(db),
       reportError: reports.error,
       jobError: sql<string | null>`(${lastJobError})`,
       ownerUserId: profiles.ownerUserId,
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
-    .where(eq(reports.status, "failed"))
-    .orderBy(desc(reports.createdAt))
-    .limit(limit);
+    .innerJoin(ranked, eq(ranked.id, reports.id))
+    .where(lte(ranked.position, limit))
+    .orderBy(desc(reports.createdAt), desc(reports.id));
   return Promise.all(
     rows.map(async ({ ownerUserId, ...row }) => ({
       ...row,
@@ -174,4 +252,20 @@ export async function findReportOwner(id: string) {
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
     .where(eq(reports.id, id));
   return row?.ownerUserId;
+}
+
+export async function releaseHeldCredit(id: string, message: string) {
+  const owner = await findReportOwner(id);
+  if (!owner) return false;
+  const status = await prepareReportStatus(cipherFor(owner), id, "failed", message);
+  const released = await db.transaction(async (tx) => {
+    await lockActiveAccount(tx, owner);
+    const abandoned = await listAbandonedReportIds(tx, eq(reports.id, id));
+    if (abandoned.length === 0) return false;
+    await refundHeldCredits(tx, owner, abandoned);
+    await status.write(tx);
+    return true;
+  });
+  status.rethrowAfterCommit();
+  return released;
 }

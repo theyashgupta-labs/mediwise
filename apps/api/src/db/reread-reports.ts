@@ -1,25 +1,81 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte, isNotNull, notExists, or } from "drizzle-orm";
+import { parseArgs } from "node:util";
+import { env } from "../config/env.js";
 import { errorMessage, log } from "../middleware/logger.js";
 import { reportUsage } from "../modules/extraction/index.js";
 import { processReport } from "../modules/reports/index.js";
+import { isOverBudget, recordUsage } from "../modules/spend/index.js";
 import { db } from "./client.js";
-import { reports } from "./schema.js";
+import { unfinishedJobsOf } from "./fragments.js";
+import { jobs, profiles, reports } from "./schema.js";
+
+async function reachedCap() {
+  if (await isOverBudget()) return env.CLAUDE_HARD_STOP ? "hard-stop" : "monthly";
+}
 
 /** Atomic replacement lets a failed re-read return to done with its old rows. */
-async function rereadReports(reclassify: boolean) {
-  const done = await db.select({ id: reports.id }).from(reports).where(eq(reports.status, "done"));
+async function rereadReports(reclassify: boolean, from?: string) {
+  const selected = await db
+    .select({ id: reports.id })
+    .from(reports)
+    .innerJoin(profiles, eq(profiles.id, reports.profileId))
+    .where(
+      and(
+        or(
+          eq(reports.status, "done"),
+          and(eq(reports.status, "processing"), isNotNull(reports.patterns)),
+        ),
+        from === undefined ? undefined : gte(reports.id, from),
+      ),
+    )
+    .orderBy(reports.id);
+  let done = 0;
   let failed = 0;
-  for (const { id } of done) {
+  let skipped = 0;
+  let stoppedByBudget = 0;
+  for (const [index, { id }] of selected.entries()) {
+    const cap = await reachedCap();
+    if (cap) {
+      stoppedByBudget = selected.length - index;
+      log.warn(
+        `reread stopped at ${cap} cap report=${id}, ${stoppedByBudget} reports not read, run again with --from=${id}`,
+      );
+      break;
+    }
+    const usage = reportUsage();
     try {
-      await processReport(id, reportUsage(), reclassify);
+      if (await processReport(id, usage, reclassify)) done++;
+      else skipped++;
     } catch (error) {
       failed++;
       log.error(`reread report=${id} error=${errorMessage(error)}`);
-      await db.update(reports).set({ status: "done" }).where(eq(reports.id, id));
+      const unfinished = db
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(unfinishedJobsOf([id]));
+      await db
+        .update(reports)
+        .set({ status: "done" })
+        .where(and(eq(reports.id, id), notExists(unfinished)));
+    } finally {
+      await recordUsage(null, usage);
     }
   }
-  log.info(`reread ${done.length - failed} of ${done.length} reports, ${failed} failed`);
+  log.info(
+    `reread done=${done} failed=${failed} skipped=${skipped} stopped_by_budget=${stoppedByBudget}`,
+  );
+  if (failed > 0 || stoppedByBudget > 0) process.exitCode = 1;
 }
 
-await rereadReports(!process.argv.includes("--keep-classes"));
+const { values } = parseArgs({
+  args: process.argv.slice(2),
+  strict: true,
+  allowPositionals: false,
+  options: {
+    from: { type: "string" },
+    reclassify: { type: "boolean", default: false },
+    "keep-classes": { type: "boolean" },
+  },
+});
+await rereadReports(values.reclassify, values.from);
 await db.$client.end();

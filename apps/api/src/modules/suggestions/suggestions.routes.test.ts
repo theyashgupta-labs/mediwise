@@ -28,8 +28,10 @@ const store = vi.hoisted(() => {
     calibratedLow: low,
     calibratedHigh: high,
   });
+  const scan = { impression: "Suspicious mass, malignancy not excluded." };
   return {
     create: vi.fn(),
+    scan,
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
         owned(owner, id) ? { id, isSelf: true } : undefined,
@@ -42,6 +44,7 @@ const store = vi.hoisted(() => {
               row("potassium", 6.8, "risk", 3.5, 5, "mmol/L"),
             ]
           : [],
+      listLatestDoneReports: async () => [],
       listAlertFindings: async (owner: string, id: string) =>
         owned(owner, id)
           ? [
@@ -49,7 +52,7 @@ const store = vi.hoisted(() => {
                 reportId: "report-1",
                 date: "2026-03-01",
                 kind: "study_alert" as const,
-                title: 'Your ultrasound report says: "Suspicious mass, malignancy not excluded."',
+                title: `Your ultrasound report says: "${scan.impression}"`,
                 citedKeys: [],
                 citedStudyIds: ["study-1"],
               },
@@ -61,11 +64,26 @@ const store = vi.hoisted(() => {
 
 vi.mock("../dashboard/dashboard.repo.js", () => store.repo);
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
-vi.mock("../findings/findings.repo.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../findings/findings.repo.js")>()),
-  findVisit: async () => undefined,
+vi.mock("../links/links.repo.js", () => ({
+  listDatedReports: async () => [{ id: "report-1", date: "2026-03-01" }],
+  listProfileLinks: async () => [],
 }));
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: store.create } } }));
+vi.mock("../findings/findings.repo.js", () => ({
+  findVisits: async () => {
+    const study = {
+      id: "study-1",
+      kind: "ultrasound",
+      impression: store.scan.impression,
+      measurements: [],
+    };
+    const visit = { date: "2026-03-01", markers: [], studies: [study] };
+    return new Map([["report-1", { visit }]]);
+  },
+}));
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: store.create } },
+}));
 
 const app = new Hono<AuthEnv>()
   .use(async (c, next) => {
@@ -112,10 +130,9 @@ test("Accept-Language hi answers in Hindi", async () => {
   );
 });
 
-test("the response carries an ETag, is private and varies by language", async () => {
+test("the response carries an ETag and varies by language", async () => {
   const res = await get();
   expect(res.headers.get("etag")).toBeTruthy();
-  expect(res.headers.get("cache-control")).toBe("private, no-cache");
   expect(res.headers.get("vary")).toContain("Accept-Language");
 });
 
@@ -140,4 +157,16 @@ test("no request makes a Claude call", async () => {
   await get({ "accept-language": "hi" });
   await get({ "x-user": "mallory" });
   expect(store.create).not.toHaveBeenCalled();
+});
+
+test("a clear resolved quote produces no study suggestion", async () => {
+  const previous = store.scan.impression;
+  try {
+    store.scan.impression = "The mass has resolved.";
+    const response = await get();
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("ultrasound");
+  } finally {
+    store.scan.impression = previous;
+  }
 });

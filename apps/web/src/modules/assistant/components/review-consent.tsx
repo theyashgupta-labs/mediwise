@@ -1,4 +1,6 @@
+import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { assistantMessages } from "@/config/messages/assistant";
 import { Checkbox } from "@/components/ui/checkbox";
 
 type ReviewConsentProps = {
@@ -8,7 +10,7 @@ type ReviewConsentProps = {
 };
 
 export function ReviewConsent({ pending, error, onAgree }: ReviewConsentProps) {
-  const t = useT().assistant;
+  const t = assistantMessages(useT());
   return (
     <div
       data-testid="assistant-consent"
@@ -17,18 +19,14 @@ export function ReviewConsent({ pending, error, onAgree }: ReviewConsentProps) {
       <label className="flex min-h-11 cursor-pointer items-start gap-3">
         <Checkbox
           data-testid="assistant-consent-box"
-          className="mt-1"
+          className="mt-1 focus-visible:ring-ring"
           checked={pending}
           aria-disabled={pending || undefined}
           onCheckedChange={(checked) => checked === true && !pending && onAgree()}
         />
         <span>{t.consent}</span>
       </label>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FormError message={error} />}
     </div>
   );
 }

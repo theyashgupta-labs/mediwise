@@ -9,9 +9,43 @@ set -euo pipefail
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 
-# Render free sleeps after 15 minutes idle, so the first request may take up to a minute.
-health=$(curl -fsS --max-time 120 --retry 3 --retry-all-errors "$API_URL/health") || fail "GET /health"
-[ "$(jq -r .status <<<"$health")" = ok ] || fail "GET /health status is not ok"
+has_header() {
+  grep -Eiq "$1" "$wake/headers" && return 0
+  [ "$?" = 1 ] || fail "Cannot read health headers."
+  return 1
+}
+
+delete_profile() {
+  trap '' HUP INT QUIT TERM
+  local id=$pending_profile
+  pending_profile=
+  call -X DELETE --max-time 30 "$API_URL/profiles/$id" >/dev/null || fail "DELETE /profiles/$id"
+}
+
+pending_profile=
+wake=$(mktemp -d)
+trap 'trap "" HUP INT QUIT TERM; rm -rf "$wake" || true; if [ -n "$pending_profile" ]; then delete_profile; fi' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 131' QUIT
+trap 'exit 143' TERM
+guide='See docs/DEPLOY.md, "Render free: sleep and wake".'
+code=$(curl -q -sS --max-time 120 -D "$wake/headers" \
+  -o "$wake/body" -w '%{http_code}' "$API_URL/health") || {
+  error=$?
+  if [ "$error" = 28 ]; then
+    fail "GET /health timed out. Do not send the request again. Find the cause in the Render logs. $guide"
+  fi
+  fail "GET /health: no answer (curl error $error)."
+}
+if [ "$code" = 429 ] && has_header '^x-render-routing:[[:space:]]*hibernate-rate-limited[[:space:]]*$'; then
+  fail "GET /health: Render refused the wake (HTTP 429). Do not send the request again. $guide"
+fi
+if has_header '^cf-mitigated:[[:space:]]*challenge[[:space:]]*$'; then
+  fail "GET /health: Cloudflare challenge page. Do not send the request again. $guide"
+fi
+[ "$code" = 200 ] || fail "GET /health returned HTTP $code. Expected HTTP 200."
+jq -es 'length == 1 and .[0].status == "ok"' "$wake/body" >/dev/null || fail "GET /health status is not ok"
 pass "GET /health"
 
 if [ -n "${WEB_URL:-}" ]; then
@@ -31,28 +65,33 @@ status=$(curl -sS -o /dev/null -w '%{http_code}' "$API_URL/share/smoke-test-unkn
 [ "$status" = 404 ] || fail "GET /share/:token answers $status, expected 404"
 pass "GET /share/:token without sign-in"
 
+credentials=$(jq -n --arg e "$SMOKE_EMAIL" --arg p "$SMOKE_PASSWORD" '{email: $e, password: $p}') || fail "Prepare sign in"
 token=$(curl -fsS "$SUPABASE_URL/auth/v1/token?grant_type=password" \
   -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" \
-  -d "$(jq -n --arg e "$SMOKE_EMAIL" --arg p "$SMOKE_PASSWORD" '{email: $e, password: $p}')" |
-  jq -r .access_token) || fail "sign in as $SMOKE_EMAIL"
+  -d "$credentials" |
+  jq -esr '(select(length == 1) | .[0].access_token | strings | select(test("\\S"))) // false') || fail "sign in as $SMOKE_EMAIL"
 pass "sign in as $SMOKE_EMAIL"
 
 call() { curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" "$@"; }
 
-[ "$(call "$API_URL/me" | jq -r .email)" = "$SMOKE_EMAIL" ] || fail "GET /me"
+email=$(call "$API_URL/me" | jq -esr 'if length == 1 then .[0].email else false end') || fail "GET /me"
+[ "$email" = "$SMOKE_EMAIL" ] || fail "GET /me"
 pass "GET /me"
 
-profile=$(call -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian"}' |
-  jq -r .id) || fail "POST /profiles"
+pending_profile=$(trap '' HUP INT QUIT TERM; call --max-time 30 -X POST "$API_URL/profiles" -d '{"name":"Smoke Test","relation":"other","dateOfBirth":"1990-01-01","sex":"other","ancestry":"south_asian","permissionConfirmed":true}' |
+  jq -esr '(select(length == 1) | .[0].id | strings | select(test("^[a-zA-Z0-9-]+$"))) // empty') || fail "POST /profiles"
+profile=$pending_profile
 pass "POST /profiles"
 
-call "$API_URL/reports?profileId=$profile" | jq -e '.items | length == 0' >/dev/null || fail "GET /reports"
+call "$API_URL/reports?profileId=$profile" | jq -es 'length == 1 and .[0].items == []' >/dev/null || fail "GET /reports"
 pass "GET /reports"
 
-[ "$(call "$API_URL/profiles/$profile/export.csv" | head -c 8)" = "$(printf '\xef\xbb\xbfType,')" ] || fail "GET /profiles/:id/export.csv"
+call "$API_URL/profiles/$profile/export.csv" > "$wake/export.csv" || fail "GET /profiles/:id/export.csv"
+prefix=$(head -c 8 "$wake/export.csv") || fail "Read export.csv"
+[ "$prefix" = "$(printf '\xef\xbb\xbfType,')" ] || fail "GET /profiles/:id/export.csv"
 pass "GET /profiles/:id/export.csv"
 
-call -X DELETE "$API_URL/profiles/$profile" >/dev/null || fail "DELETE /profiles/$profile"
+delete_profile
 pass "DELETE /profiles (clean up)"
 
 echo "smoke test passed against $API_URL"

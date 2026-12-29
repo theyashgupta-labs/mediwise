@@ -3,7 +3,9 @@ import { CappedList } from "@/common/components/capped-list";
 import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { StatTile } from "@/common/components/surface/stat-tile";
-import { useT } from "@/common/hooks/use-locale";
+import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
+import { trendsMessages } from "@/config/messages/trends";
 import type { Status } from "@/common/utils/status";
 import { formatValue } from "@/modules/markers";
 import { episodeDays, formatEpisodeDate, studyLabel } from "../config/episodes";
@@ -37,7 +39,7 @@ function MarkerName({ markerKey, name }: { markerKey: string; name: string }) {
 
 export function EpisodeView({ episode }: EpisodeViewProps) {
   const t = useT();
-  const text = t.episodes.page;
+  const text = episodesMessages(t).page;
   const { timeline, repeated, studies, outstanding } = episode;
   const rowClass =
     "grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4";
@@ -80,6 +82,9 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
   return (
     <div className="space-y-8 lg:space-y-10">
       <div className="space-y-6">
+        {episode.unchecked && (
+          <p>{uncheckedMessage(trendsMessages(t).watch, episode.uncheckedCause)}</p>
+        )}
         <section aria-label={text.summary}>
           <p className="max-w-measure text-lg text-pretty" data-testid="episode-summary">
             {episode.summary.join(" ")}
@@ -125,9 +130,14 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         )}
       </Section>
 
-      <Section id="episode-repeated" title={text.repeated.title} count={repeated.length}>
+      <Section
+        id="episode-repeated"
+        title={text.repeated.title}
+        count={repeated.length}
+        className={episode.unchecked && !repeated.length ? "hidden" : undefined}
+      >
         {repeated.length > 0 ? (
-          <div className="rounded-xl border bg-card" data-testid="episode-repeated">
+          <div data-card className="rounded-xl border bg-card" data-testid="episode-repeated">
             <CappedList items={repeated} itemKey={(marker) => marker.markerKey}>
               {(marker) => {
                 const first = marker.points[0];
@@ -161,7 +171,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
               }}
             </CappedList>
           </div>
-        ) : (
+        ) : episode.unchecked ? null : (
           <p className="text-muted-foreground">{text.repeated.empty}</p>
         )}
       </Section>
@@ -174,7 +184,7 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         >
           <ul className="space-y-3">
             {studies.map((study) => (
-              <li key={study.studyId} className="space-y-1 rounded-xl border bg-card p-4">
+              <li key={study.studyId} data-card className="space-y-1 rounded-xl border bg-card p-4">
                 <p className="text-sm text-muted-foreground">{formatEpisodeDate(study.date)}</p>
                 <Link
                   to="/reports/$reportId"
@@ -196,15 +206,16 @@ export function EpisodeView({ episode }: EpisodeViewProps) {
         id="episode-outstanding"
         title={text.outstanding.title}
         count={outstandingRows.length}
+        className={episode.unchecked && !outstandingRows.length ? "hidden" : undefined}
         description={outstandingRows.length > 0 ? text.outstanding.description : undefined}
       >
         {outstandingRows.length > 0 ? (
-          <div className="rounded-xl border bg-card" data-testid="episode-outstanding">
+          <div data-card className="rounded-xl border bg-card" data-testid="episode-outstanding">
             <CappedList items={outstandingRows} itemKey={(item) => item.key}>
               {(item) => item.row}
             </CappedList>
           </div>
-        ) : (
+        ) : episode.unchecked ? null : (
           <p className="text-muted-foreground">{text.outstanding.empty}</p>
         )}
       </Section>

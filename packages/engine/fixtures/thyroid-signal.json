@@ -1,0 +1,19 @@
+{
+  "profile": {
+    "ageYears": 29,
+    "sex": "female",
+    "ancestry": "unknown"
+  },
+  "values": [
+    {
+      "rawName": "TSH",
+      "value": 0.3,
+      "unit": "mIU/L"
+    },
+    {
+      "rawName": "Free T4",
+      "value": 1.85,
+      "unit": "ng/dL"
+    }
+  ]
+}

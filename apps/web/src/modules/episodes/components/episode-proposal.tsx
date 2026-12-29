@@ -1,6 +1,8 @@
 import { Layers } from "lucide-react";
 import { useState } from "react";
+import { FormError } from "@/common/components/form-error";
 import { useT } from "@/common/hooks/use-locale";
+import { episodesMessages } from "@/config/messages/episodes";
 import { Button } from "@/common/components/controls/button";
 import { formatEpisodeDate } from "../config/episodes";
 import type { Proposal } from "../types";
@@ -10,7 +12,7 @@ import { wrapLabel } from "@/common/utils/wrap-label";
 type EpisodeProposalProps = {
   proposal: Proposal;
   busy: boolean;
-  failed: boolean;
+  failed: "save" | "dismiss" | null;
   onSave: (fields: { name: string; note: string }) => void;
   onDismiss: () => void;
 };
@@ -22,13 +24,14 @@ export function EpisodeProposal({
   onSave,
   onDismiss,
 }: EpisodeProposalProps) {
-  const t = useT().episodes.proposal;
+  const { proposal: t, settings } = episodesMessages(useT());
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   return (
     <form
       aria-labelledby="episode-proposal"
       data-testid="episode-proposal"
+      data-card
       className="space-y-4 rounded-xl border bg-card p-6"
       onSubmit={(event) => {
         event.preventDefault();
@@ -76,11 +79,7 @@ export function EpisodeProposal({
           {t.dismiss}
         </Button>
       </div>
-      {failed && (
-        <p role="alert" className="text-sm text-destructive">
-          {t.failed}
-        </p>
-      )}
+      {failed && <FormError message={failed === "save" ? t.failed : settings.failed} />}
     </form>
   );
 }

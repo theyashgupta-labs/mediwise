@@ -1,6 +1,11 @@
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { doneReportsOf, markerLabName, reportFileNames } from "../../db/fragments.js";
+import {
+  doneReportsOf,
+  markerLabName,
+  reportFileNames,
+  reportPageFiles,
+} from "../../db/fragments.js";
 import {
   episodes,
   profiles,
@@ -25,6 +30,8 @@ export async function listDoneReports(ownerUserId: string, profileId: string) {
       id: reports.id,
       labName: reports.labName,
       title: reports.title,
+      verdict: reports.verdict,
+      pageFiles: reportPageFiles,
       collectedAt: reports.collectedAt,
       createdAt: reports.createdAt,
       score: reports.score,

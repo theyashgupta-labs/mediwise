@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { useT } from "@/common/hooks/use-locale";
+import { paymentsMessages } from "@/config/messages/payments";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { env } from "@/config/env";
 import { cn } from "@/lib/utils";
 import { policyLinks } from "@/modules/payments";
 
 const linkClass =
-  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "inline-block rounded-sm px-1 py-1 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring";
 
 type SiteFooterProps = {
   centered?: boolean;
@@ -36,7 +37,7 @@ export function SiteFooter({ centered, className }: SiteFooterProps) {
           {policyLinks.map(({ to, page }) => (
             <li key={to} className="inline">
               <Link to={to} className={linkClass}>
-                {t.payments.policyLinks[page]}
+                {paymentsMessages(t).policyLinks[page]}
               </Link>
             </li>
           ))}

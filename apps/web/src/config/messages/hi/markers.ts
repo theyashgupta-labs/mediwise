@@ -11,12 +11,23 @@ export const markers: Messages["markers"] = {
       review(`आपका ${name} सबसे अच्छी रेंज ${side} है, पर ध्यान दें रेंज में है।`),
     risk: (name: string, side: string, range: string) =>
       review(`आपका ${name} ${range} ${side} है। इस मान के बारे में डॉक्टर से बात करें।`),
+    withheld: review(
+      "लैब रिपोर्ट पर फ़्लैग के कारण MediWise ने इस मान को स्कोर नहीं किया। अपने डॉक्टर से इसके बारे में पूछें।",
+    ),
+    urgent: review("इस नतीजे पर तुरंत ध्यान दें। आज ही डॉक्टर से मिलें।"),
+    missing: review("इस मान के बारे में डॉक्टर से बात करें।"),
+    scoredUnknown: review(
+      "MediWise लैब की रेंज नहीं पढ़ सका। आपके स्कोर में हम इस मान के लिए 20 अंक गिन सकते हैं।",
+    ),
     unknown: review(
-      "MediWise ने इस मान को स्कोर नहीं किया। आपकी प्रोफ़ाइल पर कोई कैलिब्रेटेड रेंज लागू नहीं होती।",
+      "MediWise इस मान की जाँच नहीं कर सका। आपकी प्रोफ़ाइल पर कोई कैलिब्रेटेड रेंज लागू नहीं होती।",
     ),
   },
   header: {
     labRange: (range: string) => review(`लैब रेंज: ${range}`),
+    unreadLabRange: (low: string, high: string) =>
+      review(`लैब ने ${low} से ${high} तक की रेंज छापी है। इस रेंज के दोनों सिरे गलत क्रम में हैं।`),
+    unreadLabRangeWithoutBounds: review("MediWise लैब रेंज नहीं पढ़ सका। इस रेंज के दोनों सिरे गलत क्रम में हैं।"),
     noLabRange: review("रिपोर्ट में कोई लैब रेंज नहीं है।"),
   },
   knowledge: {

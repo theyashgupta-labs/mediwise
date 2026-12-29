@@ -1,14 +1,11 @@
 name: Android debug APK
 
 on:
-  pull_request:
-    paths:
-      - "apps/mobile/**"
-      - "apps/web/**"
-      - "packages/**"
+  workflow_call:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/android.yml"
       - "apps/mobile/**"
       - "apps/web/**"
       - "packages/**"
@@ -39,14 +36,16 @@ jobs:
           exit "$missing"
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
-          cache: pnpm
+      - uses: ./.github/actions/pnpm-store
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run sync --filter @mediwise/mobile
         env:
@@ -57,7 +56,18 @@ jobs:
           VITE_PAYMENTS_ENABLED: "false"
           VITE_LANDING_URL: https://mediwise.theyashgupta.me
           CMS_URL: ${{ vars.CMS_URL }}
-      - run: pnpm --filter @mediwise/mobile android:debug
+      - name: Build the debug APK
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/android-build.log"
+          if pnpm --filter @mediwise/mobile android:debug 2>&1 | tee "$log"; then
+            exit 0
+          else
+            status=$?
+          fi
+          grep -Eq 'Could not (GET|HEAD)\b' "$log" || exit "$status"
+          sleep 60
+          pnpm --filter @mediwise/mobile android:debug
       - uses: actions/upload-artifact@v7
         with:
           name: app-debug
@@ -73,7 +83,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - uses: actions/download-artifact@v8

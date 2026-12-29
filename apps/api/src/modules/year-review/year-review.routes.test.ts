@@ -1,7 +1,21 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { setImmediate } from "node:timers/promises";
+import { format } from "node:util";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { env } from "../../config/env.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
+import { addUnrecordedCall, stepUsage } from "../extraction/index.js";
+import { meRoutes } from "../me/index.js";
+import { profilesRoutes } from "../profiles/index.js";
+import { reportsRoutes } from "../reports/index.js";
+import {
+  atClaudeFailureLimit,
+  recordClaudeFailure,
+  runPaidCall,
+  userCostCentsLastDay,
+} from "../spend/index.js";
 import { yearReviewRoutes } from "./year-review.routes.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
@@ -23,21 +37,31 @@ const store = vi.hoisted(() => {
     status: "optimal" | "watch" | "risk";
   };
   const reports: Report[] = [];
+  const jobs: { userId?: string; outputTokens: number }[] = [];
   const rows: Row[] = [];
-  const intros = new Map<string, { hash: string; sentences: string[] | null }>();
-  const spend = { overBudget: false };
-  const owned = (owner: string, id: string) => owner === "alice" && id === profileId;
+  type Intro = { hash: string; sentences: string[] | null };
+  const intros = new Map<string, Intro & { owner: string; reportIds: string[] }>();
+  const profiles = new Set<string>();
+  const account = { owner: "alice", isSelf: true };
+  const owned = (owner: string, id: string) => owner === account.owner && profiles.has(id);
   const done = (owner: string, id: string) =>
     owned(owner, id) ? [...reports].sort((a, b) => a.collectedAt.localeCompare(b.collectedAt)) : [];
   return {
     reports,
+    failedSaves: 0,
     rows,
     intros,
-    spend,
+    profiles,
+    signIns: new Set<string>(),
+    account,
+    drafts: [] as string[],
+    jobs,
+    listJobsThisMonth: async () => structuredClone(jobs),
     create: vi.fn(),
     profilesRepo: {
       findProfileById: async (owner: string, id: string) =>
-        owned(owner, id) ? { id, isSelf: true } : undefined,
+        owned(owner, id) ? { id, isSelf: account.isSelf } : undefined,
+      deleteProfile: async (_owner: string, id: string) => profiles.delete(id),
     },
     trendsRepo: {
       listDoneReports: async (owner: string, id: string) =>
@@ -62,13 +86,53 @@ const store = vi.hoisted(() => {
     },
     repo: {
       findIntro: async (id: string) => intros.get(id) ?? null,
-      saveIntro: async (id: string, intro: { hash: string; sentences: string[] | null }) => {
-        intros.set(id, intro);
+      saveIntro: async (id: string, intro: Intro, owner: string, reportIds: string[]) => {
+        if (store.failedSaves > 0) {
+          store.failedSaves--;
+          throw new Error("Save failed");
+        }
+        if (!owned(owner, id)) return;
+        const present = reports.filter((report) => reportIds.includes(report.id));
+        if (present.length !== reportIds.length) return;
+        intros.set(id, structuredClone({ ...intro, owner, reportIds }));
       },
     },
   };
 });
 
+vi.mock("../me/me.repo.js", () => ({
+  deleteAllByOwner: async (owner: string) => {
+    if (owner === store.account.owner) store.profiles.clear();
+  },
+}));
+vi.mock("../../lib/supabase.js", () => ({
+  supabase: {
+    auth: {
+      admin: {
+        deleteUser: async (id: string) => {
+          store.signIns.delete(id);
+          return { error: null };
+        },
+      },
+    },
+  },
+}));
+vi.mock("../storage-deletions/storage-deletions.repo.js", () => ({
+  listRemovablePaths: async () => [],
+}));
+vi.mock("../reports/reports.repo.js", () => ({
+  findReportById: async (owner: string, id: string) => {
+    const report = store.reports.find((row) => row.id === id);
+    if (report && (await store.profilesRepo.findProfileById(owner, profileId))) {
+      return { ...report, profileId, status: "done" };
+    }
+  },
+  deleteReport: async (owner: string, id: string) => {
+    if (!(await store.profilesRepo.findProfileById(owner, profileId))) return { deletedCount: 0 };
+    const index = store.reports.findIndex((row) => row.id === id);
+    return { deletedCount: index < 0 ? 0 : store.reports.splice(index, 1).length };
+  },
+}));
 vi.mock("../profiles/profiles.repo.js", () => store.profilesRepo);
 vi.mock("../trends/trends.repo.js", () => store.trendsRepo);
 vi.mock("./year-review.repo.js", () => store.repo);
@@ -78,10 +142,28 @@ vi.mock("../links/links.repo.js", () => ({
   listReportsAfter: async () => [],
   listVisitDates: async () => [],
 }));
-vi.mock("../../lib/anthropic.js", () => ({ anthropic: { messages: { create: store.create } } }));
-vi.mock("../spend/index.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../spend/index.js")>()),
-  isOverBudget: async () => store.spend.overBudget,
+vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/anthropic.js")>()),
+  anthropic: { messages: { create: store.create } },
+}));
+vi.mock("../spend/spend.repo.js", () => ({
+  countDraftsLastDay: async (userId: string) =>
+    store.drafts.filter((owner) => owner === userId).length,
+  deleteUsageEstimate: vi.fn(),
+  insertLostUsage: async (
+    userId: string,
+    tokens: { outputTokens: number; draft?: true; estimate?: true },
+  ) => {
+    if (tokens.estimate) return;
+    if (tokens.draft) store.drafts.push(userId);
+    store.jobs.push(structuredClone({ userId, ...tokens }));
+  },
+  listJobsThisMonth: store.listJobsThisMonth,
+  listUserJobsLastDay: async (userId: string) => store.jobs.filter((job) => job.userId === userId),
+  listUserJobsLast30Days: async (userId: string) =>
+    store.jobs.filter((job) => job.userId === userId),
+  listUserQuestionsLast30Days: async () => [],
+  listQuestionsThisMonth: async () => [],
 }));
 
 type Reading = { value: number; status: string; date: string };
@@ -102,6 +184,9 @@ const app = new Hono<AuthEnv>()
     c.set("userId", c.req.header("x-user") ?? "alice");
     await next();
   })
+  .route("/me", meRoutes)
+  .route("/profiles", profilesRoutes)
+  .route("/reports", reportsRoutes)
   .route("/profiles", yearReviewRoutes);
 app.onError(handleError);
 
@@ -112,8 +197,8 @@ async function getReview(user = "alice") {
   return { status: res.status, body: (await res.json()) as Review };
 }
 
-async function writeIntro(user = "alice") {
-  const res = await app.request(`/profiles/${profileId}/year-review/intro`, {
+async function writeIntro(user = "alice", id = profileId) {
+  const res = await app.request(`/profiles/${id}/year-review/intro`, {
     method: "POST",
     headers: { "x-user": user },
   });
@@ -136,7 +221,7 @@ const engineText = [
   "This review covers 3 reports from 2 labs.",
   "Your score went from 80 to 86.",
   "1 marker moved to a better status.",
-  "1 marker moved to a worse status.",
+  "1 marker got worse.",
   "1 marker kept risk status.",
 ];
 
@@ -148,7 +233,14 @@ beforeEach(() => {
   store.reports.splice(0);
   store.rows.splice(0);
   store.intros.clear();
-  store.spend.overBudget = false;
+  store.signIns.clear();
+  store.profiles.clear();
+  store.account.owner = "alice";
+  store.account.isSelf = true;
+  store.profiles.add(profileId);
+  store.drafts.length = 0;
+  store.jobs.length = 0;
+  store.failedSaves = 0;
   store.create.mockReset();
   store.create.mockResolvedValue(intro(goodIntro));
   store.reports.push(
@@ -287,7 +379,17 @@ describe("read", () => {
     expect(body.intro).toBeNull();
     expect(body.reportCount).toBe(3);
     expect(store.create).not.toHaveBeenCalled();
-    expect(store.intros.size).toBe(0);
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).not.toHaveBeenCalled();
+
+    const paid = goodIntro.map(({ text }) => text);
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: paid } });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: paid } });
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    store.reports.push({ id: "r5", collectedAt: "2025-09-01", score: 88, labName: "Moon Labs" });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).toHaveBeenCalledTimes(1);
   });
 
   test("a written intro comes back on the next read with no Claude call", async () => {
@@ -315,6 +417,154 @@ describe("read", () => {
 });
 
 describe("intro", () => {
+  test.each(["success", "another 503"])(
+    "the intro uses one draft and counts both calls after a 503 followed by %s",
+    async (outcome) => {
+      const user = `intro-503-${outcome}`;
+      store.account.owner = user;
+      for (let i = 0; i < 4; i++) recordClaudeFailure(user);
+      const failed = outcome === "another 503";
+      const error = new Anthropic.APIError(503, {}, "Busy", new Headers());
+      store.create.mockRejectedValueOnce(error);
+      if (failed) store.create.mockRejectedValueOnce(error);
+
+      const { status, body } = await writeIntro(user);
+      expect(status).toBe(200);
+      if (failed) {
+        expect(body.intro).toEqual(engineText);
+        expect(store.intros.size).toBe(0);
+      } else {
+        expect(body.intro).toEqual(goodIntro.map(({ text }) => text));
+      }
+      expect(store.create).toHaveBeenCalledTimes(2);
+      expect(store.create.mock.calls[1]).toEqual(store.create.mock.calls[0]);
+      expect(store.drafts).toEqual([user]);
+      const narrative = stepUsage(env.ANTHROPIC_NARRATIVE_MODEL);
+      addUnrecordedCall(narrative, store.create.mock.calls[0]![0]);
+      if (failed) addUnrecordedCall(narrative, store.create.mock.calls[1]![0]);
+      else Object.assign(narrative, { inputTokens: 900, outputTokens: 80 });
+      expect(store.jobs).toMatchObject([{ userId: user, draft: true, usage: { narrative } }]);
+      expect(atClaudeFailureLimit(user)).toBe(failed);
+    },
+  );
+
+  test("the twentieth intro stays cached and a new intro gets unsaved engine text", async () => {
+    store.drafts.push(...Array<string>(19).fill("alice"));
+    const paid = goodIntro.map(({ text }) => text);
+    expect((await writeIntro()).body.intro).toEqual(paid);
+    expect(store.drafts).toHaveLength(20);
+    expect((await writeIntro()).body.intro).toEqual(paid);
+
+    const other = "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a11";
+    store.profiles.add(other);
+    expect(await writeIntro("alice", other)).toMatchObject({
+      status: 200,
+      body: { intro: engineText },
+    });
+    expect(store.intros.has(other)).toBe(false);
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.jobs).toHaveLength(1);
+  });
+
+  test("a refused twentieth intro leaves no cache or budget for another call", async () => {
+    store.account.owner = "refused";
+    store.drafts.push(...Array<string>(19).fill("refused"));
+    store.create.mockResolvedValueOnce({
+      stop_reason: "refusal",
+      content: [],
+      usage: { input_tokens: 500, output_tokens: 10 },
+    });
+    expect((await writeIntro("refused")).body.intro).toEqual(engineText);
+    expect((await writeIntro("refused")).body.intro).toEqual(engineText);
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.intros.size).toBe(0);
+  });
+
+  test("the intro save checks only the report IDs in the review window", async () => {
+    const sentences = goodIntro.map(({ text }) => text);
+    for (const missing of ["r0", "r1", "r2", "r3"]) {
+      store.intros.clear();
+      const reports = [...store.reports];
+      store.create.mockImplementationOnce(async () => {
+        store.reports.splice(
+          reports.findIndex(({ id }) => id === missing),
+          1,
+        );
+        return intro(goodIntro);
+      });
+      expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
+      store.reports.splice(0, store.reports.length, ...reports);
+      const cached = missing === "r0" ? sentences : null;
+      expect(await getReview()).toMatchObject({ status: 200, body: { intro: cached } });
+      if (cached) {
+        expect(await store.repo.findIntro(profileId)).toMatchObject({
+          owner: "alice",
+          reportIds: ["r1", "r2", "r3"],
+          sentences,
+        });
+      }
+    }
+    expect(store.create).toHaveBeenCalledTimes(4);
+  });
+
+  test("five failed saves keep the paid intros and pause further calls", async () => {
+    store.account.owner = "intro-save";
+    store.failedSaves = 5;
+
+    const paid = goodIntro.map(({ text }) => text);
+    for (let i = 0; i < 6; i++) {
+      const { status, body } = await writeIntro(store.account.owner);
+      expect(status).toBe(200);
+      expect(body.intro).toEqual(paid);
+      if (i === 4) {
+        expect((await getReview(store.account.owner)).body.intro).toBeNull();
+      }
+    }
+    expect((await getReview(store.account.owner)).body.intro).toEqual(paid);
+    store.reports[3]!.score = 87;
+    const changed = await writeIntro(store.account.owner);
+    expect(changed.body.intro).toContain("Your score went from 80 to 87.");
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(await store.listJobsThisMonth()).toMatchObject([
+      { userId: store.account.owner, outputTokens: 80, draft: true },
+    ]);
+    await expect(userCostCentsLastDay(store.account.owner)).resolves.toBeGreaterThan(0);
+    await expect(userCostCentsLastDay("bob")).resolves.toBe(0);
+  });
+
+  test("two rejected intros log both problems in order and return the engine text", async ({
+    onTestFinished,
+  }) => {
+    const lines: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((...args) => {
+      lines.push(format(...args));
+    });
+    onTestFinished(() => {
+      warn.mockRestore();
+    });
+    store.create
+      .mockResolvedValueOnce(intro([{ text: "TSH stayed optimal.", citedKeys: ["tsh"] }]))
+      .mockResolvedValueOnce(
+        intro([
+          { text: "Your score rose; LDL cholesterol improved.", citedKeys: ["ldl_cholesterol"] },
+        ]),
+      );
+
+    const { body } = await writeIntro();
+
+    expect(store.create).toHaveBeenCalledTimes(2);
+    const retry = store.create.mock.calls[1]![0].messages[0].content[1].text as string;
+    expect(retry).toBe(
+      "Write the intro for this year in review with the write_intro tool.\n\n" +
+        "We rejected your previous write_intro call:\n" +
+        '- "TSH stayed optimal." It cites "tsh", which is not in this report.\n' +
+        "Call it again and fix every problem.",
+    );
+    expect(body.intro).toEqual(engineText);
+    expect(lines).toEqual(["Year review intro rejected twice [ 'unknown_key', 'semicolon' ]"]);
+    expect(lines.join("\n")).not.toMatch(/tsh|ldl_cholesterol|LDL cholesterol/i);
+  });
+
   test("an intro that passes the validator is returned and cites only review markers", async () => {
     const { body } = await writeIntro();
     expect(body.intro).toEqual(goodIntro.map(({ text }) => text));
@@ -351,13 +601,152 @@ describe("intro", () => {
   });
 
   test("a failed Claude call falls back to the engine text and caches nothing", async () => {
-    store.create.mockRejectedValue(new Error("overloaded"));
-    expect((await writeIntro()).body.intro).toEqual(engineText);
+    store.create.mockRejectedValueOnce(new Error("overloaded"));
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: engineText } });
     expect(store.intros.size).toBe(0);
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    const sentences = goodIntro.map(({ text }) => text);
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(store.create).toHaveBeenCalledTimes(2);
   });
 });
 
 describe("cache", () => {
+  test.each(["profile", "account"])("deleting the %s discards the unsaved intro", async (scope) => {
+    const user = `delete-${scope}`;
+    store.account.owner = user;
+    store.signIns.add(user);
+    store.signIns.add("bob");
+    store.account.isSelf = scope === "account";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    try {
+      expect((await writeIntro(user)).status).toBe(200);
+      expect(store.create).toHaveBeenCalledTimes(1);
+      expect(await store.repo.findIntro(profileId)).toBeNull();
+
+      const response = await app.request(scope === "account" ? "/me" : `/profiles/${profileId}`, {
+        method: "DELETE",
+        headers: { "x-user": user, "Content-Type": "application/json" },
+        body: scope === "account" ? JSON.stringify({ confirm: "DELETE" }) : undefined,
+      });
+      expect(response.status).toBe(204);
+      expect(await getReview(user)).toMatchObject({ status: 404 });
+      expect(await store.profilesRepo.findProfileById(user, profileId)).toBeUndefined();
+      expect(store.signIns).toEqual(new Set(scope === "account" ? ["bob"] : [user, "bob"]));
+
+      store.signIns.add(user);
+      store.profiles.add(profileId);
+      expect((await writeIntro(user)).status).toBe(200);
+      expect(store.create).toHaveBeenCalledTimes(2);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  test("deleting a report discards the unsaved intro for its profile", async () => {
+    const user = "intro-report";
+    store.account.owner = user;
+    const report = store.reports[3]!;
+    report.id = "e1000000-0000-4000-8000-000000000003";
+    for (const row of store.rows) {
+      if (row.reportId === "r3") row.reportId = report.id;
+    }
+    store.failedSaves = 1;
+    expect(await writeIntro(user)).toMatchObject({
+      status: 200,
+      body: { intro: goodIntro.map(({ text }) => text) },
+    });
+    expect(await getReview(user)).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const remove = () =>
+      app.request(`/reports/${report.id}`, { method: "DELETE", headers: { "x-user": user } });
+    expect((await remove()).status).toBe(204);
+    expect((await remove()).status).toBe(404);
+
+    store.reports.push(report);
+    const fresh = [goodIntro[0]!];
+    store.create.mockResolvedValueOnce(intro(fresh));
+    const sentences = fresh.map(({ text }) => text);
+    expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(await getReview(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
+  test("a retry saves the intro without calling Claude again after a failed save", async ({
+    onTestFinished,
+  }) => {
+    store.drafts.push(...Array<string>(19).fill("alice"));
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Save failed"));
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+
+    const sentences = goodIntro.map(({ text }) => text);
+    expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(await store.repo.findIntro(profileId)).toBeNull();
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+    expect(store.create).toHaveBeenCalledTimes(1);
+
+    const retry = await writeIntro();
+
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(retry).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(await getReview()).toMatchObject({ status: 200, body: { intro: sentences } });
+    expect(await store.listJobsThisMonth()).toMatchObject([{ userId: "alice", outputTokens: 80 }]);
+    await expect(userCostCentsLastDay("alice")).resolves.toBeGreaterThan(0);
+    await expect(userCostCentsLastDay("bob")).resolves.toBe(0);
+    expect(store.create).toHaveBeenCalledTimes(1);
+  });
+
+  test("the monthly cap still permits a retry to save a paid rejection", async () => {
+    const user = "rejected";
+    store.account.owner = user;
+    store.create.mockResolvedValue(intro([{ text: "Bad; sentence.", citedKeys: [] }]));
+    store.failedSaves = 1;
+
+    expect((await writeIntro(user)).body.intro).toEqual(engineText);
+    expect(store.intros.size).toBe(0);
+    const cost = await userCostCentsLastDay(user);
+    expect(cost).toBeGreaterThan(0);
+    store.jobs.push({ outputTokens: env.CLAUDE_MONTHLY_CAP_CENTS * 1000 });
+    expect((await writeIntro(user)).body.intro).toEqual(engineText);
+    expect(store.intros.get(profileId)?.sentences).toBeNull();
+    expect(await getReview(user)).toMatchObject({ status: 200, body: { intro: engineText } });
+
+    store.jobs.pop();
+    expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: engineText } });
+    expect(store.create).toHaveBeenCalledTimes(2);
+    await expect(userCostCentsLastDay(user)).resolves.toBe(cost);
+  });
+
+  test("changed facts need a new call after an intro save fails", async ({ onTestFinished }) => {
+    store.account.owner = "changed";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => save.mockRestore());
+
+    await writeIntro(store.account.owner);
+    store.reports[3]!.score = 87;
+    await writeIntro(store.account.owner);
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
+  test("an unsaved intro expires after an hour", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    store.account.owner = "expired";
+    const save = vi.spyOn(store.repo, "saveIntro").mockRejectedValueOnce(new Error("Offline"));
+    onTestFinished(() => {
+      save.mockRestore();
+      vi.useRealTimers();
+    });
+
+    await writeIntro(store.account.owner);
+    vi.advanceTimersByTime(3_600_000);
+    await writeIntro(store.account.owner);
+    expect(store.create).toHaveBeenCalledTimes(2);
+  });
+
   test("a second write uses the cached intro and makes no Claude call", async () => {
     await writeIntro();
     const { body } = await writeIntro();
@@ -382,11 +771,76 @@ describe("cache", () => {
   });
 });
 
+test("a queued intro excludes a deleted report from the prompt, review and cache key", async () => {
+  store.reports.push({ id: "r4", collectedAt: "2025-04-01", score: 91, labName: "Moon Labs" });
+  marker("r4", "creatinine", 1.1, "optimal", "mg/dL");
+
+  const [, { status, body }] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.reports.pop();
+    }),
+    writeIntro(),
+  ]);
+
+  expect(status).toBe(200);
+  const request = store.create.mock.calls[0]![0];
+  expect(request.messages[0].content[0].text).toContain("2024-03-09 to 2025-03-29. Reports: 3");
+  expect(JSON.stringify(request)).not.toContain("creatinine");
+  expect(body).toMatchObject({ to: "2025-03-29", reportCount: 3, score: { to: 86 } });
+  expect(body.measuredOnce.map(({ markerKey }) => markerKey)).toEqual(["vitamin_b12", "ferritin"]);
+  expect(body.intro).toEqual(goodIntro.map(({ text }) => text));
+  expect(await writeIntro()).toEqual({ status, body });
+  expect(store.create).toHaveBeenCalledTimes(1);
+});
+
+test("a queued intro returns 404 without calling Claude if only one visit remains", async () => {
+  const [, { status }] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.reports.splice(1, 2);
+    }),
+    writeIntro(),
+  ]);
+
+  expect(status).toBe(404);
+  expect(store.create).not.toHaveBeenCalled();
+});
+
+test("parallel requests for one profile get the same intro with one Claude call", async () => {
+  const responses = await Promise.all([writeIntro(), writeIntro()]);
+
+  expect(store.create).toHaveBeenCalledTimes(1);
+  for (const { status, body } of responses) {
+    expect(status).toBe(200);
+    expect(body.intro).toEqual(goodIntro.map(({ text }) => text));
+  }
+});
+
+test("parallel intro requests for one account call Claude once near the monthly cap", async () => {
+  store.profiles.add("5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a11");
+  store.profiles.add("5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a12");
+  store.jobs.push({ outputTokens: env.CLAUDE_MONTHLY_CAP_CENTS * 1000 - 1 });
+
+  const responses = await Promise.all([...store.profiles].map((id) => writeIntro("alice", id)));
+
+  expect(store.create).toHaveBeenCalledTimes(1);
+  expect(responses.map(({ status }) => status)).toEqual([200, 200, 200]);
+  expect(responses.filter(({ body }) => body.intro?.[0] === engineText[0])).toHaveLength(2);
+});
+
 test("over the monthly Claude cap the intro is the engine text, with no Claude call and nothing cached", async () => {
-  store.spend.overBudget = true;
+  store.jobs.push({ outputTokens: env.CLAUDE_MONTHLY_CAP_CENTS * 1000 });
   const { status, body } = await writeIntro();
   expect(status).toBe(200);
   expect(body.intro).toEqual(engineText);
   expect(store.create).not.toHaveBeenCalled();
-  expect(store.intros.size).toBe(0);
+  expect(await getReview()).toMatchObject({ status: 200, body: { intro: null } });
+  expect(store.create).not.toHaveBeenCalled();
+
+  store.jobs.pop();
+  const paid = goodIntro.map(({ text }) => text);
+  expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: paid } });
+  expect(await getReview()).toMatchObject({ status: 200, body: { intro: paid } });
+  expect(store.create).toHaveBeenCalledTimes(1);
 });

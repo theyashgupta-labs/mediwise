@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { InferResponseType } from "hono/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { formatPlainDate } from "@/common/utils/date";
-import { messages } from "@/config/messages";
+import { messages } from "@/test/messages";
 import type { api } from "@/lib/api";
 import { fakeNetwork, never, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
 
@@ -92,6 +92,30 @@ describe.each(["en", "hi"] as const)("year in review in %s", (locale) => {
     expect(
       within(main).getByRole("link", { name: t.yearReview.page.upload }).getAttribute("href"),
     ).toBe("/reports/upload");
+  });
+
+  const { unchecked, unreadRanges } = t.trends.watch;
+  test.each([
+    { checks: {}, warning: "" },
+    { checks: { unchecked: true }, warning: unchecked },
+    { checks: { unchecked: true, uncheckedCause: "range" }, warning: unreadRanges },
+    {
+      checks: { unchecked: true, uncheckedCause: "both" },
+      warning: `${unreadRanges} ${unchecked}`,
+    },
+  ])("the review shows the matching warning for $checks", async ({ checks, warning }) => {
+    fakeNetwork({
+      "GET /profiles": () => [selfProfile],
+      [reviewPath(selfProfile.id)]: () => ({ ...review, ...checks }),
+    });
+    await renderApp("/year-review", { locale });
+    await screen.findByText(introText);
+    if (warning) {
+      expect(screen.queryByText(t.yearReview.risk.empty)).toBeNull();
+      expect(screen.getByText(warning)).toBeTruthy();
+    }
+    expect(document.body.textContent?.includes(unchecked)).toBe(warning.includes(unchecked));
+    expect(document.body.textContent?.includes(unreadRanges)).toBe(warning.includes(unreadRanges));
   });
 
   test("the review shows the intro, the score change and every marker group", async () => {
@@ -224,4 +248,13 @@ test("the profileId in the address picks the review of that family member", asyn
   expect(await screen.findByText(introText)).toBeTruthy();
   expect(screen.getByText(/^Ravi Rao · /)).toBeTruthy();
   expect(requests.map((r) => r.path)).not.toContain(`/profiles/${selfProfile.id}/year-review`);
+});
+
+test("a failed profile request offers a retry on /year-review", async () => {
+  fakeNetwork({ "GET /profiles": () => new Response(null, { status: 500 }) });
+  await renderApp("/year-review");
+  expect(await screen.findByText(messages.en.profiles.page.loadError)).toBeTruthy();
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.textContent).toBe(messages.en.yearReview.title);
+  expect(screen.getByRole("button", { name: messages.en.common.retry })).toBeTruthy();
 });
