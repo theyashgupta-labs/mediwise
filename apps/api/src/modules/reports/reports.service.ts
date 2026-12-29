@@ -749,8 +749,8 @@ function buildReportDetail(
     }),
     derived: derivedRows.map(({ row }) => row),
     unmapped,
-    followUps: storedFollowUps.map(({ nextAction, ...followUp }) =>
-      localizeFollowUp({ ...followUp, next: nextAction }, locale),
+    followUps: storedFollowUps.map(({ kind, markerKey, title, why, rank }) =>
+      localizeFollowUp({ kind, markerKey, title, why, rank }, locale),
     ),
     unmeasured: storedFollowUps.flatMap((followUp) => {
       const entry =

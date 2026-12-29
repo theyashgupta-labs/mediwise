@@ -1480,6 +1480,37 @@ test("the English report is the same byte for byte with no language, with Englis
   expect(plain).not.toMatch(/\p{Script=Devanagari}/u);
 });
 
+test("a report restores hepatitis warnings by reason and replaces unknown steps", async () => {
+  const id = await doneReport();
+  const row = { kind: "retest", title: "Old title", why: "Old reason" };
+  const hbsag = {
+    ...row,
+    markerKey: "hbsag",
+    why: "HBsAg is reactive. This result can mean that the hepatitis B virus is in your blood now.",
+    rank: 2,
+  };
+  const antiHbs = { ...row, markerKey: "anti_hbs", rank: 3 };
+  const hcv = { ...row, markerKey: "hcv_antibody", rank: 4 };
+  for (const item of [hbsag, antiHbs, hcv]) {
+    store.followUpRows.push({ ...item, nextAction: "Old step" });
+  }
+  const detail = await readJson(`/reports/${id}`);
+  const fallback = "Ask your doctor to read the full report.";
+  expect(detail.followUps.slice(1)).toEqual([
+    {
+      ...hbsag,
+      next: "Ask your doctor about a confirmatory test. Do not start treatment before your doctor confirms the result.",
+    },
+    { ...antiHbs, next: fallback },
+    { ...hcv, next: fallback },
+  ]);
+  const hindi = await readJson(`/reports/${id}`, "hi");
+  expect(hindi.followUps[2]).toEqual({
+    ...antiHbs,
+    next: "अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
+  });
+});
+
 test("a Hindi report shows catalog copy, follow-ups and the stored translation in Hindi, with names as printed", async () => {
   const id = await doneReport({ hi: { status: "done", text: hindiText } });
   const detail = await readJson(`/reports/${id}`, "hi");
