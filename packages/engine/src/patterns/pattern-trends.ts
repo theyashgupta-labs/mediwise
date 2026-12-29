@@ -137,6 +137,26 @@ function exitDirection(condition: MatchedCondition, previous: Latest, latest: La
   return from !== to && (from === "optimal" || to === "risk") ? "worsening" : move;
 }
 
+function crossedReadings(
+  item: MatchedCondition,
+  previous: Latest,
+  latest: Latest,
+  partial: boolean,
+): MatchedCondition[] {
+  const isRatio = item.unit === "ratio";
+  const keys = isRatio ? [item.markerKey, "hdl_cholesterol"] : [item.markerKey];
+  return keys.flatMap((markerKey) => {
+    const from = previous.get(markerKey)!.row;
+    const to = latest.get(markerKey)!.row;
+    if (to.status !== "risk" && (isRatio || !partial)) return [];
+    if (from.status === "optimal" || to.status === "optimal") return [];
+    if (storedDeviation(from, from.value) * storedDeviation(to, to.value) >= 0) return [];
+    if (!isRatio) return [item];
+    const name = catalogByKey.get(markerKey)!.name;
+    return [{ markerKey, name, value: to.value, unit: to.unit ?? "" }];
+  });
+}
+
 function improvedOnExit(condition: MatchedCondition, previous: Latest, latest: Latest) {
   const comparison = comparisonOf(condition, previous, latest);
   if (!comparison || flaggedMove(condition, previous, latest)) return false;
@@ -231,7 +251,7 @@ function applyBloodSugarRisk(trend: PatternTrend, history: ReturnType<typeof ser
  * @remarks
  * Visits must be oldest first, and a single visit date gives a null change.
  * A pattern that stops matching normally comes last as `cleared`.
- * A reversal can resolve a whole pattern, but a swing alone cannot resolve a partial match.
+ * A swing to risk keeps the warning even when no condition still matches.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const readable = visits.filter(
@@ -313,25 +333,12 @@ function comparePatterns(
       const held = new Set(remaining.map(({ name }) => name));
       const exited = match.matched.filter((item) => !held.has(item.name));
       const crossed = new Set(
-        exited.filter(({ markerKey, unit }) => {
-          if (unit === "ratio") return false;
-          const from = previous.get(markerKey)!.row;
-          const to = latest.get(markerKey)!.row;
-          const riskExit =
-            to.status === "risk" &&
-            (match.key === "vitamin_d_bone" || match.key === "metabolic_lipid_triad");
-          if (!remaining.length && !riskExit) return false;
-          return (
-            from.status !== "optimal" &&
-            to.status !== "optimal" &&
-            storedDeviation(from, from.value) * storedDeviation(to, to.value) < 0
-          );
-        }),
+        exited.flatMap((item) => crossedReadings(item, previous, latest, remaining.length > 0)),
       );
       const improved = exited.some(
         (item) => !crossed.has(item) && improvedOnExit(item, previous, latest),
       );
-      const matched = exited
+      const matched = [...new Set([...exited, ...crossed])]
         .filter((item) => {
           if (crossed.has(item)) return true;
           const from = previous.get(item.markerKey)!.row;

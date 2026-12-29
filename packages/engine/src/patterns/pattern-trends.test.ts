@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../../fixtures/dense-history.json";
 import type { AttentionVisit } from "../attention.js";
+import { catalogByKey } from "../catalog/index.js";
 import { patternText, runEngine } from "../index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "../types.js";
 import { buildPatternTrends } from "./pattern-trends.js";
@@ -75,7 +76,7 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "inflammation_signal")?.change).toBe("stable");
   });
 
-  test("iron deficiency clears when ferritin crosses high and haemoglobin and MCV recover", () => {
+  test("iron deficiency worsens when ferritin crosses to high risk despite other recoveries", () => {
     const visits = [
       visit("a", "2026-01-05", [
         row("ferritin", 8, "risk", [45, 200], "ng/mL"),
@@ -88,10 +89,10 @@ describe("buildPatternTrends", () => {
         row("mcv", 85, "optimal", [83, 101], "fL"),
       ]),
     ];
-    expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("cleared");
+    expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("worsening");
   });
 
-  test("reversing TSH and free T4 clears hyperthyroidism and adds overt hypothyroidism", () => {
+  test("reversing TSH and free T4 retains the warning and adds overt hypothyroidism", () => {
     const visits = [
       visit("a", "2026-01-05", [
         row("tsh", 0.02, "risk", [0.45, 4.12], "µIU/mL"),
@@ -102,7 +103,7 @@ describe("buildPatternTrends", () => {
         row("free_t4", 0.6, "risk", [0.9, 1.7], "ng/dL"),
       ]),
     ];
-    expect(trend(visits, "hyperthyroidism")?.change).toBe("cleared");
+    expect(trend(visits, "hyperthyroidism")?.change).toBe("worsening");
     expect(trend(visits, "overt_hypothyroidism")?.change).toBe("new");
   });
 
@@ -816,5 +817,63 @@ describe("a held-only report preserves the last pattern and its evidence", () =>
       expect.objectContaining({ markerKey: "calcium", value: 10.5, reportId: "b" }),
     );
     expect(result).toEqual(trend([first, next], "vitamin_d_bone"));
+  });
+});
+
+test.each([
+  ["b12_deficiency", "homocysteine", "vitamin_b12"],
+  ["iron_deficiency_anaemia", "ferritin", "hemoglobin", "mcv"],
+  ["anaemia_of_inflammation", "hemoglobin", "ferritin", "crp"],
+  ["subclinical_hypothyroidism", "tsh", "free_t4"],
+  ["overt_hypothyroidism", "free_t4", "tsh"],
+  ["hyperthyroidism", "tsh", "free_t4"],
+  ["metabolic_lipid_triad", "glucose_fasting", "triglycerides", "hdl_cholesterol"],
+  ["insulin_resistance", "homa_ir"],
+  ["prediabetes", "glucose_fasting"],
+  ["fatty_liver_signal", "alt", "ggt", "triglycerides"],
+  ["kidney_watch", "egfr", "urine_acr"],
+  ["vitamin_d_bone", "calcium", "vitamin_d"],
+  ["haemoconcentration", "hematocrit", "bun"],
+  ["inflammation_signal", "esr", "crp"],
+  ["gout_risk", "uric_acid"],
+] as const)("%s keeps a warning when %s crosses to risk", (key, markerKey, ...others) => {
+  const low = ["hemoglobin", "mcv", "egfr", "calcium", "vitamin_d", "hdl_cholesterol"];
+  if (key === "iron_deficiency_anaemia") low.push("ferritin");
+  if (key === "hyperthyroidism") low.push("tsh");
+  if (key === "overt_hypothyroidism") low.push("free_t4");
+  const before = [markerKey, ...others].map((name) => {
+    const unit = catalogByKey.get(name)!.unit;
+    if (name === "vitamin_b12") return b12(300);
+    if (key === "subclinical_hypothyroidism" && name === "free_t4") {
+      return row(name, 15, "optimal", [10, 20], unit);
+    }
+    return row(name, low.includes(name) ? 7 : 23, "watch", [10, 20], unit);
+  });
+  const value = low.includes(markerKey) ? 40 : 4;
+  const after = before.map((item): VisitMarker => {
+    if (item.markerKey === markerKey) return { ...item, value, status: "risk" };
+    if (item.markerKey === "vitamin_b12") return b12(520);
+    if (key === "subclinical_hypothyroidism" || key === "anaemia_of_inflammation") {
+      return { ...item, value: 7, status: "watch" };
+    }
+    return { ...item, value: 15, status: "optimal" };
+  });
+  const visits = [visit("a", "2026-01-01", before), visit("b", "2026-02-01", after)];
+  expect(trend(visits, key)).toMatchObject({
+    change: "worsening",
+    matched: expect.arrayContaining([expect.objectContaining({ markerKey, value, reportId: "b" })]),
+  });
+});
+
+test("a lower ratio cannot clear a swing to high risk HDL", () => {
+  const tg = row("triglycerides", 200, "watch", [50, 150], "mg/dL");
+  const hdl = row("hdl_cholesterol", 35, "watch", [40, 70], "mg/dL");
+  const visits = [
+    visit("a", "2026-01-01", [tg, hdl]),
+    visit("b", "2026-02-01", [{ ...hdl, value: 100, status: "risk" }]),
+  ];
+  expect(trend(visits, "insulin_resistance")).toMatchObject({
+    change: "worsening",
+    matched: [{ markerKey: "hdl_cholesterol", value: 100, unit: "mg/dL", reportId: "b" }],
   });
 });
