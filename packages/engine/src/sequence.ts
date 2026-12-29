@@ -630,7 +630,9 @@ function hasLargeReportedFinding(text: string) {
         if (largestMm(digits.split(sizeEnd, 1)[0]!) >= cystLimit) return true;
       }
       const detail = /\b(?:walls?|septum|septa)\b/.test(digits);
-      pending = !organSubject.test(digits) && !otherClear.test(digits) && (!sized || detail);
+      const compression = /^(?:the )?renal parenchyma is compressed\.?$/.test(digits);
+      pending =
+        compression || (!organSubject.test(digits) && !otherClear.test(digits) && (!sized || detail));
     }
 
     let start = 0;

@@ -905,6 +905,8 @@ describe("linked scans", () => {
   test.each([
     "The collection in the right kidney has partly resolved and measures 45 mm.",
     "The collection in the right kidney has partially resolved and measures 45 mm.",
+    "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 45 mm.",
+    "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 4.5 cm.",
     "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
     "Right kidney is not enlarged, shows a 45 mm collection.",
     "No calculus is seen\n45 mm collection in the right kidney",
