@@ -4,6 +4,7 @@ import { listenForInstall } from "@/common/hooks/use-install-prompt";
 import { useTheme } from "@/common/hooks/use-theme";
 import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { queryClient } from "@/config/query-client";
+import { AccountRecovery } from "./account-recovery";
 import { registerServiceWorker } from "./service-worker";
 
 if (import.meta.env.MODE !== "native") {
@@ -31,6 +32,7 @@ function ThemedToaster() {
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
+      <AccountRecovery />
       {children}
       <AfterFirstPaint>
         <Suspense fallback={null}>

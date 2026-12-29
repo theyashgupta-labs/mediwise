@@ -641,7 +641,7 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
   15_000,
 );
 
-test("a stalled reload in a visible tab leaves reports open after ten seconds", async () => {
+test("a stalled reload in a visible tab offers one manual reload after ten seconds", async () => {
   auth.enter("A");
   familyNetwork();
   await renderApp("/reports", { signedIn: false });
@@ -657,6 +657,12 @@ test("a stalled reload in a visible tab leaves reports open after ten seconds", 
   expect(document.documentElement.style.opacity).toBe("");
   expect(router.state.location.pathname).toBe("/reports");
   expect(screen.queryByTestId("auth-password")).toBeNull();
+  expect(screen.getByText("Your account changed.")).toBeTruthy();
+  const retry = screen.getByRole("button", { name: "Reload page" });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(reload).toHaveBeenCalledOnce();
+  act(() => retry.click());
+  expect(reload).toHaveBeenCalledTimes(2);
 }, 15_000);
 
 test("a signed-in visit to login still redirects home", async () => {

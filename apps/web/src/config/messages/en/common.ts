@@ -2,6 +2,8 @@ import { formatCount } from "../locales";
 
 export const common = {
   close: "Close",
+  accountChanged: "Your account changed.",
+  reloadPage: "Reload page",
   localeSaveError: "We could not save your language choice to your account.",
   requestFailed: "We could not complete this request. Try again in a few minutes.",
   signInUnavailable: "We cannot check your session. Try again later.",

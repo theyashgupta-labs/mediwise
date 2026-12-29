@@ -18,6 +18,7 @@ import { supabase } from "@/lib/supabase";
 import { clearAskDraft } from "@/modules/assistant";
 import { clearExpiredShare, clearSharedFiles } from "@/modules/reports";
 import { routeTree } from "@/routeTree.gen";
+import { setAccountRecovery } from "./account-recovery";
 
 const landingUrl = new URL(location.href);
 if (adoptLangParam(landingUrl)) history.replaceState(history.state, "", landingUrl);
@@ -135,7 +136,15 @@ function reloadAccount(id: string) {
   const dismissed = dropAccountData(id);
   queryClient.clear();
   window.clearTimeout(reloadTimer);
-  reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
+  if (document.documentElement.style.opacity === "0") {
+    reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
+  } else {
+    setAccountRecovery(reloadPage);
+  }
+  reloadPage();
+}
+
+function reloadPage() {
   if (location.pathname === "/ask") location.replace("/ask");
   else location.reload();
 }
@@ -149,7 +158,10 @@ function signedOut() {
     if (leaving !== departure) return;
     leaving = undefined;
     dismissAccountToasts();
-    if (!accountOwner) queryClient.clear();
+    if (!accountOwner) {
+      queryClient.clear();
+      if (router.state.location.pathname === "/login") setAccountRecovery();
+    }
     clearCrumbLabels();
   });
 }
@@ -179,6 +191,7 @@ window.addEventListener("storage", ({ key, newValue }) => {
 let cachedUserId: string | undefined;
 
 function showPage() {
+  setAccountRecovery();
   cachedUserId = undefined;
   document.documentElement.style.opacity = "";
 }
