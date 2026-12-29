@@ -609,7 +609,7 @@ const persistentFinding =
 const absentFinding =
   /^(?:(?:: ?| (?:(?:is|are) )?)(?:nil|absent|not (?:seen|present|identified|detected))| (?:is|are|appears?) (?:normal|clear|unremarkable|free|preserved|within normal limits))\b/;
 const resolvedFinding =
-  /^ (?:(?:in|at|of|within) (?:(?!(?:not|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
+  /^ (?:(?:in|at|of|within) (?:(?!(?:not|partly|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
 
 /** A finding can have several sentences of description before its dimensions. */
 function hasLargeReportedFinding(text: string) {

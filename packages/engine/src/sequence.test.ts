@@ -903,6 +903,8 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "The collection in the right kidney has partly resolved and measures 45 mm.",
+    "The collection in the right kidney has partially resolved and measures 45 mm.",
     "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
     "Right kidney is not enlarged, shows a 45 mm collection.",
     "No calculus is seen\n45 mm collection in the right kidney",
