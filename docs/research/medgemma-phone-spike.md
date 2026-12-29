@@ -30,11 +30,14 @@ Only the clean reads of the final run count: unplugged, app in the foreground fo
 
 The battery number includes the time of the 2 paused reads, and the level moves in 5 % steps. It is not a clean measurement.
 
+The one clean hot 109-row read is from the second full run: 279 s, started at `serious`. It is also between go and stop.
+
 The invented-row bar reads "after the check". That check does not exist yet. The raw model output had 0 invented rows.
 
 ## Passed
 
 - **Accuracy:** every finished read of the final run found every row. It missed 0 rows and invented 0 rows. Every value, unit and range was exact. This covers 9 FP16 reads and 1 FP32 read.
+- **Long numbers in FP16:** the plan names a runtime bug that miscopies long numbers after about 2,048 tokens. It did not appear. All 5 finished FP16 109-row reads (3 in the final run, 2 in the second full run) wrote 3,132 tokens each, with all 109 values exact.
 - **Memory:** the FP16 peak was 2.27 GB and the FP32 peak was 2.79 GB. iOS would kill the app at about 6.44 GB. The app had the increased-memory-limit entitlement. No memory kill and no crash occurred.
 
 ## Clean reads
@@ -94,7 +97,7 @@ The smoke read is not part of the verdict. It started at `fair` with a partial w
 - LiteRT-LM v0.21.0 Swift, Metal GPU, constrained JSON, temperature 0, thinking off.
 - Memory is `task_vm_info.phys_footprint`, sampled every 250 ms.
 - The bench app is `apps/mobile/ios/ReaderBench`. It builds in Debug only.
-- Scoring uses the product extraction code and the eval scorer: `pnpm --filter @mediwise/api bench:score <bench.jsonl>`.
+- Scoring uses the product extraction code and the eval scorer: `pnpm -F @mediwise/api bench:score <bench.jsonl>`.
 
 ## Differences from the plan
 
