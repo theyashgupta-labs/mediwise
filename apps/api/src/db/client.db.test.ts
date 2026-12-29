@@ -439,7 +439,10 @@ test("GET /dashboard shares visits across alerts and findings in 19 queries", as
 }, 60_000);
 
 test("report and assistant reads run without pipelining", async () => {
-  const history = denseHistoryReports("2026-10-13");
+  const history = denseHistoryReports("2026-10-13").map(({ markers, ...report }) => {
+    const ids = markers.map(() => randomUUID()).sort();
+    return { ...report, markers: markers.map((marker, i) => ({ ...marker, id: ids[i]! })) };
+  });
   const { profileId, reportIds } = await insertDenseHistory(userId, history);
   const panel = history.findIndex(({ collectedAt }) => collectedAt === "2026-09-15");
   const reportId = reportIds[panel]!;

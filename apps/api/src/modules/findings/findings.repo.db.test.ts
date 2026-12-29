@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { reportFiles, reportMarkers, reports, studies, studyMeasurements } from "../../db/schema.js";
+import {
+  reportFiles,
+  reportMarkers,
+  reports,
+  studies,
+  studyMeasurements,
+} from "../../db/schema.js";
 import { findEarlierVisits, findVisits } from "./findings.repo.js";
 
 const dense = denseHistoryReports("2026-10-13");
