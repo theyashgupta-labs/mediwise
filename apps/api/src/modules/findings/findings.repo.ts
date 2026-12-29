@@ -42,7 +42,8 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
         patterns: reports.patterns,
       })
       .from(reports)
-      .where(inArray(reports.id, reportIds)),
+      .where(inArray(reports.id, reportIds))
+      .orderBy(asc(visitDate), asc(reports.id)),
     executor
       .select({
         parentId: reportMarkers.reportId,
@@ -58,7 +59,8 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
         },
       })
       .from(reportMarkers)
-      .where(inArray(reportMarkers.reportId, reportIds)),
+      .where(inArray(reportMarkers.reportId, reportIds))
+      .orderBy(asc(reportMarkers.id)),
     executor
       .select({
         parentId: studies.reportId,
@@ -91,7 +93,8 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
       })
       .from(studyMeasurements)
       .innerJoin(studies, eq(studies.id, studyMeasurements.studyId))
-      .where(inArray(studies.reportId, reportIds)),
+      .where(inArray(studies.reportId, reportIds))
+      .orderBy(asc(studyMeasurements.id)),
   ] as const;
   const [reportRows, markerRows, studyRows, measurementRows] = !tx
     ? await Promise.all(queries)
