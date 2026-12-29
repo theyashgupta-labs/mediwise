@@ -862,6 +862,13 @@ describe("linked scans", () => {
     expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
   });
 
+  test("a dense scan sentence with 20,000 characters finishes within 500 ms", () => {
+    const findings = "sol 1 mm ".repeat(2222).padEnd(20_000);
+    const start = Date.now();
+    kidneySettlement(findings, cystAlert);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
   const negativeList = "No calculus, hydronephrosis or collection";
   const betweenKidneys =
     "right kidney measures 102 x 44 mm\nno calculus, hydronephrosis or collection is seen\nleft kidney measures 101 x 45 mm";

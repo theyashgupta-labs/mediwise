@@ -610,6 +610,8 @@ const absentFinding =
   /^(?:(?:: ?| (?:(?:is|are) )?)(?:nil|absent|not (?:seen|present|identified|detected))| (?:is|are|appears?) (?:normal|clear|unremarkable|free|preserved|within normal limits))\b/;
 const resolvedFinding =
   /^ (?:(?:in|at|of|within) (?:(?!(?:not|partly|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
+const partlyOrFullyResolved =
+  /^ (?:(?:in|at|of|within) (?:(?!(?:not|partially)\b)[a-z-]+ ){1,6})?(?:(?:is|are|has|have) )?(?:no longer|(?:completely )?resolved)\b/;
 
 /** A finding can have several sentences of description before its dimensions. */
 function hasLargeReportedFinding(text: string) {
@@ -633,20 +635,22 @@ function hasLargeReportedFinding(text: string) {
       }
       const detail = /\b(?:walls?|septum|septa)\b/.test(digits);
       const compression = /^(?:the )?renal parenchyma is compressed\.?$/.test(digits);
-      pending =
-        compression || (!organSubject.test(digits) && !otherClear.test(digits) && (!sized || detail));
+      const newSubject = organSubject.test(digits) || otherClear.test(digits);
+      pending = compression || (!newSubject && (!sized || detail));
     }
 
     let start = 0;
     const found: number[] = [];
+    let done = false;
     for (const separator of digits.matchAll(findingBreak)) {
       const part = digits.slice(start, separator.index);
       for (const noun of part.matchAll(sized ? measuredFinding : unsizedFinding)) {
         const before = part.slice(0, noun.index);
         if (noun[0] === "structures" && anatomicalStructure.test(before)) continue;
+        const lossOfStructure = noun[0] === "structure" && /\bloss of normal $/.test(before);
         if (
           noun[0] === "structure" &&
-          !/\bloss of normal $/.test(before) &&
+          !lossOfStructure &&
           /\bnormal (?:in )?(?:(?:size|shape|position|echotexture|echogenicity|contour|outline)(?:, (?:and )?| and ))*$/.test(
             before,
           )
@@ -658,10 +662,11 @@ function hasLargeReportedFinding(text: string) {
         const after = part.slice(noun.index + noun[0].length);
         if (absentFinding.test(after) || resolvedFinding.test(after)) continue;
         if (!sized) allowLargest = !!noun[0].match(measuredFinding);
-        found.push(start + noun.index);
-        if (!sized) break;
+        done = !sized || !(lossOfStructure || partlyOrFullyResolved.test(after));
+        if (done || !found.length) found.push(start + noun.index);
+        if (done) break;
       }
-      if (!sized && found.length) break;
+      if (done) break;
       start = separator.index + separator[0].length;
     }
     if (!sized) {
