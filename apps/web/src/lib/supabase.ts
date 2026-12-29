@@ -5,6 +5,7 @@ import {
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
+import { getT } from "@/common/hooks/use-locale";
 import { AccountChangedError, accountOwner, watchAccount } from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
@@ -164,7 +165,9 @@ class BrowserAuthClient extends AuthClient {
     const result = await super.updateUser(...args).finally(() => {
       const unsent = this.updates.delete(update);
       check();
-      if (unsent && update.refused) throw new AccountChangedError();
+      if (unsent && update.refused) {
+        throw new AccountChangedError(args[0].password ? getT().auth.passwordSaveError : undefined);
+      }
     });
     const verifier = result.error && this.verifiers.get(result.error);
     if (verifier && !(await this.storage.getItem(this.verifierKey))) {

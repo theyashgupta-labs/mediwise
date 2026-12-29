@@ -10,8 +10,8 @@ export function identifyAccount(id: string) {
 export class AccountChangedError extends Error {
   override name = "AccountChangedError";
 
-  constructor() {
-    super(getT().common.requestFailed);
+  constructor(message = getT().common.requestFailed) {
+    super(message);
   }
 }
 

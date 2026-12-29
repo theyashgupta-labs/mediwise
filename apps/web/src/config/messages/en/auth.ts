@@ -41,6 +41,7 @@ export const auth = {
     divider: "or use your email",
   },
   goToSignIn: "Go to sign in",
+  passwordSaveError: "We could not change your password. Try again.",
   passwordChanged: "We changed your password.",
   login: {
     title: "Sign in",

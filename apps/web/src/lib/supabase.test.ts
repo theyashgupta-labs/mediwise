@@ -932,3 +932,31 @@ test("sign-out from a stale tab preserves the current session and sends no logou
   expect(listener).not.toHaveBeenCalled();
   expect(requests).toEqual([]);
 });
+
+test.each(["password", "language"])(
+  "a second %s save reports a token change without sending another PUT",
+  async (kind) => {
+    localStorage.setItem(key, JSON.stringify(session));
+    const auth = await loadClient();
+    const { setLocale, getT } = await import("@/common/hooks/use-locale");
+    expect((await auth.updateUser({ password: "first-password" })).error).toBeNull();
+    const lookup = auth.getSession.bind(auth);
+    const spy = vi.spyOn(auth, "getSession");
+    if (kind === "language") spy.mockImplementationOnce(lookup);
+    spy.mockImplementationOnce(async () => {
+      const result = await lookup();
+      localStorage.setItem(key, JSON.stringify(freshSession));
+      return result;
+    });
+    if (kind === "password") {
+      await expect(auth.updateUser({ password: "second-password" })).rejects.toMatchObject({
+        message: "We could not change your password. Try again.",
+      });
+    } else {
+      const warning = await setLocale("hi");
+      expect(warning).toBe(getT().common.localeSaveError);
+    }
+    expect(requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    expect(stored()).toEqual(freshSession);
+  },
+);

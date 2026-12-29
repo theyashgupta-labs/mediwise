@@ -1,4 +1,5 @@
 import type { Messages } from "..";
+import { review } from "../review";
 
 export const auth: Messages["auth"] = {
   errors: {
@@ -43,6 +44,7 @@ export const auth: Messages["auth"] = {
     divider: "या अपने ईमेल से",
   },
   goToSignIn: "साइन इन पर जाएँ",
+  passwordSaveError: review("हम आपका पासवर्ड नहीं बदल सके। फिर से कोशिश करें।"),
   passwordChanged: "हमने आपका पासवर्ड बदल दिया।",
   login: {
     title: "साइन इन करें",
