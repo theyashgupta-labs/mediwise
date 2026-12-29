@@ -5,7 +5,7 @@ import {
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
-import { AccountChangedError, watchAccount } from "@/common/utils/account-generation";
+import { AccountChangedError, accountOwner, watchAccount } from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
 
@@ -51,6 +51,15 @@ async function isRefreshOutage(input: string, method: string | undefined, respon
   return ![body.message, body.msg, body.error_description].some(
     (text) => typeof text === "string" && /refresh token/i.test(text),
   );
+}
+
+function storedUserId(stored: string) {
+  try {
+    const id: unknown = JSON.parse(stored)?.user?.id;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 class BrowserAuthClient extends AuthClient {
@@ -181,8 +190,19 @@ class BrowserAuthClient extends AuthClient {
     return super.signOut(...args);
   }
 
+  onStaleSignOut?: (id: string) => void;
+
   async signOutThisDevice() {
+    const { signal } = watchAccount();
     const stored = await this.storage.getItem(this.storageKey);
+    if (signal.aborted) return;
+    if (stored && accountOwner !== undefined) {
+      const id = storedUserId(stored);
+      if (id && id !== accountOwner) {
+        this.onStaleSignOut?.(id);
+        return;
+      }
+    }
     await this["_removeSession"]();
     if (stored) void this.revokeSession(stored).catch(() => undefined);
   }

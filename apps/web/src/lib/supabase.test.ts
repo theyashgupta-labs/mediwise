@@ -921,3 +921,14 @@ test("a locale update keeps the refresh error when the SDK fails before the PUT"
   expect(error).toMatchObject({ status: 400, message: "Invalid refresh token" });
   expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
 });
+
+test("sign-out from a stale tab preserves the current session and sends no logout", async () => {
+  const { auth, listener } = await prepareSignOut();
+  const { identifyAccount } = await import("@/common/utils/account-generation");
+  identifyAccount(session.user.id);
+  localStorage.setItem(key, JSON.stringify(otherSession));
+  await auth.signOutThisDevice();
+  expect(stored()).toEqual(otherSession);
+  expect(listener).not.toHaveBeenCalled();
+  expect(requests).toEqual([]);
+});

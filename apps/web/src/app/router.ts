@@ -166,6 +166,8 @@ function signedOut() {
   });
 }
 
+supabase.auth.onStaleSignOut = reloadAccount;
+
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_OUT") return signedOut();
   if (session?.user.id) changeAccount(session.user.id);
