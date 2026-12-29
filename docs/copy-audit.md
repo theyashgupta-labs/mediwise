@@ -107,7 +107,7 @@ Test change: modules/markers/config/marker.test.ts now also asserts the risk sen
 | apps/api/src/modules/extraction/extraction.service.ts | Strict | We could not read the tests in this report. Try clearer photos or a PDF. | We could not read the values in this report. Upload clearer photos or a PDF. |
 | packages/shared/src/index.ts (profile name max 80) | Strict | (zod default: Too big: expected string to have <=80 characters) | Enter a name of 80 characters or fewer |
 | packages/engine/src/verdict.ts | STE-flavored | None of the markers on this report could be checked against a calibrated range. | We could not check any marker on this report against a calibrated range. |
-| packages/engine/src/follow-ups.ts (supplement.next) | Strict | Ask your doctor whether a supplement suits you and at what dose, then retest in 8 to 12 weeks. | Ask your doctor whether a supplement suits you and what dose to take. Retest in 8 to 12 weeks. |
+| packages/engine/src/follow-ups.ts (supplement.next) | Strict | Ask your doctor whether a supplement suits you and at what dose, then retest in 8 to 12 weeks. | Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks. |
 | packages/engine/src/follow-ups.ts (retest.next) | Strict | Book a repeat test in 8 to 12 weeks and take both reports to your doctor. | Book a retest in 8 to 12 weeks. Take both reports to your doctor. |
 
 Tests updated: apps/api/src/jobs/process-report.job.test.ts (2 strings), packages/engine/src/index.test.ts (verdict string).
