@@ -26,7 +26,7 @@ export const answerInputSchema = z.object({
 });
 export type AnswerInput = z.infer<typeof answerInputSchema>;
 
-export type AnswerRule =
+type AnswerRule =
   | "invalid_call"
   | "too_many_sentences"
   | "long_sentence"
