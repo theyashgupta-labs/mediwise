@@ -157,7 +157,12 @@ afterEach(async () => {
     auth.reset();
     pageTransition("pageshow");
     await vi.waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
-  } else if ((await auth.getSession()).data.session) await signOut();
+  } else if (
+    (await auth.getSession()).data.session ||
+    document.body.hasAttribute("data-account-paused")
+  ) {
+    await signOut();
+  }
   auth.reset();
   startNewAccount();
   document.documentElement.style.opacity = "";

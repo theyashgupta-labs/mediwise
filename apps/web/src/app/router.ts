@@ -98,7 +98,7 @@ function waitForSignIn(dismissed: (string | number)[]) {
     reloadTimer = window.setTimeout(() => {
       setAccountRecovery({ message: "loginStalled", retry });
       document.documentElement.style.opacity = "";
-    }, 10_000);
+    }, 15_000);
     retry();
   }
 
