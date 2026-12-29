@@ -334,3 +334,31 @@ test("a withheld BMI keeps the request for a doctor to read the report", () => {
     "हम इस रिपोर्ट का कोई मार्कर कैलिब्रेटेड रेंज से नहीं जाँच सके। अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
   );
 });
+
+test("a held gm% repeat keeps the partial warning even with a printed range", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const held = { ...ranged, value: 8, unit: "gm%" };
+  for (const values of [
+    [urgent, held],
+    [held, urgent],
+  ]) {
+    const { verdict } = runEngine({ profile, values });
+    expect(verdict).toContain("We could not check every value on this report.");
+    expect(verdict).toContain("Markers that we could not check: 1.");
+    expect(hasUncheckedPages(verdict)).toBe(true);
+  }
+});
+
+test("a checked gm% takeover leaves no partial warning when the first row was checked", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const printed = { ...urgent, unit: "gm%" };
+  for (const values of [
+    [ranged, printed],
+    [printed, ranged],
+  ]) {
+    const { markers, verdict } = runEngine({ profile, values });
+    expect(markers[0]).toMatchObject({ value: 5, unit: "gm%", status: "risk" });
+    expect(verdict).not.toContain("We could not check every value on this report.");
+    expect(hasUncheckedPages(verdict)).toBe(false);
+  }
+});
