@@ -888,6 +888,9 @@ describe("linked scans", () => {
     expect(kidneySettlement(findings, cystAlert)?.state).not.toBe("settled");
   });
 
+  const splitStructure =
+    "No hydronephrosis\n\nanechoic structure measuring\n45 x 30 mm is seen in the right kidney.";
+
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
   const collectionSeen = "A collection is seen in the upper pole. ";
@@ -907,6 +910,8 @@ describe("linked scans", () => {
     "The collection in the right kidney has partially resolved and measures 45 mm.",
     "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 45 mm.",
     "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 4.5 cm.",
+    splitStructure,
+    splitStructure.replaceAll("\n", "\r\n"),
     "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
     "Right kidney is not enlarged, shows a 45 mm collection.",
     "No calculus is seen\n45 mm collection in the right kidney",

@@ -621,6 +621,8 @@ function hasLargeReportedFinding(text: string) {
     /[a-z\d]/.test(normalized[offset + run.length] ?? "") ? " " : run,
   );
   if (joined !== normalized && hasLargeReportedFinding(joined)) return true;
+  const unwrapped = normalized.replace(/\b(structure measuring)\r?\n[ \t]*(?=\d)/gi, "$1 ");
+  if (unwrapped !== normalized && hasLargeReportedFinding(unwrapped)) return true;
   for (const sentence of sentencesOf([normalized])) {
     const digits = writtenSizesToDigits(sentence).replace(sharedUnit, "$1$2");
     const sized = printedSize.test(digits);
