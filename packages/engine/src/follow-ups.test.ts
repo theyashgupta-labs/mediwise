@@ -53,8 +53,7 @@ test("the supplement next step asks about suitability and keeps the retest inter
 test("each Hindi template gives the fixed next step for LDL cholesterol", () => {
   const ldl = markers.find((entry) => entry.key === "ldl_cholesterol")!;
   const expected = {
-    supplement:
-      "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
+    supplement: "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
     retest: "8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें। दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।",
     measure: "अपने अगले ब्लड टेस्ट में LDL cholesterol का टेस्ट माँगें।",
   };
