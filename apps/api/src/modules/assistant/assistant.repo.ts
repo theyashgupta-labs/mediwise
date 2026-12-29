@@ -65,7 +65,8 @@ export async function findSnapshot(profileId: string): Promise<StoredSnapshot | 
         episodeId: reports.episodeId,
       })
       .from(reports)
-      .where(and(eq(reports.profileId, profileId), eq(reports.status, "done"))),
+      .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")))
+      .orderBy(asc(visitDate), asc(reports.id)),
   ]);
   if (!stored || !cipher) return undefined;
   const person = { ...stored, dateOfBirth: cipher.decrypt(stored.dateOfBirth) };
@@ -522,7 +523,8 @@ export async function findMarkerFacts(
           pairs.map(({ markerKey }) => markerKey),
         ),
       ),
-    );
+    )
+    .orderBy(asc(visitDate), asc(reports.id), asc(reportMarkers.id));
 }
 
 export async function upsertReview(questionId: string, verdict: AssistantReviewVerdict) {

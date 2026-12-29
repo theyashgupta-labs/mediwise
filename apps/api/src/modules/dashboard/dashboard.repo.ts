@@ -175,7 +175,8 @@ export async function listAssessedMarkers(reportId: string) {
       calibratedHigh: reportMarkers.calibratedHigh,
     })
     .from(reportMarkers)
-    .where(and(eq(reportMarkers.reportId, reportId), isNotNull(reportMarkers.status)));
+    .where(and(eq(reportMarkers.reportId, reportId), isNotNull(reportMarkers.status)))
+    .orderBy(asc(reportMarkers.id));
 }
 
 /** The family join preserves profiles without a completed report as a single null match. */

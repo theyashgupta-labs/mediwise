@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { listDatedReports, listReportsAfter } from "./links.repo.js";
+import {
+  listDatedReports,
+  listNearReports,
+  listReportsAfter,
+  listVisitDates,
+} from "./links.repo.js";
 
 test("only unchecked count and differential keys extend the repeat query past day 30", async () => {
   const base = denseHistoryReports("2026-01-01")[0]!;
@@ -36,4 +41,21 @@ test("only unchecked count and differential keys extend the repeat query past da
   expect(after.map(({ id }) => id).sort()).toEqual(expected);
   const candidates = dated.filter((row) => row.uncheckedNumber);
   expect(candidates.map(({ id }) => id).sort()).toEqual(expected);
+});
+
+test("repeat candidates and distinct visit dates start with the earliest visit", async () => {
+  const base = denseHistoryReports("2026-01-01")[0]!;
+  const dates = ["2026-01-03", "2026-01-02", "2026-01-02", "2026-01-01"];
+  const history = dates.map((collectedAt) => ({ ...base, collectedAt }));
+  const { profileId, reportIds } = await insertDenseHistory(randomUUID(), history);
+  const first = reportIds[3]!;
+  const others = [...reportIds.slice(1, 3).sort(), reportIds[0]!];
+  const near = await listNearReports(profileId, first, "2026-01-01", 30);
+  const after = await listReportsAfter(profileId, first, "2026-01-01", 30);
+  const dated = await listDatedReports(profileId);
+
+  expect(near.map(({ id }) => id)).toEqual(others);
+  expect(after.map(({ id }) => id)).toEqual(others);
+  expect(dated.map(({ id }) => id)).toEqual([first, ...others]);
+  expect(await listVisitDates(profileId)).toEqual(["2026-01-01", "2026-01-02", "2026-01-03"]);
 });

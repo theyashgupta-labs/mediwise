@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
+import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import {
   profiles,
   reportFiles,
@@ -70,4 +71,20 @@ test("only the profile owner can list done reports and marker rows", async () =>
   ]);
   expect.soft(foreignReports).toEqual([]);
   expect.soft(foreignMarkers).toEqual([]);
+});
+
+test("marker rows follow visit date and report id even when uploads arrive out of order", async () => {
+  const owner = randomUUID();
+  const base = denseHistoryReports("2026-01-01")[0]!;
+  const marker = base.markers[0]!;
+  const history = ["2026-01-02", "2026-01-01", "2026-01-01"].map((collectedAt) => ({
+    ...base,
+    collectedAt,
+    markers: [marker],
+  }));
+  const { profileId, reportIds } = await insertDenseHistory(owner, history);
+  const rows = await listMarkerRows(owner, profileId, marker.markerKey);
+
+  const expected = [...reportIds.slice(1).sort(), reportIds[0]];
+  expect(rows.map(({ reportId }) => reportId)).toEqual(expected);
 });

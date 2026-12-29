@@ -81,7 +81,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
           doneReportsOf(ownerUserId, profileId),
           markerKey ? eq(reportMarkers.markerKey, markerKey) : isNotNull(reportMarkers.markerKey),
         ),
-      ),
+      )
+      .orderBy(reportDate, asc(reports.id), asc(reportMarkers.id)),
     db
       .select({
         reportId: studies.reportId,
@@ -106,7 +107,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
           doneReportsOf(ownerUserId, profileId),
           markerKey ? eq(studyMeasurements.key, markerKey) : undefined,
         ),
-      ),
+      )
+      .orderBy(reportDate, asc(reports.id), asc(studyMeasurements.id)),
   ]);
   return [...markers, ...measurements];
 }

@@ -47,7 +47,8 @@ export async function listNearReports(
         ne(reports.id, reportId),
         sql`abs(${visitDate}::date - ${date}::date) <= ${days}`,
       ),
-    );
+    )
+    .orderBy(visitDate, reports.id);
 }
 
 const countKeys = markers
@@ -77,21 +78,24 @@ export async function listReportsAfter(
         sql`${visitDate}::date >= ${date}::date`,
         or(sql`${visitDate}::date - ${date}::date <= ${days}`, uncheckedNumber),
       ),
-    );
+    )
+    .orderBy(visitDate, reports.id);
 }
 
 export async function listDatedReports(profileId: string) {
   return db
     .select({ id: reports.id, date: visitDate, uncheckedNumber })
     .from(reports)
-    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")));
+    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")))
+    .orderBy(visitDate, reports.id);
 }
 
 export async function listVisitDates(profileId: string) {
   const rows = await db
     .selectDistinct({ date: visitDate })
     .from(reports)
-    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")));
+    .where(and(eq(reports.profileId, profileId), eq(reports.status, "done")))
+    .orderBy(visitDate);
   return rows.map(({ date }) => date);
 }
 
