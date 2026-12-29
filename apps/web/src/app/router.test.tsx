@@ -16,6 +16,7 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -158,6 +159,7 @@ afterEach(async () => {
     await vi.waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
   } else if ((await auth.getSession()).data.session) await signOut();
   auth.reset();
+  startNewAccount();
   document.documentElement.style.opacity = "";
   signInUnavailable.set(undefined);
   queryClient.clear();
