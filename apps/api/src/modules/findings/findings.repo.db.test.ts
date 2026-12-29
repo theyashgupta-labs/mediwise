@@ -64,7 +64,7 @@ test("a visit batch orders reports from the same day by id", async () => {
   expect([...(await findVisits(ordered.toReversed())).keys()]).toEqual(ordered);
 });
 
-test("a visit keeps markers and study measurements in row id order", async () => {
+test("a visit keeps markers and study measurements in insert order", async () => {
   const reportId = randomUUID();
   const fileId = randomUUID();
   const studyId = randomUUID();
@@ -97,8 +97,8 @@ test("a visit keeps markers and study measurements in row id order", async () =>
   await db.insert(studyMeasurements).values(readings);
 
   const { visit } = (await findVisits([reportId])).get(reportId)!;
-  expect(visit.markers.map(({ value }) => value)).toEqual([0, 1]);
-  expect(visit.studies[0]!.measurements.map(({ value }) => value)).toEqual([0, 1]);
+  expect(visit.markers.map(({ value }) => value)).toEqual([1, 0]);
+  expect(visit.studies[0]!.measurements.map(({ value }) => value)).toEqual([1, 0]);
 });
 
 test("a visit batch keeps each report's markers, studies and measurements together", async () => {

@@ -11,6 +11,7 @@ import {
   reports,
   storageDeletions,
   studies,
+  type studyMeasurements,
 } from "./schema.js";
 import type { Cipher } from "./user-keys.js";
 
@@ -114,6 +115,11 @@ export const markerLabName = sql<
 export const reportFileNames = sql<
   string[]
 >`coalesce((select array_agg(${reportFiles}.${sql.identifier("name")} order by ${reportFiles}.${sql.identifier("page_index")}) from ${reportFiles} where ${reportFiles}.${sql.identifier("report_id")} = ${reports}.${sql.identifier("id")} and ${reportFiles}.${sql.identifier("name")} is not null and ${reportFiles}.${sql.identifier("skip_reason")} is null), '{}')`;
+
+/** Random IDs lose reading order. Physical positions approximate it until rows move. */
+export function readingPosition(table: typeof reportMarkers | typeof studyMeasurements) {
+  return sql`${table}.ctid`;
+}
 
 export const visitDate = sql<string>`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)::text`;
 

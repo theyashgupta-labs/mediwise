@@ -2,7 +2,7 @@ import type { PatternMatch, Visit } from "@mediwise/engine";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import type { Tx } from "../../db/deleted-accounts.js";
-import { visitDate } from "../../db/fragments.js";
+import { readingPosition, visitDate } from "../../db/fragments.js";
 import {
   findings,
   reportFiles,
@@ -60,7 +60,7 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
       })
       .from(reportMarkers)
       .where(inArray(reportMarkers.reportId, reportIds))
-      .orderBy(asc(reportMarkers.id)),
+      .orderBy(readingPosition(reportMarkers)),
     executor
       .select({
         parentId: studies.reportId,
@@ -94,7 +94,7 @@ export async function findVisits(reportIds: string[], tx?: Tx) {
       .from(studyMeasurements)
       .innerJoin(studies, eq(studies.id, studyMeasurements.studyId))
       .where(inArray(studies.reportId, reportIds))
-      .orderBy(asc(studyMeasurements.id)),
+      .orderBy(readingPosition(studyMeasurements)),
   ] as const;
   const [reportRows, markerRows, studyRows, measurementRows] = !tx
     ? await Promise.all(queries)

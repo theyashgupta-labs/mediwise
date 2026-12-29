@@ -5,6 +5,7 @@ import { lockActiveAccount } from "../../db/deleted-accounts.js";
 import {
   findQuestionCounts,
   type QuestionCounts,
+  readingPosition,
   reportPageFiles,
   visitDate,
 } from "../../db/fragments.js";
@@ -524,7 +525,7 @@ export async function findMarkerFacts(
         ),
       ),
     )
-    .orderBy(asc(visitDate), asc(reports.id), asc(reportMarkers.id));
+    .orderBy(asc(visitDate), asc(reports.id), readingPosition(reportMarkers));
 }
 
 export async function upsertReview(questionId: string, verdict: AssistantReviewVerdict) {

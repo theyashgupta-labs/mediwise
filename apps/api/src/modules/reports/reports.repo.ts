@@ -43,6 +43,7 @@ import {
   markerLabName,
   openReport,
   prepareReportStatus,
+  readingPosition,
   refundHeldCredits,
   reportColumns,
   reportFileNames,
@@ -233,7 +234,7 @@ export async function listReportMarkers(reportId: string) {
     .innerJoin(reports, eq(reports.id, reportMarkers.reportId))
     .leftJoin(reportFiles, eq(reportFiles.id, reportMarkers.reportFileId))
     .where(eq(reportMarkers.reportId, reportId))
-    .orderBy(asc(reportMarkers.id));
+    .orderBy(readingPosition(reportMarkers));
 }
 
 export async function listStudies(reportId: string, verifiedOwnerId?: string) {
@@ -282,7 +283,7 @@ export async function listStudies(reportId: string, verifiedOwnerId?: string) {
         rows.map((row) => row.id),
       ),
     )
-    .orderBy(asc(studyMeasurements.id));
+    .orderBy(readingPosition(studyMeasurements));
   return rows.map((row) => ({
     ...row,
     fileName: cipher.decrypt(row.fileName),
