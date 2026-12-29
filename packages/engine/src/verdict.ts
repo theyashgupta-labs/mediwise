@@ -85,7 +85,7 @@ export function writeVerdict(
   bodyMass: { results: MarkerResult[]; unchecked: boolean },
   uncheckedStudyPages = 0,
   hasUrgentPrintedRepeat = false,
-  urgentRepeats: ReadonlySet<string> = new Set(),
+  urgentRepeats: Iterable<string> = [],
 ): string {
   const statusOnly = unmappedCount === 0 && !assessed.some(({ entry }) => countsInScore(entry));
   const calculated = derived.filter(({ markerKey, status, calibrated }) => {

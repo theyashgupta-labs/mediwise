@@ -1912,3 +1912,103 @@ describe("critical rows in the report verdict", () => {
     },
   );
 });
+
+describe("critical repeat labels", () => {
+  const profile = { ageYears: 30, sex: "male", ancestry: "unknown" } as const;
+  const read = (...values: EngineInput["values"]) => runEngine({ profile, values }).verdict;
+  const hb = { rawName: "Hemoglobin", value: 14, unit: "g/dL" };
+  const potassium = { rawName: "Potassium", value: 4.2, unit: "mmol/L" };
+  const creatinine = { rawName: "Creatinine", value: 1, unit: "mg/dL" };
+
+  test.each([
+    "Potassium (Ur)",
+    "Potassium (Spot)",
+    "Potassium, 24 hrs",
+    "Potassium excretion",
+    "Spot Potassium",
+    "Potassium 24 h",
+    "Potassium 24 hr",
+    "Potassium 24 hour",
+    "Potassium 24 hours",
+  ])("%s gives no blood warning", (rawName) => {
+    const row = { ...potassium, rawName, value: 40 };
+    expect(read(potassium, row)).not.toContain("See a doctor today");
+    expect(read(potassium, { ...row, markerKey: "potassium" })).not.toContain("See a doctor today");
+  });
+
+  test.each(["Sodium (Ur)", "Sodium (Spot)"])("%s stays separate from blood sodium", (rawName) => {
+    const first = { rawName: "Sodium", value: 140, unit: "mmol/L" };
+    const row = { ...first, rawName, markerKey: "sodium", value: 60 };
+    expect(read(first, row)).not.toContain("See a doctor today");
+  });
+
+  test("random creatinine gives no blood warning", () => {
+    const row = {
+      ...creatinine,
+      markerKey: "creatinine",
+      rawName: "Creatinine (Random)",
+      value: 112,
+    };
+    expect(read(creatinine, row)).not.toContain("See a doctor today");
+  });
+
+  test.each(["Random glucose", "2 hour glucose"])("%s retains its warning", (rawName) => {
+    const first = { rawName: "RBS", markerKey: "glucose_random", value: 90, unit: "mg/dL" };
+    expect(read(first, { ...first, rawName, value: 30 })).toContain("See a doctor today");
+  });
+
+  test.each(["Calcium (i)", "iCa", "Ca2+", "Ca 2+", "Ca+2", "Free Calcium", "Calcium ion"])(
+    "%s does not use the total calcium limit",
+    (rawName) => {
+      const first = { rawName: "Calcium", value: 9.2, unit: "mg/dL" };
+      const row = { ...first, rawName, markerKey: "calcium", value: 4.8 };
+      expect(read(first, row)).not.toContain("See a doctor today");
+    },
+  );
+
+  test.each([
+    "Complete Blood Count (CBC)",
+    "Blood Count (CBC)",
+    "CBC with ESR",
+    "HAEMATOLOGY REPORT",
+    "Complete Haemogram",
+  ])("%s keeps the critical Hb warning", (panel) => {
+    expect(read(hb, { ...hb, rawName: "Hb", panel, value: 5 })).toContain(
+      "See a doctor today about Hb 5 g/dL.",
+    );
+  });
+
+  test.each(["Kidney Function Test (KFT)", "Electrolytes (Serum)"])(
+    "%s keeps the potassium warning",
+    (panel) => {
+      expect(read(potassium, { ...potassium, rawName: "Kalium", panel, value: 7 })).toContain(
+        "See a doctor today about Kalium 7 mmol/L.",
+      );
+    },
+  );
+
+  test.each(["/cu. mm", "cells/cu. mm"])("%s stays in one warning in both languages", (unit) => {
+    const first = { rawName: "Platelet count", value: 200, unit: "10^3/µL" };
+    const verdict = read(first, { rawName: "PLT", value: 5000, unit });
+    const row = `PLT 5000 ${unit.replace(". ", ".")}`;
+    expect(verdictCaveats(verdict)).toContain(`See a doctor today about ${row}.`);
+    expect(localizeVerdict(verdict, "hi")).toContain(`${row} के बारे में आज ही डॉक्टर से मिलें।`);
+  });
+
+  test("aliases share one warning per distinct reading", () => {
+    const rows = ["Hb", "HB", "Haemoglobin"].map((rawName) => ({ ...hb, rawName, value: 5 }));
+    const verdict = read(hb, ...rows, { ...hb, rawName: "Hb", value: 6 });
+    expect(verdictCaveats(verdict).filter((line) => line.startsWith("See a doctor"))).toEqual([
+      "See a doctor today about Hb 5 g/dL.",
+      "See a doctor today about Hb 6 g/dL.",
+    ]);
+  });
+
+  test("a period in a printed label keeps the warning intact", () => {
+    const verdict = read(creatinine, { ...creatinine, rawName: "S. Creatinine", value: 9 });
+    expect(verdictCaveats(verdict)).toContain("See a doctor today about S.Creatinine 9 mg/dL.");
+    expect(localizeVerdict(verdict, "hi")).toContain(
+      "S.Creatinine 9 mg/dL के बारे में आज ही डॉक्टर से मिलें।",
+    );
+  });
+});

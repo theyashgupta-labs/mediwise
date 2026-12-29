@@ -221,11 +221,37 @@ function canTakeOver(current: EngineValue, repeat: EngineValue) {
   return repeatPanels.has(heading);
 }
 
-function canWarn(row: EngineValue) {
-  if (/\b(?:ionic|ionized|ionised)\b|ca\+\+/i.test(row.rawName)) return false;
-  if (!isBloodSample(row.rawName, row.panel) || /\bu\b/i.test(row.rawName)) return false;
-  const panel = row.panel?.trim().toLowerCase();
-  return !panel || repeatPanels.has(panel.replace(/[^\p{L}\p{N}]+/gu, " ").trim());
+const warningPanels = new Set([
+  ...repeatPanels,
+  "cbc with esr",
+  "haematology report",
+  "hematology report",
+  "complete haemogram",
+  "complete hemogram",
+]);
+
+function canWarn({ rawName, panel }: EngineValue, key: string) {
+  if (!isBloodSample(rawName, panel)) return false;
+  if (/\b(?:u|ur|spot|excretion|24[\s-]*(?:hrs?|hours?|h))\b/i.test(rawName)) return false;
+  if (!key.startsWith("glucose_") && /\brandom\b/i.test(rawName)) return false;
+  if (
+    key === "calcium" &&
+    /\b(?:i|ica|free|ion|ionic|ionized|ionised)\b|\bca\s*(?:2\s*\+|\+\s*[2+])/i.test(rawName)
+  ) {
+    return false;
+  }
+  if (!panel?.trim()) return true;
+  const heading = panel
+    .trim()
+    .toLowerCase()
+    .replace(/\(\s*(?:cbc|kft|rft|lft|serum|blood)\s*\)$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return warningPanels.has(heading);
+}
+
+function warningLabel(text: string) {
+  return text.trim().replace(/\.\s+/g, ".").replace(/\s+/g, " ");
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
@@ -416,7 +442,7 @@ function assessLabs(input: EngineInput) {
       true,
     );
   }
-  const urgentRepeats = new Set<string>();
+  const urgentRepeats = new Map<string, string>();
   for (const [index, { entry, result }] of repeated.entries()) {
     const risk = printedRisks.get(result) ?? result;
     if (!urgentLimit(risk, entry)) continue;
@@ -429,14 +455,16 @@ function assessLabs(input: EngineInput) {
       continue;
     }
     const source = input.values[repeats[index]!.index]!;
-    if (!canWarn(source)) continue;
-    const label = source.rawName.trim().replace(/\s+/g, " ");
+    if (!canWarn(source, entry.key)) continue;
+    const unit = warningLabel(source.unit ?? "");
+    const key = JSON.stringify([entry.key, source.value, unit]);
+    if (urgentRepeats.has(key)) continue;
+    const label = warningLabel(source.rawName).replace(/\.+$/, "");
     const name =
-      /^[\p{L}\p{N} ()+/-]+$/u.test(label) && label.split(" ").length <= 10
+      /^[\p{L}\p{N} ()+./-]+$/u.test(label) && label.split(" ").length <= 10
         ? label
         : entry.name;
-    const unit = source.unit?.trim().replace(/\s+/g, " ") ?? "";
-    urgentRepeats.add(`${name} ${withUnit(source.value, unit)}`);
+    urgentRepeats.set(key, `${name} ${withUnit(source.value, unit)}`);
   }
   const affected = new Set(flaggedKeys);
   for (const result of calculations.derivedResults) {
@@ -542,7 +570,7 @@ export function assessReport(input: EngineInput) {
       bodyMass,
       input.uncheckedStudyPages,
       repeated.some((row) => row.printed && urgentLimit(row.result, row.entry)),
-      urgentRepeats,
+      urgentRepeats.values(),
     ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
