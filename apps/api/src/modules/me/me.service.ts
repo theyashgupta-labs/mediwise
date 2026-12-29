@@ -5,6 +5,7 @@ import {
   isFlaggedOptimal,
   isReversedRange,
   labRangeUnitChanged,
+  localizeFollowUp,
   noMarkersChecked,
   repeatReadings,
   reportPattern,
@@ -284,6 +285,10 @@ export async function exportMe(userId: string, withFiles = false) {
   return {
     exportedAt: new Date().toISOString(),
     ...data,
+    followUps: (data.followUps ?? []).map((row) => ({
+      ...row,
+      nextAction: localizeFollowUp(row, "en").next,
+    })),
     studyMeasurements: (data.studyMeasurements ?? []).map((row) => ({
       ...row,
       valueText: sizeInUnit(row.key, row.valueText, row.value),
