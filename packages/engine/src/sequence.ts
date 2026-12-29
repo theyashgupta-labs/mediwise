@@ -646,6 +646,7 @@ function hasLargeReportedFinding(text: string) {
         if (noun[0] === "structures" && anatomicalStructure.test(before)) continue;
         if (
           noun[0] === "structure" &&
+          !/\bloss of normal $/.test(before) &&
           /\bnormal (?:in )?(?:(?:size|shape|position|echotexture|echogenicity|contour|outline)(?:, (?:and )?| and ))*$/.test(
             before,
           )

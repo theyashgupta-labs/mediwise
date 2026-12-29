@@ -912,6 +912,8 @@ describe("linked scans", () => {
     "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 4.5 cm.",
     splitStructure,
     splitStructure.replaceAll("\n", "\r\n"),
+    "A 45 mm haematoma with loss of normal structure is seen in the right kidney.",
+    "A 45 mm hematoma with loss of normal structure is seen in the right kidney.",
     "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
     "Right kidney is not enlarged, shows a 45 mm collection.",
     "No calculus is seen\n45 mm collection in the right kidney",
