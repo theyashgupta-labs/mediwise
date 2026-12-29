@@ -37,7 +37,7 @@ import { computeChange } from "../trends/index.js";
 
 type Status = "optimal" | "watch" | "risk";
 
-export type SnapshotReport = {
+type SnapshotReport = {
   id: string;
   date: string;
   createdAt: Date;
@@ -85,7 +85,7 @@ export type SnapshotStudy = {
     status: Status | null;
   }[];
 };
-export type SnapshotFinding = {
+type SnapshotFinding = {
   id: string;
   reportId: string;
   kind: FindingKind;
@@ -96,7 +96,7 @@ export type SnapshotFinding = {
   citedStudyIds: string[];
   rank: number;
 };
-export type SnapshotFollowUp = {
+type SnapshotFollowUp = {
   id: string;
   reportId: string;
   kind: "retest" | "supplement" | "measure";
@@ -106,14 +106,14 @@ export type SnapshotFollowUp = {
   nextAction: string;
   rank: number;
 };
-export type SnapshotLink = {
+type SnapshotLink = {
   id: string;
   earlierReportId: string;
   laterReportId: string;
   kind: string;
   state: string;
 };
-export type SnapshotEpisode = {
+type SnapshotEpisode = {
   id: string;
   startedOn: string;
   endedOn: string | null;
