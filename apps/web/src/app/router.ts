@@ -155,6 +155,10 @@ function reloadPage() {
 }
 
 function signedOut() {
+  if (navigator.onLine === false) {
+    cachedUserId ??= accountOwner ?? undefined;
+    document.documentElement.style.opacity = "0";
+  }
   const departure = Symbol();
   leaving = departure;
   const dismissed = dropAccountData();

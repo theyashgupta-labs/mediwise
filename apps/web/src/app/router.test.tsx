@@ -1298,3 +1298,39 @@ test("a stalled final login load offers manual retry after one replacement", asy
     unblock();
   }
 }, 15_000);
+
+test("offline Back during sign-out keeps the private page hidden", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/credits", { signedIn: false });
+  await act(() => router.navigate({ to: "/reports" }));
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const replace = vi.fn();
+  const current = location;
+  vi.stubGlobal("location", {
+    get pathname() {
+      return current.pathname;
+    },
+    get href() {
+      return current.href;
+    },
+    search: "",
+    hash: "",
+    origin: current.origin,
+    replace,
+  });
+  const unblock = router.history.block({
+    blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+  });
+  try {
+    act(() => auth.enter(null));
+    history.back();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/credits"));
+    expect(document.documentElement.style.opacity).toBe("0");
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith("/login"));
+  } finally {
+    unblock();
+    online.mockRestore();
+  }
+}, 15_000);
