@@ -273,6 +273,16 @@ test.each(["sign-out", "direct switch", "same account"])(
       vi.stubGlobal("location", originalLocation);
     }
     await act(answer);
+    if (scenario === "direct switch") {
+      await navigate("/reports/upload");
+      await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+        name: "AccountChangedError",
+      });
+      expect(screen.queryByTestId("upload-input")).toBeNull();
+      act(() => auth.enter(null));
+      await screen.findByTestId("auth-password");
+      act(() => auth.enter("B"));
+    }
     await navigate("/reports/upload");
     await loadUploadSession("B");
     expect(await screen.findByTestId("consent-terms")).toBeTruthy();
