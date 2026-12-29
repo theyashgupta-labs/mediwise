@@ -104,4 +104,5 @@ The smoke read is not part of the verdict. It started at `fair` with a partial w
 - The bench is a separate app, not a hidden screen in the test app. It has no web shell, so the product app will use more memory.
 - The model was copied to the phone over a cable. The download, resume and checksum step was not run or measured.
 - The 19-row sample uses a typed text copy, because its PDF holds only screenshots.
+- **The measured prompt is older than the product prompt.** The phone ran the prompt of commit `0fced31d`, with 5 items in each row. The product prompt added a sixth item, the lab flag, before this report merged. The bench now holds the new prompt, and no phone run used it. A read with the new prompt may take longer.
 - The Mac scorer prints the result. The phone shows only the measurements. For this run the scorer printed `RETEST`.
