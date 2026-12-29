@@ -166,6 +166,13 @@ describe("follow-ups", () => {
     expect(localizeFollowUp(older, "hi")).toBe(older);
   });
 
+  test("a reader without stored instructions can match a renamed rule by its reason", () => {
+    const { kind, markerKey, why } = followUps.find((item) => item.markerKey === "anti_hbs")!;
+    const row = { kind, markerKey, why, title: "Previous booster question" };
+    expect(localizeFollowUp(row, "en").next).toBe("Ask your doctor about a booster dose.");
+    expect(localizeFollowUp(row, "hi").next).toBe("बूस्टर डोज़ के बारे में अपने डॉक्टर से पूछें।");
+  });
+
   test("an English template still gets a new next step when its marker has text rules", () => {
     const marker = markers.find((entry) => entry.key === "anti_hbs")!;
     const stored = {
@@ -179,9 +186,16 @@ describe("follow-ups", () => {
     );
   });
 
-  test.each(["unknown_key", null])("marker key %s leaves the English row intact", (markerKey) => {
-    const stored = { ...followUps[0]!, markerKey, next: "Stored next step." };
-    expect(localizeFollowUp(stored, "en")).toBe(stored);
+  test.each(["unknown_key", null])("key %s keeps the row with safe advice", (markerKey) => {
+    const stored = { ...followUps[0]!, markerKey, next: "Aspirin 75 mg." };
+    expect(localizeFollowUp(stored, "en")).toEqual({
+      ...stored,
+      next: "Ask your doctor to read the full report.",
+    });
+    expect(localizeFollowUp(stored, "hi")).toEqual({
+      ...stored,
+      next: "अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
+    });
   });
 });
 
