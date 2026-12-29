@@ -1674,7 +1674,8 @@ describe("urgent repeats", () => {
     expect(promotedPrints.size).toBe(0);
     expect(output.markers[0]?.value).toBe(14);
     expect(output.verdict).toBe(
-      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1.",
+      "1 of 1 markers sit in your calibrated ranges. Markers that we could not check: 1." +
+        (labels.panel === "CBC" ? " See a doctor today about Hb 5 gm%." : ""),
     );
   });
 
@@ -1837,5 +1838,77 @@ test("a critical printed repeat preserves the abnormal reading after an unreadab
   expect(output.verdict).toContain("We could not check every value on this report.");
   expect(readings).toContainEqual(
     expect.objectContaining({ markerKey: "hemoglobin", value: 10, status: "risk" }),
+  );
+});
+
+describe("critical rows in the report verdict", () => {
+  const profile = { ageYears: 30, sex: "other", ancestry: "unknown" } as const;
+  const normal = { rawName: "Hemoglobin", value: 14, unit: "g/dL", labLow: 13, labHigh: 17 };
+  const critical = { rawName: "Hb", value: 5, unit: "g/dL" };
+  const read = (...values: EngineInput["values"]) => runEngine({ profile, values });
+
+  test("the warning names the critical row after range recovery", () => {
+    const output = read(
+      { ...normal, labLow: 17, labHigh: 13 },
+      { ...normal, value: 8, unit: "gm%" },
+      critical,
+    );
+    expect(output.markers[0]?.value).toBe(8);
+    expect(verdictCaveats(output.verdict)).toContain("See a doctor today about Hb 5 g/dL.");
+    expect(localizeVerdict(output.verdict, "hi")).toContain(
+      "Hb 5 g/dL के बारे में आज ही डॉक्टर से मिलें।",
+    );
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+  });
+
+  test.each([5, 22])("an alias preserves the warning for Hb %i", (value) => {
+    const repeat = { ...critical, value };
+    const output = read(normal, repeat);
+    expect(output.markers[0]?.value).toBe(14);
+    expect(output.verdict).toContain(`See a doctor today about Hb ${value} g/dL.`);
+    expect(read(repeat, normal).markers[0]).toMatchObject({ value, status: "risk" });
+  });
+
+  test("a converted repeat keeps its printed value and unit in both languages", () => {
+    const repeat = { ...critical, value: 50, unit: "g/L" };
+    const { verdict } = read(normal, repeat, repeat);
+    expect(verdict.match(/See a doctor today about Hb 50 g\/L\./g)).toHaveLength(1);
+    expect(localizeVerdict(verdict, "hi")).toContain("Hb 50 g/L के बारे में आज ही डॉक्टर से मिलें।");
+  });
+
+  test("an urgent primary does not hide a distinct critical repeat", () => {
+    const output = read(critical, { ...normal, value: 22 });
+    expect(output.markers[0]?.value).toBe(5);
+    expect(output.verdict).toContain("See a doctor today about Hemoglobin 22 g/dL.");
+    expect(read(critical, critical).verdict).not.toContain("See a doctor today");
+  });
+
+  test("a promoted same-name repeat retains the original critical warning", () => {
+    const output = read(critical, { ...critical, value: 22 });
+    expect(output.markers[0]?.value).toBe(22);
+    expect(output.verdict).toContain("See a doctor today about Hb 5 g/dL.");
+  });
+
+  test.each([
+    ["Potassium", "Potassium (U)", 4.2, 40, "mmol/L"],
+    ["Calcium", "Calcium (Ionic)", 9.2, 4.8, "mg/dL"],
+  ] as const)("%s keeps a separate test out of its warning", (name, rawName, normal, value, unit) => {
+    const output = read({ rawName: name, value: normal, unit }, { rawName, value, unit });
+    expect(output.verdict).not.toContain("See a doctor today");
+  });
+
+  test("a high potassium repeat names its own row", () => {
+    const first = { rawName: "Potassium", value: 4.2, unit: "mmol/L" };
+    const output = read(first, { ...first, rawName: "Kalium", value: 7 });
+    expect(output.markers[0]?.value).toBe(4.2);
+    expect(output.verdict).toContain("See a doctor today about Kalium 7 mmol/L.");
+  });
+
+  test.each(["Urine Routine", "Pleural Fluid", "Electrolytes (U)"])(
+    "a repeat in %s adds no blood warning",
+    (panel) => {
+      const row = { ...critical, panel, markerKey: "hemoglobin" };
+      expect(read(normal, row).verdict).not.toContain("See a doctor today");
+    },
   );
 });

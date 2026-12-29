@@ -9,9 +9,10 @@ import {
   type Normalised,
   normaliseValues,
   round,
+  sameScale,
 } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
-import { rankMoveFirst, toMoveFirst } from "./rank.js";
+import { rankMoveFirst, toMoveFirst, withUnit } from "./rank.js";
 import { scorePanel } from "./score.js";
 import { assess, type Assessed, urgentLimit, whiteCellRank } from "./status.js";
 import type {
@@ -220,6 +221,13 @@ function canTakeOver(current: EngineValue, repeat: EngineValue) {
   return repeatPanels.has(heading);
 }
 
+function canWarn(row: EngineValue) {
+  if (/\b(?:ionic|ionized|ionised)\b|ca\+\+/i.test(row.rawName)) return false;
+  if (!isBloodSample(row.rawName, row.panel) || /\bu\b/i.test(row.rawName)) return false;
+  const panel = row.panel?.trim().toLowerCase();
+  return !panel || repeatPanels.has(panel.replace(/[^\p{L}\p{N}]+/gu, " ").trim());
+}
+
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped } = normaliseForProfile(
@@ -408,6 +416,28 @@ function assessLabs(input: EngineInput) {
       true,
     );
   }
+  const urgentRepeats = new Set<string>();
+  for (const [index, { entry, result }] of repeated.entries()) {
+    const risk = printedRisks.get(result) ?? result;
+    if (!urgentLimit(risk, entry)) continue;
+    const primary = assessed[positions.get(entry.key)!]!.result;
+    if (
+      urgentLimit(primary, entry) &&
+      primary.value === risk.value &&
+      sameScale(entry, primary.unit, risk.unit)
+    ) {
+      continue;
+    }
+    const source = input.values[repeats[index]!.index]!;
+    if (!canWarn(source)) continue;
+    const label = source.rawName.trim().replace(/\s+/g, " ");
+    const name =
+      /^[\p{L}\p{N} ()+/-]+$/u.test(label) && label.split(" ").length <= 10
+        ? label
+        : entry.name;
+    const unit = source.unit?.trim().replace(/\s+/g, " ") ?? "";
+    urgentRepeats.add(`${name} ${withUnit(source.value, unit)}`);
+  }
   const affected = new Set(flaggedKeys);
   for (const result of calculations.derivedResults) {
     if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
@@ -423,6 +453,7 @@ function assessLabs(input: EngineInput) {
   return {
     ...calculations,
     promotedUrgent,
+    urgentRepeats,
     displaced,
     assessed,
     repeated,
@@ -452,6 +483,7 @@ export function assessReport(input: EngineInput) {
     derivedResults,
     patterns,
     promotedUrgent,
+    urgentRepeats,
     displaced,
   } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
@@ -510,6 +542,7 @@ export function assessReport(input: EngineInput) {
       bodyMass,
       input.uncheckedStudyPages,
       repeated.some((row) => row.printed && urgentLimit(row.result, row.entry)),
+      urgentRepeats,
     ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
