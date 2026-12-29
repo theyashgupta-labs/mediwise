@@ -16,7 +16,7 @@ test("the bundled samples match the text requests and compact schema from the ev
     expect(sample.user.endsWith("Answer with compact JSON on one line.")).toBe(true);
     expect(sample.schema).toMatchObject({
       properties: {
-        panels: { items: { properties: { rows: { items: { minItems: 5, maxItems: 5 } } } } },
+        panels: { items: { properties: { rows: { items: { minItems: 6, maxItems: 6 } } } } },
       },
     });
   }
