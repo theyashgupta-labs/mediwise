@@ -3,7 +3,7 @@ import type { api } from "@/lib/api";
 
 export type CreditFilter = InferRequestType<typeof api.admin.credits.$get>["query"];
 
-export type CreditHistory = InferResponseType<typeof api.admin.credits.$get, 200>;
+type CreditHistory = InferResponseType<typeof api.admin.credits.$get, 200>;
 export type CreditGroup = CreditHistory["reportCredits"];
 
 export type FailedReport = InferResponseType<
