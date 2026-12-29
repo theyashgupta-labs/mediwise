@@ -21,7 +21,7 @@ export function AccountRecovery() {
   return createPortal(
     <main
       data-account-recovery=""
-      className="grid min-h-dvh place-content-center justify-items-center gap-4 bg-background p-6 text-center"
+      className="pointer-events-auto grid min-h-dvh place-content-center justify-items-center gap-4 bg-background p-6 text-center"
     >
       <p role="alert">{t[state.message]}</p>
       <Button onClick={state.retry}>{t.reloadPage}</Button>

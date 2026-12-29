@@ -648,7 +648,7 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
   15_000,
 );
 
-test("a stalled reload in a visible tab offers one manual reload after ten seconds", async () => {
+test("a stalled reload in a visible tab offers one manual reload", async () => {
   auth.enter("A");
   familyNetwork();
   await renderApp("/reports", { signedIn: false });
@@ -658,6 +658,8 @@ test("a stalled reload in a visible tab offers one manual reload after ten secon
   fakeReloadClock();
   await act(async () => {
     auth.enter("B");
+    expect(document.body.hasAttribute("data-account-paused")).toBe(true);
+    auth.enter("B", "TOKEN_REFRESHED");
     await vi.advanceTimersByTimeAsync(10_000);
   });
   expect(reload).toHaveBeenCalledOnce();
