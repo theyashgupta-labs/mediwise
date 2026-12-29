@@ -43,11 +43,18 @@ test("the prose check detects the old LDL retest instruction", () => {
   expect(catalogProse(next)).toEqual(expect.arrayContaining(hindiSentences(ldl.whatMovesIt)));
 });
 
+test("the supplement next step asks about suitability and keeps the retest interval", () => {
+  const b12 = findMarker("Vitamin B12")!;
+  expect(followUpTemplates.supplement(b12).next).toBe(
+    "Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks.",
+  );
+});
+
 test("each Hindi template gives the fixed next step for LDL cholesterol", () => {
   const ldl = markers.find((entry) => entry.key === "ldl_cholesterol")!;
   const expected = {
     supplement:
-      "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
+      "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
     retest: "8 से 12 हफ़्ते में दोबारा टेस्ट बुक करें। दोनों रिपोर्ट अपने डॉक्टर को दिखाएँ।",
     measure: "अपने अगले ब्लड टेस्ट में LDL cholesterol का टेस्ट माँगें।",
   };
