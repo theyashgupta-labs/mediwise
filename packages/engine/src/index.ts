@@ -462,9 +462,7 @@ function assessLabs(input: EngineInput) {
     if (urgentRepeats.has(key)) continue;
     const label = warningLabel(source.rawName).replace(/\.+$/, "");
     const name =
-      /^[\p{L}\p{N} ()+./-]+$/u.test(label) && label.split(" ").length <= 10
-        ? label
-        : entry.name;
+      /^[\p{L}\p{N} ()+./-]+$/u.test(label) && label.split(" ").length <= 10 ? label : entry.name;
     urgentRepeats.set(key, `${name} ${withUnit(source.value, unit)}`);
   }
   const affected = new Set(flaggedKeys);

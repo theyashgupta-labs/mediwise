@@ -1873,7 +1873,9 @@ describe("critical rows in the report verdict", () => {
     const repeat = { ...critical, value: 50, unit: "g/L" };
     const { verdict } = read(normal, repeat, repeat);
     expect(verdict.match(/See a doctor today about Hb 50 g\/L\./g)).toHaveLength(1);
-    expect(localizeVerdict(verdict, "hi")).toContain("Hb 50 g/L के बारे में आज ही डॉक्टर से मिलें।");
+    expect(localizeVerdict(verdict, "hi")).toContain(
+      "Hb 50 g/L के बारे में आज ही डॉक्टर से मिलें।",
+    );
   });
 
   test("an urgent primary does not hide a distinct critical repeat", () => {
