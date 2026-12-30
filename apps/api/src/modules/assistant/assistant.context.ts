@@ -6,6 +6,7 @@ import {
   isCountMarker,
   isFlaggedOptimal,
   isReversedRange,
+  localizeFollowUp,
   type Marker,
   markerText,
   mergeEcg,
@@ -447,9 +448,11 @@ function render(
     const followUps = snapshot.followUps
       .filter(({ reportId }) => reportId === engine.id)
       .toSorted((a, b) => a.rank - b.rank);
-    for (const followUp of followUps.filter(({ kind }) => kind !== "measure")) {
+    for (const followUp of followUps) {
+      if (followUp.kind === "measure" && followUp.markerKey) continue;
+      const { next } = localizeFollowUp(followUp, "en");
       const id = `U:${followUp.rank}`;
-      const fact = `${id} ${followUp.title}. ${followUp.why} ${followUp.nextAction}`;
+      const fact = `${id} ${followUp.title}. ${followUp.why} ${next}`;
       lines.push(fact);
       add(id, {
         cite: { kind: "follow_up", reportId: engine.id, target: followUp.id },
@@ -457,7 +460,7 @@ function render(
         dates: [engine.date],
         numbers: numbersIn(fact.slice(id.length)),
         names: [followUp.title],
-        text: `${followUp.why} ${followUp.nextAction}`,
+        text: `${followUp.why} ${next}`,
       });
     }
     const unmeasured = followUps
