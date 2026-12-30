@@ -43,6 +43,7 @@ import {
   markerLabName,
   openReport,
   prepareReportStatus,
+  readingPosition,
   refundHeldCredits,
   reportColumns,
   reportFileNames,
@@ -232,7 +233,8 @@ export async function listReportMarkers(reportId: string) {
     .from(reportMarkers)
     .innerJoin(reports, eq(reports.id, reportMarkers.reportId))
     .leftJoin(reportFiles, eq(reportFiles.id, reportMarkers.reportFileId))
-    .where(eq(reportMarkers.reportId, reportId));
+    .where(eq(reportMarkers.reportId, reportId))
+    .orderBy(readingPosition(reportMarkers));
 }
 
 export async function listStudies(reportId: string, verifiedOwnerId?: string) {
@@ -280,7 +282,8 @@ export async function listStudies(reportId: string, verifiedOwnerId?: string) {
         studyMeasurements.studyId,
         rows.map((row) => row.id),
       ),
-    );
+    )
+    .orderBy(readingPosition(studyMeasurements));
   return rows.map((row) => ({
     ...row,
     fileName: cipher.decrypt(row.fileName),
@@ -1000,7 +1003,8 @@ async function loadRewrites(
         inArray(reports.status, ["done", "processing"]),
         ne(reports.id, target.id),
       ),
-    );
+    )
+    .orderBy(desc(visitDate), desc(reports.createdAt), desc(reports.id));
   if (!others.length) return [];
   const ids = others.map(({ id }) => id);
   const visits = await findVisits([target.id, ...ids], tx);
