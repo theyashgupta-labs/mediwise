@@ -388,9 +388,15 @@ function Specimens({ theme }: { theme: (typeof themes)[number] }) {
       <Specimen id={`${id}-tabs`} title="Tabs, Progress, Separator and Skeleton">
         <Tabs defaultValue="markers">
           <TabsList aria-labelledby={`${id}-tabs`}>
-            <TabsTrigger value="markers">Markers</TabsTrigger>
-            <TabsTrigger value="follow-ups">Follow-ups</TabsTrigger>
-            <TabsTrigger value="unmeasured">Unmeasured</TabsTrigger>
+            <TabsTrigger value="markers" className="focus-visible:ring-ring">
+              Markers
+            </TabsTrigger>
+            <TabsTrigger value="follow-ups" className="focus-visible:ring-ring">
+              Follow-ups
+            </TabsTrigger>
+            <TabsTrigger value="unmeasured" className="focus-visible:ring-ring">
+              Unmeasured
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="markers" className="text-muted-foreground">
             Markers grouped by body system.
