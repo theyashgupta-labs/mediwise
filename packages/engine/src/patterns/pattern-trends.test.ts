@@ -955,7 +955,12 @@ describe.each([
     const visits = history(45, low);
     expect(trend(visits, "haemoconcentration")?.change).toBe("cleared");
     expect(buildAttention(visits)).toContainEqual(
-      expect.objectContaining({ markerKey: key, value: low, group: "risk", direction: "worsening" }),
+      expect.objectContaining({
+        markerKey: key,
+        value: low,
+        group: "risk",
+        direction: "worsening",
+      }),
     );
     expect(trend(history(45, watch), "haemoconcentration")?.change).toBe("cleared");
   });

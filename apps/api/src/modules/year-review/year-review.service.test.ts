@@ -381,7 +381,10 @@ test.each([
   "%s in %s from %s to %s checks the direction before reporting recovery",
   async (markerKey, unit, from, to, calibratedLow, calibratedHigh, direction) => {
     const row = { markerKey, unit, calibratedLow, calibratedHigh };
-    listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+    listDoneReports.mockResolvedValueOnce([
+      first,
+      { ...first, id: "b", collectedAt: "2025-05-01" },
+    ]);
     listMarkerRows.mockResolvedValueOnce([
       { ...row, reportId: "a", value: from, status: "risk" },
       { ...row, reportId: "b", value: to, status: "optimal" },
