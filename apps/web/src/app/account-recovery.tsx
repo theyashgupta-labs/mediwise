@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@/common/components/controls/button";
 import { useT } from "@/common/hooks/use-locale";
 import { createListeners } from "@/common/utils/listeners";
 
@@ -24,7 +23,13 @@ export function AccountRecovery() {
       className="pointer-events-auto grid min-h-dvh place-content-center justify-items-center gap-4 bg-background p-6 text-center"
     >
       <p role="alert">{t[state.messageKey]}</p>
-      <Button onClick={state.retry}>{t.reloadPage}</Button>
+      <button
+        type="button"
+        className="h-10 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+        onClick={state.retry}
+      >
+        {t.reloadPage}
+      </button>
     </main>,
     document.body,
   );
