@@ -149,15 +149,31 @@ function crossedReadings(
   return keys.flatMap((markerKey) => {
     const from = previous.get(markerKey)!.row;
     const to = latest.get(markerKey)!.row;
-    if (to.status !== "risk" && (isRatio || !partial)) return [];
-    if (from.status === "optimal" || to.status === "optimal") return [];
-    if (storedDeviation(from, from.value) * storedDeviation(to, to.value) >= 0) return [];
+    if (from.status === "optimal") return [];
+    const { calibratedLow, calibratedHigh } = to;
+    const crossesMissingSide =
+      !isRatio &&
+      to.status !== null &&
+      ((calibratedHigh === null &&
+        calibratedLow !== null &&
+        from.value < calibratedLow &&
+        to.value > calibratedLow) ||
+        (calibratedLow === null &&
+          calibratedHigh !== null &&
+          from.value > calibratedHigh &&
+          to.value < calibratedHigh)) &&
+      directionOf(comparisonOf(item, previous, latest)) === "worsening";
+    if (!crossesMissingSide) {
+      if (to.status !== "risk" && (isRatio || !partial)) return [];
+      if (to.status === "optimal") return [];
+      if (storedDeviation(from, from.value) * storedDeviation(to, to.value) >= 0) return [];
+    }
     const existingWarning =
       !isRatio &&
       (partial || patternKey === "metabolic_lipid_triad" || patternKey === "vitamin_d_bone");
     if (!existingWarning) {
       const direction = catalogByKey.get(markerKey)?.direction;
-      const low = storedDeviation(to, to.value) < 0;
+      const low = crossesMissingSide ? to.value < from.value : storedDeviation(to, to.value) < 0;
       if (direction === (low ? "high_is_bad" : "low_is_bad")) return [];
       const hct = latest.get("hematocrit");
       if (

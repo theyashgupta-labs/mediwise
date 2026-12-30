@@ -92,6 +92,26 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("worsening");
   });
 
+  test("a missing upper bound cannot hide a ferritin reversal after other recoveries", () => {
+    const before = visit("a", "2026-01-05", [
+      row("ferritin", 8, "risk", [15, null], "ng/mL"),
+      row("hemoglobin", 9.5, "risk", [12, 16], "g/dL"),
+      row("mcv", 72, "risk", [83, 101], "fL"),
+    ]);
+    const after = (value: number) =>
+      visit("b", "2026-03-05", [
+        row("ferritin", value, "optimal", [15, null], "ng/mL"),
+        row("hemoglobin", 12.8, "optimal", [12, 16], "g/dL"),
+        row("mcv", 85, "optimal", [83, 101], "fL"),
+      ]);
+    expect(trend([before, after(520)], "iron_deficiency_anaemia")).toMatchObject({
+      change: "worsening",
+      crossedRange: true,
+      matched: [{ markerKey: "ferritin", value: 520, reportId: "b" }],
+    });
+    expect(trend([before, after(80)], "iron_deficiency_anaemia")?.change).toBe("cleared");
+  });
+
   test("reversing TSH and free T4 retains the warning and adds overt hypothyroidism", () => {
     const visits = [
       visit("a", "2026-01-05", [
