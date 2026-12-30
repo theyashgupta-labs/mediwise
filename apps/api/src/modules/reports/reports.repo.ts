@@ -1004,7 +1004,7 @@ async function loadRewrites(
         ne(reports.id, target.id),
       ),
     )
-    .orderBy(desc(visitDate), desc(reports.id));
+    .orderBy(desc(visitDate), desc(reports.createdAt), desc(reports.id));
   if (!others.length) return [];
   const ids = others.map(({ id }) => id);
   const visits = await findVisits([target.id, ...ids], tx);
