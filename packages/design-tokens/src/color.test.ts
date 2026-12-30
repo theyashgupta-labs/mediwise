@@ -95,9 +95,15 @@ test.each(themes)(
 );
 
 test.each(themes)(
-  "input edges and status text keep AA contrast after 8-bit sRGB rounding in %s",
+  "focus rings, input edges and status text keep AA contrast after 8-bit sRGB rounding in %s",
   (theme) => {
     const roundTo8Bit = (rgb: Rgb) => rgb.map((v) => Math.round(v * 255) / 255) as Rgb;
+    for (const surface of ["card", "muted", "accent", "popover", "glass-tint-overlay"]) {
+      const base = composite(token(theme, surface), worstBackdrop[theme]);
+      const ring = composite(token(theme, "ring"), base);
+      expect(contrast(roundTo8Bit(ring), roundTo8Bit(base)), surface).toBeGreaterThanOrEqual(3);
+    }
+
     const input = roundTo8Bit(toSrgb(token(theme, "input")));
     for (const tint of ["glass-tint-surface", "glass-tint-bar"]) {
       const glass = composite(token(theme, tint), worstBackdrop[theme]);

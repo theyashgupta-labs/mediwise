@@ -118,6 +118,34 @@ test("the export keeps only snapshot text whose hash still matches the row's fac
   ]);
 });
 
+test("the export rebuilds each next step and keeps the marker and dated report", async () => {
+  const report = { id: "r1", collectedAt: "2025-08-04", status: "pending" };
+  const followUps = ["hba1c", "retired_key", null, "anti_hbs"].map((markerKey, index) => ({
+    id: `u${index}`,
+    reportId: report.id,
+    kind: "retest",
+    markerKey,
+    title: index === 3 ? "Ask your doctor about a hepatitis B booster dose" : "Retest",
+    why: "Check this result.",
+    rank: index + 1,
+    nextAction: "Aspirin 75 mg.",
+  }));
+  edge.snapshot.mockResolvedValue({
+    data: { profiles: [], episodes: [], reports: [report], followUps },
+  });
+
+  const result = await exportMe("owner");
+  const steps = [
+    "Book a retest in 8 to 12 weeks. Take both reports to your doctor.",
+    "Ask your doctor to read the full report.",
+    "Ask your doctor to read the full report.",
+    "Ask your doctor about a booster dose.",
+  ];
+  expect(result.followUps).toEqual(followUps.map((row, i) => ({ ...row, nextAction: steps[i] })));
+  expect(result.reports).toMatchObject([{ id: "r1", collectedAt: "2025-08-04" }]);
+  expect(followUps.every((row) => row.nextAction === "Aspirin 75 mg.")).toBe(true);
+});
+
 test("an empty export needs no text checks", async () => {
   expect(await exportMe("owner")).toMatchObject({ profiles: [], episodes: [] });
   expect(edge.summaryHash).not.toHaveBeenCalled();

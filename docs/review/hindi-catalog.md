@@ -7614,10 +7614,10 @@ The engine builds these sentences from a template. The counts, the marker name a
 **supplement, next**
 
 - EN:
-  - Ask your doctor whether a supplement suits you and what dose to take.
+  - Ask your doctor if a supplement is right for you.
   - Retest in 8 to 12 weeks.
 - HI:
-  - डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है।
+  - डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है।
   - 8 से 12 हफ़्ते में दोबारा टेस्ट करें।
 
 **retest, title**

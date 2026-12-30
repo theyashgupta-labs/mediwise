@@ -42,7 +42,7 @@ export function NextSteps({ tabs, vertical }: NextStepsProps) {
             <TabsTrigger
               key={tab.value}
               value={tab.value}
-              className="h-auto min-h-11 max-w-full flex-none gap-2 rounded-md px-3 py-2 text-left font-normal whitespace-normal text-muted-foreground transition-colors data-[state=active]:bg-card data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-sm lg:min-h-10 lg:justify-between lg:data-[state=active]:bg-accent lg:data-[state=active]:shadow-none"
+              className="h-auto min-h-11 max-w-full flex-none gap-2 rounded-md px-3 py-2 text-left font-normal whitespace-normal text-muted-foreground transition-colors focus-visible:ring-ring data-[state=active]:bg-card data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-sm lg:min-h-10 lg:justify-between lg:data-[state=active]:bg-accent lg:data-[state=active]:shadow-none"
             >
               {tab.label}
               <span className="font-mono text-xs">{tab.count}</span>
