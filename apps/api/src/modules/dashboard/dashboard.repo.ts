@@ -4,6 +4,7 @@ import { db } from "../../db/client.js";
 import {
   canRetryReport,
   openReport,
+  readingPosition,
   reportFileNames,
   reportPageFiles,
 } from "../../db/fragments.js";
@@ -175,7 +176,8 @@ export async function listAssessedMarkers(reportId: string) {
       calibratedHigh: reportMarkers.calibratedHigh,
     })
     .from(reportMarkers)
-    .where(and(eq(reportMarkers.reportId, reportId), isNotNull(reportMarkers.status)));
+    .where(and(eq(reportMarkers.reportId, reportId), isNotNull(reportMarkers.status)))
+    .orderBy(readingPosition(reportMarkers));
 }
 
 /** The family join preserves profiles without a completed report as a single null match. */

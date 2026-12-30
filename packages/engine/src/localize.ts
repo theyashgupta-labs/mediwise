@@ -169,7 +169,7 @@ const hindiFollowUps: Record<FollowUpKind, (marker: Marker) => FollowUpText> = {
     return {
       title: `कम ${marker.name} के लिए सप्लीमेंट के बारे में डॉक्टर से पूछें`,
       why: `आपका ${marker.name} आपकी कैलिब्रेटेड रेंज से कम है। ${text.whyItMatters}`,
-      next: "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है और कितनी खुराक लेनी है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
+      next: "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है। 8 से 12 हफ़्ते में दोबारा टेस्ट करें।",
     };
   },
   retest: (marker) => {
@@ -190,30 +190,39 @@ const hindiFollowUps: Record<FollowUpKind, (marker: Marker) => FollowUpText> = {
   },
 };
 
+type FollowUpSource = FollowUpText | Omit<FollowUpText, "next">;
+
 /**
- * Localizes a follow-up while preserving stored instructions for unrecognized text rules.
+ * Omit next to use only current instructions, including for hand-written text rules.
  *
  * @remarks
  * Older English templates included catalog prose that can name medicines.
  * A text rule's title can change, so a missing title match alone cannot identify a template.
  */
-export function localizeFollowUp<
-  T extends FollowUpText & { kind: FollowUpKind; markerKey: string | null },
->(followUp: T, locale: TextLocale): T {
+export function localizeFollowUp<T extends { kind: FollowUpKind; markerKey: string | null }>(
+  followUp: T & FollowUpSource,
+  locale: TextLocale,
+): T & FollowUpText {
   const marker = followUp.markerKey ? catalogWithStudiesByKey.get(followUp.markerKey) : undefined;
-  if (!marker) return followUp;
+  const fallback =
+    locale === "hi"
+      ? "अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।"
+      : "Ask your doctor to read the full report.";
+  if (!marker) return { ...followUp, next: fallback };
   const rules = markerText(marker, "en").textRuleFollowUps ?? [];
   const { title, next } = followUpTemplates[followUp.kind](marker);
   const isTemplate = rules.length === 0 || followUp.title === title;
-  if (locale === "en") {
-    return !isTemplate || followUp.next === next ? followUp : { ...followUp, next };
+  let rule = rules.findIndex((item) => item.title === followUp.title);
+  if (rule < 0 && !isTemplate && !("next" in followUp) && followUp.kind === "retest") {
+    rule = rules.findIndex((item) => item.why === followUp.why);
   }
-  const rule = rules.findIndex((item) => item.title === followUp.title);
-  if (rule >= 0) {
+  if (locale === "hi") {
     const hindi = markerText(marker, "hi").textRuleFollowUps?.[rule];
-    return hindi ? { ...followUp, ...hindi } : followUp;
+    if (hindi) return { ...followUp, ...hindi };
+    if (isTemplate) return { ...followUp, ...hindiFollowUps[followUp.kind](marker) };
   }
-  return isTemplate ? { ...followUp, ...hindiFollowUps[followUp.kind](marker) } : followUp;
+  if ("next" in followUp && (!isTemplate || followUp.next === next)) return followUp;
+  return { ...followUp, next: isTemplate ? next : (rules[rule]?.next ?? fallback) };
 }
 
 const hindiStudyKinds: Record<string, string> = {

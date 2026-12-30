@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { reports } from "../../db/schema.js";
+import { reportFiles, reports, studies, studyMeasurements } from "../../db/schema.js";
 import {
   compareReports,
   getTrend,
@@ -271,4 +271,44 @@ test("the MEDI-71 repeat rule links an optimal recheck when the profile has only
     "optimal:true",
     "optimal:true",
   ]);
+});
+
+test("the first ECG heart rate stays on the trend when a second ECG is optimal", async () => {
+  const owner = randomUUID();
+  const history = Array.from({ length: 20 }, (_, index) => ({
+    ...dense[0]!,
+    collectedAt: `2026-01-${String(index + 1).padStart(2, "0")}`,
+  }));
+  const seeded = await insertDenseHistory(owner, history);
+  const files = seeded.reportIds.map((reportId) => ({
+    id: randomUUID(),
+    reportId,
+    storagePath: `${owner}/${reportId}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  }));
+  await db.insert(reportFiles).values(files);
+  const scans = files.flatMap(({ id, reportId }) =>
+    [0, 1].map((pageIndex) => ({
+      id: randomUUID(),
+      reportId,
+      reportFileId: id,
+      kind: "ecg" as const,
+      pageIndex,
+    })),
+  );
+  await db.insert(studies).values(scans);
+  await db.insert(studyMeasurements).values(
+    scans.map(({ id, pageIndex }) => ({
+      studyId: id,
+      key: "heart_rate",
+      value: pageIndex === 0 ? 150 : 72,
+      status: pageIndex === 0 ? ("risk" as const) : ("optimal" as const),
+      unit: "bpm",
+    })),
+  );
+
+  const trend = await getTrend(owner, seeded.profileId, "heart_rate");
+  expect(trend.points.map(({ value }) => value)).toEqual(history.map(() => 150));
+  expect(trend.points.map(({ status }) => status)).toEqual(history.map(() => "risk"));
 });

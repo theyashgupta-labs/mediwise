@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { reportFiles, studies, studyMeasurements } from "../../db/schema.js";
+import {
+  reportFiles,
+  reportMarkers,
+  reports,
+  studies,
+  studyMeasurements,
+} from "../../db/schema.js";
 import { findEarlierVisits, findVisits } from "./findings.repo.js";
 
 const dense = denseHistoryReports("2026-10-13");
@@ -36,6 +42,63 @@ test("audit row 3: earlier visits put the newest upload of a date first", async 
     "2026-09-15 Lakeview Lab",
     "2026-09-15 Moon Labs",
   ]);
+});
+
+test("a visit batch returns the earlier visit first when the later visit was inserted first", async () => {
+  const { reportIds } = await insertDenseHistory(randomUUID(), [dense.at(-1)!, dense[0]!]);
+
+  expect([...(await findVisits(reportIds)).keys()]).toEqual(reportIds.toReversed());
+});
+
+test("a visit batch orders reports from the same day by id", async () => {
+  const ordered = [randomUUID(), randomUUID()].sort();
+  await db.insert(reports).values(
+    ordered.toReversed().map((id) => ({
+      id,
+      profileId,
+      sourceKind: "pdf" as const,
+      collectedAt: "2026-11-01",
+    })),
+  );
+
+  expect([...(await findVisits(ordered.toReversed())).keys()]).toEqual(ordered);
+});
+
+test("a visit keeps markers and study measurements in insert order", async () => {
+  const reportId = randomUUID();
+  const fileId = randomUUID();
+  const studyId = randomUUID();
+  const ordered = [randomUUID(), randomUUID()].sort();
+  const rows = ordered.map((id, value) => ({ id, value })).reverse();
+  await db.insert(reports).values({ id: reportId, profileId, sourceKind: "pdf" });
+  await db.insert(reportMarkers).values(
+    rows.map((row) => ({
+      ...row,
+      reportId,
+      rawName: "Creatinine",
+      markerKey: "creatinine",
+    })),
+  );
+  await db.insert(reportFiles).values({
+    id: fileId,
+    reportId,
+    storagePath: `${fileId}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  });
+  await db.insert(studies).values({
+    id: studyId,
+    reportId,
+    reportFileId: fileId,
+    kind: "ecg",
+    pageIndex: 0,
+  });
+  const readings = rows.map((row) => ({ ...row, studyId, key: "heart_rate" }));
+  await db.insert(studyMeasurements).values(readings);
+
+  const { visit } = (await findVisits([reportId])).get(reportId)!;
+  expect(visit.markers.map(({ value }) => value)).toEqual([1, 0]);
+  expect(visit.studies[0]!.measurements.map(({ value }) => value)).toEqual([1, 0]);
 });
 
 test("a visit batch keeps each report's markers, studies and measurements together", async () => {

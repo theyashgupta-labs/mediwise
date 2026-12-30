@@ -470,7 +470,7 @@
       "markerKey": "vitamin_d",
       "title": "Ask your doctor about a supplement for low Vitamin D (25-OH)",
       "why": "Your Vitamin D (25-OH) is below your calibrated range. The Endocrine Society's 2011 guideline calls under 20 ng/mL deficient and 30 or above sufficient. Its 2024 update stopped advising routine testing in healthy adults, but very low levels still harm bone and muscle.",
-      "next": "Ask your doctor whether a supplement suits you and what dose to take. Retest in 8 to 12 weeks.",
+      "next": "Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks.",
       "rank": 1
     },
     {
@@ -478,7 +478,7 @@
       "markerKey": "ferritin",
       "title": "Ask your doctor about a supplement for low Ferritin",
       "why": "Your Ferritin is below your calibrated range. Low ferritin is the earliest sign of iron deficiency, often before hemoglobin falls. The WHO calls under 15 ng/mL deficient in healthy adults. The AGA uses under 45 to diagnose iron deficiency in anaemia.",
-      "next": "Ask your doctor whether a supplement suits you and what dose to take. Retest in 8 to 12 weeks.",
+      "next": "Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks.",
       "rank": 2
     },
     {

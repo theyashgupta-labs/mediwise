@@ -49,7 +49,8 @@ export async function listFreeReports(profileId: string) {
     .from(reports)
     .where(
       and(eq(reports.profileId, profileId), eq(reports.status, "done"), isNull(reports.episodeId)),
-    );
+    )
+    .orderBy(visitDate, reports.id);
 }
 
 export async function findDismissedOn(profileId: string) {

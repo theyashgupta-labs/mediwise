@@ -19,9 +19,11 @@ export const yearReview: Messages["yearReview"] = {
   noScore: "कोई स्कोर नहीं",
   stats: { score: "स्कोर", reports: "रिपोर्ट", labs: "लैब", moved: review("बदले मार्कर") },
   moved: {
-    title: "जिन मार्कर की स्थिति बदली",
+    title: "जो मार्कर बदले",
   },
   risk: {
+    annual: review("पहली और आखिरी रीडिंग"),
+    recent: review("हाल की दो रीडिंग"),
     title: review("जो मार्कर अब भी जोखिम में हैं"),
     empty: review("कोई भी मार्कर लगातार जोखिम में नहीं रहा।"),
   },
