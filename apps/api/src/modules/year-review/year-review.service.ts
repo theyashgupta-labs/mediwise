@@ -114,8 +114,8 @@ export function buildYearReview(reports: Loaded["reports"], series: Loaded["seri
         change === "same" && previous.status === "risk" && item.direction === "worsening";
       stillAtRisk.push({
         ...marker,
-        from: reading(recent ? previous : first),
-        to: values.to,
+        ...values,
+        ...(recent && { recentFrom: reading(previous) }),
         ...((change === "worsened" || recent) && { direction: "worsened" as const }),
       });
     } else if (change === "improved" || change === "worsened") {
@@ -151,7 +151,14 @@ function engineIntro(review: YearReview) {
   const { score, moved, stillAtRisk, reportCount, labCount } = review;
   const better = moved.filter(({ direction }) => direction === "improved").length;
   const worse =
-    moved.length - better + stillAtRisk.filter(({ direction }) => direction === "worsened").length;
+    moved.length -
+    better +
+    stillAtRisk.filter((item) => item.direction === "worsened" && !("recentFrom" in item)).length;
+  const recent = stillAtRisk.flatMap((item) =>
+    "recentFrom" in item && item.recentFrom
+      ? [`${item.name} got worse from ${item.recentFrom.date} to ${item.to.date}.`]
+      : [],
+  );
   const sentences = [
     labCount > 0
       ? `This review covers ${plural(reportCount, "report")} from ${plural(labCount, "lab")}.`
@@ -166,7 +173,8 @@ function engineIntro(review: YearReview) {
   }
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
   if (worse > 0) sentences.push(`${plural(worse, "marker")} got worse.`);
-  if (!review.unchecked && moved.length === 0 && worse === 0) {
+  sentences.push(...recent);
+  if (!review.unchecked && moved.length === 0 && worse === 0 && recent.length === 0) {
     sentences.push("No marker moved to a different status.");
   }
   if (stillAtRisk.length > 0) {
@@ -248,10 +256,17 @@ function reviewFacts(review: YearReview) {
         `${m.markerKey} | ${m.name} | ${value(m.from, m.unit)} | ${value(m.to, m.unit)} | ${m.direction}`,
     ),
     "Markers that kept risk status (key | name | earlier value | last value | change):",
-    ...review.stillAtRisk.map(
-      (m) =>
-        `${m.markerKey} | ${m.name} | ${value(m.from, m.unit)} | ${value(m.to, m.unit)} | ${m.direction ?? ""}`,
-    ),
+    ...review.stillAtRisk.map((m) => {
+      const marker = `${m.markerKey} | ${m.name}`;
+      if ("recentFrom" in m && m.recentFrom) {
+        const dated = (point: typeof m.from) => `${value(point, m.unit)} on ${point.date}`;
+        return [
+          `${marker} | ${dated(m.from)} | ${dated(m.to)} | kept risk status over the year`,
+          `${marker} | ${dated(m.recentFrom)} | ${dated(m.to)} | worsened recently. Include both recent dates.`,
+        ].join("\n");
+      }
+      return `${marker} | ${value(m.from, m.unit)} | ${value(m.to, m.unit)} | ${m.direction ?? ""}`;
+    }),
     "Markers measured once, with no trend (key | name | value):",
     ...review.measuredOnce.map((m) => `${m.markerKey} | ${m.name} | ${value(m, m.unit)}`),
   ];

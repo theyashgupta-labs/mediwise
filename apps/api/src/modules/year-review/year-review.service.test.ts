@@ -330,22 +330,44 @@ test.each([
   },
 );
 
-test("a recent rise within risk uses the same two readings as Trends", async () => {
-  listDoneReports.mockResolvedValueOnce([
+test("the review keeps annual endpoints and dates a recent rise within risk", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  findIntro.mockResolvedValue(null);
+  const reports = (middle: string) => [
     first,
-    { ...first, id: "b", collectedAt: "2025-04-01" },
+    { ...first, id: "b", collectedAt: middle },
     { ...first, id: "c", collectedAt: "2025-05-01" },
-  ]);
+  ];
+  listDoneReports.mockResolvedValue(reports("2025-04-01"));
   const calcium = { markerKey: "calcium", unit: "mg/dL", calibratedLow: 8.6, calibratedHigh: 10.2 };
-  listMarkerRows.mockResolvedValueOnce([
+  listMarkerRows.mockResolvedValue([
     { ...calcium, reportId: "a", value: 15, status: "risk" },
     { ...calcium, reportId: "b", value: 12, status: "risk" },
     { ...calcium, reportId: "c", value: 14, status: "risk" },
   ]);
   expect(await getYearReview("owner", "p")).toMatchObject({
     moved: [],
-    stillAtRisk: [{ direction: "worsened", from: { value: 12 }, to: { value: 14 } }],
+    stillAtRisk: [
+      {
+        direction: "worsened",
+        from: { value: 15, date: "2025-01-01" },
+        recentFrom: { value: 12, date: "2025-04-01" },
+        to: { value: 14, date: "2025-05-01" },
+      },
+    ],
   });
+  const review = await writeYearReviewIntro("owner", "p");
+  expect(review.intro).toContain("Calcium got worse from 2025-04-01 to 2025-05-01.");
+  expect(review.intro).toContain("1 marker kept risk status.");
+  expect(review.intro).not.toContain("1 marker got worse.");
+  expect(review.intro).not.toContain("No marker moved to a different status.");
+  const hash = await currentYearReviewIntroHash("owner", "p");
+  listDoneReports.mockResolvedValue(reports("2025-03-01"));
+  expect(await currentYearReviewIntroHash("owner", "p")).not.toBe(hash);
 });
 
 test.each([

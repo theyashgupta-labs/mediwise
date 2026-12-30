@@ -22,6 +22,8 @@ export const yearReview: Messages["yearReview"] = {
     title: "जो मार्कर बदले",
   },
   risk: {
+    annual: review("पहली और आखिरी रीडिंग"),
+    recent: review("हाल की दो रीडिंग"),
     title: review("जो मार्कर अब भी जोखिम में हैं"),
     empty: review("कोई भी मार्कर लगातार जोखिम में नहीं रहा।"),
   },

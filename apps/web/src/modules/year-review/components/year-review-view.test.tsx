@@ -1,9 +1,16 @@
 /** @vitest-environment jsdom */
-import { screen } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from "@tanstack/react-router";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
 import { renderInApp, resetApp } from "@/test/render-app";
+import { formatReviewDate } from "../config/year-review";
 import { YearReviewView } from "./year-review-view";
 
 afterEach(resetApp);
@@ -73,3 +80,58 @@ test("the review shows both printed text values without a numeric chart link", a
 test("the Hindi heading includes changes within the same status", () => {
   expect(messages.hi.yearReview.moved.title).toBe("जो मार्कर बदले");
 });
+
+test.each(["en", "hi"] as const)(
+  "the %s review separates recent worsening from the annual readings",
+  async (locale) => {
+    const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
+    const from = "2025-01-01";
+    const middle = "2025-04-01";
+    const to = "2025-05-01";
+    await renderInApp(
+      <RouterContextProvider router={router}>
+        <YearReviewView
+          review={{
+            from,
+            to,
+            reportCount: 3,
+            labCount: 1,
+            score: { from: null, to: null },
+            intro: null,
+            moved: [],
+            measuredOnce: [],
+            stillAtRisk: [
+              {
+                markerKey: "calcium",
+                name: "Calcium",
+                unit: "mg/dL",
+                precision: 1,
+                direction: "worsened",
+                from: { date: from, value: 15, status: "risk" },
+                recentFrom: { date: middle, value: 12, status: "risk" },
+                to: { date: to, value: 14, status: "risk" },
+              },
+            ],
+          }}
+          writingIntro={false}
+          introError={false}
+          onWriteIntro={vi.fn()}
+        />
+      </RouterContextProvider>,
+      { locale },
+    );
+    const t = messages[locale].yearReview;
+    const risk = within(screen.getByRole("region", { name: t.risk.title }));
+    const annual = within(risk.getByRole("group", { name: t.risk.annual }));
+    const recent = within(risk.getByRole("group", { name: t.risk.recent }));
+    expect(annual.getByText("15")).toBeTruthy();
+    expect(annual.getByText("14")).toBeTruthy();
+    expect(annual.getByText(t.period(formatReviewDate(from), formatReviewDate(to)))).toBeTruthy();
+    expect(annual.queryByText(t.direction.worsened)).toBeNull();
+    expect(recent.getByText("12")).toBeTruthy();
+    expect(recent.getByText("14")).toBeTruthy();
+    expect(recent.getByText(t.period(formatReviewDate(middle), formatReviewDate(to)))).toBeTruthy();
+    expect(recent.getByText(t.direction.worsened)).toBeTruthy();
+    expect(screen.getByText(t.stats.moved).nextElementSibling?.textContent).toBe("1");
+  },
+);
