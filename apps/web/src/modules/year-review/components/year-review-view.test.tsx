@@ -69,3 +69,7 @@ test("the review shows both printed text values without a numeric chart link", a
   expect(screen.getByText("Positive")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "HBsAg" })).toBeNull();
 });
+
+test("the Hindi heading includes changes within the same status", () => {
+  expect(messages.hi.yearReview.moved.title).toBe("जो मार्कर बदले");
+});

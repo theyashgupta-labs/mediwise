@@ -282,9 +282,10 @@ test.each([
     { ...calcium, reportId: "b", value: to },
   ]);
   const review = await getYearReview("owner", "p");
-  if (change === "same") {
+  if (status === "risk") {
     expect(review.moved).toEqual([]);
     expect(review.stillAtRisk).toMatchObject([{ markerKey: "calcium" }]);
+    expect(review.stillAtRisk[0]?.direction).toBe(change === "same" ? undefined : change);
   } else {
     expect(review.moved).toMatchObject([{ markerKey: "calcium", direction: change }]);
     expect(review.stillAtRisk).toEqual([]);
@@ -304,7 +305,46 @@ test("a recent rise within risk uses the same two readings as Trends", async () 
     { ...calcium, reportId: "c", value: 14, status: "risk" },
   ]);
   expect(await getYearReview("owner", "p")).toMatchObject({
-    moved: [{ direction: "worsened", from: { value: 12 }, to: { value: 14 } }],
-    stillAtRisk: [],
+    moved: [],
+    stillAtRisk: [{ direction: "worsened", from: { value: 12 }, to: { value: 14 } }],
   });
+});
+
+test.each([
+  ["tsh", "µIU/mL", 0.05, 18, 0.45, null, "worsened"],
+  ["tsh", "µIU/mL", 18, 0.09, null, 4.12, "worsened"],
+  ["ferritin", "ng/mL", 8, 520, 15, null, "worsened"],
+  ["calcium", "mg/dL", 14, 9.5, 8.6, 10.2, "improved"],
+  ["ldl_cholesterol", "mg/dL", 190, 80, null, 99, "improved"],
+  ["vitamin_d", "ng/mL", 12, 45, 30, 100, "improved"],
+] as const)(
+  "%s in %s from %s to %s checks the direction before reporting recovery",
+  async (markerKey, unit, from, to, calibratedLow, calibratedHigh, direction) => {
+    const row = { markerKey, unit, calibratedLow, calibratedHigh };
+    listDoneReports.mockResolvedValueOnce([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+    listMarkerRows.mockResolvedValueOnce([
+      { ...row, reportId: "a", value: from, status: "risk" },
+      { ...row, reportId: "b", value: to, status: "optimal" },
+    ]);
+    expect((await getYearReview("owner", "p")).moved).toMatchObject([{ markerKey, direction }]);
+  },
+);
+
+test("the engine intro counts worsening LDL and keeps its risk status", async () => {
+  const previous = env.CLAUDE_HARD_STOP;
+  onTestFinished(() => {
+    env.CLAUDE_HARD_STOP = previous;
+  });
+  env.CLAUDE_HARD_STOP = true;
+  findIntro.mockResolvedValue(null);
+  listDoneReports.mockResolvedValue([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+  const ldl = { markerKey: "ldl_cholesterol", unit: "mg/dL", status: "risk", calibratedHigh: 99 };
+  listMarkerRows.mockResolvedValue([
+    { ...ldl, reportId: "a", value: 190 },
+    { ...ldl, reportId: "b", value: 191 },
+  ]);
+  const review = await writeYearReviewIntro("owner", "p");
+  expect(review.intro).toContain("1 marker got worse.");
+  expect(review.intro).toContain("1 marker kept risk status.");
+  expect(review.intro).not.toContain("No marker moved to a different status.");
 });

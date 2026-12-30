@@ -74,7 +74,7 @@ export function verdictChange(
   if (a === null) return "new";
   if (b === null) return "gone";
   if (a === "unknown" || b === "unknown") return "same";
-  if (reading && (b === "watch" || b === "risk")) {
+  if (reading) {
     const entry = catalog.get(reading.markerKey)?.entry;
     if (
       entry &&

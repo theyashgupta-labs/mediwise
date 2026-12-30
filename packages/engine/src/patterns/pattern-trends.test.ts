@@ -833,10 +833,12 @@ test.each([
   ["fatty_liver_signal", "alt", "ggt", "triglycerides"],
   ["kidney_watch", "egfr", "urine_acr"],
   ["vitamin_d_bone", "calcium", "vitamin_d"],
+  ["vitamin_d_bone", "alp", "vitamin_d"],
+  ["metabolic_lipid_triad", "hdl_cholesterol", "triglycerides", "glucose_fasting"],
   ["haemoconcentration", "hematocrit", "bun"],
   ["inflammation_signal", "esr", "crp"],
   ["gout_risk", "uric_acid"],
-] as const)("%s keeps a warning when %s crosses to risk", (key, markerKey, ...others) => {
+] as const)("%s checks the direction when %s crosses to risk", (key, markerKey, ...others) => {
   const low = ["hemoglobin", "mcv", "egfr", "calcium", "vitamin_d", "hdl_cholesterol"];
   if (key === "iron_deficiency_anaemia") low.push("ferritin");
   if (key === "hyperthyroidism") low.push("tsh");
@@ -859,21 +861,42 @@ test.each([
     return { ...item, value: 15, status: "optimal" };
   });
   const visits = [visit("a", "2026-01-01", before), visit("b", "2026-02-01", after)];
+  if (["homocysteine", "homa_ir", "alt", "egfr", "esr", "uric_acid"].includes(markerKey)) {
+    expect(trend(visits, key)?.change).toBe("cleared");
+    return;
+  }
   expect(trend(visits, key)).toMatchObject({
     change: "worsening",
     matched: expect.arrayContaining([expect.objectContaining({ markerKey, value, reportId: "b" })]),
   });
 });
 
-test("a lower ratio cannot clear a swing to high risk HDL", () => {
-  const tg = row("triglycerides", 200, "watch", [50, 150], "mg/dL");
-  const hdl = row("hdl_cholesterol", 35, "watch", [40, 70], "mg/dL");
+test.each([
+  [200, 200, 70, 100],
+  [180, 140, 60, 62],
+])("TG %i to %i and HDL above %i at %i clear the ratio signal", (from, to, high, value) => {
+  const tg = row("triglycerides", from, "risk", [50, 150], "mg/dL");
+  const hdl = row("hdl_cholesterol", 35, "risk", [40, high], "mg/dL");
   const visits = [
     visit("a", "2026-01-01", [tg, hdl]),
-    visit("b", "2026-02-01", [{ ...hdl, value: 100, status: "risk" }]),
+    visit("b", "2026-02-01", [
+      { ...tg, value: to, status: to > 150 ? "risk" : "optimal" },
+      { ...hdl, value },
+    ]),
   ];
-  expect(trend(visits, "insulin_resistance")).toMatchObject({
-    change: "worsening",
-    matched: [{ markerKey: "hdl_cholesterol", value: 100, unit: "mg/dL", reportId: "b" }],
+  expect(trend(visits, "insulin_resistance")?.change).toBe("cleared");
+});
+
+test("low uric acid on a lab range clears the gout pattern when sex is other", () => {
+  const visits = [8, 3.2].map((value, index) => {
+    const result = runEngine({
+      profile: { sex: "other", ageYears: 35, ancestry: "unknown" },
+      values: [{ rawName: "Uric acid", value, unit: "mg/dL", labLow: 3.5, labHigh: 7 }],
+    }).markers[0]!;
+    expect(result).toMatchObject({ status: "risk", calibrated: { source: "lab" } });
+    return visit(String(index), `2026-0${index + 1}-01`, [
+      row(result.markerKey, value, "risk", [3.5, 7], result.unit),
+    ]);
   });
+  expect(trend(visits, "gout_risk")?.change).toBe("cleared");
 });

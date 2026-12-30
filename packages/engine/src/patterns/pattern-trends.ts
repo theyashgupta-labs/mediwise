@@ -138,6 +138,7 @@ function exitDirection(condition: MatchedCondition, previous: Latest, latest: La
 }
 
 function crossedReadings(
+  patternKey: string,
   item: MatchedCondition,
   previous: Latest,
   latest: Latest,
@@ -151,6 +152,14 @@ function crossedReadings(
     if (to.status !== "risk" && (isRatio || !partial)) return [];
     if (from.status === "optimal" || to.status === "optimal") return [];
     if (storedDeviation(from, from.value) * storedDeviation(to, to.value) >= 0) return [];
+    const existingWarning =
+      !isRatio &&
+      (partial || patternKey === "metabolic_lipid_triad" || patternKey === "vitamin_d_bone");
+    if (!existingWarning) {
+      const direction = catalogByKey.get(markerKey)?.direction;
+      const low = storedDeviation(to, to.value) < 0;
+      if (direction === (low ? "high_is_bad" : "low_is_bad")) return [];
+    }
     if (!isRatio) return [item];
     const name = catalogByKey.get(markerKey)!.name;
     return [{ markerKey, name, value: to.value, unit: to.unit ?? "" }];
@@ -251,7 +260,7 @@ function applyBloodSugarRisk(trend: PatternTrend, history: ReturnType<typeof ser
  * @remarks
  * Visits must be oldest first, and a single visit date gives a null change.
  * A pattern that stops matching normally comes last as `cleared`.
- * A swing to risk keeps the warning even when no condition still matches.
+ * A full exit can still signal risk when the marker crosses to a harmful side.
  */
 export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
   const readable = visits.filter(
@@ -333,7 +342,9 @@ function comparePatterns(
       const held = new Set(remaining.map(({ name }) => name));
       const exited = match.matched.filter((item) => !held.has(item.name));
       const crossed = new Set(
-        exited.flatMap((item) => crossedReadings(item, previous, latest, remaining.length > 0)),
+        exited.flatMap((item) =>
+          crossedReadings(match.key, item, previous, latest, remaining.length > 0),
+        ),
       );
       const improved = exited.some(
         (item) => !crossed.has(item) && improvedOnExit(item, previous, latest),
