@@ -106,7 +106,7 @@ async function saveAccountLocale(locale: Locale, version: number, signal: AbortS
       if (result.error) throw result.error;
     }
   } catch (error) {
-    if (error instanceof AccountChangedError) return;
+    if (error instanceof AccountChangedError && signal.aborted) return;
     if (version !== saveVersion || preference !== locale) return;
     saveFailed = true;
     notify();

@@ -16,6 +16,7 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { getLocale, setLocale, useLocaleSaveError } from "@/common/hooks/use-locale";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { messages } from "@/config/messages";
 import { queryClient } from "@/config/query-client";
 import { supabase } from "@/lib/supabase";
@@ -156,8 +157,14 @@ afterEach(async () => {
     auth.reset();
     pageTransition("pageshow");
     await vi.waitFor(() => expect(document.documentElement.style.opacity).toBe(""));
-  } else if ((await auth.getSession()).data.session) await signOut();
+  } else if (
+    (await auth.getSession()).data.session ||
+    document.body.hasAttribute("data-account-paused")
+  ) {
+    await signOut();
+  }
   auth.reset();
+  startNewAccount();
   document.documentElement.style.opacity = "";
   signInUnavailable.set(undefined);
   queryClient.clear();
@@ -273,6 +280,16 @@ test.each(["sign-out", "direct switch", "same account"])(
       vi.stubGlobal("location", originalLocation);
     }
     await act(answer);
+    if (scenario === "direct switch") {
+      await navigate("/reports/upload");
+      await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+        name: "AccountChangedError",
+      });
+      expect(screen.queryByTestId("upload-input")).toBeNull();
+      act(() => auth.enter(null));
+      await screen.findByTestId("auth-password");
+      act(() => auth.enter("B"));
+    }
     await navigate("/reports/upload");
     await loadUploadSession("B");
     expect(await screen.findByTestId("consent-terms")).toBeTruthy();
@@ -631,7 +648,7 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
   15_000,
 );
 
-test("a stalled reload in a visible tab leaves reports open after ten seconds", async () => {
+test("a stalled reload in a visible tab offers one manual reload", async () => {
   auth.enter("A");
   familyNetwork();
   await renderApp("/reports", { signedIn: false });
@@ -641,12 +658,20 @@ test("a stalled reload in a visible tab leaves reports open after ten seconds", 
   fakeReloadClock();
   await act(async () => {
     auth.enter("B");
+    expect(document.body.hasAttribute("data-account-paused")).toBe(true);
+    auth.enter("B", "TOKEN_REFRESHED");
     await vi.advanceTimersByTimeAsync(10_000);
   });
   expect(reload).toHaveBeenCalledOnce();
   expect(document.documentElement.style.opacity).toBe("");
   expect(router.state.location.pathname).toBe("/reports");
   expect(screen.queryByTestId("auth-password")).toBeNull();
+  expect(screen.getByText("Your account changed.")).toBeTruthy();
+  const retry = screen.getByRole("button", { name: "Reload page" });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(reload).toHaveBeenCalledOnce();
+  act(() => retry.click());
+  expect(reload).toHaveBeenCalledTimes(2);
 }, 15_000);
 
 test("a signed-in visit to login still redirects home", async () => {
@@ -1226,3 +1251,88 @@ test("an old view cannot use the new session while a reload is stalled", async (
   auth.enter("B");
   await expect(queryClient.fetchQuery(meQuery)).resolves.toMatchObject({ userId: me.userId });
 });
+
+test("navigation during a switch cannot resume requests with the next account", async () => {
+  auth.enter("A");
+  familyNetwork();
+  const { navigate } = await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const reload = vi.fn();
+  const original = location;
+  vi.stubGlobal("location", { ...location, reload });
+  act(() => auth.enter("B"));
+  vi.stubGlobal("location", original);
+  const requests = familyNetwork();
+  await navigate("/credits");
+  await expect(queryClient.fetchQuery(meQuery)).rejects.toMatchObject({
+    name: "AccountChangedError",
+  });
+  expect(requests).toEqual([]);
+  expect(reload).toHaveBeenCalledOnce();
+}, 15_000);
+
+test("a stalled final login load offers manual retry after one replacement", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/reports", { signedIn: false });
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const replace = vi.fn();
+  vi.stubGlobal("location", { ...location, replace });
+  fakeReloadClock();
+  pageTransition("pagehide");
+  auth.reset();
+  const unblock = router.history.block({
+    blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+  });
+  try {
+    await act(async () => {
+      pageTransition("pageshow");
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+    expect(document.documentElement.style.opacity).toBe("");
+    expect(document.body.hasAttribute("data-account-paused")).toBe(true);
+    expect(screen.getByText("The sign-in page did not load.")).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "Reload page" }).click());
+    expect(replace).toHaveBeenCalledTimes(2);
+    expect(replace).toHaveBeenLastCalledWith("/login");
+  } finally {
+    unblock();
+  }
+}, 15_000);
+
+test("offline Back during sign-out keeps the private page hidden", async () => {
+  auth.enter("A");
+  familyNetwork();
+  await renderApp("/credits", { signedIn: false });
+  await act(() => router.navigate({ to: "/reports" }));
+  await screen.findByText(testMessages.en.reports.list.emptyTitle);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const replace = vi.fn();
+  const current = location;
+  vi.stubGlobal("location", {
+    get pathname() {
+      return current.pathname;
+    },
+    get href() {
+      return current.href;
+    },
+    search: "",
+    hash: "",
+    origin: current.origin,
+    replace,
+  });
+  const unblock = router.history.block({
+    blockerFn: ({ nextLocation }) => nextLocation.pathname === "/login",
+  });
+  try {
+    act(() => auth.enter(null));
+    history.back();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/credits"));
+    expect(document.documentElement.style.opacity).toBe("0");
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith("/login"));
+  } finally {
+    unblock();
+    online.mockRestore();
+  }
+}, 15_000);

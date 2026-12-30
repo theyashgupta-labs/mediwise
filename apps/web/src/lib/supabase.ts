@@ -5,7 +5,13 @@ import {
   isAuthSessionMissingError,
   type Session,
 } from "@supabase/auth-js";
-import { AccountChangedError, watchAccount } from "@/common/utils/account-generation";
+import { getT } from "@/common/hooks/use-locale";
+import {
+  AccountChangedError,
+  accountOwner,
+  storedUserId,
+  watchAccount,
+} from "@/common/utils/account-generation";
 import { createListeners } from "@/common/utils/listeners";
 import { env } from "@/config/env";
 
@@ -155,7 +161,9 @@ class BrowserAuthClient extends AuthClient {
     const result = await super.updateUser(...args).finally(() => {
       const unsent = this.updates.delete(update);
       check();
-      if (unsent && update.refused) throw new AccountChangedError();
+      if (unsent && update.refused) {
+        throw new AccountChangedError(args[0].password ? getT().auth.passwordSaveError : undefined);
+      }
     });
     const verifier = result.error && this.verifiers.get(result.error);
     if (verifier && !(await this.storage.getItem(this.verifierKey))) {
@@ -181,8 +189,20 @@ class BrowserAuthClient extends AuthClient {
     return super.signOut(...args);
   }
 
+  onStaleSignOut?: (id: string) => void;
+
   async signOutThisDevice() {
-    const stored = await this.storage.getItem(this.storageKey);
+    const { signal } = watchAccount();
+    const value = this.storage.getItem(this.storageKey);
+    const stored = typeof value === "string" || value === null ? value : await value;
+    if (signal.aborted) return;
+    if (stored && accountOwner !== undefined) {
+      const id = storedUserId(stored);
+      if (id && id !== accountOwner) {
+        this.onStaleSignOut?.(id);
+        return;
+      }
+    }
     await this["_removeSession"]();
     if (stored) void this.revokeSession(stored).catch(() => undefined);
   }

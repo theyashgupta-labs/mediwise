@@ -388,3 +388,7 @@ div:has(> [data-slot="select-content"][data-align-trigger="true"]) {
     appearance: none;
   }
 }
+
+body[data-account-paused] > :not([data-account-recovery]) {
+  display: none !important;
+}

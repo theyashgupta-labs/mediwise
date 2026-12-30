@@ -921,3 +921,56 @@ test("a locale update keeps the refresh error when the SDK fails before the PUT"
   expect(error).toMatchObject({ status: 400, message: "Invalid refresh token" });
   expect(requests.filter((request) => request.method === "PUT")).toEqual([]);
 });
+
+test("sign-out from a stale tab preserves the current session and sends no logout", async () => {
+  const { auth, listener } = await prepareSignOut();
+  const { identifyAccount } = await import("@/common/utils/account-generation");
+  identifyAccount(session.user.id);
+  localStorage.setItem(key, JSON.stringify(otherSession));
+  await auth.signOutThisDevice();
+  expect(stored()).toEqual(otherSession);
+  expect(listener).not.toHaveBeenCalled();
+  expect(requests).toEqual([]);
+});
+
+test.each(["password", "language"])(
+  "a second %s save reports a token change without sending another PUT",
+  async (kind) => {
+    localStorage.setItem(key, JSON.stringify(session));
+    const auth = await loadClient();
+    const { setLocale, getT } = await import("@/common/hooks/use-locale");
+    expect((await auth.updateUser({ password: "first-password" })).error).toBeNull();
+    const lookup = auth.getSession.bind(auth);
+    const spy = vi.spyOn(auth, "getSession");
+    if (kind === "language") spy.mockImplementationOnce(lookup);
+    spy.mockImplementationOnce(async () => {
+      const result = await lookup();
+      localStorage.setItem(key, JSON.stringify(freshSession));
+      return result;
+    });
+    if (kind === "password") {
+      await expect(auth.updateUser({ password: "second-password" })).rejects.toMatchObject({
+        message: "We could not change your password. Try again.",
+      });
+    } else {
+      const warning = await setLocale("hi");
+      expect(warning).toBe(getT().common.localeSaveError);
+    }
+    expect(requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    expect(stored()).toEqual(freshSession);
+  },
+);
+
+test("a session stored immediately after sign-out starts survives local cleanup", async () => {
+  const { auth } = await prepareSignOut();
+  const { identifyAccount } = await import("@/common/utils/account-generation");
+  identifyAccount(session.user.id);
+  localStorage.setItem(key, JSON.stringify(session));
+  const pending = auth.signOutThisDevice();
+  localStorage.setItem(key, JSON.stringify(otherSession));
+  await pending;
+  expect(stored()).toEqual(otherSession);
+  expect(requests.some((call) => call.headers.get("Authorization") === "Bearer other-access")).toBe(
+    false,
+  );
+});

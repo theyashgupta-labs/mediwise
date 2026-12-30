@@ -4,6 +4,9 @@ import { review } from "../review";
 
 export const common: Messages["common"] = {
   close: "बंद करें",
+  accountChanged: review("आपका खाता बदल गया है।"),
+  loginStalled: review("साइन इन का पेज लोड नहीं हुआ।"),
+  reloadPage: review("पेज फिर से लोड करें"),
   localeSaveError: review("हम आपके खाते में आपकी चुनी हुई भाषा सेव नहीं कर सके।"),
   requestFailed: review("हम आपका अनुरोध पूरा नहीं कर सके। कुछ मिनट बाद फिर से कोशिश करें।"),
   signInUnavailable: review("हम आपके सत्र की जाँच नहीं कर पा रहे हैं। बाद में फिर कोशिश करें।"),

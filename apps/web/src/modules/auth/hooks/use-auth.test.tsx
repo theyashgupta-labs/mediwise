@@ -221,3 +221,19 @@ test("a switch while reading the app ID cancels native Google sign-in", async ()
   await expect(result.current.mutateAsync()).rejects.toMatchObject({ name: "AccountChangedError" });
   expect(openBrowser).not.toHaveBeenCalled();
 });
+
+test("a stale sign-out reloads once and leaves the next account signed in", async () => {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...location, pathname: "/settings", reload });
+  const requests = fakeNetwork({});
+  startNewAccount("first");
+  const key = supabase.auth.sessionStorageKey;
+  const stored = JSON.stringify({ access_token: "other", user: { id: "other" } });
+  localStorage.setItem(key, stored);
+  const { result } = renderHook(useSignOut, { wrapper: Providers });
+  await result.current.mutateAsync();
+  await result.current.mutateAsync();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(key)).toBe(stored);
+  expect(requests).toEqual([]);
+});
