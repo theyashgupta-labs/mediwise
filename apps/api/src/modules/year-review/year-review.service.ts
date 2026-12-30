@@ -42,8 +42,7 @@ function reading(point: Point) {
  *
  * @remarks
  * Scores compare the first and last broadest panels to avoid false drops from narrow tests.
- * Each marker uses its first and last readings in the window, while Trends uses its latest pair.
- * When the first and latest two readings are at risk, the review also shows recent worsening that the annual comparison misses.
+ * The latest pair can reveal worsening within risk that the first and last readings miss.
  */
 export function buildYearReview(reports: Loaded["reports"], series: Loaded["series"]) {
   const last = reports.at(-1);
