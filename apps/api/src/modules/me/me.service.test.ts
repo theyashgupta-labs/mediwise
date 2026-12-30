@@ -130,6 +130,17 @@ test("the export rebuilds each next step and keeps the marker and dated report",
     rank: index + 1,
     nextAction: "Aspirin 75 mg.",
   }));
+  followUps.push(
+    {
+      ...followUps[0]!,
+      id: "u4",
+      rank: 5,
+      markerKey: "hbsag",
+      title: "Old title",
+      why: "HBsAg is reactive. This result can mean that the hepatitis B virus is in your blood now.",
+    },
+    { ...followUps[0]!, id: "u5", rank: 6, markerKey: "hcv_antibody", title: "Old title" },
+  );
   edge.snapshot.mockResolvedValue({
     data: { profiles: [], episodes: [], reports: [report], followUps },
   });
@@ -140,6 +151,8 @@ test("the export rebuilds each next step and keeps the marker and dated report",
     "Ask your doctor to read the full report.",
     "Ask your doctor to read the full report.",
     "Ask your doctor about a booster dose.",
+    "Ask your doctor about a confirmatory test. Do not start treatment before your doctor confirms the result.",
+    "Ask your doctor to read the full report.",
   ];
   expect(result.followUps).toEqual(followUps.map((row, i) => ({ ...row, nextAction: steps[i] })));
   expect(result.reports).toMatchObject([{ id: "r1", collectedAt: "2025-08-04" }]);

@@ -14,6 +14,7 @@ import { handleError } from "../../common/problem.js";
 import { db } from "../../db/client.js";
 import {
   findings,
+  followUps,
   profiles,
   reportFiles,
   reportLinks,
@@ -397,6 +398,38 @@ async function sharePanel(
   const { report } = (await response.json()) as Awaited<ReturnType<typeof getSharedExport>>;
   return { report, reportId, studyId, owner, token, profileId, reportFileId };
 }
+
+test("a share keeps the reactive finding and omits private follow-ups", async () => {
+  const { reportId, token } = await sharePanel([reactive]);
+  const row = {
+    reportId,
+    kind: "retest" as const,
+    markerKey: "hbsag",
+    title: "Previous private title",
+    nextAction: "Previous private step",
+  };
+  await db.insert(followUps).values([
+    {
+      ...row,
+      rank: 1,
+      why: "HBsAg is reactive. This result can mean that the hepatitis B virus is in your blood now.",
+    },
+    { ...row, rank: 2, why: "Previous private reason" },
+  ]);
+  for (const language of ["fr", "hi-IN"]) {
+    const response = await appWithoutSession.request(`/share/${token}`, {
+      headers: { "Accept-Language": language },
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).not.toContain("Previous private");
+    const { report } = JSON.parse(body) as Awaited<ReturnType<typeof getSharedExport>>;
+    expect(report).not.toHaveProperty("followUps");
+    const risk = report.findings.find((finding) => finding.kind === "risk");
+    expect(risk?.title).toContain("Hepatitis B surface antigen Reactive");
+    expect(risk?.title).toContain(language === "hi-IN" ? "जोखिम" : "risk");
+  }
+});
 
 test("a Hindi share describes a risk in Hindi when the owner has a detailed translation", async () => {
   const rows = panel({ ldl_cholesterol: 201 }, "risk");

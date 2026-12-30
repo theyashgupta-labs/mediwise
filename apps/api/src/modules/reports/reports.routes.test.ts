@@ -1505,10 +1505,29 @@ test("a report restores hepatitis warnings by reason and replaces unknown steps"
     { ...hcv, next: fallback },
   ]);
   const hindi = await readJson(`/reports/${id}`, "hi");
+  expect(hindi.followUps[1]).toMatchObject({
+    next: "पुष्टि वाले टेस्ट के बारे में अपने डॉक्टर से पूछें। डॉक्टर के नतीजे की पुष्टि करने से पहले इलाज शुरू न करें।",
+  });
   expect(hindi.followUps[2]).toEqual({
     ...antiHbs,
     next: "अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।",
   });
+});
+
+test("a missing marker keeps the urgent reason in both locales", async () => {
+  const id = await doneReport();
+  const row = {
+    kind: "retest",
+    markerKey: null,
+    title: "Old title",
+    why: "With high blood sugar they can signal a dangerous lack of insulin that needs urgent care.",
+    rank: 2,
+  };
+  store.followUpRows.push({ ...row, nextAction: "Old step" });
+  const en = await readJson(`/reports/${id}`, "fr");
+  const hi = await readJson(`/reports/${id}`, "hi-IN");
+  expect(en.followUps[1]).toEqual({ ...row, next: "Ask your doctor to read the full report." });
+  expect(hi.followUps[1]).toEqual({ ...row, next: "अपने डॉक्टर से पूरी रिपोर्ट पढ़ने को कहें।" });
 });
 
 test("a Hindi report shows catalog copy, follow-ups and the stored translation in Hindi, with names as printed", async () => {
