@@ -5,7 +5,7 @@ import { useT } from "@/common/hooks/use-locale";
 import { createListeners } from "@/common/utils/listeners";
 
 const { subscribe, notify } = createListeners();
-type Recovery = { message: "accountChanged" | "loginStalled"; retry: () => void };
+type Recovery = { messageKey: "accountChanged" | "loginStalled"; retry: () => void };
 let recovery: Recovery | undefined;
 
 export function setAccountRecovery(next?: Recovery) {
@@ -23,7 +23,7 @@ export function AccountRecovery() {
       data-account-recovery=""
       className="pointer-events-auto grid min-h-dvh place-content-center justify-items-center gap-4 bg-background p-6 text-center"
     >
-      <p role="alert">{t[state.message]}</p>
+      <p role="alert">{t[state.messageKey]}</p>
       <Button onClick={state.retry}>{t.reloadPage}</Button>
     </main>,
     document.body,

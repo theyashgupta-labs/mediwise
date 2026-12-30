@@ -97,7 +97,7 @@ function waitForSignIn(dismissed: (string | number)[]) {
     stopWaiting();
     const retry = () => location.replace("/login");
     reloadTimer = window.setTimeout(() => {
-      setAccountRecovery({ message: "loginStalled", retry });
+      setAccountRecovery({ messageKey: "loginStalled", retry });
       document.documentElement.style.opacity = "";
     }, 15_000);
     retry();
@@ -145,7 +145,7 @@ function reloadAccount(id: string) {
   if (document.documentElement.style.opacity === "0") {
     reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
   } else {
-    setAccountRecovery({ message: "accountChanged", retry: reloadPage });
+    setAccountRecovery({ messageKey: "accountChanged", retry: reloadPage });
   }
   reloadPage();
 }
