@@ -280,9 +280,9 @@ async function singleReportFindings(id: string, userId: string) {
   const { visit, patterns } = current;
   const built = restoreStoredRepeats(visit, stored, buildFindings(visit, [], patterns));
   const findings = engineFindings(built.findings).map(reportFinding);
-  const restored = restoreReportFindings(visit, findings, [], [], null);
+  const restored = restoreReportFindings(visit, findings, built.doctorQuestions, [], null);
   return rankReportFindings(restored.findings, [
-    ...new Set([...built.doctorQuestions, ...restored.restoredQuestions]),
+    ...new Set([...restored.doctorQuestions, ...restored.restoredQuestions]),
   ]);
 }
 
@@ -359,7 +359,7 @@ export async function getReportDetail(
     alone && insights ? { ...insights, doctorQuestions: [], narrative: null } : insights,
     locale,
     withheld,
-    repeatReadings(merged.markers, storedFindings),
+    repeatReadings(merged.markers, single?.findings ?? storedFindings),
   );
   const { reopenedQuestions, ...settled } = sequence
     ? settleReport(id, sequence, {

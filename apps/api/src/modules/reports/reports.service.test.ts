@@ -109,13 +109,32 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
 }));
 
 vi.mock("../findings/findings.repo.js", () => ({
+  findVisit: async () => ({
+    visit: {
+      date: "2025-01-01",
+      markers: [{ markerKey: "hba1c", value: 6, status: "watch", unit: "%" }],
+      studies: [],
+    },
+    patterns: [
+      {
+        key: "prediabetes",
+        severity: "watch",
+        askDoctor: ["My blood sugar is in the prediabetes range. How often should I retest it?"],
+      },
+    ],
+  }),
   listFindings: async (id: string) => {
-    if (id === "repeat-sugar") {
+    if (id.startsWith("repeat-")) {
+      const [key, title] = {
+        "repeat-random": ["glucose_random", "Random glucose 220 mg/dL has risk status"],
+        "repeat-meal": ["glucose_postprandial", "Post-meal glucose 220 mg/dL has risk status"],
+        "repeat-fasting": ["glucose_fasting", "Fasting glucose 140 mg/dL has risk status"],
+      }[id] ?? ["hba1c", "HbA1c 7 % has risk status"];
       return [
         {
           ...settledRisk,
-          title: "HbA1c 7 % has risk status",
-          citedKeys: ["hba1c"],
+          title,
+          citedKeys: [key],
           citedStudyIds: [],
         },
       ];
@@ -139,7 +158,7 @@ vi.mock("./reports.repo.js", () => ({
     date: "2025-01-01",
     insights: () => ({
       patterns:
-        id === "glucose" || id === "repeat-sugar"
+        id === "glucose" || id.startsWith("repeat-")
           ? [
               {
                 key: "prediabetes",
@@ -184,7 +203,7 @@ vi.mock("./reports.repo.js", () => ({
       calibratedHigh: 7,
     })),
   listReportMarkers: async (id: string) => {
-    if (id === "repeat-sugar") {
+    if (id.startsWith("repeat-")) {
       return [{ markerKey: "hba1c", value: 6, status: "watch", unit: "%" }];
     }
     if (id === "glucose") {
@@ -1286,4 +1305,39 @@ test("a risk reading stored only in a repeat finding changes the report pattern"
   expect(detail.patterns).toMatchObject([
     { name: "Blood sugar", severity: "risk", matched: [{ markerKey: "hba1c", value: 7 }] },
   ]);
+});
+
+test.each([
+  ["repeat-sugar", "en", "Blood sugar", "hba1c", 7, "A blood sugar value is at risk status."],
+  [
+    "repeat-fasting",
+    "hi",
+    "ब्लड शुगर",
+    "glucose_fasting",
+    140,
+    "ब्लड शुगर की एक वैल्यू जोखिम की स्थिति में है।",
+  ],
+] as const)(
+  "share %s uses %s risk text for a stored repeat",
+  async (id, locale, name, key, value, question) => {
+    edge.findReportById.mockResolvedValueOnce({ status: "done" });
+    const detail = await getReportDetail("owner", id, locale, { alone: true });
+    expect(detail.patterns).toMatchObject([
+      {
+        name,
+        severity: "risk",
+        matched: expect.arrayContaining([expect.objectContaining({ markerKey: key, value })]),
+      },
+    ]);
+    expect(detail.doctorQuestions).toContainEqual(expect.stringContaining(question));
+    expect(detail.doctorQuestions.join(" ")).not.toMatch(/prediabetes|प्रीडायबिटीज़/i);
+    expect(detail.findings.some((finding) => finding.body.includes("Settled by"))).toBe(false);
+  },
+);
+
+test.each(["repeat-random", "repeat-meal"])("share %s keeps the watch pattern", async (id) => {
+  edge.findReportById.mockResolvedValueOnce({ status: "done" });
+  const detail = await getReportDetail("owner", id, "en", { alone: true });
+  expect(detail.patterns).toMatchObject([{ name: "Prediabetes range", severity: "watch" }]);
+  expect(detail.doctorQuestions).toContainEqual(expect.stringContaining("prediabetes range"));
 });

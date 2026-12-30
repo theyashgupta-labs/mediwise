@@ -10,7 +10,7 @@ import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { formatReviewDate } from "../config/year-review";
+import { formatReviewDate, movedCount } from "../config/year-review";
 import type { MarkerInfo, Reading, YearReview } from "../types";
 
 type YearReviewViewProps = {
@@ -66,6 +66,47 @@ type ChangeListProps = {
   status?: boolean;
 };
 
+type ComparisonProps = {
+  item: ChangeListProps["items"][number];
+  start: Reading;
+  status?: boolean;
+  label?: string;
+  direction?: keyof typeof directionStyles;
+};
+
+function Comparison({ item, start, status = false, label, direction }: ComparisonProps) {
+  const t = yearReviewMessages(useT());
+  const pair = (
+    <>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <ReadingCell marker={item} reading={start} status={status} />
+        <ArrowRight className="size-4 text-muted-foreground" aria-label={t.to} />
+        <ReadingCell marker={item} reading={item.to} status={status} />
+      </span>
+      {direction && (
+        <span
+          className={cn(
+            "justify-self-start rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
+            directionStyles[direction],
+          )}
+        >
+          {t.direction[direction]}
+        </span>
+      )}
+    </>
+  );
+  if (!label) return pair;
+  return (
+    <div role="group" aria-label={label}>
+      <div className="text-sm font-medium">{label}</div>
+      <div className="text-sm text-muted-foreground">
+        {t.period(formatReviewDate(start.date), formatReviewDate(item.to.date))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">{pair}</div>
+    </div>
+  );
+}
+
 function ChangeList({ items, status = true }: ChangeListProps) {
   const t = yearReviewMessages(useT());
   return (
@@ -76,20 +117,23 @@ function ChangeList({ items, status = true }: ChangeListProps) {
           className="grid gap-2 px-4 py-3 break-inside-avoid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4"
         >
           <MarkerName marker={item} />
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <ReadingCell marker={item} reading={item.from} status={status} />
-            <ArrowRight className="size-4 text-muted-foreground" aria-label={t.to} />
-            <ReadingCell marker={item} reading={item.to} status={status} />
-          </span>
-          {"direction" in item && item.direction && (
-            <span
-              className={cn(
-                "justify-self-start rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
-                directionStyles[item.direction],
-              )}
-            >
-              {t.direction[item.direction]}
-            </span>
+          {"recentFrom" in item && item.recentFrom ? (
+            <div className="space-y-3 sm:col-span-2">
+              <Comparison item={item} start={item.from} label={t.risk.annual} />
+              <Comparison
+                item={item}
+                start={item.recentFrom}
+                label={t.risk.recent}
+                direction="worsened"
+              />
+            </div>
+          ) : (
+            <Comparison
+              item={item}
+              start={item.from}
+              status={status}
+              direction={"direction" in item ? item.direction : undefined}
+            />
           )}
         </li>
       ))}
@@ -143,7 +187,7 @@ export function YearReviewView({
           />
           <StatTile
             label={t.stats.moved}
-            value={moved.length.toLocaleString(getIntlTag())}
+            value={movedCount(review).toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
         </dl>

@@ -862,6 +862,42 @@ describe("linked scans", () => {
     expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
   });
 
+  test("a dense scan sentence with 20,000 characters finishes within 500 ms", () => {
+    const findings = "sol 1 mm ".repeat(2222).padEnd(20_000);
+    const start = Date.now();
+    kidneySettlement(findings, cystAlert);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  const negativeList = "No calculus, hydronephrosis or collection";
+  const betweenKidneys =
+    "right kidney measures 102 x 44 mm\nno calculus, hydronephrosis or collection is seen\nleft kidney measures 101 x 45 mm";
+  const numberedList =
+    "1) No calculus, hydronephrosis or collection\n2) Right kidney measures 102 x 44 mm";
+  test.each([
+    negativeList + " is seen in the right kidney and it measures 102 x 44 mm.",
+    negativeList + " is seen in the right kidney and it measures 10.2 x 4.4 cm.",
+    betweenKidneys,
+    betweenKidneys.replaceAll("\n", "\r\n"),
+    numberedList,
+    numberedList.replace(" x ", " × "),
+  ])("a negative list with kidney dimensions settles the cyst alert for %j", (findings) => {
+    expect(kidneySettlement(findings, cystAlert)?.state).toBe("settled");
+  });
+
+  test.each([
+    negativeList + " is seen in the right kidney and it measures 160 x 44 mm.",
+    betweenKidneys.replace("101", "161"),
+    betweenKidneys.replace("102", "162"),
+    numberedList.replace("102", "160"),
+    numberedList + "\n3) A 45 mm collection is seen.",
+  ])("an abnormal measurement keeps the renal cyst alert open for %j", (findings) => {
+    expect(kidneySettlement(findings, cystAlert)?.state).not.toBe("settled");
+  });
+
+  const splitStructure =
+    "No hydronephrosis\n\nanechoic structure measuring\n45 x 30 mm is seen in the right kidney.";
+
   const foci = "Anechoic foci are seen in the right kidney. ";
   const smallFocus = "Small focus of 4 mm in right kidney";
   const collectionSeen = "A collection is seen in the upper pole. ";
@@ -877,6 +913,17 @@ describe("linked scans", () => {
   });
 
   test.each([
+    "The collection in the right kidney has partly resolved; right kidney measures 98 x 42 mm, new collection in the lower pole.",
+    "The collection in the right kidney has partly resolved, right kidney measures 98 x 42 mm collection.",
+    "Loss of normal structure, right kidney measures 98 x 42 mm, collection seen.",
+    "The collection in the right kidney has partly resolved and measures 45 mm.",
+    "The collection in the right kidney has partially resolved and measures 45 mm.",
+    "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 45 mm.",
+    "A collection is seen in the right kidney. Renal parenchyma is compressed. It measures 4.5 cm.",
+    splitStructure,
+    splitStructure.replaceAll("\n", "\r\n"),
+    "A 45 mm haematoma with loss of normal structure is seen in the right kidney.",
+    "A 45 mm hematoma with loss of normal structure is seen in the right kidney.",
     "No hydronephrosis, perinephric collection measuring 45 mm is seen.",
     "Right kidney is not enlarged, shows a 45 mm collection.",
     "No calculus is seen\n45 mm collection in the right kidney",

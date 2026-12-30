@@ -73,8 +73,8 @@ export function verdictChange(
 ): "improved" | "worsened" | "same" | "new" | "gone" {
   if (a === null) return "new";
   if (b === null) return "gone";
-  if (a === "unknown" || b === "unknown" || a === b) return "same";
-  if (a === "risk" && b === "watch" && reading) {
+  if (a === "unknown" || b === "unknown") return "same";
+  if (reading) {
     const entry = catalog.get(reading.markerKey)?.entry;
     if (
       entry &&
@@ -82,6 +82,7 @@ export function verdictChange(
     )
       return "worsened";
   }
+  if (a === b) return "same";
   return statusRank[b] < statusRank[a] ? "improved" : "worsened";
 }
 
