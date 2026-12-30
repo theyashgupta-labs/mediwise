@@ -159,6 +159,16 @@ function crossedReadings(
       const direction = catalogByKey.get(markerKey)?.direction;
       const low = storedDeviation(to, to.value) < 0;
       if (direction === (low ? "high_is_bad" : "low_is_bad")) return [];
+      const hct = latest.get("hematocrit");
+      if (
+        patternKey === "haemoconcentration" &&
+        (markerKey === "bun" || markerKey === "blood_urea") &&
+        low &&
+        hct?.row.status === "optimal" &&
+        !hct.flagged
+      ) {
+        return [];
+      }
     }
     if (!isRatio) return [item];
     const name = catalogByKey.get(markerKey)!.name;

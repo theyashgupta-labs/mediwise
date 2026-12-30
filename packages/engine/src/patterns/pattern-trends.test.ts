@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../../fixtures/dense-history.json";
-import type { AttentionVisit } from "../attention.js";
+import { type AttentionVisit, buildAttention } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
 import { patternText, runEngine } from "../index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "../types.js";
@@ -899,4 +899,49 @@ test("low uric acid on a lab range clears the gout pattern when sex is other", (
     ]);
   });
   expect(trend(visits, "gout_risk")?.change).toBe("cleared");
+});
+
+describe.each([
+  ["BUN", "bun", 27, 4.8, 5, 30],
+  ["Urea", "blood_urea", 58, 9, 10, 60],
+] as const)("%s in the haemoconcentration pattern", (rawName, key, high, low, watch, higher) => {
+  function readings(hematocrit: number, value: number) {
+    const output = runEngine({
+      profile: { sex: "male", ageYears: 35, ancestry: "unknown" },
+      values: [
+        { rawName: "Hematocrit", value: hematocrit, unit: "%" },
+        { rawName, value, unit: "mg/dL" },
+      ],
+    });
+    return output.markers.map((result) =>
+      row(
+        result.markerKey,
+        Number(result.value),
+        result.status === "unknown" ? null : result.status,
+        [result.calibrated?.optimalLow ?? null, result.calibrated?.optimalHigh ?? null],
+        result.unit,
+      ),
+    );
+  }
+
+  function history(hematocrit: number, value: number) {
+    return [
+      visit("a", "2026-01-01", readings(55, high)),
+      visit("b", "2026-02-01", readings(hematocrit, value)),
+    ];
+  }
+
+  test("normal haematocrit clears the high pattern and retains the low marker warning", () => {
+    const visits = history(45, low);
+    expect(trend(visits, "haemoconcentration")?.change).toBe("cleared");
+    expect(buildAttention(visits)).toContainEqual(
+      expect.objectContaining({ markerKey: key, value: low, group: "risk", direction: "worsening" }),
+    );
+    expect(trend(history(45, watch), "haemoconcentration")?.change).toBe("cleared");
+  });
+
+  test("high haematocrit keeps the warning for a low swing or a further rise", () => {
+    expect(trend(history(55, low), "haemoconcentration")?.change).toBe("worsening");
+    expect(trend(history(56, higher), "haemoconcentration")?.change).toBe("worsening");
+  });
 });
