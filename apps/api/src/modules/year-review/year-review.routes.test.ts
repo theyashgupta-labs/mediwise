@@ -221,7 +221,7 @@ const engineText = [
   "This review covers 3 reports from 2 labs.",
   "Your score went from 80 to 86.",
   "1 marker moved to a better status.",
-  "1 marker got worse.",
+  "2 markers got worse.",
   "1 marker kept risk status.",
 ];
 
@@ -326,6 +326,7 @@ describe("band movement", () => {
     expect(body.stillAtRisk).toEqual([
       expect.objectContaining({
         markerKey: "hba1c",
+        direction: "worsened",
         from: { value: 6.6, status: "risk", date: "2024-03-09" },
         to: { value: 6.7, status: "risk", date: "2025-03-29" },
       }),

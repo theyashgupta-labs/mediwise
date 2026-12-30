@@ -20,6 +20,8 @@ export const yearReview = {
     title: "Markers that moved",
   },
   risk: {
+    annual: "First and last readings",
+    recent: "Latest two readings",
     title: "Markers still at risk",
     empty: "No marker kept risk status.",
   },

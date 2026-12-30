@@ -309,17 +309,23 @@ export function rowTrendDirection(
   }
   const direction = trendDirection(entry.direction, previous, latest, entry.precision, optimal);
   if (direction !== "improving") return direction;
-  if (latest < previous && sameScale(entry, row.unit, entry.unit)) {
-    const lows = entry.ranges.flatMap(({ watch }) => watch[0] ?? []);
-    const hasLow = optimal.low !== null && optimal.low > 0;
+  if (sameScale(entry, row.unit, entry.unit)) {
     const sexes = new Set(entry.ranges.map(({ sex }) => sex));
     const shared = sexes.has(undefined) || (sexes.has("male") && sexes.has("female"));
-    const floor = hasLow
-      ? urgentLimits[entry.key]?.below?.value
-      : shared
-        ? Math.min(...lows)
-        : undefined;
-    if (lows.length && floor !== undefined && latest < floor) return "worsening";
+    if (latest > previous && optimal.high === null && shared) {
+      const highs = entry.ranges.flatMap(({ watch }) => watch[1] ?? []);
+      if (highs.length && latest > Math.max(...highs)) return "worsening";
+    }
+    if (latest < previous) {
+      const lows = entry.ranges.flatMap(({ watch }) => watch[0] ?? []);
+      const hasLow = optimal.low !== null && optimal.low > 0;
+      const floor = hasLow
+        ? urgentLimits[entry.key]?.below?.value
+        : shared
+          ? Math.min(...lows)
+          : undefined;
+      if (lows.length && floor !== undefined && latest < floor) return "worsening";
+    }
   }
   const status = row.status === "unknown" ? null : row.status;
   if (heldCountKey({ ...row, status, markerKey: entry.key, value: latest })) return "stable";

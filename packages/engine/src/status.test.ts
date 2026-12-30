@@ -377,3 +377,20 @@ test("a held WBC below the urgent floor still worsens", () => {
   const row = { status: null, unit: entry.unit, calibratedLow: 1, calibratedHigh: 10 };
   expect(rowTrendDirection(entry, 20, 1.5, row)).toBe("worsening");
 });
+
+test.each([
+  [0.05, 18, 0.45, null, "risk", "worsening"],
+  [0.05, 18, 0.45, null, "optimal", "worsening"],
+  [8, 0.09, null, 4.12, "risk", "worsening"],
+  [0.05, 2, 0.45, null, "optimal", "improving"],
+  [0.05, 10, 0.45, null, "watch", "improving"],
+  [18, 2, null, 4.12, "optimal", "improving"],
+  [0.01, 0.05, 0.45, null, "risk", "improving"],
+] as const)(
+  "TSH from %s to %s with bounds %s and %s and status %s reads %s",
+  (from, to, calibratedLow, calibratedHigh, status, expected) => {
+    const entry = findMarker("TSH")!;
+    const row = { status, unit: entry.unit, calibratedLow, calibratedHigh };
+    expect(rowTrendDirection(entry, from, to, row)).toBe(expected);
+  },
+);
