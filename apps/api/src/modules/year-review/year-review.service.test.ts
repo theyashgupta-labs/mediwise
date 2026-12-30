@@ -4,6 +4,7 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { listSeries } from "../trends/index.js";
 import {
+  buildYearReview,
   currentYearReviewIntroHash,
   getYearReview,
   writeYearReviewIntro,
@@ -291,6 +292,43 @@ test.each([
     expect(review.stillAtRisk).toEqual([]);
   }
 });
+
+test.each([
+  [11, 15, 14, "risk", "improving"],
+  [10.5, 10.3, 10.4, "watch", "worsening"],
+] as const)(
+  "the review compares %s through %s to %s within %s while Trends reads %s for the last pair",
+  async (start, middle, end, status, direction) => {
+    const reports = [
+      first,
+      { ...first, id: "b", collectedAt: "2025-04-01" },
+      { ...first, id: "c", collectedAt: "2025-05-01" },
+    ];
+    listDoneReports.mockResolvedValueOnce(reports);
+    listMarkerRows.mockResolvedValueOnce(
+      [start, middle, end].map((value, index) => ({
+        reportId: reports[index]!.id,
+        markerKey: "calcium",
+        unit: "mg/dL",
+        calibratedLow: 8.6,
+        calibratedHigh: 10.2,
+        value,
+        status,
+      })),
+    );
+    const loaded = await listSeries("owner", "p");
+    expect(loaded.series).toMatchObject([{ direction }]);
+    const review = buildYearReview(loaded.reports, loaded.series)!;
+    expect(review.moved).toEqual([]);
+    if (status === "risk") {
+      expect(review.stillAtRisk).toMatchObject([
+        { direction: "worsened", from: { value: start }, to: { value: end } },
+      ]);
+    } else {
+      expect(review.stillAtRisk).toEqual([]);
+    }
+  },
+);
 
 test("a recent rise within risk uses the same two readings as Trends", async () => {
   listDoneReports.mockResolvedValueOnce([

@@ -41,8 +41,9 @@ function reading(point: Point) {
  * Allow 13 months before the latest report for late annual tests.
  *
  * @remarks
- * Group same-day reports as one visit and require two visits. Compare only the first and last broadest panels
- * to avoid false drops from narrow tests.
+ * Scores compare the first and last broadest panels to avoid false drops from narrow tests.
+ * Each marker uses its first and last readings in the window, while Trends uses its latest pair.
+ * When the first and latest two readings are at risk, the review also shows recent worsening that the annual comparison misses.
  */
 export function buildYearReview(reports: Loaded["reports"], series: Loaded["series"]) {
   const last = reports.at(-1);
