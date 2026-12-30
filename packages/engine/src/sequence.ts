@@ -565,7 +565,9 @@ function sizedSummary(text: string, cystAlert: boolean) {
 const negativeRenalList = "no calculus, hydronephrosis or collection";
 const renalDimensions = String.raw`(${dimension} ?[x×] ?${dimension} ?[mc]m)`;
 const negativeRenalReports = [
-  new RegExp(`^${negativeRenalList} is seen in the right kidney and it measures ${renalDimensions}$`),
+  new RegExp(
+    `^${negativeRenalList} is seen in the right kidney and it measures ${renalDimensions}$`,
+  ),
   new RegExp(
     `^right kidney measures ${renalDimensions} ${negativeRenalList} is seen ` +
       `left kidney measures ${renalDimensions}$`,
