@@ -18,7 +18,9 @@ jobs:
     needs: check
     if: >-
       ${{ !cancelled() && needs.check.result == 'success' &&
-      github.repository == 'theyashgupta/mediwise' &&
+      github.repository_id == '1415317453' &&
+      (github.repository == 'theyashgupta/mediwise' ||
+      github.repository == 'theyashgupta-labs/mediwise') &&
       (github.event_name != 'push' || needs.check.outputs.deploy == 'true') }}
     concurrency:
       group: deploy-mediwise

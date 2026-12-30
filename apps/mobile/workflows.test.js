@@ -667,7 +667,9 @@ function expectDeployWorkflow(workflow) {
   expect(deploy.split("    runs-on:")[0].trimEnd()).toBe(`    needs: check
     if: >-
       \${{ !cancelled() && needs.check.result == 'success' &&
-      github.repository == 'theyashgupta/mediwise' &&
+      github.repository_id == '1415317453' &&
+      (github.repository == 'theyashgupta/mediwise' ||
+      github.repository == 'theyashgupta-labs/mediwise') &&
       (github.event_name != 'push' || needs.check.outputs.deploy == 'true') }}
     concurrency:
       group: deploy-mediwise
@@ -688,6 +690,10 @@ function expectDeployWorkflow(workflow) {
 }
 
 test("every main push runs checks and only eligible deployments share a queue", () => {
+  const repositoryId = "github.repository_id == '1415317453'";
+  const beforeTransfer = "github.repository == 'theyashgupta/mediwise'";
+  const afterTransfer = "github.repository == 'theyashgupta-labs/mediwise'";
+  const allowedRepositories = `(${beforeTransfer} ||\n      ${afterTransfer})`;
   expectDeployWorkflow(deployWeb);
   rejectsChanges(deployWeb, expectDeployWorkflow, [
     ["[main]", "[dev]"],
@@ -700,6 +706,19 @@ test("every main push runs checks and only eligible deployments share a queue", 
     ["needs: check", "needs: build"],
     ["!cancelled() && ", ""],
     ["needs.check.result == 'success' &&", ""],
+    [`      ${repositoryId} &&\n`, ""],
+    ["'1415317453'", "'1415317454'"],
+    ["'1415317453'", "1415317453"],
+    [`${repositoryId} &&`, `${repositoryId} ||`],
+    [`      ${allowedRepositories} &&\n`, ""],
+    [allowedRepositories, beforeTransfer],
+    [allowedRepositories, afterTransfer],
+    [allowedRepositories, `${beforeTransfer} ||\n      ${afterTransfer}`],
+    [allowedRepositories, "true"],
+    [`${allowedRepositories} &&`, `${allowedRepositories} ||`],
+    ["'theyashgupta/mediwise'", "'unrelated/mediwise'"],
+    ["'theyashgupta-labs/mediwise'", "'unrelated/mediwise'"],
+    [afterTransfer, "$& || github.repository == 'unrelated/mediwise'"],
     ["github.repository ==", "github.repository !="],
     ["github.event_name !=", "github.event_name =="],
     ["needs.check.outputs.deploy", "needs.check.outputs.web"],
