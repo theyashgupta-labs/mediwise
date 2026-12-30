@@ -292,6 +292,41 @@ describe("buildContext", () => {
     expect([...refs.keys()].some((ref) => ref.includes("Unmapped"))).toBe(false);
   });
 
+  test.each(["hba1c", "retired_key", null])(
+    "the follow-up for %s uses current copy in the prompt and citation",
+    (markerKey) => {
+      const data = snapshot();
+      const row = { ...data.followUps[0]!, markerKey, nextAction: "Aspirin 75 mg." };
+      data.followUps = [row];
+      const { text, refs } = buildContext(data);
+      const next =
+        markerKey === "hba1c"
+          ? "Book a retest in 8 to 12 weeks. Take both reports to your doctor."
+          : "Ask your doctor to read the full report.";
+      const fact = `U:1 ${row.title}. ${row.why} ${next}`;
+      expect(text).toContain(fact);
+      expect(text).not.toContain(row.nextAction);
+      expect(refs.get("U:1")).toMatchObject({
+        fact,
+        text: `${row.why} ${next}`,
+        cite: { target: row.id, reportId: yearlyId },
+      });
+      expect(refs.get("U:1")?.numbers).not.toContain(75);
+    },
+  );
+
+  test("a measure step without a key still has a citation", () => {
+    const data = snapshot();
+    const row = { ...data.followUps[1]!, markerKey: null, nextAction: "Aspirin 75 mg." };
+    data.followUps = [row];
+    const { text, refs } = buildContext(data);
+    expect(text).toContain(
+      "U:2 Measure ApoB. It was not measured. Ask your doctor to read the full report.",
+    );
+    expect(refs.get("U:2")?.cite.target).toBe(row.id);
+    expect(text).not.toContain(row.nextAction);
+  });
+
   test("the engine block shows the newest report on the broadest score scale", () => {
     const { text } = buildContext(snapshot());
     expect(text).toContain("MediWise summary of R3 (4 Aug 2025):");
