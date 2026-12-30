@@ -1855,9 +1855,8 @@ describe("critical rows in the report verdict", () => {
     );
     expect(output.markers[0]?.value).toBe(8);
     expect(verdictCaveats(output.verdict)).toContain("See a doctor today about Hb 5 g/dL.");
-    expect(localizeVerdict(output.verdict, "hi")).toContain(
-      "Hb 5 g/dL के बारे में आज ही डॉक्टर से मिलें।",
-    );
+    const hindi = localizeVerdict(output.verdict, "hi");
+    expect(hindi).toContain("Hb 5 g/dL के बारे में आज ही डॉक्टर से मिलें।");
     expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
   });
 
@@ -1873,9 +1872,8 @@ describe("critical rows in the report verdict", () => {
     const repeat = { ...critical, value: 50, unit: "g/L" };
     const { verdict } = read(normal, repeat, repeat);
     expect(verdict.match(/See a doctor today about Hb 50 g\/L\./g)).toHaveLength(1);
-    expect(localizeVerdict(verdict, "hi")).toContain(
-      "Hb 50 g/L के बारे में आज ही डॉक्टर से मिलें।",
-    );
+    const hindi = localizeVerdict(verdict, "hi");
+    expect(hindi).toContain("Hb 50 g/L के बारे में आज ही डॉक्टर से मिलें।");
   });
 
   test("an urgent primary does not hide a distinct critical repeat", () => {
@@ -1938,7 +1936,8 @@ describe("critical repeat labels", () => {
   ])("%s gives no blood warning", (rawName) => {
     const row = { ...potassium, rawName, value: 40 };
     expect(read(potassium, row)).not.toContain("See a doctor today");
-    expect(read(potassium, { ...row, markerKey: "potassium" })).not.toContain("See a doctor today");
+    const keyed = { ...row, markerKey: "potassium" };
+    expect(read(potassium, keyed)).not.toContain("See a doctor today");
   });
 
   test.each(["Sodium (Ur)", "Sodium (Spot)"])("%s stays separate from blood sodium", (rawName) => {
@@ -2012,9 +2011,8 @@ describe("critical repeat labels", () => {
   test("a period in a printed label keeps the warning intact", () => {
     const verdict = read(creatinine, { ...creatinine, rawName: "S. Creatinine", value: 9 });
     expect(verdictCaveats(verdict)).toContain("See a doctor today about S.Creatinine 9 mg/dL.");
-    expect(localizeVerdict(verdict, "hi")).toContain(
-      "S.Creatinine 9 mg/dL के बारे में आज ही डॉक्टर से मिलें।",
-    );
+    const hindi = localizeVerdict(verdict, "hi");
+    expect(hindi).toContain("S.Creatinine 9 mg/dL के बारे में आज ही डॉक्टर से मिलें।");
   });
 });
 
