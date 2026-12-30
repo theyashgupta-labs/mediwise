@@ -29,7 +29,10 @@ for (const [Root, Title, Default, Content, Trigger] of [
         </Default>
       </Root>,
     );
-    const markup = screen.getByRole("button", { name: "Close" }).outerHTML;
+    const original = screen.getByRole("button", { name: "Close" });
+    original.classList.remove("focus-visible:ring-ring/50");
+    original.classList.add("focus-visible:ring-ring");
+    const markup = original.outerHTML;
     view.unmount();
     const wrapped = (showCloseButton?: boolean) => (
       <Root open>
@@ -40,7 +43,9 @@ for (const [Root, Title, Default, Content, Trigger] of [
     );
     const overlay = render(wrapped());
     try {
-      expect(screen.getByRole("button", { name: "Close" }).outerHTML).toBe(markup);
+      const close = screen.getByRole("button", { name: "Close" });
+      expect(close.classList).toContain("focus-visible:ring-ring");
+      expect(close.outerHTML).toBe(markup);
       await setLocale("hi");
       expect(await screen.findByRole("button", { name: "बंद करें" })).toBeTruthy();
       overlay.rerender(wrapped(false));

@@ -9,7 +9,11 @@ function CloseButton({ close: Close }: { close: typeof DialogClose }) {
   const t = useT();
   return (
     <Close asChild>
-      <Button variant="ghost" className="absolute top-4 right-4" size="icon-sm">
+      <Button
+        variant="ghost"
+        className="absolute top-4 right-4 focus-visible:ring-ring"
+        size="icon-sm"
+      >
         <XIcon />
         <span className="sr-only">{t.common.close}</span>
       </Button>

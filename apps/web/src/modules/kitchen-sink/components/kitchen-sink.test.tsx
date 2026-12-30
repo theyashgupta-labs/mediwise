@@ -18,6 +18,9 @@ test("both themes name the tab list and nest the sample headings", async () => {
   expect(
     screen.getAllByRole("tablist", { name: "Tabs, Progress, Separator and Skeleton" }),
   ).toHaveLength(2);
+  for (const tab of screen.getAllByRole("tab")) {
+    expect(tab.classList).toContain("focus-visible:ring-ring");
+  }
   expect(screen.getByRole("heading", { level: 1, name: "Kitchen sink" })).toBeTruthy();
   for (const name of ["Blood panel", "Reports", "Sunrise Diagnostics", "No reports yet"]) {
     expect(screen.getAllByRole("heading", { level: 4, name })).toHaveLength(2);
