@@ -219,7 +219,11 @@ test("a worsening fall in glucose cannot clear the lipid triad", () => {
     row("glucose_fasting", 125, "watch", null, 100),
   ];
   const after = [row("glucose_fasting", 50, "optimal", null, 100)];
-  expect(trend("metabolic_lipid_triad", before, after)?.change).toBe("stable");
+  expect(trend("metabolic_lipid_triad", before, after)).toMatchObject({
+    change: "worsening",
+    crossedRange: true,
+    matched: [{ markerKey: "glucose_fasting", value: 50, reportId: "b" }],
+  });
 });
 
 test("a continuing bone pattern keeps its description after a calcium reversal", () => {
