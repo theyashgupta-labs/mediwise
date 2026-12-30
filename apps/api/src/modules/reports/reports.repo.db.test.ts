@@ -1026,6 +1026,73 @@ test("deleting a visit replaces encrypted comparisons and clears translations an
   ]);
 });
 
+test.each([
+  { choice: "the newer upload within a millisecond", tied: false },
+  { choice: "the larger report id when upload times match", tied: true },
+])("deletion compares against $choice", async ({ tied }) => {
+  const { userId, profileId, id } = await draft();
+  const cipher = await cipherFor(userId);
+  const current = randomUUID();
+  const ids = [randomUUID(), randomUUID()].sort();
+  const selected = ids[tied ? 1 : 0]!;
+  const other = ids[tied ? 0 : 1]!;
+  const report = { profileId, sourceKind: "pdf" as const, status: "done" as const };
+  const earlier = { ...report, collectedAt: "2024-03-10" };
+  const first = sql`timestamptz '2024-03-10 10:00:00.123100+00'`;
+  const second = sql`timestamptz '2024-03-10 10:00:00.123900+00'`;
+  await db
+    .update(reports)
+    .set({ status: "done", collectedAt: "2024-09-10" })
+    .where(eq(reports.id, id));
+  await db.insert(reports).values([
+    { ...earlier, id: other, createdAt: first },
+    { ...earlier, id: selected, createdAt: tied ? first : second },
+    {
+      ...report,
+      id: current,
+      collectedAt: "2025-02-10",
+      doctorQuestions: cipher.encryptJson(["Why did my blood pressure rise from 130 mmHg?"]),
+    },
+  ]);
+  const marker = {
+    markerKey: "systolic_bp",
+    rawName: "Systolic blood pressure",
+    unit: "mmHg",
+    status: "watch" as const,
+    calibratedHigh: 119,
+  };
+  await db.insert(reportMarkers).values([
+    { ...marker, reportId: other, value: 138 },
+    { ...marker, reportId: selected, value: 132 },
+    { ...marker, reportId: id, value: 130 },
+    { ...marker, reportId: current, value: 138 },
+  ]);
+  await db.insert(findings).values({
+    reportId: current,
+    kind: "change",
+    severity: "watch",
+    title: cipher.encrypt("Systolic blood pressure rose from 130 mmHg"),
+    body: cipher.encrypt("It increased to 138 mmHg."),
+    citedKeys: ["systolic_bp"],
+    citedStudyIds: [],
+    rank: 0,
+  });
+
+  await deleteReportById(userId, id);
+
+  expect(await listFindings(current)).toMatchObject([
+    {
+      kind: "change",
+      severity: "watch",
+      title: expect.stringMatching(/worsening: 132 mmHg.*138 mmHg/),
+    },
+  ]);
+  const row = await rawReport(current);
+  expect(cipher.decryptJson<string[]>(row.doctorQuestions)).toEqual([
+    expect.stringContaining("went from 132 mmHg to 138 mmHg"),
+  ]);
+});
+
 test("a save that used a deleted visit leaves the report untouched", async () => {
   const { id } = await draft();
   const before = await rawReport(id);

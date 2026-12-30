@@ -3,6 +3,7 @@ import { db } from "../../db/client.js";
 import {
   doneReportsOf,
   markerLabName,
+  readingPosition,
   reportFileNames,
   reportPageFiles,
 } from "../../db/fragments.js";
@@ -81,7 +82,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
           doneReportsOf(ownerUserId, profileId),
           markerKey ? eq(reportMarkers.markerKey, markerKey) : isNotNull(reportMarkers.markerKey),
         ),
-      ),
+      )
+      .orderBy(reportDate, asc(reports.id), readingPosition(reportMarkers)),
     db
       .select({
         reportId: studies.reportId,
@@ -106,7 +108,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
           doneReportsOf(ownerUserId, profileId),
           markerKey ? eq(studyMeasurements.key, markerKey) : undefined,
         ),
-      ),
+      )
+      .orderBy(reportDate, asc(reports.id), readingPosition(studyMeasurements)),
   ]);
   return [...markers, ...measurements];
 }
