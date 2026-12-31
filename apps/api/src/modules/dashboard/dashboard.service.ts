@@ -251,7 +251,7 @@ async function buildOverview(
         if (date && conflicts.add(row.markerKey, row.unit, date)) clearedPatterns.add(key);
       }
     },
-    gaps,
+    hideClearances ? undefined : gaps,
   );
   const sugar = trends.find(({ key }) => key === "prediabetes");
   if (sugar && !sugar.bloodSugarRisk && sugar.change !== "cleared") {

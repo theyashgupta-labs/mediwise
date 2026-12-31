@@ -1416,6 +1416,42 @@ test.each([true, false])(
   },
 );
 
+test("an unreadable lab range hides pattern improvement across an unchecked report", async () => {
+  const first = {
+    ...glucoseOnly("first", "2026-06-10"),
+    verdict: "Lab ranges that we could not read: 1.",
+  };
+  const gap = glucoseOnly("gap", "2026-06-11");
+  const last = glucoseOnly("last", "2026-06-12");
+  store.reports.push(last, gap, first);
+
+  const hemoglobin = banded("hemoglobin", 8, "risk", [13, 17]);
+  const iron = [
+    { ...banded("ferritin", 10, "risk", [30, 150]), unit: "ng/mL" },
+    { ...banded("mcv", 70, "watch", [80, 100]), unit: "fL" },
+  ];
+  store.markers.set(first.id, [{ ...hemoglobin, unit: "gm%" }, ...iron]);
+  store.historyRows.set(gap.id, [
+    {
+      ...hemoglobin,
+      value: 14,
+      unit: "gm%",
+      status: null,
+      calibratedLow: null,
+      calibratedHigh: null,
+    },
+  ]);
+  store.markers.set(last.id, [
+    { ...hemoglobin, value: 12, unit: "g/dL", status: "watch" },
+    ...iron,
+  ]);
+
+  const { patterns } = await body();
+  expect(patterns).toContainEqual(
+    expect.objectContaining({ key: "iron_deficiency_anaemia", change: null }),
+  );
+});
+
 test("a clearance replaced by HbA1c risk leaves no old glucose conflict", async () => {
   const earlier = glucoseOnly("earlier", "2026-06-10");
   const alternate = glucoseOnly("alternate", earlier.date);
