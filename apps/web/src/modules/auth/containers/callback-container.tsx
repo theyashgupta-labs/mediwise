@@ -14,11 +14,7 @@ export function CallbackContainer() {
   if (!timedOut) return <LoadingState variant="page" />;
 
   return (
-    <main
-      className="grid min-h-svh place-items-center p-4"
-      role="alert"
-      data-callback-recovery=""
-    >
+    <main className="grid min-h-svh place-items-center p-4" role="alert" data-callback-recovery="">
       <AuthCard title={t.callbackTimedOut}>
         <Button asChild size="lg">
           <Link to="/login" replace state={{ signInRequired: true }}>
