@@ -408,7 +408,7 @@ async function summarizeEpisode(
   }
 
   const sentences = await draft();
-  const latest = await validateEpisode(userId, id);
+  const latest = await reloadEpisodeWithoutPaidCall(userId, id);
   const latestInput = summaryInput(latest);
   const members = new Set(reportIds);
   const unchanged =
@@ -421,8 +421,7 @@ async function summarizeEpisode(
   };
 }
 
-/** Retry the read locally because retrying the GET could pay for another summary. */
-async function validateEpisode(userId: string, id: string) {
+async function reloadEpisodeWithoutPaidCall(userId: string, id: string) {
   try {
     return await loadEpisode(userId, id);
   } catch (error) {
