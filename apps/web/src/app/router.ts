@@ -10,6 +10,7 @@ import {
   accountOwner,
   identifyAccount,
   startNewAccount,
+  storedUserId,
   watchAccount,
 } from "@/common/utils/account-generation";
 import { tryStorage } from "@/common/utils/try-storage";
@@ -18,6 +19,7 @@ import { supabase } from "@/lib/supabase";
 import { clearAskDraft } from "@/modules/assistant";
 import { clearExpiredShare, clearSharedFiles } from "@/modules/reports";
 import { routeTree } from "@/routeTree.gen";
+import { setAccountRecovery } from "./account-recovery";
 
 const landingUrl = new URL(location.href);
 if (adoptLangParam(landingUrl)) history.replaceState(history.state, "", landingUrl);
@@ -36,16 +38,8 @@ router.subscribe("onBeforeNavigate", ({ toLocation }) => {
   if (toLocation.pathname !== "/ask") clearAskDraft();
 });
 
-router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-  if (document.documentElement.style.opacity === "0" && toLocation.pathname !== "/login") return;
-  if (
-    watchAccount().signal.aborted &&
-    (toLocation.pathname === "/login" || fromLocation?.pathname !== toLocation.pathname)
-  ) {
-    dismissAccountToasts();
-    startNewAccount(accountOwner);
-    if (toLocation.pathname !== "/login") void queryClient.resetQueries();
-  }
+router.subscribe("onResolved", () => {
+  if (watchAccount().signal.aborted) dismissAccountToasts();
 });
 
 export function showStartupLoading(app: typeof router) {
@@ -101,7 +95,12 @@ function waitForSignIn(dismissed: (string | number)[]) {
 
   function replace() {
     stopWaiting();
-    location.replace("/login");
+    const retry = () => location.replace("/login");
+    reloadTimer = window.setTimeout(() => {
+      setAccountRecovery({ messageKey: "loginStalled", retry });
+      document.documentElement.style.opacity = "";
+    }, 15_000);
+    retry();
   }
 
   function reveal() {
@@ -112,6 +111,7 @@ function waitForSignIn(dismissed: (string | number)[]) {
       return;
     }
     stopWaiting();
+    if (watchAccount().signal.aborted) startNewAccount(accountOwner);
     showPage();
   }
 
@@ -142,12 +142,24 @@ function reloadAccount(id: string) {
   const dismissed = dropAccountData(id);
   queryClient.clear();
   window.clearTimeout(reloadTimer);
-  reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
+  if (document.documentElement.style.opacity === "0") {
+    reloadTimer = window.setTimeout(() => showSignIn(dismissed), 10_000);
+  } else {
+    setAccountRecovery({ messageKey: "accountChanged", retry: reloadPage });
+  }
+  reloadPage();
+}
+
+function reloadPage() {
   if (location.pathname === "/ask") location.replace("/ask");
   else location.reload();
 }
 
 function signedOut() {
+  if (navigator.onLine === false) {
+    cachedUserId ??= accountOwner ?? undefined;
+    document.documentElement.style.opacity = "0";
+  }
   const departure = Symbol();
   leaving = departure;
   const dismissed = dropAccountData();
@@ -156,10 +168,15 @@ function signedOut() {
     if (leaving !== departure) return;
     leaving = undefined;
     dismissAccountToasts();
-    if (!accountOwner) queryClient.clear();
+    if (!accountOwner) {
+      queryClient.clear();
+      if (router.state.location.pathname === "/login") setAccountRecovery();
+    }
     clearCrumbLabels();
   });
 }
+
+supabase.auth.onStaleSignOut = reloadAccount;
 
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_OUT") return signedOut();
@@ -169,12 +186,6 @@ supabase.auth.onAuthStateChange((event, session) => {
   }
   void clearExpiredShare();
 });
-
-function storedUserId(value: string | null) {
-  if (!value) return;
-  const id: unknown = tryStorage(() => JSON.parse(value)?.user?.id, undefined);
-  return typeof id === "string" && id ? id : undefined;
-}
 
 window.addEventListener("storage", ({ key, newValue }) => {
   if (key !== supabase.auth.sessionStorageKey) return;
@@ -186,12 +197,14 @@ window.addEventListener("storage", ({ key, newValue }) => {
 let cachedUserId: string | undefined;
 
 function showPage() {
+  setAccountRecovery();
   cachedUserId = undefined;
   document.documentElement.style.opacity = "";
 }
 
 window.addEventListener("pagehide", ({ persisted }) => {
   cancelWait?.();
+  window.clearTimeout(reloadTimer);
   if (!persisted) return;
   cachedUserId ??= accountOwner ?? undefined;
   document.documentElement.style.opacity = "0";
