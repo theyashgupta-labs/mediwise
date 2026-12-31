@@ -388,7 +388,6 @@ async function loadSeries(userId: string, profileId: string, includeConflicts: b
   return { reports: ordered, series, readings };
 }
 
-/** Year Review uses stored order to keep its comparison and intro cache inputs stable. */
 export async function listSeries(userId: string, profileId: string) {
   const { reports, series } = await loadSeries(userId, profileId, false);
   return { reports, series };
