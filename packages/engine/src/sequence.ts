@@ -1807,8 +1807,10 @@ export function settleFinding(
       const oppositeSide =
         directions.size === 1 ? (directions.has("right") ? "left" : "right") : undefined;
       if (
-        [match.findings, match.impression, match.result].some((text) =>
-          blocksCystSettlement(text, oppositeSide) || hasUnresolvedRenalFinding(text, oppositeSide),
+        [match.findings, match.impression, match.result].some(
+          (text) =>
+            blocksCystSettlement(text, oppositeSide) ||
+            hasUnresolvedRenalFinding(text, oppositeSide),
         )
       ) {
         return undefined;
