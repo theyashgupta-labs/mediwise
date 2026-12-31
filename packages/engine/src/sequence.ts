@@ -849,6 +849,49 @@ function blocksCystSettlement(text: string | null | undefined, oppositeSide: str
   return false;
 }
 
+const currentStructureLoss = new RegExp(
+  String.raw`^${kidneySubject} (?:a )?loss of its normal structure\.?$`,
+);
+const haematomaLocation = String.raw` in (?:the )?${side} kidney`;
+const currentRenalHaematoma = new RegExp(
+  String.raw`^(?:the |an? )?(?:(${cystMeasurement}) )?(?:${side} renal )?ha?ematoma` +
+    String.raw`(?:${haematomaLocation})? (?:has (?:only )?partially resolved|` +
+    String.raw`remains(?: visible)?|persists|is still seen|still measures (${measuredAxis}))` +
+    String.raw`(?:${haematomaLocation})?\.?$`,
+);
+
+function hasUnresolvedRenalFinding(
+  text: string | null | undefined,
+  oppositeSide: string | undefined,
+) {
+  if (!text) return false;
+  const sentences = sentencesOf([text.toLowerCase().replace(/\s+/g, " ")]);
+  for (const [index, sentence] of sentences.entries()) {
+    const next = sentences[index + 1];
+    const clauses = sentence.split(/;|\bbut\b/);
+    for (const [position, part] of clauses.entries()) {
+      const clause = part.trim();
+      const directions = sides(clause, []);
+      if (directions.length === 1 && directions[0] === oppositeSide) continue;
+      if (currentStructureLoss.test(clause)) return true;
+
+      const haematoma = currentRenalHaematoma.exec(clause);
+      const size = haematoma?.[2] ?? haematoma?.[1];
+      if (size && directions.length && largestMm(size) >= cystLimit) return true;
+      if (
+        position === clauses.length - 1 &&
+        compressedCortex.test(clause) &&
+        next &&
+        completeContinuation.test(next) &&
+        largestMm(next) >= cystLimit
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function firstFindingEnd(sentence: string, pattern: RegExp) {
   let start = 0;
   for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
@@ -1764,8 +1807,10 @@ export function settleFinding(
       const oppositeSide =
         directions.size === 1 ? (directions.has("right") ? "left" : "right") : undefined;
       if (
-        [match.findings, match.impression, match.result].some((text) =>
-          blocksCystSettlement(text, oppositeSide),
+        [match.findings, match.impression, match.result].some(
+          (text) =>
+            blocksCystSettlement(text, oppositeSide) ||
+            hasUnresolvedRenalFinding(text, oppositeSide),
         )
       ) {
         return undefined;

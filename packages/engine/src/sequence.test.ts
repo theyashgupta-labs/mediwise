@@ -856,6 +856,74 @@ describe("linked scans", () => {
     expect(kidneySettlement(report.findings, cystAlert)?.state ?? "open").toBe(report.expected);
   });
 
+  test.each([
+    { size: 30, expected: "open" },
+    { size: 29, expected: "settled" },
+  ])("the right renal cyst alert is $expected for a $size mm haematoma", ({ size, expected }) => {
+    const text = `The ${size} mm haematoma remains in the right kidney.`;
+    expect(kidneySettlement(text, cystAlert)?.state ?? "open").toBe(expected);
+  });
+
+  const additionalSizedReports = [
+    "No hydronephrosis but the right renal cortex is compressed. It measures\n45 mm.",
+    ...["haematoma", "hematoma"].flatMap((noun) => [
+      `The 8 mm ${noun} has nearly resolved but ` +
+        `the 45 mm right renal ${noun} has only\npartially resolved.`,
+      ...["remains", "persists", "is still seen", "remains visible"].map(
+        (verb) => `The 45 mm ${noun} ${verb}\nin the right kidney.`,
+      ),
+      `The ${noun} in the right kidney still measures\n45 mm.`,
+      `The ${noun} still measures 45 mm\nin the right kidney.`,
+      `The right renal ${noun} still measures\n45 mm.`,
+    ]),
+  ];
+
+  test.each(additionalSizedReports.flatMap((text) => [text.replace("\n", " "), text]))(
+    "a large finding keeps the right renal cyst alert open for %j",
+    (text) => {
+      expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+      expect(kidneySettlement(text.replace("45 mm", "8 mm"), cystAlert)?.state).toBe("settled");
+      expect(kidneySettlement(text.replace("right", "left"), cystAlert)?.state).toBe("settled");
+    },
+  );
+
+  test.each([" ", "\n"])(
+    "current structure loss keeps the right renal cyst alert open with %j",
+    (gap) => {
+      const text = `The right kidney shows a loss of its normal${gap}structure.`;
+      expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+      expect(kidneySettlement(text.replace("right", "left"), cystAlert)?.state).toBe("settled");
+    },
+  );
+
+  test.each(
+    [
+      "The right kidney shows no loss of its normal\nstructure.",
+      "The right kidney shows no evidence of\nloss of its normal structure.",
+      "No evidence of\nloss of its normal structure in the right kidney.",
+      "The right kidney previously showed a loss of its normal\nstructure.",
+      "History of a loss of its normal structure\nin the right kidney.",
+      ...["haematoma", "hematoma"].flatMap((noun) => [
+        `The 45 mm ${noun} was previously seen\nin the right kidney.`,
+        `History of a 45 mm ${noun}\nin the right kidney.`,
+      ]),
+    ].flatMap((text) => [text.replace("\n", " "), text]),
+  )("negated or historical findings allow the right renal cyst alert to settle for %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)?.state).toBe("settled");
+  });
+
+  test.each([
+    "The 8 mm haematoma has nearly resolved on the left and\n" +
+      "the 45 mm right renal haematoma has only partially resolved.",
+    "The right renal haematoma has partially resolved but the right renal cortex is compressed " +
+      "by it. It measures 45 mm.",
+    "No loss of normal structure in either kidney; the right renal haematoma still measures 45 mm.",
+    "The right renal haematoma has nearly resolved and now measures 8 mm, previously 45 mm; " +
+      "its length is still 40 mm.",
+  ])("an existing finding keeps the right renal cyst alert open for %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+  });
+
   const completelyResolved = "The previously seen 45 mm collection has completely resolved.";
   const smallCollection = "A collection measures 8 mm in depth.";
 
