@@ -4,7 +4,13 @@ import {
   isFlaggedOptimal,
   seriesOf,
 } from "../attention.js";
-import { bloodSugarKeys, catalogByKey, patternText, withFreeT4Warning } from "../catalog/index.js";
+import {
+  bloodSugarKeys,
+  catalogByKey,
+  patternText,
+  withFerritinWarning,
+  withFreeT4Warning,
+} from "../catalog/index.js";
 import { heldCountKey, round, sameScale } from "../normalise.js";
 import { roundsToNoChange, rowTrendDirection, storedDeviation, trendDirection } from "../status.js";
 import type {
@@ -409,7 +415,9 @@ function comparePatterns(
       } else if (withoutFlags?.has(match.key) || !improved) {
         current.set(match.key, { ...withReports(match, previous), change: "stable" });
       } else if (!cleared.has(match.key)) {
-        cleared.set(match.key, { ...withReports(match, previous), change: "cleared" });
+        const trend = { ...withReports(match, previous), change: "cleared" as const };
+        const prior = previous.get("ferritin")?.flagged ? withFerritinWarning(trend) : trend;
+        cleared.set(match.key, prior);
       }
     }
   }
