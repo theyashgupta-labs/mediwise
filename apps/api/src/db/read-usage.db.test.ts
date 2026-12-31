@@ -384,7 +384,7 @@ test("the preflight counts malformed job usage that 0037 would retain", async ()
   const { id, reportId } = await fixture();
   const usage = { extract: { unrecordedCalls: "ExamplePatient" } };
   const transaction = db.transaction(async (tx) => {
-    // Setup migrates to the latest version. Restore the 0036 functions inside the rollback.
+    /** Setup migrates to the latest version. Restore the 0036 functions inside the rollback. */
     for (const name of ["read_usage_numbers", "keep_read_usage"]) {
       const definition = migrationStatements("0036_read_usage").find((statement) =>
         statement.trimStart().startsWith(`CREATE FUNCTION public.${name}(`),
