@@ -43,6 +43,7 @@ vi.mock("@capgo/capacitor-share-target", () => ({
 const light = { media: "(prefers-color-scheme: light)", content: "#FBFAF7" };
 const dark = { media: "(prefers-color-scheme: dark)", content: "#181715" };
 const observe = vi.fn();
+const disconnect = vi.fn();
 let changed: () => void;
 let scheme: EventTarget & { matches: boolean };
 let overlay: string | undefined;
@@ -85,6 +86,7 @@ beforeEach(() => {
         changed = callback;
       }
       observe = observe;
+      disconnect = disconnect;
     },
   );
   vi.stubGlobal(
@@ -460,48 +462,107 @@ test.each(["open", "put", "missing"])(
   },
 );
 
-test.each([
-  ["en", "absent", "MediWise is loading.", "MediWise could not load.", "Try again"],
-  ["hi", "absent", "MediWise खुल रहा है।", "MediWise नहीं खुल सका।", "फिर से कोशिश करें"],
-  ["en", "initial", "MediWise is loading.", "MediWise could not load.", "Try again"],
-  ["en", "delayed", "MediWise is loading.", "MediWise could not load.", "Try again"],
-])(
-  "launch keeps the %s retry until the route renders with the toaster %s",
-  async (lang, timing, loading, error, retry) => {
-    vi.useFakeTimers();
-    const toaster = { matches: (selector: string): boolean => selector === "section[aria-live]" };
-    const root = {
-      children: timing === "initial" ? [toaster] : [],
-      get childElementCount() {
-        return this.children.length;
-      },
-      after: vi.fn(),
-    };
-    const message = { style: {}, setAttribute: vi.fn(), remove: vi.fn(), append: vi.fn() };
-    const button = { style: {}, onclick: vi.fn() };
-    Object.assign(document, {
+const launchCopy = [
+  {
+    lang: "en",
+    loading: "MediWise is loading.",
+    error: "MediWise could not load.",
+    retry: "Try again",
+  },
+  {
+    lang: "hi",
+    loading: "MediWise खुल रहा है।",
+    error: "MediWise नहीं खुल सका।",
+    retry: "फिर से कोशिश करें",
+  },
+];
+
+const toaster = { matches: (selector: string) => selector === "section[aria-live]" };
+
+function launchSkeleton() {
+  const status = { role: "status", "aria-live": "polite" };
+  const placeholders = [{ "data-slot": "skeleton" }];
+  const child = {
+    matches: (selector: string) =>
+      selector === 'div[role="status"][aria-live="polite"]' &&
+      status.role === "status" &&
+      status["aria-live"] === "polite",
+    querySelector: (selector: string) =>
+      selector === '[data-slot="skeleton"]'
+        ? (placeholders.find((placeholder) => placeholder["data-slot"] === "skeleton") ?? null)
+        : null,
+  };
+  return { child, status, placeholders };
+}
+
+function launch(
+  lang: string,
+  children: { matches: (selector: string) => boolean }[] = [],
+  pathname = "/",
+) {
+  vi.useFakeTimers();
+  const root = { children, after: vi.fn() };
+  const createButton = () => ({ style: {}, onclick: vi.fn() });
+  const button = createButton();
+  const createRetry = vi.fn(createButton).mockReturnValueOnce(button);
+  let textContent = "";
+  const message = {
+    style: {},
+    setAttribute: vi.fn(),
+    remove: vi.fn(),
+    button: undefined as typeof button | undefined,
+    append(child: typeof button) {
+      this.button = child;
+    },
+    get textContent() {
+      return textContent;
+    },
+    set textContent(value: string) {
+      textContent = value;
+      this.button = undefined;
+    },
+  };
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      readyState: "loading",
       documentElement: { lang },
       querySelector: (selector: string) => (selector === "#root" ? root : null),
-      createElement: (tag: string) => (tag === "button" ? button : message),
-    });
-    Object.assign(location, { reload: vi.fn() });
-    vi.stubGlobal(
-      "MutationObserver",
-      class {
-        observe() {}
-        disconnect() {}
-        constructor(callback: () => void) {
-          changed = callback;
-        }
-      },
-    );
-    await import("./bridge");
-    Object.assign(document, { readyState: "interactive" });
-    document.dispatchEvent(new Event("readystatechange"));
+      createElement: (tag: string) => (tag === "button" ? createRetry() : message),
+    }),
+  );
+  vi.stubGlobal("location", {
+    origin: "https://localhost",
+    pathname,
+    assign: vi.fn(),
+    replace: vi.fn(),
+    reload: vi.fn(),
+  });
+  return {
+    root,
+    message,
+    button,
+    async start() {
+      await import("./bridge");
+      Object.assign(document, { readyState: "interactive" });
+      document.dispatchEvent(new Event("readystatechange"));
+    },
+  };
+}
+
+test.each(
+  launchCopy.flatMap((copy) =>
+    ["absent", "initial", "delayed"].map((timing) => ({ ...copy, timing })),
+  ),
+)(
+  "launch shows the $lang retry and reloads once per tap with the toaster $timing",
+  async ({ lang, loading, error, retry, timing }) => {
+    const { root, message, button, start } = launch(lang, timing === "initial" ? [toaster] : []);
+    await start();
     await vi.advanceTimersByTimeAsync(3000);
     expect(root.after).toHaveBeenCalledWith(message);
     expect(message.setAttribute).toHaveBeenCalledWith("role", "status");
-    expect(message).toMatchObject({ textContent: loading });
+    expect(message.textContent).toBe(loading);
     if (timing === "delayed") {
       root.children.push(toaster);
       changed();
@@ -509,17 +570,353 @@ test.each([
     expect(message.remove).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(12_000);
     expect(message.remove).not.toHaveBeenCalled();
-    expect(message).toMatchObject({ textContent: error });
-    expect(message.append).toHaveBeenCalledWith(button);
+    expect(message.textContent).toBe(error);
+    expect(message.button).toBe(button);
     expect(button).toMatchObject({
       textContent: retry,
       style: { minHeight: "48px", minWidth: "48px" },
     });
     button.onclick();
     expect(location.reload).toHaveBeenCalledOnce();
-    root.children.push({ matches: () => false });
+  },
+);
+
+test.each(["initial", "delayed"])(
+  "the %s launch skeleton keeps the original loading and retry deadlines",
+  async (timing) => {
+    const { child } = launchSkeleton();
+    const { root, message, button, start } = launch("en", timing === "initial" ? [child] : []);
+    await start();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(root.after).not.toHaveBeenCalled();
+    if (timing === "delayed") {
+      root.children.push(child, toaster);
+      changed();
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+    expect(message.textContent).toBe("MediWise is loading.");
+    await vi.advanceTimersByTimeAsync(11_999);
     changed();
-    expect(message.remove).toHaveBeenCalledOnce();
+    expect(message.button).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(message.remove).not.toHaveBeenCalled();
+    expect(message.button).toBe(button);
+  },
+);
+
+test.each([
+  {
+    change: "placeholder removal",
+    endSkeleton: ({ placeholders }: ReturnType<typeof launchSkeleton>) => placeholders.pop(),
+  },
+  {
+    change: "a role change",
+    endSkeleton: ({ status }: ReturnType<typeof launchSkeleton>) => {
+      status.role = "alert";
+    },
+  },
+  {
+    change: "an aria-live change",
+    endSkeleton: ({ status }: ReturnType<typeof launchSkeleton>) => {
+      status["aria-live"] = "off";
+    },
+  },
+  {
+    change: "a data-slot change",
+    endSkeleton: ({ placeholders }: ReturnType<typeof launchSkeleton>) => {
+      placeholders[0]!["data-slot"] = "content";
+    },
+  },
+])("launch clears its UI when $change ends the skeleton in place", async ({ endSkeleton }) => {
+  const skeleton = launchSkeleton();
+  const { root, message, start } = launch("en", [skeleton.child, toaster]);
+  await start();
+  expect(observe).toHaveBeenCalledExactlyOnceWith(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["role", "aria-live", "data-slot"],
+  });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  endSkeleton(skeleton);
+  changed();
+  expect(message.remove).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(root.children).toEqual([skeleton.child, toaster]);
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(message.button).toBeUndefined();
+});
+
+test("a route replacing the skeleton clears a visible launch retry", async () => {
+  const { child } = launchSkeleton();
+  const { root, message, button, start } = launch("en", [child, toaster]);
+  await start();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  expect(message.button).toBe(button);
+
+  const click = button.onclick;
+  const route = { matches: (selector: string) => selector === "main" };
+  root.children.splice(0, 1, route);
+  changed();
+  expect(root.children).toEqual([route, toaster]);
+  expect(message.remove).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+
+  click();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(location.reload).not.toHaveBeenCalled();
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  expect(message.button).toBeUndefined();
+});
+
+test.each([
+  { route: "a page with a nested skeleton", matches: ["div"], nestedSkeleton: true },
+  { route: "a route error", matches: ["main", '[role="alert"]'], nestedSkeleton: false },
+])("$route ends launch before either timer fires", async ({ matches, nestedSkeleton }) => {
+  const { child } = launchSkeleton();
+  const rendered = {
+    matches: (selector: string) => matches.includes(selector),
+    querySelector: nestedSkeleton ? child.querySelector : () => null,
+  };
+  const { root, message, start } = launch("hi", [toaster]);
+  await start();
+  await vi.advanceTimersByTimeAsync(2999);
+  root.children.push(rendered);
+  changed();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(root.children).toEqual([toaster, rendered]);
+  await vi.advanceTimersByTimeAsync(12_001);
+  expect(root.after).not.toHaveBeenCalled();
+  expect(message.textContent).toBe("");
+  expect(message.button).toBeUndefined();
+});
+
+const launchReportId = "00000000-0000-4000-8000-000000000001";
+const launchReportPath = `/reports/${launchReportId}`;
+const launchReportLink = `me.theyashgupta.mediwise.test://reports/${launchReportId}`;
+
+test("a report link starts the retry deadline before launch starts", async () => {
+  const { root, message, start } = launch("en");
+  await openLink(launchReportLink);
+  await vi.advanceTimersByTimeAsync(1000);
+  await start();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  await vi.advanceTimersByTimeAsync(10_999);
+  expect(message.textContent).toBe("MediWise is loading.");
+  expect(message.button).toBeUndefined();
+  expect(location.assign).toHaveBeenCalledExactlyOnceWith(launchReportPath);
+  expect(location.replace).not.toHaveBeenCalled();
+  expect(location.reload).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(message.textContent).toBe("MediWise could not load.");
+  expect(message.button).toBeDefined();
+  message.button?.onclick();
+  expect(location.assign).toHaveBeenCalledTimes(2);
+  expect(location.assign).toHaveBeenLastCalledWith(launchReportPath);
+  expect(location.reload).not.toHaveBeenCalled();
+});
+
+test.each(launchCopy.flatMap((copy) => [14_999, 15_001].map((at) => ({ ...copy, at }))))(
+  "a report link at $at ms starts a fresh $lang retry deadline",
+  async ({ lang, loading, error, retry, at }) => {
+    const { message, button, start } = launch(lang);
+    await start();
+    await vi.advanceTimersByTimeAsync(at);
+    const queuedClick = vi.fn();
+    if (at === 15_001) {
+      expect(message.textContent).toBe(error);
+      expect(message.button).toBe(button);
+      const click = button.onclick;
+      setTimeout(queuedClick.mockImplementation(click), 1);
+    }
+    await deliverLink(launchReportLink);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(queuedClick).toHaveBeenCalledTimes(at === 15_001 ? 1 : 0);
+    expect(message.textContent).toBe(loading);
+    expect(message.button).toBeUndefined();
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith(launchReportPath);
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(location.reload).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(14_997);
+    expect(message.button).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(message.textContent).toBe(error);
+    expect(message.button).toMatchObject({ textContent: retry });
+    if (at === 15_001) {
+      expect(message.button).not.toBe(button);
+      queuedClick();
+      expect(location.assign).toHaveBeenCalledExactlyOnceWith(launchReportPath);
+      expect(location.reload).not.toHaveBeenCalled();
+    }
+    message.button?.onclick();
+    expect(location.assign).toHaveBeenCalledTimes(2);
+    expect(location.assign).toHaveBeenLastCalledWith(launchReportPath);
+    expect(location.reload).not.toHaveBeenCalled();
+  },
+);
+
+test("a rendered route cancels a pending report retry deadline", async () => {
+  const { child } = launchSkeleton();
+  const { root, message, start } = launch("en", [child]);
+  await start();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  await deliverLink(launchReportLink);
+
+  root.children.splice(0, 1, { matches: (selector: string) => selector === "main" });
+  changed();
+  expect(message.remove).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(15_001);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  expect(message.button).toBeUndefined();
+});
+
+test("a later report link replaces the retry destination and deadline", async () => {
+  const { message, start } = launch("en");
+  await start();
+  await vi.advanceTimersByTimeAsync(5000);
+  await deliverLink(launchReportLink);
+  await vi.advanceTimersByTimeAsync(5000);
+  const nextReportId = "00000000-0000-4000-8000-000000000002";
+  await deliverLink(`me.theyashgupta.mediwise.test://reports/${nextReportId}`);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(message.button).toBeUndefined();
+  expect(location.assign).toHaveBeenCalledTimes(2);
+  expect(location.assign).toHaveBeenNthCalledWith(1, launchReportPath);
+  expect(location.assign).toHaveBeenNthCalledWith(2, `/reports/${nextReportId}`);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(message.button).toBeDefined();
+  message.button?.onclick();
+  expect(location.assign).toHaveBeenCalledTimes(3);
+  expect(location.assign).toHaveBeenLastCalledWith(`/reports/${nextReportId}`);
+  expect(location.reload).not.toHaveBeenCalled();
+});
+
+test("an invalid link leaves the launch retry available", async () => {
+  const { message, button, start } = launch("en");
+  await start();
+  await vi.advanceTimersByTimeAsync(15_001);
+  await deliverLink("https://auth/callback");
+  expect(message.button).toBe(button);
+  button.onclick();
+  expect(location.reload).toHaveBeenCalledOnce();
+  expect(location.assign).not.toHaveBeenCalled();
+  expect(location.replace).not.toHaveBeenCalled();
+});
+
+test("a stalled sign-in navigation offers a reload of the original document", async () => {
+  const { message, button, start } = launch("hi");
+  await start();
+  await vi.advanceTimersByTimeAsync(15_001);
+  expect(message.button).toBe(button);
+  const queuedClick = button.onclick;
+  plugins.close.mockReturnValueOnce(new Promise(() => {}));
+  const callback = deliverLink("me.theyashgupta.mediwise://auth/callback?code=sample");
+  queuedClick();
+  expect(location.reload).not.toHaveBeenCalled();
+  expect(message.textContent).toBe("MediWise खुल रहा है।");
+  expect(message.button).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(3000);
+  await callback;
+  expect(plugins.close).toHaveBeenCalledBefore(vi.mocked(location.replace));
+  expect(location.replace).toHaveBeenCalledExactlyOnceWith("/auth/callback?code=sample");
+  expect(location.assign).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(11_999);
+  expect(message.button).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(message.button).not.toBe(button);
+  expect(message.button).toMatchObject({ textContent: "फिर से कोशिश करें" });
+  message.button?.onclick();
+  expect(location.reload).toHaveBeenCalledOnce();
+  expect(location.replace).toHaveBeenCalledExactlyOnceWith("/auth/callback?code=sample");
+  expect(location.assign).not.toHaveBeenCalled();
+});
+
+test("the new callback document keeps loading while the exchange is pending", async () => {
+  await openLink("me.theyashgupta.mediwise://auth/callback?code=sample");
+  expect(location.replace).toHaveBeenCalledExactlyOnceWith("/auth/callback?code=sample");
+
+  vi.resetModules();
+  const { root, message, start } = launch("en", [], "/auth/callback");
+  await start();
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(root.after).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+  expect(message.textContent).toBe("MediWise is loading.");
+
+  await vi.advanceTimersByTimeAsync(12_001);
+  expect(message.textContent).toBe("MediWise is loading.");
+  expect(message.button).toBeUndefined();
+  expect(message.remove).not.toHaveBeenCalled();
+  expect(location.reload).not.toHaveBeenCalled();
+});
+
+test.each(["before", "after"])(
+  "the callback document retries the latest report link received %s launch starts",
+  async (timing) => {
+    const { root, message, start } = launch("en", [], "/auth/callback");
+    if (timing === "after") {
+      await start();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    await openLink(launchReportLink);
+    await vi.advanceTimersByTimeAsync(1000);
+    const nextReportId = "00000000-0000-4000-8000-000000000002";
+    const nextReportPath = `/reports/${nextReportId}`;
+    await deliverLink(`me.theyashgupta.mediwise.test://reports/${nextReportId}`);
+    if (timing === "before") {
+      await vi.advanceTimersByTimeAsync(1000);
+      await start();
+    }
+    await vi.advanceTimersByTimeAsync(timing === "before" ? 13_999 : 14_999);
+    expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
+    expect(message.textContent).toBe("MediWise is loading.");
+    expect(message.button).toBeUndefined();
+    expect(location.assign).toHaveBeenCalledTimes(2);
+    expect(location.assign).toHaveBeenNthCalledWith(1, launchReportPath);
+    expect(location.assign).toHaveBeenNthCalledWith(2, nextReportPath);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(message.textContent).toBe("MediWise could not load.");
+    expect(message.button).toMatchObject({ textContent: "Try again" });
+    message.button?.onclick();
+    expect(location.assign).toHaveBeenCalledTimes(3);
+    expect(location.assign).toHaveBeenLastCalledWith(nextReportPath);
+    expect(location.reload).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
+  },
+);
+
+test.each([14_999, 15_000])(
+  "a sign-in link at %i ms clears the report retry on the callback document",
+  async (at) => {
+    const { message, start } = launch("en", [], "/auth/callback");
+    await start();
+    await deliverLink(launchReportLink);
+    await vi.advanceTimersByTimeAsync(at);
+    const click = message.button?.onclick;
+    if (at === 15_000) expect(click).toBeDefined();
+
+    await deliverLink("me.theyashgupta.mediwise://auth/callback?code=sample");
+    click?.();
+    expect(message.textContent).toBe("MediWise is loading.");
+    expect(message.button).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(message.textContent).toBe("MediWise is loading.");
+    expect(message.button).toBeUndefined();
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith(launchReportPath);
+    expect(location.replace).toHaveBeenCalledExactlyOnceWith("/auth/callback?code=sample");
+    expect(location.reload).not.toHaveBeenCalled();
   },
 );
 
