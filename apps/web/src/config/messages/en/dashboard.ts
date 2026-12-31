@@ -12,8 +12,8 @@ export const dashboard = {
   },
   title: "Home",
   lead: {
-    latest: (date: string) => `Latest report ${date}`,
-    named: (name: string, date: string) => `${name}, latest report ${date}`,
+    latest: (date: string) => `Latest report: ${date}`,
+    named: (name: string, date: string) => `${name}, latest report: ${date}`,
   },
   upload: "Upload a report",
   incomplete: {
@@ -73,6 +73,7 @@ export const dashboard = {
     filters: { all: "All", worsening: "Worsening", risk: "Risk", watch: "Watch" },
     noneInFilter: "No item in this group.",
     change: (delta: string, date: string) => `${delta} since ${date}`,
+    uploadedReport: (date: string) => `the report uploaded on ${date}`,
     worsening: (change: string) => `Worsening, ${change}`,
     stable: (change: string) => `Stable, ${change}`,
     study: "Study report",
@@ -117,8 +118,8 @@ export const dashboard = {
     fallbackTitle: "Report",
     summary: (n: number, date: string) =>
       plural("en", n, {
-        one: `${formatCount("en", n)} report, latest ${date}`,
-        other: `${formatCount("en", n)} reports, latest ${date}`,
+        one: `${formatCount("en", n)} report, latest: ${date}`,
+        other: `${formatCount("en", n)} reports, latest: ${date}`,
       }),
     files: (n: number) =>
       plural("en", n, {

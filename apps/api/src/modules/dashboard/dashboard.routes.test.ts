@@ -542,7 +542,10 @@ test("Home ranks critical hemoglobin without a range first in its top three", as
 });
 
 test("attention lists a worsening marker of the latest report and a risk marker measured only on an older one", async () => {
-  store.reports.push(done("older", "2026-08-04", 70), done("latest", "2026-09-15", 74));
+  store.reports.push(
+    { ...done("older", "2026-08-04", 70), collectedAt: null },
+    done("latest", "2026-09-15", 74),
+  );
   store.markers.set("older", [
     banded("vitamin_b12", 450, "optimal", [300, null]),
     banded("tsh", 4.6, "watch", [0.45, 4.12]),
@@ -574,15 +577,23 @@ test("attention lists a worsening marker of the latest report and a risk marker 
     reportId: "older",
     date: "2026-08-04",
     name: "Vitamin D (25-OH)",
+    uploaded: true,
     previous: null,
   });
-  expect(data.attention.find((row) => row.markerKey === "vitamin_b12")).toMatchObject({
+  const worsening = data.attention.find((row) => row.markerKey === "vitamin_b12");
+  expect(worsening).toMatchObject({
     reportId: "latest",
     date: "2026-09-15",
     value: 280,
     status: "watch",
     direction: "worsening",
-    previous: { value: 450, date: "2026-08-04" },
+    previous: { value: 450, date: "2026-08-04", uploaded: true },
+  });
+  expect(worsening).not.toHaveProperty("uploaded");
+  expect(data.attention.find((row) => row.kind === "alert")).toMatchObject({
+    reportId: "older",
+    date: "2026-08-04",
+    uploaded: true,
   });
 });
 

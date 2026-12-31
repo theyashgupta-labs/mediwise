@@ -4,10 +4,10 @@ import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { profilesMessages } from "@/config/messages/profiles";
 import { dashboardMessages } from "@/config/messages/dashboard";
-import { formatShortPlainDate } from "@/common/utils/date";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import { isStale, staleAfterDays } from "../config/report-age";
+import { reportDateLabel } from "../config/report-date";
 import type { FamilyMember } from "../types";
 
 type FamilyListProps = {
@@ -34,7 +34,7 @@ function MemberSummary({ member, today }: { member: FamilyMember; today: Date })
       </span>
     );
   }
-  const date = formatShortPlainDate(latest.date);
+  const date = reportDateLabel(latest.date, latest.uploaded);
   return (
     <>
       <span className="min-w-0 flex-1">
