@@ -292,7 +292,7 @@ describe("buildContext", () => {
     expect([...refs.keys()].some((ref) => ref.includes("Unmapped"))).toBe(false);
   });
 
-  test.each(["hba1c", "retired_key", null])(
+  test.each(["hba1c", "retired_key", null, "hcv_antibody"])(
     "the follow-up for %s uses current copy in the prompt and citation",
     (markerKey) => {
       const data = snapshot();
@@ -314,6 +314,24 @@ describe("buildContext", () => {
       expect(refs.get("U:1")?.numbers).not.toContain(75);
     },
   );
+
+  test("a renamed hepatitis follow-up keeps the warning in the prompt and citation", () => {
+    const data = snapshot();
+    const row = {
+      ...data.followUps[0]!,
+      markerKey: "hbsag",
+      title: "Old title",
+      why: "HBsAg is reactive. This result can mean that the hepatitis B virus is in your blood now.",
+      nextAction: "Old step",
+    };
+    data.followUps = [row];
+    const { text, refs } = buildContext(data);
+    const next =
+      "Ask your doctor about a confirmatory test. Do not start treatment before your doctor confirms the result.";
+    expect(text).toContain(`U:1 ${row.title}. ${row.why} ${next}`);
+    expect(refs.get("U:1")?.text).toBe(`${row.why} ${next}`);
+    expect(text).not.toContain(row.nextAction);
+  });
 
   test("a measure step without a key still has a citation", () => {
     const data = snapshot();

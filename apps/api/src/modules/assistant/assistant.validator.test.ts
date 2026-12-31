@@ -46,11 +46,11 @@ const refs = new Map<string, ContextRef>([
     "U:1",
     {
       cite: { kind: "follow_up", reportId: "r6", target: "u1" },
-      fact: "U:1 Ask your doctor about a supplement for low Vitamin D. Ask your doctor whether a supplement suits you and what dose to take.",
-      numbers: [],
+      fact: "U:1 Ask your doctor about a supplement for low Vitamin D. Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks.",
+      numbers: [8, 12],
       dates: ["2026-08-04"],
       names: ["Ask your doctor about a supplement for low Vitamin D"],
-      text: "Ask your doctor whether a supplement suits you and what dose to take.",
+      text: "Ask your doctor if a supplement is right for you. Retest in 8 to 12 weeks.",
     },
   ],
   [
@@ -258,7 +258,7 @@ describe("validateAnswer", () => {
     expect(
       rules("MediWise says: Ask your doctor about a supplement for low Vitamin D.", ["U:1"]),
     ).toEqual([]);
-    expect(rules("Ask your doctor what dose to take.", ["U:1"])).toEqual([]);
+    expect(rules("Ask your doctor what dose to take.", ["U:1"])).toEqual(["treatment_word"]);
   });
 
   test("status_word: a status the engine does not use fails", () => {
