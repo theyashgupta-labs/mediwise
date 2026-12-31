@@ -62,6 +62,28 @@ describe("trendSuggestion", () => {
     expect(trendSuggestion(latest, "hi")).toBe(`${hindi} ${doctorLine.hi}`);
   });
 
+  test.each([
+    [
+      "urine_ph",
+      "Measure Urine pH again at your next checkup. Ask your doctor before you act on this.",
+      "अगले चेकअप में Urine pH का टेस्ट फिर से कराएँ। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
+    ],
+    [
+      "urine_acr",
+      "Measure Urine albumin to creatinine ratio again at your next checkup. Ask your doctor before you act on this.",
+      "अगले चेकअप में Urine albumin to creatinine ratio का टेस्ट फिर से कराएँ। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
+    ],
+    [
+      "creatinine",
+      "Measure Creatinine again at your next blood test. Ask your doctor before you act on this.",
+      "अपने अगले ब्लड टेस्ट में Creatinine का टेस्ट फिर से कराएँ। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
+    ],
+  ])("an unknown %s trend suggests where to retest", (markerKey, english, hindi) => {
+    const latest = input({ markerKey, status: "unknown" });
+    expect(trendSuggestion(latest, "en")).toBe(english);
+    expect(trendSuggestion(latest, "hi")).toBe(hindi);
+  });
+
   test("a conflicting unknown study trend suggests a checkup", () => {
     const latest = input({ markerKey: "liver_length", status: "unknown" });
     expect(trendConflictSuggestion(latest, "en", true)).toContain(
