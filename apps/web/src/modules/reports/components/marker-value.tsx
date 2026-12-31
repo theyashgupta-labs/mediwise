@@ -14,6 +14,15 @@ type MarkerValueProps = {
   className?: string;
 };
 
+/** Writes a matched pattern condition's value with its unit, for a chip. */
+export function conditionValue(value: number | string, unit: string) {
+  const text =
+    typeof value === "number"
+      ? value.toLocaleString(getIntlTag(), { maximumFractionDigits: 2 })
+      : value;
+  return unit && unit !== "ratio" ? `${text} ${unit}` : text;
+}
+
 function UnitText({ unit }: { unit: string | null }) {
   return unit && unit !== "ratio" ? (
     <span className="ml-1 inline-block text-[0.85em] font-normal text-muted-foreground">

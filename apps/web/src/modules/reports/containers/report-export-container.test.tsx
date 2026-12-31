@@ -12,7 +12,8 @@ const pageWarning = "We could not check every page of this report.";
 const report = {
   status: "done",
   profileId: selfProfile.id,
-  header: { title: "Sample panel" },
+  createdAt: "2026-08-04T12:00:00Z",
+  header: { title: "Sample panel", collectedAt: null },
   labs: [],
   moveFirst: [],
   patterns: [],

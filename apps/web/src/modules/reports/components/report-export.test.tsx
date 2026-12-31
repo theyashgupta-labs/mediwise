@@ -191,6 +191,18 @@ test("the export has one Download PDF button and no second print button", () => 
   expect(html).not.toContain("export-print");
 });
 
+test("an undated export identifies the UTC upload day", () => {
+  const html = render({
+    ...report,
+    createdAt: "2026-06-01T20:00:00Z",
+    header: { ...report.header, collectedAt: null },
+  });
+
+  expect(html).toContain("Uploaded on");
+  expect(html).toContain("1 Jun 2026");
+  expect(html).not.toContain("Collected on");
+});
+
 test("an export without a reported date prints no Reported on field", () => {
   expect(render(report)).toContain("Reported on");
   expect(render({ ...report, header: { ...report.header, reportedAt: null } })).not.toContain(

@@ -367,7 +367,16 @@ test("two reports with one collection date give one point, the newest value, wit
       reportId: ids.third,
       value: 110,
       labName: "Second lab",
-      sameDay: [{ reportId: ids.second, value: 120, labName: "Lab", status: "watch" }],
+      sameDay: [
+        {
+          reportId: ids.second,
+          collectedAt: "2025-07-10",
+          createdAt: "2025-07-10T00:00:00.000Z",
+          value: 120,
+          labName: "Lab",
+          status: "watch",
+        },
+      ],
     },
   ]);
   expect(body.change).toEqual({ absolute: -50, percent: -31.3 });

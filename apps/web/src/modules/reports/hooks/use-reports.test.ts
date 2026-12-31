@@ -287,7 +287,16 @@ test("retrying a failed report starts fast polling again", async () => {
 });
 
 test("a 401 on the next page drops all loaded reports", async () => {
-  const items = [{ id: "sample", status: "done", title: "Sample panel", fileNames: [] }];
+  const items = [
+    {
+      id: "sample",
+      status: "done",
+      title: "Sample panel",
+      fileNames: [],
+      createdAt: "2026-08-04T12:00:00Z",
+      collectedAt: null,
+    },
+  ];
   let refused = false;
   familyNetwork({
     "GET /reports": () => (refused ? refuseAfterTokenChange() : { items, nextCursor: "older" }),

@@ -1,6 +1,6 @@
 import { StatusBadge } from "@/common/components/status-badge";
 import type { Status } from "@/common/utils/status";
-import { statusCounts } from "../config/report";
+import { statusCounts } from "../config/status";
 
 type StatusCountsProps = {
   items: { status: Status }[];

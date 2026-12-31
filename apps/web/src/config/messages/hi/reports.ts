@@ -121,9 +121,11 @@ export const reports: Messages["reports"] = {
     report: "रिपोर्ट",
     labs: "लैब",
     collectedOn: "सैंपल की तारीख",
+    uploadedOn: "अपलोड की तारीख",
     reportedOn: "रिपोर्ट की तारीख",
     note: "इस जाँच के नोट, मरीज़ ने लिखे",
-    previousFrom: (source: string) => `पिछले मान ${source} के हैं।`,
+    previousFrom: (source: string, uploaded = false) =>
+      uploaded ? review(`पिछले मान · ${source}`) : `पिछले मान ${source} के हैं।`,
     higher: "अब ज़्यादा",
     lower: "अब कम",
     columns: {

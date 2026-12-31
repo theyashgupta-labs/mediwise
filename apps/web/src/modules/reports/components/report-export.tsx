@@ -18,7 +18,8 @@ import {
   valueText,
 } from "../config/export";
 import { findingBody } from "../config/findings";
-import { conditionValue, formatReportDate } from "../config/report";
+import { formatReportDate } from "../config/report";
+import { conditionValue } from "./marker-value";
 import { printedLines, studyTitle } from "../config/studies";
 import { PagedExport, type PrintFailure } from "./paged-export";
 import { SequenceSteps } from "./sequence-steps";
@@ -248,7 +249,9 @@ function ExportBody({
     ...person,
     [text.report, header.title],
     [text.labs, report.labs.join(", ")],
-    [text.collectedOn, header.collectedAt && formatShortPlainDate(header.collectedAt)],
+    header.collectedAt || !report.createdAt
+      ? [text.collectedOn, header.collectedAt && formatShortPlainDate(header.collectedAt)]
+      : [text.uploadedOn, formatShortPlainDate(report.createdAt)],
     ...(header.reportedAt
       ? [[text.reportedOn, formatShortPlainDate(header.reportedAt)] as ExportDetail]
       : []),
@@ -326,6 +329,7 @@ function ExportBody({
               [source.labName, formatReportDate(source.collectedAt, source.createdAt)]
                 .filter(Boolean)
                 .join(", "),
+              !source.collectedAt,
             )}
           </p>
         )}

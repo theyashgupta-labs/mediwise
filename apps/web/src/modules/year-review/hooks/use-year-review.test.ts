@@ -160,6 +160,8 @@ test.each([
         id: reportId,
         profileId,
         status: "failed",
+        createdAt: "2026-08-04T12:00:00Z",
+        collectedAt: null,
         header: { title: "Sample panel", titleEdited: false },
         labs: [],
         links: [],
