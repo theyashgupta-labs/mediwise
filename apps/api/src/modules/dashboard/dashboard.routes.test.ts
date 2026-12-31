@@ -96,10 +96,11 @@ const store = vi.hoisted(() => {
                     date: report.date,
                     ...row,
                   })) ??
-                  (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
-                    markerKey
-                      ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
-                      : [],
+                  (markers.get(report.id) ?? []).flatMap(
+                    ({ markerKey, ...row }) =>
+                      markerKey
+                        ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
+                        : [],
                   ),
               )
           : [],
@@ -772,7 +773,10 @@ async function patternEvidence(locale: string) {
       },
       {
         key: "anaemia_of_inflammation",
-        name: locale === "hi" ? "सूजन से होने वाले एनीमिया का पैटर्न" : "Anaemia of inflammation pattern",
+        name:
+          locale === "hi"
+            ? "सूजन से होने वाले एनीमिया का पैटर्न"
+            : "Anaemia of inflammation pattern",
         severity: "risk",
         change: "cleared",
         matched: [
