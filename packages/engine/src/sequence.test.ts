@@ -856,6 +856,243 @@ describe("linked scans", () => {
     expect(kidneySettlement(report.findings, cystAlert)?.state ?? "open").toBe(report.expected);
   });
 
+  const completelyResolved = "The previously seen 45 mm collection has completely resolved.";
+  const smallCollection = "A collection measures 8 mm in depth.";
+
+  test.each([
+    [
+      "Loss of normal structure in the left kidney and the right kidney.",
+      "open",
+      "Loss of normal structure in the left kidney.",
+    ],
+    [
+      "History of trauma, now with loss of normal structure in the right kidney.",
+      "open",
+      "History of loss of normal structure in the right kidney.",
+    ],
+    [
+      "The right kidney shows loss of normal structure while the left haematoma has now completely resolved.",
+      "open",
+      "The right haematoma with loss of normal structure has now completely resolved.",
+    ],
+    [
+      "Prior surgery: No\nLoss of normal structure in the right kidney.",
+      "open",
+      "Prior surgery: No\nNo loss of normal structure in the right kidney.",
+    ],
+    [
+      "The previously seen 45 mm haematoma has nearly resolved and now measures 8 mm in depth and 32 mm in width.",
+      "open",
+      "The previously seen 45 mm haematoma has nearly resolved and now measures 8 mm in depth and 8 mm in width.",
+    ],
+    [
+      "No hydronephrosis\nanechoic collection measures\n3.2 cm in the right kidney.",
+      "open",
+      "No hydronephrosis\nanechoic collection measures\n8 mm in the right kidney.",
+    ],
+    [
+      "Right kidney of normal structure measures 10.2 x 4.4 cm.",
+      "settled",
+      "Right kidney shows distortion of normal structure.",
+      "open",
+    ],
+    [
+      "There is no\ndistortion of normal structure in the right kidney.",
+      "settled",
+      "There is\ndistortion of normal structure in the right kidney.",
+      "open",
+    ],
+    ...["incompletely", "nearly", "mostly", "almost completely", "partly"].map((status) => [
+      `The collection in the right kidney has ${status} resolved and measures 45 mm.`,
+      "open",
+      "The 45 mm collection in the right kidney has completely resolved.",
+    ]),
+    [
+      "The collection in the right kidney has nearly resolved but still measures 3.2 cm.",
+      "open",
+      "The collection in the right kidney has nearly resolved but still measures 8 mm.",
+    ],
+    ...["hematoma", "haematoma"].flatMap((noun) =>
+      ["right", "left"].map((side) => [
+        `The 4.5 cm ${side} renal ${noun} has only partially resolved.`,
+        side === "right" ? "open" : "settled",
+        `The 8 mm ${side} renal ${noun} has only partially resolved.`,
+      ]),
+    ),
+    [
+      "Renal cortex is compressed. It measures 45 mm.",
+      "open",
+      "Renal cortex is preserved. It measures 45 mm.",
+    ],
+    [
+      "The right renal cortex is compressed. It measures\n4.5 cm.",
+      "open",
+      "The right renal cortex is compressed. It measures\n8 mm.",
+    ],
+    ...[
+      "anechoic collection measuring",
+      "anechoic structure of",
+      "anechoic structure measures",
+    ].flatMap((finding) =>
+      ["\n", "\n\n"].map((gap) => [
+        `No hydronephrosis\n\n${finding}${gap}45 mm in the right kidney.`,
+        "open",
+        `No hydronephrosis\n\nNo ${finding}${gap}45 mm in the right kidney.`,
+      ]),
+    ),
+    ...["of", "measures"].map((verb) => [
+      `An anechoic structure ${verb} 45 mm in the right kidney.`,
+      "open",
+      `An anechoic structure ${verb} 29 mm in the right kidney.`,
+    ]),
+    ...[
+      "loss of the normal structure",
+      "lost normal structure",
+      "distortion of normal structure",
+    ].flatMap((damage) => [
+      [
+        `A 45 mm haematoma with ${damage} is seen in the right kidney.`,
+        "open",
+        `No 45 mm haematoma or ${damage} is seen in the right kidney.`,
+      ],
+      [`The right kidney has ${damage}.`, "open", `No ${damage} is seen in the right kidney.`],
+    ]),
+    [
+      "The 8 mm collection has partly resolved and a second collection measures 30 mm.",
+      "open",
+      "The 8 mm collection has partly resolved and a second collection measures 29 mm.",
+    ],
+    ...[
+      ["the second", "3.2 cm"],
+      ["another", "30 mm"],
+    ].map(([subject, size]) => [
+      `The collection in the right kidney has nearly resolved and ${subject} collection measures ${size}.`,
+      "open",
+      `The collection in the right kidney has nearly resolved and ${subject} collection measures 29 mm.`,
+    ]),
+    ...["its", "the"].map((article) => [
+      `The right kidney has lost ${article} normal structure.`,
+      "open",
+      `The right kidney has not lost ${article} normal structure.`,
+    ]),
+    [
+      "The right kidney shows loss of normal\nstructure.",
+      "open",
+      "The right kidney shows no loss of normal\nstructure.",
+    ],
+    [
+      "Right kidney with normal structure measures 10.2 x 4.4 cm.",
+      "settled",
+      "Right kidney with distortion of normal structure measures 10.2 x 4.4 cm.",
+      "open",
+    ],
+    [
+      "The previously seen 4.5 cm haematoma has nearly resolved and now measures 8 mm.",
+      "settled",
+      "The previously seen 4.5 cm haematoma has nearly resolved and now measures 45 mm.",
+      "open",
+    ],
+    [
+      "The previously seen 45 mm haematoma with distortion of normal structure has now completely resolved.",
+      "settled",
+      "The previously seen 45 mm haematoma with distortion of normal structure has now partially resolved.",
+      "open",
+    ],
+    [
+      "There is no\nloss of normal structure in the right kidney.",
+      "settled",
+      "There is\nloss of normal structure in the right kidney.",
+      "open",
+    ],
+    [
+      "History of distortion of normal structure in the right kidney. The right kidney is normal today.",
+      "settled",
+      "History of distortion of normal structure in the right kidney. The right kidney shows loss of normal structure.",
+      "open",
+    ],
+    [
+      "Formerly measuring 45 mm in width, this collection measures 8 mm in depth and 6 mm in length. " +
+        "Its width has decreased by 2 mm, but its length is unchanged today.",
+      "open",
+      "This collection measures 8 mm in width, 8 mm in depth and 6 mm in length today.",
+    ],
+    [
+      "Formerly measuring 4.5 cm in height, this collection measures 8 mm in depth and 6 mm in length. " +
+        "Its length has decreased by approximately 0.2 cm, but its height is unchanged today.",
+      "open",
+      "This collection measures 0.8 cm in height, 8 mm in depth and 6 mm in length today.",
+    ],
+    [
+      "A collection measures 8 mm in depth, previously 45 mm in width. Its width is unchanged today.",
+      "open",
+      "A collection measures 8 mm in depth and 8 mm in width today.",
+    ],
+    [
+      "The 45 mm collection has fully resolved. A new collection is seen in the right kidney.",
+      "open",
+      completelyResolved + " A new 8 mm collection is seen in the right kidney.",
+    ],
+    ...["hematoma", "haematoma"].map((noun) => [
+      `${smallCollection} No 45 mm renal ${noun} is present.`,
+      "settled",
+      `${smallCollection} No renal ${noun} is present.`,
+    ]),
+    [
+      smallCollection + " Its depth has decreased by 37 mm.",
+      "settled",
+      smallCollection + " Its depth is unchanged today.",
+    ],
+    [
+      "The 8 mm collection in the right kidney has nearly resolved. Its depth has decreased by 37 mm.",
+      "settled",
+      "The 8 mm collection in the right kidney has nearly resolved. It measures 8 mm in depth.",
+    ],
+    [completelyResolved, "settled", "The 45 mm collection has completely resolved."],
+  ])(
+    "the right renal cyst alert for %j stays %s",
+    (text, expected, twin, twinExpected = "settled") => {
+      expect(kidneySettlement(text, cystAlert)?.state ?? "open").toBe(expected);
+      expect(kidneySettlement(twin, cystAlert)?.state ?? "open", twin).toBe(twinExpected);
+    },
+  );
+
+  test.each([
+    ["Right kidney is normal. The left kidney shows loss of normal structure.", "settled"],
+    ["The right kidney shows loss of normal structure.", "open"],
+    ["Loss of normal structure.", "open"],
+    ["Both kidneys show loss of normal structure.", "open"],
+    ["Loss of normal structure near the left adrenal.", "open"],
+    ["The left renal cortex is compressed. It measures\n4.5 cm.", "settled"],
+  ])(
+    "findings %j leave the right renal cyst alert %s on a scan of both kidneys",
+    (findings, state) => {
+      const current = { ...earlier, studies: [{ ...earlierStudy!, ...cystAlert }] };
+      const scan = {
+        ...laterStudy!,
+        bodyRegion: "Kidneys",
+        impression: "No right renal cyst.",
+        findings,
+      };
+      const visit = laterWith({ studies: [scan] });
+      expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
+    },
+  );
+
+  test.each(["Renal cyst 45 mm.", "Bilateral renal cysts 45 mm."])(
+    "a scan of both kidneys keeps %j open when the damage is on the left",
+    (impression) => {
+      const bodyRegion = "Kidneys";
+      const current = { ...earlier, studies: [{ ...earlierStudy!, bodyRegion, impression }] };
+      const scan = {
+        ...laterStudy!,
+        bodyRegion,
+        impression: "Normal study.",
+        findings: "The left kidney shows loss of normal structure.",
+      };
+      expect(settleFinding(alert, current, [laterWith({ studies: [scan] })])).toBeUndefined();
+    },
+  );
+
   test("a report with many blank lines settles the right renal cyst alert without throwing", () => {
     const findings =
       "Right kidney measures 103 x 46 mm." + "\n".repeat(19_000) + "no cyst is seen.";
