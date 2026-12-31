@@ -1002,7 +1002,9 @@ test("a failed reload after a rejected draft stops the retry and leaves the intr
 
 test("a conflicting review saves a pending intro before it expires", async ({ onTestFinished }) => {
   vi.useFakeTimers();
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const user = "conflict-pending-intro";
   store.account.owner = user;
   store.reports.splice(0, store.reports.length, store.reports[1]!, store.reports[3]!);
@@ -1035,7 +1037,9 @@ test.each([0, 1])(
   "a rejected draft interrupted by a transient ECG conflict is cached with %i save failures",
   async (failedSaves) => {
     vi.useFakeTimers();
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const user = `transient-conflict-${failedSaves}`;
     store.account.owner = user;
     store.rows.length = 0;
