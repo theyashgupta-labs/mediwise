@@ -203,6 +203,44 @@ describe.each(["en", "hi"] as const)("year in review in %s", (locale) => {
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
   });
 
+  test("the cached conflict response uses the page language", async () => {
+    const result: YearReview = {
+      ...review,
+      intro: null,
+      conflicts: [
+        {
+          markerKey: "vitamin_d",
+          name: "Vitamin D",
+          days: [
+            {
+              date: review.from,
+              readings: [
+                { reportId: "a", value: 14.2, unit: "ng/mL", status: "risk", labName: null },
+                { reportId: "b", value: 34.5, unit: "ng/mL", status: "optimal", labName: null },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    fakeNetwork({
+      "GET /profiles": () => [selfProfile],
+      [reviewPath(selfProfile.id)]: () =>
+        new Response(JSON.stringify({ ...review, intro: null }), { status: 200 }),
+      [introPath(selfProfile.id)]: () => new Response(JSON.stringify(result), { status: 200 }),
+    });
+    await renderApp("/year-review", { locale });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.yearReview.page.writeIntro }),
+    );
+
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByText(t.trends.conflict, { selector: "p" })).toBeTruthy();
+    const other = messages[locale === "en" ? "hi" : "en"].trends.conflict;
+    expect(main.queryByText(other)).toBeNull();
+  });
+
   test("a failed intro write shows the error and keeps the button", async () => {
     fakeNetwork({
       "GET /profiles": () => [selfProfile],

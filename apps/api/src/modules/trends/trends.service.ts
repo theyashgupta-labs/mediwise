@@ -355,7 +355,7 @@ function toSeries(
   };
 }
 
-async function loadSeries(userId: string, profileId: string, includeConflicts: boolean) {
+export async function loadSeries(userId: string, profileId: string, includeConflicts: boolean) {
   await getOwnedProfile(userId, profileId);
   const [ordered, rows, pairs] = await Promise.all([
     repo.listDoneReports(userId, profileId),
@@ -413,7 +413,7 @@ function withSuggestion(series: Series, locale: TextLocale) {
   return visible;
 }
 
-function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
+export function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
   const day = days.get(`${markerKey}:${date}`);
   const entry = catalog.get(markerKey)?.entry;
   if (!day || !entry) return undefined;

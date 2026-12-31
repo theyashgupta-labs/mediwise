@@ -3,6 +3,8 @@ export {
   computeChange,
   listEarlierValues,
   listSeries,
+  loadSeries,
   verdictChange,
   visitDate,
+  watchConflict,
 } from "./trends.service.js";
