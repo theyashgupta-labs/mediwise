@@ -1,6 +1,7 @@
 export { compareRoutes, trendsRoutes } from "./trends.routes.js";
 export {
   computeChange,
+  hasTrendPoints,
   listEarlierValues,
   listSeries,
   loadSeries,

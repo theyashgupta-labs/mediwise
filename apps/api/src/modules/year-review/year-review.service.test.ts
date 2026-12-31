@@ -589,7 +589,7 @@ test.each(["the last usable pair is removed", "the reload fails"])(
   },
 );
 
-test("year review adds in-window text evidence and preserves the facts", async () => {
+test("year review adds in-window text evidence when an older trend point exists", async () => {
   const older = { ...first, id: "old", collectedAt: "2023-01-01" };
   const last = { ...first, id: "b", collectedAt: "2025-05-01" };
   const middle = { ...first, id: "middle", collectedAt: "2025-03-01" };
@@ -602,7 +602,7 @@ test("year review adds in-window text evidence and preserves the facts", async (
     calibratedHigh: 99,
   };
   const baseline = [
-    { ...hbsag, reportId: first.id, value: 2, status: null },
+    { ...hbsag, reportId: older.id, value: 2, status: null },
     { ...glucose, reportId: first.id, value: 90, status: "optimal" },
     { ...glucose, reportId: last.id, value: 160, status: "risk" },
   ];
@@ -639,9 +639,7 @@ test("year review adds in-window text evidence and preserves the facts", async (
   const hash = await currentYearReviewIntroHash("owner", "p");
   const { conflicts, ...legacy } = await getYearReview("owner", "p");
   expect(legacy).toEqual(base);
-  expect(legacy.measuredOnce).toMatchObject([
-    { markerKey: "hbsag", value: 2, status: "unknown", date: first.collectedAt },
-  ]);
+  expect(legacy.measuredOnce).toEqual([]);
   expect(legacy.moved).toMatchObject([{ markerKey: glucose.markerKey, direction: "worsened" }]);
   expect(conflicts).toMatchObject([
     {

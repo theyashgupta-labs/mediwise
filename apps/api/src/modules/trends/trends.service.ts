@@ -461,6 +461,10 @@ export async function listSeries(userId: string, profileId: string) {
 
 type Series = ReturnType<typeof toSeries>;
 
+export function hasTrendPoints({ points }: Pick<Series, "points">) {
+  return points.length > 0;
+}
+
 type TextHistory = {
   latest: string;
   latestNumeric?: { date: string; day: StoredRow[] };
@@ -570,11 +574,16 @@ function withSuggestion(series: Series, locale: TextLocale, history?: TextHistor
   return visible;
 }
 
-export function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
+export function watchConflict(
+  days: Map<string, StoredRow[]>,
+  markerKey: string,
+  date: string,
+  includeTextConflicts = true,
+) {
   const day = days.get(`${markerKey}:${date}`);
   const entry = catalog.get(markerKey)?.entry;
   if (!day || !entry) return undefined;
-  const mixed = dayTextConflict(day);
+  const mixed = includeTextConflicts ? dayTextConflict(day) : [];
   const numeric = mixed.flatMap(({ row, value, status }) =>
     value === null ? [] : [{ row, value, status }],
   );
@@ -687,7 +696,7 @@ export async function getTrend(
     studyReadingsByDay(dates, rows),
   );
   const history = textHistory(readings).get(markerKey);
-  if (series.points.length === 0 && !(includeTextConflicts && history?.conflicts.length))
+  if (!hasTrendPoints(series) && !(includeTextConflicts && history?.conflicts.length))
     throw notFound;
   return withSuggestion(series, locale, history);
 }

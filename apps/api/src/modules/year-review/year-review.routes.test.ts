@@ -16,6 +16,7 @@ import {
   runPaidCall,
   userCostCentsLastDay,
 } from "../spend/index.js";
+import { trendsRoutes } from "../trends/index.js";
 import { currentYearReviewIntroHash, yearReviewRoutes } from "./index.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
@@ -189,6 +190,7 @@ const app = new Hono<AuthEnv>()
   .route("/me", meRoutes)
   .route("/profiles", profilesRoutes)
   .route("/reports", reportsRoutes)
+  .route("/trends", trendsRoutes)
   .route("/profiles", yearReviewRoutes);
 app.onError(handleError);
 
@@ -1137,3 +1139,61 @@ test.each([false, true])(
     expect(store.create).toHaveBeenCalledOnce();
   },
 );
+
+test("legacy Year Review omits an HBsAg conflict with only text results", async () => {
+  store.reports.splice(
+    0,
+    store.reports.length,
+    { id: "r1", collectedAt: "2025-01-10", score: 80, labName: "Lab A" },
+    { id: "r2", collectedAt: "2025-02-10", score: 86, labName: "Lab B" },
+  );
+  store.rows.splice(0);
+  marker("r1", "glucose_fasting", 90, "optimal", "mg/dL");
+  const markerKey = "hbsag";
+  const text = { reportId: "r2", markerKey, value: null, unit: null };
+  store.rows.push(
+    { ...text, valueText: "Negative", status: "optimal" },
+    { ...text, valueText: "Positive", status: "risk" },
+  );
+
+  const { status, body } = await getReview();
+  expect(status).toBe(200);
+  expect(body).not.toHaveProperty("conflicts");
+  expect((await app.request(`/trends/${markerKey}?profileId=${profileId}`)).status).toBe(404);
+});
+
+test("legacy Year Review keeps the numeric Vitamin D warning when detail returns 404", async () => {
+  store.rows.splice(0);
+  const markerKey = "vitamin_d";
+  const reportId = "r3";
+  const unit = "ng/mL";
+  store.rows.push({
+    reportId,
+    markerKey,
+    value: null,
+    valueText: "Normal",
+    unit: null,
+    status: "optimal",
+  });
+  marker(reportId, markerKey, 10, "risk", unit);
+  marker(reportId, markerKey, 45, "optimal", unit);
+
+  const { status, body } = await getReview();
+  expect(status).toBe(200);
+  expect(body.conflicts).toEqual([
+    {
+      markerKey,
+      name: "Vitamin D (25-OH)",
+      days: [
+        {
+          date: "2025-03-29",
+          readings: [
+            { reportId, value: 10, status: "risk", unit, labName: null },
+            { reportId, value: 45, status: "optimal", unit, labName: null },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect((await app.request(`/trends/${markerKey}?profileId=${profileId}`)).status).toBe(404);
+});
