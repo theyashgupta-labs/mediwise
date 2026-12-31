@@ -6,6 +6,7 @@ import {
   dayConflict,
   readingsByDay,
   seriesOf,
+  studyReadingsByDay,
 } from "./attention.js";
 import { catalogByKey } from "./catalog/index.js";
 import { assessReport, buildPatternTrends, runEngine } from "./index.js";
@@ -56,6 +57,40 @@ test("readings group by marker and report date and omit undated or mismatched ro
     { ...first, performedAt: "2026-06-11" },
   ]);
   expect(readings).toEqual(new Map([[`hemoglobin:${date}`, [first, second]]]));
+});
+
+test("studies group by report, marker and performed date outside the report day", () => {
+  const date = "2026-01-10";
+  const dates = new Map([
+    ["a", date],
+    ["b", date],
+  ]);
+  const performedAt = "2026-01-11";
+  const study = { reportId: "a", markerKey: "heart_rate", source: "study", performedAt };
+  const first = { ...study, value: 72 };
+  const second = { ...study, value: 150 };
+  const otherReport = { ...second, reportId: "b" };
+  const otherMarker = { ...second, markerKey: "qtc_interval" };
+  const otherDay = { ...second, performedAt: "2026-01-12" };
+  const readings = studyReadingsByDay(dates, [
+    first,
+    second,
+    otherReport,
+    otherMarker,
+    otherDay,
+    { ...second, reportId: "missing" },
+    { ...second, markerKey: null },
+    { ...second, source: "lab" },
+    { ...second, performedAt: null },
+    { ...second, performedAt: date },
+  ]);
+  expect([...readings.keys()]).toEqual([`heart_rate:${date}`, `qtc_interval:${date}`]);
+  expect([...(readings.get(`heart_rate:${date}`)?.values() ?? [])]).toEqual([
+    [first, second],
+    [otherReport],
+    [otherDay],
+  ]);
+  expect([...(readings.get(`qtc_interval:${date}`)?.values() ?? [])]).toEqual([[otherMarker]]);
 });
 
 describe("same-day reading conflicts", () => {

@@ -1455,6 +1455,105 @@ test.each([
   expect(body.points).toMatchObject([{ value: 72, status: "optimal" }]);
 });
 
+test.each([
+  { displayed: "study", day: "2025-01-11", status: "risk", conflict: true },
+  { displayed: "study", day: "2025-01-12", status: "risk", conflict: false },
+  { displayed: "study", day: "2025-01-11", status: "optimal", conflict: false },
+  { displayed: "lab", day: "2025-01-11", status: "risk", conflict: true },
+  { displayed: "other study", day: "2025-01-11", status: "risk", conflict: true },
+] as const)(
+  "a $displayed point with another $status study on $day has conflict $conflict",
+  async ({ displayed, day, status, conflict }) => {
+    const marker = { markerKey: "heart_rate", reportId: ids.first, unit: "bpm" };
+    const study = { ...marker, source: "study" as const, performedAt: "2025-01-11" };
+    const optimal = { ...study, value: 72, status: "optimal" as const };
+    if (displayed === "lab") {
+      store.rows.push({ ...marker, source: "lab", value: 80, status: "optimal" });
+    }
+    if (displayed === "other study") {
+      store.rows.push({ ...optimal, performedAt: "2025-01-12", value: 80 });
+    }
+    const value = status === "risk" ? 150 : 75;
+    store.rows.push(optimal, { ...study, performedAt: day, value, status });
+    const response = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+    expect(response.status).toBe(200);
+    const [point] = response.body.points as { conflict?: unknown }[];
+    expect(point).toMatchObject({
+      reportId: ids.first,
+      collectedAt: "2025-01-10",
+      value: displayed === "study" ? 72 : 80,
+      status: "optimal",
+    });
+    const reading = { reportId: ids.first, unit: "bpm", labName: "Lab" };
+    const normal = { ...reading, value: 72, status: "optimal" };
+    const risk = { ...reading, value: 150, status: "risk" };
+    const ownConflict = displayed === "study";
+    expect(point?.conflict).toEqual(
+      conflict
+        ? {
+            unit: "bpm",
+            ...(ownConflict && { primary: risk }),
+            readings: ownConflict ? [normal] : [normal, risk],
+          }
+        : undefined,
+    );
+  },
+);
+
+function permutations<T>([first, ...rest]: T[]): T[][] {
+  if (first === undefined) return [[]];
+  return permutations(rest).flatMap((order) =>
+    Array.from({ length: order.length + 1 }, (_, index) => order.toSpliced(index, 0, first)),
+  );
+}
+
+const conflictUploads = ["one report", "study later", "report later"];
+
+test.each(conflictUploads)("Trends keeps both conflicts with %s", async (upload) => {
+  const date = "2025-01-10";
+  const split = upload !== "one report";
+  const reportId = split ? ids.third : ids.first;
+  const displayed = upload === "study later" ? ids.third : ids.first;
+  if (split) {
+    store.reports.push({
+      ...store.reports[0]!,
+      id: reportId,
+      createdAt: new Date(`${date}T12:00:00Z`),
+    });
+    if (displayed === ids.first) store.reports[0]!.createdAt = new Date(`${date}T18:00:00Z`);
+  }
+  const marker = { markerKey: "heart_rate", unit: "bpm", source: "study" as const };
+  const study = { ...marker, reportId, performedAt: "2025-01-11" };
+  const day = { ...marker, reportId: ids.first, performedAt: date };
+  const normal = { ...study, value: 72, status: "optimal" as const };
+  const risk = { ...study, value: 150, status: "risk" as const };
+  const watch = { ...day, value: 105, status: "watch" as const };
+  const readings = [{ ...day, value: 65, status: "optimal" as const }, watch, normal, risk];
+  const orders = split ? [readings, readings.toReversed()] : permutations(readings);
+  const start = store.rows.length;
+  const url = `/trends/heart_rate?profileId=${ids.profile}`;
+  type Reading = { value: number };
+  for (const order of orders) {
+    store.rows.splice(start, 4, ...order);
+    const kept = order.find(({ reportId }) => reportId === displayed)!;
+    const preferred = kept.performedAt === date ? watch : risk;
+    const { status, body } = await json(url);
+    expect(status).toBe(200);
+    expect(body.points).toMatchObject([
+      { reportId: displayed, value: kept.value, status: kept.status },
+    ]);
+    const [point] = body.points as { conflict?: { primary?: Reading; readings: Reading[] } }[];
+    expect(point?.conflict?.primary?.value).toBe(kept === preferred ? undefined : preferred.value);
+    const alternatives = point?.conflict?.readings.map(({ value }) => value).sort((a, b) => a - b);
+    expect(alternatives).toEqual([65, 72, 105, 150].filter((value) => value !== preferred.value));
+  }
+  if (split) {
+    store.rows.splice(start, 4, normal, { ...risk, reportId: ids.first });
+    const { body } = await json(url);
+    expect(body.conflicting).toBeUndefined();
+  }
+});
+
 test("a primary without a status does not make a conflict", async () => {
   store.reports.push({
     id: ids.third,

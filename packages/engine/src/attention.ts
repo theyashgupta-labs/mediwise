@@ -51,9 +51,9 @@ export function isFlaggedOptimal(
   return !!entry && findTextRule(entry, row.valueText)?.status === "optimal";
 }
 
-export function readingsByDay<
-  Row extends { reportId: string; markerKey: string | null; performedAt?: string | null },
->(dates: ReadonlyMap<string, string>, rows: Row[]) {
+type DayRow = { reportId: string; markerKey: string | null; performedAt?: string | null };
+
+export function readingsByDay<Row extends DayRow>(dates: ReadonlyMap<string, string>, rows: Row[]) {
   const readings = new Map<string, Row[]>();
   for (const row of rows) {
     const date = dates.get(row.reportId);
@@ -62,6 +62,26 @@ export function readingsByDay<
     const day = readings.get(key) ?? [];
     day.push(row);
     readings.set(key, day);
+  }
+  return readings;
+}
+
+export function studyReadingsByDay<Row extends DayRow & { source: string }>(
+  dates: ReadonlyMap<string, string>,
+  rows: Row[],
+) {
+  const readings = new Map<string, Map<string, Row[]>>();
+  for (const row of rows) {
+    const { reportId, markerKey, source, performedAt } = row;
+    const date = dates.get(reportId);
+    if (source !== "study" || !markerKey || !date || !performedAt || performedAt === date) continue;
+    const key = `${markerKey}:${date}`;
+    const groups = readings.get(key) ?? new Map<string, Row[]>();
+    const group = `${reportId}:${performedAt}`;
+    const day = groups.get(group) ?? [];
+    day.push(row);
+    groups.set(group, day);
+    readings.set(key, groups);
   }
   return readings;
 }

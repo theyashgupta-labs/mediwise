@@ -601,6 +601,7 @@ export {
   isFlaggedOptimal,
   readingsByDay,
   seriesOf,
+  studyReadingsByDay,
 } from "./attention.js";
 export { retestDueDate } from "./retest.js";
 export {
