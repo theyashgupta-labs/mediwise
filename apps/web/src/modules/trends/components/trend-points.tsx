@@ -20,10 +20,11 @@ const cell = "px-3 py-3 sm:p-4";
 export function TrendPoints({ markerKey, category, points, unit, precision }: TrendPointsProps) {
   const t = useT();
   const trendsText = trendsMessages(t);
-  const recent = new Set(points.slice(-2));
-  const rows = points
-    .toReversed()
-    .flatMap((point) => [point, ...point.sameDay.map((other) => ({ ...other, date: point.date }))]);
+  const recent = new Set<object>(points.slice(-2));
+  const rows = points.toReversed().flatMap((point) => [
+    point,
+    ...point.sameDay.map((other) => ({ ...other, date: point.date, conflict: undefined })),
+  ]);
   return (
     <div data-scroll-x data-card className="overflow-x-auto rounded-xl border bg-card">
       <table className="w-full text-left">
@@ -64,13 +65,13 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
                   <MarkerValue
                     value={point.value}
                     valueText={null}
-                    unit={("conflict" in point ? point.conflict?.primary?.unit : undefined) ?? unit}
+                    unit={point.conflict?.primary?.unit ?? unit}
                     precision={precision}
                   />
                 </td>
                 <td className={cell}>
                   <StatusBadge status={point.status} />
-                  {"conflict" in point && point.conflict && !recent.has(point) && (
+                  {point.conflict && !recent.has(point) && (
                     <TrendConflict readings={point.conflict.readings} earlier />
                   )}
                 </td>
