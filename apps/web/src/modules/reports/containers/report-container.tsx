@@ -68,7 +68,7 @@ export function ReportContainer() {
     return <LoadingState variant="page" />;
   if (missing) return <RouteNotFound />;
   if (!detail || timedOut) return <ErrorState level={1} message={t.loadError} onRetry={reload} />;
-  const { header, status, moveFirst } = detail;
+  const { header, status, moveFirst, profileId } = detail;
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
   const done = (peers.data ?? []).filter((item) => item.status === "done");
   const linkCandidates = [...uniqueLabels(done, "link")].flatMap(([id, label]) =>
@@ -91,7 +91,7 @@ export function ReportContainer() {
       if (pathname.replace(/\/$/, "") !== `/reports/${reportId}`) return reset();
       void router.navigate({ to: "/reports" });
     };
-    mutate({ id: reportId, profileId: detail.profileId }, { onSuccess });
+    mutate({ id: reportId, profileId }, { onSuccess });
   }
   function changeEditing(editing: boolean) {
     if (saveTitle.isError) saveTitle.reset();
