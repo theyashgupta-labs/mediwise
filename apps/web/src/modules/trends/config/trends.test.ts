@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import type { ReportHeader, TrendItem } from "../types";
+import type { ReportHeader, TrendDetail, TrendItem } from "../types";
+import { summaryLine } from "./comparison";
 import {
   activeFilterCount,
   displayDirection,
@@ -10,7 +11,6 @@ import {
   roundsToNoChange,
   sortTrends,
   sparklinePoints,
-  summaryLine,
 } from "./trends";
 
 const item = (name: string, percent: number | null) =>
@@ -168,4 +168,56 @@ test("the direction filter matches the word shown for the rounded change", () =>
   expect(matchesTrend(row, { direction: "worsening" })).toBe(false);
   expect(matchesTrend({ ...row, precision: 3 }, { direction: "worsening" })).toBe(true);
   expect(matchesTrend({ ...row, change: null }, { direction: "worsening" })).toBe(true);
+});
+
+const studyPoint: TrendItem["points"][number] = {
+  reportId: "report",
+  labName: null,
+  labChange: false,
+  labRange: null,
+  calibratedRange: null,
+  collectedAt: "2026-02-10",
+  createdAt: "2026-02-10T12:00:00Z",
+  value: 15,
+  status: "optimal",
+  sameDay: [],
+  linked: false,
+  episode: null,
+};
+
+const studyWarning: TrendItem = {
+  ...item("Liver length", 0),
+  category: "studies",
+  unit: "cm",
+  precision: 1,
+  change: { absolute: 0, percent: 0 },
+  direction: "worsening",
+  latestStatus: "unknown",
+  points: [studyPoint, { ...studyPoint, status: "unknown" }],
+};
+
+test("a study list keeps the warning when its latest reading is unknown", () => {
+  expect(displayDirection(studyWarning)).toBe("worsening");
+});
+
+test("a study detail keeps the warning when its previous reading is unknown", () => {
+  const detail: TrendDetail = {
+    ...studyWarning,
+    latestStatus: "optimal",
+    points: studyWarning.points.toReversed(),
+  };
+  expect(displayDirection(detail)).toBe("worsening");
+});
+
+test("the worsening filter keeps the rounded warning for an unknown study endpoint", () => {
+  expect(matchesTrend(studyWarning, { direction: "worsening" })).toBe(true);
+  expect(matchesTrend(studyWarning, { direction: "stable" })).toBe(false);
+
+  const assessed: TrendItem = {
+    ...studyWarning,
+    latestStatus: "optimal",
+    points: [studyPoint, studyPoint],
+  };
+  expect(displayDirection(assessed)).toBe("stable");
+  expect(matchesTrend(assessed, { direction: "worsening" })).toBe(false);
 });

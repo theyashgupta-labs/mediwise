@@ -12,7 +12,7 @@ import { useActiveProfile } from "@/modules/profiles";
 import { formatReportDate } from "@/modules/reports";
 import { CompareGroups } from "../components/compare-groups";
 import { ComparePicker } from "../components/compare-picker";
-import { summaryLine } from "../config/trends";
+import { summaryLine } from "../config/comparison";
 import { useComparison } from "../hooks/use-comparison";
 
 const route = getRouteApi("/_app/compare");

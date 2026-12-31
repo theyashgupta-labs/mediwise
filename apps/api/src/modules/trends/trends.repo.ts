@@ -72,6 +72,7 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
         calibratedLow: reportMarkers.calibratedLow,
         calibratedHigh: reportMarkers.calibratedHigh,
         labName: markerLabName,
+        printedRange: sql<string | null>`null`,
         source: sql<"lab">`'lab'`,
         performedAt: sql<string | null>`null`,
       })
@@ -99,6 +100,7 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
         calibratedLow: sql<number | null>`null`,
         calibratedHigh: sql<number | null>`null`,
         labName: reportFiles.labName,
+        printedRange: studyMeasurements.printedRange,
         source: sql<"study">`'study'`,
         performedAt: studies.performedAt,
       })

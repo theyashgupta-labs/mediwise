@@ -360,6 +360,60 @@ test.each([
   }
 });
 
+test.each([false, true])("an out of range study survives the stored order %s", async (reverse) => {
+  const owner = randomUUID();
+  const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 2));
+  const [first, second] = reportIds;
+  const files = [first!, second!].map((reportId) => ({
+    id: randomUUID(),
+    reportId,
+    pageIndex: 0,
+    storagePath: `${owner}/${reportId}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  }));
+  await db.insert(reportFiles).values(files);
+  const scans = [files[0]!, files[1]!, files[1]!].map(({ id, reportId }, pageIndex) => ({
+    id: randomUUID(),
+    reportId,
+    reportFileId: id,
+    pageIndex,
+    kind: "ultrasound" as const,
+  }));
+  await db.insert(studies).values(scans);
+  const optimal = { value: 14, status: "optimal" as const };
+  const outside = { value: 15.5, status: null };
+  const repeats = reverse ? [optimal, outside] : [outside, optimal];
+  await db.insert(studyMeasurements).values(
+    [{ ...optimal, value: 15 }, ...repeats].map((reading, index) => ({
+      ...reading,
+      studyId: scans[index]!.id,
+      key: "liver_length",
+      unit: "cm",
+      printedRange: "less than 15 cm",
+    })),
+  );
+
+  const detail = await getTrend(owner, profileId, "liver_length");
+  expect(detail).toMatchObject({
+    points: [
+      { value: 15, status: "optimal" },
+      { value: 15.5, status: "unknown" },
+    ],
+    direction: "worsening",
+  });
+  const compare = await compareReports(owner, { a: first!, b: second! });
+  const row = compare.groups
+    .flatMap(({ rows }) => rows)
+    .find(({ markerKey }) => markerKey === "liver_length");
+  expect(row).toMatchObject({
+    valueA: 15,
+    valueB: 15.5,
+    statusB: "unknown",
+    verdictChange: "worsened",
+  });
+});
+
 test.each([false, true])("ECG conflict keeps both labs, risk first: %s", async (riskFirst) => {
   const owner = randomUUID();
   const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 2));

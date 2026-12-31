@@ -79,6 +79,30 @@ test("the intro hash follows review facts independently of stored text", async (
   expect(changed).not.toBe(hash);
 });
 
+test("a study repeat outside its printed range preserves the review facts and cached intro", async () => {
+  const last = { ...first, id: "b", collectedAt: "2025-05-01" };
+  const optimal = {
+    reportId: last.id,
+    markerKey: "liver_length",
+    unit: "cm",
+    source: "study",
+    value: 14,
+    status: "optimal",
+  };
+  const outside = { ...optimal, value: 15.5, status: null, printedRange: "< 15 cm" };
+  const reports = [first, last];
+  listDoneReports.mockResolvedValueOnce(reports).mockResolvedValueOnce(reports);
+  listMarkerRows.mockResolvedValueOnce([optimal]).mockResolvedValueOnce([optimal, outside]);
+  const hash = await currentYearReviewIntroHash("owner", "p");
+  const sentences = ["Two visits."];
+  findIntro.mockResolvedValueOnce({ hash, sentences });
+
+  expect(await getYearReview("owner", "p")).toMatchObject({
+    measuredOnce: [{ markerKey: "liver_length", value: 14, status: "optimal" }],
+    intro: sentences,
+  });
+});
+
 test("the hard stop returns the engine intro without calling Claude or saving the intro", async () => {
   const previous = env.CLAUDE_HARD_STOP;
   onTestFinished(() => {

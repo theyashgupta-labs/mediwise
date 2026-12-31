@@ -6,7 +6,6 @@ import { formatValue, roundedDelta } from "@/modules/markers";
 import { uniqueLabels } from "@/modules/reports";
 import type {
   Change,
-  Comparison,
   CompareRow,
   Direction,
   ReportHeader,
@@ -49,11 +48,21 @@ export function displayDirection({
   direction,
   conflicting,
   conflictDirection,
+  category,
+  points,
 }: TrendItem | TrendDetail) {
   if (conflicting || conflictDirection === null) {
     return direction === "worsening" ? direction : null;
   }
-  return change && roundsToNoChange(change.absolute, precision) ? "stable" : direction;
+  return change &&
+    roundsToNoChange(change.absolute, precision) &&
+    !(
+      category === "studies" &&
+      direction === "worsening" &&
+      points.slice(-2).some(({ status }) => status === "unknown")
+    )
+    ? "stable"
+    : direction;
 }
 
 /**
@@ -131,18 +140,6 @@ export function formatShortChange(
 /** Counts the active Trends filters, without the category when the category row is on screen. */
 export function activeFilterCount(search: TrendSearch, withCategory: boolean) {
   return [withCategory && search.category, search.direction, search.status].filter(Boolean).length;
-}
-
-export function summaryLine(summary: Comparison["summary"]) {
-  const t = trendsMessages(getT()).summary;
-  const parts = [
-    t.improved(summary.improved),
-    t.worsened(summary.worsened),
-    t.same(summary.same),
-    t.new(summary.new),
-  ];
-  if (summary.gone > 0) parts.push(t.gone(summary.gone));
-  return parts.join(", ");
 }
 
 export function conflictReadings(point: TrendItem["points"][number], earlier: boolean) {
