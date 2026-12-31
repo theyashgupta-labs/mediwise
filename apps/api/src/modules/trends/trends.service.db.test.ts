@@ -478,6 +478,59 @@ test.each([false, true])("ECG conflict keeps both labs, risk first: %s", async (
   expect(list.attention.some(({ markerKey }) => markerKey === "heart_rate")).toBe(false);
 });
 
+test.each([false, true])("ECG conflict on another day, risk first: %s", async (riskFirst) => {
+  const owner = randomUUID();
+  const collectedAt = "2026-01-10";
+  const history = [{ ...dense[0]!, collectedAt, createdAt: new Date(`${collectedAt}T10:00:00Z`) }];
+  const { profileId, reportIds } = await insertDenseHistory(owner, history);
+  const reportId = reportIds[0]!;
+  const fileId = randomUUID();
+  await db.insert(reportFiles).values({
+    id: fileId,
+    reportId,
+    storagePath: `${owner}/${reportId}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  });
+  const scans = [0, 1].map((pageIndex) => ({
+    id: randomUUID(),
+    reportId,
+    reportFileId: fileId,
+    kind: "ecg" as const,
+    pageIndex,
+    performedAt: "2026-01-11",
+  }));
+  await db.insert(studies).values(scans);
+  const unit = "bpm";
+  const optimal = { value: 72, status: "optimal" as const };
+  const risk = { value: 150, status: "risk" as const };
+  const ordered = riskFirst ? [risk, optimal] : [optimal, risk];
+  await db.insert(studyMeasurements).values(
+    ordered.map((reading, index) => ({
+      ...reading,
+      studyId: scans[index]!.id,
+      key: "heart_rate",
+      unit,
+    })),
+  );
+
+  const detail = await getTrend(owner, profileId, "heart_rate");
+  const [point] = detail.points;
+  expect(point).toMatchObject({ reportId, collectedAt });
+  expect(point?.conflict?.unit).toBe(unit);
+  const readings = [point?.conflict?.primary ?? point, ...(point?.conflict?.readings ?? [])];
+  expect(readings).toHaveLength(2);
+  expect(readings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ reportId, ...optimal, labName: null }),
+      expect.objectContaining({ reportId, ...risk, labName: null }),
+    ]),
+  );
+  expect(detail.conflicting).toBe(true);
+  const list = await listTrends(owner, profileId);
+  expect(list.conflictMarkers).toContainEqual(detail);
+});
+
 test("Trends returns watch evidence for the attention dates", async () => {
   const owner = randomUUID();
   const dates = ["2026-01-10", "2026-01-20", "2026-01-30"];

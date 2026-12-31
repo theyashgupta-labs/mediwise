@@ -14,6 +14,7 @@ import {
   rowTrendDirection,
   sameScale,
   studyMarkers,
+  studyReadingsByDay,
   type TextLocale,
   toCanonical,
   trendConflictSuggestion,
@@ -204,14 +205,16 @@ function conflictReadings(
   });
 }
 
-function conflictEvidence(entry: Marker, day: StoredRow[], primary: StoredRow) {
-  const participants = dayConflict(entry, day);
+function conflictEvidence(entry: Marker, primary: StoredRow, days: StoredRow[][]) {
+  const conflicts = days.map((day) => dayConflict(entry, day));
+  const participants = conflicts.flat();
   if (!participants.length) return undefined;
 
-  const baseline = participants.find(({ row }) => row === primary);
+  const candidates = conflicts.find((set) => set.some(({ row }) => row === primary)) ?? [];
+  const baseline = candidates.find(({ row }) => row === primary);
   const preferred =
     baseline &&
-    participants.reduce((kept, candidate) => {
+    candidates.reduce((kept, candidate) => {
       const { row, status } = candidate;
       return sameReportStudies(row, primary) &&
         preference(row) === preference(primary) &&
@@ -255,6 +258,7 @@ function toSeries(
   pairs: Set<string>,
   readings?: Map<string, StoredRow[]>,
   replaced?: ReplacedRows,
+  studyDays?: ReturnType<typeof studyReadingsByDay<StoredRow>>,
 ) {
   const original = (row: StoredRow) => replaced?.get(row) ?? row;
   const typicalGap = typicalGapDays(ordered.map(visitDate));
@@ -285,8 +289,10 @@ function toSeries(
     const kept = inUnit.at(-1);
     if (!kept) return [];
     const laterUploads = found.slice(found.indexOf(kept) + 1);
-    const day = readings?.get(`${entry.key}:${visitDate(kept.report)}`);
-    const evidence = day && conflictEvidence(entry, day, kept.row);
+    const key = `${entry.key}:${visitDate(kept.report)}`;
+    const day = readings?.get(key) ?? [];
+    const studies = studyDays?.get(key)?.values() ?? [];
+    const evidence = readings && conflictEvidence(entry, kept.row, [day, ...studies]);
     return [{ ...kept, index, laterUploads, evidence, sameDay: inUnit.slice(0, -1) }];
   });
   const last = days.at(-1);
@@ -433,13 +439,16 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
   const replaced: ReplacedRows = new Map();
   const picked = includeConflicts === "studies" ? pickStudyRows(rows, replaced) : pickRows(rows);
   const linked = new Set(pairs);
-  const readings = includeConflicts
-    ? readingsByDay(new Map(ordered.map((report) => [report.id, visitDate(report)])), rows)
+  const dates = includeConflicts
+    ? new Map(ordered.map((report) => [report.id, visitDate(report)]))
     : undefined;
+  const readings = dates && readingsByDay(dates, rows);
+  const studyDays =
+    dates && includeConflicts === "studies" ? studyReadingsByDay(dates, rows) : undefined;
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
-    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced)] : [];
+    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced, studyDays)] : [];
   });
   return { reports: ordered, series, readings };
 }
@@ -500,14 +509,6 @@ export async function listTrends(userId: string, profileId: string, locale: Text
   const conflicts = all.filter((item) => item.conflicting);
   const conflictMarkers = conflicts.filter((item) => item.points.length < 2);
   const watch = attention.flatMap((item) => (item.kind === "marker" ? [item] : []));
-  const byKey = new Map(all.map((item) => [item.markerKey, item]));
-  const attentionConflictKeys = watch.flatMap(({ markerKey, date, previous }) =>
-    byKey
-      .get(markerKey)
-      ?.points.some((point) => point.conflict && [date, previous?.date].includes(visitDate(point)))
-      ? [markerKey]
-      : [],
-  );
   const attentionConflicts = readings
     ? watch.flatMap(({ markerKey, date, previous }) => {
         const current = watchConflict(readings, markerKey, date);
@@ -516,6 +517,7 @@ export async function listTrends(userId: string, profileId: string, locale: Text
         return [{ markerKey, ...(current && { current }), ...(earlier && { previous: earlier }) }];
       })
     : [];
+  const attentionConflictKeys = attentionConflicts.map(({ markerKey }) => markerKey);
   const present = new Set(series.map((item) => item.category));
   const extra = new Set(
     conflictMarkers.map((item) => item.category).filter((key) => !present.has(key)),
@@ -566,6 +568,7 @@ export async function getTrend(
     new Set(pairs),
     readingsByDay(dates, rows),
     replaced,
+    studyReadingsByDay(dates, rows),
   );
   if (series.points.length === 0) throw notFound;
   return withSuggestion(series, locale);
