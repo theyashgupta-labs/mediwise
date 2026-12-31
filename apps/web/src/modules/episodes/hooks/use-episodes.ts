@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { discardQueries, dropRefused } from "@/config/query-client";
 import { yearReviewQuery } from "@/modules/year-review";
 import {
@@ -74,7 +74,7 @@ function canAutoRefetchEpisode(state: QueryState | undefined) {
 export function useEpisode(id: string) {
   const queryClient = useQueryClient();
   const detailKey = ["episodes", id];
-  return useQuery({
+  const options = queryOptions<Awaited<ReturnType<typeof getEpisode>>>({
     queryKey: detailKey,
     retryOnMount: canAutoRefetchEpisode(queryClient.getQueryState(detailKey)),
     refetchOnMount: ({ state }) => canAutoRefetchEpisode(state),
@@ -97,6 +97,7 @@ export function useEpisode(id: string) {
       return episode;
     },
   });
+  return useQuery(options);
 }
 
 /**

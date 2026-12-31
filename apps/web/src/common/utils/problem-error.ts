@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { AccountChangedError } from "./account-generation";
+import { ProblemError } from "./problem-error-class";
 
 export function toastError(error: Error) {
   if (!(error instanceof AccountChangedError)) toast.error(error.message);
@@ -36,16 +37,6 @@ async function readProblem(res: ProblemResponse) {
 export async function signInUnavailableDetail(res: ProblemResponse) {
   const body = await readProblem(res);
   if (body?.code === "sign_in_unavailable" && body.detail?.trim()) return body.detail;
-}
-
-export class ProblemError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code?: string,
-  ) {
-    super(message);
-  }
 }
 
 /**

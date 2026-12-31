@@ -10,7 +10,8 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { ProblemError, problemError } from "@/common/utils/problem-error";
+import { problemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { dropCachedCopies, dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();

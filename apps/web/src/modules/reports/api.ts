@@ -1,5 +1,5 @@
 import { watchAccount } from "@/common/utils/account-generation";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import type { Messages } from "@/config/messages";
 import { api, request, send } from "@/lib/api";
 import type { CreateReportInput, ReportNoteInput, ReportTitleInput } from "@mediwise/shared";

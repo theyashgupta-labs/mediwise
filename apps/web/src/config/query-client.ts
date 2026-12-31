@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { AccountChangedError } from "@/common/utils/account-generation";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 
 function markQueriesStale(meta: MutationMeta | undefined) {
   void queryClient.invalidateQueries({ refetchType: "none" });

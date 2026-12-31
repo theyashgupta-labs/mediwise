@@ -1,5 +1,10 @@
 /** @vitest-environment jsdom */
-import { QueryClientProvider, QueryObserver, useQueries } from "@tanstack/react-query";
+import {
+  QueryClientProvider,
+  type QueryKey,
+  QueryObserver,
+  useQueries,
+} from "@tanstack/react-query";
 import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
@@ -261,10 +266,10 @@ test("report deletion refreshes an active episode only for its profile", async (
   const current = { ...affected, summary: ["The report is gone."] };
   const affectedKey = ["episodes", "affected"];
   const otherKey = ["episodes", "other"];
-  const affectedList = episodesQuery(affected.profileId).queryKey;
-  const otherList = episodesQuery(other.profileId).queryKey;
-  const affectedReview = yearReviewQuery(affected.profileId).queryKey;
-  const otherReview = yearReviewQuery(other.profileId).queryKey;
+  const affectedList: QueryKey = episodesQuery(affected.profileId).queryKey;
+  const otherList: QueryKey = episodesQuery(other.profileId).queryKey;
+  const affectedReview: QueryKey = yearReviewQuery(affected.profileId).queryKey;
+  const otherReview: QueryKey = yearReviewQuery(other.profileId).queryKey;
   const list = { episodes: [], proposal: null };
   const review = { intro: ["Three reports."] };
   queryClient.setQueryData(affectedKey, affected);
