@@ -74,7 +74,7 @@ export function useDeleteReport() {
         clearCrumbLabels();
       }
     },
-    onSuccess: async (...[, { id, profileId }]) => {
+    onSuccess: async (_data, { id, profileId }) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
       discardReportDetails(id, profileId, false);
       discardQueries(queryClient, {

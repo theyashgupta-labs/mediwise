@@ -18,12 +18,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { useDeleteReport } from "../hooks/use-delete-report";
-import type { useReportDetail } from "../hooks/use-reports";
 
-type ReportUnavailableProps = Pick<ReturnType<typeof useReportDetail>, "report" | "retryLoad"> & {
+type ReportUnavailableProps = {
   reportId: string;
-  remove: ReturnType<typeof useDeleteReport>;
+  report: { error: Error | null; isPending: boolean };
+  remove: {
+    variables: { id: string } | undefined;
+    error: Error | null;
+    isError: boolean;
+    uncertain: boolean;
+  };
+  retryLoad: () => void;
 };
 
 export function ReportUnavailable({ reportId, report, remove, retryLoad }: ReportUnavailableProps) {
