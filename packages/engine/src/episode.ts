@@ -109,7 +109,11 @@ function repeatedMarker(key: string, all: Point[]) {
         !fitsSeries(entry, row, lastRow),
     ),
   });
-  const withheld = [first, last].some((row) => isFlaggedOptimal({ ...row, markerKey: key }));
+  const withheld = [first, last].some(
+    (row) =>
+      (entry.category === "studies" && row.status === null) ||
+      isFlaggedOptimal({ ...row, markerKey: key }),
+  );
   return [
     {
       markerKey: key,
