@@ -181,8 +181,10 @@ function watchLaunch() {
     [...root.children].some(
       (child) =>
         !child.matches("section[aria-live]") &&
-        !(child.matches('div[role="status"][aria-live="polite"]') &&
-          child.querySelector('[data-slot="skeleton"]')),
+        !(
+          child.matches('div[role="status"][aria-live="polite"]') &&
+          child.querySelector('[data-slot="skeleton"]')
+        ),
     );
   if (hasRoute()) return;
   const hindi = document.documentElement.lang === "hi";
