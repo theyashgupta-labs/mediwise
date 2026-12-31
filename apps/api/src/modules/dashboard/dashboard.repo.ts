@@ -182,9 +182,7 @@ export async function listMarkerHistory(
       );
   const rows = await history.orderBy(sql`date, created_at, status asc nulls first`);
   return rows
-    .flatMap(({ markerKey, createdAt: _createdAt, ...row }) =>
-      markerKey ? [{ markerKey, ...row }] : [],
-    )
+    .flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []))
     .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row));
 }
 

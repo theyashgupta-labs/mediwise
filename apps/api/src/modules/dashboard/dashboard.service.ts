@@ -77,7 +77,7 @@ function dashboardMarkers(rows: AssessedMarker[], studies: Visit["studies"], dat
 /** Groups stored marker rows into visits, keeping the oldest-first order of the rows. */
 function toVisits(rows: Awaited<ReturnType<typeof repo.listMarkerHistory>>) {
   const visits = new Map<string, AttentionVisit>();
-  for (const { reportId, date, studyId, performedAt: _performedAt, ...row } of rows) {
+  for (const { reportId, date, studyId, ...row } of rows) {
     if (studyId) continue;
     const visit = visits.get(reportId) ?? { reportId, date, markers: [] };
     visit.markers.push(row);
