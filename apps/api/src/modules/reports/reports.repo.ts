@@ -45,6 +45,7 @@ import {
   prepareReportStatus,
   readingPosition,
   refundHeldCredits,
+  remainingEpisodeStart,
   reportColumns,
   reportFileNames,
   reportPageFiles,
@@ -1135,9 +1136,11 @@ async function deleteOwnedReports(
           limit 1
         ) = 'failed'`,
       });
-    await clearReportText(tx, deleted);
+    await clearReportText(tx, deleted, remainingEpisodeStart);
     const unfinished = deleted
-      .filter(({ status, abandoned }) => abandoned || isUnfinished(status))
+      .filter(({ status, abandoned }) => {
+        return abandoned || isUnfinished(status);
+      })
       .map(({ id }) => id);
     const completed = deleted
       .filter(({ status, abandoned }) => !abandoned && !isUnfinished(status))

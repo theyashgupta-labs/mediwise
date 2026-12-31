@@ -26,6 +26,7 @@ export const deletedReportColumns = {
 export async function clearReportText(
   tx: Tx,
   rows: { episodeId: string | null; profileId: string; affectsText: boolean }[],
+  startedOn?: SQL<string>,
 ) {
   const read = rows.filter(({ affectsText }) => affectsText);
   if (!read.length) return;
@@ -33,7 +34,10 @@ export async function clearReportText(
   const episodeIds = read.flatMap(({ episodeId }) => episodeId ?? []);
   await tx.update(profiles).set({ yearReviewIntro: null }).where(inArray(profiles.id, profileIds));
   if (episodeIds.length) {
-    await tx.update(episodes).set({ summary: null }).where(inArray(episodes.id, episodeIds));
+    await tx
+      .update(episodes)
+      .set({ summary: null, startedOn })
+      .where(inArray(episodes.id, episodeIds));
   }
 }
 
@@ -121,6 +125,14 @@ export function readingPosition(table: typeof reportMarkers | typeof studyMeasur
 }
 
 export const visitDate = sql<string>`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)::text`;
+
+export const remainingEpisodeStart = sql<string>`least(
+  coalesce(
+    (select min(${visitDate}::date) from ${reports} where ${reports.episodeId} = ${episodes.id}),
+    ${episodes.startedOn}
+  ),
+  ${episodes.endedOn}
+)`;
 
 export const doneReportsOf = (ownerUserId: string, profileId: string) =>
   and(
