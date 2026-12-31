@@ -1,5 +1,6 @@
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { waitForAccountLocale } from "@/common/hooks/use-locale";
+import { getNativeBridge } from "@/common/platform/native";
 import { identifyAccount, watchAccount } from "@/common/utils/account-generation";
 import { isSignInOutage } from "@/common/utils/problem-error";
 import { userRetry } from "@/common/utils/user-retry";
@@ -67,14 +68,15 @@ export async function redirectIfSession({ location }: { location: ParsedLocation
 }
 
 /**
- * Route guard for `/auth/callback`: sends the user to the page they came from, or to `/login` with the error.
+ * Route guard for the sign-in callback.
  *
  * @remarks
- * `getSession` waits for the client to swap the PKCE code, so a session here means the exchange worked.
+ * `getSession` waits for PKCE. The phone route owns this wait so it can display recovery.
  */
 export async function finishOAuth({ location }: { location: ParsedLocation }) {
   const { error, next } = readCallback(new URL(location.href, window.location.origin));
   if (error) throw redirect({ to: "/login", search: { error } });
+  if (getNativeBridge()) return { callbackNext: next };
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw redirect({ to: "/login", search: { error: "oauth_failed" } });
   throw redirect({ href: next });

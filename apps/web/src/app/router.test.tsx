@@ -1,6 +1,14 @@
 /** @vitest-environment jsdom */
 import { policyVersion } from "@mediwise/shared";
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
@@ -123,6 +131,7 @@ const auth = vi.hoisted(() => {
       return { data: { session }, error: null };
     },
     forgetRefreshFailure: vi.fn(),
+    cancelCallbackExchange: vi.fn(),
     updateUser: vi.fn(async () => ({ error: null })),
     onAuthStateChange(listener: (event: string, session: Session) => void) {
       listeners.add(listener);
@@ -1066,6 +1075,149 @@ test.each(["/auth/callback", "/admin", "/credits"])("loading appears on cold %s"
   } finally {
     session.mockRestore();
   }
+});
+
+const callbackPath = "/auth/callback?code=sample&next=%2Fprivacy#sample";
+const callbackTimeoutMessage = "We could not complete sign-in in time.";
+const callbackWaitMs = 15_000;
+
+async function renderPhoneCallback(path = callbackPath, previousPath?: string) {
+  vi.stubEnv("MODE", "native");
+  window.mediwiseNative = { platform: "android", getAppId: vi.fn(), openBrowser: vi.fn() };
+  auth.cancelCallbackExchange.mockClear();
+  onTestFinished(() => {
+    delete window.mediwiseNative;
+    vi.unstubAllEnvs();
+  });
+  const initialEntries = previousPath ? [previousPath, path] : [path];
+  const app = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries, initialIndex: initialEntries.length - 1 }),
+  });
+  await app.load();
+  vi.useFakeTimers();
+  type Result = Awaited<ReturnType<typeof auth.getSession>>;
+  let finishExchange!: (result: Result) => void;
+  const exchange = new Promise<Result>((resolve) => {
+    finishExchange = resolve;
+  });
+  const session = vi.spyOn(auth, "getSession").mockReturnValueOnce(exchange);
+  onTestFinished(() => session.mockRestore());
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={app} />
+    </QueryClientProvider>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole("status").textContent).toBe("Loading");
+  return { app, view, finishExchange, session };
+}
+
+function callbackResult(id?: string) {
+  return {
+    data: { session: id ? { user: { id, user_metadata: { locale: "en" } } } : null },
+    error: id ? null : new Error("The link expired"),
+  };
+}
+
+test("a phone callback offers sign-in after its deadline and replaces the callback history entry", async () => {
+  fakeNetwork({});
+  const reload = vi.fn();
+  vi.stubGlobal("location", Object.assign(new URL(location.href), { reload }));
+  const { app, session } = await renderPhoneCallback();
+
+  await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs - 1));
+  expect(screen.queryByRole("link", { name: "Go to sign in" })).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByRole("heading", { name: callbackTimeoutMessage })).toBeTruthy();
+  expect(screen.getByRole("alert").matches("main[data-callback-recovery]")).toBe(true);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("link", { name: "Go to sign in" }));
+  });
+  expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
+  expect(app.state.location.href).toBe("/login");
+  expect(app.history.length).toBe(1);
+  expect(reload).not.toHaveBeenCalled();
+  expect(session).toHaveBeenCalledOnce();
+});
+
+test.each([
+  { name: "success", user: "sample", destination: "/privacy", search: {} },
+  { name: "failure", user: undefined, destination: "/login", search: { error: "oauth_failed" } },
+])(
+  "a phone callback replaces its history entry after $name",
+  async ({ user, destination, search }) => {
+    fakeNetwork({});
+    const previousPath = "/terms";
+    const { app, finishExchange, session } = await renderPhoneCallback(callbackPath, previousPath);
+    expect(session).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs - 1));
+    await act(async () => finishExchange(callbackResult(user)));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(app.state.location.pathname).toBe(destination);
+    expect(app.state.location.search).toMatchObject(search);
+    expect(screen.queryByText(callbackTimeoutMessage)).toBeNull();
+    expect(auth.cancelCallbackExchange).not.toHaveBeenCalled();
+    expect.soft(app.history.length).toBe(2);
+
+    const sessionReads = session.mock.calls.length;
+    await act(async () => app.history.back());
+
+    expect.soft(app.state.location.href).toBe(previousPath);
+    expect(session).toHaveBeenCalledTimes(sessionReads);
+  },
+);
+
+test.each(["success", "failure"])(
+  "a phone callback keeps its recovery visible after a late %s",
+  async (result) => {
+    const { app, finishExchange, session } = await renderPhoneCallback();
+    await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs));
+    const outcome = callbackResult(result === "success" ? "sample" : undefined);
+    await act(async () => finishExchange(outcome));
+
+    expect(screen.getByRole("link", { name: "Go to sign in" })).toBeTruthy();
+    expect(app.state.location.pathname).toBe("/auth/callback");
+    expect(auth.cancelCallbackExchange).toHaveBeenCalledOnce();
+    expect(session).toHaveBeenCalledOnce();
+  },
+);
+
+test("unmounting a phone callback clears its deadline", async () => {
+  const { view, finishExchange } = await renderPhoneCallback();
+  view.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs));
+  expect(auth.cancelCallbackExchange).not.toHaveBeenCalled();
+  await act(async () => finishExchange(callbackResult("sample")));
+});
+
+test("a second phone sign-in link stops the old wait and gets a fresh deadline", async () => {
+  const first = await renderPhoneCallback();
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  act(() => window.dispatchEvent(new Event("mediwise:native-navigation")));
+  await act(async () => first.finishExchange(callbackResult("sample")));
+  expect(first.app.state.location.pathname).toBe("/auth/callback");
+  first.view.unmount();
+
+  const second = await renderPhoneCallback("/auth/callback?code=second&next=%2Fterms");
+  await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs - 1));
+  expect(screen.queryByText(callbackTimeoutMessage)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByRole("link", { name: "Go to sign in" })).toBeTruthy();
+  expect(second.app.state.location.pathname).toBe("/auth/callback");
+});
+
+test("a report link can take over a phone callback while sign-in is pending", async () => {
+  const { app, finishExchange } = await renderPhoneCallback();
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  act(() => window.dispatchEvent(new Event("mediwise:native-navigation")));
+  await act(() => vi.advanceTimersByTimeAsync(callbackWaitMs));
+  await act(async () => finishExchange(callbackResult("sample")));
+
+  expect(app.state.location.pathname).toBe("/auth/callback");
+  expect(screen.queryByText(callbackTimeoutMessage)).toBeNull();
+  expect(auth.cancelCallbackExchange).not.toHaveBeenCalled();
 });
 
 test("Try again on the export clears the refresh failure before checking the session", async () => {

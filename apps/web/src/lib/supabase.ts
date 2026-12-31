@@ -6,6 +6,7 @@ import {
   type Session,
 } from "@supabase/auth-js";
 import { getT } from "@/common/hooks/use-locale";
+import { getNativeBridge } from "@/common/platform/native";
 import {
   AccountChangedError,
   accountOwner,
@@ -19,6 +20,13 @@ const url = env.supabaseUrl.trim();
 const baseUrl = new URL(url.endsWith("/") ? url : url + "/");
 const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
+
+const callbackExchange =
+  typeof window !== "undefined" &&
+  getNativeBridge() &&
+  window.location.pathname === "/auth/callback"
+    ? new AbortController()
+    : undefined;
 
 const refreshRefusalCodes = new Set([
   "refresh_token_not_found",
@@ -85,7 +93,16 @@ class BrowserAuthClient extends AuthClient {
           }
           this.updates.delete(update);
         }
-        const response = await fetch(input, init);
+        const signal =
+          callbackExchange &&
+          init?.method === "POST" &&
+          new URL(String(input)).searchParams.get("grant_type") === "pkce"
+            ? callbackExchange.signal
+            : undefined;
+        if (signal?.aborted) throw signal.reason;
+        const response = await fetch(input, signal ? { ...init, signal } : init);
+        if (signal && !signal.aborted) await response.clone().arrayBuffer();
+        if (signal?.aborted) throw signal.reason;
         if (await isRefreshOutage(String(input), init?.method, response)) {
           return new Response("{}", { status: 429 });
         }
@@ -170,6 +187,10 @@ class BrowserAuthClient extends AuthClient {
       await this.storage.setItem(this.verifierKey, verifier);
     }
     return result;
+  }
+
+  cancelCallbackExchange() {
+    callbackExchange?.abort();
   }
 
   forgetRefreshFailure() {

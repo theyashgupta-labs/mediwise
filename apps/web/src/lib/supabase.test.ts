@@ -66,6 +66,7 @@ afterEach(async () => {
   localStorage.clear();
   requests.length = 0;
   vi.unstubAllGlobals();
+  delete window.mediwiseNative;
   vi.unstubAllEnvs();
 });
 
@@ -164,6 +165,39 @@ test.each([location.origin, "me.theyashgupta.mediwise:", "me.theyashgupta.mediwi
     await checkExchange("google", verifier);
   },
 );
+
+test("a cancelled phone exchange discards a late token response before it stores a session", async () => {
+  vi.stubEnv("MODE", "native");
+  window.mediwiseNative = { platform: "android", getAppId: vi.fn(), openBrowser: vi.fn() };
+  history.replaceState(null, "", "/auth/callback?code=sample#sample");
+  localStorage.setItem(verifierKey, JSON.stringify("sample-verifier"));
+  let reply!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    reply = resolve;
+  });
+  const started = pauseResponse();
+  const fetchToken = vi.fn<typeof fetch>(() => {
+    started.release();
+    return response;
+  });
+  vi.stubGlobal("fetch", fetchToken);
+  const auth = await loadClient();
+  await started.pending;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stateChange = vi.fn();
+  auth.onAuthStateChange(stateChange);
+
+  setTimeout(() => auth.cancelCallbackExchange(), 15_000);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fetchToken.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  vi.useRealTimers();
+  reply(new Response(JSON.stringify(session)));
+
+  expect((await auth.getSession()).data.session).toBeNull();
+  expect(stored()).toBeNull();
+  expect(stateChange.mock.calls.map(([event]) => event)).not.toContain("SIGNED_IN");
+  expect(fetchToken).toHaveBeenCalledOnce();
+});
 
 test("a manually stored session loads without a request", async () => {
   localStorage.setItem(key, JSON.stringify(session));
