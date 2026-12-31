@@ -344,6 +344,34 @@ function matchingRangePart(range: string, unit: string) {
   return [outer, inner].find((part) => part.bounded && part.name === name)?.text ?? null;
 }
 
+function decimalParts(value: string) {
+  const [whole = "", fraction = ""] = value.split(".");
+  return [whole.replace(/^0+(?=\d)/, ""), fraction.replace(/0+$/, "")] as const;
+}
+
+const sizeLimitDigits = String.raw`(\d{1,6}(?:\.\d{1,6})?)\s*(mm|cm)`;
+const sizeLimitPair = new RegExp(
+  String.raw`^(<=?|\u2264)\s*${sizeLimitDigits}\s*\(\s*${sizeLimitDigits}\s*\)\.?$`,
+  "i",
+);
+
+function equivalentSizeLimit(range: string, unit: string) {
+  const pair = sizeLimitPair.exec(range.trim());
+  if (!pair) return null;
+  const [, prefix, outer, outerUnit, inner, innerUnit] = pair;
+  const from = studyUnit(outerUnit!);
+  const to = studyUnit(innerUnit!);
+  if (from === to) return null;
+  const [cmWhole, cmFraction] = decimalParts((from === "cm" ? outer : inner)!);
+  const [mmWhole, mmFraction] = decimalParts((from === "mm" ? outer : inner)!);
+  const shiftedWhole = `${cmWhole}${cmFraction[0] ?? "0"}`.replace(/^0+(?=\d)/, "");
+  if (shiftedWhole !== mmWhole || cmFraction.slice(1) !== mmFraction) return null;
+  const target = studyUnit(unit);
+  if (target === from) return { prefix, high: Number(outer) };
+  if (target === to) return { prefix, high: Number(inner) };
+  return null;
+}
+
 export function rangeInUnit(
   key: string,
   range: string | null,
@@ -419,12 +447,56 @@ function implausibleInterval({ key, unit, value }: StudyMeasurement) {
   return !plausibleSize(key, "ms", ms);
 }
 
+function combinedPressureLimit(key: string, range: string, unit: string) {
+  if ((key !== "systolic_bp" && key !== "diastolic_bp") || studyUnit(unit) !== "mmhg") return null;
+  const pattern = /^(<=?|\u2264)\s*(\d{1,3})\s*\/\s*(\d{1,3})(?:\s*mm\s*Hg)?$/i;
+  const match = pattern.exec(rangeBody(range));
+  if (!match) return null;
+  const systolic = Number(match[2]);
+  const diastolic = Number(match[3]);
+  if (systolic <= diastolic) return null;
+  return { prefix: match[1], high: key === "systolic_bp" ? systolic : diastolic };
+}
+
+const maxExtraRangeLength = 200;
+const beatsPerMin = /\bbeats\s+per\s+min\b/gi;
+
+function extraVitalBounds(measurement: StudyMeasurement) {
+  const { key, unit, printedRange: range } = measurement;
+  if (!unit || !range) return null;
+  const name = strictUnit(unit);
+  const bmi = key === "bmi" && name === "kg/m2";
+  const rate =
+    (key === "pulse" || key === "heart_rate") &&
+    /^(?:bpm|beatspermin|beats\/min|\/min|b\/min|permin|\/bpm)$/.test(name);
+  if (!bmi && !rate) return null;
+  const cleaned = bmi ? range.replace(/kg\/m\^2\b/gi, "") : range.replace(beatsPerMin, "bpm");
+  if (cleaned === range) return null;
+  const match = strictRange(cleaned);
+  if (
+    !match ||
+    [match.first, match.second].some((word) => word && (!rate || strictUnit(word) !== "bpm"))
+  )
+    return null;
+  return cleanPrintedRange({ ...measurement, printedRange: cleaned, unit: rate ? "bpm" : unit });
+}
+
 export function outsidePrintedRange(
   measurement: StudyMeasurement,
   bounds = cleanPrintedRange(measurement),
 ) {
-  const { value } = measurement;
-  if (value === null || !bounds) return false;
+  const { key, value, unit, printedRange: range } = measurement;
+  if (value === null) return false;
+  if (unit && range && range.length <= maxExtraRangeLength) {
+    const entry = catalogWithStudiesByKey.get(key);
+    const limit =
+      combinedPressureLimit(key, range, unit) ??
+      (entry?.unit === "mm" || entry?.unit === "cm" ? equivalentSizeLimit(range, unit) : null);
+    if (limit && (value > limit.high || (value === limit.high && limit.prefix === "<")))
+      return true;
+    bounds ??= extraVitalBounds(measurement);
+  }
+  if (!bounds) return false;
   const { referenceLow, referenceHigh } = bounds;
   return (
     implausibleInterval(measurement) ||
@@ -535,6 +607,20 @@ function boundFactor(first: string, second: string) {
 
 export function shownRange(range: string | null) {
   if (!range || !tilde.test(range)) return originalShownRange(range);
+  const pulse =
+    range.length <= maxExtraRangeLength
+      ? range.replace(/\bbeats\s+per\s+min(?:ute)?\b/gi, "bpm")
+      : range;
+  if (pulse !== range) {
+    const match = strictRange(pulse, true);
+    if (
+      match?.separator &&
+      tilde.test(match.separator) &&
+      match.low > match.high &&
+      [match.first, match.second].every((word) => !word || strictUnit(word) === "bpm")
+    )
+      return null;
+  }
   const match = strictRange(range.replace(/\u00b0/g, "deg"), true);
   if (!match?.separator || !tilde.test(match.separator)) return originalShownRange(range);
   const { first, second } = match;

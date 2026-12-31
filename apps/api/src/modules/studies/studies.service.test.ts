@@ -607,3 +607,117 @@ test.each([
 ])("shownRange hides %s only when its two bounds are reversed", (range, expected) => {
   expect(shownRange(range)).toBe(expected);
 });
+
+test.each([
+  ["regression", "diastolic_bp", "mmHg", 78, "< 130/75", true],
+  ["control", "diastolic_bp", "mmHg", 70, "< 130/75", false],
+  ["regression", "diastolic_bp", "mmHg", 78, "≤ 130 / 75 mm Hg", true],
+  ["control", "diastolic_bp", "mmHg", 70, "≤ 130 / 75 mm Hg", false],
+  ["control", "systolic_bp", "mmHg", 135, "< 130/75", true],
+  ["control", "systolic_bp", "mmHg", 115, "< 130/75", false],
+  ["regression", "systolic_bp", "mmHg", 130, "< 130/75 mmHg", true],
+  ["control", "systolic_bp", "mmHg", 130, "<= 130/75 mmHg", false],
+  ["regression", "diastolic_bp", "mm Hg", 75, "< 130/75 mm Hg", true],
+  ["control", "diastolic_bp", "mm Hg", 75, "<= 130/75 mm Hg", false],
+  ["control", "diastolic_bp", "mmHg", 78, "< 75/130", true],
+  ["control", "diastolic_bp", "mmHg", 74, "< 75/130", false],
+  ["control", "systolic_bp", "mmHg", 135, "90/60 - 130/80", false],
+  ["control", "diastolic_bp", "mmHg", 85, "90/60 - 130/80", false],
+  ["control", "diastolic_bp", "kPa", 78, "< 130/75", false],
+  ["control", "diastolic_bp", "mmHg", 78, "< 130/75 kPa", false],
+  ["regression", "liver_length", "mm", 155, "<= 15 cm (150 mm)", true],
+  ["control", "liver_length", "mm", 145, "<= 15 cm (150 mm)", false],
+  ["control", "liver_length", "cm", 15.5, "<= 15 cm (150 mm)", true],
+  ["control", "liver_length", "cm", 14.5, "<= 15 cm (150 mm)", false],
+  ["control", "liver_length", "mm", 155, "<= 150 mm (15 cm)", true],
+  ["control", "liver_length", "mm", 145, "<= 150 mm (15 cm)", false],
+  ["regression", "liver_length", "cm", 15.5, "<= 150 mm (15 cm)", true],
+  ["control", "liver_length", "cm", 14.5, "<= 150 mm (15 cm)", false],
+  ["control", "liver_length", "mm", 145, "<= 15 cm (140 mm)", false],
+  ["control", "liver_length", "mm", 151, "<= 15 cm (150.000000000000001 mm)", false],
+  ["control", "liver_length", "cm", 14.5, "<= 15 cm (140 mm)", false],
+  ["regression", "right_kidney_length", "mm", 135, "< 13 cm (130 mm)", true],
+  ["control", "right_kidney_length", "mm", 125, "< 13 cm (130 mm)", false],
+  ["regression", "right_kidney_length", "mm", 130, "< 13 cm (130 mm)", true],
+  ["control", "liver_length", "mm", 150, "<= 15 cm (150 mm)", false],
+  ["regression", "liver_length", "cm", 10.91, "≤ 109 mm (10.9 cm).", true],
+  ["control", "liver_length", "cm", 10.9, "≤ 109 mm (10.9 cm).", false],
+  ["regression", "right_kidney_length", "mm", 100.71, "≤ 10.07 cm (100.7 mm).", true],
+  ["control", "right_kidney_length", "mm", 100.7, "≤ 10.07 cm (100.7 mm).", false],
+  ["regression", "pulse", "bpm", 78, "60 beats per min - 70 beats per min", true],
+  ["control", "pulse", "bpm", 65, "60 beats per min - 70 beats per min", false],
+  ["regression", "heart_rate", "beats/min", 78, "60~70 beats per min", true],
+  ["control", "heart_rate", "beats/min", 65, "60~70 beats per min", false],
+  ["regression", "pulse", "/min", 78, "60~70 beats per min", true],
+  ["control", "pulse", "bpm", 78, "60~70 beats per minute", true],
+  ["control", "pulse", "bpm", 78, "60~70 bpm", true],
+  ["control", "pulse", "/min", 78, "60~70 /min", true],
+  ["control", "pulse", "ms", 78, "60~70 beats per min", false],
+  ["regression", "bmi", "kg/m²", 24, "18.5 kg/m^2 - 22.9 kg/m^2", true],
+  ["control", "bmi", "kg/m²", 21, "18.5 kg/m^2 - 22.9 kg/m^2", false],
+  ["regression", "bmi", "kg/m^2", 24, "18.5~22.9 kg/m^2", true],
+  ["control", "bmi", "kg/m^2", 21, "18.5~22.9 kg/m^2", false],
+  ["control", "bmi", "kg/m2", 24, "18.5 kg/m2 - 22.9 kg/m2", true],
+  ["control", "bmi", "kg/m²", 24, "18.5~22.9 kg/m²", true],
+] as const)("%s: %s in %s checks %s against %s", (_, key, unit, value, printedRange, expected) => {
+  expect(outsidePrintedRange({ key, unit, value, printedRange, valueText: null })).toBe(expected);
+});
+
+test.each([
+  ["regression", "< 100~60 beats per minute", null],
+  ["control", "< 60~100 beats per minute", "< 60~100 beats per minute"],
+  ["regression", "< 100~60 beats per min", null],
+  ["regression", "< 100 beats per minute~60 beats per minute", null],
+  ["control", "< 100~60 bpm", null],
+  ["control", "< 100~60 /min", null],
+] as const)("%s: shownRange checks the order of %s", (_, range, expected) => {
+  expect(shownRange(range)).toBe(expected);
+});
+
+test.each([
+  ["regression", "diastolic_bp", 78, "mm Hg", "< 130/75", true],
+  ["control", "diastolic_bp", 70, "mmHg", "≤ 130 / 75 mm Hg", false],
+  ["control", "liver_length", 145, "mm", "<= 15 cm (150 mm)", false],
+  ["control", "bmi", 21, "kg/m²", "18.5~22.9 kg/m^2", false],
+  ["control", "pulse", 65, "beats per minute", "60~70 beats per min", false],
+] as const)("%s: %s keeps %s %s cautious with %s", (_, key, value, unit, printedRange, outside) => {
+  expect(studyRangeFields({ key, value, unit, printedRange, valueText: null })).toEqual({
+    unit,
+    outsidePrintedRange: outside,
+    doubtfulRange: true,
+  });
+});
+
+test.each([
+  ["diastolic_bp", "mmHg", 78, "< 0130/75"],
+  ["diastolic_bp", "mmHg", 78, "< 130/0075"],
+  ["liver_length", "mm", 150, "< 0000015 cm (150 mm)"],
+  ["liver_length", "mm", 150, "< 15.0000000000000001 cm (150.000000000000001 mm)"],
+] as const)("%s in %s at %s uses the prior check for %s", (key, unit, value, printedRange) => {
+  expect(outsidePrintedRange({ key, unit, value, printedRange, valueText: null })).toBe(false);
+});
+
+test.each([
+  [200, true],
+  [201, false],
+] as const)(
+  "the pulse fallback uses its length cap for a range of %s characters",
+  (length, expected) => {
+    const printedRange = "60~70 beats per min".padEnd(length);
+    expect(
+      outsidePrintedRange({ key: "pulse", unit: "bpm", value: 78, printedRange, valueText: null }),
+    ).toBe(expected);
+  },
+);
+
+test("a long range keeps its existing outside check", () => {
+  const printedRange = "60~70 bpm".padEnd(201);
+  expect(
+    outsidePrintedRange({ key: "pulse", unit: "bpm", value: 78, printedRange, valueText: null }),
+  ).toBe(true);
+});
+
+test("shownRange keeps a long reversed pulse range that the prior check displays", () => {
+  const range = "< 100~60 beats per min".padEnd(201);
+  expect(shownRange(range)).toBe(range);
+});
