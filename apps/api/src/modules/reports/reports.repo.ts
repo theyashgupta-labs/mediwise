@@ -1001,7 +1001,7 @@ async function loadRewrites(
   if (!history) return [];
   const { cipher, findVisits, rewrite } = history;
   const [target] = await tx
-    .select({ id: reports.id, profileId: reports.profileId })
+    .select({ id: reports.id, profileId: reports.profileId, status: reports.status })
     .from(reports)
     .where(match)
     .for("update");
@@ -1020,7 +1020,8 @@ async function loadRewrites(
   if (!others.length) return [];
   const ids = others.map(({ id }) => id);
   const visits = await findVisits([target.id, ...ids], tx);
-  const removed = { ...visits.get(target.id)!.visit, reportId: target.id };
+  const { visit, createdAt } = visits.get(target.id)!;
+  const removed = { ...visit, reportId: target.id, createdAt, status: target.status };
   const remaining = new Map(
     others.map(({ id, status }) => [id, { ...visits.get(id)!, status }] as const),
   );

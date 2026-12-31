@@ -68,22 +68,18 @@ function flagged(status: FindingSeverity | null) {
 /** Collects every marker and study measurement of the visits, one point per visit date, the newest upload winning a date. */
 function collectPoints(visits: EpisodeVisit[]) {
   const series = new Map<string, Map<string, Point>>();
-  const displacedUnchecked = new Map<string, string[]>();
+  const uncheckedByKey = new Map<string, string[]>();
   const add = (key: string, point: Point) => {
     if (!catalogWithStudiesByKey.has(key)) return;
+    if (isUncheckedPrintedReading({ ...point, markerKey: key })) {
+      const dates = uncheckedByKey.get(key) ?? [];
+      dates.push(point.date);
+      uncheckedByKey.set(key, dates);
+    }
     const byDate = series.get(key) ?? new Map<string, Point>();
     const kept = byDate.get(point.date);
     if (kept?.reportId === point.reportId && whiteCellRank(key, kept) > whiteCellRank(key, point))
       return;
-    if (
-      kept &&
-      kept.reportId !== point.reportId &&
-      isUncheckedPrintedReading({ ...kept, markerKey: key })
-    ) {
-      const dates = displacedUnchecked.get(key) ?? [];
-      dates.push(kept.date);
-      displacedUnchecked.set(key, dates);
-    }
     series.set(key, byDate);
     byDate.set(point.date, point);
   };
@@ -96,14 +92,11 @@ function collectPoints(visits: EpisodeVisit[]) {
       }
     }
   }
-  return [...series].map(([key, byDate]) => {
-    const points = [...byDate.values()];
-    const uncheckedDates = points
-      .filter((row) => isUncheckedPrintedReading({ ...row, markerKey: key }))
-      .map(({ date }) => date);
-    uncheckedDates.push(...(displacedUnchecked.get(key) ?? []));
-    return { key, points, uncheckedDates };
-  });
+  return [...series].map(([key, byDate]) => ({
+    key,
+    points: [...byDate.values()],
+    uncheckedDates: uncheckedByKey.get(key) ?? [],
+  }));
 }
 
 function repeatedMarker(key: string, all: Point[], uncheckedDates: string[]) {

@@ -681,4 +681,4 @@ export {
   reportVerdict,
 } from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";
-export { repeatReadings } from "./readings.js";
+export { pickMarkers, repeatReadings } from "./readings.js";

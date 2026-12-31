@@ -23,7 +23,7 @@ function visit(date: string, value: number, status: "watch" | "risk" | "optimal"
   };
 }
 
-const a = { ...visit("2024-03-10", 5.41, "watch"), reportId: "A" };
+const a = removedVisit(visit("2024-03-10", 5.41, "watch"), "A");
 const b = visit("2025-02-10", 10.23, "risk");
 const comparison = buildFindings(b, [a], []);
 const change = comparison.findings.find((finding) => finding.kind === "change")!;
@@ -33,6 +33,10 @@ let stored: Parameters<typeof rewriteHistory>[2];
 
 function done(visit: Visit) {
   return { visit, createdAt: new Date(visit.date), patterns: [], status: "done" as const };
+}
+
+function removedVisit(visit: Visit, reportId: string) {
+  return { ...visit, reportId, createdAt: new Date(visit.date), status: "done" as const };
 }
 
 function report(owner: string, id: string) {
@@ -87,7 +91,7 @@ vi.mock("./reports.repo.js", () => ({
     const removed = visits.get(id)!;
     visits.delete(id);
     const history = new Map([...visits].map(([key, visit]) => [key, done(visit)] as const));
-    const changes = rewrite({ ...removed, reportId: id }, history, stored, []);
+    const changes = rewrite(removedVisit(removed, id), history, stored, []);
     stored = stored.map((row) => ({ ...row, ...changes.find((item) => item.id === row.id) }));
     return { deletedCount: 1 };
   },
@@ -233,14 +237,11 @@ test("deleting a visit compares against the next most recent value that remains"
   expect(stored[0]!.doctorQuestions).toEqual(expected.doctorQuestions);
 });
 
-test.each([
-  [false, true],
-  [true, false],
-  [true, true],
-  [false, false],
-] as const)("rewrites the body when the unchecked caveat goes from %s to %s", (before, after) => {
-  const hemoglobin = (date: string, value: number, unchecked: boolean): Visit => ({
-    ...visit(date, value, "risk"),
+function hemoglobin(date: string, value: number | null, unchecked: boolean): Visit {
+  return {
+    date,
+    labName: "Sample Lab",
+    studies: [],
     markers: [
       {
         markerKey: "hemoglobin",
@@ -252,9 +253,17 @@ test.each([
         calibratedHigh: unchecked ? null : 17,
       },
     ],
-  });
+  };
+}
+
+test.each([
+  [false, true],
+  [true, false],
+  [true, true],
+  [false, false],
+] as const)("rewrites the body when the unchecked caveat goes from %s to %s", (before, after) => {
   const previous = hemoglobin("2026-01-01", 21, after);
-  const removed = { ...hemoglobin("2026-01-15", 21, before), reportId: "removed" };
+  const removed = removedVisit(hemoglobin("2026-01-15", 21, before), "removed");
   const current = hemoglobin("2026-02-01", 8, false);
   const history = new Map([
     ["previous", done(previous)],
@@ -280,6 +289,58 @@ test.each([
   );
 });
 
+test("deleting an ESR report preserves the stored hemoglobin explanation", () => {
+  const hbBefore = hemoglobin("2026-01-01", 21, true);
+  const esr = { ...b.markers[0]!, markerKey: "esr", unit: "mm/hr", calibratedHigh: 15 };
+  const removed = removedVisit(
+    { ...a, date: "2026-01-15", markers: [{ ...esr, value: 18, status: "watch" }] },
+    "removed",
+  );
+  const current = hemoglobin("2026-02-01", 8, false);
+  current.markers.push({ ...esr, value: 40 });
+  const history = new Map([
+    ["previous", done(hbBefore)],
+    ["B", done(current)],
+    ["later", done(hemoglobin("2026-02-05", 7, false))],
+  ]);
+  const original = buildFindings(current, [removed, hbBefore], []);
+  const body = "Keep the original hemoglobin explanation.";
+  const findings = engineFindings(original.findings).map((row) =>
+    row.citedKeys.includes("hemoglobin") ? { ...row, body } : row,
+  );
+  const [update] = rewriteHistory(
+    removed,
+    history,
+    [{ id: "B", findings, doctorQuestions: original.doctorQuestions }],
+    [],
+  );
+  expect(update?.findings?.find((row) => row.citedKeys.includes("hemoglobin"))?.body).toBe(body);
+});
+
+test.each([
+  ["an older report", "2026-01-01", 21],
+  ["an older upload from the same date", "2026-01-15", 21],
+  ["a more recent report without a value", "2026-01-20", null],
+] as const)("deleting %s preserves the stored hemoglobin explanation", (_, date, value) => {
+  const previous = hemoglobin("2026-01-15", 21, true);
+  const removed = removedVisit(hemoglobin(date, value, true), "removed");
+  const current = hemoglobin("2026-02-01", 8, false);
+  const history = new Map([
+    ["previous", { ...done(previous), createdAt: new Date("2026-01-15T12:00:00Z") }],
+    ["B", done(current)],
+  ]);
+  const original = buildFindings(current, [previous], []);
+  const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
+  const body = "Keep the original hemoglobin explanation.";
+  const [update] = rewriteHistory(
+    removed,
+    history,
+    [{ id: "B", findings: [{ ...old, body }], doctorQuestions: original.doctorQuestions }],
+    [],
+  );
+  expect(update?.findings?.find((row) => row.kind === "change")?.body).toBe(body);
+});
+
 test.each([
   ["before", "2025-02-09", null, false],
   ["same day", "2025-02-10", null, true],
@@ -298,7 +359,7 @@ test.each([
     measurements: [],
   };
   const current = { ...b, studies: [study] };
-  const removed = { ...a, date, studies: [{ ...study, id: "repeat" }] };
+  const removed = removedVisit({ ...a, date, studies: [{ ...study, id: "repeat" }] }, "A");
   const clear = { ...study, id: "clear", impression: "Normal ECG." };
   const history = new Map([
     ["B", done(current)],
@@ -568,7 +629,7 @@ test("a rewrite preserves the risk question when a held count follows a normal r
   ]);
   const risk = buildFindings(current, [], []);
   const findings = engineFindings(risk.findings);
-  const removed = { ...current, date: "2025-02-12", reportId: "A" };
+  const removed = removedVisit({ ...current, date: "2025-02-12" }, "A");
   const report = { id: "B", findings, doctorQuestions: [] };
   expect(risk.doctorQuestions.length).toBeGreaterThan(0);
   expect(rewriteHistory(removed, history, [report], [])[0]?.doctorQuestions).toEqual(
