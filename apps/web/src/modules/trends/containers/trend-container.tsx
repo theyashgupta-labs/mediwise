@@ -117,17 +117,19 @@ export function TrendContainer() {
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>
         )}
-        {points.slice(-2).map((point) =>
-          point.conflict ? (
-            <TrendConflict
-              key={point.reportId}
-              date={point.date}
-              primaryReportId={point.reportId}
-              earlier={point !== latest}
-              readings={point.conflict.readings}
-            />
-          ) : null,
-        )}
+        {points
+          .slice(-2)
+          .map((point) =>
+            point.conflict ? (
+              <TrendConflict
+                key={point.reportId}
+                date={point.date}
+                primaryReportId={point.reportId}
+                earlier={point !== latest}
+                readings={point.conflict.readings}
+              />
+            ) : null,
+          )}
         {suggestion && (
           <p
             data-testid="trend-detail-suggestion"
