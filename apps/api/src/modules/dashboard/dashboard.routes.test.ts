@@ -755,9 +755,7 @@ async function patternEvidence(locale: string) {
         key: "gout_risk",
         name: locale === "hi" ? "गाउट का जोखिम" : "Gout risk",
         description:
-          locale === "hi"
-            ? "यूरिक एसिड ऑप्टिमल रेंज से ऊपर।"
-            : "Uric acid above the optimal range.",
+          locale === "hi" ? "यूरिक एसिड ऑप्टिमल रेंज से ऊपर।" : "Uric acid above the optimal range.",
         severity: "watch",
         change: "worsening",
         matched: [{ markerKey: "uric_acid", value: 10, unit: "mg/dL", reportId: "later" }],
@@ -774,10 +772,7 @@ async function patternEvidence(locale: string) {
       },
       {
         key: "anaemia_of_inflammation",
-        name:
-          locale === "hi"
-            ? "सूजन से होने वाले एनीमिया का पैटर्न"
-            : "Anaemia of inflammation pattern",
+        name: locale === "hi" ? "सूजन से होने वाले एनीमिया का पैटर्न" : "Anaemia of inflammation pattern",
         severity: "risk",
         change: "cleared",
         matched: [
