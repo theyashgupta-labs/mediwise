@@ -233,6 +233,8 @@ export async function listFamilyDoneReports(ownerUserId: string) {
       date: sql<
         string | null
       >`coalesce(${reports.collectedAt}, ${reports.reportedAt}, (${reports.createdAt} at time zone 'UTC')::date)::text`,
+      collectedAt: reports.collectedAt,
+      reportedAt: reports.reportedAt,
       uploadedAt: reports.createdAt,
       score: reports.score,
       tier: reports.tier,

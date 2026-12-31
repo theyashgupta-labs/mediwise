@@ -14,8 +14,8 @@ export const dashboard: Messages["dashboard"] = {
   },
   title: "होम",
   lead: {
-    latest: (date: string) => `सबसे नई रिपोर्ट ${date}`,
-    named: (name: string, date: string) => `${name}, सबसे नई रिपोर्ट ${date}`,
+    latest: (date: string) => `सबसे नई रिपोर्ट: ${date}`,
+    named: (name: string, date: string) => `${name}, सबसे नई रिपोर्ट: ${date}`,
   },
   upload: "रिपोर्ट अपलोड करें",
   incomplete: {
@@ -88,6 +88,7 @@ export const dashboard: Messages["dashboard"] = {
     },
     noneInFilter: review("इस समूह में कुछ नहीं है।"),
     change: (delta: string, date: string) => review(`${date} से ${delta}`),
+    uploadedReport: (date: string) => review(`${date} को अपलोड की गई रिपोर्ट`),
     worsening: (change: string) => review(`बिगड़ रहा है, ${change}`),
     stable: (change: string) => review(`स्थिर, ${change}`),
     study: review("स्टडी रिपोर्ट"),
@@ -130,7 +131,7 @@ export const dashboard: Messages["dashboard"] = {
     title: "हाल की रिपोर्ट",
     all: "सभी रिपोर्ट",
     fallbackTitle: "रिपोर्ट",
-    summary: (n: number, date: string) => `${formatCount("hi", n)} रिपोर्ट, सबसे नई ${date}`,
+    summary: (n: number, date: string) => `${formatCount("hi", n)} रिपोर्ट, सबसे नई: ${date}`,
     files: (n: number) =>
       plural("hi", n, {
         one: `${formatCount("hi", n)} फ़ाइल`,

@@ -4,8 +4,8 @@ import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { dashboardMessages } from "@/config/messages/dashboard";
-import { formatShortPlainDate } from "@/common/utils/date";
 import { groupVisits, ReportStatusBadge } from "@/modules/reports";
+import { reportDateLabel } from "../config/report-date";
 import type { RecentReport } from "../types";
 
 type RecentReportsProps = {
@@ -46,7 +46,7 @@ export function RecentReports({ reports, className }: RecentReportsProps) {
                     {report.title ?? text.fallbackTitle}
                   </span>
                   <span className="block truncate text-sm text-muted-foreground">
-                    {formatShortPlainDate(report.date)}
+                    {reportDateLabel(report.date, report.collectedAt === null)}
                     {report.fileNames.length > 0 && ` · ${text.files(report.fileNames.length)}`}
                   </span>
                 </span>

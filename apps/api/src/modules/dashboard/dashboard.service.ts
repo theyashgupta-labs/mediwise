@@ -207,7 +207,18 @@ async function buildOverview(
   conflicts: ReturnType<typeof dashboardConflicts>,
   hideClearances: boolean,
 ) {
-  const attention = nameAttention(visits, alerts);
+  const uploadDays = new Map(
+    reports.filter(({ collectedAt }) => collectedAt === null).map(({ id, date }) => [id, date]),
+  );
+  const withUploadDay = <T extends { reportId: string; date: string }>(row: T) => ({
+    ...row,
+    ...(uploadDays.get(row.reportId) === row.date && { uploaded: true }),
+  });
+  const attention = nameAttention(visits, alerts).map((item) =>
+    item.kind === "marker"
+      ? { ...withUploadDay(item), previous: item.previous && withUploadDay(item.previous) }
+      : withUploadDay(item),
+  );
   const flagged = new Map(
     attention.flatMap((item) => (item.kind === "marker" ? [[item.markerKey, item] as const] : [])),
   );
@@ -480,6 +491,7 @@ export async function getFamily(userId: string) {
         ? {
             id: row.reportId,
             date: row.date,
+            ...(row.collectedAt === null && row.reportedAt === null && { uploaded: true }),
             score: row.score,
             tier: row.tier,
             riskCount: riskByReport.get(row.reportId) ?? 0,

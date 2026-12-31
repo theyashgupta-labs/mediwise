@@ -17,6 +17,7 @@ import {
   matchesFilter,
   showsNoChange,
 } from "../config/attention-filter";
+import { reportDateLabel } from "../config/report-date";
 import type { AttentionItem, Dashboard } from "../types";
 import { TrendsLink } from "./trends-link";
 
@@ -30,12 +31,13 @@ type AttentionListProps = {
 
 function AttentionRow({ item }: { item: AttentionItem }) {
   const text = dashboardMessages(useT()).attention;
-  const date = formatShortPlainDate(item.date);
+  const date = reportDateLabel(item.date, item.uploaded);
   let detail = item.kind === "alert" ? text.study : undefined;
   if (item.kind === "marker" && item.previous) {
+    const previousDate = formatShortPlainDate(item.previous.date);
     const change = text.change(
       formatDelta(item.value, item.previous.value, item.precision),
-      formatShortPlainDate(item.previous.date),
+      item.previous.uploaded ? text.uploadedReport(previousDate) : previousDate,
     );
     detail = showsNoChange(item)
       ? text.stable(change)

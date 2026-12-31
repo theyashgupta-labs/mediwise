@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { Section } from "@/common/components/section";
 import { useT } from "@/common/hooks/use-locale";
 import { dashboardMessages } from "@/config/messages/dashboard";
-import { formatShortPlainDate } from "@/common/utils/date";
 import { cn } from "@/lib/utils";
+import { reportDateLabel } from "../config/report-date";
+import type { RecentReport } from "../types";
 
 type MoreListProps = {
   yearReview: ReactNode;
-  recent?: { count: number; latestDate: string };
+  recent: RecentReport[];
   ask?: { suggestions: string[]; onAsk: (question?: string) => void };
 };
 
@@ -18,19 +19,23 @@ const row =
 
 export function MoreList({ yearReview, recent, ask }: MoreListProps) {
   const text = dashboardMessages(useT());
-  if (!yearReview && !recent && !ask) return null;
+  const latest = recent[0];
+  if (!yearReview && !latest && !ask) return null;
   return (
     <Section id="more" title={text.more} className={cn(!yearReview && !ask && "lg:hidden")}>
       <ul data-card className="divide-y overflow-hidden rounded-xl border bg-card">
         {yearReview}
-        {recent && (
+        {latest && (
           <li className="lg:hidden">
             <Link to="/reports" className={row}>
               <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{text.recent.title}</span>
                 <span className="block text-sm text-muted-foreground">
-                  {text.recent.summary(recent.count, formatShortPlainDate(recent.latestDate))}
+                  {text.recent.summary(
+                    recent.length,
+                    reportDateLabel(latest.date, latest.collectedAt === null),
+                  )}
                 </span>
               </span>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

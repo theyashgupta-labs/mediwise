@@ -66,6 +66,49 @@ test("audit row 10: a profile with weekly reports has a typical gap of 7 days", 
   expect(profile).toMatchObject({ typicalGapDays: 7, latest: { date: lastDate } });
 });
 
+test.each([
+  {
+    collectedAt: null,
+    reportedAt: "2026-05-30",
+    familyDate: "2026-05-30",
+    homeDate: "2026-06-01",
+  },
+  {
+    collectedAt: "2026-06-02",
+    reportedAt: "2026-05-30",
+    familyDate: "2026-06-02",
+    homeDate: "2026-06-02",
+  },
+  {
+    collectedAt: null,
+    reportedAt: null,
+    familyDate: "2026-06-01",
+    homeDate: "2026-06-01",
+    uploaded: true,
+  },
+])("Family uses $familyDate and Home uses $homeDate", async (expected) => {
+  const { collectedAt, reportedAt, familyDate, homeDate, uploaded } = expected;
+  const userId = randomUUID();
+  const createdAt = new Date("2026-06-01T23:30:00Z");
+  const { profileId } = await insertDenseHistory(userId, []);
+  const [report] = await db
+    .insert(reports)
+    .values({ profileId, status: "done", sourceKind: "pdf", collectedAt, reportedAt, createdAt })
+    .returning({ id: reports.id });
+  const id = report!.id;
+
+  const [[member], home] = await Promise.all([getFamily(userId), getDashboard(userId, profileId)]);
+
+  expect(member?.latest).toMatchObject({ id, date: familyDate });
+  if (uploaded) {
+    expect(member?.latest?.uploaded).toBe(true);
+  } else {
+    expect(member?.latest).not.toHaveProperty("uploaded");
+  }
+  expect(home.latest).toMatchObject({ id, date: homeDate, collectedAt });
+  expect(home.recent[0]).toMatchObject({ id, date: homeDate, collectedAt });
+});
+
 test("Home attention reads every report: B12 at risk on the full panel stays, HbA1c optimal on the last report drops out", async () => {
   const userId = randomUUID();
   const { profileId, reportIds } = await insertDenseHistory(userId, dense);

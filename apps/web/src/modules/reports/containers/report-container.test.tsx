@@ -558,6 +558,87 @@ test("the delete dialog omits the saved chat notice when the assistant is off", 
   expect(screen.queryByText(savedAnswers)).toBeNull();
 });
 
+describe.each([
+  {
+    locale: "en",
+    uploaded: "Uploaded on 1 Jun 2026",
+    uploadDay: "1 Jun 2026",
+    collected: "2 Jun 2026",
+    printed: "30 May 2026",
+  },
+  {
+    locale: "hi",
+    uploaded: "1 जून 2026 को अपलोड किया गया",
+    uploadDay: "1 जून 2026",
+    collected: "2 जून 2026",
+    printed: "30 मई 2026",
+  },
+] as const)("Family, Home and report dates in $locale", (labels) => {
+  const sources = ["upload", "collection", "old API", "no printed date"];
+
+  test.each(sources)("shows the %s date", async (source) => {
+    const { locale, uploaded, uploadDay, collected, printed } = labels;
+    const collectedAt = source === "collection" ? "2026-06-02" : null;
+    const reportedAt = source === "no printed date" ? null : "2026-05-30";
+    const date = collectedAt ?? "2026-06-01";
+    const detail = {
+      ...report,
+      profileId: selfProfile.id,
+      createdAt: "2026-06-01T23:30:00Z",
+      header: { ...report.header, titleEdited: true, collectedAt, reportedAt },
+      labs: [],
+    };
+    const latest = { id: detail.id, score: null, tier: null, riskCount: 0 };
+    const reply = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+    familyNetwork({
+      "GET /dashboard": () =>
+        reply({
+          latest: {
+            ...latest,
+            date,
+            ...(source !== "old API" && { collectedAt }),
+            coverage: null,
+            counts: { optimal: 0, watch: 0, risk: 0 },
+            deltaSincePrevious: null,
+          },
+          newSince: [],
+          attention: [],
+          patterns: [],
+          retests: [],
+          recent: [],
+          processingCount: 0,
+        }),
+      "GET /dashboard/family": () =>
+        reply([
+          {
+            ...selfProfile,
+            latest: {
+              ...latest,
+              date: collectedAt ?? reportedAt ?? date,
+              ...(source === "no printed date" && { uploaded: true }),
+            },
+            typicalGapDays: null,
+          },
+          { ...memberProfile, latest: null, typicalGapDays: null },
+        ]),
+      [`GET /profiles/${selfProfile.id}/episodes`]: () => reply({ episodes: [], proposal: null }),
+      [`GET /reports/${report.id}`]: () => reply(detail),
+    });
+    await renderApp("/", { locale });
+
+    const [row] = await screen.findAllByTestId("family-row");
+    expect(row!.textContent).toContain(collectedAt ? collected : reportedAt ? printed : uploaded);
+    const reportDate = collectedAt ? collected : uploaded;
+    const lead = messages[locale].dashboard.lead.latest;
+    expect(screen.getByText(lead(source === "old API" ? uploadDay : reportDate))).toBeTruthy();
+    if (source === "old API") {
+      expect(screen.queryByText(uploaded, { exact: false })).toBeNull();
+    }
+    await userEvent.click(await screen.findByTestId("latest-report-link"));
+    expect(await screen.findByText(reportDate)).toBeTruthy();
+  });
+});
+
 describe.each(["en", "hi"] as const)("the report header in %s", (locale) => {
   const t = messages[locale].assistant;
 

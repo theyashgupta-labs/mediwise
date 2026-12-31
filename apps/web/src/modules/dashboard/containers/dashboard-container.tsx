@@ -78,7 +78,7 @@ export function DashboardContainer() {
   const recent = data?.recent.filter(({ id }) => id !== latest?.id) ?? [];
   return (
     <>
-      <DashboardHeader name={profile?.name} latestDate={latest?.date} />
+      <DashboardHeader name={profile?.name} latest={latest} />
       <div className="space-y-8 lg:space-y-10">
         <ConsentPromptContainer />
         {install.offer === "banner" && data && (
@@ -176,12 +176,7 @@ export function DashboardContainer() {
                     <YearReviewRow review={yearReview.data} profileId={profile.id} />
                   )
                 }
-                recent={
-                  data.recent[0] && {
-                    count: data.recent.length,
-                    latestDate: data.recent[0].date,
-                  }
-                }
+                recent={data.recent}
                 ask={
                   me.data?.assistant.enabled
                     ? {

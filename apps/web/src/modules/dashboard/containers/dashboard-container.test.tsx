@@ -666,6 +666,31 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
     expect(rows(list)).toHaveLength(2);
   });
 
+  test("attention labels uploads for a scan, a marker and its previous reading", async () => {
+    const [scan, marker, worsening] = dashboard.attention;
+    network(me, {
+      ...dashboard,
+      attention: [
+        { ...scan, uploaded: true },
+        { ...marker, uploaded: true },
+        { ...worsening, previous: { ...worsening!.previous, uploaded: true } },
+      ],
+    });
+    await renderApp("/", { locale });
+
+    const list = await screen.findByRole("region", { name: text.title });
+    const [scanRow, markerRow, worseningRow] = rows(list);
+    const label = (date: string) => t.report.uploadedOn(formatPlainDate(date, dateOptions));
+    expect(scanRow).toContain(label(scan!.date));
+    expect(markerRow).toContain(label(marker!.date));
+    const previousDate = formatPlainDate(worsening!.previous!.date, dateOptions);
+    const change =
+      locale === "en"
+        ? `+1.2 since the report uploaded on ${previousDate}`
+        : `${previousDate} को अपलोड की गई रिपोर्ट से +1.2`;
+    expect(worseningRow).toContain(text.worsening(change));
+  });
+
   test("on a phone the list shows 3 rows and Show all reveals the rest in place", async () => {
     const attention = [...dashboard.attention, watchMarker(1), watchMarker(2), watchMarker(3)];
     network(me, { ...dashboard, attention });
@@ -969,6 +994,23 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     expect(screen.getByTestId("latest-report-link").getAttribute("href")).toBe(
       `/reports/${reportId}`,
     );
+  });
+
+  test("Recent reports labels uploads and More summarizes the full list", async () => {
+    const latest = { ...overview.latest, collectedAt: null };
+    const older = { ...olderReport, collectedAt: null };
+    overviewNetwork({
+      ...overview,
+      latest,
+      recent: [{ ...overview.recent[0]!, collectedAt: null }, older],
+    });
+    await renderApp("/", { locale });
+
+    const label = (date: string) => t.report.uploadedOn(formatPlainDate(date, dateOptions));
+    const recent = await screen.findByTestId("recent-report-link");
+    expect(within(recent).getByText(label(older.date))).toBeTruthy();
+    const more = screen.getByRole("region", { name: t.dashboard.more });
+    expect(within(more).getByText(t.dashboard.recent.summary(2, label(latest.date)))).toBeTruthy();
   });
 
   test("the year in review row links to the review and names only facts that are not zero", async () => {
