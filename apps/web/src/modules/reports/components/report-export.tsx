@@ -18,7 +18,8 @@ import {
   valueText,
 } from "../config/export";
 import { findingBody } from "../config/findings";
-import { conditionValue, formatReportDate } from "../config/report";
+import { formatReportDate } from "../config/report";
+import { conditionValue } from "./marker-value";
 import { printedLines, studyTitle } from "../config/studies";
 import { PagedExport, type PrintFailure } from "./paged-export";
 import { SequenceSteps } from "./sequence-steps";

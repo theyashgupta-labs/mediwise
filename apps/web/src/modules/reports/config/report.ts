@@ -1,9 +1,8 @@
 import { FlaskConical, type LucideIcon, Pill, RotateCw } from "lucide-react";
-import { getIntlTag, getT } from "@/common/hooks/use-locale";
+import { getT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { formatShortLocalDate, formatShortPlainDate } from "@/common/utils/date";
-import type { Status } from "@/common/utils/status";
-import type { FollowUp, MarkerFilter, ReportSummary } from "../types";
+import type { FollowUp, ReportSummary } from "../types";
 
 export const chipClass =
   "h-auto min-h-5 max-w-full flex-wrap justify-start gap-x-1.5 rounded-md bg-card font-normal whitespace-normal hover:bg-accent focus-visible:ring-ring";
@@ -32,15 +31,6 @@ export function markerLink(reportId: string, markerKey: string) {
 
 export function studiesLink(reportId: string) {
   return { to: "/reports/$reportId", params: { reportId }, hash: "studies" } as const;
-}
-
-/** Writes a matched pattern condition's value with its unit, for a chip. */
-export function conditionValue(value: number | string, unit: string) {
-  const text =
-    typeof value === "number"
-      ? value.toLocaleString(getIntlTag(), { maximumFractionDigits: 2 })
-      : value;
-  return unit && unit !== "ratio" ? `${text} ${unit}` : text;
 }
 
 /**
@@ -104,15 +94,4 @@ export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare"
     next.set(label, number + 1);
   }
   return labels;
-}
-
-export const markerFilters = ["all", "risk", "watch", "optimal"] as const satisfies MarkerFilter[];
-
-const statusOrder: Status[] = ["risk", "watch", "optimal", "unknown"];
-
-/** Counts the items of each status, worst first, and leaves out a status with no item. */
-export function statusCounts(items: { status: Status }[]) {
-  return statusOrder
-    .map((status) => ({ status, count: items.filter((item) => item.status === status).length }))
-    .filter(({ count }) => count > 0);
 }

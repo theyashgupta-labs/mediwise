@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
 import * as locale from "@/common/hooks/use-locale";
 import { intlTag, messages } from "@/config/messages";
-import { conditionValue, formatReportDate, panelLabel, statusCounts } from "./report";
+import { conditionValue } from "../components/marker-value";
+import { formatReportDate, panelLabel } from "./report";
+import { statusCounts } from "./status";
 
 afterEach(() => {
   vi.restoreAllMocks();
