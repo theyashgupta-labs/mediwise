@@ -43,6 +43,7 @@ export const auth: Messages["auth"] = {
     opening: "Google खुल रहा है",
     divider: "या अपने ईमेल से",
   },
+  callbackTimedOut: review("हम समय पर आपका साइन इन पूरा नहीं कर सके।"),
   goToSignIn: "साइन इन पर जाएँ",
   passwordSaveError: review("हम आपका पासवर्ड नहीं बदल सके। फिर से कोशिश करें।"),
   passwordChanged: "हमने आपका पासवर्ड बदल दिया।",

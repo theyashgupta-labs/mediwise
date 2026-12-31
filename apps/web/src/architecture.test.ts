@@ -773,6 +773,7 @@ test("route IDs and option bindings include pathless layouts", () => {
      ],
      "routes/auth/callback.tsx": [
        "beforeLoad=@/modules/auth#finishOAuth",
+       "component=@/modules/auth#CallbackContainer",
      ],
      "routes/contact.tsx": [
        "component=@/modules/payments#ContactContainer",

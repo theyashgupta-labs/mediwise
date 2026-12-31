@@ -61,6 +61,9 @@ let restartLaunchRetry: ((reportPath?: string) => void) | undefined = (reportPat
 async function openLink({ url }: { url: string }) {
   const path = linkPath(url, location.origin);
   if (!path) return;
+  if (location.pathname === "/auth/callback") {
+    window.dispatchEvent(new Event("mediwise:native-navigation"));
+  }
   if (path.startsWith("/reports/")) {
     restartLaunchRetry?.(path);
     location.assign(path);
@@ -177,9 +180,11 @@ function watchLaunch() {
 
   const root = document.querySelector("#root");
   if (!root) return;
+  const recoveryCard = "main[data-callback-recovery]";
   const hasRoute = () =>
     [...root.children].some(
       (child) =>
+        !child.matches(recoveryCard) &&
         !child.matches("section[aria-live]") &&
         !(
           child.matches('div[role="status"][aria-live="polite"]') &&
@@ -196,14 +201,22 @@ function watchLaunch() {
   let failure: ReturnType<typeof setTimeout> | undefined;
   let activeRetry: HTMLButtonElement | undefined;
   const loading = setTimeout(() => {
+    updateMessageVisibility();
     if (!activeRetry) message.textContent = loadingText;
     root.after(message);
   }, 3000);
 
+  function updateMessageVisibility() {
+    message.hidden =
+      failure === undefined && [...root.children].some((child) => child.matches(recoveryCard));
+  }
+
   function clearRetry() {
     clearTimeout(failure);
+    failure = undefined;
     if (activeRetry) message.textContent = loadingText;
     activeRetry = undefined;
+    updateMessageVisibility();
   }
 
   function scheduleRetry(delay: number, reportPath?: string) {
@@ -224,6 +237,7 @@ function watchLaunch() {
       activeRetry = retry;
       message.append(retry);
     }, delay);
+    updateMessageVisibility();
   }
 
   const canReload = location.pathname !== "/auth/callback";
@@ -237,7 +251,10 @@ function watchLaunch() {
   }
 
   const observer = new MutationObserver(() => {
-    if (!hasRoute()) return;
+    if (!hasRoute()) {
+      updateMessageVisibility();
+      return;
+    }
     clearTimeout(loading);
     clearRetry();
     restartLaunchRetry = undefined;
@@ -248,7 +265,7 @@ function watchLaunch() {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["role", "aria-live", "data-slot"],
+    attributeFilter: ["role", "aria-live", "data-slot", "data-callback-recovery"],
   });
 }
 

@@ -6,6 +6,7 @@ export {
   requireSession,
 } from "./api";
 export { loginSearchSchema } from "./config/login-search";
+export { CallbackContainer } from "./containers/callback-container";
 export { ForgotPasswordContainer } from "./containers/forgot-password-container";
 export { LoginContainer } from "./containers/login-container";
 export { ResetPasswordContainer } from "./containers/reset-password-container";

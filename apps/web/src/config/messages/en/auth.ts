@@ -40,6 +40,7 @@ export const auth = {
     opening: "Opening Google",
     divider: "or use your email",
   },
+  callbackTimedOut: "We could not complete sign-in in time.",
   goToSignIn: "Go to sign in",
   passwordSaveError: "We could not change your password. Try again.",
   passwordChanged: "We changed your password.",

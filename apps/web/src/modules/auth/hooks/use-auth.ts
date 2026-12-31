@@ -1,7 +1,8 @@
 import { policyVersion, requiredConsentKinds } from "@mediwise/shared";
 import type { AuthError } from "@supabase/auth-js";
 import { useMutation } from "@tanstack/react-query";
-import { type MouseEventHandler, useEffect } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { type MouseEventHandler, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { getNativeBridge } from "@/common/platform/native";
@@ -21,6 +22,53 @@ async function unwrap<T extends { error: AuthError | null }>(call: Promise<T>) {
 
 export function useWakeApi() {
   useEffect(wakeApi, []);
+}
+
+const callbackWaitMs = 15_000;
+
+export function useNativeCallback(next: string) {
+  const navigate = useNavigate();
+  const [timedOut, setTimedOut] = useState(false);
+
+  useEffect(() => {
+    const { signal } = watchAccount();
+    let active = true;
+    const timer = window.setTimeout(() => {
+      active = false;
+      supabase.auth.cancelCallbackExchange();
+      setTimedOut(true);
+    }, callbackWaitMs);
+
+    function complete(signedIn: boolean) {
+      if (!active || signal.aborted) return;
+      stopWaiting();
+      if (signedIn) void navigate({ href: next, replace: true });
+      else void navigate({ to: "/login", search: { error: "oauth_failed" }, replace: true });
+    }
+
+    void supabase.auth.getSession().then(
+      ({ data }) => complete(Boolean(data.session)),
+      () => complete(false),
+    );
+
+    function stopWaiting() {
+      active = false;
+      window.clearTimeout(timer);
+    }
+
+    function leaveCallback() {
+      stopWaiting();
+      setTimedOut(false);
+    }
+
+    window.addEventListener("mediwise:native-navigation", leaveCallback);
+    return () => {
+      stopWaiting();
+      window.removeEventListener("mediwise:native-navigation", leaveCallback);
+    };
+  }, [navigate, next]);
+
+  return timedOut;
 }
 
 export function useSignIn() {

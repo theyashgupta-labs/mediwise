@@ -636,7 +636,7 @@ test.each([
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["role", "aria-live", "data-slot"],
+    attributeFilter: ["role", "aria-live", "data-slot", "data-callback-recovery"],
   });
   await vi.advanceTimersByTimeAsync(3000);
   expect(root.after).toHaveBeenCalledExactlyOnceWith(message);
@@ -797,6 +797,29 @@ test("a later report link replaces the retry destination and deadline", async ()
   message.button?.onclick();
   expect(location.assign).toHaveBeenCalledTimes(3);
   expect(location.assign).toHaveBeenLastCalledWith(`/reports/${nextReportId}`);
+  expect(location.reload).not.toHaveBeenCalled();
+});
+
+test.each([
+  { link: launchReportLink, destination: launchReportPath, navigation: "assign" },
+  {
+    link: "me.theyashgupta.mediwise.test://auth/callback?code=second",
+    destination: "/auth/callback?code=second",
+    navigation: "replace",
+  },
+] as const)("a link stops the callback wait before it calls $navigation", async (input) => {
+  const { start } = launch("en", [], "/auth/callback");
+  await start();
+  await vi.advanceTimersByTimeAsync(14_999);
+  const leave = vi.fn<(event: Event) => void>();
+  window.addEventListener("mediwise:native-navigation", leave);
+
+  await deliverLink(input.link);
+
+  expect(leave).toHaveBeenCalledOnce();
+  expect(leave.mock.calls[0]?.[0]).not.toHaveProperty("detail");
+  expect(leave).toHaveBeenCalledBefore(vi.mocked(location[input.navigation]));
+  expect(location[input.navigation]).toHaveBeenCalledExactlyOnceWith(input.destination);
   expect(location.reload).not.toHaveBeenCalled();
 });
 
