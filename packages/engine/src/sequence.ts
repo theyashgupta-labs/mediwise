@@ -686,6 +686,168 @@ function hasLargeReportedFinding(text: string) {
   return false;
 }
 
+const guardWrap = String.raw`[ \t\r]{0,32}\n[ \t\r\n]{0,32}`;
+const wrappedFindingSize = new RegExp(
+  String.raw`\b(anechoic collections? (?:measuring|measures)|structures? (?:of|measures))${guardWrap}`,
+  "gi",
+);
+const wrappedMeasurement = new RegExp(String.raw`\b(it measures)${guardWrap}(?=\d)`, "gi");
+const wrappedStructure = new RegExp(
+  String.raw`\b(loss of normal)${guardWrap}(?=structure\b)`,
+  "gi",
+);
+const incompleteResolution =
+  /\b(?:incompletely|nearly|mostly|almost(?: completely)?|partly|partially) resolved\b/;
+const resolutionSubject = /\b(?:collections?|structures?|ha?ematomas?|cysts?|lesions?)\b/;
+const damagedStructure =
+  /\b(?:(?:loss|distortion) of (?:the )?|lost (?:(?:its|the) )?)normal structure\b/;
+const wrappedNegation = new RegExp(
+  String.raw`(?:^|(?<=\. ))([ \t]{0,32}there is no)${guardWrap}(?=${damagedStructure.source})`,
+  "gim",
+);
+const compressedCortex = /^(?:the )?(?:(?:right|left) )?renal cortex is compressed\.?$/;
+const normalKidneyStructure = new RegExp(
+  String.raw`^(?:the )?(?:${side} )?kidney (?:with|of) normal structure measures ${qualifier}${cystMeasurement}\.?$`,
+);
+const sizedStructure = String.raw`\bstructures? (?:of|measures) ${qualifier}${cystMeasurement}\b`;
+const sizedCollection = String.raw`\banechoic collections? measuring ${qualifier}${cystMeasurement}\b`;
+const sizedGuardFinding = String.raw`(?:anechoic )?${sizedStructure}|${sizedCollection}`;
+const structureSizes = new RegExp(sizedStructure, "g");
+const wrappedFindingSizes = new RegExp(sizedGuardFinding, "g");
+const secondCollectionSize = new RegExp(
+  String.raw`\band (?:another|the second|a(?: second| new)?) (?:(?:anechoic )?collection (?:of|measures|measuring) ` +
+    String.raw`${qualifier}${cystMeasurement}|${cystMeasurement} (?:anechoic )?collection)\b`,
+  "g",
+);
+const partialFindingSize = new RegExp(
+  String.raw`\b(?:${cystMeasurement} (?:${side} )?(?:renal )?(?:anechoic )?${resolutionSubject.source}|` +
+    String.raw`${resolutionSubject.source} (?:of|measuring) ${qualifier}${cystMeasurement})\b`,
+  "g",
+);
+const measuredAxis = String.raw`${qualifier}${cystMeasurement}\b(?: in ${axis}\b)?`;
+const measuredAxes = String.raw`${measuredAxis}(?:(?:, (?:and )?| and )${measuredAxis})*`;
+const residualVerb = String.raw`^,? (?:(?:and )?(?:now )?|but still )measur(?:es|ing) `;
+const residualSize = new RegExp(residualVerb + measuredAxis);
+const namedKidney = String.raw`(?:the )?(?:${side} )?kidney`;
+const kidneySubject = String.raw`${namedKidney} (?:has|shows|with)`;
+const kidneyLocation = String.raw`(?: is(?: seen)?)? in (?:the )?${side} kidney`;
+const singleFinding =
+  String.raw`(?:(?:the|an?) )?(?:previously seen )?(?:${cystMeasurement} )?` +
+  String.raw`(?:${side} )?(?:renal )?(?:anechoic )?${resolutionSubject.source}`;
+const findingDescription = String.raw`${singleFinding}(?: (?:of|measuring) ${qualifier}${cystMeasurement})?`;
+const damageDescription = String.raw`(?:${findingDescription} with )?${damagedStructure.source}`;
+const historicalDamage = new RegExp(
+  String.raw`^history of ${damageDescription}(?:${kidneyLocation})?\.?$`,
+);
+const clearedFinding = new RegExp(
+  String.raw`^(?:${findingDescription}|${damageDescription})(?:${kidneyLocation})? ` +
+    String.raw`(?:(?:has|have|is|are) (?:now )?(?:fully |completely )?resolved|` +
+    String.raw`(?:is|are|was|were) (?:absent|(?:not|no longer) (?:seen|present|identified|detected|visible)))\.?$`,
+);
+const negatedFinding = new RegExp(
+  String.raw`^(?:(?:there is )?no|${namedKidney} (?:has (?:no|not)|shows no|with no)) ` +
+    String.raw`(?:(?:${findingDescription} or )?${damagedStructure.source}|${sizedGuardFinding})` +
+    String.raw`(?:${kidneyLocation}| is seen)?\.?$`,
+);
+const locatedDamage = new RegExp(
+  String.raw`^(?:${kidneySubject} ${damagedStructure.source}|(?:there is )?${damageDescription}${kidneyLocation})\.?$`,
+);
+const locatedSize = new RegExp(
+  String.raw`^(?:(?:the|an?) )?(?:${side} (?:renal )?)?(?:${sizedGuardFinding})(?:${kidneyLocation})?\.?$`,
+);
+const singlePartialSubject = new RegExp(
+  String.raw`^${findingDescription}(?:${kidneyLocation})? (?:has|have|is|are)(?: now)?(?: only)? $`,
+);
+const completeResidual = new RegExp(
+  String.raw`${residualVerb}${measuredAxes}(?:${kidneyLocation})?\.?$`,
+);
+const currentResidual = /^,? (?:and )?now\b/;
+const completeContinuation = new RegExp(String.raw`^it measures ${measuredAxes}\.?$`);
+
+function hasGuardSize(text: string, sizes: RegExp) {
+  for (const [size] of text.matchAll(sizes)) {
+    if (largestMm(size) >= cystLimit) return true;
+  }
+  return false;
+}
+
+function blocksCystSettlement(text: string | null | undefined, oppositeSide: string | undefined) {
+  if (!text || !/\b(?:structures?|measur(?:es|ing)|compressed|resolved)\b/i.test(text)) return false;
+  const sizesJoined = text.replace(
+    wrappedFindingSize,
+    (_, phrase: string) => phrase.replace(/^(anechoic collections?) measures$/i, "$1 measuring") + " ",
+  );
+  const joinedSize = sizesJoined !== text;
+  const normalized = sizesJoined
+    .replace(wrappedMeasurement, "$1 ")
+    .replace(wrappedStructure, "$1 ")
+    .replace(wrappedNegation, "$1 ");
+  let pendingOpposite: boolean | undefined;
+
+  for (const sentence of sentencesOf([normalized])) {
+    const digits = writtenSizesToDigits(sentence);
+    if (
+      pendingOpposite !== undefined &&
+      nextSize.test(digits) &&
+      largestMm(digits) >= cystLimit &&
+      (!pendingOpposite || !completeContinuation.test(digits))
+    ) {
+      return true;
+    }
+    pendingOpposite = undefined;
+    // Keep coordination within the clause so an exemption must account for every subject.
+    for (const part of digits.split(";")) {
+      const clause = part.trim();
+      const directions = sides(clause, []);
+      const mixedSides = directions.length > 1;
+      const opposite = directions.length === 1 && directions[0] === oppositeSide;
+      pendingOpposite = compressedCortex.test(clause) ? opposite : undefined;
+      if (
+        !mixedSides &&
+        (historicalDamage.test(clause) || clearedFinding.test(clause) || negatedFinding.test(clause))
+      ) {
+        continue;
+      }
+
+      if (damagedStructure.test(clause) && !(opposite && locatedDamage.test(clause))) return true;
+
+      if (
+        hasGuardSize(clause, joinedSize ? wrappedFindingSizes : structureSizes) &&
+        (mixedSides || !normalKidneyStructure.test(clause)) &&
+        !(opposite && locatedSize.test(clause))
+      ) {
+        return true;
+      }
+
+      const partial = incompleteResolution.exec(clause);
+      if (!partial) continue;
+      const before = clause.slice(0, partial.index);
+      if (!resolutionSubject.test(before)) continue;
+      const residual = clause.slice(partial.index + partial[0].length);
+      const current = residualSize.test(residual);
+      const singleSubject = singlePartialSubject.test(before);
+      const completeSize = current && completeResidual.test(residual);
+      const oppositeFinding = opposite && singleSubject && (completeSize || /^\.?$/.test(residual));
+      const replacedPrior =
+        !mixedSides &&
+        completeSize &&
+        singleSubject &&
+        /^(?:the )?previously seen\b/.test(before) &&
+        currentResidual.test(residual);
+      if (
+        !oppositeFinding &&
+        ((!replacedPrior && hasGuardSize(before, partialFindingSize)) ||
+          (current && largestMm(residual) >= cystLimit))
+      ) {
+        return true;
+      }
+      if (hasGuardSize(residual, secondCollectionSize)) return true;
+      pendingOpposite = oppositeFinding;
+    }
+  }
+  return false;
+}
+
 function firstFindingEnd(sentence: string, pattern: RegExp) {
   let start = 0;
   for (const separator of sentence.matchAll(/;|\b(?:but|however)\b|$/gi)) {
@@ -1082,6 +1244,7 @@ export function clearStudy(study: VisitStudy) {
 const exactTerms = new Set(["st_change", "atrial_arrhythmia", "heart_block"]);
 
 type Scan = { visit: LaterVisit; match: VisitStudy };
+type ScanSettlement = { settlement: Settlement; match: VisitStudy; alerts: string[] };
 type ScanDay = {
   confirmed?: Scan & { earlier: string; later: string };
   blocksSettlement?: boolean;
@@ -1124,7 +1287,7 @@ function settleAlert(
   later: LaterVisit[],
   cache: Map<string, ReturnType<typeof findingCandidates>>,
   references: readonly RegExp[],
-): Settlement | undefined {
+): ScanSettlement | undefined {
   const texts = [study.result, study.impression];
   const sentences = sentencesOf(texts);
   const alerts = sentences.filter((sentence) => alertLine([sentence]));
@@ -1442,17 +1605,17 @@ function settleAlert(
     }
   }
 
-  let settlement: Settlement | undefined;
+  let result: ScanSettlement | undefined;
   for (const date of [...days.keys()].sort()) {
     const day = days.get(date)!;
     if (!day.confirmed && day.blocksSettlement) {
-      if (settlement?.state === "settled") settlement = undefined;
+      if (result?.settlement.state === "settled") result = undefined;
       continue;
     }
     const scan = day.confirmed ?? day.normal;
     if (!scan) continue;
     const { visit, match } = scan;
-    settlement = {
+    const settlement: Settlement = {
       state: day.confirmed ? "confirmed" : "settled",
       reportId: visit.reportId,
       date,
@@ -1464,14 +1627,15 @@ function settleAlert(
       subject: line,
       alertKeys: rules,
     };
+    result = { settlement, match, alerts };
   }
   if (
-    settlement?.state === "settled" &&
+    result?.settlement.state === "settled" &&
     !reportOrderSettles(study, keys, later, saysClear, conflicts)
   ) {
     return undefined;
   }
-  return settlement;
+  return result;
 }
 
 function scored(visit: Visit, key: string) {
@@ -1550,6 +1714,23 @@ function settleMarker(
   };
 }
 
+function baseScanSettlement(study: VisitStudy, current: Visit, later: LaterVisit[]) {
+  const cache = new Map<string, ReturnType<typeof findingCandidates>>();
+  const original = settleAlert(study, current, later, cache, [cystReference]);
+  if (original?.settlement.state !== "settled") return original;
+  const reviewed = settleAlert(study, current, later, cache, [cystReference, measuredCystReference]);
+  if (reviewed?.settlement.state !== "settled") return undefined;
+  if (![...cache.values()].some(({ referenced }) => referenced(describedCystReference).length)) {
+    return original;
+  }
+  const described = settleAlert(study, current, later, cache, [
+    cystReference,
+    measuredCystReference,
+    describedCystReference,
+  ]);
+  return described?.settlement.state === "settled" ? original : undefined;
+}
+
 /**
  * Tells whether a later report settles or confirms one finding of this visit, or undefined when none speaks to it.
  *
@@ -1567,23 +1748,24 @@ export function settleFinding(
   if (finding.kind === "study_alert") {
     const study = current.studies.find(({ id }) => id === finding.citedStudyIds[0]);
     if (!study) return undefined;
-    const cache = new Map<string, ReturnType<typeof findingCandidates>>();
-    const original = settleAlert(study, current, later, cache, [cystReference]);
-    if (original?.state !== "settled") return original;
-    const reviewed = settleAlert(study, current, later, cache, [
-      cystReference,
-      measuredCystReference,
-    ]);
-    if (reviewed?.state !== "settled") return undefined;
-    if (![...cache.values()].some(({ referenced }) => referenced(describedCystReference).length)) {
-      return original;
+    const base = baseScanSettlement(study, current, later);
+    if (!base) return undefined;
+    const { settlement, match, alerts } = base;
+    if (settlement.state === "settled" && settlement.alertKeys.includes("cyst")) {
+      const directions = new Set(
+        alerts.flatMap((text) => (mixed.test(text) || joinsSites.test(text) ? sides("") : sides(text))),
+      );
+      const oppositeSide =
+        directions.size === 1 ? (directions.has("right") ? "left" : "right") : undefined;
+      if (
+        [match.findings, match.impression, match.result].some((text) =>
+          blocksCystSettlement(text, oppositeSide),
+        )
+      ) {
+        return undefined;
+      }
     }
-    const described = settleAlert(study, current, later, cache, [
-      cystReference,
-      measuredCystReference,
-      describedCystReference,
-    ]);
-    return described?.state === "settled" ? original : undefined;
+    return settlement;
   }
   const [key] = finding.citedKeys;
   if ((finding.kind === "risk" || finding.kind === "change") && key) {
