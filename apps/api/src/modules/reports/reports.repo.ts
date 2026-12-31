@@ -379,7 +379,7 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string, 
       ),
     )
     .orderBy(
-      sql`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)`,
+      sql`coalesce(${reports.collectedAt}, (${reports.createdAt} at time zone 'UTC')::date)`,
       asc(reports.createdAt),
     );
 }

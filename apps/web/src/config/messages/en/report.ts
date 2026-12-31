@@ -3,6 +3,7 @@ import { formatCount } from "../locales";
 
 export const report = {
   title: "Your report",
+  uploadedOn: (date: string) => `Uploaded on ${date}`,
   markerCount: (count: number) =>
     plural("en", count, {
       one: `${formatCount("en", count)} marker`,

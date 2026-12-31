@@ -18,7 +18,7 @@ import {
 } from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 
-const reportDate = sql`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)`;
+const reportDate = sql`coalesce(${reports.collectedAt}, (${reports.createdAt} at time zone 'UTC')::date)`;
 
 const reportLabNames = sql<
   string[]

@@ -4,11 +4,12 @@ import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import type { Status } from "@/common/utils/status";
 import { Button } from "@/common/components/controls/button";
-import { markerFilters } from "../config/report";
 import type { MarkerFilter, MarkerRow as MarkerRowData, ReportDetail } from "../types";
 import { MarkerRow } from "./marker-row";
 import { MarkerValue } from "./marker-value";
 import { StatusCounts } from "./status-counts";
+
+const markerFilters = ["all", "risk", "watch", "optimal"] as const satisfies MarkerFilter[];
 
 type MarkerSectionsProps = {
   reportId: string;

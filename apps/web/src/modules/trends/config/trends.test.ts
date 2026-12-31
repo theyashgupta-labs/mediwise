@@ -109,9 +109,9 @@ test("the compare picker numbers reports by upload time and id while keeping inp
     }) as ReportHeader;
   const labels = reportLabels([upload("a", "01"), upload("c", "00"), upload("b", "00")]);
   expect([...labels]).toEqual([
-    ["a", "Scan, 13 Feb 2026 (3)"],
-    ["c", "Scan, 13 Feb 2026 (2)"],
-    ["b", "Scan, 13 Feb 2026"],
+    ["a", "Scan, Uploaded on 13 Feb 2026 (3)"],
+    ["c", "Scan, Uploaded on 13 Feb 2026 (2)"],
+    ["b", "Scan, Uploaded on 13 Feb 2026"],
   ]);
 });
 

@@ -347,6 +347,8 @@ describe("returning Home within 30 seconds", () => {
       canRetry,
       title: "Sample panel",
       date: "2026-08-04",
+      createdAt: "2026-08-04T12:00:00Z",
+      collectedAt: null,
       fileNames: [],
       header: { title: "Sample panel" },
       labs: [],

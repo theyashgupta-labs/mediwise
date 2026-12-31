@@ -59,7 +59,7 @@ export function ReportList({ reports }: ReportListProps) {
                         <span className="block font-medium text-pretty">
                           {report.title ?? reportsText.list.report}
                         </span>
-                        {(!report.title || report.titleEdited) && (
+                        {(!report.title || report.titleEdited || !report.collectedAt) && (
                           <span className="block text-sm text-muted-foreground">
                             {formatReportDate(report.collectedAt, report.createdAt)}
                             {report.markerCount > 0 &&

@@ -1976,10 +1976,11 @@ export function settleFinding(
           if (!alertKeys([text]).has("cyst")) return [];
           const named = organs(text);
           const source = named.length ? named : context;
-          return source.length && source.every(isRenal)
+          const renal = source.filter(isRenal);
+          return renal.length
             ? sides(
                 text,
-                source.flatMap(({ sides }) => sides),
+                renal.flatMap(({ sides }) => sides),
               )
             : [];
         }),

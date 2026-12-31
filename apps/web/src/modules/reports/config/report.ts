@@ -1,9 +1,8 @@
 import { FlaskConical, type LucideIcon, Pill, RotateCw } from "lucide-react";
-import { getIntlTag, getT } from "@/common/hooks/use-locale";
+import { getT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { formatShortLocalDate, formatShortPlainDate } from "@/common/utils/date";
-import type { Status } from "@/common/utils/status";
-import type { FollowUp, MarkerFilter, ReportSummary } from "../types";
+import type { FollowUp, ReportSummary } from "../types";
 
 export const chipClass =
   "h-auto min-h-5 max-w-full flex-wrap justify-start gap-x-1.5 rounded-md bg-card font-normal whitespace-normal hover:bg-accent focus-visible:ring-ring";
@@ -34,23 +33,15 @@ export function studiesLink(reportId: string) {
   return { to: "/reports/$reportId", params: { reportId }, hash: "studies" } as const;
 }
 
-/** Writes a matched pattern condition's value with its unit, for a chip. */
-export function conditionValue(value: number | string, unit: string) {
-  const text =
-    typeof value === "number"
-      ? value.toLocaleString(getIntlTag(), { maximumFractionDigits: 2 })
-      : value;
-  return unit && unit !== "ratio" ? `${text} ${unit}` : text;
-}
-
 /**
- * Formats the collection date, or the upload date when the lab date is not known.
+ * Formats the collection date, or labels the UTC upload day when the lab date is unknown.
  *
  * @remarks
- * `collectedAt` is a plain date, so it is read in UTC to keep the day from shifting.
+ * Both dates are formatted in UTC so the displayed day agrees with the API.
  */
 export function formatReportDate(collectedAt: string | null, createdAt: string) {
-  return collectedAt ? formatShortPlainDate(collectedAt) : formatShortLocalDate(createdAt);
+  if (collectedAt) return formatShortPlainDate(collectedAt);
+  return reportMessages(getT()).uploadedOn(formatShortPlainDate(createdAt));
 }
 
 type PickerReport = Pick<ReportSummary, "id" | "title" | "collectedAt" | "createdAt"> & {
@@ -74,8 +65,13 @@ export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare"
     for (const { label } of items) counts.set(label, (counts.get(label) ?? 0) + 1);
     for (const item of items) {
       if (counts.get(item.label) === 1) continue;
-      const { fileName, createdAt } = item.report;
-      const suffix = by === "file" ? fileName : formatShortLocalDate(createdAt);
+      const { fileName, collectedAt, createdAt } = item.report;
+      const suffix =
+        by === "file"
+          ? fileName
+          : collectedAt
+            ? formatShortLocalDate(createdAt)
+            : formatReportDate(null, createdAt);
       if (suffix && (by === "file" || suffix !== item.label)) item.label += `, ${suffix}`;
     }
   }
@@ -98,15 +94,4 @@ export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare"
     next.set(label, number + 1);
   }
   return labels;
-}
-
-export const markerFilters = ["all", "risk", "watch", "optimal"] as const satisfies MarkerFilter[];
-
-const statusOrder: Status[] = ["risk", "watch", "optimal", "unknown"];
-
-/** Counts the items of each status, worst first, and leaves out a status with no item. */
-export function statusCounts(items: { status: Status }[]) {
-  return statusOrder
-    .map((status) => ({ status, count: items.filter((item) => item.status === status).length }))
-    .filter(({ count }) => count > 0);
 }

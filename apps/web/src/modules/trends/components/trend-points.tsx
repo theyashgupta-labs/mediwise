@@ -3,14 +3,21 @@ import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
-import { MarkerValue, markerLink, studiesLink } from "@/modules/reports";
+import { formatReportDate, MarkerValue, markerLink, studiesLink } from "@/modules/reports";
 import type { TrendDetail } from "../types";
 import { TrendConflict } from "./trend-conflict";
+
+type TrendPoint = TrendDetail["points"][number];
+type SameDayPoint = TrendPoint["sameDay"][number];
+type SameDayDates = "collectedAt" | "createdAt";
 
 type TrendPointsProps = {
   markerKey: string;
   category: string;
-  points: (TrendDetail["points"][number] & { date: string })[];
+  points: (Omit<TrendPoint, "sameDay"> & {
+    date: string;
+    sameDay: (Omit<SameDayPoint, SameDayDates> & Partial<Pick<SameDayPoint, SameDayDates>>)[];
+  })[];
   unit: string | null;
   precision: number;
 };
@@ -21,12 +28,16 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
   const t = useT();
   const trendsText = trendsMessages(t);
   const recent = new Set<object>(points.slice(-2));
-  const rows = points
-    .toReversed()
-    .flatMap((point) => [
-      point,
-      ...point.sameDay.map((other) => ({ ...other, date: point.date, conflict: undefined })),
-    ]);
+  const rows = points.toReversed().flatMap((point) => [
+    point,
+    ...point.sameDay.map((other) => ({
+      ...other,
+      date: other.createdAt
+        ? formatReportDate(other.collectedAt ?? null, other.createdAt)
+        : point.date,
+      conflict: undefined,
+    })),
+  ]);
   return (
     <div data-scroll-x data-card className="overflow-x-auto rounded-xl border bg-card">
       <table className="w-full text-left">

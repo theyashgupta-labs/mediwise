@@ -67,13 +67,20 @@ const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => str
 
 const defaultWeeks: Record<TextLocale, string> = { en: "8 to 12 weeks", hi: "8 से 12 हफ़्ते" };
 
+const kidneyUrineKeys = new Set(["urine_albumin", "urine_creatinine", "urine_acr"]);
+
 function pickRule(
   { markerKey, value, status, direction, optimalLow, optimalHigh }: TrendSuggestionInput,
   entry: ReturnType<typeof catalogWithStudiesByKey.get>,
 ): Rule {
   if (status === "unknown") {
     const category = entry?.category;
-    return category === "studies" || category === "vitals" ? "measureCheckup" : "measure";
+    return category === "studies" ||
+      category === "vitals" ||
+      category === "urine" ||
+      kidneyUrineKeys.has(markerKey)
+      ? "measureCheckup"
+      : "measure";
   }
   const row = { markerKey, status, calibratedLow: optimalLow, calibratedHigh: optimalHigh };
   const low = !isReversedRange(optimalLow, optimalHigh) && storedDeviation(row, value) < 0;

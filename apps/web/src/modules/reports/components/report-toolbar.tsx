@@ -57,7 +57,8 @@ export function ReportToolbar({
   const deleteReport = useAfterMenuClose(onDelete);
   const { header, status } = detail;
   const description = [
-    (header.titleEdited || !header.title) && formatReportDate(header.collectedAt, detail.createdAt),
+    (header.titleEdited || !header.title || !header.collectedAt) &&
+      formatReportDate(header.collectedAt, detail.createdAt),
     detail.labs.length > 0 && reportText.labs(detail.labs),
   ]
     .filter(Boolean)

@@ -114,6 +114,51 @@ function point(reportId: string, date: string, value: number) {
   };
 }
 
+test("same-day trend rows show their own dates in either order", async () => {
+  const dated = { ...point("dated", "2026-06-01", 2.1), createdAt: "2026-05-31T20:00:00Z" };
+  const undated = {
+    ...point("undated", "2026-06-01", 2.2),
+    collectedAt: null,
+    createdAt: "2026-06-01T23:00:00Z",
+  };
+  network(
+    () => ({ ...trend, points: [{ ...undated, sameDay: [dated] }] }),
+    () => ({ ...trend, points: [{ ...dated, sameDay: [undated] }] }),
+  );
+  const { navigate } = await renderApp("/trends/tsh");
+
+  async function expectRows(first: string, second: string) {
+    const primary = await screen.findByTestId(`trend-point-${first}`);
+    const alternative = screen.getByTestId(`trend-point-${second}`);
+    expect(primary.nextElementSibling).toBe(alternative);
+    const datedRow = screen.getByTestId("trend-point-dated");
+    const undatedRow = screen.getByTestId("trend-point-undated");
+    expect(within(datedRow).getByRole("link", { name: "1 Jun 2026" })).toBeTruthy();
+    expect(within(undatedRow).getByRole("link", { name: "Uploaded on 1 Jun 2026" })).toBeTruthy();
+  }
+
+  await expectRows("undated", "dated");
+  await switchProfile(/Ravi Rao/);
+  await waitFor(() => expectRows("dated", "undated"));
+  await navigate("/trends");
+});
+
+test("a same-day reading from the older API uses the main point's date", async () => {
+  const primary = point("main-report", "2026-06-01", 2.1);
+  const alternative = {
+    reportId: "other-report",
+    labName: "Made-up Labs",
+    value: 2.2,
+    status: "optimal",
+  };
+  network(() => ({ ...trend, points: [{ ...primary, sameDay: [alternative] }] }), missing);
+  const { navigate } = await renderApp("/trends/tsh");
+
+  const row = await screen.findByTestId("trend-point-other-report");
+  expect(within(row).getByRole("link", { name: "1 Jun 2026" })).toBeTruthy();
+  await navigate("/trends");
+});
+
 const selfTrend = { ...trend, points: [point("self-report", "2026-09-20", 2.1)] };
 const memberTrend = { ...trend, points: [point("member-report", "2026-09-20", 3.7)] };
 const memberReviewUrl = `/year-review?profileId=${memberProfile.id}`;

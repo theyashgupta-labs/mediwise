@@ -124,7 +124,7 @@ export function readingPosition(table: typeof reportMarkers | typeof studyMeasur
   return sql`${table}.ctid`;
 }
 
-export const visitDate = sql<string>`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)::text`;
+export const visitDate = sql<string>`coalesce(${reports.collectedAt}, (${reports.createdAt} at time zone 'UTC')::date)::text`;
 
 export const remainingEpisodeStart = sql<string>`least(
   coalesce(

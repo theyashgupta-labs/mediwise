@@ -2,10 +2,10 @@ import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
 import { SourceList } from "@/common/components/source-list";
 import { StatusBadge } from "@/common/components/status-badge";
-import { conditionValue } from "../config/report";
 import type { ReportDetail } from "../types";
 import { InsightCard } from "./insight-card";
 import { MarkerChip } from "./marker-chip";
+import { conditionValue } from "./marker-value";
 
 type PatternListProps = {
   reportId: string;
