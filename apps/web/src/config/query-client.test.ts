@@ -42,12 +42,12 @@ test("failed episode validation keeps cached data and stops GET retries", async 
   const queryKey = ["episodes", "sample"];
   const episode = { summary: ["Validated summary."] };
   queryClient.setQueryData(queryKey, episode);
+  const body = JSON.stringify({
+    title: "Internal Server Error",
+    code: "episode_validation_failed",
+  });
   const get = vi.fn(async () => {
-    const response = Response.json(
-      { title: "Internal Server Error", code: "episode_validation_failed" },
-      { status: 500 },
-    );
-    throw await problemError(response);
+    throw await problemError(new Response(body, { status: 500 }));
   });
 
   await expect(

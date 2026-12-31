@@ -83,15 +83,12 @@ export function ReportContainer() {
     });
   }
   function confirmDelete() {
-    remove.mutate(
-      { id: reportId, profileId: detail.profileId },
-      {
-        onSuccess: () => {
-          toast.success(t.deleted);
-          void navigate({ to: "/reports" });
-        },
-      },
-    );
+    const onSuccess = () => {
+      toast.success(t.deleted);
+      void navigate({ to: "/reports" });
+    };
+
+    remove.mutate({ id: reportId, profileId: detail.profileId }, { onSuccess });
   }
   function changeEditing(editing: boolean) {
     if (saveTitle.isError) saveTitle.reset();

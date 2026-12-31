@@ -451,18 +451,17 @@ test("a failed episode request has a page heading", async () => {
   ).toBeTruthy();
 });
 
+const invalidEpisode = JSON.stringify({
+  title: "Internal Server Error",
+  code: "episode_validation_failed",
+});
+
 test("episode validation failure waits for a retry or invalidation", async () => {
   const text = messages.en;
   const queryKey = ["episodes", episode.id];
   let recovered = false;
   const requests = familyNetwork({
-    [`GET ${path}`]: () =>
-      recovered
-        ? episode
-        : Response.json(
-            { title: "Internal Server Error", code: "episode_validation_failed" },
-            { status: 500 },
-          ),
+    [`GET ${path}`]: () => (recovered ? episode : new Response(invalidEpisode, { status: 500 })),
   });
   const reads = () =>
     requests.filter((request) => request.method === "GET" && request.path === path);
@@ -526,11 +525,7 @@ test.each(["focus", "reconnect"])(
     const view = await renderApp(path);
     await screen.findByRole("heading", { name: episode.name });
 
-    reply = () =>
-      Response.json(
-        { title: "Internal Server Error", code: "episode_validation_failed" },
-        { status: 500 },
-      );
+    reply = () => new Response(invalidEpisode, { status: 500 });
     await act(() => queryClient.invalidateQueries({ queryKey, exact: true }));
     expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
       code: "episode_validation_failed",
