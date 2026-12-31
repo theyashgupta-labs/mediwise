@@ -1,4 +1,4 @@
-import { getRouteApi, useLocation, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, useLocation, useRouter } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -7,12 +7,13 @@ import { reportMessages } from "@/config/messages/report";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
 import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { ErrorState } from "@/common/components/error-state";
+import { LoadingState } from "@/common/components/loading-state";
 import { RouteNotFound } from "@/common/components/route-error";
-import { ProblemError } from "@/common/utils/problem-error-class";
+import { errorStatus } from "@/config/query-client";
 import { ReportEpisodeContainer } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
 import { useEntityProfile } from "@/modules/profiles";
-import { DeleteReportDialog, ReportUnavailable } from "../components/delete-report-dialog";
+import { DeleteReportDialog, ReportDeletionUncertain } from "../components/delete-report-dialog";
 import { ReportFolds } from "../components/report-folds";
 import { ReportToolbar } from "../components/report-toolbar";
 import { MoveFirstList } from "../components/move-first-list";
@@ -35,17 +36,16 @@ import { SharedLinksContainer } from "./shared-links-container";
 import { ShareReportContainer } from "./share-report-container";
 
 const route = getRouteApi("/_app/reports/$reportId");
-
 export function ReportContainer() {
-  const { reportId } = route.useParams();
-  const { show } = route.useSearch();
-  const navigate = useNavigate();
+  const { params, search } = route.useMatch();
+  const { reportId } = params;
+  const router = useRouter();
   const t = reportMessages(useT());
-  const { report, timedOut, retryLoad } = useReportDetail(reportId);
+  const { report, timedOut, retryLoad: reload } = useReportDetail(reportId);
   useCrumbLabel(`/reports/${reportId}`, report.data?.header.title);
   const retry = useRetryReport();
-  const retryMatches = retry.variables === reportId;
-  const remove = useDeleteReport();
+  const { isPending, reset, mutate, variables, uncertain, error, isError } = useDeleteReport();
+  const removeMatches = variables?.id === reportId;
   const saveNote = useUpdateReportNote();
   const saveTitle = useUpdateReportTitle();
   const links = useReportLinks();
@@ -53,42 +53,45 @@ export function ReportContainer() {
   const assistantOn = useMe().data?.assistant.enabled ?? false;
   useEntityProfile(report.data?.profileId);
   const translation = useReportTranslation(reportId, report.data?.translation);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletingId, setDeletingId] = useState<string>();
+  const confirming = deletingId === reportId;
   const [renamingId, setRenamingId] = useState<string>();
   const renaming = renamingId === reportId;
   const actionsRef = useRef<HTMLButtonElement>(null);
   const hash = useLocation({ select: (location) => location.hash });
   if (renamingId && !renaming) setRenamingId(undefined);
-  if (!report.data || (remove.uncertain && remove.variables?.id === reportId))
-    return <ReportUnavailable {...{ reportId, report, remove, retryLoad }} />;
-  if (report.error instanceof ProblemError && report.error.status === 404) return <RouteNotFound />;
-  if (timedOut) {
-    return <ErrorState level={1} message={t.loadError} onRetry={retryLoad} />;
-  }
+  if (deletingId && !confirming && !isPending) setDeletingId(undefined);
   const detail = report.data;
-  const { header, status } = detail;
+  const missing = errorStatus(report.error) === 404;
+  if (removeMatches && uncertain && error) return <ReportDeletionUncertain error={error} />;
+  if (report.isPending || (missing && removeMatches && !isError))
+    return <LoadingState variant="page" />;
+  if (missing) return <RouteNotFound />;
+  if (!detail || timedOut) return <ErrorState level={1} message={t.loadError} onRetry={reload} />;
+  const { header, status, moveFirst } = detail;
   const excluded = new Set([reportId, ...detail.links.map((link) => link.other.id)]);
   const done = (peers.data ?? []).filter((item) => item.status === "done");
-  const linkCandidates = Array.from(uniqueLabels(done, "link"))
-    .filter(([id]) => !excluded.has(id))
-    .map(([id, label]) => ({ id, label }));
+  const linkCandidates = [...uniqueLabels(done, "link")].flatMap(([id, label]) =>
+    excluded.has(id) ? [] : [{ id, label }],
+  );
   const latestLink = links.link.submittedAt > links.update.submittedAt ? links.link : links.update;
-  function setFilter(next: MarkerFilter) {
-    void navigate({
+  const setFilter = (next: MarkerFilter) =>
+    void router.navigate({
       to: "/reports/$reportId",
-      params: { reportId },
+      params,
       search: next === "all" ? {} : { show: next },
       replace: true,
       resetScroll: false,
     });
-  }
   function confirmDelete() {
+    if (!confirming || isPending) return;
     const onSuccess = () => {
       toast.success(t.deleted);
-      void navigate({ to: "/reports" });
+      const { pathname } = router.latestLocation;
+      if (pathname.replace(/\/$/, "") !== `/reports/${reportId}`) return reset();
+      void router.navigate({ to: "/reports" });
     };
-
-    remove.mutate({ id: reportId, profileId: detail.profileId }, { onSuccess });
+    mutate({ id: reportId, profileId: detail.profileId }, { onSuccess });
   }
   function changeEditing(editing: boolean) {
     if (saveTitle.isError) saveTitle.reset();
@@ -98,14 +101,12 @@ export function ReportContainer() {
   return (
     <>
       <ReportToolbar
-        detail={detail}
-        reportId={reportId}
-        assistantOn={assistantOn}
-        actionsRef={actionsRef}
+        {...{ detail, reportId, assistantOn, actionsRef, deleteDisabled: isPending }}
         onRename={() => changeEditing(true)}
         onDelete={() => {
-          remove.reset();
-          setConfirmingDelete(true);
+          if (isPending) return;
+          reset();
+          setDeletingId(reportId);
         }}
         title={
           <ReportTitle
@@ -124,8 +125,8 @@ export function ReportContainer() {
       {status === "failed" && (
         <ReportFailed
           message={report.data.error ?? t.readError}
-          retrying={retryMatches && retry.isPending}
-          retryError={retryMatches ? retry.error?.message : undefined}
+          retrying={retry.variables === reportId && retry.isPending}
+          retryError={retry.variables === reportId ? retry.error?.message : undefined}
           onRetry={report.data.canRetry ? () => retry.mutate(reportId) : undefined}
         />
       )}
@@ -140,15 +141,13 @@ export function ReportContainer() {
             </p>
           )}
           <ReportSummary header={header} verdict={detail.verdict} />
-          {detail.moveFirst.length > 0 && (
-            <MoveFirstList reportId={reportId} items={detail.moveFirst} />
-          )}
+          {moveFirst.length > 0 && <MoveFirstList reportId={reportId} items={moveFirst} />}
           <AfterFirstPaint>
             <ReportFolds
               detail={detail}
               reportId={reportId}
               hash={hash}
-              filter={show ?? "all"}
+              filter={search.show ?? "all"}
               onFilterChange={setFilter}
               hasLinkActions={linkCandidates.length > 0 || peers.failed}
               links={
@@ -188,12 +187,13 @@ export function ReportContainer() {
         <ReportFiles files={report.data.files} className="mt-12" />
       </AfterFirstPaint>
       <DeleteReportDialog
-        open={confirmingDelete}
+        key={reportId}
+        open={confirming}
         assistantOn={assistantOn}
-        deleting={remove.isPending}
-        error={remove.error?.message}
+        deleting={isPending}
+        error={removeMatches ? error?.message : undefined}
         onConfirm={confirmDelete}
-        onOpenChange={setConfirmingDelete}
+        onOpenChange={() => setDeletingId(undefined)}
       />
     </>
   );
