@@ -104,6 +104,7 @@
   "web src/routes/_auth/login.tsx?tsr-split=component": 1099,
   "web src/routes/_auth/reset-password.tsx?tsr-split=component": 542,
   "web src/routes/_auth/signup.tsx?tsr-split=component": 545,
+  "web src/routes/auth/callback.tsx?tsr-split=component": 409,
   "web src/routes/contact.tsx?tsr-split=component": 94,
   "web src/routes/delete-account.tsx?tsr-split=component": 550,
   "web src/routes/privacy.tsx?tsr-split=component": 97,
