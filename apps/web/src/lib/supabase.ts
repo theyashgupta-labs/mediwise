@@ -22,7 +22,9 @@ const anonKey = env.supabaseAnonKey;
 if (!anonKey) throw new Error("supabaseKey is required.");
 
 const callbackExchange =
-  getNativeBridge() && window.location.pathname === "/auth/callback"
+  typeof window !== "undefined" &&
+  getNativeBridge() &&
+  window.location.pathname === "/auth/callback"
     ? new AbortController()
     : undefined;
 
