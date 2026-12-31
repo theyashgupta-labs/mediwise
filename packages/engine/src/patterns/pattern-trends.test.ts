@@ -736,6 +736,152 @@ describe("buildPatternTrends", () => {
   });
 });
 
+describe("cleared patterns use the earlier readings for their text", () => {
+  const normalHb = row("hemoglobin", 14, "optimal", [13, 17], "g/dL");
+  const normalCrp = row("crp", 1, "optimal", [0, 5], "mg/L");
+
+  function withheld(rawName: string, value: number, unit: string) {
+    const result = runEngine({
+      profile: { sex: "male", ageYears: 35, ancestry: "unknown" },
+      values: [{ rawName, value, unit, flag: "low" }],
+    }).markers[0]!;
+    expect(result.status).toBe("unknown");
+    const { optimalLow, optimalHigh } = result.calibrated!;
+    return row(result.markerKey, Number(result.value), null, [optimalLow, optimalHigh], result.unit);
+  }
+
+  function onlyTrend(visits: AttentionVisit[], key: string, change: "stable" | "cleared") {
+    const results = buildPatternTrends(visits);
+    expect(results.map((result) => result.key)).toEqual([key]);
+    expect(results[0]!.change).toBe(change);
+    return results[0]!;
+  }
+
+  function clearedAnaemia(earlier: VisitMarker, repeat: VisitMarker[]) {
+    const visits = [
+      visit("a", "2026-01-05", [earlier]),
+      visit("b", "2026-02-05", [lowHemoglobin, highCrp]),
+      visit("c", "2026-06-05", [normalHb, normalCrp, ...repeat]),
+    ];
+    const result = onlyTrend(visits, "anaemia_of_inflammation", "cleared");
+    expect(result).toMatchObject({
+      severity: "risk",
+      matched: [
+        { markerKey: "ferritin", value: 80, unit: "ng/mL", reportId: "a" },
+        { markerKey: "hemoglobin", value: 11, unit: "g/dL", reportId: "b" },
+        { markerKey: "crp", value: 12, unit: "mg/L", reportId: "b" },
+      ],
+    });
+    return result;
+  }
+
+  describe.each(["checked", "withheld", "missing"])("with a %s repeat", (repeat) => {
+    function later(reading: VisitMarker): VisitMarker[] {
+      if (repeat === "missing") return [];
+      return [repeat === "withheld" ? { ...reading, status: null } : reading];
+    }
+
+    test("checked earlier ferritin keeps ordinary anaemia text in English and Hindi", () => {
+      const result = clearedAnaemia(ferritin, later({ ...ferritin, value: 90 }));
+      const english = {
+        description: "Low haemoglobin with high CRP while ferritin is not low.",
+        whatItSuggests:
+          "Inflammation may stop your body from using its iron stores. This can lower haemoglobin even when ferritin is not low.",
+      };
+      expect.soft(result).toMatchObject(english);
+      expect.soft(patternText(result, "en")).toMatchObject(english);
+      expect.soft(patternText(result, "hi")).toMatchObject({
+        description: "कम हीमोग्लोबिन और ज़्यादा CRP, जबकि Ferritin कम नहीं है।",
+        whatItSuggests:
+          "सूजन आपके शरीर को आयरन का भंडार इस्तेमाल करने से रोक सकती है। इससे हीमोग्लोबिन घट सकता है, भले ही Ferritin कम न हो।",
+      });
+    });
+
+    test("withheld ferritin keeps low haemoglobin, high CRP and one warning per field", () => {
+      const first = withheld("Ferritin", 80, "ng/mL");
+      const result = clearedAnaemia(first, later({ ...ferritin, value: 90 }));
+      const english = {
+        description: "Haemoglobin is low and CRP is high. MediWise could not check ferritin.",
+        whatItSuggests:
+          "Inflammation may stop your body from using its iron stores. MediWise could not check ferritin.",
+      };
+      expect.soft(result).toMatchObject(english);
+      expect.soft(patternText(result, "en")).toMatchObject(english);
+      expect.soft(patternText(result, "hi")).toMatchObject({
+        description: "हीमोग्लोबिन कम है और CRP ज़्यादा है। MediWise Ferritin की जाँच नहीं कर सका।",
+        whatItSuggests:
+          "सूजन आपके शरीर को आयरन का भंडार इस्तेमाल करने से रोक सकती है। MediWise Ferritin की जाँच नहीं कर सका।",
+      });
+    });
+  });
+
+  test.each([
+    { earlier: "missing", rows: [] },
+    { earlier: "null without bounds", rows: [row("ferritin", 80, null, [null, null], "ng/mL")] },
+  ])("no pattern clears when earlier ferritin is $earlier", ({ rows }) => {
+    const visits = [
+      visit("a", "2026-01-05", [lowHemoglobin, highCrp, ...rows]),
+      visit("b", "2026-06-05", [normalHb, normalCrp, ferritin]),
+    ];
+    expect(buildPatternTrends(visits)).toEqual([]);
+  });
+
+  test("a ferritin flag alone leaves the anaemia pattern active", () => {
+    const visits = [
+      visit("a", "2026-01-05", [lowHemoglobin, highCrp, ferritin]),
+      visit("b", "2026-06-05", [{ ...ferritin, status: null }]),
+    ];
+    const result = onlyTrend(visits, "anaemia_of_inflammation", "stable");
+    expect(result.description).toContain("MediWise could not check ferritin.");
+    const hi = patternText(result, "hi");
+    expect(hi.description).toContain("MediWise Ferritin की जाँच नहीं कर सका।");
+  });
+
+  test("a withheld CRP exit cannot clear anaemia when ferritin was withheld", () => {
+    const visits = [
+      visit("a", "2026-01-05", [lowHemoglobin, highCrp, { ...ferritin, status: null }]),
+      visit("b", "2026-06-05", [{ ...normalCrp, status: null }]),
+    ];
+    const result = onlyTrend(visits, "anaemia_of_inflammation", "stable");
+    expect(result.matched).toContainEqual(
+      expect.objectContaining({ markerKey: "crp", value: 12, reportId: "a" }),
+    );
+  });
+
+  test("a withheld ferritin exit alone cannot clear iron deficiency", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("ferritin", 8, "risk", [45, 200], "ng/mL"),
+        lowHemoglobin,
+        row("mcv", 72, "risk", [83, 101], "fL"),
+      ]),
+      visit("b", "2026-06-05", [{ ...ferritin, status: null }]),
+    ];
+    const result = onlyTrend(visits, "iron_deficiency_anaemia", "stable");
+    expect(result.matched).toContainEqual(
+      expect.objectContaining({ markerKey: "ferritin", value: 8, reportId: "a" }),
+    );
+  });
+
+  test("a later flag preserves the earlier low ferritin in cleared iron deficiency", () => {
+    const visits = [
+      visit("a", "2026-01-05", [
+        row("ferritin", 8, "risk", [45, 200], "ng/mL"),
+        lowHemoglobin,
+        row("mcv", 72, "risk", [83, 101], "fL"),
+      ]),
+      visit("b", "2026-06-05", [
+        { ...ferritin, status: null },
+        normalHb,
+        row("mcv", 85, "optimal", [83, 101], "fL"),
+      ]),
+    ];
+    const result = onlyTrend(visits, "iron_deficiency_anaemia", "cleared");
+    expect(patternText(result, "en").description).toContain("Low ferritin");
+    expect(patternText(result, "hi").description).toContain("कम Ferritin");
+  });
+});
+
 describe("buildPatternTrends on the dense history", () => {
   const profile = fixture.profile as EngineProfile;
   const dense: AttentionVisit[] = fixture.reports.map(({ collectedAt, values }, index) => {

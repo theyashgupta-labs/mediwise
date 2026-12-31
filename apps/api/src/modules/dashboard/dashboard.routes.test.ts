@@ -40,6 +40,11 @@ const store = vi.hoisted(() => {
     score: number | null;
     tier: string | null;
   };
+  type HistoryRow = Omit<Marker, "markerKey" | "status"> & {
+    markerKey: string;
+    status: Marker["status"] | null;
+  };
+  const historyRows = new Map<string, HistoryRow[]>();
   const reports: Report[] = [];
   const markers = new Map<string, Marker[]>();
   const alerts = new Map<string, string[]>();
@@ -49,6 +54,7 @@ const store = vi.hoisted(() => {
   return {
     reports,
     markers,
+    historyRows,
     alerts,
     family,
     profilesRepo: {
@@ -84,6 +90,11 @@ const store = vi.hoisted(() => {
               .toReversed()
               .filter((report) => report.status === "done")
               .flatMap((report) =>
+                historyRows.get(report.id)?.map((row) => ({
+                  reportId: report.id,
+                  date: report.date,
+                  ...row,
+                })) ??
                 (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
                   markerKey ? [{ reportId: report.id, date: report.date, markerKey, ...row }] : [],
                 ),
@@ -211,6 +222,7 @@ beforeEach(() => {
   store.reports.length = 0;
   store.family.length = 0;
   store.markers.clear();
+  store.historyRows.clear();
   store.alerts.clear();
 });
 
@@ -689,6 +701,146 @@ test("patterns match on the latest value of each marker across reports and say h
       ],
     }),
   );
+});
+
+function clearedPatternHistory(held: "earlier" | "later", only?: "ferritin") {
+  const earlier = done("earlier", "2026-01-05", 70);
+  const panel = done("panel", "2026-02-05", 60);
+  const later = done("later", "2026-06-05", 80);
+  store.reports.push(earlier, panel, later);
+  const flagged = store.reports[held === "earlier" ? 0 : 2]!;
+  flagged.verdict = "We could not check every value on this report.";
+
+  const readings = (ferritin: number, b12: number) => [
+    { ...banded("ferritin", ferritin, "optimal", [45, 300]), unit: "ng/mL" },
+    { ...banded("vitamin_b12", b12, "optimal", [300, null]), unit: "pg/mL" },
+  ];
+  const first = readings(80, 350);
+  const repeat = readings(90, 360);
+  store.markers.set(panel.id, [
+    { ...banded("hemoglobin", 11, "watch", [13, 17]), unit: "g/dL" },
+    { ...banded("crp", 12, "risk", [0, 5]), unit: "mg/L" },
+    { ...banded("homocysteine", 18, "risk", [5, 10]), unit: "µmol/L" },
+    { ...banded("uric_acid", 9, "risk", [3, 6]), unit: "mg/dL" },
+  ]);
+  const latest = [
+    { ...banded("hemoglobin", 14, "optimal", [13, 17]), unit: "g/dL" },
+    { ...banded("crp", 1, "optimal", [0, 5]), unit: "mg/L" },
+    { ...banded("homocysteine", 8, "optimal", [5, 10]), unit: "µmol/L" },
+    { ...banded("uric_acid", 10, "risk", [3, 6]), unit: "mg/dL" },
+  ];
+  const checked = (row: { markerKey: string }) => only !== undefined && row.markerKey !== only;
+  const readingsOnFlaggedReport = held === "earlier" ? first : repeat;
+  const otherMarkers = held === "later" ? latest : [];
+  if (held === "later") store.markers.set(earlier.id, first);
+  else store.markers.set(later.id, [...latest, ...repeat]);
+  store.markers.set(flagged.id, [...otherMarkers, ...readingsOnFlaggedReport.filter(checked)]);
+  store.historyRows.set(flagged.id, [
+    ...otherMarkers,
+    ...readingsOnFlaggedReport.map((row) => (checked(row) ? row : { ...row, status: null })),
+  ]);
+  return flagged;
+}
+
+async function patternEvidence(locale: string) {
+  const page = await body(locale);
+  expect(page).toMatchObject({
+    latestUnchecked: true,
+    uncheckedCause: "value",
+    patterns: [
+      {
+        key: "gout_risk",
+        name: locale === "hi" ? "गाउट का जोखिम" : "Gout risk",
+        description:
+          locale === "hi" ? "यूरिक एसिड ऑप्टिमल रेंज से ऊपर।" : "Uric acid above the optimal range.",
+        severity: "watch",
+        change: "worsening",
+        matched: [{ markerKey: "uric_acid", value: 10, unit: "mg/dL", reportId: "later" }],
+      },
+      {
+        key: "b12_deficiency",
+        name: locale === "hi" ? "B12 की कमी का पैटर्न" : "B12 deficiency pattern",
+        severity: "risk",
+        change: "cleared",
+        matched: [
+          { markerKey: "homocysteine", value: 18, unit: "µmol/L", reportId: "panel" },
+          { markerKey: "vitamin_b12", value: 350, unit: "pg/mL", reportId: "earlier" },
+        ],
+      },
+      {
+        key: "anaemia_of_inflammation",
+        name:
+          locale === "hi" ? "सूजन से होने वाले एनीमिया का पैटर्न" : "Anaemia of inflammation pattern",
+        severity: "risk",
+        change: "cleared",
+        matched: [
+          { markerKey: "ferritin", value: 80, unit: "ng/mL", reportId: "earlier" },
+          { markerKey: "hemoglobin", value: 11, unit: "g/dL", reportId: "panel" },
+          { markerKey: "crp", value: 12, unit: "mg/L", reportId: "panel" },
+        ],
+      },
+    ],
+  });
+  expect(JSON.stringify(page)).not.toContain("We could not check every value on this report.");
+  return page.patterns;
+}
+
+function expectClearedB12(description: string, locale: string) {
+  expect.soft(description).toBe(
+    locale === "hi"
+      ? "ज़्यादा Homocysteine के साथ कम या रेंज के निचले छोर पर Vitamin B12।"
+      : "High homocysteine with low or low-normal vitamin B12.",
+  );
+}
+
+function expectClearedFerritin(description: string, locale: string, withheld: boolean) {
+  if (withheld) {
+    expect.soft(description).toBe(
+      locale === "hi"
+        ? "हीमोग्लोबिन कम है और CRP ज़्यादा है। MediWise Ferritin की जाँच नहीं कर सका।"
+        : "Haemoglobin is low and CRP is high. MediWise could not check ferritin.",
+    );
+    return;
+  }
+  expect.soft(description).toBe(
+    locale === "hi"
+      ? "कम हीमोग्लोबिन और ज़्यादा CRP, जबकि Ferritin कम नहीं है।"
+      : "Low haemoglobin with high CRP while ferritin is not low.",
+  );
+}
+
+test.each(["en", "hi"])("only earlier ferritin needs a warning in %s", async (locale) => {
+  clearedPatternHistory("earlier", "ferritin");
+  const patterns = await patternEvidence(locale);
+  expectClearedB12(patterns[1]!.description, locale);
+  expectClearedFerritin(patterns[2]!.description, locale, true);
+});
+
+test.each(["en", "hi"])("later flags keep the checked earlier %s descriptions", async (locale) => {
+  clearedPatternHistory("later");
+  const patterns = await patternEvidence(locale);
+  expectClearedB12(patterns[1]!.description, locale);
+  expectClearedFerritin(patterns[2]!.description, locale, false);
+});
+
+test.each(["en", "hi"])("only unreadable ranges hide cleared %s patterns", async (locale) => {
+  const earlier = clearedPatternHistory("earlier");
+  const patterns = await patternEvidence(locale);
+  earlier.verdict = "We could not check 1 page.";
+  const page = await body(locale);
+  expect(page.latestUnchecked).toBe(true);
+  expect(page.uncheckedCause).toBeUndefined();
+  expect(page.patterns).toEqual(patterns);
+
+  for (const [verdict, cause] of [
+    ["Lab ranges that we could not read: 1.", "range"],
+    ["Lab ranges that we could not read: 1. We could not check 1 page.", "both"],
+  ] as const) {
+    earlier.verdict = verdict;
+    const result = await body(locale);
+    expect(result).toMatchObject({ latestUnchecked: true, uncheckedCause: cause });
+    expect(result.patterns).toEqual([patterns[0]]);
+  }
 });
 
 test("an unreadable lab range on an older report hides only cleared patterns", async () => {
