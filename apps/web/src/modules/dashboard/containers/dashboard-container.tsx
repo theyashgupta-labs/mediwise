@@ -65,7 +65,6 @@ export function DashboardContainer() {
     "approximateBirthPromptDismissed",
   );
   const incomplete = profile && (!profile.dateOfBirth || !profile.sex);
-
   const suggestions = data?.suggestions ?? [];
   const retests = data ? mergeRetests(data.retests, suggestions, new Date()) : [];
   const addToCalendar = (marker: RetestDate) => {
@@ -77,7 +76,6 @@ export function DashboardContainer() {
     );
   };
   const recent = data?.recent.filter(({ id }) => id !== latest?.id) ?? [];
-
   return (
     <>
       <DashboardHeader name={profile?.name} latestDate={latest?.date} />
@@ -128,6 +126,7 @@ export function DashboardContainer() {
               first={3}
               latestUnchecked={data.latestUnchecked}
               uncheckedCause={data.uncheckedCause}
+              conflicts={data.conflicts?.markers}
             />
             {large && <LatestReportCard report={latest} />}
           </div>
@@ -136,6 +135,7 @@ export function DashboardContainer() {
           <DashboardSteps
             vertical={large}
             patterns={data.patterns}
+            conflicts={data.conflicts}
             suggestions={suggestions}
             retests={retests}
             onAddToCalendar={addToCalendar}

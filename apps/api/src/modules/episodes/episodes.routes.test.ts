@@ -109,12 +109,17 @@ const store = vi.hoisted(() => {
       listOwnedReports: async (owner: string, wanted: string[]) =>
         reports.filter((r) => wanted.includes(r.id) && r.owner === owner),
       insertEpisode: async (
-        row: Pick<Episode, "profileId" | "name" | "note" | "startedOn">,
+        row: Pick<Episode, "profileId" | "name" | "note">,
         reportIds: string[],
       ) => {
         const id = `f0000000-0000-4000-8000-00000000000${episodes.length + 1}`;
-        episodes.push({ ...row, id, endedOn: null, summary: null });
-        for (const report of reports.filter((r) => reportIds.includes(r.id))) {
+        const selected = reports.filter(
+          (r) => r.profileId === row.profileId && reportIds.includes(r.id),
+        );
+        const startedOn = selected.map(({ date }) => date).toSorted()[0];
+        if (!startedOn) return null;
+        episodes.push({ ...row, id, startedOn, endedOn: null, summary: null });
+        for (const report of selected) {
           report.episodeId = id;
         }
         return { id };

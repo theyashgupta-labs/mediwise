@@ -79,7 +79,6 @@ export async function listOwnedReports(ownerUserId: string, ids: string[]) {
       id: reports.id,
       profileId: reports.profileId,
       status: reports.status,
-      date: visitDate,
     })
     .from(reports)
     .innerJoin(profiles, eq(profiles.id, reports.profileId))
@@ -97,7 +96,7 @@ async function leaveEpisode(tx: Tx, episodeId: string) {
 }
 
 export async function insertEpisode(
-  row: { profileId: string; name: string; note: string | null; startedOn: string },
+  row: { profileId: string; name: string; note: string | null },
   reportIds: string[],
 ) {
   const [profile] = await db
@@ -109,14 +108,24 @@ export async function insertEpisode(
   const values = { ...row, name: cipher.encrypt(row.name), note: cipher.encrypt(row.note) };
   return db.transaction(async (tx) => {
     await lockActiveAccount(tx, profile.owner);
-    const [episode] = await tx.insert(episodes).values(values).returning({ id: episodes.id });
+    const selected = and(inArray(reports.id, reportIds), eq(reports.profileId, row.profileId));
+    const [stored] = await tx
+      .select({ startedOn: sql<string | null>`min(${visitDate}::date)::text` })
+      .from(reports)
+      .where(selected);
+    const startedOn = stored?.startedOn;
+    if (!startedOn) return null;
+    const [episode] = await tx
+      .insert(episodes)
+      .values({ ...values, startedOn })
+      .returning({ id: episodes.id });
     if (!episode) throw new Error("insert into episodes returned no row");
     const previous = await tx
       .selectDistinct({ episodeId: episodes.id })
       .from(reports)
       .innerJoin(episodes, eq(episodes.id, reports.episodeId))
-      .where(inArray(reports.id, reportIds));
-    await tx.update(reports).set({ episodeId: episode.id }).where(inArray(reports.id, reportIds));
+      .where(selected);
+    await tx.update(reports).set({ episodeId: episode.id }).where(selected);
     for (const { episodeId } of previous) await leaveEpisode(tx, episodeId);
     return episode;
   });

@@ -20,7 +20,8 @@ import type {
   TrendDirection,
   VisitMarker,
 } from "../types.js";
-import { evaluatePatterns } from "./run-patterns.js";
+import { patterns } from "./catalog.js";
+import { evaluateCondition, evaluatePatterns } from "./run-patterns.js";
 
 export type PatternChange = "new" | TrendDirection | "cleared";
 
@@ -63,8 +64,28 @@ function latestOf(
   return latest;
 }
 
-function evaluate(latest: Latest) {
-  const results = [...latest].map(([markerKey, { row }]): MarkerResult => ({
+type OnClearance = (key: string, readings: { reportId: string; row: VisitMarker }[]) => void;
+
+function clearanceReadings(key: string, previous: Latest, latest: Latest) {
+  const definition = patterns.find((pattern) => pattern.key === key);
+  return [previous, latest].flatMap((state) => {
+    const results = new Map(resultsOf(state).map((result) => [result.markerKey, result]));
+    const participating = definition?.conditions.filter(
+      (condition) => evaluateCondition(condition, results) !== null,
+    );
+    const keys = new Set(
+      participating?.flatMap((condition) =>
+        condition.comparator === "ratio_above"
+          ? [condition.markerKey, condition.denominatorKey]
+          : [condition.markerKey],
+      ),
+    );
+    return [...keys].map((markerKey) => state.get(markerKey)!);
+  });
+}
+
+function resultsOf(latest: Latest): MarkerResult[] {
+  return [...latest].map(([markerKey, { row }]) => ({
     markerKey,
     value: row.value,
     unit: row.unit ?? "",
@@ -72,7 +93,10 @@ function evaluate(latest: Latest) {
     calibrated: null,
     deviation: storedDeviation(row, row.value),
   }));
-  return evaluatePatterns({ markers: results, derived: [] });
+}
+
+function evaluate(latest: Latest) {
+  return evaluatePatterns({ markers: resultsOf(latest), derived: [] });
 }
 
 function ratio(points: Latest, precision: number) {
@@ -294,17 +318,21 @@ function applyBloodSugarRisk(trend: PatternTrend, history: ReturnType<typeof ser
  * A pattern that stops matching normally comes last as `cleared`.
  * A full exit can still signal risk when the marker crosses to a harmful side.
  */
-export function buildPatternTrends(visits: AttentionVisit[]): PatternTrend[] {
+export function buildPatternTrends(
+  visits: AttentionVisit[],
+  onClearance?: OnClearance,
+): PatternTrend[] {
   const readable = visits.filter(
     ({ markers }) => !markers.length || !markers.every((row) => heldCountKey(row)),
   );
   const fallback = readable.length < visits.length ? comparePatterns(readable) : [];
-  return comparePatterns(visits, fallback);
+  return comparePatterns(visits, fallback, onClearance);
 }
 
 function comparePatterns(
   visits: AttentionVisit[],
   priorTrends: PatternTrend[] = [],
+  onClearance?: OnClearance,
 ): PatternTrend[] {
   const assessed = seriesOf(visits);
   const histories = [assessed];
@@ -339,6 +367,7 @@ function comparePatterns(
   }
   const current = new Map<string, PatternTrend>();
   const cleared = new Map<string, PatternTrend>();
+  const clearance = new Map<string, ReturnType<typeof clearanceReadings>>();
 
   // Prefer full-history matches, but preserve worsening detected within either history.
   for (const source of sources) {
@@ -418,6 +447,7 @@ function comparePatterns(
         const trend = { ...withReports(match, previous), change: "cleared" as const };
         const prior = previous.get("ferritin")?.flagged ? withFerritinWarning(trend) : trend;
         cleared.set(match.key, prior);
+        if (onClearance) clearance.set(match.key, clearanceReadings(match.key, previous, latest));
       }
     }
   }
@@ -440,5 +470,7 @@ function comparePatterns(
     }
   }
   active.sort((a, b) => Number(b.severity === "risk") - Number(a.severity === "risk"));
-  return [...active, ...[...cleared.values()].filter(({ key }) => !current.has(key))];
+  const finalClearances = [...cleared.values()].filter(({ key }) => !current.has(key));
+  for (const { key } of finalClearances) onClearance?.(key, clearance.get(key)!);
+  return [...active, ...finalClearances];
 }

@@ -82,11 +82,12 @@ export async function createEpisode(
 ) {
   await getOwnedProfile(userId, profileId);
   const rows = await ownedDoneReports(userId, profileId, input.reportIds);
-  const startedOn = rows.map(({ date }) => date).toSorted()[0]!;
-  return repo.insertEpisode(
-    { profileId, name: input.name, note: emptyToNull(input.note), startedOn },
+  const episode = await repo.insertEpisode(
+    { profileId, name: input.name, note: emptyToNull(input.note) },
     rows.map(({ id }) => id),
   );
+  if (!episode) throw new AppError(404, "We could not find this report");
+  return episode;
 }
 
 export async function updateEpisode(

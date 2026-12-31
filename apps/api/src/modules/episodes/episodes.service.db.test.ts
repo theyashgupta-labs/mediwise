@@ -1,13 +1,13 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
+import { lockUserCredits } from "../../db/deleted-accounts.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { episodes, profiles, reports } from "../../db/schema.js";
-import { cipherFor } from "../../db/user-keys.js";
+import { episodes, profiles, reports, userKeys } from "../../db/schema.js";
+import { cipherFor, forgetUserKey } from "../../db/user-keys.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
-import { insertEpisode } from "./episodes.repo.js";
 import { createEpisodeSchema, reportEpisodeSchema } from "./episodes.schemas.js";
 import {
   createEpisode,
@@ -110,15 +110,90 @@ test("creating an episode with upper-case report ids includes each report only o
   expect(result.episodes[0]!.reportIds.toSorted()).toEqual(reportIds.toSorted());
 });
 
+test.each(["date changes", "oldest report is deleted", "only report is deleted"])(
+  "creating an episode while the %s",
+  async (change) => {
+    const userId = randomUUID();
+    const profileId = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const earliestDate = "2025-05-01";
+    const survivingDate = "2025-05-05";
+    const onlyReport = change === "only report is deleted";
+    const reportIds = onlyReport ? [first] : [first, second];
+    const cipher = await cipherFor(userId);
+    onTestFinished(async () => {
+      await db.delete(profiles).where(eq(profiles.id, profileId));
+      await db.delete(userKeys).where(eq(userKeys.userId, userId));
+      forgetUserKey(userId);
+    });
+    await db.insert(profiles).values({
+      id: profileId,
+      ownerUserId: userId,
+      name: cipher.encrypt("Test"),
+      relation: "self",
+      ancestry: "unknown",
+    });
+    await db.insert(reports).values(
+      reportIds.map((id) => ({
+        id,
+        profileId,
+        collectedAt: id === first ? earliestDate : survivingDate,
+        sourceKind: "pdf" as const,
+        status: "done" as const,
+      })),
+    );
+    let pending: Promise<PromiseSettledResult<unknown>[]> | undefined;
+
+    try {
+      await db.transaction(async (tx) => {
+        await lockUserCredits(tx, userId);
+        const creation = createEpisode(userId, profileId, { name: "May", reportIds });
+        pending = Promise.allSettled([creation]);
+        await vi.waitFor(
+          async () => {
+            const waiting = await tx.execute(sql`
+              select 1 from pg_locks
+              where locktype = 'advisory' and not granted
+                and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            expect(waiting.length, "Creation did not wait for the owner lock").not.toBe(0);
+          },
+          { interval: 10, timeout: 2000 },
+        );
+        if (change === "date changes") {
+          await tx.update(reports).set({ collectedAt: "2025-05-09" }).where(eq(reports.id, first));
+        } else {
+          await tx.delete(reports).where(eq(reports.id, first));
+        }
+      });
+    } finally {
+      await pending;
+    }
+
+    const result = await listEpisodes(userId, profileId);
+    if (onlyReport) {
+      expect(await pending).toMatchObject([
+        { status: "rejected", reason: { status: 404, message: "We could not find this report" } },
+      ]);
+      expect(result.episodes).toEqual([]);
+    } else {
+      expect(await pending).toMatchObject([{ status: "fulfilled" }]);
+      expect(result.episodes).toMatchObject([{ startedOn: survivingDate }]);
+      expect(result.episodes[0]!.reportIds.toSorted()).toEqual(
+        (change === "date changes" ? reportIds : [second]).toSorted(),
+      );
+    }
+  },
+);
+
 test("an upper-case id for the current episode preserves its id and earlier start date", async () => {
   const userId = randomUUID();
   const history = denseHistoryReports("2026-10-13").slice(0, 1);
   const { profileId, reportIds } = await insertDenseHistory(userId, history);
   const startedOn = "2020-01-01";
-  const { id } = await insertEpisode(
-    { profileId, name: "Autumn visit", note: null, startedOn },
-    reportIds,
-  );
+  const { id } = await createEpisode(userId, profileId, { name: "Autumn visit", reportIds });
+  await db.update(episodes).set({ startedOn }).where(eq(episodes.id, id));
   const { episodeId } = reportEpisodeSchema.parse({ episodeId: id.toUpperCase() });
   const result = await setReportEpisode(userId, reportIds[0]!, episodeId);
 
@@ -132,17 +207,22 @@ test("an upper-case id for the current episode preserves its id and earlier star
 test("an empty patch returns the episode ID and leaves the stored episode unchanged", async () => {
   const userId = randomUUID();
   const profileId = randomUUID();
+  const cipher = await cipherFor(userId);
   await db.insert(profiles).values({
     id: profileId,
     ownerUserId: userId,
-    name: (await cipherFor(userId)).encrypt("Asha"),
+    name: cipher.encrypt("Asha"),
     relation: "self",
     ancestry: "unknown",
   });
-  const { id } = await insertEpisode(
-    { profileId, name: "Fever in May", note: "Started after travel", startedOn: "2025-05-01" },
-    [],
-  );
+  const id = randomUUID();
+  await db.insert(episodes).values({
+    id,
+    profileId,
+    name: cipher.encrypt("Fever in May"),
+    note: cipher.encrypt("Started after travel"),
+    startedOn: "2025-05-01",
+  });
   const readEpisode = () => db.select().from(episodes).where(eq(episodes.id, id));
   const before = await readEpisode();
 
