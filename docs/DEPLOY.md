@@ -728,156 +728,261 @@ Set `note` to null for all other rows you clear.
 
 Apply migration `0036_read_usage` before you deploy the API. It adds `read_usage` and a trigger on `jobs`, and drops nothing.
 
-### Read usage fields (0037)
+### Read usage fields (0037 and 0038)
 
-Migration `0037_read_usage_fields` changes two functions and copies missing counts from jobs into existing reads.
-You can deploy the API before or after this migration.
-Get the maintainer's approval first. Apply the migration at a quiet time.
+Migration `0037_read_usage_fields` updates two functions and replaces matching non-translation steps with the counts from jobs.
+Migration `0038_read_usage_cache_writes` adds two cache write counts and requires every projected
+count to be a JSON number. The allowed step names are `classify`, `extract`, `map`,
+`narrative`, `findings`, `studies`, `studyScans` and `translate`.
+It keeps model strings that match `^claude-(opus|sonnet|haiku|fable)-[0-9][0-9-]{0,40}$`.
+It omits other models and keeps the numeric counts for the step.
+The backfill copies numeric values into absent keys in existing non-translation steps with eligible
+names. It keeps existing values, including zero and JSON null.
+Both backfills require a matching job ID with object usage. Deleted jobs and retired jobs with a new ID cannot supply counts.
+Neither migration restores historical translation counts from jobs. Later translation saves use the new filter.
 
-Apply the migration before 2027-01-25. After that date, the migration might miss some older counts.
-The retention job deletes eligible finished jobs more than 30 days after their last update.
-It keeps jobs from the current month and covered jobs with an existing report.
+The product owner must approve the merge and each database run, including a retry or rollback.
+The retention job can remove older source counts. The target date for 0037 was before 2027-01-25.
 
-The migration locks `jobs`. Job writes wait until the transaction ends.
-If the migration cannot get the lock within 10 seconds, PostgreSQL stops the migration and rolls back the transaction.
-Run the migration again after a lock timeout. Keep the existing backup for the retry.
+Both migrations take a `SHARE ROW EXCLUSIVE` lock on `public.jobs`. Job writes wait until the transaction ends.
+The 10-second `lock_timeout` limits each lock wait. The backfill can take longer.
+A lock timeout rolls back the migration transaction. Keep the backup for an approved retry.
 
-#### Before the migration
+#### Prepare the run
 
-Open the Supabase SQL editor as `postgres`. Make a copy of `read_usage` with row level security.
+Take a manual backup before the run. See [Backups](#backups).
+Check that the migration role can act as the owner of `public.read_usage_numbers(jsonb)`.
+For 0037, also check the owner of `public.keep_read_usage()`.
+
+#### Pause and drain writers
+
+- The job worker runs `process_report` and `reconcile_payment` in `apps/api/src/jobs/worker.ts`.
+  Its loop also runs `sweepIfDue()` for retention. Retention can delete jobs and blank job errors.
+- API writers include report upload, stop, retry and deletion, the operator retry route, profile and
+  account deletion, and payment order creation. Paid reads, Hindi translations, assistant answers,
+  episode summaries and year reviews can also write usage to jobs.
+  Hindi translations update `read_usage` through `saveTranslation()`.
+- Operator writers include `pnpm db:reread-reports` and the manual
+  [payment reconciliation SQL](runbooks/reconcile-payment.sql).
+
+`RUN_WORKER=false` disables the worker and its retention sweep at startup.
+The source has no separate runtime pause for retention, API writes or translation saves.
+The service owner must take all API instances on the target database out of service.
+Include local instances and any Render instance connected to that database.
+
+1. Block new API traffic at ingress.
+2. Drain in-flight API requests, including translation saves and usage writes.
+3. Stop new operator scripts, scheduled tasks and manual SQL writes to the target database.
+4. Wait for active operator writes to finish.
+5. Gracefully stop every API and worker instance on the target database.
+6. Wait for each worker to log `worker stopped`.
+7. Keep every writer stopped through the post-migration checks.
+
+#### Run the preflight
+
+Use a role that can see every row in `public.jobs` and `public.read_usage` for all checks.
+Run this read-only query as the role that will run the checks.
+Require `can_select` to be true and `rls_active` to be false for both tables.
 
 ```sql
-begin;
-create table public.read_usage_before_0037 as table public.read_usage;
-alter table public.read_usage_before_0037 enable row level security;
-commit;
+select
+  target.relation,
+  has_table_privilege(current_user, target.relation, 'SELECT') as can_select,
+  row_security_active(target.relation) as rls_active
+from (values ('public.jobs'::regclass), ('public.read_usage'::regclass)) as target(relation);
 ```
 
-Check the owner of each function.
+Confirm that no job is running.
+Require a zero count.
+Stop on any positive count from this check or the preflight.
+Keep all writers paused until the product owner approves a correction.
 
 ```sql
-select p.proname, pg_get_userbyid(p.proowner) as owner_name
-from pg_proc p
-where p.oid in (
-  'public.keep_read_usage()'::regprocedure,
-  'public.read_usage_numbers(jsonb)'::regprocedure
-);
+select count(*) as running_jobs
+from public.jobs
+where status = 'running';
 ```
 
-The migration role must be able to act as each owner.
-For a rollback, `postgres` must also be able to act as each owner.
-
-Run this read-only query as `postgres`.
-Record all six values.
+Run this read-only check of the journal and installed function definitions.
 
 ```sql
 select
   (select max(created_at) from drizzle.__drizzle_migrations) as newest,
-  position('TG_OP' in pg_get_functiondef('public.keep_read_usage()'::regprocedure)) > 0 as has_tg_op,
-  (
-    select count(*)
-    from public.jobs j
-    join public.read_usage r on r.id = j.id
-    where j.kind = 'process_report'
-      and jsonb_typeof(j.usage) = 'object'
-      and exists (
+  pg_get_functiondef(to_regprocedure('public.keep_read_usage()')) as keep_read_usage_definition,
+  pg_get_functiondef(to_regprocedure('public.read_usage_numbers(jsonb)'))
+    as read_usage_numbers_definition;
+```
+
+- At `1798257424107` (0036), both definitions must match 0036.
+- At `1798329600000` (0037), both definitions must match 0037. In particular, `keep_read_usage`
+  checks `TG_OP` and preserves the kept translation during a job update. Only 0038 is pending.
+- At `1798675200000` (0038), `keep_read_usage` must match 0037 and `read_usage_numbers` must match
+  the current 0038 SQL. Skip the migration command if both match.
+
+Stop if a function is missing, the journal position is unexpected, or the definitions disagree with
+the journal. The earlier rollback procedure restores both 0036 functions and leaves 0037 in the
+journal. In that state, 0038 alone would leave the 0036 trigger function in place. Prepare a new
+forward migration that restores the required functions and addresses any affected data. Use the
+same approved forward migration process if 0038 is already in the journal with a different
+definition. Keep the journal entries and get the product owner's approval before running the
+correction.
+
+If 0037 is pending, run the conflict check below.
+It counts rows whose kept steps would lose an existing value.
+0037 can replace a complete kept step with older job data even when 0038 follows in the same run.
+Require a zero count.
+
+```sql
+select count(*) as conflicting_reads
+from public.jobs j
+join public.read_usage r on r.id = j.id
+where j.kind = 'process_report'
+  and jsonb_typeof(j.usage) = 'object'
+  and exists (
+    select 1
+    from jsonb_each(
+      case when jsonb_typeof(j.usage) = 'object' then j.usage else '{}'::jsonb end
+    ) as step
+    cross join lateral (
+      select jsonb_strip_nulls(jsonb_object_agg(field.name, step.value -> field.name)) as value
+      from unnest(array[
+        'model', 'inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens',
+        'longInputTokens', 'longCachedInputTokens', 'longCacheWriteTokens', 'longOutputTokens',
+        'unrecordedCalls', 'unrecordedInputTokens', 'unrecordedOutputTokens'
+      ]) as field(name)
+    ) as projected
+    where step.key <> 'translate'
+      and (r.usage -> step.key) is not null
+      and projected.value is distinct from (projected.value || (r.usage -> step.key))
+  );
+```
+
+Run both read-only checks below with all writers still paused.
+Require both counts to be zero.
+0037 can copy a malformed value that 0036 omitted, even when the conflict count is zero.
+The checks ignore absent fields and count explicit JSON nulls as invalid values.
+
+```sql
+select count(*) as jobs_with_invalid_usage
+from public.jobs j
+where j.kind = 'process_report'
+  and exists (
+    select 1
+    from jsonb_each(
+      case when jsonb_typeof(j.usage) = 'object' then j.usage else '{}'::jsonb end
+    ) as step
+    where step.key collate "C" not in (
+      'classify', 'extract', 'map', 'narrative', 'findings', 'studies', 'studyScans', 'translate'
+    )
+      or jsonb_typeof(step.value -> 'model') <> 'string'
+      or (step.value ->> 'model') collate "C" !~ '^claude-(opus|sonnet|haiku|fable)-[0-9][0-9-]{0,40}$'
+      or exists (
         select 1
-        from jsonb_each(case when jsonb_typeof(j.usage) = 'object' then j.usage else '{}'::jsonb end) as step
-        cross join unnest(array[
+        from unnest(array[
           'inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens',
           'longInputTokens', 'longCachedInputTokens', 'longCacheWriteTokens', 'longOutputTokens',
           'unrecordedCalls', 'unrecordedInputTokens', 'unrecordedOutputTokens'
         ]) as field(name)
-        where step.key <> 'translate'
-          and nullif(step.value -> field.name, 'null'::jsonb)
-              is distinct from (r.usage -> step.key -> field.name)
+        where jsonb_typeof(step.value -> field.name) <> 'number'
       )
-  ) as differing_pairs,
-  (select count(*) from public.read_usage) as read_count,
-  coalesce(sum((s.value ->> 'inputTokens')::bigint), 0) as input_tokens,
-  coalesce(sum((s.value ->> 'outputTokens')::bigint), 0) as output_tokens
+  );
+```
+
+```sql
+select count(*) as retained_rows_with_invalid_usage
 from public.read_usage r
-cross join lateral jsonb_each(r.usage) as s;
+where exists (
+  select 1
+  from jsonb_each(
+    case when jsonb_typeof(r.usage) = 'object' then r.usage else '{}'::jsonb end
+  ) as step
+  where step.key collate "C" not in (
+    'classify', 'extract', 'map', 'narrative', 'findings', 'studies', 'studyScans', 'translate'
+  )
+    or jsonb_typeof(step.value -> 'model') <> 'string'
+    or (step.value ->> 'model') collate "C" !~ '^claude-(opus|sonnet|haiku|fable)-[0-9][0-9-]{0,40}$'
+    or exists (
+      select 1
+      from unnest(array[
+        'inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens',
+        'longInputTokens', 'longCachedInputTokens', 'longCacheWriteTokens', 'longOutputTokens',
+        'unrecordedCalls', 'unrecordedInputTokens', 'unrecordedOutputTokens',
+        'unrecordedCacheWriteTokens', 'longUnrecordedCacheWriteTokens'
+      ]) as field(name)
+      where jsonb_typeof(step.value -> field.name) <> 'number'
+    )
+);
 ```
 
-- Stop unless `newest` is `1798257424107`, the journal timestamp for `0036`. The command `db:migrate` applies every pending migration.
-- Expect `has_tg_op` to be `false`. The function `keep_read_usage` must not contain `TG_OP`.
-- The query counts each pair once if any of the eleven fields differ. It excludes `translate` because the read can have newer translation counts.
-- Reads of deleted or retired jobs have no job with the same ID. The query excludes these reads. The migration cannot restore their missing counts.
-- The token totals include all steps, including `translate`.
+#### Apply the migrations
 
-#### Apply the migration
+Confirm the release contains only the pending migrations approved for this run.
+`db:migrate` applies every pending migration.
+Run `pnpm db:migrate` from `apps/api` as the configured migration role.
 
-Run these commands from the repository root.
+#### After the migrations
 
-```sh
-cd apps/api
-(set -a; . ./.env.prod; set +a; pnpm db:migrate)
-```
+Repeat the journal and function definition check for the approved endpoint.
 
-#### After the migration
+Repeat the `retained_rows_with_invalid_usage` query above before restarting any writer.
+Require a zero count.
+Keep all writers paused on any positive count until the product owner approves a forward correction.
 
-Run the same read-only query again as `postgres`. Check the results against the recorded values.
-
-- Expect `newest` to be `1798329600000`, the journal timestamp for `0037`.
-- Expect `has_tg_op` to be `true`. The function `keep_read_usage` must contain `TG_OP`.
-- Expect `differing_pairs` to be `0`.
-- Expect the same values for `read_count`, `input_tokens` and `output_tokens` if no reads or translations occurred between checks.
-
-Reads and translations between checks can change these totals. The totals can increase or decrease.
-Do not roll back the migration solely because a total changed.
-
-If `differing_pairs` exceeds `0`, run this repair as `postgres`. Job writes wait during the repair.
+After 0038, run this synthetic check. Expect all three results to be true.
 
 ```sql
-begin;
-LOCK TABLE public.jobs IN SHARE ROW EXCLUSIVE MODE;
-UPDATE public.read_usage r
-SET usage = r.usage || public.read_usage_numbers(j.usage - 'translate')
-FROM public.jobs j
-WHERE j.id = r.id
-  AND j.kind = 'process_report'
-  AND jsonb_typeof(j.usage) = 'object'
-  AND r.usage IS DISTINCT FROM (r.usage || public.read_usage_numbers(j.usage - 'translate'));
-commit;
+with fixture as (
+  select jsonb_build_object('extract', jsonb_build_object(
+    'model', 'claude-sonnet-5-5', 'inputTokens', 1, 'cachedInputTokens', 2,
+    'cacheWriteTokens', 3, 'outputTokens', 4, 'longInputTokens', 5,
+    'longCachedInputTokens', 6, 'longCacheWriteTokens', 7, 'longOutputTokens', 8,
+    'unrecordedCalls', 9, 'unrecordedInputTokens', 10, 'unrecordedOutputTokens', 11,
+    'unrecordedCacheWriteTokens', 12, 'longUnrecordedCacheWriteTokens', 0
+  )) as usage
+)
+select
+  public.read_usage_numbers(usage) = usage as keeps_all_fields,
+  public.read_usage_numbers(usage || '{
+    "invalid step": {"inputTokens": 1},
+    "reportSummary": {"inputTokens": 1},
+    "map": {"model": "reportSummary", "inputTokens": "1", "outputTokens": 2}
+  }'::jsonb) = (usage || '{"map": {"outputTokens": 2}}'::jsonb) as filters_invalid_fields,
+  public.read_usage_numbers('[]'::jsonb) = '{}'::jsonb as handles_non_object
+from fixture;
 ```
 
-Run the read-only query again after the repair. Expect `differing_pairs` to be `0`.
-
-After all checks pass, remove the backup with `DROP TABLE public.read_usage_before_0037;`.
-
-#### Restore the functions from 0036
-
-For a rollback, run this SQL in the Supabase SQL editor as `postgres`.
-After a rollback, a later job save can remove the extra keys and newer `translate` counts.
-Drizzle still lists `0037` as applied. A new migration must apply the fix and copy the counts again.
+Check for eligible counts still missing after 0038. Expect zero rows counted.
 
 ```sql
-begin;
-
-CREATE OR REPLACE FUNCTION public.read_usage_numbers(usage jsonb) RETURNS jsonb
-LANGUAGE sql IMMUTABLE AS $$
-  SELECT coalesce(jsonb_object_agg(step.key, jsonb_strip_nulls(jsonb_build_object(
-    'model', step.value->'model',
-    'inputTokens', step.value->'inputTokens',
-    'cachedInputTokens', step.value->'cachedInputTokens',
-    'cacheWriteTokens', step.value->'cacheWriteTokens',
-    'outputTokens', step.value->'outputTokens'
-  ))), '{}'::jsonb)
-  FROM jsonb_each(usage) AS step;
-$$;
-
-CREATE OR REPLACE FUNCTION public.keep_read_usage() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  INSERT INTO public.read_usage (id, report_id, usage, created_at)
-  VALUES (NEW.id, NEW.payload->>'reportId', public.read_usage_numbers(NEW.usage), NEW.created_at)
-  ON CONFLICT (id) DO UPDATE SET usage = EXCLUDED.usage;
-  RETURN NEW;
-END;
-$$;
-
-commit;
+select count(*) as reads_with_missing_counts
+from public.jobs j
+join public.read_usage r on r.id = j.id
+where j.kind = 'process_report'
+  and jsonb_typeof(j.usage) = 'object'
+  and exists (
+    select 1
+    from jsonb_each(
+      case when jsonb_typeof(r.usage) = 'object' then r.usage else '{}'::jsonb end
+    ) as step
+    cross join (values ('unrecordedCacheWriteTokens'), ('longUnrecordedCacheWriteTokens')) as field(name)
+    where step.key collate "C" in ('classify', 'extract', 'map', 'narrative', 'findings', 'studies', 'studyScans')
+      and jsonb_typeof(step.value) = 'object'
+      and not (step.value ? field.name)
+      and jsonb_typeof(j.usage -> step.key -> field.name) = 'number'
+  );
 ```
+
+#### Restart writers
+
+Restart writers only after all required checks pass and every post-migration count is zero.
+Restore API ingress after the API instances are ready.
+Resume operator scripts, scheduled tasks and manual SQL writes.
+
+#### Roll back with a forward migration
+
+If a rollback is required, prepare a new migration with the required function and data corrections.
+Use the backup to identify data corrections. Keep the applied journal entries.
+Get the product owner's approval before running the forward migration.
 
 ## Roll back
 
