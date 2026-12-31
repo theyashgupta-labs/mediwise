@@ -1966,6 +1966,49 @@ export function settleFinding(
       ) {
         return undefined;
       }
+      const organs = (text: string) => sitesOf(text).filter(({ site }) => !mixedRegion.test(site));
+      const isRenal = ({ site }: Sites[number]) => site === "kidney" || site === "kub";
+      const summaries = [study.impression, study.result].flatMap((text) => organs(text ?? ""));
+      const original = summaries.length ? summaries : organs(study.findings ?? "");
+      const context = original.length ? original : scanSites(study).filter(isRenal);
+      const renalSides = new Set(
+        alerts.flatMap((text) => {
+          if (!alertKeys([text]).has("cyst")) return [];
+          const named = organs(text);
+          const source = named.length ? named : context;
+          return source.length && source.every(isRenal)
+            ? sides(
+                text,
+                source.flatMap(({ sides }) => sides),
+              )
+            : [];
+        }),
+      );
+      const otherSide =
+        renalSides.size === 1 ? (renalSides.has("right") ? "left" : "right") : undefined;
+      const type = modality(study);
+      const wanted = wantedRegions(study, alerts);
+      if (
+        renalSides.size &&
+        later.some(
+          (visit) =>
+            visit.linked &&
+            visit.studies.some(
+              (scan) =>
+                studyDate(visit, scan) >= settlement.date &&
+                (scan === match ||
+                  (modality(scan) === type &&
+                    (type !== null || scan.kind === study.kind) &&
+                    [...regions(scan)].some((region) => wanted.includes(region)) &&
+                    sides(studyName(scan)).some((side) => renalSides.has(side)))) &&
+                [scan.findings, scan.impression, scan.result].some((text) =>
+                  hasRenalCystConflict(text, otherSide),
+                ),
+            ),
+        )
+      ) {
+        return undefined;
+      }
     }
     return settlement;
   }
