@@ -4,6 +4,7 @@ import { findMarker, markers } from "./catalog/index.js";
 import { buildEpisode, type EpisodeVisit } from "./episode.js";
 import {
   assessReport,
+  buildFindings,
   buildPatternTrends,
   buildSuggestions,
   type EngineValue,
@@ -319,6 +320,95 @@ describe("printed blood counts", () => {
       };
     });
   }
+
+  const countUnits = (prefixes: string[], suffixes: string[]) =>
+    prefixes.flatMap((prefix) => suffixes.map((suffix) => prefix + suffix));
+  const cubicUnits = ["", "/cu.mm", "/cumm"];
+  const otherCountUnits = [...cubicUnits, "/uL"];
+  const unsupportedCounts = [
+    {
+      markerKey: "wbc_count",
+      rawName: "WBC count",
+      values: [6, 14, 11, 20, 12],
+      units: [
+        ...countUnits(["10^3", "x10^3", "x10³", "K"], cubicUnits),
+        ...countUnits(["thou", "thousand", "thousands", "10*3"], otherCountUnits),
+        "x1000/uL",
+        "x10^3/mm3",
+      ],
+      multiplier: 1,
+    },
+    {
+      markerKey: "wbc_count",
+      rawName: "WBC count",
+      values: [6, 14, 11, 20, 12],
+      units: ["/mm3"],
+      multiplier: 1000,
+    },
+    {
+      markerKey: "wbc_count",
+      rawName: "WBC count",
+      values: [6, 14, 11, 20, 12],
+      units: ["/cc"],
+      multiplier: 1_000_000,
+    },
+    {
+      markerKey: "rbc_count",
+      rawName: "RBC count",
+      values: [5, 6.5, 5.8, 7, 6],
+      units: [
+        ...countUnits(["10^6", "x10^6", "M", "million"], cubicUnits),
+        ...countUnits(["millions", "10⁶"], otherCountUnits),
+      ],
+      multiplier: 1,
+    },
+    {
+      markerKey: "platelet_count",
+      rawName: "Platelet count",
+      values: [250, 500, 430, 550, 450],
+      units: [...countUnits(["lakh"], cubicUnits), ...countUnits(["lac", "lacs"], otherCountUnits)],
+      multiplier: 0.01,
+    },
+  ] as const;
+
+  test.each(
+    unsupportedCounts.flatMap(({ units, ...row }) => units.map((unit) => ({ ...row, unit }))),
+  )(
+    "$rawName in $unit stays unchecked and preserves earlier warnings",
+    ({ markerKey, rawName, values: [normal, high, watch, risk, labHigh], multiplier, unit }) => {
+      const canonical = findMarker(rawName)!.unit;
+      const checked = (value: number) => ({ rawName, unit: canonical, value });
+      const raw = (value: number) => ({
+        rawName,
+        panel: "CBC",
+        unit,
+        value: value * multiplier,
+        labHigh: labHigh * multiplier,
+      });
+      for (const reading of [raw(high), raw(normal)]) {
+        const { markers, verdict } = report(reading);
+        expect(markers).toMatchObject([
+          { markerKey, unit, value: reading.value, status: "unknown", calibrated: null },
+        ]);
+        expect(verdict).toContain("could not check");
+      }
+
+      const visits = history(checked(normal), raw(high), checked(watch));
+      expect(buildAttention(visits)).toMatchObject([
+        { markerKey, status: "watch", direction: "worsening", previous: { value: normal } },
+      ]);
+
+      const [first, second] = history(checked(risk), raw(normal));
+      const repeat = { ...second!, date: "2026-01-03", linked: false };
+      expect(buildAttention([first!, repeat])).toMatchObject([{ markerKey, status: "risk" }]);
+      const { findings, doctorQuestions } = buildFindings(first!, [], [], [repeat]);
+      expect(findings).toMatchObject([
+        { citedKeys: [markerKey], kind: "risk", severity: "risk", askDoctor: expect.any(String) },
+      ]);
+      expect(findings[0]?.settlement).toBeUndefined();
+      expect(doctorQuestions).toContain(findings[0]?.askDoctor);
+    },
+  );
 
   test.each([
     ["Neutrophils", "neutrophils_abs"],
