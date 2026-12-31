@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { translateReport } from "../api";
 import type { ReportDetail } from "../types";
 

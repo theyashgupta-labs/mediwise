@@ -9,7 +9,7 @@ import { AfterFirstPaint } from "@/common/components/after-first-paint";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { RouteNotFound } from "@/common/components/route-error";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { ReportEpisodeContainer } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
 import { useEntityProfile } from "@/modules/profiles";
@@ -83,12 +83,12 @@ export function ReportContainer() {
     });
   }
   function confirmDelete() {
-    remove.mutate(reportId, {
-      onSuccess: () => {
-        toast.success(t.deleted);
-        void navigate({ to: "/reports" });
-      },
-    });
+    const onSuccess = () => {
+      toast.success(t.deleted);
+      void navigate({ to: "/reports" });
+    };
+
+    remove.mutate({ id: reportId, profileId: detail.profileId }, { onSuccess });
   }
   function changeEditing(editing: boolean) {
     if (saveTitle.isError) saveTitle.reset();

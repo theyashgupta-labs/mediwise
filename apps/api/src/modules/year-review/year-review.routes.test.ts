@@ -483,7 +483,36 @@ describe("intro", () => {
 
   test("the intro save checks only the report IDs in the review window", async () => {
     const sentences = goodIntro.map(({ text }) => text);
-    for (const missing of ["r0", "r1", "r2", "r3"]) {
+    const cases = [
+      { missing: "r0", expected: sentences },
+      {
+        missing: "r1",
+        expected: [
+          "This review covers 2 reports from 2 labs.",
+          "Your score went from 82 to 86.",
+          "1 marker got worse.",
+        ],
+      },
+      {
+        missing: "r2",
+        expected: [
+          "This review covers 2 reports from 1 lab.",
+          "Your score went from 80 to 86.",
+          "1 marker moved to a better status.",
+          "2 markers got worse.",
+          "1 marker kept risk status.",
+        ],
+      },
+      {
+        missing: "r3",
+        expected: [
+          "This review covers 2 reports from 2 labs.",
+          "Your score went from 80 to 82.",
+          "1 marker moved to a better status.",
+        ],
+      },
+    ];
+    for (const { missing, expected } of cases) {
       store.intros.clear();
       const reports = [...store.reports];
       store.create.mockImplementationOnce(async () => {
@@ -493,7 +522,14 @@ describe("intro", () => {
         );
         return intro(goodIntro);
       });
-      expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
+      const { status, body } = await writeIntro();
+      expect(status).toBe(200);
+      expect(body.intro).toEqual(expected);
+      if (missing !== "r0") {
+        for (const sentence of sentences) {
+          expect(body.intro).not.toContain(sentence);
+        }
+      }
       store.reports.splice(0, store.reports.length, ...reports);
       const cached = missing === "r0" ? sentences : null;
       expect(await getReview()).toMatchObject({ status: 200, body: { intro: cached } });

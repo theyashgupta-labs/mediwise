@@ -7,6 +7,7 @@ import {
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { requestFailed } from "@/common/utils/problem-error";
 import { discardQueries } from "@/config/query-client";
+import { discardReportDerivedQueries } from "@/modules/episodes";
 import { deleteReport, type getReports } from "../api";
 
 const reportLists: QueryFilters = {
@@ -23,15 +24,17 @@ const reportLists: QueryFilters = {
 export function useDeleteReport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => {
+    mutationFn: ({ id }: { id: string; profileId: string }) => {
       if (navigator.onLine === false) requestFailed();
       return deleteReport(id);
     },
     networkMode: "always",
-    onSuccess: async (_data, id) => {
+    meta: { keepCacheOnDeletionRefusal: true },
+    onSuccess: async (_data, { id, profileId }) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
       discardQueries(queryClient, { queryKey: ["trends"] });
       discardQueries(queryClient, { queryKey: ["markers"] });
+      discardReportDerivedQueries(queryClient, profileId);
       clearCrumbLabels();
       await queryClient.cancelQueries(reportLists);
       queryClient.setQueriesData<InfiniteData<Awaited<ReturnType<typeof getReports>>>>(

@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { AccountChangedError } from "./account-generation";
+import { ProblemError } from "./problem-error-class";
 
 export function toastError(error: Error) {
   if (!(error instanceof AccountChangedError)) toast.error(error.message);
@@ -38,15 +39,6 @@ export async function signInUnavailableDetail(res: ProblemResponse) {
   if (body?.code === "sign_in_unavailable" && body.detail?.trim()) return body.detail;
 }
 
-export class ProblemError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-
 /**
  * Builds an Error from a failed API response, with the problem title and detail as its message.
  *
@@ -56,12 +48,13 @@ export class ProblemError extends Error {
  */
 export async function problemError(res: ProblemResponse) {
   const body = await readProblem(res);
+  const code = typeof body?.code === "string" ? body.code : undefined;
   if (res.status === 500 || !body) {
-    return new ProblemError(getT().common.requestFailed, res.status);
+    return new ProblemError(getT().common.requestFailed, res.status, code);
   }
   const { title, detail } = body;
   const separator = title.endsWith("।") ? " " : ". ";
-  return new ProblemError([title, detail].filter(Boolean).join(separator), res.status);
+  return new ProblemError([title, detail].filter(Boolean).join(separator), res.status, code);
 }
 
 export function requestFailed(): never {

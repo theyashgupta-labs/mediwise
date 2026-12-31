@@ -5,7 +5,7 @@ import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
 import { useT } from "@/common/hooks/use-locale";
 import { paymentsMessages } from "@/config/messages/payments";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { PackList } from "../components/pack-list";
 import { PurchaseStatus } from "../components/purchase-status";
 import { useBuyPack, useOrder, usePacks } from "../hooks/use-payments";

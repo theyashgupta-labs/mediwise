@@ -4,6 +4,7 @@ import { formatLocalDate } from "@/common/utils/date";
 import { downloadFile } from "@/common/utils/download";
 import { requestFailed } from "@/common/utils/problem-error";
 import { ensureLoaderQuery } from "@/config/query-client";
+import { discardReportDerivedQueries } from "@/modules/episodes";
 import { createProfile, deleteProfile, exportProfileCsv, getProfiles, updateProfile } from "../api";
 import type { Profile } from "../types";
 
@@ -53,7 +54,11 @@ export function useProfileMutations() {
         return deleteProfile(id);
       },
       networkMode: "always",
-      onSuccess,
+      meta: { keepCacheOnDeletionRefusal: true },
+      onSuccess: (_data, id) => {
+        discardReportDerivedQueries(queryClient, id);
+        return onSuccess();
+      },
     }),
   };
 }

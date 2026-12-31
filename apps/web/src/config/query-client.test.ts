@@ -1,10 +1,17 @@
 /** @vitest-environment jsdom */
-import { isCancelledError, QueryClient, QueryObserver, queryOptions } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  MutationObserver,
+  QueryClient,
+  QueryObserver,
+  queryOptions,
+} from "@tanstack/react-query";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
-import { ProblemError } from "@/common/utils/problem-error";
+import { problemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { dropCachedCopies, dropRefused, ensureLoaderQuery, queryClient } from "./query-client";
 
 const defaults = queryClient.getDefaultOptions();
@@ -15,6 +22,46 @@ afterEach(() => {
   signInUnavailable.set(undefined);
   queryClient.clear();
   queryClient.setDefaultOptions(defaults);
+});
+
+test("a deletion 401 during a session check outage preserves cache freshness", async () => {
+  const queryKey = ["reports", "sample"];
+  const report = { title: "Sample panel" };
+  const refusal = Object.assign(new Error("Unavailable"), { status: 401 });
+  queryClient.setQueryData(queryKey, report);
+  const deletion = new MutationObserver(queryClient, {
+    mutationFn: () => Promise.reject(refusal),
+    meta: { keepCacheOnDeletionRefusal: true },
+  });
+
+  await expect(deletion.mutate(undefined)).rejects.toBe(refusal);
+  expect(queryClient.getQueryData(queryKey)).toBe(report);
+  expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+});
+
+test("failed episode validation keeps cached data and stops GET retries", async () => {
+  const queryKey = ["episodes", "sample"];
+  const episode = { summary: ["Validated summary."] };
+  queryClient.setQueryData(queryKey, episode);
+  const body = JSON.stringify({
+    title: "Internal Server Error",
+    code: "episode_validation_failed",
+  });
+  const get = vi.fn(async () => {
+    throw await problemError(new Response(body, { status: 500 }));
+  });
+
+  await expect(
+    queryClient.fetchQuery({
+      queryKey,
+      staleTime: 0,
+      retryDelay: 0,
+      queryFn: ({ client }) => dropRefused(client, queryKey, get()),
+    }),
+  ).rejects.toMatchObject({ status: 500, code: "episode_validation_failed" });
+
+  expect(get).toHaveBeenCalledOnce();
+  expect(queryClient.getQueryData(queryKey)).toBe(episode);
 });
 
 test.each([

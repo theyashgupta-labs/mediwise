@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { getT } from "@/common/hooks/use-locale";
 import { AccountChangedError, watchAccount } from "@/common/utils/account-generation";
 import { reportsMessages } from "@/config/messages/reports";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import {
   cleanupDraft,
   createReport,

@@ -2,7 +2,9 @@ import { runEngine } from "@mediwise/engine";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
+import { purgePendingSaves } from "../spend/index.js";
 import { listSeries } from "../trends/index.js";
+import type { saveIntro as saveIntroToRepo } from "./year-review.repo.js";
 import {
   buildYearReview,
   currentYearReviewIntroHash,
@@ -18,17 +20,21 @@ const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.ho
   saveIntro: vi.fn(),
   create: vi.fn(),
 }));
+const { countDraftsLastDay, insertLostUsage } = vi.hoisted(() => ({
+  countDraftsLastDay: vi.fn(async () => 0),
+  insertLostUsage: vi.fn(),
+}));
 
 vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
 vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
 vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows }));
 vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
 vi.mock("../spend/spend.repo.js", () => ({
-  insertLostUsage: vi.fn(),
+  insertLostUsage,
   deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async () => [],
   listUserQuestionsLast30Days: async () => [],
-  countDraftsLastDay: async () => 0,
+  countDraftsLastDay,
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
 }));
@@ -411,3 +417,150 @@ test("the engine intro counts worsening LDL and keeps its risk status", async ()
   expect(review.intro).toContain("1 marker kept risk status.");
   expect(review.intro).not.toContain("No marker moved to a different status.");
 });
+
+test.each([
+  { outcome: "a successful save", calls: 1, saves: 1 },
+  { outcome: "rejected text", calls: 2, saves: 1 },
+  { outcome: "failed generation", calls: 1, saves: 0 },
+  { outcome: "the draft limit", calls: 0, saves: 0 },
+  { outcome: "a failed save", calls: 1, saves: 1 },
+  { outcome: "a refused save", calls: 1, saves: 1 },
+])("the intro excludes a report deleted during $outcome", async ({ outcome, calls, saves }) => {
+  purgePendingSaves("owner");
+  onTestFinished(() => purgePendingSaves("owner"));
+  vi.mocked(countDraftsLastDay).mockReset();
+  vi.mocked(insertLostUsage).mockReset();
+  saveIntro.mockReset();
+  create.mockReset();
+  listDoneReports.mockReset();
+  listMarkerRows.mockReset();
+  findIntro.mockReset();
+  let signalPaused!: () => void;
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    signalPaused = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  async function pause() {
+    signalPaused();
+    await released;
+  }
+  const removed = { ...first, id: "deleted", collectedAt: "2025-03-12", labNames: ["Test lab"] };
+  const last = { ...first, id: "last", collectedAt: "2025-05-01" };
+  const reports = [first, removed, last];
+  listDoneReports.mockImplementation(async () => reports);
+  listMarkerRows.mockResolvedValue([
+    { markerKey: "ferritin", reportId: removed.id, value: 987.65, unit: "ng/mL", status: "risk" },
+  ]);
+  const prose = "Ferritin was measured once.";
+  const usage = { input_tokens: 1200, output_tokens: 90 };
+  const generated = {
+    content: [
+      {
+        type: "tool_use",
+        name: "write_intro",
+        input: { sentences: [{ text: prose, citedKeys: ["ferritin"] }] },
+      },
+    ],
+    stop_reason: "tool_use",
+    usage,
+  };
+  let saved: Parameters<typeof saveIntroToRepo>[1] | null = null;
+  findIntro.mockImplementation(async () => saved);
+  saveIntro.mockImplementation(async (...args: Parameters<typeof saveIntroToRepo>) => {
+    const [, intro, , reportIds] = args;
+    if (outcome === "a failed save") throw new Error("Save failed");
+    if (reportIds.every((id) => reports.some((report) => report.id === id))) saved = intro;
+  });
+  if (outcome === "a successful save") {
+    create.mockResolvedValue(generated);
+    vi.mocked(insertLostUsage).mockImplementationOnce(pause);
+  } else if (outcome === "the draft limit") {
+    vi.mocked(countDraftsLastDay).mockImplementationOnce(async () => {
+      await pause();
+      return 20;
+    });
+  } else {
+    create.mockImplementation(async () => {
+      await pause();
+      if (outcome === "rejected text") return { content: [], stop_reason: "end_turn", usage };
+      if (outcome === "failed generation") return { content: [], stop_reason: "max_tokens", usage };
+      return generated;
+    });
+  }
+
+  const pending = writeYearReviewIntro("owner", "p");
+  await paused;
+  const savedBeforeDeletion = saved;
+  reports.splice(1, 1);
+  saved = null;
+  purgePendingSaves(removed.id, "reports:p");
+  listMarkerRows.mockResolvedValue([]);
+  const currentText = ["The two remaining reports have the same score."];
+  if (outcome === "a successful save") {
+    const hash = await currentYearReviewIntroHash("owner", "p");
+    saved = { hash: hash ?? "", sentences: currentText };
+  }
+  resume();
+  const review = await pending;
+
+  expect(savedBeforeDeletion).toEqual(
+    outcome === "a successful save" ? { hash: expect.any(String), sentences: [prose] } : null,
+  );
+  expect(saved).toEqual(
+    outcome === "a successful save" ? { hash: expect.any(String), sentences: currentText } : null,
+  );
+  const fallback = [
+    "This review covers 2 reports.",
+    "Your score stayed at 80.",
+    "No marker moved to a different status.",
+  ];
+  expect(review).toEqual({
+    ...(await getYearReview("owner", "p")),
+    intro: outcome === "a successful save" ? currentText : fallback,
+  });
+  const body = JSON.stringify(review);
+  for (const text of [removed.collectedAt, "Ferritin", "987.65", prose]) {
+    expect(body).not.toContain(text);
+  }
+  expect(create).toHaveBeenCalledTimes(calls);
+  expect(saveIntro).toHaveBeenCalledTimes(saves);
+  expect(insertLostUsage).toHaveBeenCalledTimes(calls ? 1 : 0);
+  if (calls) {
+    expect(insertLostUsage).toHaveBeenCalledWith(
+      "owner",
+      expect.objectContaining({ outputTokens: 90 * calls, draft: true }),
+      undefined,
+    );
+  }
+});
+
+test.each(["the last usable pair is removed", "the reload fails"])(
+  "the intro returns the usual error when %s after generation",
+  async (outcome) => {
+    const error = new Error("Read failed");
+    findIntro.mockResolvedValue(null);
+    listDoneReports.mockResolvedValue([first, { ...first, id: "b", collectedAt: "2025-05-01" }]);
+    vi.mocked(insertLostUsage).mockReset();
+    create.mockReset().mockImplementation(() => {
+      if (outcome === "the reload fails") listDoneReports.mockRejectedValueOnce(error);
+      else listDoneReports.mockResolvedValue([first]);
+      return {
+        content: [],
+        stop_reason: "max_tokens",
+        usage: { input_tokens: 1200, output_tokens: 90 },
+      };
+    });
+
+    const pending = writeYearReviewIntro("owner", "p");
+    if (outcome === "the reload fails") {
+      await expect(pending).rejects.toBe(error);
+    } else {
+      await expect(pending).rejects.toMatchObject({ status: 404 });
+    }
+    expect(create).toHaveBeenCalledOnce();
+    expect(insertLostUsage).toHaveBeenCalledOnce();
+  },
+);

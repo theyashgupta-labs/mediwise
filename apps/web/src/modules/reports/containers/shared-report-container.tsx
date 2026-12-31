@@ -6,7 +6,7 @@ import { formatShortLocalDate } from "@/common/utils/date";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
-import { ProblemError } from "@/common/utils/problem-error";
+import { ProblemError } from "@/common/utils/problem-error-class";
 import { ReportExport } from "../components/report-export";
 import { sharedPersonDetails } from "../config/export";
 import { shareDate } from "../config/share";
