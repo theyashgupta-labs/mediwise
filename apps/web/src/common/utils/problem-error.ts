@@ -42,6 +42,7 @@ export class ProblemError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -56,12 +57,13 @@ export class ProblemError extends Error {
  */
 export async function problemError(res: ProblemResponse) {
   const body = await readProblem(res);
+  const code = typeof body?.code === "string" ? body.code : undefined;
   if (res.status === 500 || !body) {
-    return new ProblemError(getT().common.requestFailed, res.status);
+    return new ProblemError(getT().common.requestFailed, res.status, code);
   }
   const { title, detail } = body;
   const separator = title.endsWith("।") ? " " : ". ";
-  return new ProblemError([title, detail].filter(Boolean).join(separator), res.status);
+  return new ProblemError([title, detail].filter(Boolean).join(separator), res.status, code);
 }
 
 export function requestFailed(): never {

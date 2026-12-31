@@ -83,7 +83,7 @@ export function ReportContainer() {
     });
   }
   function confirmDelete() {
-    remove.mutate(reportId, {
+    remove.mutate({ id: reportId, profileId: detail.profileId }, {
       onSuccess: () => {
         toast.success(t.deleted);
         void navigate({ to: "/reports" });

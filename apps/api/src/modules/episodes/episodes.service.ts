@@ -356,6 +356,7 @@ async function summarizeEpisode(
   if (!input) {
     if (current.visits.length > 0 && current.summary?.sentences?.length) {
       await repo.saveSummary(id, { hash: "", sentences: null }, userId, reportIds);
+      return readEpisodeSummary(userId, id);
     }
     return { ...page, summary: engineSummary(page) };
   }
@@ -379,31 +380,60 @@ async function summarizeEpisode(
       );
       log.warn("Episode summary save failed", error);
     }
-    return { ...page, summary: sentences ?? engineSummary(page) };
+    return sentences;
   }
 
-  if (pending.value !== undefined) return save(pending.value);
-  if (await isDraftLimited(userId)) {
-    return { ...page, summary: engineSummary(page) };
-  }
+  async function draft() {
+    if (pending.value !== undefined) return save(pending.value);
+    if (await isDraftLimited(userId)) return null;
 
-  const usage = stepUsage(model);
-  try {
-    const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, tool, usage));
-    if (sentences && dropped > 0) {
-      sentences.push(
-        dropped === 1
-          ? "The summary does not include the oldest report."
-          : `The summary does not include the ${dropped} oldest reports.`,
-      );
+    const usage = stepUsage(model);
+    try {
+      const sentences = await trackClaudeFailures(userId, writeSummary(facts, keys, tool, usage));
+      if (sentences && dropped > 0) {
+        sentences.push(
+          dropped === 1
+            ? "The summary does not include the oldest report."
+            : `The summary does not include the ${dropped} oldest reports.`,
+        );
+      }
+      return await save(sentences);
+    } catch (error) {
+      log.warn("Episode summary failed", error);
+      return null;
+    } finally {
+      log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
+      await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
     }
-    return await save(sentences);
+  }
+
+  const sentences = await draft();
+  const latest = await validateEpisode(userId, id);
+  const latestInput = summaryInput(latest);
+  const members = new Set(reportIds);
+  const unchanged =
+    latestInput?.hash === hash &&
+    latest.visits.length === members.size &&
+    latest.visits.every(({ reportId }) => members.has(reportId));
+  return {
+    ...latest.page,
+    summary: (unchanged ? sentences : latestInput?.cached) ?? engineSummary(latest.page),
+  };
+}
+
+/** Retry the read locally because retrying the GET could pay for another summary. */
+async function validateEpisode(userId: string, id: string) {
+  try {
+    return await loadEpisode(userId, id);
   } catch (error) {
-    log.warn("Episode summary failed", error);
-    return { ...page, summary: engineSummary(page) };
-  } finally {
-    log.info(`Episode summary cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-    await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
+    if (error instanceof AppError && error.status < 500) throw error;
+  }
+  try {
+    return await loadEpisode(userId, id);
+  } catch (error) {
+    if (error instanceof AppError && error.status < 500) throw error;
+    log.error(error);
+    throw new AppError(500, "Internal Server Error", { code: "episode_validation_failed" });
   }
 }
 
@@ -454,6 +484,12 @@ export async function currentEpisodeSummary(userId: string, id: string) {
   return summaryInput(await episodeWithVisits(stored))?.cached ?? null;
 }
 
+async function readEpisodeSummary(userId: string, id: string) {
+  const current = await loadEpisode(userId, id);
+  const cached = summaryInput(current)?.cached;
+  return { ...current.page, summary: cached ?? engineSummary(current.page) };
+}
+
 export async function getEpisode(userId: string, id: string) {
   const pendingSave = pendingRequest();
   const initial = await loadEpisode(userId, id);
@@ -468,10 +504,6 @@ export async function getEpisode(userId: string, id: string) {
   return runPaidCall(
     userId,
     () => summarizeEpisode(userId, id, pendingSave),
-    async () => {
-      const current = await loadEpisode(userId, id);
-      const cached = summaryInput(current)?.cached;
-      return { ...current.page, summary: cached ?? engineSummary(current.page) };
-    },
+    () => readEpisodeSummary(userId, id),
   );
 }

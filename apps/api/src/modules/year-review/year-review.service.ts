@@ -376,26 +376,39 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         pending.keep(sentences, userId, profileId, `reports:${profileId}`);
         log.warn("Year review intro save failed", error);
       }
-      return { ...review, intro: sentences ?? engineIntro(review) };
+      return sentences;
     }
 
-    if (pending.value !== undefined) return save(pending.value);
-    if (await isDraftLimited(userId)) {
-      return { ...review, intro: engineIntro(review) };
+    async function draft() {
+      if (pending.value !== undefined) return save(pending.value);
+      if (await isDraftLimited(userId)) return null;
+
+      const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
+        ({ markerKey }) => markerKey,
+      );
+      const usage = stepUsage(model);
+      try {
+        const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
+        return await save(sentences);
+      } catch (error) {
+        log.warn("Year review intro failed", error);
+        return null;
+      } finally {
+        log.info(`Year review intro cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
+        await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
+      }
     }
-    const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
-      ({ markerKey }) => markerKey,
-    );
-    const usage = stepUsage(model);
-    try {
-      const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
-      return await save(sentences);
-    } catch (error) {
-      log.warn("Year review intro failed", error);
-      return { ...review, intro: engineIntro(review) };
-    } finally {
-      log.info(`Year review intro cost ${stepCostCents(usage).toFixed(4)} cents`, usage);
-      await recordUsage(userId, { ...reportUsage(), narrative: usage }, { draft: true });
-    }
+
+    const sentences = await draft();
+    const latest = await loadReview(userId, profileId);
+    const latestHash = introHash(model, reviewFacts(latest.review));
+    const members = new Set(reportIds);
+    const unchanged =
+      !latest.review.unchecked &&
+      latestHash === hash &&
+      latest.reportIds.length === members.size &&
+      latest.reportIds.every((id) => members.has(id));
+    const intro = unchanged ? sentences : await cachedIntro(profileId, latest.review, latestHash);
+    return { ...latest.review, intro: intro ?? engineIntro(latest.review) };
   });
 }

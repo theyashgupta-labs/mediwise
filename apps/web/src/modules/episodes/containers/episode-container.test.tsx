@@ -450,3 +450,108 @@ test("a failed episode request has a page heading", async () => {
     await screen.findByRole("heading", { level: 1, name: "We could not load this episode." }),
   ).toBeTruthy();
 });
+
+test("episode validation failure waits for a retry or invalidation", async () => {
+  const text = messages.en;
+  const queryKey = ["episodes", episode.id];
+  let recovered = false;
+  const requests = familyNetwork({
+    [`GET ${path}`]: () =>
+      recovered
+        ? episode
+        : Response.json(
+            { title: "Internal Server Error", code: "episode_validation_failed" },
+            { status: 500 },
+          ),
+  });
+  const reads = () =>
+    requests.filter((request) => request.method === "GET" && request.path === path);
+  const loadError = { level: 1, name: text.episodes.page.loadError };
+  const view = await renderApp(path);
+  await screen.findByRole("heading", loadError);
+
+  function expectNoRefetch() {
+    expect(queryClient.getQueryState(queryKey)).toMatchObject({
+      data: undefined,
+      error: { code: "episode_validation_failed" },
+      fetchStatus: "idle",
+    });
+    expect(reads()).toHaveLength(1);
+  }
+
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expectNoRefetch();
+
+    await act(async () => {
+      view.onlineManager.setOnline(false);
+      view.onlineManager.setOnline(true);
+    });
+    expectNoRefetch();
+
+    view.unmount();
+    await renderApp(path);
+    expectNoRefetch();
+    expect(screen.getByRole("heading", loadError)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: text.common.retry }));
+    await waitFor(() => {
+      expect(queryClient.getQueryState(queryKey)).toMatchObject({
+        errorUpdateCount: 2,
+        fetchStatus: "idle",
+      });
+    });
+    expect(reads()).toHaveLength(2);
+
+    recovered = true;
+    await act(() => queryClient.invalidateQueries({ queryKey, exact: true }));
+    await screen.findByRole("heading", { level: 1, name: episode.name });
+    expect(reads()).toHaveLength(3);
+  } finally {
+    view.onlineManager.setOnline(true);
+  }
+});
+
+test.each(["focus", "reconnect"])(
+  "a loaded episode recovers from a validation failure on %s",
+  async (event) => {
+    const queryKey = ["episodes", episode.id];
+    const updated = { ...episode, name: "Updated thyroid tests" };
+    let reply: () => typeof episode | Response = () => episode;
+    const requests = familyNetwork({ [`GET ${path}`]: () => reply() });
+    const reads = () =>
+      requests.filter((request) => request.method === "GET" && request.path === path);
+    const view = await renderApp(path);
+    await screen.findByRole("heading", { name: episode.name });
+
+    reply = () =>
+      Response.json(
+        { title: "Internal Server Error", code: "episode_validation_failed" },
+        { status: 500 },
+      );
+    await act(() => queryClient.invalidateQueries({ queryKey, exact: true }));
+    expect(queryClient.getQueryState(queryKey)?.error).toMatchObject({
+      code: "episode_validation_failed",
+    });
+    expect(screen.getByRole("heading", { name: episode.name })).toBeTruthy();
+    const readsBeforeRecovery = reads().length;
+
+    reply = () => updated;
+    try {
+      await act(async () => {
+        if (event === "focus") {
+          window.dispatchEvent(new Event("visibilitychange"));
+        } else {
+          view.onlineManager.setOnline(false);
+          view.onlineManager.setOnline(true);
+        }
+      });
+      await screen.findByRole("heading", { name: updated.name });
+      expect(reads()).toHaveLength(readsBeforeRecovery + 1);
+    } finally {
+      view.onlineManager.setOnline(true);
+    }
+  },
+);

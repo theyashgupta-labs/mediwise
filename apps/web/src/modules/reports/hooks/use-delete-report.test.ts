@@ -1,16 +1,19 @@
 /** @vitest-environment jsdom */
-import { QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { QueryClientProvider, QueryObserver, useQueries } from "@tanstack/react-query";
 import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { queryClient } from "@/config/query-client";
+import { episodesQuery } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
+import { yearReviewQuery } from "@/modules/year-review";
 import { messages } from "@/test/messages";
 import {
   fakeNetwork,
   familyNetwork,
   me,
+  memberProfile,
   problem,
   renderApp,
   resetApp,
@@ -62,7 +65,7 @@ test("deleting a report clears cached markers and keeps old trends hidden after 
       createElement(QueryClientProvider, { client: queryClient }, children),
   });
   await act(async () => {
-    await result.current.mutateAsync(id);
+    await result.current.mutateAsync({ id, profileId: selfProfile.id });
   });
   expect(deleted).toBe(true);
 
@@ -98,7 +101,7 @@ test("deleting a report clears its breadcrumb and the observed trends before new
     expect(observer.getCurrentResult().data).toEqual([3]);
 
     await act(async () => {
-      await result.current.mutateAsync(id);
+      await result.current.mutateAsync({ id, profileId: selfProfile.id });
     });
 
     expect.soft(observer.getCurrentResult().data).toBeUndefined();
@@ -126,7 +129,7 @@ test("deleting a refunded report refreshes the active credit balance", async () 
   });
   await waitFor(() => expect(result.current.account.data?.credits).toBe(me.credits));
   await act(async () => {
-    await result.current.remove.mutateAsync(id);
+    await result.current.remove.mutateAsync({ id, profileId: selfProfile.id });
   });
   await waitFor(() =>
     expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
@@ -155,7 +158,7 @@ test("deletion removes a report from inactive pages and preserves cursors and si
       createElement(QueryClientProvider, { client: queryClient }, children),
   });
   await act(async () => {
-    await result.current.mutateAsync(removed.id);
+    await result.current.mutateAsync({ id: removed.id, profileId: selfProfile.id });
   });
   expect(queryClient.getQueryData(listKey)).toEqual({
     pages: [first, { ...last, items: [kept] }],
@@ -199,7 +202,7 @@ test.each([false, true])(
     try {
       if (pending) await waitFor(() => expect(reads).toBe(2));
       await act(async () => {
-        await result.current.mutateAsync(item.id);
+        await result.current.mutateAsync({ id: item.id, profileId: selfProfile.id });
       });
     } finally {
       release();
@@ -241,7 +244,7 @@ test("an inactive list cannot restore a deleted row from a late response", async
   try {
     await waitFor(() => expect(reads).toBe(2));
     await act(async () => {
-      await result.current.mutateAsync("sample");
+      await result.current.mutateAsync({ id: "sample", profileId: selfProfile.id });
     });
     expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
   } finally {
@@ -249,4 +252,125 @@ test("an inactive list cannot restore a deleted row from a late response", async
     await refresh;
   }
   expect(queryClient.getQueryData(listKey)).toMatchObject({ pages: [{ items: [] }] });
+});
+
+test("report deletion refreshes an active episode only for its profile", async () => {
+  const id = "00000000-0000-4000-8000-000000000031";
+  const affected = { profileId: selfProfile.id, summary: ["The report is present."] };
+  const other = { profileId: memberProfile.id, summary: ["Another profile's episode."] };
+  const current = { ...affected, summary: ["The report is gone."] };
+  const affectedKey = ["episodes", "affected"];
+  const otherKey = ["episodes", "other"];
+  const affectedList = episodesQuery(affected.profileId).queryKey;
+  const otherList = episodesQuery(other.profileId).queryKey;
+  const affectedReview = yearReviewQuery(affected.profileId).queryKey;
+  const otherReview = yearReviewQuery(other.profileId).queryKey;
+  const list = { episodes: [], proposal: null };
+  const review = { intro: ["Three reports."] };
+  queryClient.setQueryData(affectedKey, affected);
+  queryClient.setQueryData(otherKey, other);
+  queryClient.setQueryData(affectedList, list);
+  queryClient.setQueryData(otherList, list);
+  queryClient.setQueryData(affectedReview, review);
+  queryClient.setQueryData(otherReview, review);
+
+  let finishStale!: (value: typeof affected) => void;
+  let signalStarted!: () => void;
+  const stale = new Promise<typeof affected>((resolve) => {
+    finishStale = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  let deleted = false;
+  let otherReads = 0;
+  fakeNetwork({
+    [`DELETE /reports/${id}`]: () => {
+      deleted = true;
+      return new Response(null, { status: 204 });
+    },
+  });
+  const { result } = renderHook(
+    () => ({
+      views: useQueries({
+        queries: [
+          {
+            queryKey: affectedKey,
+            staleTime: Infinity,
+            queryFn: () => {
+              if (deleted) return Promise.resolve(current);
+              signalStarted();
+              return stale;
+            },
+          },
+          {
+            queryKey: otherKey,
+            staleTime: Infinity,
+            queryFn: () => {
+              otherReads++;
+              return other;
+            },
+          },
+        ],
+      }),
+      remove: useDeleteReport(),
+    }),
+    {
+      wrapper: ({ children }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    },
+  );
+
+  act(() => {
+    void result.current.views[0]?.refetch();
+  });
+  await started;
+  await act(async () => {
+    await result.current.remove.mutateAsync({ id, profileId: affected.profileId });
+  });
+  await waitFor(() => expect(result.current.views[0]?.data).toEqual(current));
+  await act(async () => finishStale(affected));
+
+  expect(queryClient.getQueryData(affectedKey)).toEqual(current);
+  expect(queryClient.getQueryData(affectedList)).toBeUndefined();
+  expect(queryClient.getQueryData(affectedReview)).toBeUndefined();
+  expect(queryClient.getQueryData(otherKey)).toEqual(other);
+  expect(queryClient.getQueryData(otherList)).toEqual(list);
+  expect(queryClient.getQueryData(otherReview)).toEqual(review);
+  expect(otherReads).toBe(0);
+});
+
+test.each([
+  { outcome: "a conflict", status: 409, invalidated: false },
+  { outcome: "a missing report", status: 404, invalidated: true },
+  { outcome: "a lost response", status: undefined, invalidated: true },
+  { outcome: "a timeout", status: 408, invalidated: true },
+  { outcome: "a server error", status: 500, invalidated: true },
+])("report deletion handles $outcome", async ({ status, invalidated }) => {
+  const id = "00000000-0000-4000-8000-000000000031";
+  const profileId = selfProfile.id;
+  const value = { profileId, summary: ["The report is present."] };
+  const keys = [
+    ["reports", id],
+    ["episodes", "episode"],
+    episodesQuery(profileId).queryKey,
+    yearReviewQuery(profileId).queryKey,
+  ];
+  for (const key of keys) queryClient.setQueryData(key, value);
+  fakeNetwork(status === undefined ? {} : { [`DELETE /reports/${id}`]: () => problem(status) });
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
+  });
+
+  await act(async () => {
+    const deletion = result.current.mutateAsync({ id, profileId });
+    if (status === undefined) await expect(deletion).rejects.toThrow();
+    else await expect(deletion).rejects.toMatchObject({ status });
+  });
+
+  for (const key of keys) {
+    expect(queryClient.getQueryData(key)).toBe(value);
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(invalidated);
+  }
 });

@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
 import { AccountChangedError } from "@/common/utils/account-generation";
+import { ProblemError } from "@/common/utils/problem-error";
 
 function markQueriesStale(meta: MutationMeta | undefined) {
   void queryClient.invalidateQueries({ refetchType: "none" });
@@ -19,6 +20,7 @@ function markQueriesStale(meta: MutationMeta | undefined) {
 }
 
 const nonRetryableStatuses = new Set([400, 403, 404, 409, 422, 429]);
+const deletionRefusalStatuses = new Set([400, 401, 403, 409, 422, 429]);
 const refusedErrors = new WeakSet<object>();
 const serverResults = new WeakMap<Query, number>();
 const droppedQueries = new WeakSet<Query>();
@@ -40,6 +42,13 @@ function isRefused(error: unknown) {
 function shouldRetryQuery(failureCount: number, error: unknown) {
   if (failureCount >= 3 || error instanceof AccountChangedError || isRefused(error)) return false;
   const status = errorStatus(error);
+  if (
+    status === 500 &&
+    error instanceof ProblemError &&
+    error.code === "episode_validation_failed"
+  ) {
+    return false;
+  }
   return status === undefined || !nonRetryableStatuses.has(status);
 }
 
@@ -48,7 +57,17 @@ export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _result, mutation) => markQueriesStale(mutation.meta),
     onError: (error, _variables, _result, mutation) => {
-      if (!(error instanceof AccountChangedError)) markQueriesStale(mutation.meta);
+      if (error instanceof AccountChangedError) return;
+      const status = errorStatus(error);
+      if (
+        mutation.meta?.keepCacheOnDeletionRefusal === true &&
+        status !== undefined &&
+        deletionRefusalStatuses.has(status) &&
+        (error instanceof ProblemError || (error instanceof Error && status === 401))
+      ) {
+        return;
+      }
+      markQueriesStale(mutation.meta);
     },
   }),
 });
@@ -120,8 +139,10 @@ export async function dropRefused<T>(
 }
 
 export function discardQueries(client: QueryClient, filters: QueryFilters) {
-  client.removeQueries({ ...filters, type: "inactive" });
-  void client.resetQueries({ ...filters, type: "active" });
+  const matches = new Set(client.getQueryCache().findAll({ ...filters, type: "all" }));
+  const predicate = (query: Query) => matches.has(query);
+  client.removeQueries({ predicate, type: "inactive" });
+  void client.resetQueries({ predicate, type: "active" });
 }
 
 export async function dropCachedCopies<T>(
@@ -131,7 +152,7 @@ export async function dropCachedCopies<T>(
 ) {
   function discardCopies() {
     const sourceHash = hashKey(queryKey);
-    const copies = client.getQueryCache().findAll({
+    discardQueries(client, {
       predicate: (query) => {
         const [prefix] = query.queryKey;
         const { data, fetchStatus, fetchFailureReason } = query.state;
@@ -144,8 +165,6 @@ export async function dropCachedCopies<T>(
         );
       },
     });
-    const matches = new Set(copies);
-    discardQueries(client, { predicate: (query) => matches.has(query) });
   }
 
   try {
