@@ -40,7 +40,11 @@ export function watchReportData(client: QueryClient) {
     revisions?.get(profileId) === reportDataRevisions.get(client)?.get(profileId);
 }
 
-export function discardReportDerivedQueries(client: QueryClient, profileId: string) {
+export function discardReportDerivedQueries(
+  client: QueryClient,
+  profileId: string,
+  uncertainDeletion = false,
+) {
   const revisions = new Map(reportDataRevisions.get(client));
   revisions.set(profileId, (revisions.get(profileId) ?? 0) + 1);
   reportDataRevisions.set(client, revisions);
@@ -55,7 +59,7 @@ export function discardReportDerivedQueries(client: QueryClient, profileId: stri
       if (query.queryKey.length !== 2 || typeof id !== "string") return false;
       const detail = client.getQueryData<EpisodeDetail | null>(query.queryKey);
       if (detail !== undefined) return detail?.profileId === profileId;
-      return episodeIds.has(id);
+      return !uncertainDeletion && episodeIds.has(id);
     },
   });
   discardQueries(client, { queryKey: listKey, exact: true });

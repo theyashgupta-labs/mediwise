@@ -6,9 +6,10 @@ import {
   useQueries,
 } from "@tanstack/react-query";
 import { act, renderHook, screen, waitFor } from "@testing-library/react";
-import { createElement } from "react";
-import { afterEach, expect, test } from "vitest";
+import { createElement, type PropsWithChildren } from "react";
+import { afterEach, expect, test, vi } from "vitest";
 import { clearCrumbLabels, useCrumbLabel, useCrumbLabels } from "@/common/hooks/use-crumb-label";
+import { startNewAccount } from "@/common/utils/account-generation";
 import { queryClient } from "@/config/query-client";
 import { episodesQuery } from "@/modules/episodes";
 import { useMe } from "@/modules/me";
@@ -346,36 +347,258 @@ test("report deletion refreshes an active episode only for its profile", async (
 });
 
 test.each([
-  { outcome: "a conflict", status: 409, invalidated: false },
-  { outcome: "a missing report", status: 404, invalidated: true },
-  { outcome: "a lost response", status: undefined, invalidated: true },
-  { outcome: "a timeout", status: 408, invalidated: true },
-  { outcome: "a server error", status: 500, invalidated: true },
-])("report deletion handles $outcome", async ({ status, invalidated }) => {
-  const id = "00000000-0000-4000-8000-000000000031";
+  { outcome: "uncertain", status: 500 },
+  { outcome: "confirmed", status: 204 },
+])("report deletion handles an episode validation error when $outcome", async ({ status }) => {
+  const id = "sample";
   const profileId = selfProfile.id;
-  const value = { profileId, summary: ["The report is present."] };
-  const keys = [
-    ["reports", id],
-    ["episodes", "episode"],
-    episodesQuery(profileId).queryKey,
-    yearReviewQuery(profileId).queryKey,
-  ];
-  for (const key of keys) queryClient.setQueryData(key, value);
-  fakeNetwork(status === undefined ? {} : { [`DELETE /reports/${id}`]: () => problem(status) });
+  const episodeId = "episode";
+  const key = ["episodes", episodeId];
+  const episodeListKey: QueryKey = episodesQuery(profileId).queryKey;
+  queryClient.setQueryData(episodeListKey, { episodes: [{ id: episodeId }], proposal: null });
+
+  const code = "episode_validation_failed";
+  const path = `/episodes/${episodeId}`;
+  const requests = familyNetwork({
+    [`GET ${path}`]: () =>
+      new Response(JSON.stringify({ title: "Internal Server Error", code }), { status: 500 }),
+    [`DELETE /reports/${id}`]: () => {
+      if (status === 204) return new Response(null, { status });
+      return new Response(JSON.stringify({ title: "Request failed" }), { status });
+    },
+  });
+  const reads = () => requests.filter((request) => request.path === path).length;
+  const wrapper = ({ children }: PropsWithChildren) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  const loadError = messages.en.episodes.page.loadError;
+  const { navigate } = await renderApp(path);
+  await screen.findByText(loadError);
+  const error = queryClient.getQueryState(key)?.error;
+  expect(error).toMatchObject({ code });
+  expect(queryClient.getQueryData(key)).toBeUndefined();
+  await navigate("/reports");
+
+  const { result } = renderHook(useDeleteReport, { wrapper });
+  await act(async () => {
+    const deletion = result.current.mutateAsync({ id, profileId });
+    if (status === 204) await deletion;
+    else await expect(deletion).rejects.toMatchObject({ status });
+  });
+
+  if (status === 204) {
+    expect(queryClient.getQueryState(key)).toBeUndefined();
+  } else {
+    expect(queryClient.getQueryState(key)).toMatchObject({ status: "error", data: undefined });
+    expect(queryClient.getQueryState(key)?.error).toBe(error);
+    const previousReads = reads();
+    await navigate(path);
+    await screen.findByText(loadError);
+    expect(queryClient.getQueryState(key)?.error).toBe(error);
+    expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle");
+    expect(reads()).toBe(previousReads);
+  }
+});
+
+test("uncertain deletion keeps the first episode read until it fails validation", async () => {
+  const id = "sample";
+  const profileId = selfProfile.id;
+  const episodeId = "episode";
+  const path = `/episodes/${episodeId}`;
+  const key = ["episodes", episodeId];
+  const code = "episode_validation_failed";
+  const body = JSON.stringify({ title: "Internal Server Error", code });
+  const loadError = messages.en.episodes.page.loadError;
+  const episodeListKey: QueryKey = episodesQuery(profileId).queryKey;
+  queryClient.setQueryData(episodeListKey, { episodes: [{ id: episodeId }], proposal: null });
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = familyNetwork({
+    [`GET ${path}`]: () => held.then(() => new Response(body, { status: 500 })),
+    [`DELETE /reports/${id}`]: () => problem(500),
+  });
+  const reads = () => requests.filter((request) => request.path === path).length;
+  const { navigate } = await renderApp(path);
   const { result } = renderHook(useDeleteReport, {
     wrapper: ({ children }) =>
       createElement(QueryClientProvider, { client: queryClient }, children),
   });
 
-  await act(async () => {
-    const deletion = result.current.mutateAsync({ id, profileId });
-    if (status === undefined) await expect(deletion).rejects.toThrow();
-    else await expect(deletion).rejects.toMatchObject({ status });
+  try {
+    await waitFor(() => expect(reads()).toBe(1));
+    expect(queryClient.getQueryState(key)).toMatchObject({
+      data: undefined,
+      fetchStatus: "fetching",
+    });
+    await act(async () => {
+      const deletion = result.current.mutateAsync({ id, profileId });
+      await expect(deletion).rejects.toMatchObject({ status: 500 });
+    });
+    expect(reads()).toBe(1);
+  } finally {
+    release();
+  }
+
+  await screen.findByText(loadError);
+  expect(queryClient.getQueryState(key)?.error).toMatchObject({ code });
+  await navigate("/reports");
+  await navigate(path);
+  await screen.findByText(loadError);
+  expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle");
+  expect(reads()).toBe(1);
+});
+
+test.each([
+  { outcome: "a conflict", status: 409, invalidated: false, discard: false },
+  { outcome: "a missing report", status: 404, invalidated: true, discard: false },
+  { outcome: "a lost response", status: undefined, invalidated: true, discard: true },
+  { outcome: "a timeout", status: 408, invalidated: true, discard: true },
+  { outcome: "a server error", status: 500, invalidated: true, discard: true },
+  { outcome: "an offline refusal", status: undefined, invalidated: true, discard: false },
+  { outcome: "an account change", status: undefined, invalidated: false, discard: false },
+])("report deletion handles $outcome", async ({ outcome, status, invalidated, discard }) => {
+  const id = "00000000-0000-4000-8000-000000000031";
+  const profileId = selfProfile.id;
+  const otherId = memberProfile.id;
+  const value = { profileId, summary: ["The report is present."] };
+  const other = { profileId: otherId };
+  const reportKey = ["reports", id];
+  const keys = [
+    ["trends", profileId],
+    ["markers", id, "tsh"],
+    ["episodes", "episode"],
+    episodesQuery(profileId).queryKey,
+    yearReviewQuery(profileId).queryKey,
+    ["dashboard", profileId],
+    ["dashboard", "family"],
+  ];
+  const otherKeys = [
+    ["episodes", "other-episode"],
+    episodesQuery(otherId).queryKey,
+    yearReviewQuery(otherId).queryKey,
+    ["dashboard", otherId],
+  ];
+  for (const key of [reportKey, ...keys]) queryClient.setQueryData(key, value);
+  for (const key of otherKeys) queryClient.setQueryData(key, other);
+  const path = `/reports/${id}`;
+  const offline = outcome === "an offline refusal";
+  const accountChange = outcome === "an account change";
+  const requests = fakeNetwork({
+    [`DELETE ${path}`]: () => {
+      if (accountChange) startNewAccount("other-account");
+      if (status === undefined) throw new TypeError("Connection lost");
+      return new Response(JSON.stringify({ title: "Request failed" }), { status });
+    },
+  });
+  const { result } = renderHook(useDeleteReport, {
+    wrapper: ({ children }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children),
   });
 
+  const onLine = offline ? vi.spyOn(navigator, "onLine", "get").mockReturnValue(false) : undefined;
+  try {
+    await act(async () => {
+      const deletion = result.current.mutateAsync({ id, profileId });
+      if (accountChange) {
+        await expect(deletion).rejects.toMatchObject({ name: "AccountChangedError" });
+      } else if (status === undefined) {
+        await expect(deletion).rejects.toThrow(messages.en.common.requestFailed);
+      } else {
+        await expect(deletion).rejects.toMatchObject({ status });
+      }
+    });
+  } finally {
+    onLine?.mockRestore();
+  }
+
+  expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual(
+    offline ? [] : [`DELETE ${path}`],
+  );
+  expect(queryClient.getQueryData(reportKey)).toBe(value);
+  expect(queryClient.getQueryState(reportKey)?.isInvalidated).toBe(invalidated);
   for (const key of keys) {
-    expect(queryClient.getQueryData(key)).toBe(value);
+    expect(queryClient.getQueryData(key)).toBe(discard ? undefined : value);
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(discard ? undefined : invalidated);
+  }
+  for (const key of otherKeys) {
+    expect(queryClient.getQueryData(key)).toBe(other);
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(invalidated);
   }
 });
+
+test.each([204, 500])(
+  "a deletion response with status %i hides old Home data during and after a failed refresh",
+  async (status) => {
+    const id = "sample";
+    const path = `/reports/${id}`;
+    const profileId = selfProfile.id;
+    const dashboardKey = ["dashboard", profileId];
+    const familyKey = ["dashboard", "family"];
+    const date = "2026-08-04";
+    const report = { id, date, status: "done", title: "Saved panel", score: null, fileNames: [] };
+    const home = { latest: null, recent: [report], processingCount: 0, retests: [] };
+    const family = [
+      { ...selfProfile, latest: null },
+      { ...memberProfile, latest: { date, score: 78, riskCount: 0 } },
+    ];
+    let refresh = false;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fail = () =>
+      held.then(() => new Response(JSON.stringify({ title: "Request failed" }), { status: 500 }));
+    const requests = familyNetwork({
+      "GET /dashboard": () => (refresh ? fail() : home),
+      "GET /dashboard/family": () => (refresh ? fail() : family),
+      [`GET /profiles/${profileId}/episodes`]: () => ({ episodes: [], proposal: null }),
+      [`GET /profiles/${profileId}/year-review`]: () =>
+        new Response(JSON.stringify({ title: "No review" }), { status: 404 }),
+      [`DELETE ${path}`]: () => {
+        refresh = true;
+        if (status === 204) return new Response(null, { status });
+        return new Response(JSON.stringify({ title: "Request failed" }), { status });
+      },
+    });
+    await renderApp("/");
+    await screen.findByText(report.title);
+    await screen.findByText("78");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const { result } = renderHook(useDeleteReport, {
+      wrapper: ({ children }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+
+    try {
+      await act(async () => {
+        const deletion = result.current.mutateAsync({ id, profileId });
+        if (status === 204) await deletion;
+        else await expect(deletion).rejects.toMatchObject({ status });
+      });
+      await waitFor(() => {
+        for (const key of [dashboardKey, familyKey]) {
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("fetching");
+          expect(queryClient.getQueryData(key)).toBeUndefined();
+        }
+        expect(screen.queryByText(report.title)).toBeNull();
+        expect(screen.queryByText("78")).toBeNull();
+      });
+    } finally {
+      release();
+    }
+
+    await screen.findByText(messages.en.dashboard.loadError);
+    await waitFor(() => {
+      for (const key of [dashboardKey, familyKey]) {
+        expect(queryClient.getQueryState(key)?.error).toMatchObject({ status: 500 });
+        expect(queryClient.getQueryData(key)).toBeUndefined();
+      }
+    });
+    expect(screen.queryByText(report.title)).toBeNull();
+    expect(screen.queryByText("78")).toBeNull();
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+  },
+  15_000,
+);

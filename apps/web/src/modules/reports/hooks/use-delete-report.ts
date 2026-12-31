@@ -5,10 +5,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { clearCrumbLabels } from "@/common/hooks/use-crumb-label";
-import { requestFailed } from "@/common/utils/problem-error";
-import { discardQueries } from "@/config/query-client";
+import { getT } from "@/common/hooks/use-locale";
+import { AccountChangedError } from "@/common/utils/account-generation";
+import { discardQueries, errorStatus } from "@/config/query-client";
 import { discardReportDerivedQueries } from "@/modules/episodes";
 import { deleteReport, type getReports } from "../api";
+
+const offlineRefusals = new WeakSet<Error>();
 
 const reportLists: QueryFilters = {
   queryKey: ["reports", "list"],
@@ -23,18 +26,36 @@ const reportLists: QueryFilters = {
  */
 export function useDeleteReport() {
   const queryClient = useQueryClient();
+
+  function discardDerivedData(profileId: string, uncertainDeletion = false) {
+    discardQueries(queryClient, { queryKey: ["trends"] });
+    discardQueries(queryClient, { queryKey: ["markers"] });
+    discardReportDerivedQueries(queryClient, profileId, uncertainDeletion);
+    discardQueries(queryClient, { queryKey: ["dashboard", profileId], exact: true });
+    discardQueries(queryClient, { queryKey: ["dashboard", "family"], exact: true });
+  }
+
   return useMutation({
     mutationFn: ({ id }: { id: string; profileId: string }) => {
-      if (navigator.onLine === false) requestFailed();
+      if (navigator.onLine === false) {
+        const error = new Error(getT().common.requestFailed);
+        offlineRefusals.add(error);
+        throw error;
+      }
       return deleteReport(id);
     },
     networkMode: "always",
     meta: { keepCacheOnDeletionRefusal: true },
+    onError: (error, { profileId }) => {
+      if (offlineRefusals.has(error) || error instanceof AccountChangedError) return;
+      const status = errorStatus(error);
+      if (status === undefined || status === 408 || status >= 500) {
+        discardDerivedData(profileId, true);
+      }
+    },
     onSuccess: async (_data, { id, profileId }) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
-      discardQueries(queryClient, { queryKey: ["trends"] });
-      discardQueries(queryClient, { queryKey: ["markers"] });
-      discardReportDerivedQueries(queryClient, profileId);
+      discardDerivedData(profileId);
       clearCrumbLabels();
       await queryClient.cancelQueries(reportLists);
       queryClient.setQueriesData<InfiniteData<Awaited<ReturnType<typeof getReports>>>>(

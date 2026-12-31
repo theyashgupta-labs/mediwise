@@ -106,12 +106,13 @@ test("a 401 clears cached year-review data", async () => {
 });
 
 test.each([
-  { target: "report", mounted: true },
-  { target: "report", mounted: false },
-  { target: "profile", mounted: false },
+  { target: "report", mounted: true, lost: false },
+  { target: "report", mounted: false, lost: false },
+  { target: "profile", mounted: false, lost: false },
+  { target: "report", mounted: true, lost: true },
 ])(
-  "only the affected intro is discarded after deleting a $target with review mounted=$mounted",
-  async ({ target, mounted }) => {
+  "discard the affected intro for $target with review mounted=$mounted and response lost=$lost",
+  async ({ target, mounted, lost }) => {
     const profileId = memberProfile.id;
     const otherId = selfProfile.id;
     const reportId = "00000000-0000-4000-8000-000000000031";
@@ -152,7 +153,8 @@ test.each([
         deleted && target === "profile" ? [selfProfile] : [selfProfile, memberProfile],
       [`GET /profiles/${otherId}/episodes`]: () => list,
       [`GET /profiles/${profileId}/episodes`]: () => list,
-      [`GET /profiles/${profileId}/year-review`]: () => (deleted ? currentReview : oldReview),
+      [`GET /profiles/${profileId}/year-review`]: () =>
+        new Response(JSON.stringify(deleted ? currentReview : oldReview), { status: 200 }),
       [`GET /profiles/${otherId}/year-review`]: () => otherReview,
       [`GET /reports/${reportId}`]: () => ({
         id: reportId,
@@ -163,10 +165,12 @@ test.each([
         links: [],
         files: { otherDocuments: [], duplicates: [], identityRemoved: false },
       }),
-      [`POST ${introPath}`]: () => late.then(() => lateReview),
+      [`POST ${introPath}`]: () =>
+        late.then(() => new Response(JSON.stringify(lateReview), { status: 200 })),
       [`POST ${otherIntroPath}`]: () => late.then(() => otherIntro),
       [`DELETE ${deletePath}`]: () => {
         deleted = true;
+        if (lost) throw new TypeError("Connection lost");
         return new Response(null, { status: 204 });
       },
     });
@@ -233,6 +237,7 @@ test.each([
 
     expect(queryClient.getQueryData(key)).toEqual(mounted ? currentReview : undefined);
     expect(queryClient.getQueryData(otherKey)).toEqual(otherIntro);
+    expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
   },
   15_000,
 );
