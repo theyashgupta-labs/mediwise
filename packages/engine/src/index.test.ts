@@ -12,6 +12,7 @@ import {
   ancestrySchema,
   assessMeasurements,
   assessReport,
+  buildSuggestions,
   derived,
   findMarker,
   localizeVerdict,
@@ -1611,6 +1612,230 @@ test("a child's identical white cell percentage with valid bounds keeps the unre
   expect(whiteCells.get(1)?.status).toBe("optimal");
   expect(output.verdict).toContain("Markers that we could not check: 1.");
   expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+});
+
+describe("hemoglobin repeated across specimens", () => {
+  const profile = { ageYears: 35, sex: "male", ancestry: "unknown" } as const;
+  const fluid = { rawName: "Hemoglobin", panel: "Pleural Fluid", value: 1, unit: "gm%" };
+  const blood = { rawName: "Hemoglobin", panel: "CBC", unit: "gm%", labLow: 13, labHigh: 17 };
+
+  test.each([
+    { fluidUnit: "gm%", bloodFirst: false, index: 1 },
+    { fluidUnit: "g/dL", bloodFirst: true, index: 0 },
+  ])("uses the blood print at index $index when the fluid row was kept", (testCase) => {
+    const sample = { ...fluid, unit: testCase.fluidUnit };
+    const cbc = { ...blood, value: 8 };
+    const values = testCase.bloodFirst ? [cbc, sample] : [sample, cbc];
+    const { output, promotedPrints, readings } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([
+      { value: 8, unit: "gm%", status: "risk", labRange: { low: 13, high: 17 } },
+    ]);
+    expect(promotedPrints.get("hemoglobin")).toBe(testCase.index);
+    expect(readings).toEqual([]);
+  });
+
+  test("preserves the warning from a second abnormal blood reading", () => {
+    const values = [
+      { ...fluid, value: 2, unit: "g/dL" },
+      { ...blood, value: 9, unit: "g/dL" },
+      { ...blood, value: 4 },
+    ];
+    const { output, readings } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ value: 4, status: "risk" }]);
+    expect(readings).toMatchObject([{ value: 9, status: "risk" }]);
+    expect(output.verdict).toContain("Ask your doctor about each other value");
+  });
+
+  test.each([
+    { panel: "Hematology (G-CSF therapy)", rawName: "Hemoglobin" },
+    { panel: "Hematology", rawName: "Hemoglobin (G-CSF)" },
+    { panel: "Peritoneal dialysis monitoring", rawName: "Hemoglobin" },
+  ])("preserves the risk from $rawName in $panel", ({ panel, rawName }) => {
+    const values = [
+      { ...blood, panel, rawName, value: 5, unit: "g/dL" },
+      { ...blood, value: 14, unit: "g/dL" },
+    ];
+    const { output, readings } = assessReport({ profile, values });
+    expect(output.markers[0]).toMatchObject({ value: 5, status: "risk" });
+    const primary = output.markers[0]!;
+    const visit = {
+      reportId: "r",
+      date: "2026-01-01",
+      labName: null,
+      studies: [],
+      markers: [
+        {
+          markerKey: "hemoglobin",
+          value: 5,
+          valueText: null,
+          unit: primary.unit,
+          status: "risk" as const,
+          calibratedLow: primary.calibrated?.optimalLow ?? null,
+          calibratedHigh: primary.calibrated?.optimalHigh ?? null,
+        },
+      ],
+    };
+    expect(restoreReportFindings(visit, [], [], [], null, readings).findings).toContainEqual(
+      expect.objectContaining({ title: "Hemoglobin 5 g/dL has risk status" }),
+    );
+    expect(buildSuggestions([visit])).toContainEqual(
+      expect.objectContaining({ kind: "doctor_now", markerKeys: ["hemoglobin"] }),
+    );
+  });
+
+  describe.each(["CBC first", "CBC last"])("%s", (order) => {
+    test.each([
+      { rawName: "Blood Hemoglobin", value: 5, status: "risk" },
+      { rawName: "Hemoglobin (Blood)", value: 8, status: "risk" },
+      { rawName: "Hb (whole blood)", value: 18, status: "watch" },
+      { rawName: "Hb (रक्त)", value: 5, status: "risk" },
+      { rawName: "Hemoglobin", value: 5, status: "optimal" },
+      { rawName: "Pleural Fluid Hb", value: 5, status: "optimal" },
+    ])("uses the right value for $rawName in a fluid panel", ({ rawName, value, status }) => {
+      const sample = { ...fluid, rawName, markerKey: "hemoglobin", value, unit: "g/dL" };
+      const cbc = { ...blood, value: 14, unit: "g/dL" };
+      const cbcFirst = order === "CBC first";
+      const values = cbcFirst ? [cbc, sample] : [sample, cbc];
+      const { output, promotedPrints } = assessReport({ profile, values });
+      const usesCbc = cbcFirst || status === "optimal";
+      const expected = usesCbc ? { value: 14, status: "optimal" } : { value, status };
+      expect(output.markers[0]).toMatchObject(expected);
+      expect(promotedPrints.get("hemoglobin")).toBe(usesCbc && !cbcFirst ? 1 : undefined);
+    });
+
+    test("keeps main's selection if the replacement is dialysate and CBC is unchecked", () => {
+      const pleural = { ...fluid, value: 5, unit: "g/dL" };
+      const dialysate = { ...fluid, panel: "Peritoneal Dialysate", value: 14, unit: "g/dL" };
+      const cbc = { ...blood, rawName: "Hb", value: 14 };
+      const values = order === "CBC first" ? [cbc, pleural, dialysate] : [pleural, dialysate, cbc];
+      const { output, promotedPrints } = assessReport({ profile, values });
+      expect(output.markers[0]).toMatchObject({ value: 5, status: "risk" });
+      expect(promotedPrints.get("hemoglobin")).toBeUndefined();
+    });
+  });
+
+  test("keeps a hemoglobin with a null panel", () => {
+    const values = [
+      { ...fluid, panel: null as unknown as string, value: 5, unit: "g/dL" },
+      { ...blood, value: 14, unit: "g/dL" },
+    ];
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(output.markers[0]).toMatchObject({ value: 5, status: "risk" });
+    expect(promotedPrints.get("hemoglobin")).toBeUndefined();
+  });
+
+  test.each(["C.S.F. Routine", "Cerebro spinal fluid", "Body-fluid", "Body  Fluid"])(
+    "prefers a blood print over %s",
+    (panel) => {
+      const values = [
+        { ...fluid, panel, value: 14, unit: "g/dL" },
+        { ...blood, value: 8 },
+      ];
+      const { output, promotedPrints } = assessReport({ profile, values });
+      expect(output.markers[0]).toMatchObject({ value: 8, unit: "gm%", status: "risk" });
+      expect(promotedPrints.get("hemoglobin")).toBe(1);
+    },
+  );
+
+  test.each([
+    { panel: "Pleural Fluid", unit: "gm%", value: 8 },
+    { panel: "C.S.F. Routine", unit: "g/dL", value: 8 },
+    { panel: "Body Fluid", unit: "gm%", value: 18 },
+  ])("matches the report without fluid hemoglobin from $panel", ({ panel, unit, value }) => {
+    const values = [
+      { ...blood, value, unit },
+      { rawName: "Ferritin", panel: "Pleural Fluid", value: 5, unit: "ng/mL" },
+      { rawName: "MCV", panel: "CBC", value: 65, unit: "fL" },
+    ];
+    const full = assessReport({
+      profile,
+      values: [{ ...fluid, panel, value: 14, unit: "g/dL" }, ...values],
+    });
+    const withoutFluid = assessReport({ profile, values });
+    expect(full.output).toEqual(withoutFluid.output);
+    expect(full.readings).toEqual(withoutFluid.readings);
+    expect(full.promotedPrints.get("hemoglobin")).toBe(1);
+  });
+
+  test("does not create a pulse finding after choosing a blood hemoglobin", () => {
+    const values = [
+      { ...fluid, value: 14, unit: "g/dL" },
+      { ...blood, value: 14, unit: "g/dL" },
+      { rawName: "TSH", panel: "CBC", value: 7, unit: "mIU/L" },
+      { rawName: "Pulse", value: 105, unit: "bpm" },
+    ];
+    const { readings } = assessReport({ profile, values });
+    const visit = { date: "2026-01-01", labName: null, studies: [], markers: [] };
+    expect(readings).toEqual([]);
+    expect(restoreReportFindings(visit, [], [], [], null, readings).findings).not.toContainEqual(
+      expect.objectContaining({ title: "Pulse 105 bpm has watch status" }),
+    );
+  });
+
+  test.each(["g/dL", "gm%"])(
+    "uses the blood-only verdict when a blood reading in %s becomes the only watch",
+    (unit) => {
+      const values = [
+        { ...fluid, value: 14, unit: "g/dL" },
+        { ...blood, value: 18, unit },
+      ];
+      const output = runEngine({ profile, values });
+      expect(output.markers[0]).toMatchObject({ value: 18, status: "watch" });
+      expect(output.verdict).not.toContain("Ask your doctor about each other value");
+    },
+  );
+
+  test.each([9, 8])("keeps blood-only additional readings for repeated %i g/dL", (repeat) => {
+    const values = [
+      { ...fluid, value: 14, unit: "g/dL" },
+      ...[8, repeat, repeat].map((value) => ({ ...blood, value, unit: "g/dL" })),
+    ];
+    const { output, readings } = assessReport({ profile, values });
+    expect(output.markers[0]).toMatchObject({ value: 8, status: "risk" });
+    expect(readings).toEqual([]);
+  });
+
+  test("keeps the initial printed name for urgent takeover", () => {
+    const values = [fluid, { ...blood, rawName: "Hb", value: 14 }, { ...blood, value: 5 }];
+    const { output, promotedPrints } = assessReport({ profile, values });
+    expect(output.markers).toMatchObject([{ value: 5, status: "risk" }]);
+    expect(promotedPrints.get("hemoglobin")).toBe(2);
+  });
+
+  test("keeps the range warning from a reversed fluid range", () => {
+    const values = [
+      { ...fluid, value: 14, unit: "g/dL", labLow: 17, labHigh: 13 },
+      { ...blood, value: 14 },
+      { ...blood, value: 8 },
+    ];
+    const output = runEngine({ profile: { ...profile, sex: "other" }, values });
+    expect(output.markers).toMatchObject([{ value: 8, status: "risk" }]);
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+  });
+
+  test("keeps an unreadable range warning on a blood repeat", () => {
+    const values = [
+      { ...fluid, value: 14, unit: "g/dL", labLow: 13, labHigh: 17 },
+      { ...blood, value: 8 },
+      { ...blood, value: 14, labLow: 17, labHigh: 13 },
+    ];
+    const output = runEngine({ profile: { ...profile, sex: "other" }, values });
+    expect(output.markers[0]).toMatchObject({ value: 8, status: "risk" });
+    expect(output.verdict).toContain("Lab ranges that we could not read: 1.");
+  });
+
+  test("recalculates an anaemia pattern with the blood value", () => {
+    const output = runEngine({
+      profile,
+      values: [
+        { ...fluid, unit: "g/dL" },
+        { ...blood, unit: "g/dL", value: 14 },
+        { rawName: "Ferritin", value: 5, unit: "ng/mL" },
+        { rawName: "MCV", value: 65, unit: "fL" },
+      ],
+    });
+    expect(output.patterns.map(({ key }) => key)).not.toContain("iron_deficiency_anaemia");
+  });
 });
 
 describe("urgent repeats", () => {

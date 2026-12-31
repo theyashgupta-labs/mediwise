@@ -348,6 +348,7 @@ function normaliseValue(
 export function normaliseValues(
   values: EngineValue[],
   alarms?: (item: Normalised) => boolean,
+  omitted?: ReadonlySet<number>,
 ): {
   normalised: PrintedValue[];
   unmapped: UnmappedValue[];
@@ -362,6 +363,7 @@ export function normaliseValues(
   let doubtfulUnmapped = false;
   let flaggedUnmapped = false;
   for (const [index, input] of values.entries()) {
+    if (omitted?.has(index)) continue;
     const doubtfulRange =
       input.doubtfulRange === true ||
       (typeof input.value === "number" &&

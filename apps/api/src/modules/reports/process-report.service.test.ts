@@ -4953,6 +4953,49 @@ test("a promoted critical hemoglobin keeps its own printed value, unit and range
   ]);
 });
 
+test.each(["gm%", "g/dL"])(
+  "a blood hemoglobin in %s keeps its value, print, range and file after a fluid row",
+  async (unit) => {
+    edge.create.mockResolvedValueOnce({
+      content: [
+        {
+          type: "tool_use",
+          name: "record_extraction",
+          input: {
+            panels: [
+              { name: "Pleural Fluid", rows: [["Hemoglobin", 1, "g/dL", "0 - 2", 1]] },
+              { name: "CBC", rows: [["Hemoglobin", 8, unit, "13 - 17", 2]] },
+            ],
+          },
+        },
+      ],
+      usage: { input_tokens: 10, output_tokens: 10 },
+    });
+    edge.create.mockResolvedValue({ content: [], usage: { input_tokens: 1, output_tokens: 1 } });
+    const read = await readReport(
+      "r",
+      [{ text: "Pleural Fluid" }, { text: "CBC" }],
+      { dateOfBirth: "1988-01-01", sex: "male", ancestry: "unknown" },
+      reportUsage(),
+      { vitals: [], hasStudies: false, pageFiles: ["fluid", "blood"] },
+    );
+    expect(read.markerRows).toMatchObject([
+      {
+        markerKey: "hemoglobin",
+        reportFileId: "blood",
+        value: 8,
+        unit,
+        printedValue: 8,
+        printedUnit: unit,
+        labRangeLow: 13,
+        labRangeHigh: 17,
+        status: "risk",
+        note: "1 g/dL",
+      },
+    ]);
+  },
+);
+
 test("a suggested fluid name cannot displace a later blood hemoglobin at risk", async () => {
   const read = await readLabRows(
     [
