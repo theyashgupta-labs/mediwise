@@ -589,11 +589,14 @@ test.each(["the last usable pair is removed", "the reload fails"])(
   },
 );
 
-test("year review adds in-window text evidence when an older trend point exists", async () => {
+test.each(["in-window", "older"])("year review lists conflicts with %s points", async (age) => {
   const older = { ...first, id: "old", collectedAt: "2023-01-01" };
+  const numeric =
+    age === "older" ? { ...first, id: "old-number", collectedAt: "2023-02-01" } : first;
   const last = { ...first, id: "b", collectedAt: "2025-05-01" };
   const middle = { ...first, id: "middle", collectedAt: "2025-03-01" };
-  const reportRows = [older, first, middle, last];
+  const reportRows =
+    age === "older" ? [older, numeric, first, middle, last] : [older, first, middle, last];
   const hbsag = { markerKey: "hbsag", unit: null, labName: "Lab A" };
   const glucose = {
     markerKey: "glucose_fasting",
@@ -602,7 +605,7 @@ test("year review adds in-window text evidence when an older trend point exists"
     calibratedHigh: 99,
   };
   const baseline = [
-    { ...hbsag, reportId: older.id, value: 2, status: null },
+    { ...hbsag, reportId: numeric.id, value: 2, status: null },
     { ...glucose, reportId: first.id, value: 90, status: "optimal" },
     { ...glucose, reportId: last.id, value: 160, status: "risk" },
   ];
@@ -639,7 +642,13 @@ test("year review adds in-window text evidence when an older trend point exists"
   const hash = await currentYearReviewIntroHash("owner", "p");
   const { conflicts, ...legacy } = await getYearReview("owner", "p");
   expect(legacy).toEqual(base);
-  expect(legacy.measuredOnce).toEqual([]);
+  if (age === "older") {
+    expect(legacy.measuredOnce).toEqual([]);
+  } else {
+    expect(legacy.measuredOnce).toMatchObject([
+      { markerKey: "hbsag", value: 2, status: "unknown", date: first.collectedAt },
+    ]);
+  }
   expect(legacy.moved).toMatchObject([{ markerKey: glucose.markerKey, direction: "worsened" }]);
   expect(conflicts).toMatchObject([
     {
