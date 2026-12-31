@@ -1091,6 +1091,137 @@ test("the dashboard uses the matching report's repeat risk for blood sugar", asy
   expect((await body()).patterns).toContainEqual(risk);
 });
 
+test.each([false, true])(
+  "Home qualifies HbA1c next steps when readings disagree %s",
+  async (conflict) => {
+    const latest = glucoseOnly("latest", "2026-06-11");
+    const alternate = glucoseOnly("alternate", latest.date);
+    const watch = { ...banded("hba1c", 6.1, "watch", [4, 5.6]), unit: "%" };
+    store.reports.push(latest, alternate);
+    store.markers.set(latest.id, [watch]);
+    if (conflict) store.markers.set(alternate.id, [{ ...watch, value: 5.2, status: "optimal" }]);
+
+    const { patterns, suggestions } = await body();
+    const pattern = patterns.find(({ key }) => key === "prediabetes");
+    const habit = suggestions.find(({ kind }) => kind === "habit");
+    const retest = suggestions.find(({ kind }) => kind === "retest");
+    for (const row of [pattern, habit, retest]) {
+      expect(row).toBeDefined();
+      if (conflict) expect(row).toHaveProperty("disputed", true);
+      else expect(row).not.toHaveProperty("disputed");
+    }
+  },
+);
+
+test("an active thyroid pattern qualifies a disputed optimal reading", async () => {
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const alternate = glucoseOnly("alternate", latest.date);
+  const freeT4 = { ...banded("free_t4", 1.2, "optimal", [0.9, 1.7]), unit: "ng/dL" };
+  const tsh = { ...banded("tsh", 6, "watch", [0.45, 4.12]), unit: "µIU/mL" };
+  store.reports.push(latest, alternate);
+  store.markers.set(latest.id, [freeT4, tsh]);
+  store.markers.set(alternate.id, [{ ...freeT4, value: 0.8, status: "watch" }]);
+
+  const { patterns } = await body();
+  expect(patterns.find(({ key }) => key === "subclinical_hypothyroidism")).toMatchObject({
+    disputed: true,
+    matched: expect.arrayContaining([
+      expect.objectContaining({ markerKey: "free_t4", value: 1.2, reportId: latest.id }),
+    ]),
+  });
+});
+
+test("a stable prediabetes pattern qualifies a retained disputed reading", async () => {
+  const latest = glucoseOnly("latest", "2026-01-02");
+  const earlier = glucoseOnly("earlier", "2026-01-01");
+  const alternate = glucoseOnly("alternate", earlier.date);
+  const glucose = { ...banded("glucose_fasting", 99.4, "watch", [70, 99]), unit: "mg/dL" };
+  store.reports.push(latest, earlier, alternate);
+  store.markers.set(latest.id, [{ ...glucose, value: 99, status: "optimal" }]);
+  store.markers.set(earlier.id, [glucose]);
+  store.markers.set(alternate.id, [{ ...glucose, value: 90, status: "optimal" }]);
+
+  const { patterns, conflicts } = await body();
+  expect(patterns.find(({ key }) => key === "prediabetes")).toMatchObject({
+    change: "stable",
+    disputed: true,
+    matched: [{ markerKey: "glucose_fasting", value: 99.4, reportId: earlier.id }],
+  });
+  expect(conflicts).toBeUndefined();
+});
+
+test("a disputed potassium reading keeps the urgent suggestion's rank and text", async () => {
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const alternate = glucoseOnly("alternate", latest.date);
+  const risk = { ...banded("potassium", 6.8, "risk", [3.5, 5.1]), unit: "mmol/L" };
+  store.reports.push(latest, alternate);
+  store.markers.set(latest.id, [risk]);
+  const before = (await body()).suggestions.find(({ kind }) => kind === "doctor_now");
+  expect(before).toBeDefined();
+  expect(before).not.toHaveProperty("disputed");
+
+  store.markers.set(alternate.id, [{ ...risk, value: 4.2, status: "optimal" }]);
+  expect((await body()).suggestions.find(({ kind }) => kind === "doctor_now")).toEqual({
+    ...before,
+    disputed: true,
+  });
+});
+
+test("a previous day's HbA1c conflict leaves newer rows undisputed", async () => {
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const earlier = glucoseOnly("earlier", "2026-06-10");
+  const alternate = glucoseOnly("alternate", earlier.date);
+  const watch = { ...banded("hba1c", 6.1, "watch", [4, 5.6]), unit: "%" };
+  store.reports.push(latest, earlier, alternate);
+  store.markers.set(latest.id, [{ ...watch, value: 6.2 }]);
+  store.markers.set(earlier.id, [watch]);
+  store.markers.set(alternate.id, [{ ...watch, value: 5.2, status: "optimal" }]);
+
+  const { patterns, suggestions, conflicts } = await body();
+  expect(conflicts?.markers).toMatchObject([{ markerKey: "hba1c", date: earlier.date }]);
+  expect(patterns).toContainEqual(expect.objectContaining({ key: "prediabetes" }));
+  expect(suggestions).toContainEqual(expect.objectContaining({ kind: "retest" }));
+  for (const row of [...patterns, ...suggestions]) expect(row).not.toHaveProperty("disputed");
+});
+
+test("a conflict on the second marker's own date qualifies a grouped suggestion", async () => {
+  const latest = glucoseOnly("latest", "2026-06-12");
+  const earlier = glucoseOnly("earlier", "2026-06-11");
+  const alternate = glucoseOnly("alternate", earlier.date);
+  const sugar = { ...banded("hba1c", 7.1, "risk", [null, 5.6]), unit: "%" };
+  store.reports.push(latest, earlier, alternate);
+  const potassium = { ...banded("potassium", 5.8, "risk", [3.5, 5.1]), unit: "mmol/L" };
+  store.markers.set(latest.id, [potassium]);
+  store.markers.set(earlier.id, [sugar]);
+  store.markers.set(alternate.id, [{ ...sugar, value: 5.2, status: "optimal" }]);
+
+  const { suggestions, conflicts } = await body();
+  expect(conflicts?.markers).toMatchObject([{ markerKey: "hba1c", date: earlier.date }]);
+  expect(suggestions.find(({ kind }) => kind === "doctor_soon")).toMatchObject({
+    date: latest.date,
+    markerKeys: ["potassium", "hba1c"],
+    disputed: true,
+  });
+});
+
+test("a conflict on another scale leaves selected HbA1c rows undisputed", async () => {
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const alternate = glucoseOnly("alternate", latest.date);
+  store.reports.push(latest, alternate);
+  store.markers.set(latest.id, [{ ...banded("hba1c", 6.1, "watch", [4, 5.6]), unit: "%" }]);
+  store.markers.set(alternate.id, [
+    { ...banded("hba1c", 33, "optimal", [20, 38]), unit: "mmol/mol" },
+    { ...banded("hba1c", 48, "risk", [20, 38]), unit: "mmol/mol" },
+  ]);
+
+  const { attention, suggestions, patterns, conflicts } = await body();
+  expect(attention).toMatchObject([{ markerKey: "hba1c", value: 6.1, unit: "%" }]);
+  expect(conflicts).toBeUndefined();
+  expect(patterns).toContainEqual(expect.objectContaining({ key: "prediabetes" }));
+  expect(suggestions).toContainEqual(expect.objectContaining({ kind: "retest" }));
+  for (const row of [...patterns, ...suggestions]) expect(row).not.toHaveProperty("disputed");
+});
+
 test.each([
   ["glucose_fasting", "mg/dL", 70, 99, 90, 105, "prediabetes"],
   ["tsh", "µIU/mL", 0.45, 4.12, 3, 6, "subclinical_hypothyroidism"],
@@ -1169,9 +1300,14 @@ test.each(["en", "hi"])(
 
     store.markers.set(alternative.id, [{ ...b12, value: 350, status: "optimal" }]);
     const { conflicts, ...legacy } = await body(locale);
-    expect(legacy).toEqual(parent);
+    expect(legacy).toEqual({
+      ...parent,
+      suggestions: parent.suggestions.map((suggestion) => ({ ...suggestion, disputed: true })),
+    });
     expect(legacy.attention).toMatchObject([{ markerKey: "vitamin_b12", direction: "worsening" }]);
-    expect(legacy.suggestions.some(({ kind }) => kind === "supplement_ask")).toBe(true);
+    expect(legacy.suggestions).toContainEqual(
+      expect.objectContaining({ kind: "supplement_ask", disputed: true }),
+    );
     expect(conflicts?.markers).toMatchObject([{ markerKey: "vitamin_b12", date: latest.date }]);
   },
 );

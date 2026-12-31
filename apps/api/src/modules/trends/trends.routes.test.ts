@@ -40,6 +40,7 @@ const store = vi.hoisted(() => {
     labName?: string | null;
     source?: "study" | "lab";
     performedAt?: string | null;
+    printedRange?: string | null;
   };
   const reports: Report[] = [];
   const rows: Row[] = [];
@@ -616,6 +617,165 @@ test.each([
     expect(list.body.markers).toContainEqual(detail.body);
   },
 );
+
+test.each([false, true])(
+  "study repeats keep the cautious result in reverse order %s",
+  async (reverse) => {
+    const marker = { markerKey: "liver_length", unit: "cm", source: "study" as const };
+    const repeat = { ...marker, reportId: ids.second };
+    const outside = { ...repeat, value: 15.5, status: null, printedRange: "less than 15 cm" };
+    const unchecked = { ...repeat, value: 13, status: null };
+    const optimal = { ...repeat, value: 14, status: "optimal" as const };
+    const watch = { ...repeat, value: 17, status: "watch" as const };
+    const risk = { ...repeat, value: 18, status: "risk" as const };
+    const lowerOutside = { ...outside, value: 13, printedRange: "above 14 cm" };
+    const increasingOptimal = { ...optimal, value: 15.5 };
+    const alias = { ...outside, unit: "cms", printedRange: "< 15 cm" };
+    const millimeters = { ...outside, value: 155, unit: "mm", printedRange: "< 150 mm" };
+    const equalOutside = { ...outside, value: 15, printedRange: "< 14 cm" };
+    const cases = [
+      [[outside, optimal], outside, "worsening", "worsened"],
+      [[outside, watch], watch, "worsening", "worsened"],
+      [[outside, risk], risk, "worsening", "worsened"],
+      reverse
+        ? ([[outside, unchecked], unchecked, "stable", "same"] as const)
+        : ([[outside, unchecked], outside, "worsening", "worsened"] as const),
+      [[unchecked, optimal], optimal, "improving", "same"],
+      [[unchecked, increasingOptimal], increasingOptimal, "worsening", "worsened"],
+      [[lowerOutside, increasingOptimal], lowerOutside, "worsening", "worsened"],
+      [[equalOutside, increasingOptimal], equalOutside, "worsening", "worsened"],
+      [[alias, optimal], alias, "worsening", "worsened"],
+      [[millimeters, optimal], optimal, "improving", "same"],
+      [[lowerOutside, outside, optimal], outside, "worsening", "worsened"],
+    ] as const;
+
+    for (const [repeats, selected, direction, verdictChange] of cases) {
+      store.rows.splice(
+        0,
+        store.rows.length,
+        { ...marker, reportId: ids.first, value: 15, status: "optimal" },
+        ...(reverse ? repeats.toReversed() : repeats),
+      );
+      const status = selected.status ?? "unknown";
+      const detail = await json(`/trends/liver_length?profileId=${ids.profile}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject({
+        direction,
+        unit: marker.unit,
+        points: [
+          { value: 15, status: "optimal" },
+          { value: selected.value, status },
+        ],
+      });
+      const list = await json(`/trends?profileId=${ids.profile}`);
+      expect(list.body.markers).toContainEqual(detail.body);
+
+      const compare = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+      expect(compare.status).toBe(200);
+      expect(compare.body.groups).toMatchObject([
+        {
+          rows: [
+            {
+              valueA: 15,
+              valueB: selected.value,
+              unit: marker.unit,
+              statusB: status,
+              verdictChange,
+            },
+          ],
+        },
+      ]);
+    }
+  },
+);
+
+test("a study row for HDL keeps the optimal readings in either stored order", async () => {
+  const marker = { markerKey: "hdl_cholesterol", unit: "mg/dL", source: "study" as const };
+  const repeat = { ...marker, reportId: ids.second };
+  const optimal = { ...repeat, value: 60, status: "optimal" as const };
+  const outside = { ...repeat, value: 65, status: null, printedRange: "> 70 mg/dL" };
+
+  for (const repeats of [
+    [optimal, outside],
+    [outside, optimal],
+  ]) {
+    store.rows.splice(
+      0,
+      store.rows.length,
+      { ...marker, reportId: ids.first, value: 65, status: "optimal" },
+      ...repeats,
+    );
+
+    const detail = await json(`/trends/hdl_cholesterol?profileId=${ids.profile}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      direction: "worsening",
+      points: [
+        { value: 65, status: "optimal" },
+        { value: 60, status: "optimal" },
+      ],
+    });
+  }
+});
+
+test("an earlier replaced study reading keeps the original worsening warning", async () => {
+  const marker = { markerKey: "liver_length", unit: "cm", source: "study" as const };
+  store.rows.splice(
+    0,
+    store.rows.length,
+    { ...marker, reportId: ids.first, value: 14, status: "optimal" },
+    { ...marker, reportId: ids.first, value: 15.5, status: null, printedRange: "< 15 cm" },
+    { ...marker, reportId: ids.second, value: 15, status: "optimal" },
+  );
+
+  const detail = await json(`/trends/liver_length?profileId=${ids.profile}`);
+  expect(detail.status).toBe(200);
+  expect(detail.body).toMatchObject({
+    direction: "worsening",
+    points: [
+      { value: 15.5, status: "unknown" },
+      { value: 15, status: "optimal" },
+    ],
+  });
+  const list = await json(`/trends?profileId=${ids.profile}`);
+  expect(list.body.markers).toContainEqual(detail.body);
+
+  const compare = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(compare.body.groups).toMatchObject([
+    { rows: [{ valueA: 15.5, valueB: 15, statusA: "unknown", verdictChange: "worsened" }] },
+  ]);
+});
+
+test("a selected study repeat stays separate from an earlier incompatible scale", async () => {
+  const marker = { markerKey: "liver_length", source: "study" as const };
+  store.rows.splice(
+    0,
+    store.rows.length,
+    { ...marker, reportId: ids.first, value: 15, unit: "cm", status: "optimal" },
+    { ...marker, reportId: ids.second, value: 140, unit: "mm", status: "optimal" },
+    {
+      ...marker,
+      reportId: ids.second,
+      value: 155,
+      unit: "mm",
+      status: null,
+      printedRange: "< 150 mm",
+    },
+  );
+
+  const detail = await json(`/trends/liver_length?profileId=${ids.profile}`);
+  expect(detail.status).toBe(200);
+  expect(detail.body).toMatchObject({
+    unit: "mm",
+    direction: "stable",
+    change: null,
+    points: [{ value: 155, status: "unknown" }],
+  });
+  const compare = await json(`/compare?a=${ids.first}&b=${ids.second}`);
+  expect(compare.body.groups).toMatchObject([
+    { rows: [{ valueA: null, valueB: 155, unit: "mm", change: null }] },
+  ]);
+});
 
 test("an unchecked LDL result keeps its improving direction", async () => {
   const latest = store.rows.find(

@@ -13,7 +13,7 @@ type PatternTrendListProps = {
 
 export function PatternTrendList({ patterns, clearedConflicts }: PatternTrendListProps) {
   const catalog = useT();
-  const text = dashboardMessages(catalog).patterns;
+  const { patterns: text, disputedReadings } = dashboardMessages(catalog);
   return (
     <ul className="divide-y">
       {patterns.map((pattern) => {
@@ -33,6 +33,9 @@ export function PatternTrendList({ patterns, clearedConflicts }: PatternTrendLis
               )}
             </div>
             <p className="text-sm text-muted-foreground">{pattern.description}</p>
+            {!cleared && pattern.disputed && (
+              <p className="text-sm text-muted-foreground">{disputedReadings}</p>
+            )}
             {!cleared && <MarkerChipList label={text.markers} markers={pattern.matched} />}
           </li>
         );

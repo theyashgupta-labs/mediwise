@@ -25,11 +25,13 @@ import { listAttention } from "../dashboard/index.js";
 import { listLinkedPairs } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { preference, reportChecks, toRange } from "../reports/index.js";
+import { outsidePrintedRange, strictUnit } from "../studies/index.js";
 import type { CompareQuery } from "./trends.schemas.js";
 import * as repo from "./trends.repo.js";
 
 type StoredReport = Awaited<ReturnType<typeof repo.listDoneReports>>[number];
 type StoredRow = Awaited<ReturnType<typeof repo.listMarkerRows>>[number];
+type ReplacedRows = Map<StoredRow, StoredRow>;
 type Status = NonNullable<StoredRow["status"]> | "unknown";
 
 const catalog = new Map(
@@ -48,6 +50,43 @@ function pickRows(rows: StoredRow[]) {
     picked.set(row.reportId, report);
     const kept = report.get(row.markerKey);
     if (!kept || preference(row) < preference(kept)) report.set(row.markerKey, row);
+  }
+  return picked;
+}
+
+function pickStudyRows(rows: StoredRow[], replaced: ReplacedRows) {
+  const picked = pickRows(rows);
+  const warnings = new Set<StoredRow>();
+  const alternatives = new Map<StoredRow, StoredRow>();
+  for (const row of rows) {
+    if (row.source !== "study" || !row.markerKey) continue;
+    const entry = catalog.get(row.markerKey)?.entry;
+    if (entry?.category !== "studies") continue;
+    const primary = picked.get(row.reportId)?.get(row.markerKey);
+    if (primary?.source !== "study" || primary.status !== "optimal" || primary.value === null)
+      continue;
+    if (row.status === "watch" || row.status === "risk") warnings.add(primary);
+    if (row.status !== null || row.value === null || row.printedRange == null) continue;
+    if (
+      row.unit !== primary.unit &&
+      (!row.unit || !primary.unit || strictUnit(row.unit) !== strictUnit(primary.unit))
+    )
+      continue;
+    if (!outsidePrintedRange({ ...row, key: row.markerKey })) continue;
+    const current = alternatives.get(primary);
+    const sign = entry.direction === "low_is_bad" ? -1 : 1;
+    const order = current ? (row.value - current.value!) * sign : 1;
+    if (
+      order > 0 ||
+      (order === 0 && JSON.stringify(row.labName) < JSON.stringify(current!.labName))
+    )
+      alternatives.set(primary, row);
+  }
+  for (const [primary, row] of alternatives) {
+    if (warnings.has(primary)) continue;
+    const selected = { ...row, unit: primary.unit };
+    picked.get(row.reportId)!.set(row.markerKey!, selected);
+    replaced.set(selected, primary);
   }
   return picked;
 }
@@ -215,7 +254,9 @@ function toSeries(
   picked: Map<string, Map<string, StoredRow>>,
   pairs: Set<string>,
   readings?: Map<string, StoredRow[]>,
+  replaced?: ReplacedRows,
 ) {
+  const original = (row: StoredRow) => replaced?.get(row) ?? row;
   const typicalGap = typicalGapDays(ordered.map(visitDate));
   type Found = { report: StoredReport; row: StoredRow; value: number };
   const byDate = new Map<string, Found[]>();
@@ -236,8 +277,11 @@ function toSeries(
   }
   const groups = [...byDate.values()];
   const latest = groups.at(-1)?.at(-1)?.row;
+  const latestOriginal = latest && original(latest);
   const days = groups.flatMap((found, index) => {
-    const inUnit = found.filter(({ row }) => latest && fitsSeries(entry, row, latest));
+    const inUnit = found.filter(
+      ({ row }) => latestOriginal && fitsSeries(entry, original(row), latestOriginal),
+    );
     const kept = inUnit.at(-1);
     if (!kept) return [];
     const laterUploads = found.slice(found.indexOf(kept) + 1);
@@ -275,23 +319,43 @@ function toSeries(
     return (
       next !== undefined &&
       (pairs.has(`${report.id}:${next.id}`) ||
-        repeatsMarker(daysBetween(visitDate(report), visitDate(next)), row.status, typicalGap))
+        repeatsMarker(
+          daysBetween(visitDate(report), visitDate(next)),
+          original(row).status,
+          typicalGap,
+        ))
     );
   });
   const optimal = { low: last?.row.calibratedLow ?? null, high: last?.row.calibratedHigh ?? null };
   const direction = () => {
     if (!last || !previous) return "stable" as const;
+    const skipped = [
+      ...previous.laterUploads,
+      ...groups.slice(previous.index + 1, last.index).flat(),
+    ].map(({ row }) => original(row));
     const move = readingDirection(entry, previous.value, last.value, last.row, {
       baseline: previous.row,
-      skipped: [
-        ...previous.laterUploads,
-        ...groups.slice(previous.index + 1, last.index).flat(),
-      ].map(({ row }) => row),
+      skipped,
     });
+    if (move === "worsening") return move;
+    const baseline = original(previous.row);
+    const current = original(last.row);
+    if (baseline !== previous.row || current !== last.row) {
+      if (
+        readingDirection(entry, baseline.value!, current.value!, current, {
+          baseline,
+          skipped,
+        }) === "worsening"
+      )
+        return "worsening" as const;
+    }
     if (
       move === "improving" &&
       [previous.row, last.row].some(
-        (row) => (entry.category === "studies" && row.status === null) || isFlaggedOptimal(row),
+        (row) =>
+          replaced?.has(row) ||
+          (entry.category === "studies" && row.status === null) ||
+          isFlaggedOptimal(row),
       )
     ) {
       return "stable" as const;
@@ -357,14 +421,17 @@ function toSeries(
   };
 }
 
-export async function loadSeries(userId: string, profileId: string, includeConflicts: boolean) {
+type SeriesMode = boolean | "studies";
+
+export async function loadSeries(userId: string, profileId: string, includeConflicts: SeriesMode) {
   await getOwnedProfile(userId, profileId);
   const [ordered, rows, pairs] = await Promise.all([
     repo.listDoneReports(userId, profileId),
     repo.listMarkerRows(userId, profileId),
     listLinkedPairs(profileId),
   ]);
-  const picked = pickRows(rows);
+  const replaced: ReplacedRows = new Map();
+  const picked = includeConflicts === "studies" ? pickStudyRows(rows, replaced) : pickRows(rows);
   const linked = new Set(pairs);
   const readings = includeConflicts
     ? readingsByDay(new Map(ordered.map((report) => [report.id, visitDate(report)])), rows)
@@ -372,7 +439,7 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
-    return entry ? [toSeries(entry, ordered, picked, linked, readings)] : [];
+    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced)] : [];
   });
   return { reports: ordered, series, readings };
 }
@@ -426,7 +493,7 @@ export function watchConflict(days: Map<string, StoredRow[]>, markerKey: string,
 /** Home attention can include a single at-risk result even when no trend exists. */
 export async function listTrends(userId: string, profileId: string, locale: TextLocale = "en") {
   const [{ reports, series: all, readings }, attention] = await Promise.all([
-    loadSeries(userId, profileId, true),
+    loadSeries(userId, profileId, "studies"),
     listAttention(userId, profileId, false),
   ]);
   const series = all.filter((item) => item.points.length >= 2);
@@ -491,12 +558,14 @@ export async function getTrend(
     listLinkedPairs(profileId),
   ]);
   const dates = new Map(ordered.map((report) => [report.id, visitDate(report)]));
+  const replaced: ReplacedRows = new Map();
   const series = toSeries(
     known.entry,
     ordered,
-    pickRows(rows),
+    pickStudyRows(rows, replaced),
     new Set(pairs),
     readingsByDay(dates, rows),
+    replaced,
   );
   if (series.points.length === 0) throw notFound;
   return withSuggestion(series, locale);
@@ -534,6 +603,26 @@ function toHeader(report: StoredReport) {
   return { id, title, labName, collectedAt, createdAt, score, tier, fileName };
 }
 
+function comparisonVerdict(
+  entry: Marker,
+  rowA: StoredRow | undefined,
+  rowB: StoredRow | undefined,
+  valueA: number | string | null,
+): ReturnType<typeof verdictChange> {
+  const warningBaseline =
+    valueA ?? (rowA && sameScale(entry, rowA.unit, rowB?.unit ?? rowA.unit) ? rowA.value : null);
+  if (
+    typeof warningBaseline === "number" &&
+    typeof rowB?.value === "number" &&
+    readingDirection(entry, warningBaseline, rowB.value, rowB) === "worsening"
+  )
+    return "worsened";
+  return verdictChange(
+    rowA ? (isFlaggedOptimal(rowA) ? "optimal" : statusOf(rowA)) : null,
+    rowB ? statusOf(rowB) : null,
+  );
+}
+
 /**
  * Compare forward in time regardless of selection order or distance.
  *
@@ -565,7 +654,8 @@ export async function compareReports(
       ? [chosenB, chosenA]
       : [chosenA, chosenB];
 
-  const picked = pickRows(rows);
+  const replaced: ReplacedRows = new Map();
+  const picked = pickStudyRows(rows, replaced);
   const rowsA = a ? picked.get(a.id) : undefined;
   const rowsB = b ? picked.get(b.id) : undefined;
   const keys = a && b ? new Set([...(rowsA?.keys() ?? []), ...(rowsB?.keys() ?? [])]) : [];
@@ -578,8 +668,14 @@ export async function compareReports(
     const statusB = rowB ? statusOf(rowB) : null;
     const unit = rowB?.unit ?? rowA?.unit ?? null;
     const valueA = rowA ? valueInUnit(entry, rowA, unit, rowB) : null;
-    const warningBaseline =
-      valueA ?? (rowA && sameScale(entry, rowA.unit, unit) ? rowA.value : null);
+    const originalA = rowA && (replaced.get(rowA) ?? rowA);
+    const originalB = rowB && (replaced.get(rowB) ?? rowB);
+    let verdict = comparisonVerdict(entry, rowA, rowB, valueA);
+    if (verdict !== "worsened" && (originalA !== rowA || originalB !== rowB)) {
+      const originalValueA = originalA ? valueInUnit(entry, originalA, unit, originalB) : null;
+      if (comparisonVerdict(entry, originalA, originalB, originalValueA) === "worsened")
+        verdict = "worsened";
+    }
     return [
       {
         markerKey: key,
@@ -595,12 +691,7 @@ export async function compareReports(
           typeof valueA === "number" && rowB && rowB.value !== null
             ? computeChange(valueA, rowB.value)
             : null,
-        verdictChange:
-          typeof warningBaseline === "number" &&
-          typeof rowB?.value === "number" &&
-          readingDirection(entry, warningBaseline, rowB.value, rowB) === "worsening"
-            ? ("worsened" as const)
-            : verdictChange(rowA && isFlaggedOptimal(rowA) ? "optimal" : statusA, statusB),
+        verdictChange: verdict,
       },
     ];
   });
