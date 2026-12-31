@@ -376,7 +376,7 @@ async function loadReview(userId: string, profileId: string) {
   return {
     review,
     reportIds: [...dates.keys()],
-    presentation: conflicts.length ? { conflicts } : {},
+    presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
 }
 
