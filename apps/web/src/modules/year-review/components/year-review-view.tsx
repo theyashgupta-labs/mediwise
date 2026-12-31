@@ -10,8 +10,8 @@ import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { TrendConflict } from "@/modules/trends";
-import { countedMoves, formatReviewDate, movedCount } from "../config/year-review";
+import { TrendConflictList } from "@/modules/trends";
+import { formatReviewDate, movedCount, reviewPresentation } from "../config/year-review";
 import type { MarkerInfo, Reading, YearReview } from "../types";
 
 type YearReviewViewProps = {
@@ -48,8 +48,7 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
   );
 }
 
-type ConflictMarker = NonNullable<YearReview["conflicts"]>[number];
-type MarkerNameProps = { marker: MarkerInfo | ConflictMarker; profileId: string };
+type MarkerNameProps = { marker: MarkerInfo; profileId: string };
 
 function MarkerName({ marker, profileId }: MarkerNameProps) {
   if ("from" in marker && typeof marker.from.value === "string") return <span>{marker.name}</span>;
@@ -146,31 +145,6 @@ function ChangeList({ items, profileId, status = true }: ChangeListProps) {
   );
 }
 
-function Conflicts({ review, profileId }: { review: YearReview; profileId: string }) {
-  const t = yearReviewMessages(useT());
-  return (
-    <ul data-card className="divide-y rounded-xl border bg-card">
-      {review.conflicts?.map((marker) => {
-        const { markerKey, days } = marker;
-        const disputed = review.moved.find(
-          (item) => item.markerKey === markerKey && item.direction === "improved",
-        );
-        return (
-          <li key={markerKey} className="space-y-2 px-4 py-3 break-inside-avoid">
-            <MarkerName marker={marker} profileId={profileId} />
-            {days.map(({ date, readings }) => (
-              <TrendConflict key={date} date={formatReviewDate(date)} readings={readings} />
-            ))}
-            {disputed && (
-              <Comparison item={disputed} start={disputed.from} status label={t.risk.annual} />
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 export function YearReviewView({
   review,
   profileId,
@@ -181,10 +155,13 @@ export function YearReviewView({
   const catalog = useT();
   const t = yearReviewMessages(catalog);
   const trends = trendsMessages(catalog);
-  const { score, stillAtRisk, measuredOnce, conflicts } = review;
-  const hasConflict = Boolean(conflicts?.length);
-  const moved = countedMoves(review);
-  const intro = hasConflict ? trends.conflict : review.intro?.join(" ");
+  const { score, stillAtRisk, measuredOnce } = review;
+  const { moved, conflictList, intro, showRisk } = reviewPresentation(
+    review,
+    profileId,
+    t.risk.annual,
+    trends.conflict,
+  );
   const onceDates = new Set(measuredOnce.map(({ date }) => date));
   const onceDate = onceDates.size === 1 ? measuredOnce[0]?.date : undefined;
   const scoreText = (
@@ -232,9 +209,9 @@ export function YearReviewView({
         </Section>
       )}
 
-      {hasConflict && <Conflicts review={review} profileId={profileId} />}
+      <TrendConflictList {...conflictList} comparisonComponent={Comparison} />
 
-      {((!review.unchecked && !hasConflict) || stillAtRisk.length > 0) && (
+      {showRisk && (
         <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
           {stillAtRisk.length > 0 ? (
             <ChangeList items={stillAtRisk} profileId={profileId} status={false} />
