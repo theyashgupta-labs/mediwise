@@ -23,11 +23,13 @@ test("the phone and desktop rows show Stable when a change rounds to zero", asyn
   });
   await renderApp("/trends");
 
-  const row = within(await screen.findByTestId("trend-row"));
+  const link = await screen.findByTestId("trend-row");
+  expect(link.getAttribute("href")).toBe("/trends/tsh");
+  const row = within(link);
   expect(row.getByText("Stable, No change")).toBeTruthy();
   expect(row.getByText("Stable")).toBeTruthy();
   expect(row.getByText("No change")).toBeTruthy();
-  expect(row.queryByText("Lab A")).toBeNull();
+  expect(within(link.parentElement!).queryByText("Lab A")).toBeNull();
 });
 
 async function stableRow(
@@ -122,7 +124,8 @@ test.each([
   });
   await renderApp(`/trends?status=${filter}`, { locale });
 
-  const row = within(await screen.findByTestId("trend-row"));
+  const link = await screen.findByTestId("trend-row");
+  const row = within(link.parentElement!);
   expect(row.getByText(label)).toBeTruthy();
   expect(row.getByText("150")).toBeTruthy();
   expect(row.getAllByText("bpm")).toHaveLength(2);
@@ -159,9 +162,11 @@ test.each([true, false])("Risk keeps both readings with risk first: %s", async (
   });
   await renderApp("/trends?status=risk");
 
-  const row = within(await screen.findByTestId("trend-row"));
+  const link = await screen.findByTestId("trend-row");
+  const row = within(link.parentElement!);
   expect(row.getByText(messages.en.trends.earlierConflict)).toBeTruthy();
-  const latest = within(row.getByRole("link", { name: /Heart rate/ }));
+  expect(screen.getByRole("link", { name: /Heart rate/ })).toBe(link);
+  const latest = within(link);
   expect(latest.getByText("105")).toBeTruthy();
   expect(latest.getByText("Lab B")).toBeTruthy();
   for (const reading of [risk, optimal]) {
