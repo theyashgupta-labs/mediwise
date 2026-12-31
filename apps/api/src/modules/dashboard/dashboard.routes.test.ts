@@ -788,27 +788,33 @@ async function patternEvidence(locale: string) {
 }
 
 function expectClearedB12(description: string, locale: string) {
-  expect.soft(description).toBe(
-    locale === "hi"
-      ? "ज़्यादा Homocysteine के साथ कम या रेंज के निचले छोर पर Vitamin B12।"
-      : "High homocysteine with low or low-normal vitamin B12.",
-  );
+  expect
+    .soft(description)
+    .toBe(
+      locale === "hi"
+        ? "ज़्यादा Homocysteine के साथ कम या रेंज के निचले छोर पर Vitamin B12।"
+        : "High homocysteine with low or low-normal vitamin B12.",
+    );
 }
 
 function expectClearedFerritin(description: string, locale: string, withheld: boolean) {
   if (withheld) {
-    expect.soft(description).toBe(
-      locale === "hi"
-        ? "कम हीमोग्लोबिन और ज़्यादा CRP। MediWise Ferritin की जाँच नहीं कर सका।"
-        : "Low haemoglobin with high CRP. MediWise could not check ferritin.",
-    );
+    expect
+      .soft(description)
+      .toBe(
+        locale === "hi"
+          ? "कम हीमोग्लोबिन और ज़्यादा CRP। MediWise Ferritin की जाँच नहीं कर सका।"
+          : "Low haemoglobin with high CRP. MediWise could not check ferritin.",
+      );
     return;
   }
-  expect.soft(description).toBe(
-    locale === "hi"
-      ? "कम हीमोग्लोबिन और ज़्यादा CRP, जबकि Ferritin कम नहीं है।"
-      : "Low haemoglobin with high CRP while ferritin is not low.",
-  );
+  expect
+    .soft(description)
+    .toBe(
+      locale === "hi"
+        ? "कम हीमोग्लोबिन और ज़्यादा CRP, जबकि Ferritin कम नहीं है।"
+        : "Low haemoglobin with high CRP while ferritin is not low.",
+    );
 }
 
 test.each(["en", "hi"])("only earlier ferritin needs a warning in %s", async (locale) => {
