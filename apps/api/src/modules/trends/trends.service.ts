@@ -449,9 +449,7 @@ export async function listTrends(userId: string, profileId: string, locale: Text
   const attentionConflictKeys = watch.flatMap(({ markerKey, date, previous }) =>
     byKey
       .get(markerKey)
-      ?.points.some(
-        (point) => point.conflict && [date, previous?.date].includes(visitDate(point)),
-      )
+      ?.points.some((point) => point.conflict && [date, previous?.date].includes(visitDate(point)))
       ? [markerKey]
       : [],
   );
