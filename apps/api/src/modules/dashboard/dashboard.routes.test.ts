@@ -1386,7 +1386,8 @@ test.each([true, false])(
     const esr = { ...marker("esr", 20, "watch"), unit: "mm/hr", ...gapReport };
     const hb = { ...checked, value: 14, unit: "gm%", ...gapReport };
     const held = { ...marker("wbc_count", 2, "risk"), ...lastReport, ...unchecked };
-    const history = vi.spyOn(store.repo, "listMarkerHistory").mockResolvedValueOnce([
+    const history = vi.spyOn(store.repo, "listMarkerHistory");
+    history.mockResolvedValueOnce([
       { ...checked, reportId: first.id, date: first.date, unit: "gm%" },
       ...(gapFirst ? [esr, held, hb] : [held, esr, hb]),
       { ...checked, ...lastReport, value: 12, unit: "g/dL", status: "watch" },
