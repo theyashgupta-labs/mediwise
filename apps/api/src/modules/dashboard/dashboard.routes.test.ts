@@ -1090,3 +1090,154 @@ test("the dashboard uses the matching report's repeat risk for blood sugar", asy
   findings.set(report.id, [repeat]);
   expect((await body()).patterns).toContainEqual(risk);
 });
+
+test.each([
+  ["glucose_fasting", "mg/dL", 70, 99, 90, 105, "prediabetes"],
+  ["tsh", "µIU/mL", 0.45, 4.12, 3, 6, "subclinical_hypothyroidism"],
+])(
+  "Home qualifies a disputed %s clearance",
+  async (key, unit, low, high, normal, flagged, pattern) => {
+    const date = "2026-06-11";
+    const past = glucoseOnly("past", "2026-06-10");
+    const latest = glucoseOnly("latest", date);
+    const alternate = glucoseOnly("alternate", date);
+    const optimal = { ...banded(key, normal, "optimal", [low, high]), unit };
+    const watch = { ...optimal, value: flagged, status: "watch" as const };
+    store.reports.push(latest, alternate, past);
+    const freeT4 = { ...banded("free_t4", 1.2, "optimal", [0.9, 1.7]), unit: "ng/dL" };
+    store.markers.set(past.id, key === "tsh" ? [watch, freeT4] : [watch]);
+    store.markers.set(latest.id, [optimal]);
+    const parent = await body();
+    expect(parent.patterns).toContainEqual(
+      expect.objectContaining({ key: pattern, change: "cleared" }),
+    );
+    store.markers.set(alternate.id, [watch]);
+
+    const { conflicts, ...legacy } = await body();
+    expect(legacy).toEqual(parent);
+    expect(conflicts?.markers).toMatchObject([{ markerKey: key, date }]);
+    expect(conflicts?.clearedPatterns).toEqual([pattern]);
+  },
+);
+
+test.each([
+  ["HDL without triglycerides", false, false, []],
+  ["HDL with triglycerides", true, false, ["insulin_resistance"]],
+  ["HOMA-IR", false, true, ["insulin_resistance"]],
+])(
+  "Home checks clearance evidence for disputed %s",
+  async (_, hasTriglycerides, homaConflict, patterns) => {
+    const date = "2026-06-11";
+    const past = glucoseOnly("past", "2026-06-10");
+    const latest = glucoseOnly("latest", date);
+    const alternate = glucoseOnly("alternate", date);
+    const homa = { ...banded("homa_ir", 2.5, "watch", [null, 2]), unit: "index" };
+    const hdl = { ...banded("hdl_cholesterol", 65, "optimal", [40, null]), unit: "mg/dL" };
+    const triglycerides = {
+      ...banded("triglycerides", 130, "optimal", [null, 150]),
+      unit: "mg/dL",
+    };
+    store.reports.push(latest, alternate, past);
+    store.markers.set(past.id, [homa]);
+    store.markers.set(latest.id, [
+      { ...homa, value: 1.5, status: "optimal" },
+      hdl,
+      ...(hasTriglycerides ? [triglycerides] : []),
+    ]);
+    const disputed = homaConflict ? homa : { ...hdl, value: 35, status: "risk" as const };
+    store.markers.set(alternate.id, [disputed]);
+
+    const result = await body();
+    expect(result.patterns).toContainEqual(
+      expect.objectContaining({ key: "insulin_resistance", change: "cleared" }),
+    );
+    expect(result.conflicts?.clearedPatterns).toEqual(patterns);
+  },
+);
+
+test.each(["en", "hi"])(
+  "a disputed B12 supplement keeps the original suggestion in %s",
+  async (locale) => {
+    const latest = done("latest", "2026-06-11", 70);
+    const alternative = done("alternative", latest.date, 85);
+    const earlier = done("earlier", "2026-06-10", 75);
+    const b12 = { ...banded("vitamin_b12", 260, "watch", [300, null]), unit: "pg/mL" };
+    store.reports.push(latest, alternative, earlier);
+    store.markers.set(latest.id, [b12]);
+    store.markers.set(earlier.id, [{ ...b12, value: 280 }]);
+    const parent = await body(locale);
+
+    store.markers.set(alternative.id, [{ ...b12, value: 350, status: "optimal" }]);
+    const { conflicts, ...legacy } = await body(locale);
+    expect(legacy).toEqual(parent);
+    expect(legacy.attention).toMatchObject([{ markerKey: "vitamin_b12", direction: "worsening" }]);
+    expect(legacy.suggestions.some(({ kind }) => kind === "supplement_ask")).toBe(true);
+    expect(conflicts?.markers).toMatchObject([{ markerKey: "vitamin_b12", date: latest.date }]);
+  },
+);
+
+test("a disputed HDL without triglycerides on the earlier day leaves clearance undisputed", async () => {
+  const earlier = glucoseOnly("earlier", "2026-06-10");
+  const alternate = glucoseOnly("alternate", earlier.date);
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const homa = { ...banded("homa_ir", 2.5, "watch", [null, 2]), unit: "index" };
+  const hdl = { ...banded("hdl_cholesterol", 65, "optimal", [40, null]), unit: "mg/dL" };
+  const triglycerides = { ...banded("triglycerides", 130, "optimal", [null, 150]), unit: "mg/dL" };
+  store.reports.push(latest, earlier, alternate);
+  store.markers.set(alternate.id, [{ ...hdl, value: 35, status: "risk" }]);
+  store.markers.set(earlier.id, [hdl, homa]);
+  store.markers.set(latest.id, [{ ...homa, value: 1.5, status: "optimal" }, hdl, triglycerides]);
+
+  const { patterns, conflicts } = await body();
+  expect(patterns).toContainEqual(
+    expect.objectContaining({ key: "insulin_resistance", change: "cleared" }),
+  );
+  expect(conflicts?.clearedPatterns ?? []).toEqual([]);
+});
+
+test("Home shows a held count's earlier risk and the conflict on that risk's date", async () => {
+  const key = "neutrophils_abs";
+  const risk = glucoseOnly("risk", "2026-06-10");
+  const alternate = glucoseOnly("alternate", risk.date);
+  const normal = glucoseOnly("normal", "2026-06-11");
+  const held = glucoseOnly("held", "2026-06-12");
+  const optimal = { ...banded(key, 4, "optimal", [2, 7]), unit: "10^3/µL" };
+  store.reports.push(held, normal, risk, alternate);
+  store.markers.set(alternate.id, [optimal]);
+  store.markers.set(risk.id, [{ ...optimal, value: 0.6, status: "risk" }]);
+  store.markers.set(normal.id, [optimal]);
+  store.historyRows.set(held.id, [
+    {
+      ...optimal,
+      value: 4000,
+      unit: "/cu.mm",
+      status: null,
+      calibratedLow: null,
+      calibratedHigh: null,
+    },
+  ]);
+
+  const { attention, conflicts } = await body();
+  expect(attention).toMatchObject([
+    { markerKey: key, value: 0.6, reportId: risk.id, group: "risk" },
+  ]);
+  expect(conflicts?.markers).toMatchObject([{ markerKey: key, date: risk.date }]);
+});
+
+test("a clearance replaced by HbA1c risk leaves no old glucose conflict", async () => {
+  const earlier = glucoseOnly("earlier", "2026-06-10");
+  const alternate = glucoseOnly("alternate", earlier.date);
+  const latest = glucoseOnly("latest", "2026-06-11");
+  const glucose = { ...banded("glucose_fasting", 90, "optimal", [70, 99]), unit: "mg/dL" };
+  store.reports.push(latest, earlier, alternate);
+  store.markers.set(alternate.id, [glucose]);
+  store.markers.set(earlier.id, [{ ...glucose, value: 105, status: "watch" }]);
+  store.markers.set(latest.id, [glucose]);
+  expect((await body()).conflicts?.clearedPatterns).toEqual(["prediabetes"]);
+
+  const hba1c = { ...banded("hba1c", 8, "risk", [null, 5.6]), unit: "%" };
+  store.markers.set(latest.id, [glucose, hba1c]);
+  const { patterns, conflicts } = await body();
+  expect(patterns.find(({ key }) => key === "prediabetes")).toMatchObject({ severity: "risk" });
+  expect(conflicts).toBeUndefined();
+});

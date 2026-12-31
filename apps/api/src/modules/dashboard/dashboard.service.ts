@@ -26,6 +26,7 @@ import { listFindings } from "../findings/index.js";
 import { loadSequences, settleReport } from "../links/index.js";
 import { getOwnedProfile } from "../profiles/index.js";
 import { reportChecks } from "../reports/index.js";
+import { dashboardConflicts, type ConflictReading } from "./dashboard.conflicts.js";
 import * as repo from "./dashboard.repo.js";
 
 const recentLimit = 5;
@@ -76,7 +77,8 @@ function dashboardMarkers(rows: AssessedMarker[], studies: Visit["studies"], dat
 /** Groups stored marker rows into visits, keeping the oldest-first order of the rows. */
 function toVisits(rows: Awaited<ReturnType<typeof repo.listMarkerHistory>>) {
   const visits = new Map<string, AttentionVisit>();
-  for (const { reportId, date, ...row } of rows) {
+  for (const { reportId, date, studyId, ...row } of rows) {
+    if (studyId) continue;
     const visit = visits.get(reportId) ?? { reportId, date, markers: [] };
     visit.markers.push(row);
     visits.set(reportId, visit);
@@ -86,6 +88,30 @@ function toVisits(rows: Awaited<ReturnType<typeof repo.listMarkerHistory>>) {
 
 type AlertRows = Awaited<ReturnType<typeof repo.listAlertFindings>>;
 type Sequences = Awaited<ReturnType<typeof loadSequences>>;
+
+function conflictStudies(sequences: Sequences, doneIds: Set<string>) {
+  const studies = new Map<string, ConflictReading[]>();
+  for (const [id, { current, later }] of sequences) {
+    for (const { reportId, date, studies: loaded } of [{ ...current, reportId: id }, ...later]) {
+      if (!doneIds.has(reportId)) continue;
+      for (const { id: studyId, performedAt, measurements } of loaded) {
+        if (studies.has(studyId)) continue;
+        studies.set(
+          studyId,
+          measurements.map(({ key: markerKey, ...row }) => ({
+            ...row,
+            reportId,
+            date,
+            markerKey,
+            studyId,
+            performedAt,
+          })),
+        );
+      }
+    }
+  }
+  return { ids: [...studies.keys()], readings: [...studies.values()].flat() };
+}
 
 function settleAlerts(stored: AlertRows, sequences: Sequences): AttentionAlert[] {
   const byReport = new Map<string, AlertRows>();
@@ -178,6 +204,8 @@ async function buildOverview(
   locale: TextLocale,
   reports: Awaited<ReturnType<typeof repo.listLatestDoneReports>>,
   findingsFor: (id: string) => ReturnType<typeof listFindings>,
+  conflicts: ReturnType<typeof dashboardConflicts>,
+  hideClearances: boolean,
 ) {
   const attention = nameAttention(visits, alerts);
   const flagged = new Map(
@@ -192,7 +220,19 @@ async function buildOverview(
       return [{ markerKey, name, value, unit, reportId }];
     }),
   }));
-  const trends = buildPatternTrends(visits);
+  for (const { markerKey, unit, reportId, previous } of flagged.values()) {
+    const date = conflicts.dates.get(reportId);
+    if (date) conflicts.add(markerKey, unit, date);
+    if (previous) conflicts.add(markerKey, unit, previous.date);
+  }
+  const clearedPatterns = new Set<string>();
+  const trends = buildPatternTrends(visits, (key, readings) => {
+    if (hideClearances) return;
+    for (const { reportId, row } of readings) {
+      const date = conflicts.dates.get(reportId);
+      if (date && conflicts.add(row.markerKey, row.unit, date)) clearedPatterns.add(key);
+    }
+  });
   const sugar = trends.find(({ key }) => key === "prediabetes");
   if (sugar && !sugar.bloodSugarRisk && sugar.change !== "cleared") {
     for (const id of new Set(sugar.matched.map(({ reportId }) => reportId))) {
@@ -217,12 +257,21 @@ async function buildOverview(
       }
     }
   }
-  const patterns = trends.map((trend) => {
-    const { key, change, matched } = trend;
-    const { name, description, severity = trend.severity } = patternText(trend, locale);
-    return { key, severity, change, matched, name, description };
-  });
-  return { attention, suggestions, patterns };
+  const patterns = trends
+    .filter(({ change }) => !hideClearances || change !== "cleared")
+    .map((trend) => {
+      const { key, change, matched } = trend;
+      const { name, description, severity = trend.severity } = patternText(trend, locale);
+      const visibleChange = hideClearances && change === "improving" ? null : change;
+      return { key, severity, change: visibleChange, matched, name, description };
+    });
+  const markers = [...conflicts.markers.values()];
+  return {
+    attention,
+    suggestions,
+    patterns,
+    ...(markers.length > 0 && { conflicts: { markers, clearedPatterns: [...clearedPatterns] } }),
+  };
 }
 
 export async function getDashboardStatus(userId: string, profileId: string) {
@@ -239,12 +288,11 @@ export async function getDashboardStatus(userId: string, profileId: string) {
  */
 export async function getDashboard(userId: string, profileId: string, locale: TextLocale = "en") {
   await getOwnedProfile(userId, profileId);
-  const [reports, allDone, processingCount, newestByMarker, history, alerts] = await Promise.all([
+  const [reports, allDone, processingCount, newestByMarker, alerts] = await Promise.all([
     repo.listRecentReports(userId, profileId, recentLimit),
     repo.listLatestDoneReports(userId, profileId),
     repo.countReportsInProgress(userId, profileId),
     repo.listLatestAssessedByMarker(userId, profileId),
-    repo.listMarkerHistory(userId, profileId),
     repo.listAlertFindings(userId, profileId),
   ]);
   const recent = reports.map((report) => ({
@@ -254,10 +302,14 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
   }));
   const done = allDone.slice(0, latestLimit);
   const { leadIndex, latest, candidates, newer } = dashboardReports(done);
-  const [storedRows, newerRows, findings] = await Promise.all([
+  const [storedRows, newerRows, { findings, history, studies }] = await Promise.all([
     latest ? repo.listAssessedMarkers(latest.id) : [],
     Promise.all(newer.map(({ id }) => repo.listAssessedMarkers(id))),
-    dashboardFindings(userId, profileId, alerts, candidates, newer),
+    dashboardFindings(userId, profileId, alerts, candidates, newer).then(async (findings) => {
+      const studies = conflictStudies(findings.sequences, new Set(allDone.map(({ id }) => id)));
+      const history = await repo.listMarkerHistory(userId, profileId, studies.ids);
+      return { findings, history, studies };
+    }),
   ]);
   const studiesOf = (id: string) => findings.sequences.get(id)?.current.studies ?? [];
   const newSince = newer.map(({ id, date, labName }, index) => ({
@@ -276,19 +328,16 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     ...visit,
     markers: mergeEcg(visit.markers, studiesOf(visit.reportId), visit.date).markers,
   }));
+  const { unchecked: latestUnchecked, ...warning } = reportChecks(allDone);
   const overview = await buildOverview(
     visits,
     findings.alerts,
     locale,
     allDone,
     findings.findingsFor,
+    dashboardConflicts(visits, [...history, ...studies.readings]),
+    warning.uncheckedCause === "range" || warning.uncheckedCause === "both",
   );
-  const { unchecked: latestUnchecked, ...warning } = reportChecks(allDone);
-  if (warning.uncheckedCause === "range" || warning.uncheckedCause === "both") {
-    overview.patterns = overview.patterns
-      .filter(({ change }) => change !== "cleared")
-      .map((pattern) => (pattern.change === "improving" ? { ...pattern, change: null } : pattern));
-  }
   if (!latest)
     return {
       latest: null,

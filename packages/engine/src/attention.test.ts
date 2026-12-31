@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import fixture from "../fixtures/dense-history.json";
-import { type AttentionVisit, buildAttention, seriesOf } from "./attention.js";
+import {
+  type AttentionVisit,
+  buildAttention,
+  dayConflict,
+  readingsByDay,
+  seriesOf,
+} from "./attention.js";
+import { catalogByKey } from "./catalog/index.js";
 import { assessReport, buildPatternTrends, runEngine } from "./index.js";
 import type { EngineProfile, EngineValue, VisitMarker } from "./types.js";
 
@@ -32,6 +39,56 @@ function row(
 function visit(reportId: string, date: string, markers: VisitMarker[]): AttentionVisit {
   return { reportId, date, markers };
 }
+
+test("readings group by marker and report date and omit undated or mismatched rows", () => {
+  const date = "2026-06-10";
+  const dates = new Map([
+    ["a", date],
+    ["b", date],
+  ]);
+  const first = { reportId: "a", markerKey: "hemoglobin" };
+  const second = { ...first, reportId: "b", performedAt: date };
+  const readings = readingsByDay(dates, [
+    first,
+    second,
+    { ...first, markerKey: null },
+    { ...first, reportId: "undated" },
+    { ...first, performedAt: "2026-06-11" },
+  ]);
+  expect(readings).toEqual(new Map([[`hemoglobin:${date}`, [first, second]]]));
+});
+
+describe("same-day reading conflicts", () => {
+  const entry = catalogByKey.get("hemoglobin")!;
+  const optimal = row("hemoglobin", 14, "optimal", [13, 17], "g/dL");
+  const risk = row("hemoglobin", 9, "risk", [13, 17], "g/dL");
+
+  test("both readings participate when their statuses differ", () => {
+    expect(dayConflict(entry, [optimal, risk])).toEqual([
+      { row: optimal, status: "optimal", value: 14 },
+      { row: risk, status: "risk", value: 9 },
+    ]);
+  });
+
+  test("a different value with the same status gives no conflict", () => {
+    expect(dayConflict(entry, [optimal, { ...optimal, value: 15 }])).toEqual([]);
+  });
+
+  test("unassessed, missing, and non-finite readings give no conflict", () => {
+    expect(
+      dayConflict(entry, [
+        optimal,
+        { ...risk, status: null },
+        { ...risk, value: null },
+        { ...risk, value: Infinity },
+      ]),
+    ).toEqual([]);
+  });
+
+  test("readings on different scales give no conflict", () => {
+    expect(dayConflict(entry, [optimal, { ...risk, unit: "g/L" }])).toEqual([]);
+  });
+});
 
 describe("attention across printed unit spellings", () => {
   function history(

@@ -34,10 +34,11 @@ function canonicalValue(result: MarkerResult | undefined): number | undefined {
   return result.unit === entries.get(result.markerKey)?.unit ? result.value : undefined;
 }
 
-function matchCondition(
+/** Returns null for an unavailable condition and undefined for an evaluated non-match. */
+export function evaluateCondition(
   condition: PatternCondition,
   results: Results,
-): MatchedCondition | undefined {
+): MatchedCondition | null | undefined {
   const result = results.get(condition.markerKey);
   const name = entries.get(condition.markerKey)?.name ?? condition.markerKey;
   const matched = result && {
@@ -49,18 +50,21 @@ function matchCondition(
   const value = canonicalValue(result);
   switch (condition.comparator) {
     case "measured":
-      return matched;
+      return matched ?? null;
     case "status_is": {
       const current = result && band(result);
-      return current && condition.threshold.includes(current) ? matched : undefined;
+      if (!current) return null;
+      return condition.threshold.includes(current) ? matched : undefined;
     }
     case "value_above":
-      return value !== undefined && value > condition.threshold ? matched : undefined;
+      if (value === undefined) return null;
+      return value > condition.threshold ? matched : undefined;
     case "value_below":
-      return value !== undefined && value < condition.threshold ? matched : undefined;
+      if (value === undefined) return null;
+      return value < condition.threshold ? matched : undefined;
     case "ratio_above": {
       const denominator = canonicalValue(results.get(condition.denominatorKey));
-      if (value === undefined || !denominator) return undefined;
+      if (value === undefined || !denominator) return null;
       const ratio = round(value / denominator, 2);
       const below = entries.get(condition.denominatorKey)?.name ?? condition.denominatorKey;
       return ratio > condition.threshold
@@ -158,7 +162,7 @@ function matchPatterns(
     if (study && seen.length === 0) return [];
     const checked = conditions.map((condition) => ({
       condition,
-      matched: matchCondition(condition, results),
+      matched: evaluateCondition(condition, results),
     }));
     const matched = checked.flatMap((item) => (item.matched ? [item.matched] : []));
     const requiredHold = checked.every((item) => !item.condition.required || item.matched);

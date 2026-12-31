@@ -610,6 +610,39 @@ describe.each(["en", "hi"] as const)("the attention list on Home in %s", (locale
     },
   );
 
+  test.each([false, true])(
+    "a glucose conflict follows urgent rows when present %s",
+    async (urgent) => {
+      const hemoglobin = {
+        ...dashboard.attention[1],
+        markerKey: "hemoglobin",
+        name: "Hemoglobin",
+        value: 6,
+        unit: "g/dL",
+      };
+      network(me, {
+        ...dashboard,
+        attention: urgent ? [hemoglobin, dashboard.attention[0]] : [],
+        conflicts: {
+          markers: [{ markerKey: "glucose_fasting", name: "Fasting glucose", date: "2026-06-11" }],
+          clearedPatterns: [],
+        },
+      });
+      await renderApp("/", { locale });
+      const list = await screen.findByRole("region", { name: text.title });
+      const links = within(list).getAllByRole("link");
+      expect(links.at(-1)?.getAttribute("href")).toBe("/trends/glucose_fasting");
+      expect(links.at(-1)?.textContent).toContain(t.trends.conflict);
+      expect(within(list).getByText(urgent ? "3" : "1")).toBeTruthy();
+      expect(within(list).queryByText(text.none)).toBeNull();
+      if (urgent) {
+        const [first, alert] = within(list).getAllByTestId("attention-row");
+        expect(first?.textContent).toContain("Hemoglobin");
+        expect(alert?.textContent).toContain(dashboard.attention[0]!.name);
+      }
+    },
+  );
+
   test("rows from every report show their date and change, worsening is text, and the chips filter them", async () => {
     network(me, { ...dashboard, attention: [...dashboard.attention, watchMarker(1)] });
     await renderApp("/", { locale });
@@ -1048,17 +1081,69 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     ).toBe(`/reports/${olderReportId}/markers/vitamin_b12`);
   });
 
-  test("patterns show their change as text, and a cleared pattern shows no marker", async () => {
-    overviewNetwork(overview);
+  test.each([false, true])(
+    "clearance text reflects whether its readings disagree %s",
+    async (disputed) => {
+      const warning =
+        locale === "hi"
+          ? "MediWise free T4 की जाँच नहीं कर सका।"
+          : "MediWise could not check free T4.";
+      const thyroid = {
+        ...overview.patterns[1]!,
+        key: "subclinical_hypothyroidism",
+        description: warning,
+      };
+      overviewNetwork({
+        ...overview,
+        patterns: [overview.patterns[0], thyroid],
+        ...(disputed && {
+          conflicts: {
+            markers: [{ markerKey: "tsh", name: "TSH", date: "2026-06-10" }],
+            clearedPatterns: [thyroid.key],
+          },
+        }),
+      });
+      await renderApp("/", { locale });
+      await screen.findByRole("region", { name: t.dashboard.nextSteps });
+      await userEvent.click(tab(t.dashboard.patterns.title));
+
+      const panel = screen.getByRole("tabpanel");
+      const [active, clearance] = within(panel).getAllByTestId("pattern-row");
+      expect(active?.textContent).toContain(t.dashboard.patterns.change.worsening);
+      expect(within(active!).getByRole("link", { name: /Vitamin B12/ })).toBeTruthy();
+      const row = within(clearance!);
+      expect(row.getByText(warning)).toBeTruthy();
+      const label = disputed ? t.trends.conflict : t.dashboard.patterns.change.cleared;
+      expect(row.getByText(label)).toBeTruthy();
+      expect(row.queryByRole("link")).toBeNull();
+    },
+  );
+
+  test("a disputed B12 supplement keeps the doctor question and self-start warning", async () => {
+    const supplement = overview.suggestions.find(({ kind }) => kind === "supplement_ask")!;
+    const date = "2026-06-11";
+    const next =
+      locale === "hi"
+        ? "डॉक्टर से पूछें कि क्या सप्लीमेंट आपके लिए ठीक है। अपने आप सप्लीमेंट शुरू न करें।"
+        : "Ask your doctor if a supplement is right for you. Do not start one on your own.";
+    overviewNetwork({
+      ...overview,
+      suggestions: [{ ...supplement, date, next }],
+      conflicts: {
+        markers: [{ markerKey: "vitamin_b12", name: "Vitamin B12", date }],
+        clearedPatterns: [],
+      },
+    });
     await renderApp("/", { locale });
     await screen.findByRole("region", { name: t.dashboard.nextSteps });
+    await userEvent.click(tab(t.dashboard.habits.questions));
 
-    await userEvent.click(tab(t.dashboard.patterns.title));
-    const rows = within(screen.getByRole("tabpanel")).getAllByTestId("pattern-row");
-    expect(rows[0]?.textContent).toContain(t.dashboard.patterns.change.worsening);
-    expect(within(rows[0]!).getByRole("link", { name: /Vitamin B12/ })).toBeTruthy();
-    expect(rows[1]?.textContent).toContain(t.dashboard.patterns.change.cleared);
-    expect(within(rows[1]!).queryByRole("link")).toBeNull();
+    const row = within(screen.getByTestId("suggestion-supplement_ask"));
+    expect(row.getByText(t.trends.conflict)).toBeTruthy();
+    expect(row.getByText(t.dashboard.suggestion.conflictQuestion)).toBeTruthy();
+    expect(row.getByText(next)).toBeTruthy();
+    expect(row.queryByText(supplement.title)).toBeNull();
+    expect(row.queryByText(supplement.why)).toBeNull();
   });
 
   test("habits, questions and retests each open in their tab, and a retest keeps its calendar button", async () => {
