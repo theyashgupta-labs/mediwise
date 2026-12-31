@@ -52,13 +52,21 @@ async function closeBrowser() {
   }
 }
 
+const launchRetryDelay = 15_000;
+let pendingLaunchRetry: { deadline: number; reportPath: string | undefined } | undefined;
+let restartLaunchRetry: ((reportPath?: string) => void) | undefined = (reportPath) => {
+  pendingLaunchRetry = { deadline: Date.now() + launchRetryDelay, reportPath };
+};
+
 async function openLink({ url }: { url: string }) {
   const path = linkPath(url, location.origin);
   if (!path) return;
   if (path.startsWith("/reports/")) {
+    restartLaunchRetry?.(path);
     location.assign(path);
     return;
   }
+  restartLaunchRetry?.();
   await closeBrowser();
   location.replace(path);
 }
@@ -163,38 +171,85 @@ function scrollFocusedField() {
 }
 
 function watchLaunch() {
+  const pending = pendingLaunchRetry;
+  pendingLaunchRetry = undefined;
+  restartLaunchRetry = undefined;
+
   const root = document.querySelector("#root");
   if (!root) return;
-  const hasRoute = () => [...root.children].some((child) => !child.matches("section[aria-live]"));
+  const hasRoute = () =>
+    [...root.children].some(
+      (child) =>
+        !child.matches("section[aria-live]") &&
+        !(
+          child.matches('div[role="status"][aria-live="polite"]') &&
+          child.querySelector('[data-slot="skeleton"]')
+        ),
+    );
   if (hasRoute()) return;
   const hindi = document.documentElement.lang === "hi";
+  const loadingText = hindi ? "MediWise खुल रहा है।" : "MediWise is loading.";
   const message = document.createElement("div");
   message.setAttribute("role", "status");
   message.style.cssText =
     "padding: max(2rem, env(safe-area-inset-top)) 1rem; overflow-wrap: anywhere";
+  let failure: ReturnType<typeof setTimeout> | undefined;
+  let activeRetry: HTMLButtonElement | undefined;
   const loading = setTimeout(() => {
-    message.textContent = hindi ? "MediWise खुल रहा है।" : "MediWise is loading.";
+    if (!activeRetry) message.textContent = loadingText;
     root.after(message);
   }, 3000);
-  const failure = setTimeout(() => {
-    message.textContent = hindi ? "MediWise नहीं खुल सका।" : "MediWise could not load.";
-    const retry = document.createElement("button");
-    retry.textContent = hindi ? "फिर से कोशिश करें" : "Try again";
-    retry.style.display = "block";
-    retry.style.minHeight = "48px";
-    retry.style.minWidth = "48px";
-    retry.style.textDecoration = "underline";
-    retry.onclick = () => location.reload();
-    message.append(retry);
-  }, 15_000);
+
+  function clearRetry() {
+    clearTimeout(failure);
+    if (activeRetry) message.textContent = loadingText;
+    activeRetry = undefined;
+  }
+
+  function scheduleRetry(delay: number, reportPath?: string) {
+    clearRetry();
+    failure = setTimeout(() => {
+      message.textContent = hindi ? "MediWise नहीं खुल सका।" : "MediWise could not load.";
+      const retry = document.createElement("button");
+      retry.textContent = hindi ? "फिर से कोशिश करें" : "Try again";
+      retry.style.display = "block";
+      retry.style.minHeight = "48px";
+      retry.style.minWidth = "48px";
+      retry.style.textDecoration = "underline";
+      retry.onclick = () => {
+        if (activeRetry !== retry) return;
+        if (reportPath) location.assign(reportPath);
+        else location.reload();
+      };
+      activeRetry = retry;
+      message.append(retry);
+    }, delay);
+  }
+
+  const canReload = location.pathname !== "/auth/callback";
+  restartLaunchRetry = (reportPath) => {
+    if (canReload || reportPath) scheduleRetry(launchRetryDelay, reportPath);
+    else clearRetry();
+  };
+  if (canReload || pending?.reportPath) {
+    const delay = pending ? Math.max(0, pending.deadline - Date.now()) : launchRetryDelay;
+    scheduleRetry(delay, pending?.reportPath);
+  }
+
   const observer = new MutationObserver(() => {
     if (!hasRoute()) return;
     clearTimeout(loading);
-    clearTimeout(failure);
+    clearRetry();
+    restartLaunchRetry = undefined;
     message.remove();
     observer.disconnect();
   });
-  observer.observe(root, { childList: true });
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["role", "aria-live", "data-slot"],
+  });
 }
 
 function start() {
