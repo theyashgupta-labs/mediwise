@@ -37,6 +37,7 @@ type ReportToolbarProps = {
   actionsRef: RefObject<HTMLButtonElement | null>;
   onRename: () => void;
   onDelete: () => void;
+  deleteDisabled?: boolean;
 };
 
 export function ReportToolbar({
@@ -48,6 +49,7 @@ export function ReportToolbar({
   actionsRef,
   onRename,
   onDelete,
+  deleteDisabled,
 }: ReportToolbarProps) {
   const focusTitleRef = useRef(false);
   const t = useT();
@@ -115,6 +117,7 @@ export function ReportToolbar({
             variant="destructive"
             className="min-h-11 md:min-h-8"
             data-testid="report-delete"
+            disabled={deleteDisabled}
             onSelect={deleteReport.onSelect}
           >
             <Trash2 aria-hidden />

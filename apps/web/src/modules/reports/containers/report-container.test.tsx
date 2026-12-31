@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { signInUnavailable } from "@/common/hooks/use-sign-in-unavailable";
@@ -238,25 +238,163 @@ test("deleting a report offline sends no DELETE, even after reconnect", async ()
   expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(0);
 });
 
-test("the delete dialog shows the conflict when a read is still active", async () => {
+test("the delete dialog shows a read conflict and retries the same report", async () => {
   const title = "We are reading this report";
-  familyNetwork({
-    [`GET /reports/${report.id}`]: () => ({ ...report, status: "processing" }),
-    [`DELETE /reports/${report.id}`]: () =>
-      new Response(JSON.stringify({ title }), {
-        status: 409,
-        headers: { "content-type": "application/json" },
-      }),
+  const path = `/reports/${report.id}`;
+  let attempts = 0;
+  const requests = familyNetwork({
+    [`GET ${path}`]: () => ({ ...report, status: "processing" }),
+    [`DELETE ${path}`]: () => {
+      attempts++;
+      return attempts === 1
+        ? new Response(JSON.stringify({ title }), { status: 409 })
+        : new Response(null, { status: 204 });
+    },
   });
-  await renderApp(`/reports/${report.id}`);
+  await renderApp(path);
 
   const text = messages.en;
   await userEvent.click(await screen.findByRole("button", { name: text.shell.moreActions }));
   await userEvent.click(await screen.findByRole("menuitem", { name: text.report.delete }));
-  await userEvent.click(
-    await screen.findByRole("button", { name: text.report.deleteDialog.confirm }),
+  const dialog = within(
+    await screen.findByRole("dialog", { name: text.report.deleteDialog.title }),
   );
-  expect(await screen.findByText(title)).toBeTruthy();
+  const confirm = { name: text.report.deleteDialog.confirm };
+  await userEvent.click(dialog.getByRole("button", confirm));
+  expect((await dialog.findByRole("alert")).textContent).toBe(title);
+  await userEvent.click(dialog.getByRole("button", confirm));
+  await screen.findByRole("heading", { name: text.reports.list.title });
+  const deletions = requests.filter(({ method }) => method === "DELETE");
+  expect(deletions.map((request) => request.path)).toEqual([path, path]);
+});
+
+test.each([
+  ["before", 204],
+  ["before", 409],
+  ["before", 408],
+  ["after", 204],
+  ["after", 409],
+  ["after", 408],
+] as const)("returns to a report %s its deletion settles (%s)", async (forward, status) => {
+  const t = messages.en;
+  const path = `/reports/${report.id}`;
+  const otherId = "00000000-0000-4000-8000-0000000000c2";
+  const otherPath = `/reports/${otherId}`;
+  const otherTitle = "Second panel";
+  const failure = "The first report could not be deleted.";
+  let deleted = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = familyNetwork({
+    [`GET ${path}`]: () => (deleted ? problem(404) : report),
+    [`GET ${otherPath}`]: () => ({
+      ...report,
+      id: otherId,
+      header: { ...report.header, title: otherTitle },
+      links: [
+        {
+          id: "00000000-0000-4000-8000-0000000000d1",
+          kind: "repeat",
+          state: "confirmed",
+          createdBy: "user",
+          role: "later",
+          other: { id: report.id, title: report.header.title, date: "2026-07-01" },
+        },
+      ],
+    }),
+    [`DELETE ${path}`]: async () => {
+      await held;
+      deleted = status === 204;
+      return deleted ? new Response(null, { status }) : problem(status, failure);
+    },
+  });
+  const deletions = () => requests.filter(({ method }) => method === "DELETE");
+  const actions = { name: t.shell.moreActions };
+  const deleteItem = { name: t.report.delete };
+  const dialogName = { name: t.report.deleteDialog.title };
+  const confirmName = { name: t.report.deleteDialog.confirm };
+
+  await renderApp(otherPath);
+  await userEvent.click(
+    await screen.findByRole("link", { name: t.report.links.repeatOf(report.header.title) }),
+  );
+  const getStyle = window.getComputedStyle;
+  const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo);
+    if (element.getAttribute("data-slot") === "dialog-content") {
+      Object.defineProperty(style, "animationName", {
+        get: () => (element.getAttribute("data-state") === "closed" ? "exit" : "none"),
+      });
+    }
+    return style;
+  });
+  try {
+    await userEvent.click(await screen.findByRole("button", actions));
+    await userEvent.click(await screen.findByRole("menuitem", deleteItem));
+    const confirm = await screen.findByRole("button", confirmName);
+    await userEvent.click(confirm);
+    await waitFor(() => expect(deletions()).toHaveLength(1));
+
+    history.back();
+    await screen.findByText(otherTitle, { selector: "h1" });
+    fireEvent.click(confirm);
+    expect(deletions().map(({ path }) => path)).toEqual([path]);
+    expect(screen.queryByRole("dialog", dialogName)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", actions));
+    const item = await screen.findByRole("menuitem", deleteItem);
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item);
+    expect(screen.queryByRole("dialog", dialogName)).toBeNull();
+    await userEvent.keyboard("{Escape}");
+
+    if (forward === "before") {
+      history.forward();
+      const dialog = within(await screen.findByRole("dialog", dialogName));
+      expect(dialog.getByRole("button", { name: t.report.deleteDialog.deleting })).toHaveProperty(
+        "disabled",
+        true,
+      );
+    }
+
+    release();
+    if (status === 204) {
+      await screen.findByText(t.report.deleted);
+    } else {
+      const mutations = queryClient.getMutationCache();
+      await waitFor(() => expect(mutations.getAll().at(-1)?.state.error?.message).toBe(failure));
+    }
+
+    if (forward === "after") {
+      expect(location.pathname).toBe(otherPath);
+      expect(screen.getByRole("heading", { name: otherTitle })).toBeTruthy();
+      expect(screen.queryByRole("dialog", dialogName)).toBeNull();
+      expect(screen.queryByText(failure)).toBeNull();
+      expect(screen.queryByText(t.report.deleteUncertain)).toBeNull();
+      history.forward();
+    }
+
+    if (status === 204) {
+      const name = forward === "before" ? t.reports.list.title : t.shell.notFound.title;
+      await screen.findByRole("heading", { name });
+    } else if (status === 408) {
+      await screen.findByRole("heading", { name: t.report.deleteUncertain });
+    } else if (forward === "before") {
+      const dialog = within(await screen.findByRole("dialog", dialogName));
+      expect((await dialog.findByRole("alert")).textContent).toBe(failure);
+      expect(dialog.getByRole("button", confirmName)).toHaveProperty("disabled", false);
+    } else {
+      await screen.findByRole("heading", { name: report.header.title });
+      expect(screen.queryByRole("dialog", dialogName)).toBeNull();
+      expect(screen.queryByText(failure)).toBeNull();
+    }
+    expect(deletions().map(({ path }) => path)).toEqual([path]);
+  } finally {
+    styles.mockRestore();
+    release();
+  }
 });
 
 test("an uncertain deletion shows the reports link during and after a failed refresh", async () => {
@@ -384,6 +522,7 @@ test("confirmed deletion goes back to reports without showing a missing report",
     expect(screen.queryByTestId("route-message")).toBeNull();
     release();
     await screen.findByRole("heading", { name: t.reports.list.title });
+    await screen.findByText(t.report.deleted);
     expect(flashes).toHaveLength(0);
     expect(screen.queryByTestId("route-message")).toBeNull();
   } finally {

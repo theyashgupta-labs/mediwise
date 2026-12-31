@@ -1,11 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CircleAlert } from "lucide-react";
 import { EmptyState } from "@/common/components/empty-state";
-import { ErrorState } from "@/common/components/error-state";
 import { FormError } from "@/common/components/form-error";
-import { LoadingState } from "@/common/components/loading-state";
-import { RouteNotFound } from "@/common/components/route-error";
-import { ProblemError } from "@/common/utils/problem-error-class";
 import { DialogContent } from "@/common/components/controls/overlay-content";
 import { useT } from "@/common/hooks/use-locale";
 import { reportMessages } from "@/config/messages/report";
@@ -19,42 +15,21 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type ReportUnavailableProps = {
-  reportId: string;
-  report: { error: Error | null; isPending: boolean };
-  remove: {
-    variables: { id: string } | undefined;
-    error: Error | null;
-    isError: boolean;
-    uncertain: boolean;
-  };
-  retryLoad: () => void;
-};
-
-export function ReportUnavailable({ reportId, report, remove, retryLoad }: ReportUnavailableProps) {
+export function ReportDeletionUncertain({ error }: { error: Error }) {
   const t = useT();
-  const matches = remove.variables?.id === reportId;
-  if (matches && remove.error && remove.uncertain) {
-    const next = (
-      <Link className="underline" to="/reports">
-        {t.shell.nav.reports}
-      </Link>
-    );
-    return (
-      <EmptyState
-        level={1}
-        icon={CircleAlert}
-        title={reportMessages(t).deleteUncertain}
-        body={remove.error.message}
-        action={next}
-      />
-    );
-  }
-  const missing = report.error instanceof ProblemError && report.error.status === 404;
-  if (report.isPending || (missing && matches && !remove.isError))
-    return <LoadingState variant="page" />;
-  if (missing) return <RouteNotFound />;
-  return <ErrorState level={1} message={reportMessages(t).loadError} onRetry={retryLoad} />;
+  return (
+    <EmptyState
+      level={1}
+      icon={CircleAlert}
+      title={reportMessages(t).deleteUncertain}
+      body={error.message}
+      action={
+        <Link className="underline" to="/reports">
+          {t.shell.nav.reports}
+        </Link>
+      }
+    />
+  );
 }
 
 type DeleteReportDialogProps = {
