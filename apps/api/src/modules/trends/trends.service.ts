@@ -14,6 +14,7 @@ import {
   studyMarkers,
   type TextLocale,
   toCanonical,
+  trendConflictSuggestion,
   trendSuggestion,
   typicalGapDays,
 } from "@mediwise/engine";
@@ -143,6 +144,84 @@ export function visitDate(report: Pick<StoredReport, "collectedAt" | "createdAt"
   return report.collectedAt ?? report.createdAt.toISOString().slice(0, 10);
 }
 
+function readingsByDay(reports: StoredReport[], rows: StoredRow[]) {
+  const dates = new Map(reports.map((report) => [report.id, visitDate(report)]));
+  const readings = new Map<string, StoredRow[]>();
+  for (const row of rows) {
+    const date = dates.get(row.reportId);
+    if (!date || !row.markerKey || (row.performedAt != null && row.performedAt !== date)) continue;
+    const key = `${row.markerKey}:${date}`;
+    const day = readings.get(key) ?? [];
+    day.push(row);
+    readings.set(key, day);
+  }
+  return readings;
+}
+
+function sameReportStudies(a: StoredRow, b: StoredRow) {
+  return a.source === "study" && b.source === "study" && a.reportId === b.reportId;
+}
+
+function dayConflict(entry: Marker, day: StoredRow[]) {
+  const assessed = day.flatMap((row) =>
+    row.status != null && row.value != null && Number.isFinite(row.value)
+      ? [{ row, status: row.status, value: row.value }]
+      : [],
+  );
+  return assessed.filter(({ row, status }) =>
+    assessed.some((other) => other.status !== status && fitsSeries(entry, row, other.row)),
+  );
+}
+
+function conflictReadings(participants: ReturnType<typeof dayConflict>, display?: StoredRow) {
+  const readingKey = ({ reportId, value, unit, status, labName }: StoredRow) =>
+    JSON.stringify([reportId, value, unit, status, labKey(labName)]);
+  const seen = new Set(display ? [readingKey(display)] : []);
+  return participants.flatMap(({ row, value, status }) => {
+    const key = readingKey(row);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ reportId: row.reportId, value, unit: row.unit, status, labName: row.labName }];
+  });
+}
+
+function conflictEvidence(entry: Marker, day: StoredRow[], primary: StoredRow) {
+  const participants = dayConflict(entry, day);
+  if (!participants.length) return undefined;
+
+  const baseline = participants.find(({ row }) => row === primary);
+  const preferred =
+    baseline &&
+    participants.reduce((kept, candidate) => {
+      const { row, status } = candidate;
+      return sameReportStudies(row, primary) &&
+        preference(row) === preference(primary) &&
+        fitsSeries(entry, row, primary) &&
+        statusRank[status] > statusRank[kept.status]
+        ? candidate
+        : kept;
+    }, baseline);
+  const display = preferred?.row ?? primary;
+
+  const selected = preferred && preferred !== baseline ? preferred : undefined;
+  return {
+    conflict: {
+      unit: primary.unit,
+      readings: conflictReadings(participants, display),
+      ...(selected && {
+        primary: {
+          reportId: selected.row.reportId,
+          value: selected.value,
+          unit: selected.row.unit,
+          status: selected.status,
+          labName: selected.row.labName,
+        },
+      }),
+    },
+    displayLabName: display.labName,
+  };
+}
+
 /**
  * Plot the newest value per collection day and keep alternatives for tooltips.
  *
@@ -155,6 +234,7 @@ function toSeries(
   ordered: StoredReport[],
   picked: Map<string, Map<string, StoredRow>>,
   pairs: Set<string>,
+  readings?: Map<string, StoredRow[]>,
 ) {
   const typicalGap = typicalGapDays(ordered.map(visitDate));
   type Found = { report: StoredReport; row: StoredRow; value: number };
@@ -181,12 +261,35 @@ function toSeries(
     const kept = inUnit.at(-1);
     if (!kept) return [];
     const laterUploads = found.slice(found.indexOf(kept) + 1);
-    return [{ ...kept, index, laterUploads, sameDay: inUnit.slice(0, -1) }];
+    const day = readings?.get(`${entry.key}:${visitDate(kept.report)}`);
+    const evidence = day && conflictEvidence(entry, day, kept.row);
+    return [{ ...kept, index, laterUploads, evidence, sameDay: inUnit.slice(0, -1) }];
   });
   const last = days.at(-1);
   const previous = days.at(-2);
   const change = last && previous ? computeChange(previous.value, last.value) : null;
-  const labChange = labChanges(days.map(({ row }) => row.labName));
+  const labNames = days.map(({ row }) => row.labName);
+  const labChange = labChanges(labNames);
+  const labCount = new Set(labNames.map(labKey).filter(Boolean)).size;
+  const displayedLabNames =
+    readings && days.map(({ row, evidence }) => (evidence ? evidence.displayLabName : row.labName));
+  const displayedLabChange = displayedLabNames && labChanges(displayedLabNames);
+  const displayLabCount = displayedLabNames
+    ? new Set(displayedLabNames.map(labKey).filter(Boolean)).size
+    : labCount;
+  const mixedLabEvidence =
+    displayedLabNames &&
+    displayLabCount < 2 &&
+    new Set(
+      [
+        ...displayedLabNames,
+        ...days.flatMap(({ evidence }) =>
+          (evidence?.conflict.readings ?? []).map(({ labName }) => labName),
+        ),
+      ]
+        .map(labKey)
+        .filter(Boolean),
+    ).size > 1;
   const joined = days.map(({ report, row }, index) => {
     const next = days[index + 1]?.report;
     return (
@@ -226,7 +329,7 @@ function toSeries(
         flagged: isFlaggedOptimal(row),
       })),
     }),
-    points: days.map(({ report, row, value, sameDay }, index) => ({
+    points: days.map(({ report, row, value, sameDay, evidence }, index) => ({
       reportId: report.id,
       labName: row.labName,
       labChange: labChange[index] ?? false,
@@ -237,6 +340,15 @@ function toSeries(
       createdAt: report.createdAt,
       value,
       status: statusOf(row),
+      ...(evidence && { conflict: evidence.conflict }),
+      ...(displayedLabNames &&
+        (displayedLabNames[index] !== row.labName ||
+          displayedLabChange?.[index] !== labChange[index]) && {
+          displayLab: {
+            name: displayedLabNames[index] ?? null,
+            change: displayedLabChange?.[index] ?? false,
+          },
+        }),
       sameDay: sameDay.map((other) => ({
         reportId: other.report.id,
         labName: other.row.labName,
@@ -246,15 +358,19 @@ function toSeries(
       linked: joined[index] === true || joined[index - 1] === true,
       episode: report.episodeName ?? null,
     })),
-    labCount: new Set(days.map(({ row }) => labKey(row.labName)).filter(Boolean)).size,
+    labCount,
+    ...(displayLabCount !== labCount && { displayLabCount }),
+    ...(mixedLabEvidence && { mixedLabEvidence: true as const }),
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
     direction: direction(),
+    ...(last?.evidence && { conflicting: true as const }),
+    ...(previous?.evidence && { conflictDirection: null }),
     calibratedRange: last?.row.status ? toRange(optimal.low, optimal.high) : null,
   };
 }
 
-export async function listSeries(userId: string, profileId: string) {
+async function loadSeries(userId: string, profileId: string, includeConflicts: boolean) {
   await getOwnedProfile(userId, profileId);
   const [ordered, rows, pairs] = await Promise.all([
     repo.listDoneReports(userId, profileId),
@@ -263,58 +379,111 @@ export async function listSeries(userId: string, profileId: string) {
   ]);
   const picked = pickRows(rows);
   const linked = new Set(pairs);
+  const readings = includeConflicts ? readingsByDay(ordered, rows) : undefined;
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
-    return entry ? [toSeries(entry, ordered, picked, linked)] : [];
+    return entry ? [toSeries(entry, ordered, picked, linked, readings)] : [];
   });
-  return { reports: ordered, series };
+  return { reports: ordered, series, readings };
+}
+
+/** Year Review uses stored order to keep its comparison and intro cache inputs stable. */
+export async function listSeries(userId: string, profileId: string) {
+  const { reports, series } = await loadSeries(userId, profileId, false);
+  return { reports, series };
 }
 
 type Series = ReturnType<typeof toSeries>;
 
-function withSuggestion<T extends Series>(series: T, locale: TextLocale) {
+function withSuggestion(series: Series, locale: TextLocale) {
   const last = series.points.at(-1);
-  const suggestion = last
-    ? trendSuggestion(
-        {
-          markerKey: series.markerKey,
-          value: last.value,
-          status: series.latestStatus,
-          direction: series.direction,
-          optimalLow: series.calibratedRange?.low ?? null,
-          optimalHigh: series.calibratedRange?.high ?? null,
-        },
-        locale,
-      )
-    : null;
+  const input = last && {
+    markerKey: series.markerKey,
+    value: last.value,
+    status: series.latestStatus,
+    direction: series.direction,
+    optimalLow: series.calibratedRange?.low ?? null,
+    optimalHigh: series.calibratedRange?.high ?? null,
+  };
+  const suggestion = input ? trendSuggestion(input, locale) : null;
+  const conflictSuggestion =
+    input && (series.conflicting || series.conflictDirection === null)
+      ? trendConflictSuggestion(input, locale, series.conflicting === true)
+      : undefined;
   const points = series.points.map((point) => {
     if (!point.flagged) return point;
     const visible = { ...point };
     delete visible.flagged;
     return visible;
   });
-  const visible = { ...series, points, suggestion };
+  const visible = {
+    ...series,
+    points,
+    suggestion,
+    ...(conflictSuggestion && { conflictSuggestion }),
+  };
   delete visible.textPoints;
   return visible;
 }
 
+function watchConflict(days: ReturnType<typeof readingsByDay>, markerKey: string, date: string) {
+  const day = days.get(`${markerKey}:${date}`);
+  const entry = catalog.get(markerKey)?.entry;
+  if (!day || !entry) return undefined;
+  const readings = conflictReadings(dayConflict(entry, day));
+  return readings.length > 0 ? { date, readings } : undefined;
+}
+
 /** Home attention can include a single at-risk result even when no trend exists. */
 export async function listTrends(userId: string, profileId: string, locale: TextLocale = "en") {
-  const [{ reports, series: all }, attention] = await Promise.all([
-    listSeries(userId, profileId),
+  const [{ reports, series: all, readings }, attention] = await Promise.all([
+    loadSeries(userId, profileId, true),
     listAttention(userId, profileId, false),
   ]);
   const series = all.filter((item) => item.points.length >= 2);
+  const conflicts = all.filter((item) => item.conflicting);
+  const conflictMarkers = conflicts.filter((item) => item.points.length < 2);
+  const watch = attention.flatMap((item) => (item.kind === "marker" ? [item] : []));
+  const byKey = new Map(all.map((item) => [item.markerKey, item]));
+  const attentionConflictKeys = watch.flatMap(({ markerKey, date, previous }) =>
+    byKey.get(markerKey)?.points.some(
+      (point) => point.conflict && [date, previous?.date].includes(visitDate(point)),
+    )
+      ? [markerKey]
+      : [],
+  );
+  const attentionConflicts = readings
+    ? watch.flatMap(({ markerKey, date, previous }) => {
+        const current = watchConflict(readings, markerKey, date);
+        const earlier = previous && watchConflict(readings, markerKey, previous.date);
+        if (!current && !earlier) return [];
+        return [{ markerKey, ...(current && { current }), ...(earlier && { previous: earlier }) }];
+      })
+    : [];
   const present = new Set(series.map((item) => item.category));
+  const extra = new Set(
+    conflictMarkers.map((item) => item.category).filter((key) => !present.has(key)),
+  );
+  const labels = (keys: Set<string>) =>
+    categories
+      .filter(({ key }) => keys.has(key))
+      .map(({ key }) => ({ key, label: categoryLabel(key, locale) }));
   return {
     reportCount: reports.length,
     ...reportChecks(reports),
-    categories: categories
-      .filter(({ key }) => present.has(key))
-      .map(({ key }) => ({ key, label: categoryLabel(key, locale) })),
+    categories: labels(present),
     markers: series.map((item) => withSuggestion(item, locale)),
-    attention: attention.flatMap((item) => (item.kind === "marker" ? [item] : [])),
+    ...(extra.size > 0 && { conflictCategories: labels(extra) }),
+    ...(conflictMarkers.length > 0 && {
+      conflictMarkers: conflictMarkers.map((item) => withSuggestion(item, locale)),
+    }),
+    ...(conflicts.length > 0 && {
+      latestConflictKeys: conflicts.map(({ markerKey }) => markerKey),
+    }),
+    ...(attentionConflictKeys.length > 0 && { attentionConflictKeys }),
+    ...(attentionConflicts.length > 0 && { attentionConflicts }),
+    attention: watch,
   };
 }
 
@@ -333,7 +502,13 @@ export async function getTrend(
     repo.listMarkerRows(userId, profileId, markerKey),
     listLinkedPairs(profileId),
   ]);
-  const series = toSeries(known.entry, ordered, pickRows(rows), new Set(pairs));
+  const series = toSeries(
+    known.entry,
+    ordered,
+    pickRows(rows),
+    new Set(pairs),
+    readingsByDay(ordered, rows),
+  );
   if (series.points.length === 0) throw notFound;
   return withSuggestion(series, locale);
 }

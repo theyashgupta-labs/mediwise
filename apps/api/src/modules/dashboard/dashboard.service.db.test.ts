@@ -2,7 +2,7 @@ import { daysBetween } from "@mediwise/engine";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
-import { reportFiles, reports } from "../../db/schema.js";
+import { reportFiles, reports, studies, studyMeasurements } from "../../db/schema.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import { listMarkerHistory } from "./dashboard.repo.js";
 import { getDashboard, getFamily } from "./dashboard.service.js";
@@ -253,4 +253,38 @@ test("Home keeps stable glucose and new B12 patterns after a held-only report", 
     matched: [{ markerKey: "glucose_fasting", value: 99.4, reportId: reportIds[0] }],
   });
   expect(patterns.find(({ key }) => key === "b12_deficiency")?.change).toBe("new");
+});
+
+test("a same-day ECG conflict keeps the base dashboard response", async () => {
+  const userId = randomUUID();
+  const first = dense[0]!;
+  const { profileId, reportIds } = await insertDenseHistory(userId, [
+    first,
+    { ...first, collectedAt: dense[1]!.collectedAt, createdAt: dense[1]!.createdAt },
+  ]);
+  const reportId = reportIds[0]!;
+  const reportFileId = randomUUID();
+  const firstStudy = randomUUID();
+  const secondStudy = randomUUID();
+  await db.insert(reportFiles).values({
+    id: reportFileId,
+    reportId,
+    storagePath: `${userId}/${reportId}/ecg.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  });
+  await db.insert(studies).values([
+    { id: firstStudy, reportId, reportFileId, kind: "ecg", pageIndex: 0 },
+    { id: secondStudy, reportId, reportFileId, kind: "ecg", pageIndex: 1 },
+  ]);
+  const marker = { key: "heart_rate", unit: "bpm" };
+  await db
+    .insert(studyMeasurements)
+    .values({ ...marker, studyId: firstStudy, value: 72, status: "optimal" });
+  const before = await getDashboard(userId, profileId);
+
+  await db
+    .insert(studyMeasurements)
+    .values({ ...marker, studyId: secondStudy, value: 150, status: "risk" });
+  expect(await getDashboard(userId, profileId)).toEqual(before);
 });

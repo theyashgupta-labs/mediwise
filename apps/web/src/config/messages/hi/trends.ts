@@ -9,6 +9,8 @@ export const trends: Messages["trends"] = {
     worsening: review("बिगड़ रहा है"),
     stable: review("स्थिर"),
   },
+  conflict: review("परस्पर विरोधी रीडिंग"),
+  earlierConflict: review("पहले की रीडिंग एक जैसी नहीं हैं"),
   changedBy: (change: string) => review(`${change} का बदलाव`),
   verdict: {
     improved: review("सुधरा"),
@@ -88,6 +90,7 @@ export const trends: Messages["trends"] = {
     band: review("आपकी प्रोफ़ाइल के लिए सबसे अच्छी रेंज"),
     labNote: (n: number) =>
       review(`इस चार्ट में ${formatCount("hi", n)} लैब के नतीजे हैं। रेंज हर लैब में अलग हो सकती है।`),
+    labRangeCaution: review("रेंज हर लैब में अलग हो सकती है।"),
   },
   compare: {
     title: "रिपोर्ट की तुलना करें",

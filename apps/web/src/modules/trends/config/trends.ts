@@ -43,7 +43,16 @@ export function roundsToNoChange(delta: number, precision: number) {
   return roundedDelta(delta, 0, precision) === 0;
 }
 
-export function displayDirection({ change, precision, direction }: TrendItem | TrendDetail) {
+export function displayDirection({
+  change,
+  precision,
+  direction,
+  conflicting,
+  conflictDirection,
+}: TrendItem | TrendDetail) {
+  if (conflicting || conflictDirection === null) {
+    return direction === "worsening" ? direction : null;
+  }
   return change && roundsToNoChange(change.absolute, precision) ? "stable" : direction;
 }
 
@@ -136,11 +145,27 @@ export function summaryLine(summary: Comparison["summary"]) {
   return parts.join(", ");
 }
 
+export function conflictReadings(point: TrendItem["points"][number], earlier: boolean) {
+  const { conflict, reportId, value, status, labName } = point;
+  if (!conflict) return [];
+  if (!earlier) return conflict.readings;
+  const primary = conflict.primary;
+  if (primary) return [primary, ...conflict.readings];
+  if (status === "unknown") return conflict.readings;
+  return [{ reportId, value, unit: conflict.unit, status, labName }, ...conflict.readings];
+}
+
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
+  const latest = item.points.at(-1);
   return (
     (!category || item.category === category) &&
     (!direction || displayDirection(item) === direction) &&
-    (!status || item.latestStatus === status)
+    (!status ||
+      (latest?.conflict?.primary?.status ?? item.latestStatus) === status ||
+      item.points.slice(-2).some((point) => {
+        const readings = conflictReadings(point, point !== latest);
+        return readings.some((reading) => reading.status === status);
+      }))
   );
 }
 

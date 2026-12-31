@@ -72,6 +72,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
         calibratedLow: reportMarkers.calibratedLow,
         calibratedHigh: reportMarkers.calibratedHigh,
         labName: markerLabName,
+        source: sql<"lab">`'lab'`,
+        performedAt: sql<string | null>`null`,
       })
       .from(reportMarkers)
       .innerJoin(reports, eq(reports.id, reportMarkers.reportId))
@@ -97,6 +99,8 @@ export async function listMarkerRows(ownerUserId: string, profileId: string, mar
         calibratedLow: sql<number | null>`null`,
         calibratedHigh: sql<number | null>`null`,
         labName: reportFiles.labName,
+        source: sql<"study">`'study'`,
+        performedAt: studies.performedAt,
       })
       .from(studyMeasurements)
       .innerJoin(studies, eq(studies.id, studyMeasurements.studyId))

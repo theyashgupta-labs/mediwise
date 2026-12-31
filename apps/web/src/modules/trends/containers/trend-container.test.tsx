@@ -22,6 +22,8 @@ vi.setConfig({ testTimeout: 15_000 });
 const trend = {
   markerKey: "tsh",
   name: "Thyroid stimulating hormone",
+  shortName: "TSH",
+  latestStatus: "unknown",
   category: "thyroid",
   unit: "µIU/mL",
   precision: 2,
@@ -405,3 +407,206 @@ test("the header shows No change without an arrow at marker precision", async ()
   expect.soft(header?.textContent).toContain("No change");
   expect.soft(header?.querySelector("svg")).toBeNull();
 });
+
+test("a first-day conflict keeps worsening and links to the report", async () => {
+  const first = {
+    ...point("r1", "2026-02-03", 2.1),
+    conflict: {
+      unit: "µIU/mL",
+      readings: [{ reportId: "r1", value: 8, unit: "µIU/mL", status: "risk" }],
+    },
+  };
+  network(
+    () => ({
+      ...trend,
+      change: { absolute: 1.6, percent: 76.2 },
+      direction: "worsening",
+      latestStatus: "watch",
+      calibratedRange: { low: 0.5, high: 2.5 },
+      suggestion:
+        "Retest Thyroid stimulating hormone in 8 to 12 weeks to see if this change continues. Ask your doctor before you act on this.",
+      points: [first, point("r2", "2026-08-04", 3.7)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  expect(await screen.findByText(messages.en.trends.direction.worsening)).toBeTruthy();
+  expect(screen.getByText(messages.en.trends.earlierConflict)).toBeTruthy();
+  expect(screen.getByText("8")).toBeTruthy();
+  expect(screen.getByText(messages.en.common.status.risk)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Open the report.*8.*Risk/ }).getAttribute("href")).toBe(
+    "/reports/r1",
+  );
+});
+
+test.each(["en", "hi"] as const)("a latest conflict replaces reassurance in %s", async (locale) => {
+  const t = messages[locale];
+  const suggestion =
+    locale === "en"
+      ? "Keep your current habits. Measure Thyroid stimulating hormone again at your next checkup. Ask your doctor before you act on this."
+      : "अपनी अभी की आदतें बनाए रखें। अगले चेकअप में Thyroid stimulating hormone का टेस्ट फिर से कराएँ। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।";
+  const conflictSuggestion =
+    locale === "en"
+      ? "Readings from this day do not agree. Ask your doctor which reading to use and when to test again."
+      : "इस दिन की रीडिंग अलग हैं। अपने डॉक्टर से पूछें कि कौन सी रीडिंग मानें और दोबारा टेस्ट कब कराएँ।";
+  network(
+    () => ({
+      ...trend,
+      latestStatus: "optimal",
+      calibratedRange: { low: 0.5, high: 2.5 },
+      change: { absolute: 0, percent: 0 },
+      suggestion,
+      conflictSuggestion,
+      conflicting: true,
+      points: [
+        point("r1", "2026-02-03", 2.1),
+        {
+          ...point("r2", "2026-08-04", 2.1),
+          conflict: {
+            unit: "µIU/mL",
+            readings: [{ reportId: "r2", value: 8, unit: "µIU/mL", status: "risk" }],
+          },
+        },
+      ],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh", { locale });
+
+  expect((await screen.findByTestId("trend-detail-suggestion")).textContent).toContain(
+    conflictSuggestion,
+  );
+  expect(screen.queryByText(suggestion)).toBeNull();
+  expect(screen.queryByText(t.trends.direction.stable)).toBeNull();
+  expect(screen.queryByText(t.markers.noChange)).toBeNull();
+});
+
+test("the detail keeps its original suggestion when the API omits conflict fields", async () => {
+  const suggestion =
+    "Keep your current habits. Measure Thyroid stimulating hormone again at your next checkup. Ask your doctor before you act on this.";
+  network(
+    () => ({
+      ...trend,
+      latestStatus: "optimal",
+      calibratedRange: { low: 0.5, high: 2.5 },
+      suggestion,
+      change: { absolute: 0, percent: 0 },
+      points: [point("r1", "2026-02-03", 2.1), point("r2", "2026-08-04", 2.1)],
+    }),
+    missing,
+  );
+  await renderApp("/trends/tsh");
+
+  expect(await screen.findByText(suggestion)).toBeTruthy();
+  expect(screen.getByText(messages.en.trends.direction.stable)).toBeTruthy();
+  expect(screen.queryByText(messages.en.trends.conflict)).toBeNull();
+});
+
+test("the selected study lab drives the table and chart lab change", async () => {
+  familyNetwork({
+    "GET /trends": () => ({ markers: [], attention: [] }),
+    "GET /trends/heart_rate": () => ({
+      ...trend,
+      name: "Heart rate",
+      category: "studies",
+      unit: "bpm",
+      labCount: 1,
+      displayLabCount: 2,
+      points: [
+        {
+          ...point("r1", "2026-02-03", 72),
+          labName: "Study Lab A",
+          labRange: null,
+          calibratedRange: null,
+          displayLab: { name: "Study Lab B", change: false },
+          conflict: {
+            unit: "bpm",
+            primary: {
+              reportId: "r1",
+              value: 150,
+              unit: "bpm",
+              status: "risk",
+              labName: "Study Lab B",
+            },
+            readings: [
+              { reportId: "r1", value: 72, unit: "bpm", status: "optimal", labName: "Study Lab A" },
+            ],
+          },
+        },
+        {
+          ...point("r2", "2026-08-04", 72),
+          labName: "Study Lab A",
+          labRange: null,
+          calibratedRange: null,
+          displayLab: { name: "Study Lab A", change: true },
+        },
+      ],
+    }),
+  });
+  await renderApp("/trends/heart_rate");
+
+  const row = within(await screen.findByTestId("trend-point-r1"));
+  expect(row.getAllByText("Study Lab B")).toHaveLength(2);
+  expect(row.queryByText("Study Lab A")).toBeNull();
+  expect(row.getByText(messages.en.common.status.risk)).toBeTruthy();
+  expect(screen.getByTestId("value-chart").getAttribute("aria-label")).toContain(
+    messages.en.common.chart.labChangedShort,
+  );
+  expect(screen.getByText(text.labNote(2))).toBeTruthy();
+});
+
+test.each([false, true])(
+  "the detail shows the lab caution with the risk reading first: %s",
+  async (riskFirst) => {
+    const optimal = { reportId: "r1", value: 72, status: "optimal", labName: "Lab A" };
+    const risk = { reportId: "r1", value: 150, status: "risk", labName: "Lab B" };
+    familyNetwork({
+      "GET /trends/heart_rate": () => ({
+        ...trend,
+        markerKey: "heart_rate",
+        name: "Heart rate",
+        category: "studies",
+        unit: "bpm",
+        labCount: riskFirst ? 1 : 2,
+        mixedLabEvidence: true,
+        ...(!riskFirst && { displayLabCount: 1 }),
+        points: [
+          {
+            ...point("r1", "2026-02-03", 72),
+            ...(riskFirst ? risk : optimal),
+            labRange: null,
+            calibratedRange: null,
+            ...(!riskFirst && { displayLab: { name: "Lab B", change: false } }),
+            conflict: {
+              unit: "bpm",
+              readings: [{ ...optimal, unit: "bpm" }],
+              ...(!riskFirst && { primary: { ...risk, unit: "bpm" } }),
+            },
+          },
+          {
+            ...point("r2", "2026-08-04", 105),
+            labName: "Lab B",
+            labRange: null,
+            calibratedRange: null,
+            labChange: !riskFirst,
+            ...(!riskFirst && { displayLab: { name: "Lab B", change: false } }),
+          },
+        ],
+      }),
+    });
+    await renderApp("/trends/heart_rate");
+
+    for (const reportId of ["r1", "r2"]) {
+      const row = within(await screen.findByTestId(`trend-point-${reportId}`));
+      expect(row.getAllByText("Lab B")).toHaveLength(2);
+    }
+    const evidence = screen.getByRole("link", { name: /Open the report.*72.*Optimal.*Lab A/ });
+    expect(evidence.getAttribute("href")).toBe("/reports/r1");
+    const label = screen.getByTestId("value-chart").getAttribute("aria-label");
+    expect(label).toContain("150 bpm");
+    expect(label).not.toContain(messages.en.common.chart.labChangedShort);
+    expect(screen.getByText(text.labRangeCaution)).toBeTruthy();
+    expect(screen.queryByText(text.labNote(2))).toBeNull();
+  },
+);

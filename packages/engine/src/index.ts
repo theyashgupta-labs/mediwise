@@ -600,7 +600,12 @@ export {
   isFlaggedOptimal,
 } from "./attention.js";
 export { retestDueDate } from "./retest.js";
-export { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
+export {
+  doctorLine,
+  type TrendSuggestionInput,
+  trendConflictSuggestion,
+  trendSuggestion,
+} from "./suggestion.js";
 export { buildSuggestions } from "./suggestions.js";
 export { coverageCap, hindiScoreFormula, sameScoreScale, scoreFormula } from "./score.js";
 export {

@@ -9,6 +9,11 @@ export const doctorLine: Record<TextLocale, string> = {
   hi: "इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
 };
 
+const supplementPrecaution: Record<TextLocale, string> = {
+  en: "Do not start a supplement on your own.",
+  hi: "अपने आप सप्लीमेंट शुरू न करें।",
+};
+
 export type TrendSuggestionInput = {
   markerKey: string;
   value: number;
@@ -19,7 +24,19 @@ export type TrendSuggestionInput = {
 };
 
 type Rule =
-  "measure" | "supplement" | "retest" | "retestChange" | "measureChange" | "closer" | "keep";
+  | "measure"
+  | "supplement"
+  | "retest"
+  | "retestChange"
+  | "measureChange"
+  | "measureCheckup"
+  | "closer"
+  | "keep";
+
+const measureCheckup = {
+  en: (name: string) => `Measure ${name} again at your next checkup.`,
+  hi: (name: string) => `अगले चेकअप में ${name} का टेस्ट फिर से कराएँ।`,
+};
 
 const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => string>> = {
   en: {
@@ -30,7 +47,8 @@ const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => str
     measureChange: (name) =>
       `Measure ${name} again at your next checkup to see if this change continues.`,
     closer: (name, weeks) => `${name} moves toward your optimal range. Retest it in ${weeks}.`,
-    keep: (name) => `Keep your current habits. Measure ${name} again at your next checkup.`,
+    measureCheckup: measureCheckup.en,
+    keep: (name) => `Keep your current habits. ${measureCheckup.en(name)}`,
   },
   hi: {
     measure: (name) => `अपने अगले ब्लड टेस्ट में ${name} का टेस्ट फिर से कराएँ।`,
@@ -42,7 +60,8 @@ const copy: Record<TextLocale, Record<Rule, (name: string, weeks: string) => str
       `अगले चेकअप में ${name} का टेस्ट फिर से कराएँ, ताकि पता चले कि यह बदलाव जारी है या नहीं।`,
     closer: (name, weeks) =>
       `${name} आपकी सबसे अच्छी रेंज की ओर बढ़ रहा है। ${weeks} में इसका दोबारा टेस्ट करें।`,
-    keep: (name) => `अपनी अभी की आदतें बनाए रखें। अगले चेकअप में ${name} का टेस्ट फिर से कराएँ।`,
+    measureCheckup: measureCheckup.hi,
+    keep: (name) => `अपनी अभी की आदतें बनाए रखें। ${measureCheckup.hi(name)}`,
   },
 };
 
@@ -62,6 +81,22 @@ function pickRule(
   return "keep";
 }
 
+function suggestionFor(
+  input: TrendSuggestionInput,
+  locale: TextLocale,
+  rule: Rule,
+  entry: ReturnType<typeof catalogWithStudiesByKey.get>,
+) {
+  const weeks = entry?.retest?.find(({ status }) => status === input.status)?.weeks;
+  const weeksText =
+    weeks === undefined
+      ? defaultWeeks[locale]
+      : locale === "hi"
+        ? `${weeks} हफ़्ते`
+        : `${weeks} weeks`;
+  return `${copy[locale][rule](entry?.name ?? input.markerKey, weeksText)} ${doctorLine[locale]}`;
+}
+
 /**
  * Writes the one-line suggestion for a marker trend from its latest status, direction and catalog entry.
  *
@@ -73,12 +108,32 @@ function pickRule(
 export function trendSuggestion(input: TrendSuggestionInput, locale: TextLocale = "en"): string {
   const entry = catalogWithStudiesByKey.get(input.markerKey);
   const rule = pickRule(input, entry?.supplementable === true);
-  const weeks = entry?.retest?.find(({ status }) => status === input.status)?.weeks;
-  const weeksText =
-    weeks === undefined
-      ? defaultWeeks[locale]
-      : locale === "hi"
-        ? `${weeks} हफ़्ते`
-        : `${weeks} weeks`;
-  return `${copy[locale][rule](entry?.name ?? input.markerKey, weeksText)} ${doctorLine[locale]}`;
+  return suggestionFor(input, locale, rule, entry);
+}
+
+export function trendConflictSuggestion(
+  input: TrendSuggestionInput,
+  locale: TextLocale,
+  latest: boolean,
+) {
+  const disagreement =
+    locale === "hi"
+      ? latest
+        ? "इस दिन की रीडिंग अलग हैं।"
+        : "पहले की रीडिंग अलग हैं।"
+      : latest
+        ? "Readings from this day do not agree."
+        : "The earlier readings do not agree.";
+  const followUp =
+    locale === "hi"
+      ? "अपने डॉक्टर से पूछें कि कौन सी रीडिंग मानें और दोबारा टेस्ट कब कराएँ।"
+      : "Ask your doctor which reading to use and when to test again.";
+  const conflict = `${disagreement} ${followUp}`;
+  const entry = catalogWithStudiesByKey.get(input.markerKey);
+  const rule = pickRule(input, entry?.supplementable === true);
+  if (rule === "supplement" && latest) {
+    return `${conflict} ${supplementPrecaution[locale]} ${doctorLine[locale]}`;
+  }
+  const followUpRule = rule === "closer" ? "retest" : rule === "keep" ? "measureCheckup" : rule;
+  return `${conflict} ${suggestionFor(input, locale, followUpRule, entry)}`;
 }

@@ -6,10 +6,16 @@ import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
-import { MarkerValue } from "@/modules/reports";
-import { displayDirection, formatChange, formatShortChange } from "../config/trends";
+import { formatReportDate, MarkerValue } from "@/modules/reports";
+import {
+  conflictReadings,
+  displayDirection,
+  formatChange,
+  formatShortChange,
+} from "../config/trends";
 import type { TrendItem } from "../types";
 import { Sparkline } from "./sparkline";
+import { TrendConflict } from "./trend-conflict";
 
 type TrendListProps = {
   items: TrendItem[];
@@ -21,46 +27,77 @@ const columns =
 const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const t = useT();
   const latest = item.points.at(-1);
+  const primary = latest?.conflict?.primary;
+  const status = primary?.status ?? item.latestStatus;
   const displayed = displayDirection(item);
-  const direction = trendsMessages(t).direction[displayed];
+  const direction = displayed && trendsMessages(t).direction[displayed];
   const stable = displayed === "stable";
+  const recent = item.points.slice(-2);
+  const labName = primary ? primary.labName : latest?.labName;
+  const showLab = labName && recent.some((point) => point.conflict);
+  const showChange = displayed !== null && !recent.some((point) => point.conflict?.primary);
+  const shortChange =
+    showChange && formatShortChange(item.change, item.precision, item.unit, stable);
   return (
-    <Link
-      to="/trends/$markerKey"
-      params={{ markerKey: item.markerKey }}
-      data-testid="trend-row"
-      className={cn(
-        columns,
-        "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
-      )}
-    >
-      <span className="min-w-0">
-        <span className="block font-medium break-words">{item.name}</span>
-        <span className="block text-sm text-muted-foreground @2xl:hidden">
-          {direction}, {formatShortChange(item.change, item.precision, item.unit, stable)}
+    <div data-testid="trend-row">
+      <Link
+        to="/trends/$markerKey"
+        params={{ markerKey: item.markerKey }}
+        className={cn(
+          columns,
+          "min-h-14 px-4 py-3 transition-colors outline-none [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset @2xl:min-h-12 @2xl:py-2 @2xl:[contain-intrinsic-size:auto_3rem]",
+        )}
+      >
+        <span className="min-w-0">
+          <span className="block font-medium break-words">{item.name}</span>
+          {direction && (
+            <span className="block text-sm text-muted-foreground @2xl:hidden">
+              {direction}
+              {shortChange && `, ${shortChange}`}
+            </span>
+          )}
         </span>
-      </span>
-      <span className="hidden text-sm text-muted-foreground @2xl:block">{direction}</span>
-      <Sparkline values={item.points.map((point) => point.value)} width={64} height={24} />
-      <span className="flex min-w-24 items-center justify-end gap-1.5 text-right">
-        <span
-          className={cn("size-2 shrink-0 rounded-full", statusStyles[item.latestStatus].mark)}
-          aria-hidden
+        <span className="hidden text-sm text-muted-foreground @2xl:block">{direction}</span>
+        <Sparkline
+          values={item.points.map((point) => point.conflict?.primary?.value ?? point.value)}
+          width={64}
+          height={24}
         />
-        <span className="sr-only">{t.common.status[item.latestStatus]}</span>
-        <MarkerValue
-          value={latest?.value ?? null}
-          valueText={null}
-          unit={item.unit}
-          precision={item.precision}
-          className="text-sm whitespace-normal"
-        />
-      </span>
-      <span className="hidden text-right font-mono text-sm text-muted-foreground @2xl:block">
-        {formatChange(item.change, item.precision, item.unit, stable)}
-      </span>
-      <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
-    </Link>
+        <span className="flex min-w-24 items-center justify-end gap-1.5 text-right">
+          <span
+            className={cn("size-2 shrink-0 rounded-full", statusStyles[status].mark)}
+            aria-hidden
+          />
+          <span className="sr-only">{t.common.status[status]}</span>
+          <span>
+            <MarkerValue
+              value={primary?.value ?? latest?.value ?? null}
+              valueText={null}
+              unit={primary?.unit ?? item.unit}
+              precision={item.precision}
+              className="text-sm whitespace-normal"
+            />
+            {showLab && <span className="block text-xs text-muted-foreground">{labName}</span>}
+          </span>
+        </span>
+        <span className="hidden text-right font-mono text-sm text-muted-foreground @2xl:block">
+          {showChange && formatChange(item.change, item.precision, item.unit, stable)}
+        </span>
+        <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
+      </Link>
+      {recent.map((point) =>
+        point.conflict ? (
+          <div key={point.reportId} className="px-4 pb-3">
+            <TrendConflict
+              date={formatReportDate(point.collectedAt, point.createdAt)}
+              primaryReportId={point.reportId}
+              earlier={point !== latest}
+              readings={conflictReadings(point, point !== latest)}
+            />
+          </div>
+        ) : null,
+      )}
+    </div>
   );
 });
 

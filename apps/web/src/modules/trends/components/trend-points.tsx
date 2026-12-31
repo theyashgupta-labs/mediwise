@@ -5,6 +5,7 @@ import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { MarkerValue, markerLink, studiesLink } from "@/modules/reports";
 import type { TrendDetail } from "../types";
+import { TrendConflict } from "./trend-conflict";
 
 type TrendPointsProps = {
   markerKey: string;
@@ -19,6 +20,7 @@ const cell = "px-3 py-3 sm:p-4";
 export function TrendPoints({ markerKey, category, points, unit, precision }: TrendPointsProps) {
   const t = useT();
   const trendsText = trendsMessages(t);
+  const recent = new Set(points.slice(-2));
   const rows = points
     .toReversed()
     .flatMap((point) => [point, ...point.sameDay.map((other) => ({ ...other, date: point.date }))]);
@@ -62,12 +64,15 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
                   <MarkerValue
                     value={point.value}
                     valueText={null}
-                    unit={unit}
+                    unit={("conflict" in point ? point.conflict?.primary?.unit : undefined) ?? unit}
                     precision={precision}
                   />
                 </td>
                 <td className={cell}>
                   <StatusBadge status={point.status} />
+                  {"conflict" in point && point.conflict && !recent.has(point) && (
+                    <TrendConflict readings={point.conflict.readings} earlier />
+                  )}
                 </td>
               </tr>
             );
