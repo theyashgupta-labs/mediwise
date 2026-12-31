@@ -629,8 +629,8 @@ test.each([false, true])(
       [[outside, watch], watch, "worsening", "worsened"],
       [[outside, risk], risk, "worsening", "worsened"],
       reverse
-        ? [[outside, unchecked], unchecked, "stable", "same"]
-        : [[outside, unchecked], outside, "worsening", "worsened"],
+        ? ([[outside, unchecked], unchecked, "stable", "same"] as const)
+        : ([[outside, unchecked], outside, "worsening", "worsened"] as const),
       [[unchecked, optimal], optimal, "improving", "same"],
       [[unchecked, increasingOptimal], increasingOptimal, "worsening", "worsened"],
       [[lowerOutside, increasingOptimal], lowerOutside, "worsening", "worsened"],
