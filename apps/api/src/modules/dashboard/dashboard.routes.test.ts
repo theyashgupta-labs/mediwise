@@ -89,15 +89,18 @@ const store = vi.hoisted(() => {
           ? newestFirst()
               .toReversed()
               .filter((report) => report.status === "done")
-              .flatMap((report) =>
-                historyRows.get(report.id)?.map((row) => ({
-                  reportId: report.id,
-                  date: report.date,
-                  ...row,
-                })) ??
-                (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
-                  markerKey ? [{ reportId: report.id, date: report.date, markerKey, ...row }] : [],
-                ),
+              .flatMap(
+                (report) =>
+                  historyRows.get(report.id)?.map((row) => ({
+                    reportId: report.id,
+                    date: report.date,
+                    ...row,
+                  })) ??
+                  (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
+                    markerKey
+                      ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
+                      : [],
+                  ),
               )
           : [],
       listAlertFindings: async (owner: string, id: string) =>
@@ -769,8 +772,7 @@ async function patternEvidence(locale: string) {
       },
       {
         key: "anaemia_of_inflammation",
-        name:
-          locale === "hi" ? "सूजन से होने वाले एनीमिया का पैटर्न" : "Anaemia of inflammation pattern",
+        name: locale === "hi" ? "सूजन से होने वाले एनीमिया का पैटर्न" : "Anaemia of inflammation pattern",
         severity: "risk",
         change: "cleared",
         matched: [
@@ -797,8 +799,8 @@ function expectClearedFerritin(description: string, locale: string, withheld: bo
   if (withheld) {
     expect.soft(description).toBe(
       locale === "hi"
-        ? "हीमोग्लोबिन कम है और CRP ज़्यादा है। MediWise Ferritin की जाँच नहीं कर सका।"
-        : "Haemoglobin is low and CRP is high. MediWise could not check ferritin.",
+        ? "कम हीमोग्लोबिन और ज़्यादा CRP। MediWise Ferritin की जाँच नहीं कर सका।"
+        : "Low haemoglobin with high CRP. MediWise could not check ferritin.",
     );
     return;
   }

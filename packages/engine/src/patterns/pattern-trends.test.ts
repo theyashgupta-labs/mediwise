@@ -747,7 +747,13 @@ describe("cleared patterns use the earlier readings for their text", () => {
     }).markers[0]!;
     expect(result.status).toBe("unknown");
     const { optimalLow, optimalHigh } = result.calibrated!;
-    return row(result.markerKey, Number(result.value), null, [optimalLow, optimalHigh], result.unit);
+    return row(
+      result.markerKey,
+      Number(result.value),
+      null,
+      [optimalLow, optimalHigh],
+      result.unit,
+    );
   }
 
   function onlyTrend(visits: AttentionVisit[], key: string, change: "stable" | "cleared") {
@@ -801,14 +807,14 @@ describe("cleared patterns use the earlier readings for their text", () => {
       const first = withheld("Ferritin", 80, "ng/mL");
       const result = clearedAnaemia(first, later({ ...ferritin, value: 90 }));
       const english = {
-        description: "Haemoglobin is low and CRP is high. MediWise could not check ferritin.",
+        description: "Low haemoglobin with high CRP. MediWise could not check ferritin.",
         whatItSuggests:
           "Inflammation may stop your body from using its iron stores. MediWise could not check ferritin.",
       };
       expect.soft(result).toMatchObject(english);
       expect.soft(patternText(result, "en")).toMatchObject(english);
       expect.soft(patternText(result, "hi")).toMatchObject({
-        description: "हीमोग्लोबिन कम है और CRP ज़्यादा है। MediWise Ferritin की जाँच नहीं कर सका।",
+        description: "कम हीमोग्लोबिन और ज़्यादा CRP। MediWise Ferritin की जाँच नहीं कर सका।",
         whatItSuggests:
           "सूजन आपके शरीर को आयरन का भंडार इस्तेमाल करने से रोक सकती है। MediWise Ferritin की जाँच नहीं कर सका।",
       });

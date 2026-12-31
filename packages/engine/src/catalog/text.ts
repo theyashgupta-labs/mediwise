@@ -54,6 +54,11 @@ const ferritinWarning = {
   hi: "MediWise Ferritin की जाँच नहीं कर सका।",
 };
 
+const clearedFerritinDescription = {
+  en: `Low haemoglobin with high CRP. ${ferritinWarning.en}`,
+  hi: `कम हीमोग्लोबिन और ज़्यादा CRP। ${ferritinWarning.hi}`,
+};
+
 const uncheckedFerritin = {
   en: {
     description: `Haemoglobin is low and CRP is high. ${ferritinWarning.en}`,
@@ -245,7 +250,18 @@ export function patternText(
       askDoctor: [resultQuestion[locale]],
     };
   }
-  if (ferritin) return { name, whatToDo, ...uncheckedFerritin[locale] };
+  if (ferritin) {
+    const copy = uncheckedFerritin[locale];
+    return {
+      name,
+      description:
+        "change" in pattern && pattern.change === "cleared"
+          ? clearedFerritinDescription[locale]
+          : copy.description,
+      whatItSuggests: copy.whatItSuggests,
+      whatToDo,
+    };
+  }
   if (uncheckedFreeT4) {
     return {
       name,

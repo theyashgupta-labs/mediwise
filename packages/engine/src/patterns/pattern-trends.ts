@@ -415,8 +415,9 @@ function comparePatterns(
       } else if (withoutFlags?.has(match.key) || !improved) {
         current.set(match.key, { ...withReports(match, previous), change: "stable" });
       } else if (!cleared.has(match.key)) {
-        const prior = previous.get("ferritin")?.flagged ? withFerritinWarning(match) : match;
-        cleared.set(match.key, { ...withReports(prior, previous), change: "cleared" });
+        const trend = { ...withReports(match, previous), change: "cleared" as const };
+        const prior = previous.get("ferritin")?.flagged ? withFerritinWarning(trend) : trend;
+        cleared.set(match.key, prior);
       }
     }
   }
