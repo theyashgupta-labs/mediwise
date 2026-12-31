@@ -101,8 +101,12 @@ function abnormal(result: MarkerResult) {
   return result.status === "watch" || result.status === "risk";
 }
 
-function normaliseForProfile(values: EngineValue[], profile: EngineProfile) {
-  return normaliseValues(values, (item) => abnormal(assess(item, profile).result));
+function normaliseForProfile(
+  values: EngineValue[],
+  profile: EngineProfile,
+  omitted?: ReadonlySet<number>,
+) {
+  return normaliseValues(values, (item) => abnormal(assess(item, profile).result), omitted);
 }
 
 function sameReading(a: MarkerResult, b: MarkerResult) {
@@ -212,19 +216,40 @@ function canTakeOver(current: EngineValue, repeat: EngineValue) {
   if (name(current) !== name(repeat) || !isBloodSample(repeat.rawName, repeat.panel)) return false;
   const panel = repeat.panel?.trim();
   if (!panel) return true;
-  const heading = panel
+  return repeatPanels.has(labelWords(panel.replace(/\([^()]*\)$/, "")));
+}
+
+const labelWords = (text: string) =>
+  text
     .toLowerCase()
-    .replace(/\([^()]*\)$/, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-  return repeatPanels.has(heading);
+const fluidLabel =
+  /^(?:(?:pleural|ascitic|peritoneal|pericardial|synovial|amniotic|cerebro ?spinal|body) fluid|fluid (?:pleural|ascitic|peritoneal|pericardial|synovial|amniotic|cerebro ?spinal|body)|csf|ascites)(?: (?:fluid|analysis|routine|examination|exam|study|report|test|hematocrit|hb))*$/;
+const bloodOrUrine =
+  /\b(?:blood|cbc|cbp|serum|plasma|ha?emogram|[av]bg|urine|urinary|urinalysis)\b/;
+
+function knownFluid({ panel = "", rawName }: EngineValue, { name, aliases }: Assessed["entry"]) {
+  const label = (text: string) => labelWords(text).replace(/\bc s f\b/g, "csf");
+  const heading = label(panel);
+  if (fluidLabel.test(heading)) return true;
+  if (bloodOrUrine.test(heading)) return false;
+  const raw = label(rawName);
+  return [name, ...aliases]
+    .map(labelWords)
+    .some(
+      (alias) =>
+        (raw.startsWith(alias + " ") && fluidLabel.test(raw.slice(alias.length + 1))) ||
+        (raw.endsWith(" " + alias) && fluidLabel.test(raw.slice(0, -alias.length - 1))),
+    );
 }
 
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
-function assessLabs(input: EngineInput) {
+function assessLabs(input: EngineInput, omitted?: ReadonlySet<number>) {
   const { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped } = normaliseForProfile(
     input.values,
     input.profile,
+    omitted,
   );
   const flaggedKeys = new Set<string>();
   const evaluate = (
@@ -439,6 +464,33 @@ function assessLabs(input: EngineInput) {
   };
 }
 
+const isHemoglobin = ({ entry }: Normalised) => entry.key === "hemoglobin";
+
+function assessReportLabs(input: EngineInput) {
+  const main = assessLabs(input);
+  const selected = main.normalised.find(isHemoglobin);
+  if (!selected || !knownFluid(input.values[selected.index]!, selected.entry)) return main;
+
+  const omitted = new Set<number>();
+  let hasBlood = false;
+  for (const rowInfo of [...main.normalised, ...main.repeats]) {
+    if (!isHemoglobin(rowInfo)) continue;
+    const { entry, index, canonical } = rowInfo;
+    const row = input.values[index]!;
+    if (knownFluid(row, entry)) omitted.add(index);
+    else
+      hasBlood ||=
+        canonical && !!row.panel?.trim() && Number.isFinite(row.value) && canTakeOver(row, row);
+  }
+  if (!hasBlood) return main;
+  const filtered = assessLabs(input, omitted);
+  const position = filtered.normalised.findIndex(isHemoglobin);
+  const status = filtered.assessed[position]?.result.status;
+  if (!status || status === "unknown") return main;
+  filtered.promotedPrints.set("hemoglobin", filtered.normalised[position]!.index);
+  return filtered;
+}
+
 export function assessReport(input: EngineInput) {
   const {
     assessed,
@@ -453,7 +505,7 @@ export function assessReport(input: EngineInput) {
     patterns,
     promotedUrgent,
     displaced,
-  } = assessLabs(input);
+  } = assessReportLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
   const moveFirst = rankMoveFirst(scored);
   const unmeasured = input.profile.ageYears < adultAge ? [] : findUnmeasured(assessed);
