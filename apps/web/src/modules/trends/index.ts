@@ -1,3 +1,4 @@
+export { TrendConflictList } from "./components/trend-conflict";
 export { validateCompareSearch, validateTrendSearch, validateTrendsSearch } from "./config/search";
 export { roundsToNoChange } from "./config/trends";
 export { CompareContainer } from "./containers/compare-container";

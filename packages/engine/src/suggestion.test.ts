@@ -40,9 +40,35 @@ describe("trendSuggestion", () => {
     expect(trendSuggestion(latest, "hi")).toContain("QTc interval");
   });
 
-  test("a marker without a status gets a measure suggestion", () => {
-    expect(trendSuggestion(input({ status: "unknown" }))).toBe(
-      "Measure LDL cholesterol again at your next blood test. Ask your doctor before you act on this.",
+  test.each([
+    [
+      "liver_length",
+      "Measure Liver length again at your next checkup.",
+      "अगले चेकअप में Liver length का टेस्ट फिर से कराएँ।",
+    ],
+    [
+      "bmi",
+      "Measure Body mass index again at your next checkup.",
+      "अगले चेकअप में Body mass index का टेस्ट फिर से कराएँ।",
+    ],
+    [
+      "ldl_cholesterol",
+      "Measure LDL cholesterol again at your next blood test.",
+      "अपने अगले ब्लड टेस्ट में LDL cholesterol का टेस्ट फिर से कराएँ।",
+    ],
+  ])("an unknown %s trend suggests where to measure again", (markerKey, english, hindi) => {
+    const latest = input({ markerKey, status: "unknown" });
+    expect(trendSuggestion(latest)).toBe(`${english} ${doctorLine.en}`);
+    expect(trendSuggestion(latest, "hi")).toBe(`${hindi} ${doctorLine.hi}`);
+  });
+
+  test("a conflicting unknown study trend suggests a checkup", () => {
+    const latest = input({ markerKey: "liver_length", status: "unknown" });
+    expect(trendConflictSuggestion(latest, "en", true)).toContain(
+      "Measure Liver length again at your next checkup.",
+    );
+    expect(trendConflictSuggestion(latest, "hi", true)).toContain(
+      "अगले चेकअप में Liver length का टेस्ट फिर से कराएँ।",
     );
   });
 

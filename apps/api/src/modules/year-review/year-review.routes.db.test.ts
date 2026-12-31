@@ -323,3 +323,127 @@ test("unchecked visits bypass a cached intro and keep both warning causes", asyn
   expect(await success(write())).toMatchObject({ unchecked: true, uncheckedCause: "both", intro });
   expect(create).toHaveBeenCalledOnce();
 });
+
+test("a review without a conflict keeps the parent response, facts and intro hash", async () => {
+  const model = env.ANTHROPIC_NARRATIVE_MODEL;
+  env.ANTHROPIC_NARRATIVE_MODEL = "claude-haiku-5-5";
+  onTestFinished(() => {
+    env.ANTHROPIC_NARRATIVE_MODEL = model;
+  });
+  const userId = account();
+  const { profileId, read, write } = await visits(userId);
+  const expected = {
+    from: "2025-01-10",
+    to: "2025-03-10",
+    reportCount: 2,
+    labCount: 1,
+    score: { from: 80, to: 86 },
+    moved: [],
+    stillAtRisk: [],
+    measuredOnce: [],
+    intro: null,
+  };
+  const hash = "99e9342abe444a2bc8251103578e1c38b0f554a84a2215c6fa83cb1461c525a4";
+  expect(await success(read())).toEqual(expected);
+  expect(await currentYearReviewIntroHash(userId, profileId)).toBe(hash);
+  expect(await success(write())).toEqual({ ...expected, intro: paid });
+  expect(create.mock.calls[0]?.[0].messages[0].content[0].text).toBe(
+    [
+      "Review window: 2025-01-10 to 2025-03-10. Reports: 2. Labs: 1.",
+      "Score: 80 at the start, 86 at the end.",
+      "",
+      "Review key list. Cite only these keys.",
+      "Markers that moved or got worse (key | name | first value | last value | change):",
+      "Markers that kept risk status (key | name | earlier value | last value | change):",
+      "Markers measured once, with no trend (key | name | value):",
+    ].join("\n"),
+  );
+  expect(await findIntro(profileId)).toEqual({ hash, sentences: paid });
+  expect(await success(read())).toEqual({ ...expected, intro: paid });
+  expect(create).toHaveBeenCalledOnce();
+});
+
+test.each(["valid", "invalid"])(
+  "deleting a visit during a %s draft exposes a conflict in the remaining window",
+  async (draft) => {
+    const userId = account();
+    const { profileId, first, last, read, write } = await visits(userId);
+    const earlier = randomUUID();
+    const deleted = randomUUID();
+    const report = { profileId, status: "done", sourceKind: "pdf" } as const;
+    await db.insert(reports).values([
+      { ...report, id: earlier, collectedAt: "2025-01-10" },
+      { ...report, id: deleted, collectedAt: "2026-03-01", score: 93 },
+    ]);
+    const glucose = { rawName: "Glucose", markerKey: "glucose_fasting", unit: "mg/dL" };
+    await db.insert(reportMarkers).values([
+      { ...glucose, reportId: first, value: 90, status: "optimal" },
+      { ...glucose, reportId: earlier, value: 160, status: "risk" },
+      {
+        reportId: last,
+        rawName: "LDL",
+        markerKey: "ldl_cholesterol",
+        value: 190,
+        unit: "mg/dL",
+        status: "risk",
+      },
+      {
+        reportId: deleted,
+        rawName: "Ferritin",
+        markerKey: "ferritin",
+        value: 987,
+        unit: "ng/mL",
+        status: "risk",
+      },
+    ]);
+    expect(await success(read())).not.toHaveProperty("conflicts");
+    create.mockImplementationOnce(async () => {
+      await db.delete(reports).where(eq(reports.id, deleted));
+      const usage = { input_tokens: 900, output_tokens: 80 };
+      if (draft === "invalid") return { content: [], stop_reason: "end_turn", usage };
+      return {
+        content: [
+          {
+            type: "tool_use",
+            name: "write_intro",
+            input: { sentences: [{ text: "Ferritin has risk status.", citedKeys: ["ferritin"] }] },
+          },
+        ],
+        stop_reason: "tool_use",
+        usage,
+      };
+    });
+
+    const result = await success(write());
+    expect(result).toMatchObject({
+      reportCount: 3,
+      to: "2025-03-10",
+      intro: null,
+      conflicts: [
+        {
+          markerKey: "glucose_fasting",
+          days: [
+            {
+              date: "2025-01-10",
+              readings: expect.arrayContaining([
+                expect.objectContaining({ reportId: first, value: 90, status: "optimal" }),
+                expect.objectContaining({ reportId: earlier, value: 160, status: "risk" }),
+              ]),
+            },
+          ],
+        },
+      ],
+      measuredOnce: expect.arrayContaining([
+        expect.objectContaining({ markerKey: "ldl_cholesterol", value: 190, status: "risk" }),
+      ]),
+    });
+    for (const omitted of [deleted, "2026-03-01", "Ferritin", "ferritin", '"value":987']) {
+      expect(JSON.stringify(result)).not.toContain(omitted);
+    }
+    expect(await findIntro(profileId)).toBeNull();
+    expect(await success(read())).toEqual(result);
+    expect(await success(write())).toEqual(result);
+    expect(create).toHaveBeenCalledOnce();
+    expect(await db.$count(jobs, eq(jobs.userId, userId))).toBe(1);
+  },
+);

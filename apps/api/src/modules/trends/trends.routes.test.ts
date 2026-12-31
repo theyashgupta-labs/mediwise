@@ -608,7 +608,7 @@ test.each([
     });
     if (after === null) {
       expect(detail.body.suggestion).toBe(
-        "Measure Liver length again at your next blood test. " +
+        "Measure Liver length again at your next checkup. " +
           "Ask your doctor before you act on this.",
       );
     }

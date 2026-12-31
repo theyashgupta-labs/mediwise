@@ -9,6 +9,7 @@ export const report: Messages["report"] = {
   loadError: "हम यह रिपोर्ट लोड नहीं कर सके।",
   readError: "हम यह रिपोर्ट पढ़ नहीं सके।",
   deleted: review("हमने रिपोर्ट हटा दी।"),
+  deleteUncertain: review("हम पुष्टि नहीं कर सके कि रिपोर्ट हटाई गई है।"),
   dateAmbiguous: review("रिपोर्ट की तारीख जाँचें। लैब ने इसे ऐसे छापा है कि इसे दो तरह से पढ़ा जा सकता है।"),
   compare: "रिपोर्ट की तुलना करें",
   export: "डॉक्टर के लिए एक्सपोर्ट करें",
