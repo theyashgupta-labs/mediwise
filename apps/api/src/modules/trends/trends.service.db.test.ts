@@ -396,7 +396,10 @@ test.each([false, true])("an out of range study survives the stored order %s", a
 
   const detail = await getTrend(owner, profileId, "liver_length");
   expect(detail).toMatchObject({
-    points: [{ value: 15, status: "optimal" }, { value: 15.5, status: "unknown" }],
+    points: [
+      { value: 15, status: "optimal" },
+      { value: 15.5, status: "unknown" },
+    ],
     direction: "worsening",
   });
   const compare = await compareReports(owner, { a: first!, b: second! });

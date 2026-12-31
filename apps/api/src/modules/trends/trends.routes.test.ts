@@ -653,7 +653,10 @@ test.each([false, true])(
       expect(detail.body).toMatchObject({
         direction,
         unit: marker.unit,
-        points: [{ value: 15, status: "optimal" }, { value: selected.value, status }],
+        points: [
+          { value: 15, status: "optimal" },
+          { value: selected.value, status },
+        ],
       });
       const list = await json(`/trends?profileId=${ids.profile}`);
       expect(list.body.markers).toContainEqual(detail.body);
@@ -683,7 +686,10 @@ test("a study row for HDL keeps the optimal readings in either stored order", as
   const optimal = { ...repeat, value: 60, status: "optimal" as const };
   const outside = { ...repeat, value: 65, status: null, printedRange: "> 70 mg/dL" };
 
-  for (const repeats of [[optimal, outside], [outside, optimal]]) {
+  for (const repeats of [
+    [optimal, outside],
+    [outside, optimal],
+  ]) {
     store.rows.splice(
       0,
       store.rows.length,
@@ -695,7 +701,10 @@ test("a study row for HDL keeps the optimal readings in either stored order", as
     expect(detail.status).toBe(200);
     expect(detail.body).toMatchObject({
       direction: "worsening",
-      points: [{ value: 65, status: "optimal" }, { value: 60, status: "optimal" }],
+      points: [
+        { value: 65, status: "optimal" },
+        { value: 60, status: "optimal" },
+      ],
     });
   }
 });
@@ -714,7 +723,10 @@ test("an earlier replaced study reading keeps the original worsening warning", a
   expect(detail.status).toBe(200);
   expect(detail.body).toMatchObject({
     direction: "worsening",
-    points: [{ value: 15.5, status: "unknown" }, { value: 15, status: "optimal" }],
+    points: [
+      { value: 15.5, status: "unknown" },
+      { value: 15, status: "optimal" },
+    ],
   });
   const list = await json(`/trends?profileId=${ids.profile}`);
   expect(list.body.markers).toContainEqual(detail.body);
