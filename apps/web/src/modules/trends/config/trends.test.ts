@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { ReportHeader, TrendDetail, TrendItem } from "../types";
+import { summaryLine } from "./comparison";
 import {
   activeFilterCount,
   displayDirection,
@@ -10,7 +11,6 @@ import {
   roundsToNoChange,
   sortTrends,
   sparklinePoints,
-  summaryLine,
 } from "./trends";
 
 const item = (name: string, percent: number | null) =>
