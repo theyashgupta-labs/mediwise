@@ -243,7 +243,7 @@ function strictRange(text: string, allowPrefixedPair = false) {
   return { prefix, low: Number(low), first, separator, high: Number(high ?? low), second, note };
 }
 
-function strictUnit(unit: string) {
+export function strictUnit(unit: string) {
   const name = studyUnit(unit);
   if (/^milliseconds?$/.test(name)) return "ms";
   if (/^(?:sec|seconds?)$/.test(name)) return "s";

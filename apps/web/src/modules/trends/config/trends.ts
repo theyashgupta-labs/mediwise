@@ -49,10 +49,18 @@ export function displayDirection({
   direction,
   conflicting,
   conflictDirection,
+  category,
+  points,
 }: TrendItem | TrendDetail) {
   if (conflicting || conflictDirection === null) {
     return direction === "worsening" ? direction : null;
   }
+  if (
+    category === "studies" &&
+    direction === "worsening" &&
+    points.slice(-2).some(({ status }) => status === "unknown")
+  )
+    return direction;
   return change && roundsToNoChange(change.absolute, precision) ? "stable" : direction;
 }
 

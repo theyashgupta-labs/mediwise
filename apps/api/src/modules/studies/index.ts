@@ -1,10 +1,12 @@
 export {
   assertStudyPageLength,
   isVital,
+  outsidePrintedRange,
   rangeInUnit,
   readStudies,
   shownRange,
   sizeInUnit,
+  strictUnit,
   type StudyDraft,
   type StudyMeasurement,
   type StudyPage,
