@@ -77,6 +77,15 @@ export function changeNotesAtEnd(text: string) {
   return { note, unchecked, method };
 }
 
+export function updateUncheckedComparisonNote(body: string, rebuilt: string) {
+  const { note, unchecked, method } = changeNotesAtEnd(body);
+  const expected = changeNotesAtEnd(rebuilt).unchecked;
+  if (unchecked === expected) return body;
+  const base = note ? body.slice(0, -note.length).replace(/ $/, "") : body;
+  const notes = [base, expected && uncheckedComparisonNote, method && methodNote];
+  return notes.filter(Boolean).join(" ");
+}
+
 type Draft = Omit<FindingDraft, "rank">;
 
 function catalogOrder({ citedKeys }: Draft) {
@@ -477,8 +486,8 @@ export function alertHeadline(
  * Adds what a later report says to a finding, so the body and the rank follow the latest result.
  *
  * @remarks
- * A settled finding loses its note and its question, because both send the reader to the doctor about a result that a
- * later report answers. The engine text names only the date, never a reason.
+ * The settled view hides the body and question. The stored body keeps change notes for reopening.
+ * The engine text names only the date, never a reason.
  */
 function withSettlement(draft: Draft, settlement: Settlement | undefined): Draft {
   if (!settlement) return draft;
@@ -493,7 +502,7 @@ function withSettlement(draft: Draft, settlement: Settlement | undefined): Draft
   }
   return {
     ...draft,
-    note: undefined,
+    note: draft.kind === "change" ? draft.note : undefined,
     askDoctor: undefined,
     settlement,
     facts: [

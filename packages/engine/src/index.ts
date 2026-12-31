@@ -628,7 +628,6 @@ export {
   alertHeadline,
   alertHeadlineStart,
   buildFindings,
-  changeNotesAtEnd,
   isExtraWatch,
   maxDoctorQuestions,
   rankReportFindings,
@@ -640,6 +639,7 @@ export {
   restoreStudyAlerts,
   reviewStoredAlert,
   storedFindingQuestion,
+  updateUncheckedComparisonNote,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {
@@ -681,4 +681,4 @@ export {
   reportVerdict,
 } from "./localize.js";
 export { hindiReviewMarkdown } from "./catalog/review.js";
-export { pickMarkers, repeatReadings } from "./readings.js";
+export { repeatReadings } from "./readings.js";

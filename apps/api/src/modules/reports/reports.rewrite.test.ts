@@ -1,5 +1,13 @@
-import { buildFindings, openFindingFallback, runEngine, type Visit } from "@mediwise/engine";
+import {
+  buildFindings,
+  localizeSharedText,
+  openFindingFallback,
+  runEngine,
+  type Visit,
+  type VisitMarker,
+} from "@mediwise/engine";
 import { beforeEach, expect, test, vi } from "vitest";
+import { settleReport } from "../links/index.js";
 import { createShare, getSharedExport } from "../shares/index.js";
 import { engineFindings, rewriteHistory } from "./reports.rewrite.js";
 import { deleteReport, getReport, getReportDetail } from "./reports.service.js";
@@ -23,7 +31,7 @@ function visit(date: string, value: number, status: "watch" | "risk" | "optimal"
   };
 }
 
-const a = removedVisit(visit("2024-03-10", 5.41, "watch"), "A");
+const a = { ...visit("2024-03-10", 5.41, "watch"), reportId: "A" };
 const b = visit("2025-02-10", 10.23, "risk");
 const comparison = buildFindings(b, [a], []);
 const change = comparison.findings.find((finding) => finding.kind === "change")!;
@@ -33,10 +41,6 @@ let stored: Parameters<typeof rewriteHistory>[2];
 
 function done(visit: Visit) {
   return { visit, createdAt: new Date(visit.date), patterns: [], status: "done" as const };
-}
-
-function removedVisit(visit: Visit, reportId: string) {
-  return { ...visit, reportId, createdAt: new Date(visit.date), status: "done" as const };
 }
 
 function report(owner: string, id: string) {
@@ -91,7 +95,7 @@ vi.mock("./reports.repo.js", () => ({
     const removed = visits.get(id)!;
     visits.delete(id);
     const history = new Map([...visits].map(([key, visit]) => [key, done(visit)] as const));
-    const changes = rewrite(removedVisit(removed, id), history, stored, []);
+    const changes = rewrite({ ...removed, reportId: id }, history, stored, []);
     stored = stored.map((row) => ({ ...row, ...changes.find((item) => item.id === row.id) }));
     return { deletedCount: 1 };
   },
@@ -237,108 +241,172 @@ test("deleting a visit compares against the next most recent value that remains"
   expect(stored[0]!.doctorQuestions).toEqual(expected.doctorQuestions);
 });
 
-function hemoglobin(date: string, value: number | null, unchecked: boolean): Visit {
+const uncheckedNote =
+  "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+const methodNote =
+  "Different labs measured these values, so the method may differ. Compare them with care.";
+
+function bloodCount(
+  date: string,
+  markerKey: "hemoglobin" | "esr",
+  value: number,
+  status: VisitMarker["status"],
+  labName = "Sample Lab",
+): Visit {
   return {
     date,
-    labName: "Sample Lab",
+    labName,
     studies: [],
     markers: [
       {
-        markerKey: "hemoglobin",
+        markerKey,
         value,
-        status: unchecked ? null : "risk",
-        unit: "g/dL",
+        status,
+        unit: markerKey === "hemoglobin" ? "g/dL" : "mm/hr",
         valueText: null,
-        calibratedLow: unchecked ? null : 13,
-        calibratedHigh: unchecked ? null : 17,
+        calibratedLow: status ? (markerKey === "hemoglobin" ? 13 : 0) : null,
+        calibratedHigh: status ? (markerKey === "hemoglobin" ? 17 : 15) : null,
       },
     ],
   };
 }
 
 test.each([
-  [false, true],
-  [true, false],
-  [true, true],
-  [false, false],
-] as const)("rewrites the body when the unchecked caveat goes from %s to %s", (before, after) => {
-  const previous = hemoglobin("2026-01-01", 21, after);
-  const removed = removedVisit(hemoglobin("2026-01-15", 21, before), "removed");
-  const current = hemoglobin("2026-02-01", 8, false);
+  ["tied uploads", false, true],
+  ["tied uploads", true, false],
+  ["late backdated upload", false, true],
+  ["late backdated upload", true, false],
+  ["operator reread", false, true],
+  ["operator reread", true, false],
+  ["unchanged comparison", true, true],
+  ["unchanged comparison", false, false],
+] as const)("preserves the explanation for %s (%s to %s)", (scenario, before, after) => {
+  const current = bloodCount("2026-02-01", "hemoglobin", 8, "risk");
+  const removed = {
+    ...bloodCount("2026-01-15", "hemoglobin", 21, before ? null : "risk"),
+    reportId: "removed",
+    status: scenario === "operator reread" ? "processing" : "done",
+    createdAt: new Date("2026-01-15"),
+  };
+  const late = scenario === "late backdated upload";
+  const date = late ? "2026-01-20" : scenario === "tied uploads" ? removed.date : "2026-01-01";
+  const previous = bloodCount(date, "hemoglobin", 21, after ? null : "risk");
+  const original = buildFindings(current, late ? [removed] : [removed, previous], []);
+  const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
+  const explanation = " Keep the original explanation.  Keep both spaces. ";
+  const body = before ? `${explanation} ${uncheckedNote}` : explanation;
   const history = new Map([
-    ["previous", done(previous)],
+    ["previous", { ...done(previous), createdAt: late ? new Date("2026-02-05") : new Date(date) }],
     ["B", done(current)],
   ]);
-  const original = buildFindings(current, [removed, previous], []);
-  const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
-  const body = old.body.replace(openFindingFallback, "Keep the original explanation.");
   const [update] = rewriteHistory(
     removed,
     history,
     [{ id: "B", findings: [{ ...old, body }], doctorQuestions: original.doctorQuestions }],
     [],
   );
-  const next = update?.findings?.find((row) => row.kind === "change");
-  const rebuilt = buildFindings(current, [previous], []).findings.find(
-    (row) => row.kind === "change",
-  )!;
-  const fallback = "Hemoglobin got worse. Ask your doctor what could explain this change.";
-  expect(next?.title).toBe(old.title);
-  expect(next?.body).toBe(
-    before === after ? body : [fallback, rebuilt.note].filter(Boolean).join(" "),
-  );
+  expect(update?.findings?.find((row) => row.kind === "change")).toMatchObject({
+    title: old.title,
+    body: after ? `${explanation} ${uncheckedNote}` : explanation,
+  });
 });
 
-test("deleting an ESR report preserves the stored hemoglobin explanation", () => {
-  const hbBefore = hemoglobin("2026-01-01", 21, true);
-  const esr = { ...b.markers[0]!, markerKey: "esr", unit: "mm/hr", calibratedHigh: 15 };
-  const removed = removedVisit(
-    { ...a, date: "2026-01-15", markers: [{ ...esr, value: 18, status: "watch" }] },
-    "removed",
-  );
-  const current = hemoglobin("2026-02-01", 8, false);
-  current.markers.push({ ...esr, value: 40 });
-  const history = new Map([
-    ["previous", done(hbBefore)],
-    ["B", done(current)],
-    ["later", done(hemoglobin("2026-02-05", 7, false))],
-  ]);
-  const original = buildFindings(current, [removed, hbBefore], []);
-  const body = "Keep the original hemoglobin explanation.";
-  const findings = engineFindings(original.findings).map((row) =>
-    row.citedKeys.includes("hemoglobin") ? { ...row, body } : row,
-  );
-  const [update] = rewriteHistory(
-    removed,
-    history,
-    [{ id: "B", findings, doctorQuestions: original.doctorQuestions }],
-    [],
-  );
-  expect(update?.findings?.find((row) => row.citedKeys.includes("hemoglobin"))?.body).toBe(body);
-});
+test.each([false, true])(
+  "deleting an ESR report keeps the legacy Hb explanation (unchecked %s)",
+  (unchecked) => {
+    const hbBefore = bloodCount("2026-01-01", "hemoglobin", 21, unchecked ? null : "risk");
+    const removed = { ...bloodCount("2026-01-15", "esr", 18, "watch"), reportId: "removed" };
+    const current = bloodCount("2026-02-01", "hemoglobin", 8, "risk");
+    current.markers.push(...bloodCount(current.date, "esr", 40, "risk").markers);
+    const history = new Map([
+      ["previous", done(hbBefore)],
+      ["B", done(current)],
+    ]);
+    const original = buildFindings(current, [removed, hbBefore], []);
+    const body = "Keep the original hemoglobin explanation.";
+    const findings = engineFindings(original.findings).map((row) =>
+      row.citedKeys.includes("hemoglobin") ? { ...row, body } : row,
+    );
+    const [update] = rewriteHistory(
+      removed,
+      history,
+      [{ id: "B", findings, doctorQuestions: original.doctorQuestions }],
+      [],
+    );
+    expect(update?.findings?.find((row) => row.citedKeys.includes("hemoglobin"))?.body).toBe(
+      unchecked ? `${body} ${uncheckedNote}` : body,
+    );
+  },
+);
+
+test.each([false, true])(
+  "the unchecked note changes before the stored method note (%s)",
+  (unchecked) => {
+    const current = bloodCount("2026-02-01", "hemoglobin", 8, "risk");
+    const removed = {
+      ...bloodCount("2026-01-15", "hemoglobin", 21, unchecked ? "risk" : null, "Other Lab"),
+      reportId: "removed",
+    };
+    const previous = bloodCount("2026-01-01", "hemoglobin", 21, unchecked ? null : "risk");
+    const history = new Map([
+      ["previous", done(previous)],
+      ["B", done(current)],
+    ]);
+    const original = buildFindings(current, [removed, previous], []);
+    const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
+    const text = "Hemoglobin got worse. Ask your doctor what could explain this change.";
+    const body = old.body.replace(openFindingFallback, text);
+    const [update] = rewriteHistory(
+      removed,
+      history,
+      [{ id: "B", findings: [{ ...old, body }], doctorQuestions: original.doctorQuestions }],
+      [],
+    );
+    const next = update?.findings?.find((row) => row.kind === "change");
+    expect(next?.body).toBe(
+      unchecked ? `${text} ${uncheckedNote} ${methodNote}` : `${text} ${methodNote}`,
+    );
+    const hindi =
+      "Hemoglobin का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।";
+    const hindiUnchecked =
+      "MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।";
+    const hindiMethod = "अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।";
+    expect(localizeSharedText(next!.body)).toBe(
+      unchecked ? `${hindi} ${hindiUnchecked} ${hindiMethod}` : `${hindi} ${hindiMethod}`,
+    );
+  },
+);
 
 test.each([
-  ["an older report", "2026-01-01", 21],
-  ["an older upload from the same date", "2026-01-15", 21],
-  ["a more recent report without a value", "2026-01-20", null],
-] as const)("deleting %s preserves the stored hemoglobin explanation", (_, date, value) => {
-  const previous = hemoglobin("2026-01-15", 21, true);
-  const removed = removedVisit(hemoglobin(date, value, true), "removed");
-  const current = hemoglobin("2026-02-01", 8, false);
-  const history = new Map([
-    ["previous", { ...done(previous), createdAt: new Date("2026-01-15T12:00:00Z") }],
-    ["B", done(current)],
-  ]);
-  const original = buildFindings(current, [previous], []);
-  const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
-  const body = "Keep the original hemoglobin explanation.";
-  const [update] = rewriteHistory(
-    removed,
-    history,
-    [{ id: "B", findings: [{ ...old, body }], doctorQuestions: original.doctorQuestions }],
-    [],
+  ["hemoglobin", 21, 8, 14, 12],
+  ["esr", 20, 40, 10, 15],
+] as const)("a settled %s comparison shows its warning only when reopened", (key, a, b, c, d) => {
+  const previous = bloodCount("2026-01-01", key, a, null, "Other Lab");
+  const current = bloodCount("2026-02-01", key, b, "risk");
+  const repeat = {
+    ...bloodCount("2026-02-05", key, c, "optimal"),
+    reportId: "repeat",
+    linked: false,
+  };
+  const unchecked = {
+    ...bloodCount("2026-02-07", key, d, null),
+    reportId: "unchecked",
+    linked: false,
+  };
+  const built = buildFindings(current, [previous], [], [repeat]);
+  const findings = engineFindings(built.findings);
+  const saved = findings.find((row) => row.kind === "change")!;
+  const persisted = { findings, doctorQuestions: built.doctorQuestions, narrative: null };
+  const sequence = { current, later: [repeat], typicalGap: null };
+  const settled = settleReport("B", sequence, persisted);
+  expect(settled.findings.some((row) => row.kind === "change")).toBe(false);
+  expect(settled.settled).toMatchObject([{ kind: "change", state: "settled" }]);
+  expect(settled.settled[0]).not.toHaveProperty("body");
+  const reopened = settleReport("B", { ...sequence, later: [repeat, unchecked] }, persisted);
+  expect(reopened.findings.find((row) => row.kind === "change")?.body).toBe(
+    `${openFindingFallback} ${uncheckedNote} ${methodNote}`,
   );
-  expect(update?.findings?.find((row) => row.kind === "change")?.body).toBe(body);
+  expect(saved.body).toBe(`Settled by the report of 5 Feb 2026. ${uncheckedNote} ${methodNote}`);
 });
 
 test.each([
@@ -359,7 +427,7 @@ test.each([
     measurements: [],
   };
   const current = { ...b, studies: [study] };
-  const removed = removedVisit({ ...a, date, studies: [{ ...study, id: "repeat" }] }, "A");
+  const removed = { ...a, date, studies: [{ ...study, id: "repeat" }] };
   const clear = { ...study, id: "clear", impression: "Normal ECG." };
   const history = new Map([
     ["B", done(current)],
@@ -629,7 +697,7 @@ test("a rewrite preserves the risk question when a held count follows a normal r
   ]);
   const risk = buildFindings(current, [], []);
   const findings = engineFindings(risk.findings);
-  const removed = removedVisit({ ...current, date: "2025-02-12" }, "A");
+  const removed = { ...current, date: "2025-02-12", reportId: "A" };
   const report = { id: "B", findings, doctorQuestions: [] };
   expect(risk.doctorQuestions.length).toBeGreaterThan(0);
   expect(rewriteHistory(removed, history, [report], [])[0]?.doctorQuestions).toEqual(

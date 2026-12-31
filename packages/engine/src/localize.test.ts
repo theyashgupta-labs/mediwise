@@ -60,7 +60,7 @@ test("a reopened fallback translates the caveat and optional method note in Hind
   expect(localizeSharedText(`${withCaveat} ${methodNote}`)).toBe(
     `${hindi} ${uncheckedHindi} ${methodHindi}`,
   );
-  expect(localizeSharedText(methodOnly)).toBe(methodOnly);
+  expect(localizeSharedText(methodOnly)).toBe(`${hindi} ${methodHindi}`);
 });
 
 describe("verdict", () => {

@@ -375,8 +375,7 @@ export function localizeSharedText(text: string): string {
   const { note, unchecked, method } = changeNotesAtEnd(text);
   const body = note && text.endsWith(` ${note}`) ? text.slice(0, -note.length - 1) : text;
   const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
-  const uncheckedFallback = unchecked && body === openFindingFallback;
-  if (worse || uncheckedFallback) {
+  if (worse || body === openFindingFallback) {
     const message = worse
       ? `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`
       : fallback;

@@ -2,18 +2,17 @@ import {
   bloodSugarCopy,
   buildFindings,
   catalogWithStudiesByKey,
-  changeNotesAtEnd,
   daysBetween,
   type FindingDraft,
   isWhiteCell,
   openFindingFallback,
   type PatternMatch,
-  pickMarkers,
   repeatMarkerDays,
   repeatReadings,
   restoreMissingRisks,
   restoreStoredRepeats,
   typicalGapDays,
+  updateUncheckedComparisonNote,
   type Visit,
 } from "@mediwise/engine";
 import type { ReportStatus } from "@mediwise/shared";
@@ -60,7 +59,7 @@ function canBeLater(date: string, otherDate: string, linked: boolean) {
 }
 
 export function rewriteHistory(
-  removed: Visit & { reportId: string; createdAt: Date; status: ReportStatus },
+  removed: Visit & { reportId: string },
   history: History,
   stored: { id: string; findings: Stored[]; doctorQuestions: string[] }[],
   links: { earlierReportId: string; laterReportId: string; state: string }[],
@@ -92,7 +91,10 @@ export function rewriteHistory(
     );
     const sharedMarker = visit.markers.some(({ markerKey }) => keys.has(markerKey));
     if (!rewriteFindings && !sharedMarker) return [];
-    const earlier = visits.filter((row) => row.visit.date < visit.date).slice(0, earlierVisitLimit);
+    const earlier = visits
+      .filter((row) => row.visit.date < visit.date)
+      .slice(0, earlierVisitLimit)
+      .map((row) => row.visit);
     const linked = new Set(
       outgoing.filter((link) => link.state !== "dismissed").map((link) => link.laterReportId),
     );
@@ -107,13 +109,7 @@ export function rewriteHistory(
     });
     const later = orderedLaterVisits(laterIds, linked, history, visit.date);
     const gap = typicalGapDays([...dates, visit.date]);
-    const built = buildFindings(
-      visit,
-      earlier.map((row) => row.visit),
-      patterns,
-      later,
-      gap,
-    );
+    const built = buildFindings(visit, earlier, patterns, later, gap);
     const copy = bloodSugarCopy(
       [...visit.markers, ...repeatReadings(visit.markers, findings)],
       patterns,
@@ -173,21 +169,9 @@ export function rewriteHistory(
           isDeepStrictEqual(old.citedStudyIds, row.citedStudyIds),
       );
       if (!match) return row;
-      const sameCaveat =
-        changeNotesAtEnd(match.body).unchecked === changeNotesAtEnd(row.body).unchecked;
-      if (sameCaveat || row.kind !== "change" || removed.status !== "done")
-        return { ...row, body: match.body };
-      const key = row.citedKeys[0]!;
-      const newer = earlier.filter(
-        ({ visit: { date }, createdAt }) =>
-          date > removed.date || (date === removed.date && createdAt >= removed.createdAt),
-      );
-      const compared =
-        removed.date < visit.date &&
-        newer.length < earlierVisitLimit &&
-        pickMarkers(removed).get(key)?.value !== undefined &&
-        !newer.some(({ visit }) => pickMarkers(visit).get(key)?.value !== undefined);
-      return compared ? row : { ...row, body: match.body };
+      const body =
+        row.kind === "change" ? updateUncheckedComparisonNote(match.body, row.body) : match.body;
+      return { ...row, body };
     });
     return [{ id, findings: rows, doctorQuestions: rebuilt.doctorQuestions }];
   });
